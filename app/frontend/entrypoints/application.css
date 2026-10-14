@@ -3466,6 +3466,30 @@
 }
 
 /*
+  With Visuals the head has five names, and spaced they are wider than the
+  pane as it opens, 240. The head is then measured by itself: under 330 the
+  names stand as on the phone, and where even those do not fit one row, as
+  in the phone's drawer, they take two.
+*/
+.al-browser > .al-bar:first-child:has(> [role='tab']:nth-child(5)) {
+  container-type: inline-size;
+  flex-wrap: wrap;
+  block-size: auto;
+}
+
+.al-browser > .al-bar:first-child:has(> [role='tab']:nth-child(5)) > [role='tab'] {
+  block-size: 19px;
+}
+
+@container (max-width: 329px) {
+  .al-browser > .al-bar:first-child:has(> [role='tab']:nth-child(5)) > [role='tab'] {
+    flex-basis: auto;
+    padding-inline: 0;
+    letter-spacing: 0;
+  }
+}
+
+/*
   The browser in groups: what narrows the list, and the list. A list stands
   on its pane. The head of a list, with its search row, is laid out at the
   end of this file (`al-head`).
@@ -12097,4 +12121,10 @@ html.al-number-dragging * {
   .al-chain[data-upright] .al-add :is(.al-add__cell, .al-add__chain) > span {
     display: none;
   }
+}
+
+/* A stroke a carried visual is over: let go here, the visual is linked to it. */
+.al-surface .lm-stroke[data-visual-over] {
+  outline: 1px solid var(--lm-accent);
+  outline-offset: 1px;
 }

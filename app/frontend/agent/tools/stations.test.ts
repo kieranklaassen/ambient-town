@@ -147,6 +147,7 @@ const SENT_ON: Record<string, unknown> = {
   audition_effect_preset: { deviceId: 'tape-echo', preset: 'none' },
   note_on: { notes: [60] },
   play_notes: { notes: [{ note: 60, atSec: 0, durSec: 0.1 }] },
+  play_stroke_pass: { strokeId: 'none' },
 }
 
 describe('the stations as an agent reads them', () => {

@@ -141,6 +141,31 @@ describe('a stroke given chords', () => {
     expect(chordsShown(given)).toBe(given.chords)
   })
 
+  it('that stays on a pass stays on the same turn of its new chords, however long each lasts', () => {
+    // Kept on the second of two chords of four passes each: pass 6 of one round of eight.
+    const kept = { ...withChords(stroke(), { steps: [0, first], every: 4 }), stay: 5 }
+    expect(chordStepOnPass(kept, 0)).toBe(first)
+    // Each chord for eight passes, for two or for one: it is still on the second, as far into it as there is room.
+    for (const [every, stay] of [
+      [8, 9],
+      [2, 3],
+      [1, 1],
+    ]) {
+      const now = withChords(kept, { steps: [0, first], every })
+      expect(now.stay).toBe(stay)
+      expect(chordStepOnPass(now, 0)).toBe(first)
+    }
+    // Other chords that last as long leave the pass as it is: a longer list has the same turn, a shorter one its last.
+    expect(withChords(kept, { steps: [first, 0, first], every: 4 }).stay).toBe(5)
+    const third = { ...withChords(stroke(), { steps: [0, first, 0], every: 2 }), stay: 5 }
+    expect(withChords(third, { steps: [0, first], every: 2 }).stay).toBe(3)
+    // With no chords to take in turn there is one pass to be on.
+    expect(withChords(kept, undefined).stay).toBe(0)
+    expect(withChords(kept, { steps: [first], every: 4 }).stay).toBe(0)
+    // A stroke that does not stay has no word of it.
+    expect('stay' in withChords(stroke(), { steps: [0, first], every: 4 })).toBe(false)
+  })
+
   it('that plays a variant is on the chord its seed drew until a chord is said, its own included', () => {
     // A variant whose seed moved it to another chord, and one it left where it was.
     const amounts = { chords: 100 }

@@ -144,6 +144,10 @@ function Page({
           at={{ x: 100, y: 50 }}
           stroke={held}
           shift={shift}
+          seed={0}
+          pass={0}
+          onHearPass={() => {}}
+          onStay={() => {}}
           againHeld={againHeld}
           onAgain={spies.onAgain}
           vary={vary}
@@ -541,6 +545,10 @@ describe('StrokeMenu, Randomize', () => {
             at={{ x: 100, y: 50 }}
             stroke={stroke()}
             shift={0}
+            seed={0}
+            pass={0}
+            onHearPass={() => {}}
+            onStay={() => {}}
             onAgain={spies.onAgain}
             vary={VARY}
             onVary={() => {}}
@@ -1013,6 +1021,10 @@ describe('StrokeMenu, when the stroke changes under it', () => {
           at={{ x: 100, y: 50 }}
           stroke={held}
           shift={0}
+          seed={0}
+          pass={0}
+          onHearPass={() => {}}
+          onStay={() => {}}
           asksEnded={ended}
           onAgain={() => {}}
           vary={VARY}

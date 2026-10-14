@@ -39,6 +39,7 @@ import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS, factoryShift } from '@/audio/generated-sounds'
 import {
+  BEATS_PER_BAR,
   BEAT_SEC,
   TAP_GAP_MS,
   barBeatsOf,
@@ -53,6 +54,7 @@ import {
   type FieldGrid,
   type TimeBase,
   type TimeSignature,
+  roundBeat,
 } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
@@ -74,7 +76,6 @@ import {
   readStoredExportPasses,
   soundPasses,
   storeExportPasses,
-  strokeSounds,
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import { loadPackChains, loadPacks } from '@/audio/factory-packs'
@@ -181,6 +182,7 @@ import {
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
+import { visualLabel } from '@/visuals/model'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import { followHeldActions, type HeldAction } from './map-holds'
@@ -331,6 +333,7 @@ import { useAgentKey } from './use-agent-key'
 import { useAppPrivacy } from './use-app-privacy'
 import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
+import { useVisuals } from './use-visuals'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
 import { TimeCells, type PieceTimeControls } from './time-controls'
 import { useAudioOutput } from './use-audio-output'
@@ -369,6 +372,10 @@ import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
+import VisualBrowser from './visual-browser'
+import type { VisualDragPayload } from './visual-drag'
+import VisualPicture from './visual-picture'
+import type { TimelineVisuals } from './visuals-control'
 import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
 import { modeInputRefusal, recordRefusal, singRefusal } from './live-input-settings'
@@ -426,6 +433,7 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
+import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
 import {
   carriedNote,
   carryLifted,
@@ -534,7 +542,7 @@ const TAP_NOTE_MS = 2500
 /** How long the line that says what Again did stays: it is a sentence, where a tap's is two words. */
 const AGAIN_NOTE_MS = 4000
 /** What a line that passes is about: it stands where that has its place, under that name (`sayInPassing`). */
-type PassingLine = 'tap' | 'again' | 'chords' | 'merge' | 'split' | 'part' | 'loop'
+type PassingLine = 'tap' | 'again' | 'chords' | 'stay' | 'merge' | 'split' | 'part' | 'loop'
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -695,6 +703,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     seed,
     age,
     markers,
+    visuals: visualSet,
     bpm,
     bars,
     time: pieceTime,
@@ -1220,6 +1229,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Answer hears what is played while its answer has the floor; the keys that are down, by the note each plays.
   const answerHeard = useRef<((note: number, down: boolean) => void) | null>(null)
   const keysDown = useRef(new Map<number, number>())
+  // The visuals see a note played on the keys (`use-visuals.ts`, made further down).
+  const visualNote = useRef<(gain: number) => void>(() => {})
   const [noteRouter] = useState(
     () =>
       new NoteRouter({
@@ -1231,6 +1242,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }
           answerHeard.current?.(played, true)
           keysDown.current.set(noteId, played)
+          visualNote.current(gain ?? 0.7)
           // On a remote the key goes down on the main station, at that instrument's own level unless it came with one.
           // A sung note has a name no key has: there it is the key nearest to where it was sung.
           if (remotePresses.noteOn(noteId >= TUNED_NOTE_BASE ? played : noteId, gain)) return
@@ -1651,6 +1663,80 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
+  // The visuals: pictures that follow the music, kept in the piece (`visuals/model.ts`). The picture is worked
+  // out here once a frame, from the strokes at the playhead, what the master sounds like, the dials and the keys.
+  const onsetsOfSound = useCallback((sampleId: number) => shownInfo.get(sampleId)?.analysis?.onsetsSec, [shownInfo])
+  const visuals = useVisuals({
+    arrangement,
+    set: visualSet,
+    strokes: regions,
+    engineRef,
+    started,
+    playhead,
+    transportRef,
+    perform: perform.rig,
+    kindOf: kindOfSound,
+    onsetsOf: onsetsOfSound,
+    brushColours,
+    scheme,
+    silentSounds,
+    inputOpen,
+    storage: browserStorage(),
+  })
+  visualNote.current = visuals.note
+  const visualControl = visuals.control
+  // A visual on its way from the browser: the drawer steps aside for it as it does for a sound.
+  const [visualDrag, setVisualDrag] = useState<VisualDragPayload | null>(null)
+  useEffect(() => {
+    if (!visualDrag) return
+    const ended = () => setVisualDrag(null)
+    // On the way down: the Visuals section keeps its drop to itself, and a row that a drop takes off the page (the
+    // browser turns to Piece) never says its drag ended.
+    window.addEventListener('dragend', ended, true)
+    window.addEventListener('drop', ended, true)
+    return () => {
+      window.removeEventListener('dragend', ended, true)
+      window.removeEventListener('drop', ended, true)
+    }
+  }, [visualDrag])
+  // The picture fills the window until Escape: nothing else hears that key meanwhile.
+  const visualFull = visualControl.full
+  const setVisualFull = visualControl.setFull
+  useEffect(() => {
+    if (!visualFull) return
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setVisualFull(false)
+    }
+    window.addEventListener('keydown', leave, true)
+    return () => window.removeEventListener('keydown', leave, true)
+  }, [visualFull, setVisualFull])
+  const timelineVisuals = useMemo((): TimelineVisuals => {
+    const names = new Map<string, string>()
+    for (const visual of visualSet.list) {
+      if (visual.stroke === null) continue
+      const before = names.get(visual.stroke)
+      names.set(visual.stroke, before ? `${before}, ${visualLabel(visual)}` : visualLabel(visual))
+    }
+    return {
+      control: visualControl,
+      snapBeat: (beat) => roundBeat(snapSec(beat * BEAT_SEC) / BEAT_SEC),
+      linked: names,
+      onDrop: (payload, strokeId) => {
+        if ('visualId' in payload) {
+          // One the piece has: onto a stroke it is linked there; on the open field it stays as it is.
+          if (strokeId !== null) visualControl.link(payload.visualId, strokeId)
+          visualControl.select(payload.visualId)
+          return
+        }
+        const made = visualControl.add(payload.kind, strokeId === null ? {} : { stroke: strokeId }, payload.variation)
+        if (made) visualControl.select(made.id)
+      },
+    }
+  }, [visualSet, visualControl])
+
   // Loops that never line up: where each sound that loops at a length of its
   // own is, and the lanes the Realign readout lists. (Where they are moves
   // with the playhead, so the timeline asks for it as the playhead moves.)
@@ -1998,13 +2084,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const lanePasses = usePlayheadSelector(playhead, (_sec, elapsedSec) =>
     [...soundPasses(sounds, pass, elapsedSec)].join(' '),
   )
+  // The counted pass each sound's lane is on, by its sample id: what a stroke's chance, its chord and its passes are read on.
+  const lanePassOf = useMemo(
+    () =>
+      new Map(
+        lanePasses.split(' ').map((entry): [number, number] => {
+          const [sampleId, on] = entry.split(',')
+          return [Number(sampleId), Number(on)]
+        }),
+      ),
+    [lanePasses],
+  )
   const sittingOut = useMemo(() => {
-    const passes = new Map(
-      lanePasses.split(' ').map((entry): [number, number] => {
-        const [sampleId, on] = entry.split(',')
-        return [Number(sampleId), Number(on)]
-      }),
-    )
     const out = new Set<string>()
     for (const region of regions) {
       // Out of the performance: drawn as faint as one that sits a pass out.
@@ -2012,33 +2103,33 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         out.add(region.id)
         continue
       }
-      if (region.chance >= 1) continue
-      if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
+      // A stroke that stays (stroke-passes.ts) sounds on every pass, whatever its chance.
+      if (!strokeSoundsNow(region, lanePassOf.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
-  }, [regions, lanePasses, pass, seed, silentSounds])
+  }, [regions, lanePassOf, pass, seed, silentSounds])
   // How far the factory sounds are moved to sit in the piece's key: a chord is named in that key.
   const keyShift = factoryShift(scale)
   // The chord each stroke that takes chords in turn is on, on the pass its lane is in (stroke-chords.ts): the
   // stroke says it, with which of its turns that is. The engine reads the same pass for the audio it plays.
+  // A stroke that stays on a pass (stroke-passes.ts) says so in the same place: the chord it stays on, or that it stays.
   const chordTags = useMemo(() => {
     const tags = new Map<string, string>()
-    if (!regions.some((region) => region.chords)) return tags
-    const passes = new Map(
-      lanePasses.split(' ').map((entry): [number, number] => {
-        const [sampleId, on] = entry.split(',')
-        return [Number(sampleId), Number(on)]
-      }),
-    )
+    if (!regions.some((region) => region.chords || region.stay !== undefined)) return tags
     for (const region of regions) {
+      const kept = keptPlays(region)
+      if (kept) {
+        tags.set(region.id, kept.step === null ? 'stays' : `${cellPlays(kept, region.sampleId, keyShift)} stays`)
+        continue
+      }
       if (!region.chords) continue
-      const turn = chordTurnOnPass(region.chords, passes.get(region.sampleId) ?? pass)
+      const turn = chordTurnOnPass(region.chords, lanePassOf.get(region.sampleId) ?? pass)
       const step = region.chords.steps[turn]
       const name = chordNameOf(region.sampleId, step, keyShift) ?? chordStepWords(step)
       tags.set(region.id, region.chords.steps.length > 1 ? `${name} ${turn + 1}/${region.chords.steps.length}` : name)
     }
     return tags
-  }, [regions, lanePasses, pass, keyShift])
+  }, [regions, lanePassOf, pass, keyShift])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -3534,8 +3625,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Again takes a moment for a long sound that was not made ready: a second press meanwhile is let go, so each one is the next after the one before.
   const varyingRef = useRef(false)
 
-  /** Every audio a stroke plays, rendered and in the engine: its variant, and each of its chords (stroke-chords.ts). */
-  async function strokeAudioReady(stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'url'>): Promise<void> {
+  /** Every audio a stroke plays, rendered and in the engine: its variant, and each of its chords (stroke-chords.ts), or the one it stays on. */
+  async function strokeAudioReady(stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'url'>): Promise<void> {
     await Promise.all(
       strokeAudioIds(stroke).map((id) => {
         const variant = id === stroke.sampleId ? null : variantOf(id)
@@ -3682,6 +3773,110 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (drawn) void giveChords([{ id: stroke.id, chords: drawn }])
     else sayInPassing(chordsRefusal(stroke) ?? `"${stroke.name}" has one chord it can be put on.`, 'chords')
     return drawn
+  }
+
+  // The passes of a stroke, and Stay (stroke-passes.ts) ---------------------------------------------------------------
+
+  /**
+   * Plays what a stroke plays on a counted pass of its lane, once, beside the piece: the audio of that pass at the
+   * preview volume, from where the stroke enters its sound. A pass the stroke sits out has nothing to hear.
+   */
+  function hearStrokePass(stroke: SampleRegion, on: number) {
+    const plays = strokeOnPass(stroke, on, arrangement.snapshot.seed)
+    if (!plays.sounds) {
+      sayInPassing(`"${stroke.name}" sits pass ${on + 1} out: there is nothing to hear.`, 'stay')
+      return
+    }
+    // On a remote the audio is the main station's, and so is the hearing of it: what stops an audition stops it there.
+    if (remotePresses.auditionPass(stroke.id, on + 1)) return
+    const variant = plays.audio === stroke.sampleId ? null : variantOf(plays.audio)
+    void playSample(
+      { id: plays.audio, name: stroke.name, url: variant ? variantUrl(stroke.url, variant) : stroke.url },
+      // A stroke that plays backwards is heard forwards here, from the top of its sound.
+      stroke.reversed ? 0 : stroke.offsetSec,
+    )
+  }
+
+  // The newest ask for each stroke: one asked again while its audio was being made is let go for the newer.
+  const stayAsksRef = useRef({ count: 0, of: new Map<string, number>() })
+
+  /**
+   * Stay: keeps strokes each on a counted pass of its own lane, or with null lets one move again, in one undo step.
+   * The audio a stroke then plays is rendered first (the one chord it stays on, or every chord it takes in turn
+   * again), so a stroke that is sounding plays what it had until that is there. A line says what the stroke does
+   * now, or why nothing changed.
+   */
+  async function giveStay(asked: readonly { id: string; pass: number | null }[]) {
+    if (asked.length === 0) return
+    // On a remote the audio is the main station's to make: the ask goes there, a stroke at a time, by its id.
+    if (remotePresses.remotely()) {
+      // A pass the stroke cannot be kept on is said here, as where the station plays: the main station would only leave it be.
+      let why: string | null = null
+      for (const { id, pass: on } of asked) {
+        const stroke = on === null ? undefined : arrangement.strokes.find((each) => each.id === id)
+        const refused = stroke && on !== null ? stayRefusal(stroke, on, arrangement.snapshot.seed) : null
+        if (refused) {
+          why ??= refused
+          continue
+        }
+        remotePresses.send('set_stroke_stay', on === null ? { strokeIds: [id], stay: false } : { strokeIds: [id], pass: on + 1 })
+      }
+      if (why) sayInPassing(why, 'stay')
+      return
+    }
+    const piece = arrangement.piece
+    const pieceSeed = arrangement.snapshot.seed
+    const asks = stayAsksRef.current
+    const ask = (asks.count += 1)
+    for (const { id } of asked) asks.of.set(id, ask)
+    const madeFrom = new Map(arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+    const { given, refused } = strokesGivenStay(arrangement.strokes, asked, pieceSeed)
+    const rendered = await Promise.all(
+      given.map(async (stroke) => {
+        try {
+          await strokeAudioReady(stroke)
+          return stroke
+        } catch {
+          // A stroke whose audio could not be made stays as it is.
+          return null
+        }
+      }),
+    )
+    const newest = (id: string) => asks.of.get(id) === ask
+    const taking = new Map(rendered.flatMap((stroke) => (stroke && newest(stroke.id) ? [[stroke.id, stroke] as const] : [])))
+    for (const { id } of asked) if (newest(id)) asks.of.delete(id)
+    // The strokes may have changed while the audio was made: only one that still plays what it played takes the stay.
+    if (arrangement.piece !== piece) return
+    const took: SampleRegion[] = []
+    const next = arrangement.strokes.map((stroke) => {
+      const to = taking.get(stroke.id)
+      const was = madeFrom.get(stroke.id)
+      if (!to || !was || !playsAsWhenAsked(stroke, was)) return stroke
+      const now = withStay(stroke, to.stay)
+      took.push(now)
+      return now
+    })
+    if (took.length > 0) arrangement.commit(next, took.some((stroke) => stroke.stay !== undefined) ? 'Stay' : 'Let it move')
+    if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
+    // A stroke that changed while the audio was made (an undo, another hand) stays as it now is, and nothing is said of it.
+    const said =
+      took.length === 1
+        ? `"${took[0].name}" ${stayLine(took[0], keyShift)}.`
+        : took.length > 1
+          ? took.every((stroke) => stroke.stay !== undefined)
+            ? `${took.length} strokes stay, each on its pass.`
+            : `${took.length} strokes move again from pass to pass.`
+          : (refused[0]?.why ?? (rendered.some((stroke) => stroke === null) ? 'The audio of that pass could not be made.' : null))
+    if (said) sayInPassing(said, 'stay')
+  }
+
+  /** Stay from Find: the selected stroke is kept on the pass its lane is on, or let move again where it stays. */
+  function staySelected() {
+    if (!selected) {
+      sayInPassing('Stay is a stroke\'s: select one first.', 'stay')
+      return
+    }
+    void giveStay([{ id: selected.id, pass: stayOf(selected) === undefined ? (lanePassOf.get(selected.sampleId) ?? pass) : null }])
   }
 
   // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
@@ -5311,6 +5506,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
     onStrokeChords: () => openSelectedStrokeMenu(),
+    onStrokeStay: () => staySelected(),
     soundInHand: grainsOpenable?.name ?? null,
     onSoundWindow: openSoundInHand,
     bpm,
@@ -5989,6 +6185,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The part of them that is selected, where one is: any other selection lets go of it.
     selectedPart: range,
     selectedMarkerId: selectedMarker?.id ?? null,
+    visuals: { section: visualControl.sectionShown, full: visualControl.full, selectedId: visualControl.selectedId, drawn: visualControl.drawn },
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
     activeSound,
@@ -6340,6 +6537,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
     setAgentModel: async (id) => agentKey.key?.setModel(id),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
+    selectVisual: visualControl.select,
+    showVisuals: (show) => {
+      if (show.section !== undefined) visualControl.setSectionShown(show.section)
+      if (show.full !== undefined) visualControl.setFull(show.full)
+    },
     saveNow,
     newSession: saved.startNew,
     listSessions: saved.refresh,
@@ -6761,7 +6963,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : tapNote.of === 'loop' ? 'loop-note' : 'tap-note'}
+          data-testid={`${tapNote.of}-note`}
           {...(tapNote.of === 'loop'
             ? infoProps(
                 'Loop selection',
@@ -6799,6 +7001,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             ? infoProps(
                 'Chords',
                 'The chords of a stroke were set. This line says which chords it now takes in turn and how many passes each lasts, or why it took none, and goes after a moment.',
+              )
+            : tapNote.of === 'stay'
+            ? infoProps(
+                'Stay',
+                'Stay in a stroke\'s menu kept the stroke on one of its passes, or let it move again. This line says what the stroke now plays on every pass, or that it moves from pass to pass again, or why nothing changed, and goes after a moment.',
               )
             : tapNote.of === 'again'
             ? infoProps(
@@ -7340,6 +7547,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         />
         {/* After the windows a sound is worked on in: it asks about a sound that was just laid, over whatever is open. */}
         <LoopOfferWindow offer={loopOffer} byTempo={byTempo} bpm={bpm} onAnswer={answerLoop} />
+        {visualFull && (
+          // Over the whole window: a click anywhere on it, or Escape, brings the page back.
+          <div className="fixed inset-0 z-[400] cursor-pointer bg-black" onClick={() => setVisualFull(false)} data-testid="visual-full-picture" data-map-skip="">
+            <VisualPicture
+              frameAt={visuals.pieceFrameAt}
+              label="The picture of the visuals, filling the window"
+              fps={60}
+              always
+              className="h-full w-full"
+              info={infoProps('Picture', 'The picture of the visuals, filling the window. A click on it, or Escape, brings the page back.')}
+            />
+          </div>
+        )}
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -7578,7 +7798,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
          </div>
         </header>
 
-        {layout.browser === 'drawer' && !sampleDrag && (
+        {layout.browser === 'drawer' && !sampleDrag && !visualDrag && (
           // Beside the drawer the field shows through: a press there closes the drawer and paints nothing.
           <button
             type="button"
@@ -7593,7 +7813,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         <SampleBrowser
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
-            layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
+            layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag || visualDrag ? 'al-drawer--away' : ''}` : ''
           }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
             layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
           }`}
@@ -7721,6 +7941,31 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onPreview={factory.previewChain}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
+            />
+          }
+          visuals={
+            <VisualBrowser
+              control={visualControl}
+              picture={
+                <VisualPicture
+                  frameAt={visuals.frameAt}
+                  label="The picture of the visuals"
+                  still={visualFull}
+                  className="h-full w-full"
+                  testId="visual-picture"
+                  info={infoProps(
+                    'Picture',
+                    infoText(
+                      'The picture the visuals of this piece make, as it follows the music: the strokes at the playhead, what the master sounds like, the dials of the perform deck, the keys and the live input.',
+                      'While a style is picked under Styles it shows that style alone. Full fills the window with it.',
+                    ),
+                  )}
+                />
+              }
+              strokeName={(strokeId) => regions.find((region) => region.id === strokeId)?.name ?? null}
+              selectedStrokeId={selected?.id ?? null}
+              beatsPerBar={BEATS_PER_BAR}
+              onDragChange={setVisualDrag}
             />
           }
           localSamples={remoteSounds?.lists.local ?? localSamples}
@@ -7984,6 +8229,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onPlain={() => arrangement.plainStart()}
             />
           }
+          visuals={timelineVisuals}
           markers={{
             list: markers,
             selectedId: selectedMarker?.id ?? null,
@@ -8053,7 +8299,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
-              selectedChords={selected?.chords ? chordsLine(selected, keyShift) : null}
+              selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, keyShift)}`}` : null}
               vary={{
                 amounts: vary,
                 onChange: changeVary,
@@ -8552,6 +8798,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             at={strokeMenu.at}
             stroke={menuStroke}
             shift={keyShift}
+            seed={seed}
+            pass={lanePassOf.get(menuStroke.sampleId) ?? pass}
+            onHearPass={(on) => hearStrokePass(menuStroke, on)}
+            onStay={(on) => void giveStay([{ id: menuStroke.id, pass: on }])}
             asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
             several={menuSeveral ? chosen.length : 1}

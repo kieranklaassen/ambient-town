@@ -1,0 +1,229 @@
+# Visuals
+
+Visuals are pictures that follow the music. A piece can have up to 24 of
+them. Each is placed as a sound is: drawn for a stretch of the piece, or for
+the whole of it, in a section of the timeline, or linked to a stroke, where
+it shows while that stroke sounds. What a visual draws is its kind: one of
+forty styles, which paint, or one of four bends, which work on what was
+painted before them. Each has a few knobs, and a knob can follow something in
+the music.
+
+They are part of the piece: saved with it, undone with it, and carried by a
+saved session with the strokes.
+
+## Where they are
+
+The browser pane has a fifth tab, **Visuals**.
+
+| Part | What it has |
+|---|---|
+| The picture | The piece's picture as it is now, at the top of the tab (16:9). While a row of Styles is picked it shows that style alone |
+| **Full** | The picture fills the window. Escape or a click brings the page back |
+| **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
+| **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
+| **Styles** | Every style under its group (Dots, Worlds, Gradients, Earth and sky) and the four bends, with a search. A click on a row shows it alone in the picture; **Add** adds it for the whole piece |
+
+The **Visuals section** is a lane under the ruler of the timeline with four
+rows. A visual that is not linked to a stroke has a block there: over the
+whole piece, or over its own stretch. A visual in a lower row is drawn over
+the ones above it; the bends come after everything that paints, whatever row
+they are in.
+
+## Ways to place one
+
+| To | Do |
+|---|---|
+| Draw it for the whole piece | **Add** in Styles. It takes the first free row of the section |
+| Draw it for a stretch | Drag a row of Styles onto a row of the section. It is 16 beats long at first; drag the block to move it, an end of it to make it longer or shorter (a quarter of a beat is the shortest), and double-click it for the whole piece |
+| Link it to a stroke | Drag a row of Styles onto a stroke, or pick a visual in Piece, select a stroke and press **Link** |
+| Move one the piece already has | Drag its row in Piece onto the section or onto a stroke |
+| Remove one | **Remove** in Piece, or **Delete** with its block selected |
+
+A visual in the section comes in over a beat at the start of its stretch and
+goes out over a beat at its end. A linked one shows as far as its stroke
+sounds: it rises with the stroke's fade in and rings on with it.
+
+A link is to the stroke's id. A stroke that is removed takes its visual with
+it, and undo brings both back. A stroke that is cut, or laid again by an edit
+that gives its parts new ids, passes its visual on to the first new stroke of
+the same sound that lies where it lay (`carryVisualLinks`). A visual whose
+stroke was gone already, as in a piece that comes back from a build without
+visuals where the stroke was removed, stays in Piece as "on a stroke that is
+gone" until it is removed or linked again.
+
+## Styles, bends, palette and grain
+
+A **style** paints, and adds its light to what is there. Each has two
+variations, a and b, which are two pictures of the same idea, and says in the
+list what it draws and what in the music it follows (`visuals/styles.ts`; the
+shader of each is `visuals/shaders/<id>.glsl`). A style's id is saved in
+pieces, so it is never renamed and never given another picture.
+
+A **bend** draws nothing and works on what the visuals before it drew:
+
+| Bend | What it does | Knobs |
+|---|---|---|
+| Trails | What was on the screen stays a while and fades | Length, Push |
+| Mirror | Folds the picture left onto right, and further up top onto bottom | Fold |
+| Spin | Turns the whole picture round its middle | Turn |
+| More grain | Lays more film grain over the picture for its stretch | Amount |
+
+Two things lie over every visual of a piece alike. The **palette** (16 of
+them, Soft until one is picked) takes the vividness down and can fold the
+whole colour wheel onto one arc of it, so that every colour lands in one
+family and still differs from its neighbours (`visuals/palettes.ts`). The
+**grain** is how much film grain lies over the picture, from 0 to 1.
+
+## Knobs, and what they follow
+
+Every style has the same four knobs:
+
+| Knob | What it does | On a new visual |
+|---|---|---|
+| Level | How much of the visual shows; at nothing it is not drawn | 0.9 |
+| Size | How close the picture is: low is far off and small, high is near and large | 0.5 |
+| Glow | How much light and movement the picture has | 0.7, following the Energy dial |
+| Colour | Turns every colour round the colour wheel; in the middle they are the colours of the sounds | 0.5 |
+
+A knob stands where it is put, from 0 to 1, or it **follows** a source. A
+knob that follows is moved by its source, and where it stands says how far:
+
+    knob now = value × (0.15 + 1.35 × source)
+
+So with its source at rest the knob shows a little, and with the source full
+it can go past where it was put (the result is held between 0 and 1). The one
+exception is the place in the piece, which runs the knob from nothing at the
+start of the piece to where it was put at the end: `value × place`.
+
+| Source | What it is |
+|---|---|
+| Whole mix | How loud everything is together |
+| Its stroke | How loud the stroke the visual is linked to is now; nothing for a visual that is not linked |
+| Low, Mid, High | The low, the middle and the high part of what is heard |
+| Drones, Pads, Textures, Melodies | The loudest sound of that kind now |
+| Hits | One shots, beats and cues: full on a hit, gone in half a second |
+| Cues | A cue fired from the perform deck, falling over a second |
+| Keys | Notes played on the keys |
+| Live input | The microphone or whatever else comes in |
+| Energy, Space, Tone | The three dials of the perform deck |
+| Place in the piece | Where the playhead is, from the start of the piece to its end |
+
+Every source is 0 to 1 and already smooth.
+
+## How the picture is fed
+
+Once a frame the page reads the piece and the music and works out what every
+visual is handed (`visuals/desk.ts`, `visuals/follow.ts`). Two things feed
+it.
+
+- **The piece itself.** The strokes that stand at the playhead say how loud
+  each is painted, of which kind (drone, pad, texture, melodic, or a hit) and
+  in which colour. That is known whether or not anything plays, and it is
+  what tells one stroke from another, since the engine has no meter for a
+  single stroke. A stopped piece still shows its picture at the playhead. A
+  sound that is muted, or left out of the scene that is in play, reads as
+  silent.
+- **What is heard.** While the piece plays and audio runs, the level and the
+  spectrum of the master (`visuals/ear.ts`, a tap of its own, sixteen bands
+  from 40 Hz to 14 kHz) say how loud the whole really is and where its
+  energy sits. The ear is on the master only while the piece has visuals or a
+  style is being looked at.
+
+With them go the three dials of the perform deck, a cue fired there, notes
+played on the keys, and the level of the live input while one is open. From
+all of it the frame is made (`visuals/frame.ts`): the visuals in the order
+they are drawn, each with its knobs where they stand this moment, the
+palette and the grain. A frame is plain data, and the picture in the browser
+and the one that fills the window are painted from the same one.
+
+A style picked in Styles is drawn with the same signals while the piece
+plays, so it shows what it would do in this piece. While the piece stands
+still, or has no strokes yet, a small stand-in piece plays for that row
+alone, never for the piece's own picture.
+
+## What it needs
+
+The picture is drawn with WebGL 2, in one context for the whole page
+(`visuals/rig.ts`); a style's shader is fetched and made the first time it is
+asked for. Where the browser has no WebGL 2 the picture says so in place of
+itself. The visuals can still be added, changed and removed there, and they
+are kept: a browser that has it draws them.
+
+## Where they are kept
+
+In the arrangement's document, under `score.meta.visuals`:
+
+    {
+      "palette": "soft",
+      "grain": 0.5,
+      "list": [
+        { "id": "visual-…", "kind": "dusk", "variation": 1,
+          "lane": 0, "beat": 16, "beats": 8,
+          "knobs": { "level": { "value": 0.9 }, "glow": { "value": 0.7, "follows": "energy" } } },
+        { "id": "visual-…", "kind": "ripples", "stroke": "<stroke id>",
+          "knobs": { … } }
+      ]
+    }
+
+- Places are in **beats** from the start of the piece, so a change of tempo
+  leaves a visual where it is in the music. `lane` is the row, from 0 at the
+  top. A visual with no `beats` is drawn for the whole piece.
+- A linked visual has `stroke`, the stroke's id, and no place of its own.
+- `variation` is written only for b; a knob's `follows` only when it follows
+  something.
+- Every change is **one undo step** (`Arrangement.setVisuals`), and a drag or
+  a turn of a knob is one step from press to release. A piece with no visuals
+  and the first palette and grain keeps no entry at all, which is every piece
+  saved before there were any.
+- An older build keeps the entry untouched and shows nothing of it. A kind
+  from a later build is kept as it was written, with its knobs, and is drawn
+  again by a build that has it.
+
+What is shown of the visuals is not the piece's: the section's switch is kept
+in the browser, and the picture filling the window and the visual that is
+picked are this visit's.
+
+## The agent
+
+Seven tools, all in `agent/tools/visuals.ts`. They make the same edits as the
+page, through the same model, and each call that changes the piece is one
+undo step. A visual is named by its number, counted from the first from 1,
+as the Piece list shows it.
+
+| Tool | What it does |
+|---|---|
+| `list_visual_styles` | What there is to draw with: the styles (with what each draws and follows), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits. `group` and `query` narrow the styles |
+| `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, what the page shows, and whether the picture can be drawn here |
+| `add_visual` | A new visual of a kind: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
+| `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
+| `remove_visual` | One visual, or all of them |
+| `set_visual_look` | The palette, the grain, or both |
+| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, and which visual is picked |
+
+An agent cannot see the picture. It picks a style by the words the list has
+for it, and reads what a knob follows rather than watching it move.
+`get_state` has the visuals in a line (how many, the palette, the grain, what
+is shown) once the piece has any. On a station in control mode all seven run
+on that station, against the piece it follows.
+
+In beats, `startBeat` counts from 0 at the start of the piece. A start that
+leaves no room before the end is refused with the length of the piece, and a
+length is held to the end.
+
+## The files
+
+| File | What it is |
+|---|---|
+| `app/frontend/visuals/model.ts` | The saved model and its pure edits |
+| `app/frontend/visuals/styles.ts`, `palettes.ts` | The styles and the palettes, with the words the list and the agent show |
+| `app/frontend/visuals/shaders/*.glsl`, `common.glsl`, `footer.glsl` | One shader a style |
+| `app/frontend/visuals/feed.ts`, `follow.ts`, `ear.ts` | The strokes as the visuals follow them, the signals worked out each frame, and the tap on the master |
+| `app/frontend/visuals/frame.ts`, `desk.ts` | One frame of the picture, and where a page's frames are made |
+| `app/frontend/visuals/rig.ts`, `stage.ts` | The WebGL context every style is drawn with, and the canvas a frame is painted on |
+| `app/frontend/pages/live/use-visuals.ts` | The page's visuals: the desk fed with the piece and what is heard, and what the page shows of them |
+| `app/frontend/pages/live/visuals-control.ts` | The edits as the page's controls make them, each one undo step |
+| `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |
+| `app/frontend/pages/live/visual-lane.tsx` | The Visuals section of the timeline |
+| `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |
+| `app/frontend/pages/live/visual-drag.ts` | A visual on its way from the browser to the timeline |
+| `app/frontend/agent/tools/visuals.ts` | The agent's tools |

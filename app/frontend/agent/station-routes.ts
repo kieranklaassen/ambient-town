@@ -197,6 +197,12 @@ const STROKES = {
   vary_strokes: MAIN,
   // The audio of each chord is rendered where it sounds.
   set_stroke_chords: MAIN,
+  // What a stroke plays on the passes it is coming to is read off the piece this station follows.
+  list_stroke_passes: HERE,
+  // A pass is heard where the audio is.
+  play_stroke_pass: MAIN,
+  // The audio of the pass a stroke is kept on, and of each chord of one let move again, is rendered where it sounds.
+  set_stroke_stay: MAIN,
   remove_strokes: HERE,
   duplicate_strokes: HERE,
   erase_span: HERE,
@@ -225,6 +231,17 @@ const STROKES = {
   set_hand: HERE,
   // The hand thrown is this station's own, the one it shows. The throw is laid here as one edit, which is one step of the main station's history, and Scatter again asks that station to take that step back and no other.
   scatter_hand: HERE,
+} satisfies Record<string, ToolRow>
+
+// The visuals: pictures that follow the music, kept in the piece. Adding, changing and removing one are edits like a stroke's; what there is to draw with is the app's own, the same on every station; the tab, the section and the picture filling the window are this station's view.
+const VISUALS = {
+  list_visual_styles: HERE,
+  get_visuals: HERE,
+  add_visual: HERE,
+  update_visual: HERE,
+  remove_visual: HERE,
+  set_visual_look: HERE,
+  show_visuals: HERE,
 } satisfies Record<string, ToolRow>
 
 // The mixer and the chains. Both are switched off on a remote, and what they read (levels, meters, the devices as they stand) is the engine's.
@@ -402,6 +419,7 @@ const ROWS = {
   ...SOUNDS,
   ...PATCHES,
   ...STROKES,
+  ...VISUALS,
   ...MIX,
   ...PLAYING,
   ...INPUT,
@@ -636,8 +654,10 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.scatter': stands('scatter_hand'),
   // New in the hand makes a sound.
   'hand.new': stands('generate_sound'),
-  // The menu is this page's; what is set in it goes to the main station as set_stroke_chords.
+  // The menu is this page's; what is set in it goes to the main station as set_stroke_chords and set_stroke_stay.
   'stroke.chords': 'here',
+  // Stay for the selected stroke: the audio of the pass it is kept on is rendered where it sounds.
+  'stroke.stay': stands('set_stroke_stay'),
   // The two rows of a sound's menu, for the sound in hand: each opens a window the main station works.
   'sound.clean': stands('clean_sound'),
   'sound.pull': stands('pull_instrument'),

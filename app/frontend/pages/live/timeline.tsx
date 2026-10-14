@@ -53,6 +53,9 @@ import {
 } from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
+import { carriesVisual, readVisualDragData } from './visual-drag'
+import VisualLane, { VISUAL_ROW_PX, visualLaneRows } from './visual-lane'
+import type { TimelineVisuals } from './visuals-control'
 import {
   dragCopies,
   dragCopyLabel,
@@ -869,6 +872,8 @@ interface TimelineProps {
   emptyNote?: ReactNode
   /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
   markers?: TimelineMarkers
+  /** The visuals: their section under the ruler while it is shown, and the tag on a stroke that carries one. Left out, the timeline has neither. */
+  visuals?: TimelineVisuals
   className?: string
   style?: CSSProperties
 }
@@ -973,6 +978,7 @@ export default function Timeline({
   emptyLine,
   emptyNote,
   markers,
+  visuals,
   className = '',
   style,
 }: TimelineProps) {
@@ -2105,8 +2111,24 @@ export default function Timeline({
     },
   })
 
+  // The stroke a carried visual is over: it is marked on the element itself, so the field is not drawn again as the drag moves.
+  const visualOver = useRef<HTMLElement | null>(null)
+  function markVisualOver(element: HTMLElement | null) {
+    if (visualOver.current === element) return
+    visualOver.current?.removeAttribute('data-visual-over')
+    element?.setAttribute('data-visual-over', '')
+    visualOver.current = element
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    // A visual let go on a stroke is linked to it; on the open field it is the page's to place.
+    if (visuals && carriesVisual(event)) {
+      markVisualOver(null)
+      const carried = readVisualDragData(event.dataTransfer)
+      if (carried) visuals.onDrop(carried, strokeUnder(event.target)?.id ?? null)
+      return
+    }
     const payload = readSampleDragData(event.dataTransfer)
     const at = locate(event)
     if (!payload || !at) return
@@ -3171,12 +3193,29 @@ export default function Timeline({
             rowPx={rowPx}
             marked={regions.find((region) => region.id === selectedId) ?? null}
             corner={
-              markers && (
-                <MarkerCorner
-                  atPlayhead={markers.atPlayhead}
-                  onToggleAtPlayhead={markers.onToggleAtPlayhead}
-                />
-              )
+              <>
+                {markers && (
+                  <MarkerCorner
+                    atPlayhead={markers.atPlayhead}
+                    onToggleAtPlayhead={markers.onToggleAtPlayhead}
+                  />
+                )}
+                {visuals?.control.sectionShown && (
+                  <div
+                    // As high as the section beside it, so the marks under it stay level with the field's rows.
+                    className="shrink-0 overflow-hidden border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+                    style={{ height: visualLaneRows(visuals.control.set) * VISUAL_ROW_PX }}
+                    aria-hidden="true"
+                    data-testid="visual-corner"
+                    {...infoProps(
+                      'Visuals',
+                      'Heads the Visuals section beside it: what is shown over a stretch of the piece. A visual linked to a stroke is not here, it shows with its stroke.',
+                    )}
+                  >
+                    Visual
+                  </div>
+                )}
+              </>
             }
           />
         )}
@@ -3308,6 +3347,7 @@ export default function Timeline({
                 />
               )}
               {markers && !focus && <MarkerLane {...markers} />}
+              {visuals?.control.sectionShown && !focus && <VisualLane control={visuals.control} snapBeat={visuals.snapBeat} />}
               <div
                 ref={roomRef}
                 // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
@@ -3335,6 +3375,12 @@ export default function Timeline({
                     if (carriesEffect(event)) return
                     event.preventDefault()
                     event.dataTransfer.dropEffect = 'copy'
+                    // A visual says which stroke it would be linked to.
+                    if (visuals && carriesVisual(event)) markVisualOver(strokeUnder(event.target)?.element ?? null)
+                  }}
+                  onDragLeave={(event) => {
+                    const to = event.relatedTarget
+                    if (!(to instanceof Node) || !event.currentTarget.contains(to)) markVisualOver(null)
                   }}
                   onDrop={handleDrop}
                   onPointerDown={handleFieldPointerDown}
@@ -3404,6 +3450,7 @@ export default function Timeline({
                           selected={region.id === selectedId || (alsoSelected?.has(region.id) ?? false)}
                           sitsOut={sittingOut?.has(region.id) ?? false}
                           chord={chordTags?.get(region.id)}
+                          visual={visuals?.linked.get(region.id)}
                           cursor={
                             // The stroke a copy is carried from holds the pointer, and the copy is under it.
                             clipDrag.copyOf !== null && (region.id === clipDrag.copyOf || region.id === selectedId)

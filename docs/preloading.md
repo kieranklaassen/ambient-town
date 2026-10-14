@@ -341,7 +341,9 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   (`docs/stroke-chords.md`) are the stroke's variant, or its sound, put on
   each chord by name: audio of its own for each, rendered before the stroke
   takes the chords, 32 of them in a piece at the most, and none of them
-  written into a saved piece.
+  written into a saved piece. A stroke kept on one pass
+  (`docs/stroke-passes.md`) plays the one of them that pass is on, and the
+  piece holds that one alone for it.
 
 Vary opens at chords 40, speed 25, pattern 50 and touch 50 (`DEFAULT_VARY`).
 It opened at 10, 10, 10 and 25 until 2026-10-07, which read on the recipes

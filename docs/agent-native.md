@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-447 things a person can do: 434 an agent can do too, through 223 tools, and 13 only a person can.
+476 things a person can do: 463 an agent can do too, through 233 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -780,7 +780,11 @@ message.
 | Set how many passes a stroke stays on each of its chords | The stroke's menu, Chords, Every: 1, 2, 4 or 8 | `set_stroke_chords` | every, a whole number of passes of the stroke's lane (the loop, or the sound's own length where Repeats gave it one), counted from Stop. Send the steps with it. |
 | Draw chords nobody chose for a stroke | The stroke's menu, Chords, Random | `set_stroke_chords` | random: four chords the sound can stand on, the first its own, drawn from the piece's seed. Each press, and each call, draws others. |
 | Take the chords off a stroke | The stroke's menu, Chords, Reset | `set_stroke_chords` | Empty steps: the stroke plays the one chord its sound, or its variant, is on. |
-| Open a stroke's menu | A right-click on a stroke, with any tool in hand; a finger that rests on it for half a second, where a finger takes hold of strokes (the Select tool, or any tool once a pen has touched the screen and Pencil is lit); Chords on the selected stroke's row; Find, Chords of the selected stroke | `select_stroke`, `vary_strokes`, `update_strokes`, `remove_strokes`, `merge_strokes`, `split_strokes`, `set_stroke_chords`, `clean_sound`, `pull_instrument` | The menu is the person's way to things that each have a tool: Reverse, Mute and, in a piece read by BPM, Quantize (update_strokes), Split here (split_strokes), Merge (merge_strokes), Delete (remove_strokes), under Sound Clean audio and Pull instrument for the stroke's whole sound (clean_sound and pull_instrument with its soundId), under Randomize Again (vary_strokes), Vary (set_brush) and how often the stroke sounds (update_strokes), and the stroke's chords (set_stroke_chords). A right-click selects the stroke; on one of several selected it keeps them all. |
+| See what a stroke plays on the passes it is coming to | The stroke's menu, Passes: a right-click on a stroke, Chords on the selected stroke's row, or Find; the cells, each with its passes and what the stroke plays on them | `list_stroke_passes` | By stroke id. A cell is passes in a row that play the same, from the pass the stroke's lane is on, numbered as the screen numbers them: the chord's name for a stroke that takes chords in turn, "plays" for one with no chords of its own, "sits out" for passes a stroke left to chance sits out, and the same in a sentence. A stroke that plays the same on every pass has one cell. |
+| Hear what a stroke plays on one pass | The stroke's menu, Passes: a press on a cell | `play_stroke_pass` | pass, as the screen numbers it; left out, the pass the stroke's lane is on now. The audio of that pass plays once beside the piece, at the preview volume, from where the stroke enters its sound; stop_audition stops it. A pass the stroke sits out has nothing to hear, and the tool says so. The agent cannot hear; the person does. |
+| Keep a stroke on one pass: Stay | The stroke's menu, Passes, Stay: on the cell that was pressed, or with none pressed on the pass that sounds now; Find, Stay, for the selected stroke | `set_stroke_stay`, `list_strokes` | pass, counted on each stroke's own lane; left out, the pass that sounds now. The stroke then plays what that pass plays on every pass, and sounds on every pass: the menu says beside Passes what it stays on, and list_strokes says the same (stays). A pass the stroke sits out is not kept, and a stroke that plays the same on every pass has none to keep: each is listed under unchanged with why. Each press is an undo step; a call is one, for all its strokes. |
+| Let a stroke that stays move again | The stroke's menu, Passes, Stay, pressed while the stroke stays on the picked cell; Find, Stay, for a selected stroke that stays | `set_stroke_stay` | stay false, with no pass. The stroke takes its chords in turn again and sits out the passes its chance and the seed give it: it kept both while it stayed. The audio of each of its chords is rendered first, inside the piece's limit of chords of sounds. |
+| Open a stroke's menu | A right-click on a stroke, with any tool in hand; a finger that rests on it for half a second, where a finger takes hold of strokes (the Select tool, or any tool once a pen has touched the screen and Pencil is lit); Chords on the selected stroke's row; Find, Chords of the selected stroke | `select_stroke`, `vary_strokes`, `update_strokes`, `remove_strokes`, `merge_strokes`, `split_strokes`, `set_stroke_chords`, `list_stroke_passes`, `play_stroke_pass`, `set_stroke_stay`, `clean_sound`, `pull_instrument` | The menu is the person's way to things that each have a tool: Reverse, Mute and, in a piece read by BPM, Quantize (update_strokes), Split here (split_strokes), Merge (merge_strokes), Delete (remove_strokes), under Sound Clean audio and Pull instrument for the stroke's whole sound (clean_sound and pull_instrument with its soundId), under Randomize Again (vary_strokes), Vary (set_brush) and how often the stroke sounds (update_strokes), the stroke's passes, each to be heard (list_stroke_passes, play_stroke_pass), with Stay (set_stroke_stay), and the stroke's chords (set_stroke_chords). A right-click selects the stroke; on one of several selected it keeps them all. |
 | Open the menu of a sample in the list | A right-click on a row of the browser's samples, the menu key on the picked row, or under a finger the ⋯ cell on the row: Paint with it, Open its effects, Clean audio, Pull instrument, and Randomize | `set_brush`, `show_channel`, `clean_sound`, `pull_instrument` | The menu is the person's way to things that each have a tool: Paint with it (set_brush with the sound), Open its effects (show_channel with the sound), Clean audio (clean_sound with the sound), Pull instrument (pull_instrument with the sound), and Vary under Randomize (set_brush with vary). On a remote it has neither Clean audio nor Pull instrument: both are the main station's to work. Opening the menu leaves the brush as it is; Paint with it and Open its effects make the sound the brush, as a click and a double-click on its row do. |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke; a fill or a rise, which keeps time and ends, is laid once from the start, by Return and by add_strokes alike. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
@@ -827,6 +831,36 @@ message.
 | Make a new sound in the place of the one in hand | Focus mode, New; Find | `generate_sound`, `set_hand` | generate_sound with the kind of the slot, then set_hand with that slot and the new soundId. |
 | Drag a sound of the hand onto the field | Focus mode, a slot dragged with a finger, a pen or the mouse | `get_hand`, `add_strokes` | add_strokes with the soundId get_hand names. |
 | Leave a sketch without words in focus mode, so the hand fills it | Focus mode, a sketch's question, Hand | `get_hand`, `fill_sketch` | The shape names a kind and the hand's sound of that kind fills the sketch: fill_sketch with that soundId. A sketch given words is made as anywhere, and in focus mode its new sound then takes the slot of its kind. |
+
+### Visuals
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Open the Visuals tab of the browser: the picture of the piece, and what it is drawn with | Browser tabs, Visuals: the picture at its top, the Full and Section cells under it, then Piece and Styles | `show_visuals` | With tab, which also shows the browser where it was put away. The picture needs WebGL 2: where the browser has none, drawn is false in the answer, and the visuals can still be edited and are kept. |
+| See the visuals of the piece: which there are, where each is drawn and what its knobs follow | Browser, Visuals, Piece: the list, numbered from 1; the blocks of the Visuals section | `get_visuals` | An agent cannot see the picture: it reads what each visual draws and follows. get_state has the count, the palette and the grain in a line. |
+| Have the picture fill the window, and bring the page back | Browser, Visuals, the Full cell; Escape or a click brings the page back | `show_visuals` | With full. This visit's: not saved with the piece and no undo step. |
+| Show the Visuals section of the timeline, and put it away | Browser, Visuals, the Section cell: the section is a lane under the ruler | `show_visuals` | With section. Kept in this browser, not in the piece. add_visual and update_visual show it when they draw a visual for a stretch. |
+| Switch the Visuals tab between the visuals of the piece and the styles to draw with | Browser, Visuals: Piece and Styles | `get_visuals`, `list_visual_styles` | Which part is up is the person's view. The agent reads the piece's visuals with get_visuals and the styles and bends with list_visual_styles. |
+| Pick the palette the picture is shown in | Browser, Visuals, Piece: Palette | `set_visual_look` | With palette, one of the ids list_visual_styles gives. It lies over every visual alike. Saved with the piece, and an undo step. |
+| Set how much film grain lies over the picture | Browser, Visuals, Piece: Grain | `set_visual_look` | With grain, 0 to 1. Saved with the piece, and an undo step. |
+| Pick one of the visuals of the piece, so that its knobs show | Browser, Visuals, Piece: a row of the list; a click on its block in the Visuals section | `show_visuals`, `get_visuals` | With select, the visual's number; 0 picks none. The agent names a visual by its number and needs none picked. |
+| Turn a knob of a visual: Level, Size, Glow and Colour of a style, or the knobs a bend has | Browser, Visuals, Piece: the knobs under the picked visual | `update_visual` | knobs, each with knob and value, 0 to 1. One call is one undo step however many knobs it turns. |
+| Have a knob of a visual follow something in the music, or stay where it stands | Browser, Visuals, Piece: what a knob follows, beside the knob | `update_visual`, `list_visual_styles` | knobs with follows: a source list_visual_styles names, or "none". The knob is then moved by its source and where it stands says how far. Following its stroke takes a visual that is linked to one. |
+| Switch a visual between the two variations of its style, or give it another style | Browser, Visuals, Piece: the variation switch of the picked visual | `update_visual` | variation a or b; a bend has none. kind gives the visual another style or bend where it is, with its place and its link. |
+| Link a visual to the selected stroke, so that it shows while that stroke sounds | Browser, Visuals, Piece: Link, with a stroke selected on the field | `update_visual` | strokeId, an id from list_strokes: never by what is selected. A stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part. |
+| Unlink a visual from its stroke | Browser, Visuals, Piece: Unlink | `update_visual` | wholePiece true: it is then drawn in the Visuals section for the whole piece. With startBeat and lengthBeats it goes to a stretch of it instead. |
+| Have a visual drawn for the whole piece instead of a stretch of it | Browser, Visuals, Piece: Whole piece | `update_visual` | wholePiece true; row with it picks the row. |
+| Remove a visual from the piece, or all of them | Browser, Visuals, Piece: Remove | `remove_visual` | The visuals after it each count one lower. There is no one press for all of them by hand; all: true is one undo step. |
+| Search the visual styles, and read what each one draws and follows | Browser, Visuals, Styles: the search field, and the rows under each group | `list_visual_styles` | query takes words a style must all have; group lists one group, or the bends. |
+| Look at a style or a bend alone in the picture before adding it | Browser, Visuals, Styles: a click on a row shows it alone in the picture | `list_visual_styles`, `add_visual` | The look is the person's: an agent cannot see the picture, and no tool shows a style alone. list_visual_styles says in words what each style and each of its variations draws and what it follows; add_visual adds it for the person to see, and undo takes it back. |
+| Add the picked style or bend to the piece, drawn for the whole of it | Browser, Visuals, Styles: Add | `add_visual` | kind, with nothing said of where. A piece holds only so many: list_visual_styles says how many under limits. One undo step. |
+| Drag a style onto the Visuals section, to draw it for a stretch of the piece | Browser, Visuals, Styles: a row dragged onto a row of the section in the timeline | `add_visual` | row, startBeat and lengthBeats, in beats from 0 at the start of the piece; startBeat alone gives it the length a dropped one has. |
+| Drag a style onto a stroke, to link a new visual to it | Browser, Visuals, Styles: a row dragged onto a stroke on the field | `add_visual` | strokeId, an id from list_strokes. |
+| Drag one of the visuals of the piece from the list onto the section or onto a stroke | Browser, Visuals, Piece: a row dragged onto the Visuals section or onto a stroke on the field | `update_visual` | row, startBeat and lengthBeats put it on a stretch of the section; strokeId links it. |
+| Move the block of a visual in the Visuals section, and drag its ends to make its stretch longer or shorter | Visuals section: a block dragged along its row or to another row; an end of it dragged | `update_visual` | row, startBeat and lengthBeats; what is left out stays. As given: the snap is not applied. A length is held to the end of the piece. One undo step. |
+| Stretch the block of a visual over the whole piece | Visuals section: a double click on a block | `update_visual` | wholePiece true. |
+| Delete the selected block of a visual with the Delete key | Visuals section: Delete with a block selected | `remove_visual` | By the visual's number, never by what is selected. |
+| Nudge the selected block of a visual with the arrow keys | Visuals section: the arrow keys with a block selected | `update_visual` | The agent gives the row and the startBeat it should come to. |
 
 ### Mixing
 
@@ -1218,6 +1252,9 @@ message.
 | `update_strokes` | Edit strokes |  |
 | `vary_strokes` | Vary strokes again |  |
 | `set_stroke_chords` | Set the chords of strokes |  |
+| `list_stroke_passes` | List a stroke's passes | reads only |
+| `play_stroke_pass` | Play a pass of a stroke | needs audio |
+| `set_stroke_stay` | Keep strokes on a pass (Stay) |  |
 | `remove_strokes` | Delete strokes |  |
 | `duplicate_strokes` | Duplicate strokes |  |
 | `erase_span` | Erase part of the field |  |
@@ -1243,6 +1280,13 @@ message.
 | `deal_hand` | Deal the hand |  |
 | `set_hand` | Pick, hold or fill a slot of the hand |  |
 | `scatter_hand` | Scatter the hand on the field |  |
+| `list_visual_styles` | List the visual styles and bends | reads only |
+| `get_visuals` | Read the piece's visuals | reads only |
+| `add_visual` | Add a visual |  |
+| `update_visual` | Change a visual |  |
+| `remove_visual` | Remove a visual |  |
+| `set_visual_look` | Set the palette and grain of the picture |  |
+| `show_visuals` | Show the Visuals tab, section or full picture |  |
 
 ### Mixing
 
