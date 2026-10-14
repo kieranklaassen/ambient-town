@@ -378,6 +378,75 @@ describe('listen', () => {
     ])
   })
 
+  it('says the stretch in the piece\'s seconds while the loop is around a part of it', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    // The engine counts from the brace's start: it is pinned at its 1 s, which is 9 s on the piece.
+    const pinned = vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 1, iteration: 0 })
+    let during = -1
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 9 }, ([master]) => {
+      during = host.state().playheadSec
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    const heard = answer(outcome)
+    expect(during).toBe(9)
+    expect(heard.timeline).toEqual({
+      played: true,
+      fromSec: 9,
+      toSec: 10,
+      loopLengthSec: round(LOOP_LENGTH_SEC, 2),
+      loopBrace: { fromSec: 8, toSec: 12, lengthSec: 4 },
+    })
+    expect(heard.notes).toEqual(['The timeline was played for this and is stopped again where it stood.'])
+
+    // A stretch that runs over the brace's end comes round to the brace's start, not to 0.
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 3, iteration: 0 })
+    const over = await hear(made, { fromSec: 11 }, tone(440, -12), 2)
+    expect(over.timeline).toMatchObject({ fromSec: 11, toSec: 9 })
+    expect(over.notes).toEqual(['The timeline was played for this and is stopped again where it stood.'])
+  })
+
+  it('plays from the brace\'s start when fromSec lies outside the brace, and says so', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    // 4 s is as far from the brace's start as the brace is long: that is not the loop's own end.
+    const pinned = vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 0, iteration: 0 })
+    let during = -1
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 4 }, ([master]) => {
+      during = host.state().playheadSec
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    const heard = answer(outcome)
+    expect(during).toBe(8)
+    expect(heard.timeline).toMatchObject({ played: true, fromSec: 8, toSec: 9, loopBrace: { fromSec: 8, toSec: 12, lengthSec: 4 } })
+    expect(heard.notes).toEqual([
+      'fromSec 4 is outside the loop brace (8 to 12 s), so this was played from 8 s. set_loop_brace with whole true loops the whole piece again.',
+      'The timeline was played for this and is stopped again where it stood.',
+    ])
+
+    // With no brace the result names none, and the engine's seconds are the piece's.
+    await ok(host, 'set_loop_brace', { whole: true })
+    await engine.whenRendered()
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 4, iteration: 0 })
+    const whole = await hear(made, { fromSec: 4 }, tone(440, -12))
+    expect(whole.timeline).toEqual({ played: true, fromSec: 4, toSec: 5, loopLengthSec: round(LOOP_LENGTH_SEC, 2) })
+  })
+
+  it('says that a sound outside the brace is not heard, where one is silent under a brace', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 20, durationSec: 2, row: 4 }] })
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    const heard = await hear(made, { channel: 'sound', soundId: RAIN.id }, SILENCE)
+    expect(heard.silent).toBe(true)
+    expect(heard.notes[0]).toContain('The loop is around a part of the piece (timeline.loopBrace), and a stroke outside it is not heard')
+  })
+
   it('says that Stop comes back to where a paused piece stands', async () => {
     const made = await audioHost()
     const { host } = made

@@ -108,7 +108,12 @@ lie outside the brace, and a hint that says the way back.
 `get_state` and every transport tool name the brace as
 `transport.loopBrace` (`fromSec`, `toSec`, `lengthSec`, or `null` for the
 whole piece). `set_loop` is the switch alone. `seek` to a time outside the
-brace lands on the brace's start, and says where it landed.
+brace lands on the brace's start, and says where it landed. `listen` plays
+and measures the brace alone while one plays: the stretch it says it heard
+is in the piece's seconds, with the brace beside it (`timeline.loopBrace`),
+a `fromSec` outside the brace starts at the brace's start with a note that
+says so, and a sound that is silent there is told that a stroke outside the
+brace is not heard.
 
 ## What is left out
 
