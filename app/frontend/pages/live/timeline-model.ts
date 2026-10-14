@@ -53,6 +53,14 @@ export interface SampleRegion {
   startSec: number
   durationSec: number
   offsetSec: number
+  /**
+   * How far into its first repeat the stroke begins, in seconds of the sound
+   * as it plays: the piece after a cut that fell inside a repeat, which goes
+   * on from the cut and comes round to `offsetSec`, the top of what the
+   * stroke repeats. Only a stroke that repeats its sound has one
+   * (`settledPhase`); absent on a stroke that begins at the top.
+   */
+  phaseSec?: number
   sourceDurationSec: number | null
   fadeInSec: number
   fadeOutSec: number

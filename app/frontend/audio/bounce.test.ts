@@ -104,7 +104,9 @@ import {
   type RenderProgress,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
+import { Arrangement } from '@/pages/live/arrangement'
 import { mergeOps } from '@/pages/live/channel-merge'
+import { playedDocumentOf } from '@/pages/live/played-piece'
 import { regionToClip } from '@/pages/live/regions-to-clips'
 import { chordChoices, strokeAudioIds } from '@/pages/live/stroke-chords'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -123,6 +125,7 @@ import {
   type LiveEngine,
   type LiveEngineDeviceOptions,
 } from './live-engine'
+import { setPlayedLoop } from './loop-brace'
 import { midiToFrequency } from './midi'
 import { DEFAULT_BPM, setFieldTempo } from './tempo'
 import { MEDIUM_DEVICE, NO_VIBE, VIBE_META, vibeMedium, vibeRoom, type VibeSetting } from './vibes'
@@ -551,6 +554,120 @@ describe('captureMix', () => {
     const mix = captureMix(live)
     expect(mix.brushes[0].buffer).toBeNull()
     expect(undecodedSamples(mix)).toEqual([7])
+  })
+})
+
+// The page's engine plays the piece as its loop brace has it (`pages/live/played-piece.ts`): the strokes cut at
+// the brace's ends and laid from 0. A file is the piece, whatever the loop is around.
+describe('captureMix under a loop brace', () => {
+  afterEach(() => setPlayedLoop(null))
+
+  /** A stroke of a 10 s sound, 4 s long from the sound's start unless told otherwise. */
+  function stroke(id: string, startSec: number, overrides: Partial<SampleRegion> = {}): SampleRegion {
+    return {
+      ...createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec, sourceDurationSec: 10 }),
+      id,
+      durationSec: 4,
+      ...overrides,
+    }
+  }
+
+  /**
+   * The engine as the page builds it, on a piece of two sounds: of the first, a stroke across where the brace
+   * will start with a level line of its own, one inside the brace and one far outside it; of the second, one
+   * across the brace's end.
+   */
+  async function page() {
+    const arrangement = new Arrangement(undefined, { bracePlays: true })
+    arrangement.commit(
+      [
+        stroke('a', 6, { automation: [[0, 1], [1, 0]] }),
+        stroke('b', 9, { durationSec: 1 }),
+        stroke('c', 20),
+        stroke('z', 10, { sampleId: 8, name: 'Bell', url: '/bell.wav', row: 8 }),
+      ],
+      'Paint',
+    )
+    const { LiveEngine } = await import('./live-engine')
+    const ctx = createMockContext({ sampleRate: SAMPLE_RATE })
+    const live = await LiveEngine.create(
+      asAudioContext(ctx) as AudioContext,
+      { ...devices, register: (registry) => void standInFor(registry, MASTER_LIMITER), played: playedDocumentOf(arrangement) },
+      arrangement.document,
+    )
+    await live.loadSample(7, new ArrayBuffer(4))
+    await live.loadSample(8, new ArrayBuffer(4))
+    await live.whenRendered()
+    return { arrangement, live }
+  }
+
+  /** What a capture has of each sound that is the piece's: where its strokes lie, its lane and its level line. */
+  const ofThePiece = (live: LiveEngine) =>
+    captureMix(live).brushes.map(({ sampleId, clips, laneSec, automation }) => ({ sampleId, clips, laneSec, automation }))
+  const places = (clips: readonly Clip[]) => clips.map((placed) => [placed.id, placed.startSec, placed.durationSec, placed.offsetSec ?? 0])
+
+  it('captures the strokes of the whole piece where they were painted, not the ones the brace cut and moved', async () => {
+    const { arrangement, live } = await page()
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    // What the graph plays: the part inside the brace, from 0.
+    expect(places(brush(live, 7).track.clips.all())).toEqual([
+      ['a', 0, 2, 2],
+      ['b', 1, 1, 0],
+    ])
+    expect(places(brush(live, 8).track.clips.all())).toEqual([['z', 2, 2, 0]])
+
+    const mix = captureMix(live)
+    expect(mix.brushes.map((captured) => captured.sampleId)).toEqual([7, 8])
+    expect(places(mix.brushes[0].clips)).toEqual([
+      ['a', 6, 4, 0],
+      ['b', 9, 1, 0],
+      ['c', 20, 4, 0],
+    ])
+    expect(places(mix.brushes[1].clips)).toEqual([['z', 10, 4, 0]])
+    // The file runs to where the last stroke of the piece ends, well past the brace.
+    expect(arrangementEndSec(mix)).toBe(24)
+    expect(mix.brushes[0].buffer).toBe(live.sample(7)?.buffer)
+    expect(undecodedSamples(mix)).toEqual([])
+  })
+
+  it('captures the same strokes, lanes and level lines with a brace on as with none', async () => {
+    const { arrangement, live } = await page()
+    // Repeats gives a sound a lane of its own length, which is a length of the whole piece.
+    arrangement.setRealign('never')
+    await live.whenRendered()
+    const whole = ofThePiece(live)
+    // The first sound keeps the field's length; the second comes round a little later each pass.
+    expect(whole[0].laneSec).toBeUndefined()
+    expect(whole[1].laneSec).toBeGreaterThan(LOOP_LENGTH_SEC)
+    expect(whole[0].automation.length).toBeGreaterThan(0)
+
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    // The graph under the brace has no lane of its own length, and of the level line only what lies in the brace.
+    expect(live.brushTracks().map(({ track }) => track.loopLengthSec ?? null)).toEqual([null, null])
+    expect(brush(live, 7).automation.breakpoints).not.toEqual(whole[0].automation)
+    expect(ofThePiece(live)).toEqual(whole)
+
+    // Moved, the same again; and with the brace off the graph is the piece and says the same of itself.
+    arrangement.loopAround(20, 24)
+    await live.whenRendered()
+    expect(ofThePiece(live)).toEqual(whole)
+    arrangement.loopWhole()
+    await live.whenRendered()
+    expect(live.wholePiece).toBeNull()
+    expect(ofThePiece(live)).toEqual(whole)
+  })
+
+  it('is a copy under a brace too: an edit of the piece afterwards does not reach it', async () => {
+    const { arrangement, live } = await page()
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    const mix = captureMix(live)
+    arrangement.commit([], 'Clear')
+    await live.whenRendered()
+    expect(mix.brushes[0].clips).toHaveLength(3)
+    expect(mix.brushes[0].automation.length).toBeGreaterThan(0)
   })
 })
 

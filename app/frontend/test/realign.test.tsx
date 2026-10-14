@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { REALIGN_CHOICES, REALIGN_LABELS } from '@/audio/realign'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import RealignField, { laneLengthLabel, meetsTitle, realignLine, realignTitle } from '@/pages/live/realign-field'
+import { LOOP_WHOLE_HOW } from '@/pages/live/loop-selection'
+import RealignField, { laneLengthLabel, meetsTitle, realignInfo, realignLine, realignTitle } from '@/pages/live/realign-field'
 import Transport from '@/pages/live/transport'
 
 import { undescribedControls } from './info-coverage'
@@ -113,6 +115,58 @@ describe('Repeats on the bar above the ruler', () => {
     expect(screen.queryByTestId('realign-meets')).toBeNull()
   })
 
+  it('is locked while the loop is around a part of the piece, says why and the way back, and has no meeting to count down to', () => {
+    // With no brace the choice is the piece's to make, and the lanes meet in a while.
+    renderBar({ realign: '10m', playhead: createPlayheadStore(18.6), meetsEverySec: 600 })
+    expect(cell().disabled).toBe(false)
+    expect(screen.queryByTestId('realign-meets')).not.toBeNull()
+    cleanup()
+
+    renderBar({ realign: '10m', braced: true, playhead: createPlayheadStore(18.6), meetsEverySec: 600 })
+    expect(cell().disabled).toBe(true)
+    // What is chosen is kept, and shown: it is the whole piece's again once the brace is off.
+    expect(cell().textContent).toBe(REALIGN_LABELS['10m'])
+    expect(cell().dataset.realign).toBe('10m')
+    const title = cell().closest('[title]')?.getAttribute('title')
+    expect(title).toBe(realignTitle('10m', true, true))
+    expect(title).toContain('waits while the loop is around a part of the piece')
+    expect(title).toContain(LOOP_WHOLE_HOW)
+    expect(resolveInfo(cell(), document.body)).toEqual({ title: 'Repeats', text: realignInfo('10m', true, true) })
+    expect(resolveInfo(cell(), document.body)?.text).toContain('Locked while the loop is around a part of the piece')
+    expect(screen.queryByTestId('realign-meets')).toBeNull()
+    // A press on it opens nothing.
+    fireEvent.click(cell())
+    expect(screen.queryByTestId('realign-list')).toBeNull()
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('closes when a brace is put around a part under it, and stays closed when the loop is the whole piece again', () => {
+    const view = render(<RealignField realign="1h" onChange={vi.fn()} loopEnabled playhead={createPlayheadStore()} meetsEverySec={32} />)
+    const bar = (braced: boolean) =>
+      view.rerender(<RealignField realign="1h" onChange={vi.fn()} loopEnabled braced={braced} playhead={createPlayheadStore()} meetsEverySec={32} />)
+    fireEvent.click(cell())
+    expect(screen.queryByTestId('realign-list')).not.toBeNull()
+    bar(true)
+    expect(screen.queryByTestId('realign-list')).toBeNull()
+    expect(cell().disabled).toBe(true)
+    bar(false)
+    expect(screen.queryByTestId('realign-list')).toBeNull()
+    expect(cell().disabled).toBe(false)
+    expect(cell().getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('says the loop is off, and nothing of the brace, where both lock it', () => {
+    renderBar({ realign: '1h', loopEnabled: false, braced: true })
+    expect(cell().disabled).toBe(true)
+    const title = cell().closest('[title]')?.getAttribute('title')
+    expect(title).toContain('needs the loop on')
+    expect(title).not.toContain('around a part')
+    const text = resolveInfo(cell(), document.body)?.text
+    expect(text).toContain('Locked while the loop is off')
+    expect(text).not.toContain('around a part')
+    expect(screen.queryByTestId('realign-meets')).toBeNull()
+  })
+
   it('is not on the header, which has no room for it', () => {
     render(
       <Transport transport="stopped" playhead={createPlayheadStore()} loopEnabled onTransportChange={vi.fn()} onLoopEnabledChange={vi.fn()} />,
@@ -133,6 +187,35 @@ describe('what the bar says', () => {
     expect(realignTitle('8h', true)).toContain('8 hours')
     expect(realignTitle('never', true)).toContain('Repeats never')
     expect(realignTitle('never', false)).toContain('loop on')
+  })
+
+  it('says that the choice waits under a loop brace, whatever is chosen, and how to loop the whole piece again', () => {
+    for (const choice of REALIGN_CHOICES) {
+      expect(realignTitle(choice, true, true), choice).toBe(
+        `Repeats waits while the loop is around a part of the piece: every sound comes round with that part. ${LOOP_WHOLE_HOW}`,
+      )
+    }
+    // Left unsaid, there is no brace: each choice says what it always did.
+    expect(realignTitle('8h', true)).toBe(realignTitle('8h', true, false))
+    expect(realignTitle('8h', true, false)).toContain('8 hours')
+    // With the loop off there is nothing to come round to, brace or none: that is said first.
+    expect(realignTitle('8h', false, true)).toBe(realignTitle('8h', false))
+    expect(realignTitle('8h', false, true)).toContain('needs the loop on')
+  })
+
+  it('says in the info view why the choice is locked: the loop off, or a brace around a part, and never both', () => {
+    const braced = realignInfo('1h', true, true)
+    expect(braced).toContain('Locked while the loop is around a part of the piece: every sound comes round with that part, and the choice is kept for the whole piece.')
+    expect(braced).toContain(`${LOOP_WHOLE_HOW}.`)
+    expect(braced).not.toContain('Locked while the loop is off')
+    // With no brace nothing is locked.
+    expect(realignInfo('1h', true)).toBe(realignInfo('1h', true, false))
+    expect(realignInfo('1h', true)).not.toContain('Locked')
+    // The loop off wins: a brace waits with it.
+    const off = realignInfo('1h', false, true)
+    expect(off).toBe(realignInfo('1h', false))
+    expect(off).toContain('Locked while the loop is off')
+    expect(off).not.toContain('around a part')
   })
 
   it('says what to expect before any lane has a length of its own', () => {

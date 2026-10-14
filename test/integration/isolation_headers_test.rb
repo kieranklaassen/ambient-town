@@ -28,7 +28,7 @@ class IsolationHeadersTest < ActionDispatch::IntegrationTest
     assert_match "max-age", response.headers["Cache-Control"]
   end
 
-  # The public place's pages and the radio's stand in front of early access, and a piece's
+  # The public place's pages and the radio's are pages of their own, not the instrument's, and a piece's
   # audio leaves by the app or by the server in front of it. All of them are answers of the app's.
   test "the public place's page, the radio's and a piece's audio carry them too, whichever way the audio is sent" do
     held = PublishedPiece.root

@@ -15,7 +15,8 @@ module RadioAddress
   # site's own host: its list, the audio and the covers of the pieces it plays, the file of
   # a playable piece it plays live, and the health check. The audio has to come from the
   # page's own address: a browser hands sound from another one to the page's mix as silence.
-  OWN = %r{\A/(?:radio/pieces|square/[a-z0-9-]+/(?:audio|piece|cover|cover-small)|up)\z}
+  # The picture its head names for a link's preview is answered there too.
+  OWN = %r{\A/(?:radio/pieces|square/[a-z0-9-]+/(?:audio|piece|cover|cover-small)|welcome\.jpg|up)\z}
 
   class << self
     # As a route constraint: the request came to the radio's address.

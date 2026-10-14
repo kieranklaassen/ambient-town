@@ -415,6 +415,17 @@ function instrumentState(live: LiveEngine, states: PluginStates, moved: Moved): 
   }
 }
 
+/** One sound's strokes, lane length and level line as the piece's own score has them (`LiveEngine.wholePiece`). */
+function brushInPiece(piece: Score, sampleId: number): { clips: readonly Clip[]; laneSec: number | null; breakpoints: readonly Breakpoint[] } {
+  const track = piece.tracks.find((candidate) => candidate.id === brushTrackName(sampleId))
+  const lane = piece.lanes.find((candidate) => candidate.id === brushLaneId(sampleId))
+  return {
+    clips: track?.kind === 'audio' ? track.clips : [],
+    laneSec: track?.kind === 'audio' ? (track.loopLengthSec ?? null) : null,
+    breakpoints: lane?.breakpoints ?? [],
+  }
+}
+
 /**
  * Reads the mix off the running engine. Synchronous, so it is one moment of
  * it; `states` is what `capturePluginStates` read just before.
@@ -423,6 +434,9 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
   // The master's effects alone: the stages the engine keeps among them are built again by the render's own engine.
   const master = live.masterEffects
   const moved = movedIn(live)
+  // Under a loop brace the graph plays a part of the piece, cut out and laid from 0. A file is the piece:
+  // where each stroke lies, each sound's lane and its level line are then read off the piece itself.
+  const whole = live.wholePiece
   // A performance is not the piece: with the Space dial turned, the plate still reads as the mix it was composed at.
   const masterEffects = effectsOf(master.inserts, 0, states, moved)
   // Where the vibe's medium stands among them: behind as many of the effects that go across as it is behind on the graph.
@@ -440,20 +454,22 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
       effects: effectsOf(live.clips.strip.inserts, 0, states, moved),
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
+      const scored = whole ? brushInPiece(whole, sampleId) : null
       const { clips, variants, missing } = playedVariants(
         sampleId,
-        track.clips.all(),
+        scored ? scored.clips : track.clips.all(),
         (variant) => live.sample(variant)?.buffer ?? null,
       )
       const channel = live.channelStrip(sampleId)
+      const laneSec = scored ? scored.laneSec : track.loopLengthSec
       return {
         sampleId,
-        ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
+        ...(laneSec != null ? { laneSec } : {}),
         buffer: live.sample(sampleId)?.buffer ?? null,
         clips,
         ...(variants.length > 0 ? { variants } : {}),
         ...(missing.length > 0 ? { missing } : {}),
-        automation: automation.breakpoints.map((point) => ({ ...point })),
+        automation: (scored ? scored.breakpoints : automation.breakpoints).map((point) => ({ ...point })),
         strip: stripState(track.strip),
         effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved),
         ...(channel?.shared ? { channel: channel.channel } : {}),

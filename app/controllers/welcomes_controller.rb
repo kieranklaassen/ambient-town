@@ -1,14 +1,12 @@
-# What a visitor is shown before they have been let in: what the instrument is, and where
-# to leave an address for an invite. It stands in front of early access and asks for
-# nothing. It is the one page rendered on the server (app/frontend/ssr/ssr.tsx). It says the
-# same to everyone but for three things: the piece on the field of its first picture, which
-# is drawn by lot for each visit, whether the visitor has been let in, and whether they can
-# have the Mac app. A rendering is kept for each of those and handed out again: it is found
-# by everything the page was handed (InertiaRails::SSRRenderer), so a page that links to the
-# download is never the one kept for a visitor the download is not for.
+# The landing page: what the instrument is, and where to leave an address for an invite.
+# It is behind early access with the rest of the site, at an address of its own, and asks
+# for no sign-in. It is rendered on the server (app/frontend/ssr/ssr.tsx). It says the same
+# to everyone but for two things: the piece on the field of its first picture, which is
+# drawn by lot for each visit, and whether there is a Mac app to download. A rendering is
+# kept for each of those and handed out again: it is found by everything the page was
+# handed (InertiaRails::SSRRenderer), so a page that links to the download is never the one
+# kept for a site that has none.
 class WelcomesController < InertiaController
-  include MacAppForAnyone
-
   TITLE = "Ambient Town: paint sound onto a slow loop"
   DESCRIPTION = "An instrument for ambient music, in the browser and on the Mac. Paint sounds onto a looping field: " \
     "each one sounds under the brush, stays where you put it, and comes round with every pass."
@@ -17,34 +15,33 @@ class WelcomesController < InertiaController
   # page counts round whatever number it is given, so the draw is made here without the file.
   PIECES = 20
 
-  # On a site that is the owner's alone the code and the sign-in stand in front of this page
-  # as they do in front of every other: it has no landing page.
-  allow_without_early_access unless: :owner_only?
+  # On a site that is the owner's alone the sign-in stands in front of this page as it does
+  # in front of every other.
   allow_unauthenticated_access unless: :owner_only?
   layout "welcome"
   inertia_config ssr_enabled: true, ssr_cache: true
   before_action :keep_to_one_address
 
   def show
-    # The last page asked for decides where the code leads (EarlyAccessGate). This one names
-    # none, so the code given from here opens the instrument. It is forgotten only where it
-    # was written: taking it from a session that has none would start one, and a reader that
-    # keeps no cookies (a link's preview, a crawler) would be sent one with every page.
-    session.delete(:return_to_after_early_access) if session.key?(:return_to_after_early_access)
-    render inertia: "welcome/show", props: { inside: early_access?, piece: rand(PIECES), macApp: mac_app }
+    render inertia: "welcome/show", props: { piece: rand(PIECES), macApp: mac_app }
   end
 
   private
-    # Where the Mac app is downloaded, for a visitor who can have it: there is a disk image,
-    # and it is for anyone or the visitor has been let in. Anyone else is told only that the
-    # app exists. The table is asked last, and not at all for a stranger the app is not for.
+    # Where the Mac app is downloaded, once there is a disk image. Whoever reads this page is
+    # past early access, and so is someone the app is for. Until there is an image the page
+    # says only that the app exists.
     def mac_app
-      { url: download_path } if may_have_mac_app? && DesktopBuild.latest
+      { url: download_path } if DesktopBuild.latest
     end
 
-    # The page is words and pictures, sent whole, and it is read by more than browsers: what
-    # makes the preview of a link calls itself whatever it likes, a Safari of ten years ago
-    # among them. All of them get the page.
+    # Someone sent a link to this page is brought back to it by the code.
+    def after_early_access_url
+      welcome_url
+    end
+
+    # The page is words and pictures, sent whole. Where the site asks for no code it is read
+    # by more than browsers: what makes the preview of a link calls itself whatever it likes,
+    # a Safari of ten years ago among them. All of them get the page.
     def for_any_browser?
       true
     end

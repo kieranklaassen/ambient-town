@@ -188,6 +188,13 @@ describe('Proposals', () => {
       // And back: the ghost that was proposed, to the last digit.
       proposals.tempoChanged(60, 120)
       expect(proposals.snapshot.waiting[0].stroke).toEqual(ghost)
+      // One that begins partway into a repeat begins as many beats into it.
+      const partway = timed({ id: 'partway', durationSec: 2 * LENGTH, phaseSec: LENGTH / 4 })
+      proposals.propose([{ stroke: partway, note: 'from a cut' }], 'Claude Code')
+      proposals.tempoChanged(120, 60)
+      expect(proposals.snapshot.waiting.find((each) => each.id === 'partway')!.stroke).toMatchObject({ offsetSec: LENGTH / 2, phaseSec: LENGTH / 2, durationSec: 4 * LENGTH })
+      proposals.tempoChanged(60, 120)
+      expect(proposals.snapshot.waiting.find((each) => each.id === 'partway')!.stroke).toEqual(partway)
       // Faster makes it shorter.
       proposals.tempoChanged(120, 240)
       expect(proposals.snapshot.waiting[0].stroke).toMatchObject({

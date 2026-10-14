@@ -756,6 +756,62 @@ describe('Arrangement', () => {
     expect(arrangement.redo()).toBe(false)
   })
 
+  it('reads a stroke that begins partway into a repeat back as it was written, forwards and reversed, through a save', () => {
+    const arrangement = new Arrangement()
+    // Each repeats 8.5 s of the 10 s sound and begins 3 s into a repeat: the piece after a cut inside one.
+    const strokes = [
+      stroke({ durationSec: 20, phaseSec: 3, fixedLength: true }),
+      stroke({ id: 'b', startSec: 30, durationSec: 20, phaseSec: 3, reversed: true, fixedLength: true }),
+      // Shorter than a repeat, across the top of the sound.
+      stroke({ id: 'c', startSec: 60, durationSec: 6, phaseSec: 3, fixedLength: true }),
+    ]
+    arrangement.commit(strokes, 'Split stroke')
+    expect(arrangement.strokes).toEqual(strokes)
+    const [a, b, c] = track(arrangement.score, 7).clips
+    // The clip enters the part it repeats that far in; where the part starts, and the phase, ride in its meta.
+    expect(a).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    expect(a.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(b).toMatchObject({ reversed: true, offsetSec: 3, loop: true, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(c).toMatchObject({ offsetSec: 4.5, durationSec: 6, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.serialize()).toBe(arrangement.serialize())
+    // A clip that says its phase and not where its part starts is read by the part it loops.
+    const bare = parseScore(arrangement.serialize())
+    delete (track(bare, 7).clips[0].meta!.paint as Record<string, unknown>).off
+    expect(new Arrangement(bare).strokes[0]).toMatchObject({ offsetSec: 1.5, phaseSec: 3 })
+    // A stroke with no phase carries neither word, as before.
+    const plain = new Arrangement()
+    plain.commit([stroke({ durationSec: 20 })], 'Paint')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('phase')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('off')
+  })
+
+  it('keeps a phase only on a stroke that comes round: one committed that does not enters the sound there instead', () => {
+    const arrangement = new Arrangement()
+    // 5.5 s are left of its first repeat: 4 s of stroke end before the sound comes round.
+    arrangement.commit([stroke({ durationSec: 4, phaseSec: 3 })], 'Paint')
+    expect(arrangement.strokes[0]).toMatchObject({ offsetSec: 4.5, durationSec: 4 })
+    expect('phaseSec' in arrangement.strokes[0]).toBe(false)
+    const [clip] = track(arrangement.score, 7).clips
+    expect(clip).toMatchObject({ offsetSec: 4.5 })
+    expect(clip).not.toHaveProperty('loop')
+    expect(clip.meta?.paint).not.toHaveProperty('phase')
+    // Committing the same stroke again is no step: the phase is part of what a stroke is.
+    const repeating = stroke({ durationSec: 20, phaseSec: 3, fixedLength: true })
+    arrangement.commit([repeating], 'Split stroke')
+    const steps = arrangement.snapshot.canUndo
+    arrangement.commit([{ ...repeating }], 'Split stroke')
+    expect(arrangement.strokes[0]).toEqual(repeating)
+    arrangement.commit([{ ...repeating, phaseSec: 2 }], 'Edit')
+    expect(arrangement.strokes[0].phaseSec).toBe(2)
+    expect(steps).toBe(true)
+    arrangement.undo()
+    expect(arrangement.strokes[0].phaseSec).toBe(3)
+  })
+
   it('reversing a stroke is one undo step, and turning it back leaves the clip as it was', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke(), stroke({ id: 'b', startSec: 10, durationSec: 20 })], 'Paint')
@@ -766,8 +822,10 @@ describe('Arrangement', () => {
     // The one that plays once keeps its part of the source: seconds 1.5 to 5.5.
     expect(a).toMatchObject({ reversed: true, offsetSec: 1.5 })
     expect(a.meta?.paint).toMatchObject({ off: 4.5 })
-    // The one that repeats now cycles over the first 8.5 s instead of the last.
-    expect(b).toMatchObject({ reversed: true, offsetSec: 0, loopStartSec: 0, loopEndSec: 8.5 })
+    // The one that repeats now cycles over the first 8.5 s instead of the last. It ended 3 s into a repeat
+    // (20 s over repeats of 8.5), so it begins 3 s short of the top: 5.5 s into the part, played the other way.
+    expect(b).toMatchObject({ reversed: true, offsetSec: 5.5, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 5.5 })
 
     arrangement.undo()
     expect(arrangement.serialize()).toBe(before)
@@ -4492,6 +4550,25 @@ describe('strokes of a sound that keeps time', () => {
       durationSec: LENGTH,
       meta: { paint: { off: LENGTH / 2, bpm: 60 } },
     })
+  })
+
+  it('take a phase along with the tempo, as they take an offset', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    // Twice round the last three quarters of the pulse, beginning a quarter of it into a repeat.
+    const round = timed({ durationSec: 2 * LENGTH, phaseSec: LENGTH / 4, fadeInSec: 0, fadeOutSec: 0 })
+    arrangement.commit([round], 'Split stroke')
+    expect(byId(arrangement, 'p')).toEqual(round)
+    arrangement.setTempo(60)
+    expect(byId(arrangement, 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      offsetSec: LENGTH,
+      loopStartSec: LENGTH / 2,
+      loopEndSec: 2 * LENGTH,
+      meta: { paint: { off: LENGTH / 2, phase: LENGTH / 2, bpm: 60 } },
+    })
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes.find((each) => each.id === 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
   })
 
   it('take every variant of the sound along: its length goes with the tempo as the sound’s does', () => {

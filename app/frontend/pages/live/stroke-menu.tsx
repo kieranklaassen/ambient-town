@@ -100,6 +100,10 @@ interface StrokeMenuProps {
   onSplit?: () => void
   /** The menu was asked for at a place on the stroke, and Split cuts there; otherwise it cuts at the playhead. */
   splitHere?: boolean
+  /** Put the loop brace around the stroke, the strokes selected with it, or the selected part (`loop-selection.ts`). Left out, the menu has no Loop. */
+  onLoop?: () => void
+  /** Why Loop is held, where it is: the loop is on around exactly this already. */
+  loopHeld?: string
   /** The stroke's chords as they now are to be: undefined for none of its own. */
   onChords: (chords: StrokeChords | undefined) => void
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
@@ -123,7 +127,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onChords, onRandom, sound, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onChords, onRandom, sound, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is. With a part selected they are about the part.
   const all = several > 1 && !part
   const these = all ? `${several} strokes` : ''
@@ -266,6 +270,26 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
           }}
           onPick={onSplit}
           testId="stroke-menu-split"
+        />
+      )}
+      {onLoop && (
+        <MenuItem
+          label={part ? 'Loop the part' : all ? `Loop ${these}` : 'Loop this stroke'}
+          keys={shortcutLabel('loop.toggle')}
+          held={loopHeld}
+          info={{
+            title: 'Loop selection',
+            text: infoText(
+              part
+                ? `Puts the loop brace around ${ofPart}, and switches the loop on: the timeline comes round on that stretch alone.`
+                : all
+                  ? `Puts the loop brace around the ${these} selected, from where the first starts to where the last ends, and switches the loop on: the timeline comes round on that stretch alone.`
+                  : 'Puts the loop brace around this stroke, from its start to its end, and switches the loop on: the timeline comes round on that stretch alone.',
+              'Nothing is taken off the field: what lies outside the brace stays where it is and is not heard while the loop is on. A double-click on the brace, on the ruler, loops the whole piece again. One undo step.',
+            ),
+          }}
+          onPick={onLoop}
+          testId="stroke-menu-loop"
         />
       )}
       {onMerge && (

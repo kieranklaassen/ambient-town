@@ -161,7 +161,9 @@ import { lanePlayheads } from './lane-playheads'
 import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { LoopOffers, answerLoopOffer } from './loop-offer'
+import { LOOP_WHOLE_HOW, loopMove, loopNote, loopsAround, selectionSpan } from './loop-selection'
 import { LoopOfferWindow } from './loop-offer-window'
+import { playedDocumentOf } from './played-piece'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { isLocalFileOf, type LocalFileName } from './local-folder'
@@ -521,7 +523,7 @@ const TAP_NOTE_MS = 2500
 /** How long the line that says what Again did stays: it is a sentence, where a tap's is two words. */
 const AGAIN_NOTE_MS = 4000
 /** What a line that passes is about: it stands where that has its place, under that name (`sayInPassing`). */
-type PassingLine = 'tap' | 'again' | 'chords' | 'merge' | 'split' | 'part'
+type PassingLine = 'tap' | 'again' | 'chords' | 'merge' | 'split' | 'part' | 'loop'
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -673,6 +675,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     strokes: regions,
     sounds,
     loopEnabled,
+    brace,
     key: scale,
     chords: chordSetup,
     depth,
@@ -696,6 +699,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setStoredMark,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
+  // The piece as its loop brace has it, which is what the engine plays: the one document for the life of the page.
+  const playedDocument = useMemo(() => playedDocumentOf(arrangement), [arrangement])
   // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
   // below ask this first, and do it here where the station plays (`use-remote-presses.ts`).
   // Read by tempo, the page says bars and beats and the field has a grid; read by time it says seconds, as it always did.
@@ -914,6 +919,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   } = useAudioStart({
     engineRef,
     document: arrangement.document,
+    played: playedDocument,
     devices: pluginDevices,
     output: audioOutput.open,
     onEngine: adoptAudio,
@@ -1600,6 +1606,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     loopEnabled,
     bars,
     barBeats: barBeatsOf(pieceTime.signature),
+    playedFromSec: loopEnabled && brace ? brace.startSec : null,
+    playedToSec: loopEnabled && brace ? brace.endSec : null,
     onPlay: stopAuditions,
     linkRef,
     remote: remotePresses.remote?.status ?? null,
@@ -1622,8 +1630,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // own is, and the lanes the Realign readout lists. (Where they are moves
   // with the playhead, so the timeline asks for it as the playhead moves.)
   const laneHeads = useCallback(
-    (elapsedSec: number) => lanePlayheads(sounds, brushColours, elapsedSec),
-    [sounds, brushColours],
+    // Under a loop brace every sound comes round with the brace: no lane is anywhere of its own.
+    (elapsedSec: number) => (loopEnabled && brace ? [] : lanePlayheads(sounds, brushColours, elapsedSec)),
+    [sounds, brushColours, loopEnabled, brace],
   )
   const ownLanes: readonly RealignLane[] = useMemo(
     () =>
@@ -2702,7 +2711,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const grainsOpenable = useMemo(() => {
     if (selected) {
       const whole = selected.sourceDurationSec
-      const into = whole && whole > 0 ? Math.min(1, Math.max(0, selected.offsetSec / whole)) : 0
+      const into = whole && whole > 0 ? Math.min(1, Math.max(0, (selected.offsetSec + (selected.phaseSec ?? 0)) / whole)) : 0
       return { soundId: selected.sampleId, name: selected.name, at: selected.reversed ? 1 - into : into }
     }
     return brushSample ? { soundId: brushSample.id, name: brushSample.name, at: undefined } : null
@@ -2720,7 +2729,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     scale: () => scale,
     chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
     stroke: () =>
-      selected ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec, durationSec: selected.durationSec } : null,
+      selected
+        ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec + (selected.phaseSec ?? 0), durationSec: selected.durationSec }
+        : null,
     load: async (soundId) => {
       const url = sampleUrl(soundId)
       return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
@@ -4156,6 +4167,30 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     splitStrokes(playhead.get(), chosen.length > 0 ? new Set(chosen.map((stroke) => stroke.id)) : null, 'the playhead')
   }
 
+  /** What Loop Selection would be about now (`loop-selection.ts`): the selected part, or the selected strokes; null with nothing selected. */
+  const loopSpan = selectionSpan(range, chosen)
+
+  /** The loop brace goes around what is selected, with the loop on: the stroke's menu, and the key where it does not switch the loop. One undo step. */
+  function loopAroundSelected() {
+    if (!loopSpan) return
+    sayInPassing(loopNote(loopSpan, arrangement.loopAround(loopSpan.fromSec, loopSpan.toSec)), 'loop')
+  }
+
+  /**
+   * Loop Selection, as its key and Find ask for it, as Live's Mod+L: the brace goes around the selected part, or
+   * the selected strokes. With nothing selected, and with the loop on around that already, it is the loop's
+   * switch, as it was before there was a brace to move.
+   */
+  function loopSelected() {
+    if (loopMove(loopSpan, { brace, loopEnabled }, LOOP_LENGTH_SEC).kind === 'around') loopAroundSelected()
+    else arrangement.setLoopEnabled(!loopEnabled)
+  }
+
+  /** The loop is the whole piece again: a double-click on the brace, and Find. One undo step. */
+  function loopWholePiece() {
+    if (arrangement.loopWhole()) sayInPassing('The loop is the whole piece again.', 'loop')
+  }
+
   // What Copy or Cut took, strokes or a part of strokes: the app's own clipboard, kept while the page is open.
   const copiedStrokes = useRef<CopiedStrokes | null>(null)
 
@@ -4289,6 +4324,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
     // Another piece is no change of tempo: nothing more moves when the page is drawn with it.
     tempoSeen(arrangement.bpm)
+    // The piece that left may have had a loop brace, and its start was then the start of that: this one starts
+    // at the start of its own loop.
+    placePlayhead(0)
     // In a Link session with others in it, the session's tempo is the one that stays. A main
     // station's piece keeps the tempo it has there: a remote does not set it.
     if (own) linkRef.current?.fieldReplaced()
@@ -4966,7 +5004,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         void keep.keep()
         return
       case 'loop.toggle':
-        arrangement.setLoopEnabled(!loopEnabled)
+        loopSelected()
         return
       case 'history.undo':
         undoStep()
@@ -5252,6 +5290,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     click,
     onClick: () => changeClick(!click),
     loopEnabled,
+    braced: brace !== null,
+    onLoopWhole: loopWholePiece,
     strokeSelected: chosen.length > 0,
     partSelected: range !== null,
     agentBusy: agent.window.busy,
@@ -6686,8 +6726,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : 'tap-note'}
-          {...(tapNote.of === 'part'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : tapNote.of === 'loop' ? 'loop-note' : 'tap-note'}
+          {...(tapNote.of === 'loop'
+            ? infoProps(
+                'Loop selection',
+                infoText(
+                  'The loop brace was put around what is selected, or back around the whole piece. This line says how much of the piece the loop now comes round on, and goes after a moment. Nothing is taken off the field: what lies outside the brace is not heard while the loop is on.',
+                  keyLine('loop.toggle'),
+                  `${LOOP_WHOLE_HOW}.`,
+                ),
+              )
+            : tapNote.of === 'part'
             ? infoProps(
                 'Part of a stroke',
                 infoText(
@@ -7777,6 +7826,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           time={pieceTime}
           grid={grid}
           loopEnabled={loopEnabled}
+          brace={brace}
+          onLoopWhole={loopWholePiece}
           onBarsChange={changeBars}
           onSeek={placePlayhead}
           zoom={zoom}
@@ -7979,6 +8030,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 value: realign,
                 onChange: (next) => arrangement.setRealign(next),
                 loopEnabled,
+                braced: brace !== null,
                 playhead,
                 meetsEverySec,
                 lanes: ownLanes,
@@ -8491,6 +8543,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onMute={() => (menuPart || menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
             onDelete={() => (menuPart || menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
             onMerge={mergeSelected}
+            onLoop={loopAroundSelected}
+            loopHeld={loopsAround(loopSpan, { brace, loopEnabled }, LOOP_LENGTH_SEC) ? 'The loop is around this already.' : undefined}
             splitHere={strokeMenu.on !== undefined}
             onSplit={() => {
               // With a part selected the cuts are at its two ends, wherever the menu was asked for.
