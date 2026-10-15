@@ -15,6 +15,7 @@ import { Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieran
 import { useRef } from 'react'
 
 import { useListFade } from './list-fade'
+import { useRoom } from './part-room'
 import { LENT_WORDS, WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, type WayAsk, type WayListed } from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
 import { useWayDraft, type StrokeWayShown } from './use-way-draft'
@@ -44,11 +45,30 @@ const PASS_NOTE = 'A pass is one time round the stroke\'s lane.'
 
 /** A pass of the stroke's own way as it is drawn over the list, in pixels, where the line has the room. */
 const NOW_WIDE = 40
-/** The room that line has: under the settings in a tall bar, beside the list in a low one (`.al-ways` in application.css). */
-const SET_WIDE_SQUARE = 326
+/** A pass stays at least this wide: narrower than this its notes say nothing. */
+const LEAST_PASS = 10
+/**
+ * The room that line is drawn at for its first paint, before it is measured
+ * (`useRoom`): the settings' own width, over the list in a tall bar and
+ * beside it in a low one (`.al-ways` in application.css). The block gives its
+ * width to the chain (`randomize-block.tsx`), so the room it ends with is the
+ * measured one.
+ */
+const SET_WIDE_SQUARE = 228
 const SET_WIDE_FLAT = 250
 /** The gap between two passes of a picture (`.al-way-picture`). */
 const PASS_GAP = 2
+
+/**
+ * How wide one pass of the stroke's own way is drawn, where `room` pixels
+ * hold `passes` of them: as wide as lets every pass stand in one line, since
+ * a line that wraps costs the list a row of ways for nothing. Eight passes
+ * are narrower than four, and none goes under `LEAST_PASS`.
+ */
+export function passWide(room: number, passes: number): number {
+  if (passes < 1) return NOW_WIDE
+  return Math.max(LEAST_PASS, Math.min(NOW_WIDE, Math.floor((room - (passes - 1) * PASS_GAP) / passes)))
+}
 
 /** How many notes a sound is lent, in a word. */
 const LENT_COUNT: readonly (string | undefined)[] = [undefined, 'one', 'two', 'three']
@@ -65,16 +85,17 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   const { wayId, ownShown, order, holds, askedFar, next, aside, ask } = useWayDraft(stroke, shown, seed, onWay)
   const list = useRef<HTMLDivElement | null>(null)
   useListFade(list)
+  const set = useRef<HTMLDivElement | null>(null)
+  const room = useRoom(set)
   const none = shown.all.why
   const lent = shown.all.lent
   const farCells = wayId !== null && ownShown ? shown.far : []
   const farLit = askedFar ?? farCells.find((cell) => cell.lit)?.far
   const drawn = ownShown && passes && passes.length >= 2 ? passes : null
-  // As wide as lets every pass stand in one line: eight of them are narrower than four.
-  const nowWide = drawn ? Math.min(NOW_WIDE, Math.floor(((square ? SET_WIDE_SQUARE : SET_WIDE_FLAT) - (drawn.length - 1) * PASS_GAP) / drawn.length)) : NOW_WIDE
+  const nowWide = drawn ? passWide(room ?? (square ? SET_WIDE_SQUARE : SET_WIDE_FLAT), drawn.length) : NOW_WIDE
   return (
     <Group name="Way" note={aside} className="al-ways" data-square={square ? '' : undefined} data-testid="randomize-way">
-      <div className="al-ways__set">
+      <div ref={set} className="al-ways__set">
         <div className="al-ways__line">
           <PlainAction
             onClick={() => {

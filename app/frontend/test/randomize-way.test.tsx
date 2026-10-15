@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import RandomizeBlock from '@/pages/live/randomize-block'
+import { passWide } from '@/pages/live/randomize-way'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
 import { LENT_WORDS, strokesGivenWay, wayPassOnPass, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -303,6 +304,17 @@ describe('the Way part of Randomize', () => {
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 56px;')
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 0 1 auto;')
     expect(round8).not.toContain('max-height')
+  })
+
+  it('draws the stroke\'s own passes in one line of the room the settings have', () => {
+    // 7 passes in the 228 px the settings have upright, 8 in the 250 px they have lying flat: a line that
+    // wrapped would cost the list a row of ways for nothing.
+    expect(passWide(228, 7) * 7 + 6 * 2).toBeLessThanOrEqual(228)
+    expect(passWide(250, 8) * 8 + 7 * 2).toBeLessThanOrEqual(250)
+    // Few passes in a wide line stay as wide as a pass is drawn, and none goes under the least.
+    expect(passWide(700, 2)).toBe(40)
+    expect(passWide(20, 8)).toBe(10)
+    expect(passWide(228, 0)).toBe(40)
   })
 
   it('has an info text on every control, with a way on and with none', () => {
