@@ -127,6 +127,7 @@ function section(heading: string): string {
 const round8 = section('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')
 const round9 = section('/* --- The settings of a way draw no scroll bar either (round nine) --- */')
 const round10 = section('/* --- The ways a press sets stand first and are drawn to be pressed, the rest under what they lack (round ten) --- */')
+const round11 = section('/* --- A way pointed at is drawn over the list (round eleven) --- */')
 
 /** The declarations of the rule with this selector, in that section. */
 /** What one of that section's container queries asks for. */
@@ -408,6 +409,92 @@ describe('the Way part of Randomize', () => {
     expect(passWide(20, 8)).toBe(10)
   })
 
+  it("draws the way of the row pointed at over the list, in place of the stroke's own", () => {
+    const ways = pickable(strokeOf(phrase))
+    const one = ways.reduce((most, each) => (each.passes > most.passes ? each : most))
+    const other = ways.find((each) => each.id !== one.id)!
+    const wide = (part: Element) => Number(part.querySelector('svg.al-way-pass')!.getAttribute('width'))
+    const { container } = render(<Block start={strokeOf(phrase)} />)
+    // With no way set, the place over the list holds the line that says what to press, and draws nothing.
+    const place = container.querySelector('.al-ways__read')!
+    expect(place.contains(screen.getByTestId('randomize-way-pick'))).toBe(true)
+    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    // Pointed at, a row is drawn there, named, and larger than in its own row; the line that says what to press is kept, so its room is kept too.
+    fireEvent.pointerEnter(row(one.id))
+    const now = () => screen.getByTestId('randomize-way-now')
+    expect(now().dataset.pointed).toBe('')
+    expect(resolveInfo(now())?.title).toBe(`${one.name}: its passes`)
+    // The same passes as its own row has, drawn larger: a row draws what the way has to play on this stroke (`strokeListPictures`).
+    const asRow = (each: { id: string }) => row(each.id).querySelectorAll('svg.al-way-pass').length
+    expect(now().querySelectorAll('svg.al-way-pass')).toHaveLength(asRow(one))
+    expect(wide(now())).toBeGreaterThan(wide(row(one.id)))
+    expect(place.contains(screen.getByTestId('randomize-way-pick'))).toBe(true)
+    expect(resolveInfo(now())?.text).toContain('would play')
+    // Another row is drawn in its place, and nothing is drawn once the pointer is off the list.
+    fireEvent.pointerLeave(row(one.id))
+    fireEvent.pointerEnter(row(other.id))
+    expect(resolveInfo(now())?.title).toBe(`${other.name}: its passes`)
+    expect(now().querySelectorAll('svg.al-way-pass')).toHaveLength(asRow(other))
+    fireEvent.pointerLeave(row(other.id))
+    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    // A row come to by the keys is drawn the same (the keys are a move), and a held row with it: what it has to play is the few notes written for the list.
+    const lacking = shownOf(strokeOf(phrase)).all.families.flatMap((family) => family.ways).find((each) => each.why !== null)!
+    fireEvent.focus(row(lacking.id))
+    expect(resolveInfo(now())?.title).toBe(`${lacking.name}: its passes`)
+    expect(resolveInfo(now())?.text).toContain('notes written for the list')
+    fireEvent.blur(row(lacking.id))
+    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    // With a way set, that way is drawn there with no name of its own; a point draws the way pointed at over it, and a press leaves the stroke's own drawn.
+    fireEvent.click(row(one.id))
+    expect(now().dataset.pointed).toBeUndefined()
+    expect(resolveInfo(now())?.title).toBe(`${one.name}: its passes`)
+    expect(resolveInfo(now())?.text).toContain(`${one.passes} different passes`)
+    // A press scrolls the list under the pointer, so a row that says it is pointed at without the pointer having moved is not taken at its word: the way just set stays drawn.
+    fireEvent.pointerEnter(row(other.id))
+    expect(now().dataset.pointed).toBeUndefined()
+    expect(resolveInfo(now())?.title).toBe(`${one.name}: its passes`)
+    // The pointer moving is taken at its word.
+    fireEvent.pointerMove(row(other.id))
+    expect(now().dataset.pointed).toBe('')
+    expect(resolveInfo(now())?.title).toBe(`${other.name}: its passes`)
+    fireEvent.click(row(other.id))
+    expect(now().dataset.pointed).toBeUndefined()
+    // The row of the way that is on is left to the stroke's own way: the list's picture is drawn at the way's own default and counts at most four passes, and has no pass lit.
+    fireEvent.pointerMove(row(other.id))
+    expect(now().dataset.pointed).toBeUndefined()
+    expect(resolveInfo(now())?.title).toBe(`${other.name}: its passes`)
+    expect(resolveInfo(now())?.text).not.toContain('would play')
+    // Every state of that line says what it is, and says it in the room the Info view has.
+    for (const title of ['pointed', 'own']) {
+      if (title === 'pointed') fireEvent.pointerMove(row(one.id))
+      else fireEvent.pointerLeave(row(one.id))
+      expect(resolveInfo(now())!.text.length, title).toBeLessThanOrEqual(340)
+    }
+  })
+
+  it('reads a way and the line that says what to press in one place, which a point does not change the height of', () => {
+    // The two stand in one cell of a grid, so the place is as tall as the taller of them whichever is shown.
+    expect(rule('.al-ways__read', round11)).toContain('display: grid;')
+    // And never shorter than a way drawn at its widest: a way of eight passes is drawn narrower than one of two, and the place is not to change height between them.
+    expect(rule('.al-ways__read', round11)).toContain('min-block-size: 28px;')
+    expect(rule('.al-ways__read > *', round11)).toContain('grid-area: 1 / 1;')
+    expect(rule('.al-ways__read:has(.al-ways__now[data-pointed]) > .lm-hint', round11)).toContain('visibility: hidden;')
+    // And the place is as tall as the widest pass is drawn, so two ways of unlike numbers of passes do not change it either.
+    expect(rule('.al-ways__now', round11)).toContain('line-height: 0;')
+    // A bar a few cells high still has no room for the picture (round eight): nothing here takes that line's display back.
+    expect(rule('.al-ways__now', round11)).not.toContain('display:')
+    expect(css.slice(css.indexOf('@container randomize (max-height: 118px)'), css.indexOf('@container randomize (max-height: 118px)') + 120)).toContain('.al-ways__now')
+    // And there the words are all the place has, so they are not given up: the rule that gives them back is written with the whole of the hiding selector, since a query carries no weight of its own and `:has()` carries what it asks for.
+    const low = round11.slice(round11.indexOf('@container randomize (max-height: 118px)'))
+    expect(low).toContain('.al-ways__read:has(.al-ways__now[data-pointed]) > .lm-hint {\n    visibility: visible;')
+    expect(low).toContain('min-block-size: 0;')
+    // The place holding nothing holds no room either: between a press and the stroke taking the way there is neither picture nor words.
+    expect(rule('.al-ways__read:empty', round11)).toContain('min-block-size: 0;')
+    // The earlier rounds are as they were: a new rule is in its own section.
+    expect(round8).not.toContain('al-ways__read')
+    expect(round10).not.toContain('al-ways__read')
+  })
+
   it('has an info text on every control, with a way on and with none', () => {
     const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
     const { container } = render(<Block start={strokeOf(phrase)} />)
@@ -415,6 +502,11 @@ describe('the Way part of Randomize', () => {
     fireEvent.click(row(way.id))
     expect(undescribedControls(container)).toEqual([])
     expect(resolveInfo(screen.getByTestId('randomize-way-now'))?.text).toContain(`${way.passes} different passes`)
+    // And with a row pointed at, where that line draws the way pointed at instead.
+    const other = pickable(strokeOf(phrase)).find((each) => each.id !== way.id)!
+    fireEvent.pointerMove(row(other.id))
+    expect(screen.getByTestId('randomize-way-now').dataset.pointed).toBe('')
+    expect(undescribedControls(container)).toEqual([])
     cleanup()
     const held = render(<Block start={strokeOf(drone)} />)
     expect(undescribedControls(held.container)).toEqual([])
