@@ -11,7 +11,7 @@
 
 import { WAYS } from '@kieranklaassen/live-mix/dsp'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import RandomizeBlock from '@/pages/live/randomize-block'
+import { passWide, SET_WIDE_SQUARE } from '@/pages/live/randomize-way'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
 import { LENT_WORDS, strokesGivenWay, wayPassOnPass, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -29,7 +30,10 @@ import { undescribedControls } from './info-coverage'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const SEED = 7
 
@@ -112,7 +116,16 @@ const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
 // The rules of the round that gave the block its give ---------------------------------------------------------
 
 const here = dirname(fileURLToPath(import.meta.url))
-const round8 = readFileSync(join(here, '../entrypoints/application.css'), 'utf8').split('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')[1] ?? ''
+const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+/** One section of the stylesheet by its heading, up to the next heading: a rule of a later round is not this one's. */
+function section(heading: string): string {
+  const from = css.indexOf(heading)
+  if (from < 0) return ''
+  const next = css.indexOf('\n/* --- ', from + heading.length)
+  return next < 0 ? css.slice(from) : css.slice(from, next)
+}
+const round8 = section('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')
+const round9 = section('/* --- The settings of a way draw no scroll bar either (round nine) --- */')
 
 /** The declarations of the rule with this selector, in that section. */
 /** What one of that section's container queries asks for. */
@@ -121,10 +134,10 @@ function query(ask: string): string {
   return at < 0 ? '' : round8.slice(at, round8.indexOf('\n}', at))
 }
 
-function rule(selector: string): string {
+function rule(selector: string, where: string = round8): string {
   // At the start of a line: a rule inside a query is written with its own selector before this one.
-  const at = round8.indexOf(`\n${selector} {`)
-  return at < 0 ? '' : round8.slice(at, round8.indexOf('}', at))
+  const at = where.indexOf(`\n${selector} {`)
+  return at < 0 ? '' : where.slice(at, where.indexOf('}', at))
 }
 
 
@@ -303,6 +316,49 @@ describe('the Way part of Randomize', () => {
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 56px;')
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 0 1 auto;')
     expect(round8).not.toContain('max-height')
+    // The settings scroll too where the block is too narrow for them beside the list: no part of the bar draws a scroll bar.
+    expect(rule('.al-randomize-room .al-ways__set::-webkit-scrollbar', round9)).toContain('display: none;')
+  })
+
+  it('draws the stroke\'s own passes at the room the settings are measured at', async () => {
+    // jsdom lays nothing out and reports no resize: the settings are given a width, and whoever reads them is told.
+    const told = new Map<Element, () => void>()
+    class SaysWhenResized {
+      constructor(private watch: () => void) {}
+      observe(part: Element) {
+        told.set(part, this.watch)
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', SaysWhenResized)
+    const way = pickable(strokeOf(phrase)).reduce((most, each) => (each.passes > most.passes ? each : most))
+    const { container } = render(<Block start={strokeOf(phrase)} />)
+    fireEvent.click(row(way.id))
+    const set = container.querySelector<HTMLElement>('.al-ways__set')!
+    const drawn = () => [...screen.getByTestId('randomize-way-passes').querySelectorAll('svg')].map((each) => Number(each.getAttribute('width')))
+    // Two rooms the settings really take, neither of them the width drawn at before any is measured.
+    for (const room of [25 * way.passes, 15 * way.passes]) {
+      Object.defineProperty(set, 'clientWidth', { configurable: true, value: room })
+      await act(async () => void told.get(set)?.())
+      const wide = drawn()
+      expect(wide).toHaveLength(way.passes)
+      expect(new Set(wide).size).toBe(1)
+      const line = (each: number) => each * way.passes + (way.passes - 1) * 2
+      // The line stands in the room measured, and is as wide as does: a pass wider and it would wrap, costing the list a row.
+      expect(line(wide[0])).toBeLessThanOrEqual(room)
+      expect(line(wide[0] + 1)).toBeGreaterThan(room)
+    }
+    expect(drawn()[0]).toBeLessThan(passWide(SET_WIDE_SQUARE, way.passes))
+  })
+
+  it('draws a pass no wider than it is read at and no narrower than it is read', () => {
+    // A line of few passes in a wide room is not stretched: a pass is drawn at the size it is read at.
+    expect(passWide(700, 2)).toBe(40)
+    expect(passWide(228, 7)).toBe(30)
+    expect(passWide(250, 8)).toBe(29)
+    // A room too small for even the least wraps rather than drawing passes nothing can be read from.
+    expect(passWide(20, 8)).toBe(10)
   })
 
   it('has an info text on every control, with a way on and with none', () => {
