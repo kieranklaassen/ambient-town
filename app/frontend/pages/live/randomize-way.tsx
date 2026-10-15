@@ -125,10 +125,35 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   // picture written for the list at all (`wayExamplePictures`), and then the
   // line keeps what it had.
   const [pointed, setPointed] = useState<string | null>(null)
-  const pointedOwn = pointed === null ? undefined : here.get(pointed)
-  // The same test the row itself draws by: a way of one pass has nothing of its own to show.
+  // A press gives the settings of the way room over the list and the list
+  // scrolls to the row that is on, so another row can come to stand under a
+  // pointer that never moved, and the browser tells that row it is pointed
+  // at: the way just set would be drawn over at once by a way nobody asked
+  // for. So from a press until the pointer moves again, a row that says it is
+  // pointed at is not taken at its word; a move, a key and the pointer
+  // leaving the list are.
+  const still = useRef(false)
+  // The rows of another stroke are not pointed at: the part is not built anew
+  // when the selection changes, and a row can be taken from under the pointer
+  // without the pointer leaving it.
+  useEffect(() => {
+    setPointed(null)
+    still.current = false
+  }, [stroke.id])
+  // The row of the way that is on is left to the stroke's own way below: a
+  // way of `here` is drawn at its own default of how far it goes and at most
+  // four passes of it are counted (`strokeListPictures`), where the stroke's
+  // own picture is the true one, as its pips stand, with the pass that sounds
+  // lit.
+  const reads = pointed !== null && pointed !== wayId ? pointed : null
+  // What that row draws, by the row's own test: the way on the stroke's own
+  // notes where it can play them, a few notes written for the list where it
+  // cannot. A way of one pass has no picture written for the list at all
+  // (`wayExamplePictures`), and then the line keeps what it had.
+  const pointedWay = reads === null ? undefined : shown.all.families.flatMap((family) => family.ways).find((way) => way.id === reads)
+  const pointedOwn = reads !== null && pointedWay?.why === null ? here.get(reads) : undefined
   const pointedHere = pointedOwn && pointedOwn.length >= 2 ? pointedOwn : undefined
-  const pointedDrawn = pointed === null ? null : (pointedHere ?? wayExamplePictures(pointed))
+  const pointedDrawn = reads === null ? null : (pointedHere ?? wayExamplePictures(reads))
   const reading = pointedDrawn && pointedDrawn.length > 0 ? pointedDrawn : null
   const line = reading ?? drawn
   const nowWide = line ? passWide(room ?? (square ? SET_WIDE_SQUARE : SET_WIDE_FLAT), line.length) : NOW_WIDE
@@ -140,7 +165,15 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   useEffect(() => {
     asking.current = ask
   }, [ask])
-  const pick = useCallback((id: string) => asking.current({ id }), [])
+  const pick = useCallback((id: string) => {
+    still.current = true
+    asking.current({ id })
+  }, [])
+  const point = useCallback((id: string | null, moved = false) => {
+    if (moved) still.current = false
+    else if (id !== null && still.current) return
+    setPointed(id)
+  }, [])
   return (
     <Group name="Way" note={aside} className="al-ways" data-square={square ? '' : undefined} data-testid="randomize-way">
       <div ref={set} className="al-ways__set">
@@ -181,7 +214,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
               data-pointed={reading ? '' : undefined}
               data-testid="randomize-way-now"
               {...infoProps(
-                `${wayName(reading ? (pointed ?? '') : (wayId ?? ''))}: its passes`,
+                `${wayName(reading ? (reads ?? '') : (wayId ?? ''))}: its passes`,
                 reading
                   ? infoText(
                       pointedHere
@@ -194,7 +227,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
                       `What the selected stroke plays, one picture for each of its ${line.length} different passes, in the order of its pips: time runs left to right and pitch upward.`,
                       'A note in the accent is one the way wrote or moved, a faint one is a written note the pass leaves out.',
                       sounding === null ? '' : `The lit one, the ${wayPassWord(sounding)}, sounds now.`,
-                      'A row pointed at in the list is drawn here instead, so that a way can be read before it is pressed.',
+                      'A row pointed at in the list is drawn here instead.',
                     ),
               )}
             >
@@ -279,7 +312,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
           </div>
         )}
       </div>
-      <div ref={list} className="al-ways__list" data-testid="randomize-way-list">
+      <div ref={list} className="al-ways__list" onPointerLeave={() => point(null)} data-testid="randomize-way-list">
         {parts.can.length > 0 && (
           <div role="group" aria-label="Ways that can play this stroke" className="al-ways__part" data-testid="randomize-way-can">
             <span className="al-ways__part-name">
@@ -287,7 +320,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
               <span className="al-ways__part-count">{parts.can.length}</span>
             </span>
             {parts.can.map((each) => (
-              <WayRowCell key={each.id} way={each} on={wayId === each.id} drawn={here.get(each.id)} forAll={false} onPick={pick} onPoint={setPointed} />
+              <WayRowCell key={each.id} way={each} on={wayId === each.id} drawn={here.get(each.id)} forAll={false} onPick={pick} onPoint={point} />
             ))}
           </div>
         )}
@@ -295,7 +328,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
           <div key={group.lacks} role="group" aria-label={group.lacks} className="al-ways__part" data-held="" data-testid="randomize-way-lacks">
             <span className="al-ways__part-name">{group.lacks}</span>
             {group.ways.map((each) => (
-              <WayRowCell key={each.id} way={each} on={false} drawn={here.get(each.id)} forAll={group.lacks === NOT_FOR_STROKE} onPick={pick} onPoint={setPointed} />
+              <WayRowCell key={each.id} way={each} on={false} drawn={here.get(each.id)} forAll={group.lacks === NOT_FOR_STROKE} onPick={pick} onPoint={point} />
             ))}
           </div>
         ))}
@@ -313,12 +346,13 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
  * together are what the Info view has room for; the heading it stands under
  * has the reason too. `forAll`: the reason is the same for every way, and
  * stands over the list. Pointed at, or come to by the keys, it says which way
- * it is (`onPoint`), and the line over the list draws it large; a press says
+ * it is (`onPoint`, and whether the pointer moved to it or the list moved
+ * under the pointer), and the line over the list draws it large; a press says
  * so no longer, since the way it set is then the stroke's own and is drawn
  * there with the pass that sounds. Drawn again only where its own way changed,
  * so that going down the list draws that line and nothing else.
  */
-const WayRowCell = memo(function WayRowCell({ way, on, drawn, forAll, onPick, onPoint }: { way: WayListed; on: boolean; drawn: readonly PassPicture[] | undefined; forAll: boolean; onPick: (id: string) => void; onPoint: (id: string | null) => void }) {
+const WayRowCell = memo(function WayRowCell({ way, on, drawn, forAll, onPick, onPoint }: { way: WayListed; on: boolean; drawn: readonly PassPicture[] | undefined; forAll: boolean; onPick: (id: string) => void; onPoint: (id: string | null, moved?: boolean) => void }) {
   const held = way.why !== null && !on
   const own = way.why === null && drawn !== undefined && drawn.length >= 2
   // "Rising has nothing different to play on "Pad": Needs a phrase." is "Needs a phrase." here: the row says which way and the bar which stroke.
@@ -332,8 +366,9 @@ const WayRowCell = memo(function WayRowCell({ way, on, drawn, forAll, onPick, on
       data-on={on ? '' : undefined}
       title={held ? (way.why ?? undefined) : undefined}
       onPointerEnter={() => onPoint(way.id)}
+      onPointerMove={() => onPoint(way.id, true)}
       onPointerLeave={() => onPoint(null)}
-      onFocus={() => onPoint(way.id)}
+      onFocus={() => onPoint(way.id, true)}
       onBlur={() => onPoint(null)}
       onClick={() => {
         onPoint(null)

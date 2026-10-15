@@ -12536,7 +12536,10 @@ html.al-number-dragging * {
    whichever is shown, and never shorter than a way drawn at its widest, so
    that nothing under the pointer moves as it goes down the list; the line
    that says what to press is hidden and kept, not dropped, so that its room
-   is kept with it. */
+   is kept with it. Where no way can play the sound at all, the words that say
+   why are hidden the same way while a row is pointed at: reading the shapes
+   is all there is to do in that state, and the two cannot both stand in one
+   cell. */
 .al-ways__read {
   display: grid;
   min-block-size: 28px;
@@ -12550,15 +12553,24 @@ html.al-number-dragging * {
   visibility: hidden;
 }
 
+/* The place holds nothing between a press and the stroke taking the way: it
+   gives its floor up, so the settings under it do not move down and back. */
+.al-ways__read:empty {
+  min-block-size: 0;
+}
+
 /* A bar a few cells high draws no way at all (round eight): there the line
    that says what to press is all the place has, and a row pointed at leaves
-   it where it is. */
+   it where it is. The rule is written with the whole of the selector above,
+   not the shorter one: `:has()` carries what it asks for into the count, and
+   a query carries nothing, so a shorter selector here would lose however
+   late it stands. */
 @container randomize (max-height: 118px) {
   .al-ways__read {
     min-block-size: 0;
   }
 
-  .al-ways__read > .lm-hint {
+  .al-ways__read:has(.al-ways__now[data-pointed]) > .lm-hint {
     visibility: visible;
   }
 }
