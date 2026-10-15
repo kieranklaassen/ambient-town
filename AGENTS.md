@@ -52,7 +52,8 @@ Run these yourself. Do not count on CI to have run them.
   files, four in `standalone/` and five in `bridge/`. Vitest checks no types.
 - `bin/rails test` runs the Rails tests. `bin/rails db:test:prepare test` prepares the database too.
 - `bin/rubocop` checks the Ruby's style. `bin/ci` runs it with the gem audit,
-  Brakeman, the Rails tests and the seeds (`config/ci.rb`), and no npm command.
+  Brakeman, the Rails tests and the seeds (`config/ci.rb`), and none of the
+  npm checks.
 - `npm run standalone` builds the page without Rails, which the desktop app
   shows. It is a build and runs no test.
 - `npm run desktop:test` runs the files listed in `desktop/package.json` with
@@ -121,12 +122,14 @@ Read the doc named beside a group before changing its area.
 - The page is never handed the account's token. The shell makes the requests
   (`desktop/account.mjs`), the page may ask only for the short list there, and
   the shell adds the sign-in to the page's socket by itself.
-- A file the shell keeps is written whole: `writeWholeSync`, `writeWhole` or
-  `keepJsonSync` in `desktop/whole-file.mjs`, and no other way
-  ([why](docs/solutions/a-kept-file-could-be-left-half-written.md)).
+- A file a module of `desktop/` writes while the app runs is written whole:
+  `writeWholeSync`, `writeWhole` or `keepJsonSync` in `desktop/whole-file.mjs`,
+  and no other way
+  ([why](docs/solutions/a-kept-file-could-be-left-half-written.md)). The
+  bridge's own file is written by `bridge/state.mjs`.
 - What the shell must finish before the app goes is in the list handed to
   `quitWhenDone` (`desktop/quit.mjs`), which waits for it and never longer
-  than its limit.
+  than its limit: the plug-in host, the bridge, a session being saved.
 - A packaged app shows the page and starts the plug-in host it carries. It
   reads no `AMBIENT_LIVE_SITE` and no `AMBIENT_LIVE_PLUGIN_HOST`.
 - The preload and `main.mjs` name the same channels, and no other file names
@@ -134,7 +137,8 @@ Read the doc named beside a group before changing its area.
 - A new test file is added to the `test` script in `desktop/package.json`,
   which is a list kept by hand.
 - `desktop/test/shell-holds.test.mjs` holds the first rule of this group, the
-  whole-file rule, the channels and the list of tests, by reading the files.
+  whole-file rule, the packaged app's two variables, the channels and the
+  list of tests, by reading the files of `desktop/` itself.
 
 **Rails**
 

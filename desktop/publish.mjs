@@ -406,10 +406,10 @@ export function writeBuildStamp(dir, { version, commit = '', arch, platform = pr
 /**
  * The fuses the packaged app is built with: switches in Electron's own
  * binary, which the packager sets to these before it signs the app, so the
- * signature is of the binary as they left it. The two that are off are the
- * two ways any program on the machine could have the signed app run a script
- * of its choosing, under the app's name and with what the system granted the
- * app, the microphone among it: started with `ELECTRON_RUN_AS_NODE` set, the
+ * signature is of the binary as they left it. The two that are off are two
+ * of the ways any program on the machine could have the signed app run a
+ * script of its choosing, under the app's name and with what the system
+ * granted the app, the microphone among it: started with `ELECTRON_RUN_AS_NODE` set, the
  * app's binary runs the file it is handed and opens no app, and a file named
  * in `NODE_OPTIONS` is loaded into the app as it starts. Nothing here starts
  * the app's binary that way: the plug-in host is a program of its own, and an
@@ -418,7 +418,9 @@ export function writeBuildStamp(dir, { version, commit = '', arch, platform = pr
  *
  * The others stay as Electron ships them, and are not named, so that the
  * packager leaves them alone. `--inspect` stays answered: it is how the
- * launch test drives a packaged app (test/desktop.test.mjs). Checking the
+ * launch test drives a packaged app (test/desktop.test.mjs). That way stays
+ * open with it, and so does the program `AMBIENT_LIVE_FILE_TAGS` names, which
+ * the app runs for a file's tags (main.mjs). Checking the
  * app's archive against a sum, and loading the app from the archive alone,
  * change how the app finds its own code, and wait for a Mac build to try
  * them on.

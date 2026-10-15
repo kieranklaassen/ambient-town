@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { register, syncBuiltinESMExports } from 'node:module'
@@ -716,8 +716,20 @@ describe('a page whose process died', () => {
 })
 
 describe('quitting', () => {
-  it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
+  it('ends the app when what it stops first takes no time (no plug-in host, and nobody on the bridge), and not before a session being saved is in its file', async () => {
     await untilWindow()
+
+    // A session is being saved as the person quits: large enough to still be on its way.
+    const folder = join(electron.userDir, 'sessions')
+    mkdirSync(folder)
+    const place = join(folder, 'Rain.ambient')
+    const bytes = new Uint8Array(32_000_000).fill(7)
+    electron.dialog.saveAs = place
+    const saving = electron.invoke('ambient-live:session-save', { path: null, name: 'Rain', bytes })
+    for (let tries = 0; readdirSync(folder).length === 0; tries += 1) {
+      assert.ok(tries < 3000, 'the save never began')
+      await wait(1)
+    }
 
     electron.app.quit()
 
@@ -726,6 +738,10 @@ describe('quitting', () => {
       await wait(10)
     }
     assert.deepEqual(electron.BrowserWindow.getAllWindows(), [])
+    // The app did not go before the session had reached its file, whole, with nothing left beside it.
+    assert.deepEqual(readdirSync(folder), ['Rain.ambient'])
+    assert.equal(statSync(place).size, bytes.length)
+    assert.deepEqual(await saving, { path: place, name: 'Rain' })
   })
 })
 

@@ -65,6 +65,9 @@ function reason(error) {
 }
 
 export class SessionFiles {
+  /** The saves that are being written, each until it has ended. */
+  #writing = new Set()
+
   /**
    * @param {object} options
    * @param {string} options.dir  The app's own folder: the list of places is kept there.
@@ -130,6 +133,16 @@ export class SessionFiles {
     return last ? dirname(last) : this.documents()
   }
 
+  /** How many saves are being written right now. */
+  get writing() {
+    return this.#writing.size
+  }
+
+  /** Ends when every save that is being written has ended, whichever way: the app waits for it before it goes. */
+  async written() {
+    await Promise.allSettled([...this.#writing])
+  }
+
   /**
    * Writes a session file: over the file at `path` when that is one of the
    * person's places, else where they pick in the Save dialog, which starts on
@@ -150,11 +163,15 @@ export class SessionFiles {
     // save's alone, so two saves of one file that are out together do not write into each other.
     this.writes += 1
     const beside = join(dirname(place), `.${basename(place).slice(0, 40)}.${process.pid}-${this.writes}.saving`)
+    // Flushed before it takes the file's place: a session holds recordings nothing can make again.
+    const writing = writeWhole(place, bytes, { beside, mode: 0o666 })
+    this.#writing.add(writing)
     try {
-      // Flushed before it takes the file's place: a session holds recordings nothing can make again.
-      await writeWhole(place, bytes, { beside, mode: 0o666 })
+      await writing
     } catch (error) {
       return { error: `“${basename(place)}” could not be written: ${reason(error)}.` }
+    } finally {
+      this.#writing.delete(writing)
     }
     this.#remember(place)
     return { path: place, name: sessionNameOf(place) }

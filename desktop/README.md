@@ -477,7 +477,8 @@ window, with the tempo it had kept: the launch test ends the real page's
 process and waits for it (`test/desktop.test.mjs`). That a kept file is whole
 after a write that failed, and that a file which cannot be read is moved
 aside, are in `test/whole-file.test.mjs`; that a quit waits no longer than
-its limit is in `test/quit.test.mjs`. No plug was pulled: that a flush
+its limit is in `test/quit.test.mjs`, and that it waits for a session being
+saved in `test/main.test.mjs`. No plug was pulled: that a flush
 reaches the disk is the system's word. None of it has run on a Mac.
 
 A Mac runner is a machine without a screen anyone looks at, a sound card or

@@ -1,9 +1,11 @@
 // A file the app keeps is whole, or it is the one from before. It is written
 // under another name beside its place, flushed to the disk, and moved over
 // the file that was there. A crash, a full disk or a pulled plug in the middle
-// leaves the old file and never half of the new one. Every file the running
-// app writes goes through here (test/shell-holds.test.mjs fails one that does
-// not).
+// leaves the old file and never half of the new one. Every file a module of
+// desktop/ writes while the app runs goes through here
+// (test/shell-holds.test.mjs fails one that does not). The bridge, which runs
+// in the app and also by itself, writes its one file its own way
+// (bridge/state.mjs): beside itself and moved over, with no flush.
 //
 // Nothing here knows Electron.
 

@@ -30,18 +30,19 @@ describe('the shell', () => {
   })
 
   it('knows Electron in two files only, so the rest runs in a test as plain Node', () => {
-    const knows = sources.filter((name) => /from\s+'electron'|require\('electron'\)/.test(read(name)))
+    const knows = sources.filter((name) => /(from\s+|import\s*\(\s*|require\s*\(\s*)['"]electron(\/[\w-]+)?['"]/.test(read(name)))
     assert.deepEqual(knows, ['main.mjs', 'preload.cjs'])
   })
 
   it('writes the files it keeps through whole-file.mjs and no other way', () => {
-    const writes = /\b(writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)\b/
+    // By name, wherever it stands: a comment that names one fails too, and is put another way.
+    const writes = /\b(writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream|copyFileSync|copyFile|cpSync|writeSync)\b/
     const others = shell.filter((name) => name !== 'whole-file.mjs' && writes.test(read(name)))
     assert.deepEqual(others, [], 'a kept file is written whole: use writeWholeSync, writeWhole or keepJsonSync')
   })
 
   it('names the same channels on both sides: the preload asks nothing the shell does not answer, and is told nothing it does not hear', () => {
-    const channels = (name) => [...new Set(read(name).match(/ambient-live:[a-z-]+/g))].sort()
+    const channels = (name) => [...new Set(read(name).match(/ambient-live:[a-z0-9-]+/g))].sort()
     const asked = channels('preload.cjs')
     assert.ok(asked.length > 0)
     assert.deepEqual(asked, channels('main.mjs'))
@@ -49,6 +50,15 @@ describe('the shell', () => {
     for (const name of shell) {
       if (name !== 'main.mjs' && name !== 'preload.cjs') assert.deepEqual(channels(name), [], name)
     }
+  })
+})
+
+describe('a packaged app', () => {
+  it('shows the page and starts the plug-in host it carries: the two variables that name others are read from a checkout only', () => {
+    const reads = read('main.mjs').split('\n').filter((line) => /process\.env\.AMBIENT_LIVE_(SITE|PLUGIN_HOST)\b/.test(line))
+    assert.equal(reads.length, 2)
+    assert.match(reads[0], /PACKAGED \? join\(process\.resourcesPath, 'site'\) : \(process\.env\.AMBIENT_LIVE_SITE \?\? /)
+    assert.match(reads[1], /= PACKAGED \? undefined : process\.env\.AMBIENT_LIVE_PLUGIN_HOST$/)
   })
 })
 

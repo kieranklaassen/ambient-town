@@ -1311,15 +1311,16 @@ if (!app.requestSingleInstanceLock()) {
     watchedFolder.close()
     localFolders.close()
     updater?.close()
-    if ((!pluginHost && !bridge) || stopping) return
-    // Let the host close its plug-ins, and the bridge tell a waiting agent, before the app goes.
+    if ((!pluginHost && !bridge && sessionFiles.writing === 0) || stopping) return
+    // Let the host close its plug-ins, the bridge tell a waiting agent, and a session that is being
+    // saved reach its file, before the app goes.
     stopping = true
     event.preventDefault()
     // Not in the same breath: with no host to stop and nobody on the bridge both are done at once,
     // and Electron takes no quit asked for while this one is still being called off. The app then
     // stayed, with no window, and a second launch found it running and did nothing. Nor for
-    // longer than the limit (`quit.mjs`): one of the two that never came back would leave it so too.
-    void quitWhenDone([() => pluginHost?.stop(), () => bridge?.close()]).then(() => setImmediate(() => app.quit()))
+    // longer than the limit (`quit.mjs`): one of them that never came back would leave it so too.
+    void quitWhenDone([() => pluginHost?.stop(), () => bridge?.close(), () => sessionFiles.written()]).then(() => setImmediate(() => app.quit()))
   })
 
   void app.whenReady().then(async () => {

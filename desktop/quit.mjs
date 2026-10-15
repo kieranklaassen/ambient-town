@@ -1,5 +1,6 @@
 // Leaving the app ends in time. What the shell must finish before it goes
-// (the plug-in host closing its plug-ins, the bridge telling a waiting agent)
+// (the plug-in host closing its plug-ins, the bridge telling a waiting agent,
+// a session that is being saved reaching its file)
 // is waited for here with a limit, so one of them that never comes back
 // cannot keep the app running with no window, where a second launch would
 // find it and do nothing.

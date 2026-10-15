@@ -188,6 +188,24 @@ describe('saving', () => {
     assert.deepEqual(readdirSync(documents), ['Rain.ambient'])
   })
 
+  it('says a save is being written until it has ended, so the app can wait for it before it goes', async () => {
+    const files = make()
+    answer = join(documents, 'Rain.ambient')
+    const { path } = await files.save({ path: null, name: 'Rain', bytes: BYTES })
+    assert.equal(files.writing, 0)
+    await files.written()
+
+    const long = new Uint8Array(3_000_000).fill(1)
+    const saving = files.save({ path, name: 'Rain', bytes: long })
+    assert.equal(files.writing, 1)
+    await files.written()
+    // Waited for, the file is the new one, whole, with nothing left beside it.
+    assert.ok(readFileSync(path).equals(long))
+    assert.deepEqual(readdirSync(documents), ['Rain.ambient'])
+    assert.deepEqual(await saving, { path, name: 'Rain' })
+    assert.equal(files.writing, 0)
+  })
+
   it('refuses a save with nothing in it', async () => {
     assert.deepEqual(await make().save({ path: null, name: 'Rain' }), { error: 'There was nothing to write.' })
     assert.deepEqual(await make().save(), { error: 'There was nothing to write.' })

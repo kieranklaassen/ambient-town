@@ -51,7 +51,9 @@ setImmediate(() => app.quit())
 
 The wait for the two has a limit of its own (`quitWhenDone` in
 `desktop/quit.mjs`, five seconds). A host or a bridge that never came back
-would leave the app the same way: no window, and still running.
+would leave the app the same way: no window, and still running. A session
+that is being saved is waited for with them, so a quit right after a save
+does not leave the file half on its way.
 
 ## Prevention
 
