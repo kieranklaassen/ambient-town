@@ -2,8 +2,8 @@
 //
 // The Way part of Randomize in the bottom bar (`pages/live/randomize-way.tsx`):
 // every way of the library's table listed and drawn for the selected stroke,
-// the ones with nothing to play on it held and saying why, and the settings of
-// the way that is on. The same settings in a stroke's menu are in
+// the ones a press sets first, the ones with nothing to play on it held under
+// what they lack, and the settings of the way that is on. The same settings in a stroke's menu are in
 // stroke-menu-ways.test.tsx, and the pictures in pages/live/way-pictures.test.ts.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
@@ -22,7 +22,7 @@ import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import RandomizeBlock from '@/pages/live/randomize-block'
 import { passWide, SET_WIDE_SQUARE } from '@/pages/live/randomize-way'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
-import { LENT_WORDS, strokesGivenWay, wayPassOnPass, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
+import { LENT_WORDS, NOT_FOR_STROKE, reasonOf, strokesGivenWay, wayPassOnPass, waysByPress, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { strokeListPictures, strokeWayPictures } from '@/pages/live/way-pictures'
 
@@ -126,6 +126,7 @@ function section(heading: string): string {
 }
 const round8 = section('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')
 const round9 = section('/* --- The settings of a way draw no scroll bar either (round nine) --- */')
+const round10 = section('/* --- The ways a press sets stand first and are drawn to be pressed, the rest under what they lack (round ten) --- */')
 
 /** The declarations of the rule with this selector, in that section. */
 /** What one of that section's container queries asks for. */
@@ -147,16 +148,56 @@ describe('the Way part of Randomize', () => {
     expect(screen.queryByTestId('randomize-way')).toBeNull()
   })
 
-  it('lists every way of the table under its family, each with a picture, whatever the sound', () => {
-    for (const sample of [phrase, drone]) {
+  it('lists every way of the table once, each with a picture, whatever the sound', () => {
+    for (const sample of [phrase, drone, held]) {
       const { unmount } = render(<Block start={strokeOf(sample)} />)
       const list = screen.getByTestId('randomize-way-list')
       const rows = within(list).getAllByRole('button')
-      expect(rows.map((each) => each.dataset.testid)).toEqual(WAYS.map((way) => `randomize-way-${way.id}`))
+      expect(rows.map((each) => each.dataset.testid).sort(), sample.name).toEqual(WAYS.map((way) => `randomize-way-${way.id}`).sort())
       for (const each of rows) expect(each.querySelectorAll('svg.al-way-pass').length, each.dataset.testid).toBeGreaterThanOrEqual(2)
-      expect(within(list).getAllByRole('group')).toHaveLength(6)
       unmount()
     }
+  })
+
+  it('has the ways a press sets first, counted, and the rest under what each lacks', () => {
+    for (const sample of [phrase, held]) {
+      const parts = waysByPress(shownOf(strokeOf(sample)).all)
+      const { unmount } = render(<Block start={strokeOf(sample)} />)
+      const list = screen.getByTestId('randomize-way-list')
+      const groups = within(list).getAllByRole('group')
+      // The first group is what can be pressed: its heading says so and how many, and no row of it is held.
+      const can = screen.getByTestId('randomize-way-can')
+      expect(groups[0]).toBe(can)
+      expect(can.querySelector('.al-ways__part-name')?.textContent, sample.name).toBe(`Can play this stroke${parts.can.length}`)
+      expect(within(can).getAllByRole('button').map((each) => each.dataset.testid)).toEqual(parts.can.map((way) => `randomize-way-${way.id}`))
+      expect(within(can).getAllByRole('button').every((each) => each.getAttribute('aria-disabled') === null)).toBe(true)
+      // Then a group for each thing a way can lack, with the reason as its heading and every row of it held.
+      const lacks = screen.getAllByTestId('randomize-way-lacks')
+      expect(groups.slice(1)).toEqual(lacks)
+      expect(lacks.map((each) => each.querySelector('.al-ways__part-name')?.textContent)).toEqual(parts.held.map((group) => group.lacks))
+      lacks.forEach((each, index) => {
+        expect(each.getAttribute('aria-label')).toBe(parts.held[index].lacks)
+        expect(each.hasAttribute('data-held')).toBe(true)
+        const rows = within(each).getAllByRole('button')
+        expect(rows.map((cell) => cell.dataset.testid)).toEqual(parts.held[index].ways.map((way) => `randomize-way-${way.id}`))
+        expect(rows.every((cell) => cell.getAttribute('aria-disabled') === 'true')).toBe(true)
+        // The heading is in words, and is what each of its rows says in its info text.
+        for (const cell of rows) expect(resolveInfo(cell)?.text, cell.dataset.testid).toContain(`Not for this stroke. ${parts.held[index].lacks}.`)
+      })
+      // The line over the list sends the eye to the top of it, with the number that stands there.
+      expect(screen.getByTestId('randomize-way-pick').textContent).toContain(`Press one of the ${parts.can.length} ways at the top of the list.`)
+      unmount()
+    }
+  })
+
+  it('draws a way to press as a thing to press, and a held one with no accent in it', () => {
+    expect(rule('.al-ways__part:not([data-held]) .al-ways__row', round10)).toContain('border: 1px solid var(--lm-edge);')
+    expect(rule('.al-ways__part:not([data-held]) > .al-ways__part-name', round10)).toContain('color: var(--lm-text);')
+    expect(rule('.al-ways__part[data-held] > .al-ways__part-name', round10)).toContain('text-transform: none;')
+    expect(rule('.al-ways__part[data-held] .al-way-pass__new', round10)).toContain('fill: currentColor;')
+    // The earlier rounds are as they were: a new rule is in its own section.
+    expect(round8).not.toContain('al-ways__part')
+    expect(round9).not.toContain('al-ways__part')
   })
 
   it('holds a way that has nothing to play on the stroke, and says why', () => {
@@ -174,7 +215,7 @@ describe('the Way part of Randomize', () => {
         expect(cell.getAttribute('aria-disabled'), way.id).toBe('true')
         // The tooltip has the whole sentence; the info text the library's words and the reason in a few.
         expect(cell.title, way.id).toBe(way.why)
-        expect(resolveInfo(cell)?.text, way.id).toContain(`Not for this stroke. ${way.why.slice(way.why.indexOf(': ') + 2)}`)
+        expect(resolveInfo(cell)?.text, way.id).toContain(`Not for this stroke. ${reasonOf(way.why)}`)
       }
       expect(resolveInfo(cell)?.text, way.id).toContain(way.words)
       expect(resolveInfo(cell)!.text.length, way.id).toBeLessThanOrEqual(340)
@@ -184,7 +225,13 @@ describe('the Way part of Randomize', () => {
   it('says of a sound no way can play why none is its to take, and still lists them all', () => {
     const onAsk = vi.fn()
     render(<Block start={strokeOf(drone)} onAsk={onAsk} />)
-    expect(screen.getByTestId('randomize-way-held').textContent).toContain(`No way has two different passes to play on "${drone.name}".`)
+    const said = screen.getByTestId('randomize-way-held')
+    expect(said.textContent).toBe(`${shownOf(strokeOf(drone)).all.why} A sound with a pip on its row in the list of sounds can be played a way.`)
+    expect(said.textContent).toContain(`No way can play "${drone.name}"`)
+    expect(said.hasAttribute('data-of-sound')).toBe(true)
+    expect(resolveInfo(said)!.text.length).toBeLessThanOrEqual(340)
+    // Nothing is offered to press: no group of ways that can play it, and every row held.
+    expect(screen.queryByTestId('randomize-way-can')).toBeNull()
     expect(within(screen.getByTestId('randomize-way-list')).getAllByRole('button').every((cell) => cell.getAttribute('aria-disabled') === 'true')).toBe(true)
     expect((screen.getByTestId('randomize-way-another') as HTMLButtonElement).disabled).toBe(true)
     for (const cell of within(screen.getByTestId('randomize-way-list')).getAllByRole('button')) expect(resolveInfo(cell)!.text.length, cell.dataset.testid).toBeLessThanOrEqual(340)
@@ -198,7 +245,7 @@ describe('the Way part of Randomize', () => {
     const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
     render(<Block start={strokeOf(phrase)} onAsk={onAsk} pass={1} />)
     expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('randomize-way-pick').textContent).toContain('Pick a way in the list.')
+    expect(screen.getByTestId('randomize-way-pick').textContent).toContain('ways at the top of the list.')
     expect(screen.queryByTestId('randomize-way-now')).toBeNull()
     expect(screen.queryByTestId('randomize-way-order')).toBeNull()
     fireEvent.click(row(way.id))
@@ -220,7 +267,7 @@ describe('the Way part of Randomize', () => {
     render(<Block start={stroke} onAsk={onAsk} />)
     const pick = screen.getByTestId('randomize-way-pick')
     expect(pick.dataset.lent).toBe('3')
-    expect(pick.textContent).toBe(`Pick a way in the list. "${held.name}" holds too few notes for a chord, so a way lends it three of its key.`)
+    expect(pick.textContent).toBe(`Press one of the 6 ways at the top of the list. "${held.name}" holds too few notes for a chord, so a way lends it three of its key.`)
     expect(resolveInfo(pick)?.text).toContain(LENT_WORDS)
     expect(resolveInfo(pick)!.text.length).toBeLessThanOrEqual(340)
     expect(screen.queryByTestId('randomize-way-held')).toBeNull()

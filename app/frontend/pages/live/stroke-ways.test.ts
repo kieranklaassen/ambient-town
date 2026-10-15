@@ -32,6 +32,9 @@ import {
   wayName,
   wayNow,
   LENT_WORDS,
+  NOT_FOR_STROKE,
+  reasonOf,
+  waysByPress,
   wayPassesInUse,
   wayPassesRefusal,
   wayPassesUnnamed,
@@ -298,8 +301,87 @@ describe('the ways a stroke can be given', () => {
     const still = FACTORY_SAMPLES.find((each) => waysFor(each.sound, { seed: SEED }).length === 0)!
     const none = waysOffered(laid(still), { seed: SEED })
     expect(none.families).toEqual([])
-    expect(none.why).toBe(`No way has two different passes to play on "${still.name}".`)
+    expect(none.why).toMatch(new RegExp(`^No way can play "${still.name}"[:.] `))
     plain(none.why!)
+  })
+
+  it('say in a line why no way can play a sound: that it has no notes, the one reason, or that the list says', () => {
+    const none = FACTORY_SAMPLES.filter((each) => waysFor(each.sound, { seed: SEED }).length === 0)
+    const whyOf = (sample: FactorySample) => waysListed(laid(sample), { seed: SEED })
+    // A sound whose keys are hits of a kit or cuts of another sound's audio: said in the app's words, not the library's.
+    const cut = none.find((each) => each.sound.kit || wayTakes(each.sound, { way: 'rising', seed: SEED, far: 0 }).refusal === 'Its keys are not notes.')!
+    expect(whyOf(cut).why).toBe(`No way can play "${cut.name}": it has no notes of its own.`)
+    // Every sentence of the kind names the sound and ends as a sentence, and none speaks of keys or of two passes.
+    const forms = new Set<string>()
+    for (const sample of none) {
+      const listed = whyOf(sample)
+      expect(listed.ofSound, sample.name).toBe(true)
+      expect(listed.why, sample.name).toMatch(new RegExp(`^No way can play "${sample.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[:.] .+\\.$`))
+      expect(listed.why, sample.name).not.toMatch(/keys are not notes|two different passes/)
+      plain(listed.why!)
+      forms.add(listed.why!.replace(`"${sample.name}"`, '"X"'))
+      // Each way's own reason is in the same words.
+      for (const way of listed.families.flatMap((family) => family.ways)) expect(way.why, `${sample.name} ${way.id}`).not.toContain('keys are not notes')
+    }
+    expect(forms.has(`No way can play "X": it has no notes of its own.`)).toBe(true)
+    // It is the stroke, not the sound, that keeps a stroke with chords in turn from a way; and a stroke that can be given one says nothing.
+    expect(waysListed(laid(phrase, { chords: { steps: [0, 5], every: 1 } }), { seed: SEED }).ofSound).toBe(false)
+    expect(waysListed(laid(phrase), { seed: SEED }).ofSound).toBe(false)
+    expect(waysListed(rain(), { seed: SEED }).ofSound).toBe(true)
+  })
+})
+
+describe('the list of every way as the bar draws it', () => {
+  const all = (sample: FactorySample) => waysListed(laid(sample), { seed: SEED })
+  const ids = (ways: readonly { id: string }[]) => ways.map((way) => way.id)
+
+  it('has the ways a press sets first, in the table\'s order, and every other way once under what it lacks', () => {
+    const listed = all(phrase)
+    const parts = waysByPress(listed)
+    const table = listed.families.flatMap((family) => family.ways)
+    expect(ids(parts.can)).toEqual(ids(table.filter((way) => way.why === null)))
+    expect(parts.can.length).toBeGreaterThan(0)
+    const held = parts.held.flatMap((group) => group.ways)
+    expect(ids(held)).toHaveLength(WAYS.length - parts.can.length)
+    expect(new Set([...ids(parts.can), ...ids(held)]).size).toBe(WAYS.length)
+    for (const group of parts.held) {
+      // The heading is the reason every way under it gives, as a few words with no full stop.
+      for (const way of group.ways) expect(reasonOf(way.why!), way.id).toBe(`${group.lacks}.`)
+      expect(group.lacks).not.toBe(NOT_FOR_STROKE)
+      plain(group.lacks)
+    }
+    // No two groups lack the same.
+    expect(new Set(parts.held.map((group) => group.lacks)).size).toBe(parts.held.length)
+  })
+
+  it('keeps the way that is on among the ways to press, also where it has nothing to play now', () => {
+    const listed = all(phrase)
+    const lacking = listed.families.flatMap((family) => family.ways).find((way) => way.why !== null)!
+    expect(ids(waysByPress(listed).can)).not.toContain(lacking.id)
+    const parts = waysByPress(listed, lacking.id)
+    expect(ids(parts.can)).toContain(lacking.id)
+    expect(ids(parts.held.flatMap((group) => group.ways))).not.toContain(lacking.id)
+  })
+
+  it('puts every way under one plain heading where the stroke has no notes for any, and under what each lacks where it has', () => {
+    // Audio: every way is held for the stroke's one reason, which the line over the list gives.
+    const audio = waysByPress(waysListed(rain(), { seed: SEED }))
+    expect(audio.can).toEqual([])
+    expect(audio.held.map((group) => group.lacks)).toEqual([NOT_FOR_STROKE])
+    expect(audio.held[0].ways).toHaveLength(WAYS.length)
+    // A factory sound no way can play: the ways still say what each lacks, where they lack different things.
+    const still = FACTORY_SAMPLES.find((each) => waysFor(each.sound, { seed: SEED }).length === 0)!
+    const none = waysByPress(all(still))
+    expect(none.can).toEqual([])
+    expect(none.held.flatMap((group) => group.ways)).toHaveLength(WAYS.length)
+    if (none.held.length > 1) expect(none.held.map((group) => group.lacks)).not.toContain(NOT_FOR_STROKE)
+    else expect(none.held[0].lacks).toBe(NOT_FOR_STROKE)
+  })
+
+  it('reads a row\'s reason after the stroke\'s name, whatever the name holds', () => {
+    expect(reasonOf('Rising has nothing different to play on "Pad": Needs a phrase.')).toBe('Needs a phrase.')
+    expect(reasonOf('Rising has nothing different to play on "Take: 3": Needs a phrase.')).toBe('Needs a phrase.')
+    expect(reasonOf('"Rain" is audio.')).toBe('"Rain" is audio.')
   })
 })
 
@@ -759,7 +841,7 @@ describe('a way on a made sound', () => {
     const high: MadeSound = { ...texture, sampleId: MADE_SAMPLE_ID_BASE + 4, name: 'High', notes: texture.notes.slice(0, 1).map((note) => ({ ...note, note: 96 })) }
     const withHigh = { seed: SEED, made: (sampleId: number) => (sampleId === high.sampleId ? high : library.get(sampleId)) }
     const none = waysOffered(of(high), withHigh)
-    expect(none).toEqual({ families: [], why: `No way has two different passes to play on "${high.name}".` })
+    expect(none).toEqual({ families: [], why: `No way can play "${high.name}". The list says what each way needs.` })
     expect(waysListed(of(high), withHigh).lent).toBe(0)
     // A stroke that was given a way while its sound was generated keeps the word: asked what it has to play now, a
     // sound kept here that has no notes for a way any longer says so, and where the sound is not here nothing is said.
