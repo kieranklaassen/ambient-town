@@ -341,6 +341,53 @@ describe('the Way part of Randomize', () => {
     expect(screen.queryByTestId('randomize-way-holds')).toBeNull()
   })
 
+  it("shows the top of another stroke's list, and brings the row that is on clear of the end the list fades", () => {
+    const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
+    const tools = (stroke: SampleRegion) => ({ stroke, shown: { ...shownOf(stroke), asksEnded: 0 }, seed: SEED, passes: strokeWayPictures(stroke, {}), here: strokeListPictures(stroke, { seed: SEED }), sounding: wayPassOnPass(stroke, 0), onWay: () => {} })
+    const block = (stroke: SampleRegion) => (
+      <RandomizeBlock amounts={DEFAULT_VARY} onChange={() => {}} onAgain={() => {}} sound={{ name: stroke.name, varies: true }} stroke={{ name: stroke.name, varies: true, chance: 1 }} onChance={() => {}} square way={tools(stroke)} />
+    )
+    const { rerender } = render(block(strokeOf(phrase)))
+    const list = screen.getByTestId('randomize-way-list')
+    // Turned to the end of one stroke's list, another stroke's shows its top: the ways a press sets stand there, which is what the line over the list says.
+    list.scrollTop = 120
+    rerender(block(strokeOf(drone, 'b')))
+    expect(list.scrollTop).toBe(0)
+    // The same stroke's list, turned by hand, is left where it was put: taking the way off is not another stroke's list.
+    cleanup()
+    const own = render(<Block start={strokeOf(phrase)} />)
+    const kept = screen.getByTestId('randomize-way-list')
+    fireEvent.click(row(way.id))
+    kept.scrollTop = 90
+    fireEvent.click(screen.getByTestId('randomize-way-none'))
+    expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
+    expect(kept.scrollTop).toBe(90)
+    own.unmount()
+
+    // The list fades the end it cuts, and says how much as its own scroll padding (round eight): a row brought no further than that end would be whole and drawn half out, so the room it is brought into is the list's less that.
+    cleanup()
+    const seen = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 300, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
+    render(<Block start={strokeOf(phrase)} />)
+    const rows = screen.getByTestId('randomize-way-list')
+    const another = pickable(strokeOf(phrase)).find((each) => each.id !== way.id)!
+    vi.spyOn(rows, 'getBoundingClientRect').mockReturnValue(seen(100, 100))
+    for (const each of [way, another]) vi.spyOn(row(each.id), 'getBoundingClientRect').mockReturnValue(seen(180, 20))
+    const real = getComputedStyle
+    vi.stubGlobal('getComputedStyle', (each: Element) => (each === rows ? { scrollPaddingBlockStart: '24px', scrollPaddingBlockEnd: '24px' } : real(each)))
+    // Cut at its end, the list fades its foot and nothing at its top: the row ends where the room does, so the room alone asks for nothing, and clear of the fade it asks for 24.
+    rows.dataset.cut = 'end'
+    rows.scrollTop = 0
+    fireEvent.click(row(way.id))
+    expect(rows.scrollTop).toBe(24)
+    // Cut at its top alone, its foot fades nothing: the row is left where the room ends, and the room is not shortened at an end that fades nothing.
+    rows.dataset.cut = 'start'
+    rows.scrollTop = 0
+    fireEvent.click(row(another.id))
+    expect(rows.scrollTop).toBe(0)
+    // What it fades it says in the stylesheet, at the ends it cuts (round eight): the hook reads how much from there and which ends from the list.
+    expect(rule('.al-ways__list[data-cut]', round8)).toContain('scroll-padding-block: 24px;')
+  })
+
   it('gives its width before the bar scrolls, and its list says which end it cuts', () => {
     const { container } = render(<Block start={strokeOf(phrase)} />)
     const frame = screen.getByTestId('device-randomize')
