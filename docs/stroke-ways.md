@@ -105,14 +105,22 @@ list.
   a double-click on a stroke opens it. It has None, Another way, How far,
   Order and Holds as the menu has them (both read one draft of what was
   asked, `use-way-draft.ts`), and it lists **every way of the table**,
-  family by family, whatever the sound (`waysListed`). A way that has two
-  different passes or more on the stroke is a row to press, with that count
-  beside its name. A way that has none is there too, held, and its tooltip
-  says why in a line: what it needs of a sound, and that these notes have
-  not got it (its Info text has the library's words for the way and the
-  reason in a few). A stroke with no notes for a way at all (audio,
-  chords in turn) has every row held for that one reason, said over the
-  list.
+  whatever the sound (`waysListed`), in the order that answers what can be
+  pressed (`waysByPress`). The ways that have two different passes or more
+  on the stroke stand first, under **Can play this stroke** and how many
+  they are: each is a row with an edge of its own, to press, with its count
+  of passes beside its name. The line over the list says to press one of
+  them. The ways that have none follow, held and fainter, in groups under
+  what each lacks in a few words ("Needs a phrase", "Needs a held chord"):
+  the reason is read without a pointer over the row. A row's tooltip has the
+  whole sentence, and its Info text the library's words for the way and the
+  reason. A stroke with no notes for a way at all (audio, chords in turn)
+  has every row held under **Not for this stroke**, and the one reason is
+  said over the list. Where it is the sound that no way can play (audio, a
+  kit's hits or a sound made of another sound's audio, which have no notes
+  of their own, or notes no way has two passes on), the line says so in
+  plain words and adds that a sound with a pip on its row in the list of
+  sounds can be played a way.
 - **Each row has a picture** (`way-pictures.ts`, `way-picture.tsx`): the
   way's first passes side by side, up to four, each a small roll of its
   notes with time left to right and pitch upward. A note in the accent is
@@ -292,3 +300,9 @@ that the audio of two different passes differs, that an export of several
 passes has the change in it, that a piece with no way is written and
 rendered as before. Whether any of the twenty ways makes a phrase more
 worth hearing on its fifth pass than on its first is for an ear.
+
+The list in Randomize, with the ways a press sets standing first, was walked
+in a headless browser on the standalone build: a drone, a phrase and a sound
+no way can play, laid by a drag and by the agent's tools, and photographed in
+two themes. It was not tried in the Mac app or under a finger, and whether a
+person now sees at once what can be pressed is for a person to say.

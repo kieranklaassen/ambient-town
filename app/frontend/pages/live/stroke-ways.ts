@@ -419,10 +419,20 @@ function madeWithoutNotes(stroke: Named, sounds: NoteSounds): boolean {
   return sound !== undefined && (sound.source !== null || madeWayNotes(sound) === null)
 }
 
-/** The library's reason a way has nothing to play, in the app's words where the library's say "take". */
+/** What the library says of a sound whose keys are hits of a kit or another sound's audio (`REFUSALS.notNotes` there), in words a person reads. */
+const NOT_NOTES = 'It has no notes of its own.'
+
+/** The library's reason a way has nothing to play, in the app's words where the library's say "take" or speak of keys. */
 function inOurWords(refusal: string | undefined): string {
   if (!refusal || /\btakes?\b/i.test(refusal)) return 'Every pass of it comes out the same.'
+  if (/\bkeys are not notes\b/i.test(refusal)) return NOT_NOTES
   return refusal
+}
+
+/** A row's reason without the way and the stroke it is said of: "Needs a phrase." of "Rising has nothing different to play on "Pad": Needs a phrase." */
+export function reasonOf(why: string): string {
+  const at = why.lastIndexOf('": ')
+  return at < 0 ? why : why.slice(at + 3)
 }
 
 const nothingToPlay = (stroke: Pick<SampleRegion, 'name'>, way: string, refusal: string | undefined): string =>
@@ -465,6 +475,14 @@ export interface WaysListed {
   /** Why the stroke can be given none of them, in a line; null where it can be given one. */
   why: string | null
   /**
+   * True where it is the sound that no way can play, whatever is done to
+   * the stroke: audio, a sound with no notes of its own, or notes no way has
+   * two passes on. Another sound is then what to reach for. False for a
+   * stroke that can be given a way, one with chords in turn, and one whose
+   * notes are not here to be read yet.
+   */
+  ofSound: boolean
+  /**
    * How many notes of its key the stroke's sound is lent, so that a way has
    * a chord to deal: a held sound of one note or two is lent the third, the
    * fifth and the octave above the note it stands on, where it does not
@@ -500,9 +518,64 @@ export function waysListed(stroke: Named, sounds: WaySounds): WaysListed {
     name: family.name,
     ways: ways.filter((way) => way.family === family.id).map(({ family: _of, ...way }) => way),
   }))
-  if (typeof asked === 'string') return { families, why: asked, lent: 0 }
+  if (typeof asked === 'string') return { families, why: asked, ofSound: soundsOwn(stroke, sounds), lent: 0 }
   const lent = lentNotes(asked.playing, asked.key).length
-  return { families, why: ways.some((way) => way.why === null) ? null : `No way has two different passes to play on "${stroke.name}".`, lent }
+  if (ways.some((way) => way.why === null)) return { families, why: null, ofSound: false, lent }
+  return { families, why: noWayWhy(stroke, ways), ofSound: true, lent }
+}
+
+/** True where a stroke with no notes to read has none because of what its sound is: audio, or a made sound kept here that is cut from audio or was changed by hand. */
+function soundsOwn(stroke: Named, sounds: NoteSounds): boolean {
+  if (isMadeSampleId(stroke.sampleId)) return madeWithoutNotes(stroke, sounds)
+  return !isFactorySampleId(stroke.sampleId)
+}
+
+/**
+ * Why no way can play a stroke of a factory sound, in a line: that its keys
+ * are not notes, where that is so, since it is why most ways have nothing
+ * to move; the one reason every way gives, where they all give the same;
+ * otherwise that the list says what each needs, since the ways ask for
+ * different things.
+ */
+function noWayWhy(stroke: Pick<SampleRegion, 'name'>, ways: readonly Pick<WayListed, 'why'>[]): string {
+  const reasons = new Set(ways.map((way) => reasonOf(way.why ?? '')))
+  const said = reasons.has(NOT_NOTES) ? NOT_NOTES : reasons.size === 1 ? [...reasons][0] : ''
+  if (said) return `No way can play "${stroke.name}": ${said.charAt(0).toLowerCase()}${said.slice(1)}`
+  return `No way can play "${stroke.name}". The list says what each way needs.`
+}
+
+/** The list of every way as the bar draws it: what can be pressed first, then the rest under what each lacks. */
+export interface WaysByPress {
+  /** The ways the stroke can be given, in the table's order, and with them the way that is on. */
+  can: WayListed[]
+  /** The ways with nothing to play on the stroke, those that lack the same together, in the table's order. */
+  held: { lacks: string; ways: WayListed[] }[]
+}
+
+/** What stands over ways that are all held for the stroke's one reason, which the line over the list gives. */
+export const NOT_FOR_STROKE = 'Not for this stroke'
+
+/**
+ * Every way of a list as the bar draws it: the ways a press sets first, so
+ * that what can be pressed is seen without looking through twenty rows, then
+ * the others under what each lacks, in words. Where no way can be given and
+ * all say the same, they stand under one plain heading: the line over the
+ * list has the reason.
+ */
+export function waysByPress(listed: WaysListed, on: string | null = null): WaysByPress {
+  const all = listed.families.flatMap((family) => family.ways)
+  const can = all.filter((way) => way.why === null || way.id === on)
+  const rest = all.filter((way) => way.why !== null && way.id !== on)
+  const reasons = new Set(rest.map((way) => reasonOf(way.why ?? '')))
+  const oneReason = listed.why !== null && (reasons.size === 1 || rest.every((way) => way.why === listed.why))
+  const held: WaysByPress['held'] = []
+  for (const way of rest) {
+    const lacks = oneReason ? NOT_FOR_STROKE : reasonOf(way.why ?? '').replace(/\.$/, '')
+    const group = held.find((each) => each.lacks === lacks)
+    if (group) group.ways.push(way)
+    else held.push({ lacks, ways: [way] })
+  }
+  return { can, held }
 }
 
 /**

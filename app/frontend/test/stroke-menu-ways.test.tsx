@@ -329,10 +329,11 @@ describe('StrokeMenu, a stroke that no way can be picked for', () => {
     expect(sentence(made(), { seed: SEED, made: () => undefined })).toContain('no longer among the made sounds')
   })
 
-  it('says a sound is still arriving where its notes are not here yet, and that no way has two passes where none has', () => {
+  it('says a sound is still arriving where its notes are not here yet, and that no way can play it where none can', () => {
     const late = waysOffered(arriving(), SOUNDS).why
     if (late?.includes('still arriving')) expect(sentence(arriving())).toContain('still arriving')
-    if (still) expect(sentence(laid(still))).toBe(`No way has two different passes to play on "${still.name}".`)
+    if (still) expect(sentence(laid(still))).toBe(waysOffered(laid(still), SOUNDS).why)
+    if (still) expect(sentence(laid(still))).toContain(`No way can play "${still.name}"`)
     expect(late !== null || still !== undefined).toBe(true)
   })
 

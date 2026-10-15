@@ -3,20 +3,24 @@
 // settings are looked for. It has what the Way part of the stroke's menu has
 // (`stroke-menu.tsx`): None, Another way, How far, Order and Holds. And it
 // has the room the menu has not: every way of the library's table is listed,
-// family by family, each with a picture of what it does (`way-pictures.ts`),
-// also the ways that have nothing to play on this stroke's notes, which are
-// held and say why. A held sound of one note or two is lent notes of its
+// each with a picture of what it does (`way-pictures.ts`). The ways a press
+// sets stand first, under a heading that counts them, so that what can be
+// pressed is seen at once; the ways that have nothing to play on this
+// stroke's notes follow, held, under what each lacks in words
+// (`waysByPress`). A held sound of one note or two is lent notes of its
 // key, so that its ways have a chord to deal, and the line over the list
-// says so. Over the list the stroke's own way is drawn on the
-// stroke's own notes, a picture for each of its different passes as its pips
-// stand, the one that sounds lit.
+// says so. Where no way can play the sound, that line says why, and that a
+// sound with a pip on its row in the list is one a way can play. Over the
+// list the stroke's own way is drawn on the stroke's own notes, a picture
+// for each of its different passes as its pips stand, the one that sounds
+// lit.
 
 import { Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 import { useRef } from 'react'
 
 import { useListFade } from './list-fade'
 import { useRoom } from './part-room'
-import { LENT_WORDS, WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, type WayAsk, type WayListed } from './stroke-ways'
+import { LENT_WORDS, NOT_FOR_STROKE, reasonOf, WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, waysByPress, type WayAsk, type WayListed } from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
 import { useWayDraft, type StrokeWayShown } from './use-way-draft'
 import WayPicture from './way-picture'
@@ -84,6 +88,12 @@ const LENT_COUNT: readonly (string | undefined)[] = [undefined, 'one', 'two', 't
 /** How a picture in the list is read, said where the list is explained. */
 const PICTURE_NOTE = 'In a picture time runs left to right and pitch upward. A faint way is drawn on a few notes written for the list.'
 
+/** Where to look for a sound a way can play, said where no way can play this one. */
+const PIP_NOTE = 'A sound with a pip on its row in the list of sounds can be played a way.'
+
+/** What the first press is, in the line over the list: the ways that can be pressed stand first there. */
+const pressLine = (count: number): string => (count === 1 ? 'Press the way at the top of the list.' : `Press one of the ${count} ways at the top of the list.`)
+
 interface WayPartProps extends RandomizeWay {
   /** The bar has the height for one column: the settings over the list. Left out, they stand beside it. */
   square?: boolean
@@ -97,6 +107,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   const room = useRoom(set)
   const none = shown.all.why
   const lent = shown.all.lent
+  const parts = waysByPress(shown.all, wayId)
   const farCells = wayId !== null && ownShown ? shown.far : []
   const farLit = askedFar ?? farCells.find((cell) => cell.lit)?.far
   const drawn = ownShown && passes && passes.length >= 2 ? passes : null
@@ -150,18 +161,19 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
           </span>
         )}
         {none === null && wayId === null && lent === 0 && (
-          <Hint data-testid="randomize-way-pick" {...infoProps('Way', infoText('A way plays the notes of the selected stroke by a rule, so that the passes of its lane differ in their notes. The rows that are not faint can play this stroke: the number is how many different passes, the picture those passes on its own notes.', PICTURE_NOTE))}>
-            Pick a way in the list. The stroke then plays its notes by that rule, another pass each time round.
+          <Hint data-testid="randomize-way-pick" {...infoProps('Way', infoText('A way plays the notes of the selected stroke by a rule, so that the passes of its lane differ in their notes. The ways that can play this stroke stand first in the list: the number is how many different passes, the picture those passes on its own notes.', PICTURE_NOTE))}>
+            {pressLine(parts.can.length)} The stroke then plays its notes by that rule, another pass each time round.
           </Hint>
         )}
         {none === null && wayId === null && lent > 0 && (
           <Hint data-testid="randomize-way-pick" data-lent={lent} {...infoProps('Way', infoText('A way plays the notes of the selected stroke by a rule, so that the passes of its lane differ.', LENT_WORDS))}>
-            Pick a way in the list. "{stroke.name}" holds too few notes for a chord, so a way lends it {LENT_COUNT[lent] ?? lent} of its key.
+            {pressLine(parts.can.length)} "{stroke.name}" holds too few notes for a chord, so a way lends it {LENT_COUNT[lent] ?? lent} of its key.
           </Hint>
         )}
         {none !== null && wayId === null && (
-          <Hint data-testid="randomize-way-held" {...infoProps('Way', infoText(none, 'The list shows every way all the same, and each says what it needs of a sound.', PICTURE_NOTE))}>
-            {none} Each way in the list says what it needs.
+          <Hint data-testid="randomize-way-held" data-of-sound={shown.all.ofSound ? '' : undefined} {...infoProps('Way', infoText(none, shown.all.ofSound ? PIP_NOTE : '', 'The list shows every way all the same, under what it needs of a sound.'))}>
+            {none}
+            {shown.all.ofSound ? ` ${PIP_NOTE}` : ''}
           </Hint>
         )}
         {wayId !== null && (
@@ -226,11 +238,22 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
         )}
       </div>
       <div ref={list} className="al-ways__list" data-testid="randomize-way-list">
-        {shown.all.families.map((family) => (
-          <div key={family.id} role="group" aria-label={family.name} className="al-ways__family" data-testid={`randomize-way-family-${family.id}`}>
-            <span className="al-ways__family-name">{family.name}</span>
-            {family.ways.map((each) => (
-              <WayRowCell key={each.id} way={each} on={wayId === each.id} drawn={here.get(each.id)} forAll={none !== null && each.why === none} onPick={() => ask({ id: each.id })} />
+        {parts.can.length > 0 && (
+          <div role="group" aria-label="Ways that can play this stroke" className="al-ways__part" data-testid="randomize-way-can">
+            <span className="al-ways__part-name">
+              Can play this stroke
+              <span className="al-ways__part-count">{parts.can.length}</span>
+            </span>
+            {parts.can.map((each) => (
+              <WayRowCell key={each.id} way={each} on={wayId === each.id} drawn={here.get(each.id)} forAll={false} onPick={() => ask({ id: each.id })} />
+            ))}
+          </div>
+        )}
+        {parts.held.map((group) => (
+          <div key={group.lacks} role="group" aria-label={group.lacks} className="al-ways__part" data-held="" data-testid="randomize-way-lacks">
+            <span className="al-ways__part-name">{group.lacks}</span>
+            {group.ways.map((each) => (
+              <WayRowCell key={each.id} way={each} on={false} drawn={here.get(each.id)} forAll={group.lacks === NOT_FOR_STROKE} onPick={() => ask({ id: each.id })} />
             ))}
           </div>
         ))}
@@ -245,14 +268,15 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
  * drawn on the stroke's own notes, the others on a few notes written for the
  * list. Its tooltip has the whole reason it is held; its info text the
  * library's words for the way and the reason in a few words, since the two
- * together are what the Info view has room for. `forAll`: the reason is the
- * stroke's, the same for every way, and stands over the list.
+ * together are what the Info view has room for; the heading it stands under
+ * has the reason too. `forAll`: the reason is the same for every way, and
+ * stands over the list.
  */
 function WayRowCell({ way, on, drawn, forAll, onPick }: { way: WayListed; on: boolean; drawn: readonly PassPicture[] | undefined; forAll: boolean; onPick: () => void }) {
   const held = way.why !== null && !on
   const own = way.why === null && drawn !== undefined && drawn.length >= 2
   // "Rising has nothing different to play on "Pad": Needs a phrase." is "Needs a phrase." here: the row says which way and the bar which stroke.
-  const reason = way.why === null ? null : forAll ? 'The line over the list says why.' : way.why.slice(way.why.indexOf(': ') + 2)
+  const reason = way.why === null ? null : forAll ? 'The line over the list says why.' : reasonOf(way.why)
   return (
     <button
       type="button"

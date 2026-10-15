@@ -7380,7 +7380,7 @@ html.al-number-dragging * {
   inline-size: 100%;
 }
 
-/* Every way, family by family: it scrolls where the bar is lower than the list is long. */
+/* Every way, the ones a press sets first and the rest under what they lack: it scrolls where the bar is lower than the list is long. */
 .al-ways__list {
   flex: 1 1 0;
   grid-area: list;
@@ -7390,12 +7390,12 @@ html.al-number-dragging * {
   scrollbar-width: thin;
 }
 
-.al-ways__family {
+.al-ways__part {
   display: flex;
   flex-direction: column;
 }
 
-.al-ways__family-name {
+.al-ways__part-name {
   padding: 5px 2px 2px;
   color: var(--lm-dim);
   font-size: 9.5px;
@@ -12468,4 +12468,62 @@ html.al-number-dragging * {
    for room the bar had taken. */
 .al-randomize-room .al-ways__set::-webkit-scrollbar {
   display: none;
+}
+
+/* --- The ways a press sets stand first and are drawn to be pressed, the rest under what they lack (round ten) --- */
+
+/*
+  The list of ways answers one question before any other: which of these can be pressed. Those stand first
+  (`waysByPress`), under a heading in the colour of the text that counts them, and each has an edge of its own,
+  as a thing to press has. The ways that have nothing to play on the stroke follow, and are drawn as what is
+  not to be pressed: fainter, their pictures with no accent in them, under a heading that is the reason itself.
+*/
+.al-ways__part:not([data-held]) {
+  gap: 2px;
+}
+
+.al-ways__part:not([data-held]) > .al-ways__part-name {
+  display: flex;
+  justify-content: space-between;
+  padding-inline-end: 6px;
+  color: var(--lm-text);
+}
+
+.al-ways__part-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.al-ways__part:not([data-held]) .al-ways__row {
+  border: 1px solid var(--lm-edge);
+  background: var(--lm-raised);
+}
+
+.al-ways__part:not([data-held]) .al-ways__row:hover {
+  border-color: var(--lm-text);
+}
+
+.al-ways__part:not([data-held]) .al-ways__row[data-on] {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+}
+
+/* What a held group lacks is a sentence, and is set as one: no capitals, and it wraps where it is long. */
+.al-ways__part[data-held] {
+  margin-block-start: 6px;
+}
+
+.al-ways__part[data-held] > .al-ways__part-name {
+  font-size: 10px;
+  letter-spacing: 0;
+  line-height: 13px;
+  text-transform: none;
+}
+
+.al-ways__part[data-held] .al-way-picture {
+  opacity: 0.45;
+}
+
+.al-ways__part[data-held] .al-way-pass__new {
+  fill: currentColor;
+  opacity: 0.8;
 }
