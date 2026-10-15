@@ -269,11 +269,12 @@ which paints four to twelve frames a second while a piece plays:
   second: of 152 frames sent in six seconds, 7 carried a new place. That is
   what `playheadNow` and the worker's pace mend.
 - With Sync on and a piece of drones that come in every 2.5 s, the tab and
-  the picture that fills the window read "with the strokes" (0 to 2 ms) and
-  the strokes between 20 ms before and 60 ms after the sound, at eight to
-  ten paints a second. The Screen window read 230 ms after the sound: the
-  line itself took 1 ms there, and the two windows, which share a thread,
-  each took a tenth of a second to paint a frame.
+  the picture that fills the window read "with the strokes" (0 to 22 ms) and
+  the strokes between 20 ms before and 70 ms after the sound, at six to
+  ten paints a second with up to a third of a second between two. The
+  Screen window read 230 to 400 ms after the sound: the line itself took
+  1 ms there, and the two windows, which share a thread, each took a tenth
+  of a second or more to paint a frame.
 - Each of the forty-one styles shows a sound within a tenth of a second of
   the piece's own time (live-mix's `docs/visuals.md`).
 
