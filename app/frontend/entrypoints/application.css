@@ -12460,8 +12460,8 @@ html.al-number-dragging * {
 }
 
 /* --- The settings of a way draw no scroll bar either (round nine) --- */
-/* The settings scroll where the bar is lower than they are tall, and say
-   `scrollbar-width: none` like the chain and the list of ways; this is the
+/* Lying flat the settings give way to the list and scroll, and they say
+   `scrollbar-width: none` as the chain and the list of ways do; this is the
    same word for a browser that reads only the older one. A bar drawn there
    would also take width off the settings, which is the width the stroke's
    own passes are drawn at (`part-room.ts`), so the picture would be sized

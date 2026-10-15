@@ -1,8 +1,15 @@
 // A part of the bottom bar that draws something as wide as it has the room
 // for measures that room itself. The bar's height and the block's width both
-// move under it, with the bar dragged and with the chain's room, and neither
-// is anything React is told of, so the part reads its own width and says what
-// it is drawn at.
+// move under it, with the bar dragged and with the chain's room, and the
+// stylesheet is where that is settled, so nothing above tells the part how
+// wide it ended up: it reads its own width.
+//
+// That width comes back as a value and not as `data-` or a custom property,
+// as the bar's other readings do (`list-fade.ts`, `chain-fit.ts`), because
+// what is drawn at it is drawn from the number itself, a picture's own
+// geometry, which no stylesheet can work out. So a part drawn this way is
+// rendered again at each width it is measured at; it is for a part whose
+// render is small.
 
 import { useLayoutEffect, useState, type RefObject } from 'react'
 

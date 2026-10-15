@@ -48,20 +48,22 @@ const NOW_WIDE = 40
 /**
  * A pass is drawn no narrower than this: narrower, its notes say nothing at
  * all, so a line with less room than that wraps as it did before and gives
- * the list the shorter read. No bar is that narrow — the settings are 161
- * pixels at the block's own floor, and a way has at most eight passes.
+ * the list the shorter read. No bar is that narrow — the settings measure
+ * about 170 pixels at the block's own floor, on a phone, and a way has at
+ * most eight passes.
  */
 const LEAST_PASS = 10
 /**
  * The room that line is drawn at for its first paint and where nothing
- * reports a width (a test's page), before `useRoom` measures it: the widest
- * the settings get, over the list in a tall bar and beside it in a low one
- * (`.al-ways` in application.css). The block gives its width to the chain
- * (`randomize-block.tsx`), so upright they are that wide only where the block
- * has its own full width, and the room the line is drawn at is the measured
- * one.
+ * reports a width (a test's page), before `useRoom` measures it. Upright it
+ * is the settings over the list, 228 where the block has its own full width
+ * and less as the block gives that width to the chain (`randomize-block.tsx`);
+ * lying flat it is the column beside the list, which is 250 exactly, until
+ * the block is too narrow for the two side by side and the settings stand
+ * over the list at the whole part's width, which is more. Either way, the
+ * room the line is drawn at is the measured one.
  */
-const SET_WIDE_SQUARE = 228
+export const SET_WIDE_SQUARE = 228
 const SET_WIDE_FLAT = 250
 /** The gap between two passes of a picture (`.al-way-picture`). */
 const PASS_GAP = 2

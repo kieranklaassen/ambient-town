@@ -3,7 +3,7 @@
 // A part of the bottom bar reads how wide it is inside (`useRoom`), so that
 // what it draws is drawn at the room it really has.
 
-import { act, render } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -41,7 +41,8 @@ function Part({ wide }: { wide: number }) {
     <div
       ref={(element) => {
         if (element) {
-          widths.set(element, wide)
+          // React detaches and reattaches a ref of its own on every commit: the width given stands until a resize.
+          if (!widths.has(element)) widths.set(element, wide)
           Object.defineProperty(element, 'clientWidth', { configurable: true, get: () => widths.get(element) ?? 0 })
         }
         part.current = element
@@ -56,6 +57,7 @@ function Part({ wide }: { wide: number }) {
 const partOf = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-testid="part"]')!
 
 afterEach(() => {
+  cleanup()
   vi.unstubAllGlobals()
   widths.clear()
   observed.watch = () => {}
