@@ -662,6 +662,59 @@ describe('the picture in a window of its own', () => {
   })
 })
 
+describe('a page whose process died', () => {
+  let window
+  let reloads
+
+  before(async () => {
+    await untilWindow()
+    ;[window] = electron.BrowserWindow.getAllWindows()
+    reloads = 0
+    window.webContents.reload = () => {
+      reloads += 1
+    }
+  })
+
+  it('goes nowhere but the app, whatever the page asks', () => {
+    const calledOff = (url) => {
+      const event = { defaultPrevented: false, preventDefault: () => (event.defaultPrevented = true) }
+      window.webContents.emit('will-navigate', event, url)
+      return event.defaultPrevented
+    }
+    assert.equal(calledOff('app://ambient-live/'), false)
+    assert.equal(calledOff('https://elsewhere.example/'), true)
+    assert.equal(calledOff('app://ambient-live.example/'), true)
+    assert.equal(calledOff('file:///index.html'), true)
+  })
+
+  it('is not loaded again when it ended as it should', () => {
+    window.webContents.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    assert.equal(reloads, 0)
+  })
+
+  it('is loaded again, and the window it opened for the picture goes: the page that comes back knows nothing of it', () => {
+    const screen = window.opens('app://ambient-live/screen.html#abcdefgh1234')
+    assert.ok(screen)
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    assert.equal(reloads, 1)
+    assert.deepEqual(electron.BrowserWindow.getAllWindows(), [window])
+    // A window opened after that is left alone by a page that ends as it should.
+    const again = window.opens('app://ambient-live/screen.html#abcdefgh1234')
+    window.webContents.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    assert.equal(electron.BrowserWindow.getAllWindows().length, 2)
+    again.close()
+    assert.equal(reloads, 1)
+  })
+
+  it('is left after it has died more often than that within a minute', () => {
+    for (const reason of ['oom', 'killed']) window.webContents.emit('render-process-gone', {}, { reason })
+    assert.equal(reloads, 3)
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    assert.equal(reloads, 3)
+  })
+})
+
 describe('quitting', () => {
   it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
     await untilWindow()

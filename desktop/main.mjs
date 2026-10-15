@@ -81,7 +81,9 @@ import { TurnFailed, answerTurn } from './agent-turn.mjs'
 import { fileTagsOf, readsFileTags } from './file-tags.mjs'
 import { LocalFolders } from './local-folders.mjs'
 import { MacPrivacy, filesAllowed } from './mac-privacy.mjs'
+import { PageWatch } from './page-watch.mjs'
 import { permits, restrictedPick } from './permissions.mjs'
+import { quitWhenDone } from './quit.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
 import { Updater, readBuild } from './updater.mjs'
 import { UsageMeter } from './usage.mjs'
@@ -100,12 +102,20 @@ const PACKAGED = app.isPackaged
 // saves in a folder under its name. That folder keeps its first name, so a new
 // name for the app never leaves an arrangement behind.
 if (PACKAGED) app.setPath('userData', join(app.getPath('appData'), 'Ambient Live'))
-/** The built page; `AMBIENT_LIVE_SITE` points somewhere else. */
+/**
+ * The built page. From a checkout `AMBIENT_LIVE_SITE` points somewhere else. A
+ * packaged app shows the page it carries and no other: whatever started it
+ * cannot hand its window, and what the window may ask of the shell, to
+ * another page.
+ */
 const SITE = resolve(
-  process.env.AMBIENT_LIVE_SITE ??
-    (PACKAGED ? join(process.resourcesPath, 'site') : join(here, '..', 'standalone', 'dist')),
+  PACKAGED ? join(process.resourcesPath, 'site') : (process.env.AMBIENT_LIVE_SITE ?? join(here, '..', 'standalone', 'dist')),
 )
-/** Where `npm run desktop:host` builds; `AMBIENT_LIVE_PLUGIN_HOST` names a binary instead. */
+/**
+ * Where `npm run desktop:host` builds. From a checkout
+ * `AMBIENT_LIVE_PLUGIN_HOST` names a binary instead; a packaged app starts the
+ * host it carries and no other program.
+ */
 const HOST_BUILD = PACKAGED ? join(process.resourcesPath, 'host') : join(here, 'build', 'host')
 
 const TYPES = {
@@ -213,7 +223,7 @@ async function serve(request) {
 }
 
 function hostBinary() {
-  const named = process.env.AMBIENT_LIVE_PLUGIN_HOST
+  const named = PACKAGED ? undefined : process.env.AMBIENT_LIVE_PLUGIN_HOST
   if (!named) return pluginHostBinaryPath(HOST_BUILD)
   // A build directory or the binary itself.
   return existsSync(named) && statSync(named).isDirectory() ? pluginHostBinaryPath(named) : named
@@ -372,9 +382,16 @@ function keepScreen(screen, owner) {
     if (!screen.isDestroyed()) screen.close()
   }
   owner.once('closed', close)
+  // Nor is there with the page's process gone: the page that is loaded again knows nothing of
+  // this window, and opens one of its own when it is asked for the picture.
+  const gone = (_event, details) => {
+    if (details?.reason !== 'clean-exit') close()
+  }
+  owner.webContents.on('render-process-gone', gone)
   screen.once('closed', () => {
     screens.delete(screen)
     owner.removeListener('closed', close)
+    if (!owner.isDestroyed()) owner.webContents.removeListener('render-process-gone', gone)
   })
 }
 
@@ -939,6 +956,15 @@ function createWindow() {
     return { action: 'deny' }
   })
   window.webContents.on('did-create-window', (screen) => keepScreen(screen, window))
+  // A page whose process died is loaded again, a few times (`page-watch.mjs`): the window is not
+  // left empty in the middle of a piece, and the page brings back the arrangement it had kept.
+  const watch = new PageWatch()
+  window.webContents.on('render-process-gone', (_event, details) => {
+    if (details?.reason === 'clean-exit' || window.isDestroyed() || window.webContents.isDestroyed()) return
+    const again = watch.gone() === 'reload'
+    console.error(`[page] ended (${details?.reason ?? 'no reason given'})${again ? ', loading it again' : ', and is left: it keeps ending'}`)
+    if (again) window.webContents.reload()
+  })
   // A page that has just come in, the first or one a reload brought, does not listen for a file yet.
   window.webContents.on('did-navigate', () => {
     pageListens = false
@@ -1291,8 +1317,9 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     // Not in the same breath: with no host to stop and nobody on the bridge both are done at once,
     // and Electron takes no quit asked for while this one is still being called off. The app then
-    // stayed, with no window, and a second launch found it running and did nothing.
-    void Promise.allSettled([pluginHost?.stop(), bridge?.close()]).finally(() => setImmediate(() => app.quit()))
+    // stayed, with no window, and a second launch found it running and did nothing. Nor for
+    // longer than the limit (`quit.mjs`): one of the two that never came back would leave it so too.
+    void quitWhenDone([() => pluginHost?.stop(), () => bridge?.close()]).then(() => setImmediate(() => app.quit()))
   })
 
   void app.whenReady().then(async () => {

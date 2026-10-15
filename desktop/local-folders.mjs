@@ -14,10 +14,11 @@
 // class runs in a test with answers of the test's own.
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { WatchedFolder } from './watched-folder.mjs'
+import { keepJsonSync } from './whole-file.mjs'
 
 /** Where the folders added are kept, in the app's own folder. */
 export const LOCAL_FOLDERS_FILE = 'local-folders.json'
@@ -79,7 +80,7 @@ export class LocalFolders {
       mkdirSync(dirname(this.keptIn), { recursive: true })
       // Where somebody keeps their sounds: for them alone to read, as the sign-in beside it is.
       const folders = this.#folders.map(({ id, folder }) => ({ id, folder }))
-      writeFileSync(this.keptIn, `${JSON.stringify({ folders }, null, 2)}\n`, { mode: 0o600 })
+      keepJsonSync(this.keptIn, { folders })
     } catch {
       // Not written down: the folders are listed until the app closes.
     }

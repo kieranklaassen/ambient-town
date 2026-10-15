@@ -56,7 +56,7 @@ import { Arch, Platform, build } from 'electron-builder'
 
 import { pluginHostBinaryPath } from '@kieranklaassen/live-mix/native/shell'
 
-import { gitCommit, packagedFiles, stationCompat, writeBuildManifest, writeBuildStamp } from './publish.mjs'
+import { ELECTRON_FUSES, gitCommit, packagedFiles, stationCompat, writeBuildManifest, writeBuildStamp } from './publish.mjs'
 import { SESSION_EXTENSION, SESSION_KIND } from './session-files.mjs'
 import { SIGNING_FILE, readSigningFile, signingFor } from './signing.mjs'
 
@@ -302,6 +302,13 @@ const made = await build({
     // Nothing native to build: the shell is plain JavaScript.
     npmRebuild: false,
     publish: null,
+    // Two switches in Electron's binary are turned off (ELECTRON_FUSES in
+    // publish.mjs says which and why). electron-builder (26.15) sets them
+    // right before it signs, and for both chips once the two apps are put
+    // together into one, so the signature is of the binary as it then is.
+    // This was written from the packager's sources and tried on Linux, in
+    // a folder build of this app: no Mac build has been made with it yet.
+    electronFuses: ELECTRON_FUSES,
     extraResources: [
       { from: site, to: 'site' },
       { from: agentStage, to: 'bridge' },

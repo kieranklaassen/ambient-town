@@ -3,7 +3,7 @@
 // temporary folder.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -306,6 +306,21 @@ describe('what was open lately', () => {
     writeFileSync(join(dir, RECENT_LIST), JSON.stringify(['/etc/passwd', 7, join(documents, 'Rain.ambient')]))
     const files = make()
     assert.deepEqual(files.places, [join(documents, 'Rain.ambient')])
+  })
+
+  it('keeps the list whole and for its owner alone, with a list it could not read moved aside', async () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, RECENT_LIST), '["/half')
+    const files = make()
+    answer = join(documents, 'Rain.ambient')
+    await files.save({ path: null, name: 'Rain', bytes: BYTES })
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, RECENT_LIST), 'utf8')), [join(documents, 'Rain.ambient')])
+    if (process.platform !== 'win32') assert.equal(statSync(join(dir, RECENT_LIST)).mode & 0o777, 0o600)
+    // What could not be read is still there, under another name, and nothing was left half written.
+    const beside = readdirSync(dir).filter((name) => name !== RECENT_LIST)
+    assert.equal(beside.length, 1)
+    assert.match(beside[0], /^recent-sessions\.json\.unread-\d+$/)
+    assert.equal(readFileSync(join(dir, beside[0]), 'utf8'), '["/half')
   })
 })
 

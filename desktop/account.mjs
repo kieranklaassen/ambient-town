@@ -49,8 +49,10 @@
 // in a test against a server of the test's own.
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { writeWholeSync } from './whole-file.mjs'
 
 /** Where the account is, unless the shell is told otherwise (`AMBIENT_LIVE_SERVER`). */
 export const DEFAULT_SERVER = 'https://ambient.town'
@@ -286,17 +288,14 @@ export class Account {
     this.#kept = next
     if (this.#standing() !== before) this.#onChange?.(this.status())
     // The token is a password: the file is the owner's alone, and never half written.
-    const temp = `${this.#file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     try {
       mkdirSync(this.#dir, { recursive: true })
       const { account, token, seen } = next
       const who = token ? { email: account.email, name: account.name, id: account.id, invites: account.invites, token } : {}
       const kept = { version: 1, server: this.#server, seen, ...who }
-      writeFileSync(temp, `${JSON.stringify(kept, null, 1)}\n`, { mode: 0o600 })
-      renameSync(temp, this.#file)
+      writeWholeSync(this.#file, `${JSON.stringify(kept, null, 1)}\n`)
     } catch {
       // Not written down: the sign-in holds until the app closes.
-      rmSync(temp, { force: true })
     }
   }
 

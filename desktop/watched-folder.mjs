@@ -21,9 +21,11 @@
 // class runs in a test with answers of the test's own.
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, watch as watchFolder, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, watch as watchFolder } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
+
+import { keepJsonSync } from './whole-file.mjs'
 
 /** Where the folder and the names its files have gone by are kept, in the app's own folder. */
 export const WATCHED_FILE = 'watched-folder.json'
@@ -386,7 +388,7 @@ export class WatchedFolder {
     try {
       mkdirSync(dirname(this.keptIn), { recursive: true })
       // The names of somebody's recordings: for them alone to read, as the sign-in beside it is.
-      writeFileSync(this.keptIn, `${JSON.stringify({ folder: this.folder, names: this.names }, null, 2)}\n`, { mode: 0o600 })
+      keepJsonSync(this.keptIn, { folder: this.folder, names: this.names })
     } catch {
       // Not written down: the folder is watched until the app closes.
     }

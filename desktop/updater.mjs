@@ -24,11 +24,11 @@
 // browser are handed in, so the same class runs in a test with answers of the
 // test's own.
 
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { DEFAULT_SERVER, serverName, serverOrigin } from './account.mjs'
+import { writeWholeSync } from './whole-file.mjs'
 
 /** Where it is kept whether the app looks by itself, in the app's own folder. */
 export const UPDATES_FILE = 'updates.json'
@@ -190,19 +190,12 @@ export class Updater {
   }
 
   #keep() {
-    // Written beside the file and moved over it, so it is never half written.
-    const temp = `${this.#file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     try {
       mkdirSync(this.#dir, { recursive: true })
-      writeFileSync(temp, `${JSON.stringify({ version: 1, automatic: this.#automatic }, null, 1)}\n`)
-      renameSync(temp, this.#file)
+      // Whole, so it is never half written.
+      writeWholeSync(this.#file, `${JSON.stringify({ version: 1, automatic: this.#automatic }, null, 1)}\n`)
     } catch {
       // Not written down: the choice holds until the app closes.
-      try {
-        rmSync(temp, { force: true })
-      } catch {
-        // Nowhere to have left half a file either.
-      }
     }
   }
 

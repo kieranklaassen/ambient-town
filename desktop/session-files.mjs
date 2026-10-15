@@ -12,9 +12,11 @@
 // Nothing here knows Electron: the dialogs are handed in, so the same class
 // runs in a test with answers of the test's own.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+
+import { keepJsonSync, writeWhole } from './whole-file.mjs'
 
 /** What a session file's name ends in, without the dot. */
 export const SESSION_EXTENSION = 'ambient'
@@ -97,7 +99,8 @@ export class SessionFiles {
     this.places = [path, ...this.places.filter((place) => place !== path)].slice(0, RECENT_LENGTH)
     try {
       mkdirSync(dirname(this.listFile), { recursive: true })
-      writeFileSync(this.listFile, `${JSON.stringify(this.places, null, 2)}\n`)
+      // Where somebody keeps their sessions: for them alone to read, as the sign-in beside it is.
+      keepJsonSync(this.listFile, this.places)
     } catch {
       // Not written down: the place holds until the app closes.
     }
@@ -148,10 +151,9 @@ export class SessionFiles {
     this.writes += 1
     const beside = join(dirname(place), `.${basename(place).slice(0, 40)}.${process.pid}-${this.writes}.saving`)
     try {
-      await writeFile(beside, bytes)
-      await rename(beside, place)
+      // Flushed before it takes the file's place: a session holds recordings nothing can make again.
+      await writeWhole(place, bytes, { beside, mode: 0o666 })
     } catch (error) {
-      await rm(beside, { force: true }).catch(() => {})
       return { error: `“${basename(place)}” could not be written: ${reason(error)}.` }
     }
     this.#remember(place)

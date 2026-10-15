@@ -696,6 +696,19 @@ describe('a watched folder', () => {
     make()
     assert.equal(watched.status().folder, null)
   })
+
+  it('moves what it could not read aside when it next writes, and does not write over it', async () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, WATCHED_FILE), '{ "folder": "/half')
+    put(HUM, HUM)
+    make()
+    answer = folder
+    await watched.choose()
+    watched.close()
+    assert.equal(JSON.parse(readFileSync(join(dir, WATCHED_FILE), 'utf8')).folder, folder)
+    const [aside] = readdirSync(dir).filter((name) => name.startsWith(`${WATCHED_FILE}.unread-`))
+    assert.equal(readFileSync(join(dir, aside), 'utf8'), '{ "folder": "/half')
+  })
 })
 
 describe('the tags on a watched folder\'s files', () => {
