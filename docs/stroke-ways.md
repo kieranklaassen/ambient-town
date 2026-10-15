@@ -121,6 +121,11 @@ list.
   of their own, or notes no way has two passes on), the line says so in
   plain words and adds that a sound with a pip on its row in the list of
   sounds can be played a way.
+- **The way that is on stays in sight.** A press on a way gives its
+  settings the room over the list, and in a low bar the list is then a row
+  or two tall. The list scrolls as far as it takes for the row that is on
+  to be whole in what is left (`row-in-view.ts`), also where an agent set
+  the way; scrolled by hand afterwards, it is left where it was put.
 - **Each row has a picture** (`way-pictures.ts`, `way-picture.tsx`): the
   way's first passes side by side, up to four, each a small roll of its
   notes with time left to right and pitch upward. A note in the accent is
@@ -304,5 +309,7 @@ worth hearing on its fifth pass than on its first is for an ear.
 The list in Randomize, with the ways a press sets standing first, was walked
 in a headless browser on the standalone build: a drone, a phrase and a sound
 no way can play, laid by a drag and by the agent's tools, and photographed in
-two themes. It was not tried in the Mac app or under a finger, and whether a
-person now sees at once what can be pressed is for a person to say.
+two themes, and in a low bar that the way that is on is in sight after a
+press and after an agent set it. It was not tried in the Mac app or under a
+finger, and whether a person now sees at once what can be pressed is for a
+person to say.

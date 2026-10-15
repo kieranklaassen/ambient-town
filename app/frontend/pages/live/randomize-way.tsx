@@ -13,13 +13,14 @@
 // sound with a pip on its row in the list is one a way can play. Over the
 // list the stroke's own way is drawn on the stroke's own notes, a picture
 // for each of its different passes as its pips stand, the one that sounds
-// lit.
+// lit. A press keeps the row that is on in sight (`row-in-view.ts`).
 
 import { Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 import { useRef } from 'react'
 
 import { useListFade } from './list-fade'
 import { useRoom } from './part-room'
+import { useRowInView } from './row-in-view'
 import { LENT_WORDS, NOT_FOR_STROKE, reasonOf, WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, waysByPress, type WayAsk, type WayListed } from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
 import { useWayDraft, type StrokeWayShown } from './use-way-draft'
@@ -103,6 +104,8 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   const { wayId, ownShown, order, holds, askedFar, next, aside, ask } = useWayDraft(stroke, shown, seed, onWay)
   const list = useRef<HTMLDivElement | null>(null)
   useListFade(list)
+  // A press on a way gives its settings the room over the list: the row pressed stays in sight.
+  useRowInView(list, wayId === null ? null : `${stroke.id} ${wayId}`)
   const set = useRef<HTMLDivElement | null>(null)
   const room = useRoom(set)
   const none = shown.all.why
