@@ -7,9 +7,12 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
 /**
- * How wide `part` is inside, in pixels, as it stands and as it is resized.
- * Null before it is measured and where nothing reports a width (a test's
- * page), so that what is drawn in it has a width to fall back on.
+ * How wide `part` is within its border, in pixels, as it stands and as it is
+ * resized: its padding is in that width, so a part with any subtracts its
+ * own. Null before it is measured and where nothing reports a width (a test's
+ * page), so that what is drawn in it has a width to fall back on. The part is
+ * read once as it is laid out: it is the one a component renders every time,
+ * not one that comes and goes, which the read would not hear of.
  */
 export function useRoom(part: RefObject<HTMLElement | null>): number | null {
   const [room, setRoom] = useState<number | null>(null)

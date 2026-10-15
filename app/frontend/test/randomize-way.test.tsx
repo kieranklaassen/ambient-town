@@ -11,7 +11,7 @@
 
 import { WAYS } from '@kieranklaassen/live-mix/dsp'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -113,7 +113,9 @@ const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
 // The rules of the round that gave the block its give ---------------------------------------------------------
 
 const here = dirname(fileURLToPath(import.meta.url))
-const round8 = readFileSync(join(here, '../entrypoints/application.css'), 'utf8').split('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')[1] ?? ''
+const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const round8 = css.split('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')[1] ?? ''
+const round9 = css.split('/* --- The settings of a way draw no scroll bar either (round nine) --- */')[1] ?? ''
 
 /** The declarations of the rule with this selector, in that section. */
 /** What one of that section's container queries asks for. */
@@ -304,6 +306,38 @@ describe('the Way part of Randomize', () => {
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 56px;')
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 0 1 auto;')
     expect(round8).not.toContain('max-height')
+    // The settings scroll too where the bar is low: no part of the bar draws a scroll bar.
+    expect(round9).toContain('.al-randomize-room .al-ways__set::-webkit-scrollbar')
+    expect(round9).toContain('display: none;')
+  })
+
+  it('draws the stroke\'s own passes at the room the settings are measured at', async () => {
+    // jsdom lays nothing out and reports no resize: the settings are given a width, and whoever reads it is told.
+    let told = () => {}
+    class SaysWhenResized {
+      constructor(watch: () => void) {
+        told = watch
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', SaysWhenResized)
+    const way = pickable(strokeOf(phrase)).reduce((most, each) => (each.passes > most.passes ? each : most))
+    const { container } = render(<Block start={strokeOf(phrase)} />)
+    fireEvent.click(row(way.id))
+    const set = container.querySelector<HTMLElement>('.al-ways__set')!
+    const drawn = () => [...screen.getByTestId('randomize-way-passes').querySelectorAll('svg')].map((each) => Number(each.getAttribute('width')))
+    for (const room of [228, 161]) {
+      Object.defineProperty(set, 'clientWidth', { configurable: true, value: room })
+      await act(async () => void told())
+      const wide = drawn()
+      expect(wide).toHaveLength(way.passes)
+      expect(new Set(wide)).toEqual(new Set([passWide(room, way.passes)]))
+      // Every pass of the line stands in the room measured, so the line does not wrap and cost the list a row.
+      expect(wide.reduce((all, each) => all + each, 0) + (way.passes - 1) * 2).toBeLessThanOrEqual(room)
+    }
+    vi.unstubAllGlobals()
   })
 
   it('draws the stroke\'s own passes in one line of the room the settings have', () => {

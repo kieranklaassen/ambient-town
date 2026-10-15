@@ -45,14 +45,21 @@ const PASS_NOTE = 'A pass is one time round the stroke\'s lane.'
 
 /** A pass of the stroke's own way as it is drawn over the list, in pixels, where the line has the room. */
 const NOW_WIDE = 40
-/** A pass stays at least this wide: narrower than this its notes say nothing. */
+/**
+ * A pass is drawn no narrower than this: narrower, its notes say nothing at
+ * all, so a line with less room than that wraps as it did before and gives
+ * the list the shorter read. No bar is that narrow — the settings are 161
+ * pixels at the block's own floor, and a way has at most eight passes.
+ */
 const LEAST_PASS = 10
 /**
- * The room that line is drawn at for its first paint, before it is measured
- * (`useRoom`): the settings' own width, over the list in a tall bar and
- * beside it in a low one (`.al-ways` in application.css). The block gives its
- * width to the chain (`randomize-block.tsx`), so the room it ends with is the
- * measured one.
+ * The room that line is drawn at for its first paint and where nothing
+ * reports a width (a test's page), before `useRoom` measures it: the widest
+ * the settings get, over the list in a tall bar and beside it in a low one
+ * (`.al-ways` in application.css). The block gives its width to the chain
+ * (`randomize-block.tsx`), so upright they are that wide only where the block
+ * has its own full width, and the room the line is drawn at is the measured
+ * one.
  */
 const SET_WIDE_SQUARE = 228
 const SET_WIDE_FLAT = 250
@@ -66,7 +73,6 @@ const PASS_GAP = 2
  * are narrower than four, and none goes under `LEAST_PASS`.
  */
 export function passWide(room: number, passes: number): number {
-  if (passes < 1) return NOW_WIDE
   return Math.max(LEAST_PASS, Math.min(NOW_WIDE, Math.floor((room - (passes - 1) * PASS_GAP) / passes)))
 }
 
