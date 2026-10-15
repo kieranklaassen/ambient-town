@@ -25,13 +25,13 @@
 // time is built for both.
 //
 // What it stops for before it builds: signing that is not set up (the build
-// would be ad-hoc, with no zip), a checkout with changes that are not
-// committed, or one git cannot read (the build would name a commit it is
-// not), and a node_modules
-// that is behind its package-lock.json, the page's or the shell's (the build
-// would carry an older engine, or an older Electron, than the commit names;
-// `npm ci` and `npm run desktop:install` after a `git pull` bring them
-// level).
+// would be ad-hoc, with no zip), a certificate of another team than the one
+// that signed the copies already out (none of them would put the build in), a
+// checkout with changes that are not committed, or one git cannot read (the
+// build would name a commit it is not), and a node_modules that is behind its
+// package-lock.json, the page's or the shell's (the build would carry an
+// older engine, or an older Electron, than the commit names; `npm ci` and
+// `npm run desktop:install` after a `git pull` bring them level).
 //
 // What it runs is handed in, as in signing.mjs, so the steps run in a test
 // with stand-ins for the commands. That is the only way they have run: this
@@ -47,9 +47,19 @@ import { parseArgs } from 'node:util'
 import { pluginHostBinaryPath } from '@kieranklaassen/live-mix/native/shell'
 
 import { readBuildManifest } from './publish.mjs'
-import { SIGNING_FILE, readSigningFile, signingFor } from './signing.mjs'
+import { SIGNING_FILE, readSigningFile, signingFor, teamOf } from './signing.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
+
+/**
+ * The team whose Developer ID signs every release: the ten characters in
+ * brackets at the end of the certificate's name. It is the team that signed
+ * the copies of the app already out, and it is not to be changed: a copy puts
+ * in a newer build only when the same team signed it, so a release signed by
+ * another would be refused by every one of them, and each would have to be
+ * replaced by hand.
+ */
+export const TEAM = 'M4Z6U3B759'
 
 /** The engine, named first among the packages that are behind: it is the one a build is wrong without. */
 const ENGINE = '@kieranklaassen/live-mix'
@@ -152,6 +162,22 @@ export async function release({ repo, platform = process.platform, env = process
   if (chosen.identity === null) {
     say('Signing is not set up, so the build would be ad-hoc signed, and a copy cannot update itself to one.')
     say('npm run desktop:signing sets it up, once. npm run desktop:package -- --adhoc builds without it.')
+    return 1
+  }
+  // A copy puts in a newer build only when the team that signed the copy signed that one too. The name is
+  // what there is to go by before a build: the packager signs with the certificate of that name.
+  const team = teamOf(chosen.identity)
+  if (team !== TEAM) {
+    say(
+      team === null
+        ? `The certificate ${chosen.identity} does not end with a team in brackets, so nothing says it is of the team ${TEAM}, which signed the copies of the app already out.`
+        : `The certificate ${chosen.identity} is of the team ${team}, and the copies of the app already out were signed by the team ${TEAM}. A copy puts in a newer build only when the same team signed it, so every one of them would refuse this release.`,
+    )
+    say(
+      chosen.identityFrom === 'environment'
+        ? `A release is signed with the Developer ID Application certificate of the team ${TEAM}. AMBIENT_LIVE_SIGN_IDENTITY names this one: name that certificate there, or unset the variable.`
+        : `A release is signed with the Developer ID Application certificate of the team ${TEAM}. Set signing up with it: with that certificate in the keychain of this Mac, npm run desktop:signing writes its name.`,
+    )
     return 1
   }
   if (chosen.keychainProfile === null) {

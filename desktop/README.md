@@ -471,10 +471,20 @@ answers what the test says and an installer that fetches nothing
 (`test/updater.test.mjs`). `package.mjs` itself has no test: it builds when
 it is run.
 
+What the shell does when something goes wrong under it ran on Linux only
+(2026-10-15). A page whose process was ended is loaded again in the same
+window, with the tempo it had kept: the launch test ends the real page's
+process and waits for it (`test/desktop.test.mjs`). That a kept file is whole
+after a write that failed, and that a file which cannot be read is moved
+aside, are in `test/whole-file.test.mjs`; that a quit waits no longer than
+its limit is in `test/quit.test.mjs`, and that it waits for a session being
+saved in `test/main.test.mjs`. No plug was pulled: that a flush
+reaches the disk is the system's word. None of it has run on a Mac.
+
 A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the folder Voice Memos records into (where it is, whether its files carry their titles, what the Mac asks before letting the app read it), the Mac's own Save and Open
 dialogs and a double click on a session file in the Finder, the account against the deployed server, a piece published or uploaded from the app on a Mac (on Linux its shell did both against the Rails app run locally and a stand-in SoundCloud: `docs/publishing.md`), a shared piece against that server or with a second person, a station's socket held to that server through its proxy, the
-Mac's question about an unsigned download, a build signed with a Developer ID or notarized (the setup command against a real keychain, the packager signing, Apple's notary, the zip it makes), a copy fetching a newer build and putting it in, sound out of a real audio device,
+Mac's question about an unsigned download, a build signed with a Developer ID or notarized (the setup command against a real keychain, the packager signing, Apple's notary, the zip it makes), a copy fetching a newer build and putting it in, an app built on a Mac with the two fuses off (`docs/desktop-download.md`, Build), sound out of a real audio device,
 the instruments of your own (sampling one, pulling one out of a recording, an instrument file opened from a folder or exported) and Walk with a real phone,
 the picture's window on a second screen of a real Mac or filling one, plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with another Link program or across two
@@ -504,5 +514,7 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_SIGN_IDENTITY` | For `desktop:package` on a Mac: another Developer ID certificate to sign with than `desktop/signing.json` names; with neither, ad-hoc |
 | `APPLE_KEYCHAIN_PROFILE`   | For `desktop:package`: another `notarytool` keychain profile to notarize with than `desktop/signing.json` names; with the variable above, the only one |
 
-In the packaged app the page and the host come from inside it and the first
-two variables still override them.
+In the packaged app the page and the host come from inside it, and the first
+two variables are not read: whatever started the app cannot hand its window to
+another page, or have it start another program as its plug-in host. From a
+checkout they are read as the table says.

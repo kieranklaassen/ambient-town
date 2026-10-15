@@ -4410,3 +4410,53 @@ describe(
     })
   },
 )
+
+describe('Ambient Town desktop when its page’s process dies', { skip }, () => {
+  let home
+  let app
+  let page
+
+  before(async () => {
+    home = makeHome()
+    ;({ app, page } = await launch(home))
+  })
+
+  after(async () => {
+    await app?.close()
+    if (home) rmSync(home, { recursive: true, force: true })
+  })
+
+  it('loads the page again in the same window, with the piece as it had kept it', async () => {
+    await page.waitForFunction(() => typeof globalThis.ambientLive?.call === 'function')
+    assert.equal((await page.evaluate(() => globalThis.ambientLive.call('set_tempo', { bpm: 97 }))).ok, true)
+    // The page keeps the piece a moment after a change: wait until what it kept has the tempo.
+    await page.waitForFunction(() => /"bpm":97\b/.test(globalThis.localStorage.getItem('ambient-live.arrangement') ?? ''))
+
+    // What the driver last asked of the page is given a moment to be answered: an answer that comes
+    // for a page whose process has gone is an error of the driver's own, outside any test.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
+    })
+
+    // The page this test held went with its process, so the shell is asked what its window shows now.
+    const now = () =>
+      app.evaluate(async ({ BrowserWindow }) => {
+        const windows = BrowserWindow.getAllWindows()
+        const contents = windows[0]?.webContents
+        if (windows.length !== 1 || !contents || contents.isCrashed() || contents.isLoading()) return null
+        return contents.executeJavaScript(
+          `globalThis.ambientLive?.state?.()
+            ? { url: location.href, bpm: globalThis.ambientLive.state().transport.bpm, desktop: typeof globalThis.ambientLiveDesktop }
+            : null`,
+        )
+      })
+    const deadline = Date.now() + 30000
+    let seen = null
+    while (seen === null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      seen = await now().catch(() => null)
+    }
+    assert.deepEqual(seen, { url: 'app://ambient-live/', bpm: 97, desktop: 'object' })
+  })
+})

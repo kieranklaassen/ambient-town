@@ -266,7 +266,12 @@ export const Menu = {
   buildFromTemplate: (template) => template,
 }
 export const clipboard = { readText: () => '' }
-export const dialog = { showErrorBox: () => {} }
+/** The system's dialogs: Save answers the place a test says (`saveAs`), or as closed when it says none. */
+export const dialog = {
+  showErrorBox: () => {},
+  saveAs: null,
+  showSaveDialog: async () => ({ canceled: dialog.saveAs === null, filePath: dialog.saveAs ?? undefined }),
+}
 // No network here: a request the shell makes fails as one does when a server cannot be reached,
 // unless a test answers in the server's place (`answer`: the request's address and what it was
 // sent with, to a `Response`).

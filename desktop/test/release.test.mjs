@@ -1,7 +1,9 @@
 // A release, with stand-ins for everything it runs: nothing here builds,
 // signs or sends anything, and neither `git` nor `lipo` nor `npm` is started.
 // The checkout is a folder of the test's own, with only the files the
-// release reads in it, and the certificate and the profile are made up.
+// release reads in it, and the certificate and the profile are made up: only
+// the team at the end of the certificate's name is the real one, which a
+// release holds to.
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -12,13 +14,15 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { BUILD_MANIFEST } from '../publish.mjs'
-import { behindLockfile, chipsOf, notARelease, release } from '../release.mjs'
+import { TEAM, behindLockfile, chipsOf, notARelease, release } from '../release.mjs'
 import { SIGNING_FILE } from '../signing.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PROGRAM = join(desktop, 'release.mjs')
 
-const OURS = 'Developer ID Application: A Maker (AB12CDE345)'
+const OURS = `Developer ID Application: A Maker (${TEAM})`
+/** A certificate of the same kind that another team was issued. */
+const THEIRS = 'Developer ID Application: Another (ZY98XWV765)'
 const PROFILE = 'a-profile'
 const ENGINE = '@kieranklaassen/live-mix'
 const IMAGE = 'Ambient-Town-mac-universal.dmg'
@@ -273,10 +277,50 @@ describe('what stops a release before anything is built', () => {
   })
 
   it('a certificate named in the environment with no profile, whatever the file names', async () => {
-    const { there, run } = mac({ env: { AMBIENT_LIVE_SIGN_IDENTITY: 'Developer ID Application: Another (ZY98XWV765)' } })
+    const { there, run } = mac({ env: { AMBIENT_LIVE_SIGN_IDENTITY: `Developer ID Application: A Second (${TEAM})` } })
     assert.equal(await run(), 1)
     assert.deepEqual(there.handed, [])
-    assert.match(there.said[0], /Another \(ZY98XWV765\), so the build would not be notarized/)
+    assert.match(there.said[0], new RegExp(`A Second \\(${TEAM}\\), so the build would not be notarized`))
+  })
+
+  it('a certificate of another team than the one that signed the copies already out', async () => {
+    const { there, run } = mac({ signing: { identity: THEIRS, keychainProfile: PROFILE } })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.did, [])
+    assert.match(there.said[0], new RegExp(`Another \\(ZY98XWV765\\) is of the team ZY98XWV765, and the copies of the app already out were signed by the team ${TEAM}\\.`))
+    assert.match(there.said[0], /every one of them would refuse this release\.$/)
+    assert.match(there.said[1], new RegExp(`the Developer ID Application certificate of the team ${TEAM}\\. Set signing up with it: .* npm run desktop:signing writes its name\\.$`))
+    assert.equal(there.said.length, 2)
+  })
+
+  it('one named in the environment, whatever the file names, and it says where it is named', async () => {
+    const { there, run } = mac({ env: { AMBIENT_LIVE_SIGN_IDENTITY: THEIRS, APPLE_KEYCHAIN_PROFILE: PROFILE } })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.did, [])
+    assert.match(there.said[0], /is of the team ZY98XWV765/)
+    assert.match(there.said[1], /AMBIENT_LIVE_SIGN_IDENTITY names this one: name that certificate there, or unset the variable\.$/)
+  })
+
+  it('one of another team with no profile either: the team is what it says', async () => {
+    const { there, run } = mac({ signing: { identity: THEIRS, keychainProfile: null } })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.did, [])
+    assert.match(there.said[0], /is of the team ZY98XWV765/)
+  })
+
+  it('a certificate whose name says no team', async () => {
+    for (const identity of ['A Maker', `Developer ID Application: A Maker (${TEAM.toLowerCase()})`, `A Maker (${TEAM}) and more`]) {
+      const { there, run } = mac({ signing: { identity, keychainProfile: PROFILE } })
+      assert.equal(await run(), 1, identity)
+      assert.deepEqual(there.did, [], identity)
+      assert.match(there.said[0], new RegExp(`does not end with a team in brackets, so nothing says it is of the team ${TEAM}`), identity)
+    }
+  })
+
+  it('and no option lets another team through', async () => {
+    const { there, run } = mac({ signing: { identity: THEIRS, keychainProfile: PROFILE }, options: { asIs: true, universal: true, skipHost: true } })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.did, [])
   })
 
   it('changes that are not committed, which it names', async () => {
@@ -381,6 +425,25 @@ describe('what stops a release on its way', () => {
   it('a publish step that was stopped ends as it did', async () => {
     const { run } = mac({ publishes: 130 })
     assert.equal(await run(), 130)
+  })
+})
+
+describe('the team a release is signed by', () => {
+  it('is the one that signed the copies already out', () => {
+    // Written out here so that changing it takes two edits: every copy in use refuses a build of another team.
+    assert.equal(TEAM, 'M4Z6U3B759')
+  })
+
+  it('goes on with any certificate of that team, from the file or from the environment', async () => {
+    const renamed = mac({ signing: { identity: `Developer ID Application: A Maker Renamed (${TEAM})`, keychainProfile: PROFILE } })
+    assert.equal(await renamed.run(), 0)
+    assert.deepEqual(renamed.there.handed, [HOST, `${PACKAGE} --universal`, PUBLISH])
+
+    // The packager takes the name without its kind in front too (package.mjs).
+    const short = mac({ signing: { identity: THEIRS, keychainProfile: PROFILE }, env: { AMBIENT_LIVE_SIGN_IDENTITY: `A Maker (${TEAM})`, APPLE_KEYCHAIN_PROFILE: PROFILE } })
+    assert.equal(await short.run(), 0)
+    assert.deepEqual(short.there.handed, [HOST, `${PACKAGE} --universal`, PUBLISH])
+    assert.equal(short.there.said.some((line) => /ZY98XWV765/.test(line)), false)
   })
 })
 

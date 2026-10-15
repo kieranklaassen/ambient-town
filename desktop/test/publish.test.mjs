@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { Account } from '../account.mjs'
 import {
   BUILD_MANIFEST,
+  ELECTRON_FUSES,
   KINDS,
   PublishError,
   SLICE_BYTES,
@@ -719,6 +720,19 @@ describe('the build’s manifest', () => {
     assert.deepEqual(packagedFiles([tar], { platform: 'linux', developerId: true }), { file: tar, updateFile: null, unwanted: [] })
     const win = join(out, 'Ambient-Town-win-x64.zip')
     assert.deepEqual(packagedFiles([win], { platform: 'win32' }), { file: win, updateFile: null, unwanted: [] })
+  })
+
+  it('turns off the two fuses that let another program run a script as the app, and names no other', () => {
+    // `--inspect` is not among them: the launch test drives a packaged app with it (desktop.test.mjs).
+    assert.deepEqual(ELECTRON_FUSES, { runAsNode: false, enableNodeOptionsEnvironmentVariable: false })
+
+    // Each is a fuse the packager that is installed knows by that name: it stops a build over one it does not.
+    const known = JSON.parse(readFileSync(join(desktop, 'node_modules', 'app-builder-lib', 'scheme.json'), 'utf8')).definitions.FuseOptionsV1
+    assert.equal(known.additionalProperties, false)
+    for (const fuse of Object.keys(ELECTRON_FUSES)) assert.equal(known.properties[fuse]?.type, 'boolean', fuse)
+
+    // package.mjs builds when it is imported, so it is read here, not run: the packager is handed these.
+    assert.match(readFileSync(join(desktop, 'package.mjs'), 'utf8'), /^\s*electronFuses: ELECTRON_FUSES,$/m)
   })
 
   it('says a build is notarized only when it was told exactly that, and names no file when none was made', () => {

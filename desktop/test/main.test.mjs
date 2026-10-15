@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import fsPromises from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { register, syncBuiltinESMExports } from 'node:module'
@@ -662,9 +662,74 @@ describe('the picture in a window of its own', () => {
   })
 })
 
-describe('quitting', () => {
-  it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
+describe('a page whose process died', () => {
+  let window
+  let reloads
+
+  before(async () => {
     await untilWindow()
+    ;[window] = electron.BrowserWindow.getAllWindows()
+    reloads = 0
+    window.webContents.reload = () => {
+      reloads += 1
+    }
+  })
+
+  it('goes nowhere but the app, whatever the page asks', () => {
+    const calledOff = (url) => {
+      const event = { defaultPrevented: false, preventDefault: () => (event.defaultPrevented = true) }
+      window.webContents.emit('will-navigate', event, url)
+      return event.defaultPrevented
+    }
+    assert.equal(calledOff('app://ambient-live/'), false)
+    assert.equal(calledOff('https://elsewhere.example/'), true)
+    assert.equal(calledOff('app://ambient-live.example/'), true)
+    assert.equal(calledOff('file:///index.html'), true)
+  })
+
+  it('is not loaded again when it ended as it should', () => {
+    window.webContents.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    assert.equal(reloads, 0)
+  })
+
+  it('is loaded again, and the window it opened for the picture goes: the page that comes back knows nothing of it', () => {
+    const screen = window.opens('app://ambient-live/screen.html#abcdefgh1234')
+    assert.ok(screen)
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    assert.equal(reloads, 1)
+    assert.deepEqual(electron.BrowserWindow.getAllWindows(), [window])
+    // A window opened after that is left alone by a page that ends as it should.
+    const again = window.opens('app://ambient-live/screen.html#abcdefgh1234')
+    window.webContents.emit('render-process-gone', {}, { reason: 'clean-exit' })
+    assert.equal(electron.BrowserWindow.getAllWindows().length, 2)
+    again.close()
+    assert.equal(reloads, 1)
+  })
+
+  it('is left after it has died more often than that within a minute', () => {
+    for (const reason of ['oom', 'killed']) window.webContents.emit('render-process-gone', {}, { reason })
+    assert.equal(reloads, 3)
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    window.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+    assert.equal(reloads, 3)
+  })
+})
+
+describe('quitting', () => {
+  it('ends the app when what it stops first takes no time (no plug-in host, and nobody on the bridge), and not before a session being saved is in its file', async () => {
+    await untilWindow()
+
+    // A session is being saved as the person quits: large enough to still be on its way.
+    const folder = join(electron.userDir, 'sessions')
+    mkdirSync(folder)
+    const place = join(folder, 'Rain.ambient')
+    const bytes = new Uint8Array(32_000_000).fill(7)
+    electron.dialog.saveAs = place
+    const saving = electron.invoke('ambient-live:session-save', { path: null, name: 'Rain', bytes })
+    for (let tries = 0; readdirSync(folder).length === 0; tries += 1) {
+      assert.ok(tries < 3000, 'the save never began')
+      await wait(1)
+    }
 
     electron.app.quit()
 
@@ -673,6 +738,10 @@ describe('quitting', () => {
       await wait(10)
     }
     assert.deepEqual(electron.BrowserWindow.getAllWindows(), [])
+    // The app did not go before the session had reached its file, whole, with nothing left beside it.
+    assert.deepEqual(readdirSync(folder), ['Rain.ambient'])
+    assert.equal(statSync(place).size, bytes.length)
+    assert.deepEqual(await saving, { path: place, name: 'Rain' })
   })
 })
 
