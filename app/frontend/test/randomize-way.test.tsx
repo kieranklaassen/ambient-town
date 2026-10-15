@@ -341,6 +341,38 @@ describe('the Way part of Randomize', () => {
     expect(screen.queryByTestId('randomize-way-holds')).toBeNull()
   })
 
+  it("shows the top of another stroke's list, and brings the row that is on clear of the end the list fades", () => {
+    const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
+    const tools = (stroke: SampleRegion) => ({ stroke, shown: { ...shownOf(stroke), asksEnded: 0 }, seed: SEED, passes: strokeWayPictures(stroke, {}), here: strokeListPictures(stroke, { seed: SEED }), sounding: wayPassOnPass(stroke, 0), onWay: () => {} })
+    const block = (stroke: SampleRegion) => (
+      <RandomizeBlock amounts={DEFAULT_VARY} onChange={() => {}} onAgain={() => {}} sound={{ name: stroke.name, varies: true }} stroke={{ name: stroke.name, varies: true, chance: 1 }} onChance={() => {}} square way={tools(stroke)} />
+    )
+    const { rerender } = render(block(strokeOf(phrase)))
+    const list = screen.getByTestId('randomize-way-list')
+    // Turned to the end of one stroke's list, another stroke's shows its top: the ways a press sets stand there, which is what the line over the list says.
+    list.scrollTop = 120
+    rerender(block(strokeOf(drone, 'b')))
+    expect(list.scrollTop).toBe(0)
+    // The same stroke's list, turned by hand, is left where it was put.
+    list.scrollTop = 90
+    rerender(block(strokeOf(drone, 'b')))
+    expect(list.scrollTop).toBe(90)
+
+    // The list fades the end it cuts, and says how much as its own scroll padding (round eight): a row brought no further than that end would be whole and drawn half out, so the room it is brought into is the list's less that.
+    cleanup()
+    const seen = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 300, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
+    render(<Block start={strokeOf(phrase)} />)
+    const rows = screen.getByTestId('randomize-way-list')
+    vi.spyOn(rows, 'getBoundingClientRect').mockReturnValue(seen(100, 100))
+    vi.spyOn(row(way.id), 'getBoundingClientRect').mockReturnValue(seen(180, 20))
+    const real = getComputedStyle
+    vi.stubGlobal('getComputedStyle', (each: Element) => (each === rows ? { scrollPaddingBlockStart: '24px', scrollPaddingBlockEnd: '24px' } : real(each)))
+    rows.scrollTop = 0
+    fireEvent.click(row(way.id))
+    // The row ends where the room does, so the room alone asks for nothing; clear of the 24 it fades, it asks for 24.
+    expect(rows.scrollTop).toBe(24)
+  })
+
   it('gives its width before the bar scrolls, and its list says which end it cuts', () => {
     const { container } = render(<Block start={strokeOf(phrase)} />)
     const frame = screen.getByTestId('device-randomize')

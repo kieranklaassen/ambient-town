@@ -2,12 +2,26 @@
 // its rows. The row that is on is one of them: where a press takes room from
 // the list (the settings of a way come to stand over it), the list scrolls as
 // far as it takes for that row to be whole in what is left, and no further.
-// Only the list scrolls, never the bar or the page around it.
+// A list of another stroke's rows begins at its top instead, since the row
+// that was brought into view is not there any more. Only the list scrolls,
+// never the bar or the page around it.
+//
+// What the list fades at an end it cuts (`list-fade.ts`) stands over the rows
+// there, so a row brought no further than that end is whole and drawn half
+// out. The list says how much it fades as its own scroll padding, which is
+// what the keys stop short of, and the room a row is brought into is the
+// list's less that.
 
-import { useLayoutEffect, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 /** Where a room or a row begins and ends, down the page. */
 interface Span {
+  top: number
+  bottom: number
+}
+
+/** What a list keeps clear of its ends, in pixels, as its scroll padding says. */
+interface Ends {
   top: number
   bottom: number
 }
@@ -24,16 +38,53 @@ export function scrollToShow(room: Span, row: Span): number {
 }
 
 /**
- * Brings the row of `list` that is on (`aria-pressed`) into its room each
- * time `on` changes: `on` names what is on, null where nothing is. A list
- * scrolled by hand afterwards is left where it was put.
+ * The room a row `tall` pixels tall is brought into: `room` less the ends the
+ * list keeps clear, and the whole of `room` where that would leave less than
+ * the row itself needs. A row whole in the room comes before a row clear of
+ * what the list fades.
  */
-export function useRowInView(list: RefObject<HTMLElement | null>, on: string | null): void {
+export function roomInside(room: Span, ends: Ends, tall: number): Span {
+  const inside = { top: room.top + ends.top, bottom: room.bottom - ends.bottom }
+  return inside.bottom - inside.top >= tall ? inside : room
+}
+
+/** A length as the page reports it, in pixels; nothing where it reports no length ("auto", or a page that lays nothing out). */
+const pixels = (value: string): number => {
+  const read = Number.parseFloat(value)
+  return Number.isFinite(read) ? read : 0
+}
+
+/** What `list` keeps clear of its ends, which the stylesheet sets at the ends it fades. */
+function endsOf(list: HTMLElement): Ends {
+  if (typeof getComputedStyle !== 'function') return { top: 0, bottom: 0 }
+  const look = getComputedStyle(list)
+  return { top: pixels(look.scrollPaddingBlockStart), bottom: pixels(look.scrollPaddingBlockEnd) }
+}
+
+/**
+ * Keeps the row of `list` that is on (`aria-pressed`) in view: `on` names what
+ * is on, null where nothing is, and `of` what the list is a list of. Each time
+ * what is on changes, that row is brought whole into the room, clear of what
+ * the list fades; each time the list becomes another `of`'s with nothing on,
+ * it shows its top. A list scrolled by hand afterwards is left where it was
+ * put.
+ */
+export function useRowInView(list: RefObject<HTMLElement | null>, { of, on }: { of: string; on: string | null }): void {
+  const was = useRef(of)
   useLayoutEffect(() => {
     const element = list.current
-    const row = on === null ? null : element?.querySelector<HTMLElement>('[aria-pressed="true"]')
-    if (!element || !row) return
-    const by = scrollToShow(element.getBoundingClientRect(), row.getBoundingClientRect())
+    const another = was.current !== of
+    was.current = of
+    if (!element) return
+    if (on === null) {
+      // The rows are another stroke's: the top of them is where the ways a press sets stand.
+      if (another) element.scrollTop = 0
+      return
+    }
+    const row = element.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!row) return
+    const seen = row.getBoundingClientRect()
+    const by = scrollToShow(roomInside(element.getBoundingClientRect(), endsOf(element), seen.height), seen)
     if (by !== 0) element.scrollTop += by
-  }, [list, on])
+  }, [list, of, on])
 }

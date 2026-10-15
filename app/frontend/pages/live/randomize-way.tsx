@@ -109,8 +109,10 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   const { wayId, ownShown, order, holds, askedFar, next, aside, ask } = useWayDraft(stroke, shown, seed, onWay)
   const list = useRef<HTMLDivElement | null>(null)
   useListFade(list)
-  // A press on a way gives its settings the room over the list: the row pressed stays in sight.
-  useRowInView(list, wayId === null ? null : `${stroke.id} ${wayId}`)
+  // A press on a way gives its settings the room over the list: the row pressed
+  // stays in sight, clear of the end the list fades. Another stroke's list
+  // shows its top.
+  useRowInView(list, { of: stroke.id, on: wayId })
   const set = useRef<HTMLDivElement | null>(null)
   const room = useRoom(set)
   const none = shown.all.why
