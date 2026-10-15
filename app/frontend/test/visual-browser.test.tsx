@@ -89,6 +89,7 @@ interface Kept {
   sectionShown: boolean
   full: boolean
   screen: boolean
+  syncShown: boolean
   pickedPedal: string | null
   select(id: string | null): void
   pickPedal(device: string | null): void
@@ -123,6 +124,7 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
   // The window for the picture, as far as the tab knows of it: open or not.
   const [screenOpen, setScreenOpen] = useState(false)
   const [screenRefused, setScreenRefused] = useState(false)
+  const [syncShown, setSyncShown] = useState(false)
   const [pickedPedal, pickPedal] = useState<string | null>(null)
   const edits = useMemo(() => visualEdits(store), [store])
   const control: VisualsControl = {
@@ -144,18 +146,21 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
       return !windowsRefused
     },
     closeScreen: () => setScreenOpen(false),
+    syncShown,
+    setSyncShown,
     drawn,
     effects,
     laid: laidPedals(set, effects),
     pickedPedal,
     pickPedal,
   }
-  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, pickedPedal, select, pickPedal }
+  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, syncShown, pickedPedal, select, pickPedal }
   if (away) return null
   return (
     <VisualBrowser
       control={control}
       picture={<div data-testid="picture" />}
+      sync={<div data-testid="sync-strip" />}
       strokeName={(id) => strokes[id] ?? null}
       selectedStrokeId={selectedStrokeId}
       beatsPerBar={beatsPerBar}
@@ -276,6 +281,26 @@ describe('the Visuals tab', () => {
     expect(infoOf(section)?.text).toContain('under the ruler')
     fireEvent.click(section)
     expect(kept.now.sectionShown).toBe(false)
+  })
+
+  it('turns Sync on and off, and shows what it measures under the picture while it is on', () => {
+    const { kept, container } = draw()
+    const sync = screen.getByTestId('visual-sync')
+    expect(sync.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByTestId('sync-strip')).toBeNull()
+    expect(infoOf(sync)?.text).toContain('It is off now.')
+
+    fireEvent.click(sync)
+    expect(kept.now.syncShown).toBe(true)
+    expect(sync.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('sync-strip')).toBeTruthy()
+    expect(infoOf(sync)?.text).toContain('how far the picture is behind the sound')
+    expect(infoOf(sync)?.text).toContain('a press puts it away')
+    expectDescribed(container)
+
+    fireEvent.click(sync)
+    expect(kept.now.syncShown).toBe(false)
+    expect(screen.queryByTestId('sync-strip')).toBeNull()
   })
 
   it('says so at its very top where the browser cannot draw the picture', () => {

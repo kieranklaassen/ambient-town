@@ -98,6 +98,7 @@ import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
+import type { SyncReport } from '@/pages/live/visual-sync'
 import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch, VoiceTakes } from '@/pages/live/use-sing'
 import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
 import type { VoiceRange, VoiceSource } from '@/audio/voice-map'
@@ -314,7 +315,7 @@ export interface AgentPageState {
    * the id the piece knows its effect by (`pages/live/visual-pedals.ts`), and whether this browser can draw the
    * picture at all (it needs WebGL 2).
    */
-  visuals: { section: boolean; full: boolean; screen: boolean; selectedId: string | null; pedal: string | null; drawn: boolean }
+  visuals: { section: boolean; full: boolean; screen: boolean; sync: boolean; selectedId: string | null; pedal: string | null; drawn: boolean }
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
   map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
@@ -1103,10 +1104,13 @@ export interface AgentHost {
   /** Picks a pedal on the picture, by the id the piece knows its effect by, or none: the Pedals part of the Visuals tab then shows its knobs. */
   selectPedal(device: string | null): void
   /**
-   * Shows or puts away what the page shows of the visuals: the Visuals section of the timeline, and the picture
-   * filling the window. What is left out stays as it is. Neither is part of the piece, and neither is an undo step.
+   * Shows or puts away what the page shows of the visuals: the Visuals section of the timeline, the picture
+   * filling the window, and the Sync view that measures the picture against the sound. What is left out stays as
+   * it is. None is part of the piece, and none is an undo step.
    */
-  showVisuals(show: { section?: boolean; full?: boolean }): void
+  showVisuals(show: { section?: boolean; full?: boolean; sync?: boolean }): void
+  /** How far the picture is behind the sound, as the Sync view measures it now (`pages/live/visual-sync.ts`). */
+  visualSync(): SyncReport
   /**
    * Opens the picture in a window of its own, or brings the one that is open forward (true); closes the one this
    * page opened (false). Answers false where the browser did not let a window open: it does that only on a press

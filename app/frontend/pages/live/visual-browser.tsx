@@ -63,6 +63,8 @@ export interface VisualBrowserProps {
   control: VisualsControl
   /** The picture, drawn by the page: the tab only gives it its place at the top. */
   picture: ReactNode
+  /** The Sync view of that picture, drawn by the page while it is on: it lies under the picture. */
+  sync?: ReactNode
   /** What the stroke a visual is linked to is called (its sound's name); null where that stroke is gone. */
   strokeName(strokeId: string): string | null
   /** The stroke that is selected on the field, for Link; null where none is. */
@@ -1052,7 +1054,7 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
  * The body of the browser's Visuals tab: the picture, what it shows and the two cells that make it fill the window
  * and show the Visuals section, then the piece's own visuals or the styles there are.
  */
-export default function VisualBrowser({ control, picture, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: VisualBrowserProps) {
+export default function VisualBrowser({ control, picture, sync, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: VisualBrowserProps) {
   // A piece with nothing in it starts where something can be picked. So does a tab that comes back while a style
   // is still tried: its row is the picked one.
   const [part, setPart] = useState<Part>(() => (control.tried !== null || control.set.list.length === 0 ? 'styles' : 'piece'))
@@ -1172,7 +1174,24 @@ export default function VisualBrowser({ control, picture, strokeName, selectedSt
         >
           Section
         </button>
+        <button
+          type="button"
+          aria-pressed={control.syncShown}
+          onClick={() => control.setSyncShown(!control.syncShown)}
+          className={`al-cell border-l border-r-0 ${control.syncShown ? 'al-cell--on' : ''}`}
+          data-testid="visual-sync"
+          {...infoProps(
+            'Sync',
+            infoText(
+              `Measures how far the picture is behind the sound on this machine while the piece plays. ${control.syncShown ? 'It is on: a press puts it away.' : 'It is off now.'}`,
+              'Draws the sound, the strokes and the picture against each other and says how far apart they move. It needs sounds that come in. Shows in Full and in the Screen window too.',
+            ),
+          )}
+        >
+          Sync
+        </button>
       </div>
+      {control.syncShown && sync}
       <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Visuals">
         {PARTS.map(({ id, label, info }, index) => (
           <button

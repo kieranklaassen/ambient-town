@@ -26,6 +26,8 @@ export interface VisualPictureProps {
   always?: boolean
   /** Nothing is painted meanwhile: the picture is covered, as by the one that fills the window. */
   still?: boolean
+  /** Told after each frame is painted, with the canvas it is on: what measures the picture reads it there (`visual-sync.ts`). */
+  onPaint?: (canvas: HTMLCanvasElement) => void
   info?: InfoProps
   className?: string
   style?: CSSProperties
@@ -33,10 +35,12 @@ export interface VisualPictureProps {
   children?: ReactNode
 }
 
-export default function VisualPicture({ frameAt, label, fps = 30, always = false, still = false, info, className, style, testId, children }: VisualPictureProps) {
+export default function VisualPicture({ frameAt, label, fps = 30, always = false, still = false, onPaint, info, className, style, testId, children }: VisualPictureProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const frameAtRef = useRef(frameAt)
   frameAtRef.current = frameAt
+  const onPaintRef = useRef(onPaint)
+  onPaintRef.current = onPaint
   const stillRef = useRef(still)
   stillRef.current = still
   const scheduler = useFrameScheduler()
@@ -72,6 +76,7 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
       if (stillRef.current || canvas.clientWidth === 0 || canvas.width === 0) return
       try {
         stage.paint(context, frameAtRef.current(performance.now()), scale)
+        onPaintRef.current?.(canvas)
       } catch (error) {
         // A frame that cannot be painted leaves the one before it; the page stays.
         console.error('Ambient Town: the visuals could not be painted', error)

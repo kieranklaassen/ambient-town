@@ -21,6 +21,7 @@ The browser pane has a fifth tab, **Visuals**.
 | **Full** | The picture fills the window. Escape or a click brings the page back |
 | **Screen** | Opens the picture in a window of its own, for a second screen or a call (below). A press while it is open brings that window forward |
 | **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
+| **Sync** | Measures how far the picture is behind the sound while the piece plays, and draws the two against each other under the picture ([below](#in-step-with-the-sound)). Off when the page opens |
 | **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
 | **Styles** | Every style under its group (Dots, Worlds, Gradients, Earth and sky) and the four bends, with a search. A click on a row shows it alone in the picture; **Add** adds it for the whole piece |
 | **Pedals** | Every effect of the piece with its channel. A press lays one on the picture as a pedal (below); the picked one shows **Across**, **Down**, **Size**, **Turn** and **Take off** |
@@ -44,7 +45,10 @@ The window works nothing out. The page with the piece sends its frames down
 a line inside the browser (the engine's `sendVisuals` and `receiveVisuals`,
 over a `BroadcastChannel`), thirty a second and only while a window listens,
 and the window paints them, keeping the picture moving by its own clock in
-between. So it needs the page with the piece open in the same browser on
+between. The frames go at a pace kept in a worker (`steady-timer.ts`) and are
+worked out for where the audio clock is, not for where the page last drew
+its playhead: a browser gives a page that is covered, as it often is by this
+very window, one turn of its timers a second and no frames at all. So it needs the page with the piece open in the same browser on
 the same machine: its address is not a link to send to someone else. The
 line's name is that page's alone, made when Screen is first pressed and
 handed over after the # of the window's address, so two pieces open in two
@@ -111,8 +115,10 @@ picture then.
 | Move one the piece already has | Drag its row in Piece onto the section or onto a stroke |
 | Remove one | **Remove** in Piece, or **Delete** with its block selected |
 
-A visual in the section comes in over a beat at the start of its stretch and
-goes out over a beat at its end. A linked one shows as far as its stroke
+A style in the section is all there an eighth of a beat after its stretch
+starts, so a stretch that starts where a sound does shows with it, and goes
+out over the last beat of its stretch. A bend is eased over a beat at either
+end. A linked one shows as far as its stroke
 sounds: it rises with the stroke's fade in and rings on with it.
 
 A link is to the stroke's id. A stroke that is removed takes its visual with
@@ -215,6 +221,68 @@ plays, so it shows what it would do in this piece. While the piece stands
 still, or has no strokes yet, a small stand-in piece plays for that row
 alone, never for the piece's own picture.
 
+## In step with the sound
+
+A sound that comes in should show as it is heard.
+
+- A level the picture follows comes up in about 30 ms and falls back in
+  about 120 ms, by the time that really went by (the engine's follower).
+- The playhead a frame is worked out for is read off the audio clock each
+  frame (`playheadNow` in `use-clip-transport.ts`), not out of the store the
+  page's own frames move.
+- The audio clock runs ahead of what is heard by what the output takes, 26 ms
+  on the Mac's own speakers and a fifth of a second or more on a wireless
+  headset, and a frame is seen a little after it is worked out (taken as
+  40 ms). So the frame is worked out for the moment it will be seen at: a
+  little ahead of the clock on speakers, behind it on an output that takes
+  long, where what the ear read is taken from as long ago.
+
+**Sync** in the Visuals tab measures it on the machine at hand
+(`visual-sync.ts`, `visual-sync-strip.tsx`). While it is on, three things
+are put down on one clock: the sound as it leaves the speakers, every 5 ms;
+what each frame is handed of the strokes at the playhead; and how lit each
+picture is after it is painted. The strip under the picture draws the three
+over the last six seconds, and says in words:
+
+| Line | What it says |
+|---|---|
+| Sound | How long the output takes, as far as the browser says |
+| Strokes | How long before or after the sound the strokes are handed to the picture. A little before is as meant |
+| Picture | How long after that the picture shows them, how often it is painted a second, and the longest it went unpainted |
+| Seen | The two together and 25 ms for the screen: when the picture reaches the eye against the sound. The 25 ms is taken, not measured |
+
+Where the sound rises and where the others rise is what is held together, so
+it needs a passage in which sounds come in. "Not sure" means the two did not
+clearly move together, as with a sound that swells in slowly; "nothing came
+in yet" that nothing rose in the last eight seconds. The strip also lies
+over the foot of the picture that fills the window and of the one in the
+Screen window, each measured for itself. The agent reads the same with
+`get_visual_sync`. Nothing is listened to or read back while Sync is off.
+
+### What has been checked, and where
+
+On 15 October 2026, in headless Chromium on a machine with no graphics card,
+which paints four to twelve frames a second while a piece plays:
+
+- With the page slow, or behind another tab, the store's playhead moved
+  about once a second while frames went to the Screen window thirty times a
+  second: of 152 frames sent in six seconds, 7 carried a new place. That is
+  what `playheadNow` and the worker's pace mend.
+- With Sync on and a piece of drones that come in every 2.5 s, the tab and
+  the picture that fills the window read "with the strokes" (0 to 2 ms) and
+  the strokes between 20 ms before and 60 ms after the sound, at eight to
+  ten paints a second. The Screen window read 230 ms after the sound: the
+  line itself took 1 ms there, and the two windows, which share a thread,
+  each took a tenth of a second to paint a frame.
+- Each of the forty-one styles shows a sound within a tenth of a second of
+  the piece's own time (live-mix's `docs/visuals.md`).
+
+Not tried: any of it on a real graphics card, in the Mac app, or with a
+window on a real second screen; a wireless headset; whether the Mac app's
+windows keep their frames while they are covered. A lag of a second seen in
+the Mac app has not been reproduced here: Sync there is what will say where
+it is.
+
 ## What it needs
 
 The picture is drawn with WebGL 2, in one context for the whole page
@@ -267,7 +335,7 @@ of its own, and the visual and the pedal that are picked are this visit's.
 
 ## The agent
 
-Nine tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
+Ten tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
 page, through the same model, and each call that changes the piece is one
 undo step. A visual is named by its number, counted from the first from 1,
 as the Piece list shows it.
@@ -280,7 +348,8 @@ as the Piece list shows it.
 | `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
-| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), and which visual is picked |
+| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), and which visual is picked |
+| `get_visual_sync` | How far the picture is behind the sound, as the Sync view measures it: the strokes against the sound, each painted picture against the strokes, when it is seen, and how often it is painted |
 | `lay_pedal` | Lays an effect on the picture, named as the device tools name it (`channel`, `soundId`, `index`), or moves the one that lies there: `x`, `y`, `size`, `turn`. With nothing but the effect it is only picked |
 | `lift_pedal` | Takes a pedal off by its number in `get_visuals`, or all of them |
 
@@ -310,5 +379,7 @@ length is held to the end.
 | `app/frontend/pages/live/use-visual-screen.ts`, `visual-screen.ts` | The picture in a window of its own: the window the page opened, the line it sends down, and where the window's page stands |
 | `standalone/screen.html`, `standalone/screen.ts` | The window's page: it paints what comes down the line, and starts none of the app. The site serves it at `/screen.html` (`ScreensController`, `app/frontend/entrypoints/screen.ts`) |
 | `app/frontend/pages/live/visual-pedals.ts`, `visual-pedal-layer.tsx`, `visual-pedals.css` | The pedals on the picture: which effects can lie there and which do, and the layer that draws their plates over a picture |
+| `app/frontend/pages/live/visual-sync.ts`, `visual-sync-strip.tsx` | The Sync view: what is put down for the sound, the strokes and each picture, the report made of it, and the strip that draws and says it |
+| `app/frontend/pages/live/steady-timer.ts` | A pace a covered page keeps, from a worker's timer |
 | `app/frontend/pages/live/visual-drag.ts` | A visual on its way from the browser to the timeline |
 | `app/frontend/agent/tools/visuals.ts`, `visual-pedals.ts` | The agent's tools |

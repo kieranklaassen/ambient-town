@@ -220,6 +220,32 @@ export function useClipTransport({
     showPass(place.pass)
   }, [playhead, showPass])
 
+  /**
+   * Where the playhead is this moment, read off the clock itself and not out of the store. The store is moved by
+   * this page's own frames, and a page that is covered or behind another gets few or none: what must keep its
+   * place then (the picture on a second screen) reads this. `aheadSec` asks for where it will be that much later,
+   * or under nothing was that much earlier, as far back as the timeline has run since it was last put somewhere.
+   */
+  const playheadNow = useCallback(
+    (aheadSec = 0): number => {
+      if (transportRef.current !== 'playing') return playhead.get()
+      const main = remoteRef.current
+      if (main) {
+        const part = main.transport.get()
+        if (!part) return playhead.get()
+        const scale = remoteScaleRef.current
+        const elapsedSec = Math.max(0, (main.elapsedSec() ?? part.elapsedSec) * scale + aheadSec)
+        return pieceSecOf(remotePlace(part, elapsedSec, part.elapsedSec * scale, loopSpanSec()).positionSec)
+      }
+      // Between two loops the transport's seconds are no place on the timeline (see the frame below).
+      if (engineRef.current?.betweenLoops) return playhead.get()
+      const active = activeTransport()
+      const position = active.position(active.now() + aheadSec)
+      return position.finished ? playhead.get() : Math.min(loopToSec(), pieceSecOf(position.positionSec))
+    },
+    [activeTransport, engineRef, playhead],
+  )
+
   // On a remote: each transport part the main station says is shown as it comes, and so is its audio
   // starting or stopping to run, which is what lets the playhead run on. Leaving, the page shows its
   // own timeline again, which stood stopped all the while.
@@ -575,6 +601,7 @@ export function useClipTransport({
     transportRef,
     /** Where the playhead is, and how long the timeline has run since Stop (`elapsed`): read, or listened to, not rendered. */
     playhead,
+    playheadNow,
     pass,
     setPass,
     startSec,

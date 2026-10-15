@@ -779,7 +779,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return part
     },
     selectedMarkerId: null,
-    visuals: { section: false, full: false, screen: false, selectedId: null, pedal: null, drawn: true },
+    visuals: { section: false, full: false, screen: false, sync: false, selectedId: null, pedal: null, drawn: true },
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,
@@ -2177,6 +2177,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     showVisuals: (show) => {
       page.visuals = { ...page.visuals, ...show }
     },
+    // No picture is painted and nothing sounds here: the view is on or off, and every line is empty.
+    visualSync: () => ({ on: page.visuals.sync, hearing: false, speakersMs: 0, screenMs: 25, spanSec: 8, piece: { behindMs: null, sure: false }, pictures: [] }),
     // A window opens here as it does in the desktop app: with nothing in its way.
     showVisualScreen: (shown) => {
       page.visuals = { ...page.visuals, screen: shown }

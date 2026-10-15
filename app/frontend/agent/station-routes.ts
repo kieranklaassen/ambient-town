@@ -242,6 +242,7 @@ const STROKES = {
 const VISUALS = {
   list_visual_styles: HERE,
   get_visuals: HERE,
+  get_visual_sync: HERE,
   add_visual: HERE,
   update_visual: HERE,
   remove_visual: HERE,

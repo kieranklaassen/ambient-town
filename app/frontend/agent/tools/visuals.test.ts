@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import {
@@ -56,7 +56,7 @@ const kinds = (result: Row): string[] => result.visuals.map((visual: Row) => vis
 
 /** The knobs of a new visual of a style, as a tool tells them. */
 const FIRST_STYLE_KNOBS = { level: { value: 0.9 }, size: { value: 0.5 }, glow: { value: 0.7, follows: 'energy' }, colour: { value: 0.5 } }
-const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false }
+const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false, sync: false }
 
 afterEach(() => {
   setFieldTempo(DEFAULT_BPM)
@@ -687,6 +687,60 @@ describe('show_visuals', () => {
       drawn: false,
       note: VISUALS_NOT_DRAWN,
     })
+  })
+})
+
+describe('get_visual_sync', () => {
+  const NO_LINE = { behindMs: null, sure: false }
+  /** What the page measured, as the tool is handed it. */
+  const measured = (more: Row = {}): Row => ({ on: true, hearing: true, speakersMs: 26, screenMs: 25, spanSec: 8, piece: NO_LINE, pictures: [], ...more })
+  const tab = (more: Row = {}): Row => ({ where: 'tab', ...NO_LINE, afterPiece: NO_LINE, seen: NO_LINE, paintedPerSecond: 60, longestMs: 20, ...more })
+  const reading = async (report: Row, playing = false) => {
+    const host = createTestHost()
+    vi.spyOn(host, 'visualSync').mockReturnValue(report as ReturnType<TestHost['visualSync']>)
+    if (playing) host.page.transport = 'playing'
+    return call(host, 'get_visual_sync')
+  }
+
+  it('is switched on and off by show_visuals, and says so while it is off', async () => {
+    const host = createTestHost()
+    const off = await call(host, 'get_visual_sync')
+    expect(off.on).toBe(false)
+    expect(off.note).toMatch(/show_visuals with sync true/)
+
+    expect((await call(host, 'show_visuals', { sync: true })).shown).toEqual({ ...NOTHING_SHOWN, sync: true })
+    expect(host.page.visuals.sync).toBe(true)
+    expect((await call(host, 'get_visual_sync')).on).toBe(true)
+    expect((await call(host, 'get_state')).visuals.sync).toBe(true)
+    // The other things it shows stay as they are.
+    expect((await call(host, 'show_visuals', { section: true })).shown).toEqual({ ...NOTHING_SHOWN, section: true, sync: true })
+    expect((await call(host, 'show_visuals', { sync: false })).shown).toEqual({ ...NOTHING_SHOWN, section: true })
+  })
+
+  it('says why there is nothing to read: no audio, no picture, nothing playing, nothing coming in', async () => {
+    expect((await reading(measured({ hearing: false }))).note).toMatch(/start_audio/)
+    expect((await reading(measured())).note).toMatch(/No picture is painted/)
+    const still = await reading(measured({ pictures: [tab()] }))
+    expect(still.playing).toBe(false)
+    expect(still.note).toMatch(/does not play/)
+    const held = await reading(measured({ pictures: [tab()] }), true)
+    expect(held.playing).toBe(true)
+    expect(held.note).toMatch(/No sound came in/)
+  })
+
+  it('hands on what was measured, with no note', async () => {
+    const piece = { behindMs: -22, sure: true }
+    const picture = tab({ behindMs: -20, sure: true, afterPiece: { behindMs: 2, sure: true }, seen: { behindMs: 5, sure: true } })
+    const read = await reading(measured({ piece, pictures: [picture] }), true)
+    expect(read).toEqual({ ...measured({ piece, pictures: [picture] }), playing: true })
+  })
+
+  it('changes nothing of the piece and is no undo step', async () => {
+    const host = await drawn('star')
+    const before = stored(host)
+    await call(host, 'show_visuals', { sync: true })
+    await call(host, 'get_visual_sync')
+    expect(stored(host)).toBe(before)
   })
 })
 
