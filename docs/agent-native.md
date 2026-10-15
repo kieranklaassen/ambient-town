@@ -623,6 +623,7 @@ message.
 | Enter focus mode, the field alone with a hand of five sounds under it, and leave it | Shift+F twice; the Focus cell in the status bar (the tool row on a small screen); Find; in focus mode, Leave or Esc. A phone and an iPad start in it | `set_layout` | With focus. The panes come back as they were. |
 | Find anything the app can do by its name, and do it or read where it is done | Mod+K; status bar, Find | `find_tools` | find_tools is the agent's way to the same list: it searches these rows by the words for a thing and answers with the tool that does it. |
 | Say in words what no command of Find does and have the agent do it, without its window opening | Find (Mod+K): type what you want. With anything typed there is a row Ask the agent, first and lit when no command has that name and last when one has: Enter on it, or Mod+Enter from any row. The status bar says the step the agent is on, with Stop, and then what it did, with Undo (among the top bar's notes on a small screen and in focus mode); Stop the agent is in Find too | `find_tools`, `undo` | An agent is the one asked: find_tools finds the tool for the words and use_tool runs it, and undo takes its steps back. The line in the status bar is the person's view, and a press on it opens the agent pane. Needs the agent's model, so in the static build, signed out or without a key the row says why it cannot be asked. |
+| Ask for a kind of sound by what it is for or by its name: something restful or relaxing, for sleep, to breathe with, binaural beats, a noise colour | Agent window | `get_notes` | New with the agent: there is no page of the app for this by hand. Its notes are pages it reads before it acts on such a wish, a topic each: which devices to reach for and at what rates, how to put them in a piece so they work, what research supports and how to speak of it. The guide lists the topics with when to read each. |
 | Open the keyboard-shortcut sheet | Mod+/ key; Settings, General, Keyboard shortcuts | `set_layout` | The keys are the familiar ones of music software where there is a usual key for what the app does (docs/shortcuts.md). Every shortcut is one of the tools in this table. |
 | Have this browser keep the session | By itself, a moment after every change | `save_now` |  |
 | Start a new session: clear the field, the instrument and the effects | Header, File, New session (the New cell with an account), which asks first; Mod+N in the desktop app | `new_session` | Cannot be undone; the agent is told to ask first. Works signed out and in the static build. |
@@ -1193,6 +1194,7 @@ message.
 | `get_stations` | Read the stations | reads only |
 | `set_station` | Control mode or play here |  |
 | `find_tools` | Find a tool | reads only |
+| `get_notes` | Read what is known about a kind of sound | reads only |
 
 ### Transport and history
 

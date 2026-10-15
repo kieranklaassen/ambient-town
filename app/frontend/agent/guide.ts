@@ -9,7 +9,9 @@
 // most of them: the agent window's model is handed a few tools outright and
 // reads the rest when it needs one (`window-tools.ts`, `find_tools`). What is
 // written by hand here has a length it must keep to (`guide.test.ts`); the
-// lists of tools and devices grow with the app, a line or less for each.
+// lists of tools and devices grow with the app, a line or less for each, and
+// so does the list of what the agent has notes on (`notes.ts`): a line for
+// each topic, with the page itself left to `get_notes`.
 
 import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import {
@@ -25,6 +27,7 @@ import { SCALES } from '@/audio/play-tools'
 import { MAX_STROKE_ROWS, ROOM_ROWS } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from './host'
+import { AGENT_NOTES } from './notes'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
 import { describeState } from './tools/session'
 import { DEVICES } from './tools/shared'
@@ -90,6 +93,14 @@ function deviceLines(): string {
     .join('\n')
 }
 
+/**
+ * The topics of the agent's notes, a line each with when to read it. The
+ * pages are not here: `get_notes` hands one over when it is asked for.
+ */
+function noteLines(): string {
+  return AGENT_NOTES.map((note) => `- ${note.id}: ${note.when}`).join('\n')
+}
+
 function toolLines(): string {
   return TOOL_AREAS.map(({ id, label }) => {
     const tools = AGENT_TOOLS.filter((tool) => tool.area === id)
@@ -111,6 +122,7 @@ export function agentGuide(): string {
     `Devices (id: what it is, in short; list_devices says the rest and finds one by a word). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
     `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
     `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
+    `Notes on a kind of sound, a page for each topic, read with get_notes and the topic. Read the page before you act when its line fits what the person asks:\n${noteLines()}`,
     `${TOOLS}\n${toolLines()}`,
   ].join('\n\n')
 }

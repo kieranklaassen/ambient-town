@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { GUIDE_PROSE, agentContext, agentGuide, briefly } from './guide'
+import { AGENT_NOTES } from './notes'
 import { runTool } from './run'
 import { createTestHost } from './testing'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
@@ -66,6 +67,27 @@ describe('agentGuide', () => {
     expect(prose.length).toBeGreaterThan(0)
     expect(prose.length).toBeLessThan(10_000)
     for (const part of GUIDE_PROSE) expect(guide).toContain(part)
+  })
+
+  // What the agent knows about a kind of sound is a page it asks for: the guide carries a line for
+  // each topic, made from the table of notes, and none of the page.
+  it('lists the topics of the notes, a line each with when to read it, outside what is written by hand', () => {
+    const lines = guide.split('\n')
+    const head = lines.findIndex((line) => line.startsWith('Notes'))
+    expect(head).toBeGreaterThanOrEqual(0)
+    expect(lines[head]).toMatch(/\bget_notes\b/)
+    expect(lines.slice(head + 1, head + 1 + AGENT_NOTES.length)).toEqual(AGENT_NOTES.map((note) => `- ${note.id}: ${note.when}`))
+    expect(AGENT_NOTES.map((note) => note.id)).toContain('beats-and-breath')
+
+    const prose = GUIDE_PROSE.join('\n\n')
+    expect(prose).not.toContain(lines[head])
+    for (const note of AGENT_NOTES) {
+      expect(prose, note.id).not.toContain(note.id)
+      expect(prose, note.id).not.toContain(note.when)
+      // The page itself is not sent with every turn.
+      expect(guide, note.id).not.toContain(note.body.split('\n\n')[1])
+      expect(guide.split(`- ${note.id}: `), note.id).toHaveLength(2)
+    }
   })
 
   it('gives each tool a few words, no more', () => {
