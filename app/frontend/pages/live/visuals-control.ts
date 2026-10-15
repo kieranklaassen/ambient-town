@@ -106,6 +106,9 @@ export interface VisualsControl extends VisualEdits {
   openScreen(): boolean
   /** Closes the window this page opened for the picture. */
   closeScreen(): void
+  /** Whether the Sync view is on: sound and picture drawn against each other, and how far apart they move (`visual-sync.ts`). */
+  syncShown: boolean
+  setSyncShown(shown: boolean): void
   /** Every effect of the piece that is in the graph now and could lie on the picture, in the channels' order. */
   effects: readonly PedalDevice[]
   /** The pedals that lie on the picture now, each with its effect, in the order they are drawn. */

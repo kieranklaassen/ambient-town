@@ -337,7 +337,7 @@ import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
 import { useVisuals } from './use-visuals'
 import VisualPedalLayer, { type PedalMoves } from './visual-pedal-layer'
-import { screenPage } from './visual-screen'
+import { SCREEN_PICTURE, screenPage } from './visual-screen'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
 import { TimeCells, type PieceTimeControls } from './time-controls'
 import { useAudioOutput } from './use-audio-output'
@@ -379,6 +379,7 @@ import { useMake, type MadeThing } from './use-make'
 import VisualBrowser from './visual-browser'
 import type { VisualDragPayload } from './visual-drag'
 import VisualPicture from './visual-picture'
+import VisualSyncStrip from './visual-sync-strip'
 import type { TimelineVisuals } from './visuals-control'
 import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
@@ -1656,6 +1657,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     transport,
     transportRef,
     playhead,
+    playheadNow,
     pass,
     startSec,
     resetSchedule,
@@ -1700,7 +1702,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     strokes: regions,
     engineRef,
     started,
-    playhead,
+    playheadNow,
     transportRef,
     perform: perform.rig,
     kindOf: kindOfSound,
@@ -1715,6 +1717,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   })
   visualNote.current = visuals.note
   const visualControl = visuals.control
+  // The Sync view reads each picture as it is painted: the two this page paints say so, and the one in the Screen
+  // window is found there (`standalone/screen.html`).
+  const visualSync = visuals.sync
+  const paintedTab = useCallback((canvas: HTMLCanvasElement) => visualSync.painted('tab', canvas), [visualSync])
+  const paintedFull = useCallback((canvas: HTMLCanvasElement) => visualSync.painted('full', canvas), [visualSync])
+  const screenLayer = visuals.screen.layer
+  const screenPicture = useCallback(() => {
+    // Of that window, so no `instanceof` of this one's holds for it.
+    const found = screenLayer?.ownerDocument.getElementById(SCREEN_PICTURE) ?? null
+    return found?.tagName === 'CANVAS' ? (found as HTMLCanvasElement) : null
+  }, [screenLayer])
   // A pedal on the picture is moved by dragging it there, one step a drag, and picked by a press.
   const pedalMoves = useMemo(
     (): PedalMoves => ({
@@ -6449,6 +6462,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       section: visualControl.sectionShown,
       full: visualControl.full,
       screen: visualControl.screen,
+      sync: visualControl.syncShown,
       selectedId: visualControl.selectedId,
       pedal: visualControl.pickedPedal,
       drawn: visualControl.drawn,
@@ -6809,7 +6823,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     showVisuals: (show) => {
       if (show.section !== undefined) visualControl.setSectionShown(show.section)
       if (show.full !== undefined) visualControl.setFull(show.full)
+      if (show.sync !== undefined) visualControl.setSyncShown(show.sync)
     },
+    visualSync: () => visuals.sync.report(),
     showVisualScreen: (shown) => {
       if (shown) return visualControl.openScreen()
       visualControl.closeScreen()
@@ -7847,10 +7863,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               label="The picture of the visuals, filling the window"
               fps={60}
               always
+              onPaint={paintedFull}
               className="relative h-full w-full"
               info={infoProps('Picture', 'The picture of the visuals, filling the window. A click on it, or Escape, brings the page back. A pedal that lies on it is dragged to where it should lie.')}
             >
               <VisualPedalLayer live={live} pedals={visualControl.laid} picked={visualControl.pickedPedal} moves={pedalMoves} testId="visual-full-pedals" />
+              {visualControl.syncShown && <VisualSyncStrip sync={visuals.sync} where="full" over testId="visual-full-sync" />}
             </VisualPicture>
           </div>
         )}
@@ -7858,6 +7876,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         {visuals.screen.layer &&
           createPortal(
             <VisualPedalLayer live={live} pedals={visualControl.laid} frame={visuals.screen.frame} theme={scheme} testId="visual-screen-pedals" />,
+            visuals.screen.layer,
+          )}
+        {/* And the Sync view: that window paints its own picture, so the strip reads it there, on that window's frames. */}
+        {visuals.screen.layer &&
+          visualControl.syncShown &&
+          createPortal(
+            <VisualSyncStrip sync={visuals.sync} where="screen" over frame={visuals.screen.frame} picture={screenPicture} testId="visual-screen-sync" />,
             visuals.screen.layer,
           )}
         <ShortcutOverlay
@@ -8251,6 +8276,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   frameAt={visuals.frameAt}
                   label="The picture of the visuals"
                   still={visualFull}
+                  onPaint={paintedTab}
                   className="relative h-full w-full"
                   testId="visual-picture"
                   info={infoProps(
@@ -8264,6 +8290,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   <VisualPedalLayer live={live} pedals={visualControl.laid} picked={visualControl.pickedPedal} moves={pedalMoves} />
                 </VisualPicture>
               }
+              sync={<VisualSyncStrip sync={visuals.sync} where="tab" />}
               strokeName={(strokeId) => regions.find((region) => region.id === strokeId)?.name ?? null}
               selectedStrokeId={selected?.id ?? null}
               beatsPerBar={BEATS_PER_BAR}

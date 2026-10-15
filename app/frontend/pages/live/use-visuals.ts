@@ -14,6 +14,7 @@ import {
   type DeskReading,
   type FollowedStroke,
   followedStrokes,
+  outputLatencySec,
   type Rgb,
   rgbOfHex,
   visualById,
@@ -30,12 +31,13 @@ import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
 
 import type { Arrangement } from './arrangement'
 import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'
-import type { PlayheadStore } from './playhead-store'
 import { clipPhaseSec, isClipLooping, passSourceStartSec, soundingPassSec, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, type SampleRegion } from './timeline-model'
+import { steadily } from './steady-timer'
 import { useRenderCount } from './use-render-count'
 import { useVisualScreen, type VisualScreen } from './use-visual-screen'
 import { laidPedals, pedalDevices, type PedalSound } from './visual-pedals'
+import { PICTURE_SEC, VisualSync } from './visual-sync'
 import { visualEdits, type TriedVisual, type VisualsControl } from './visuals-control'
 import { readStoredSwitch, storeSwitch } from './workstation-layout'
 
@@ -51,7 +53,12 @@ export interface UseVisualsOptions {
   strokes: readonly SampleRegion[]
   engineRef: RefObject<LiveEngine | null>
   started: boolean
-  playhead: PlayheadStore
+  /**
+   * Where the playhead is this moment, read off the clock itself, or that many seconds later (`use-clip-transport.ts`).
+   * Not the playhead the page draws: that one is moved by the page's own frames, and a page that is covered gets
+   * none, while its picture on a second screen still has to keep its place.
+   */
+  playheadNow(aheadSec?: number): number
   transportRef: RefObject<string>
   perform: PerformRig
   /** What kind of sound it is, as its analysis says. */
@@ -82,10 +89,17 @@ export interface Visuals {
   note(gain: number): void
   /** The window the picture shows in, as far as the page draws into it: where its pedals go (`use-visual-screen.ts`). */
   screen: Pick<VisualScreen, 'layer' | 'frame'>
+  /** How far the picture is behind the sound, measured while the Sync view is on (`visual-sync.ts`). */
+  sync: VisualSync
 }
 
+/** How often the sound is read for the Sync view, in milliseconds. */
+const SYNC_LISTEN_MS = 50
+/** How long what the browser says of the output's latency is taken to hold, in milliseconds. */
+const LATENCY_HOLDS_MS = 1000
+
 export function useVisuals(options: UseVisualsOptions): Visuals {
-  const { arrangement, set, strokes, engineRef, started, playhead, transportRef, perform, storage } = options
+  const { arrangement, set, strokes, engineRef, started, playheadNow, transportRef, perform, storage } = options
   const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen, screenPage, sounds } = options
 
   // The strokes as the visuals follow them: made again only when the piece or its colours change.
@@ -118,20 +132,32 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
   const now = useRef({ set, followed, inputOpen })
   now.current = { set, followed, inputOpen }
   const ear = useRef<VisualEar | null>(null)
+  const playheadNowRef = useRef(playheadNow)
+  playheadNowRef.current = playheadNow
+  // How long the sound takes to the speakers, as the browser last said it.
+  const latency = useRef({ sec: 0, at: -Infinity })
   const [desk] = useState(
     () =>
       new VisualDesk((): DeskReading => {
         const { set: visuals, followed: strokesNow, inputOpen: open } = now.current
         const dials = perform.snapshot.dials
         const playing = transportRef.current === 'playing'
+        const live = engineRef.current
+        if (live && performance.now() - latency.current.at > LATENCY_HOLDS_MS) {
+          latency.current = { sec: outputLatencySec(live.context), at: performance.now() }
+        }
+        // The clock runs ahead of what is heard by what the speakers take, and a frame is seen a little after it
+        // is worked out. The picture is worked out for the moment it will be seen at: a little ahead of the clock
+        // on speakers, behind it on an output that takes long, where what was heard is read from as long ago.
+        const aheadSec = PICTURE_SEC - (live ? latency.current.sec : 0)
         return {
           set: visuals,
-          playheadSec: playhead.get(),
+          playheadSec: playheadNowRef.current(aheadSec),
           pieceSec: LOOP_LENGTH_SEC,
           beatSec: BEAT_SEC,
           playing,
           strokes: strokesNow,
-          heard: playing ? (ear.current?.read() ?? null) : null,
+          heard: playing ? (ear.current?.read(Math.max(0, -aheadSec)) ?? null) : null,
           energy: dials[ENERGY_DIAL] ?? 0.6,
           space: dials[SPACE_DIAL] ?? 0.5,
           tone: dials[TONE_DIAL] ?? 0.5,
@@ -202,7 +228,36 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     [arrangement],
   )
 
-  const pieceFrameAt = useCallback((nowMs: number) => desk.frame(nowMs), [desk])
+  // The Sync view: while it is on, the sound is put down as it leaves the speakers, each frame as it is worked
+  // out and each picture as it is painted, and how far apart they move is read from that (`visual-sync.ts`).
+  const [sync] = useState(() => new VisualSync())
+  const [syncShown, setSyncShownState] = useState(false)
+  const setSyncShown = useCallback(
+    (shown: boolean) => {
+      sync.want(shown)
+      setSyncShownState(shown)
+    },
+    [sync],
+  )
+  useEffect(() => {
+    const live = syncShown && started ? engineRef.current : null
+    if (!live) return
+    sync.hear(live.context, live.engine.master)
+    const stop = steadily(() => sync.listen(), SYNC_LISTEN_MS)
+    return () => {
+      stop()
+      sync.unhear()
+    }
+  }, [syncShown, started, engineRef, sync])
+
+  const pieceFrameAt = useCallback(
+    (nowMs: number) => {
+      const frame = desk.frame(nowMs)
+      sync.told(frame.signals)
+      return frame
+    },
+    [desk, sync],
+  )
 
   // The pedals on the picture: the piece says which effect lies where, and the graph has the effect. The effects
   // are found again each time the graph has caught up with the piece, since it makes them anew.
@@ -238,13 +293,15 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       screenRefused: screen.refused,
       openScreen: screen.open,
       closeScreen: screen.close,
+      syncShown,
+      setSyncShown,
       effects,
       laid,
       pickedPedal: picked,
       pickPedal,
       drawn,
     }),
-    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, effects, laid, picked, drawn],
+    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, syncShown, setSyncShown, effects, laid, picked, drawn],
   )
 
   const triedRef = useRef(tried)
@@ -252,10 +309,13 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
   const frameAt = useCallback(
     (nowMs: number) => {
       const looked = triedRef.current
-      return looked ? desk.sample(looked.kind, looked.variation, nowMs) : desk.frame(nowMs)
+      // The piece's own frame is worked out either way: a style that is tried is shown with its signals.
+      const frame = desk.frame(nowMs)
+      sync.told(frame.signals)
+      return looked ? desk.sample(looked.kind, looked.variation, nowMs) : frame
     },
-    [desk],
+    [desk, sync],
   )
   const note = useCallback((gain: number) => desk.note(gain), [desk])
-  return { control, frameAt, pieceFrameAt, note, screen }
+  return { control, frameAt, pieceFrameAt, note, screen, sync }
 }

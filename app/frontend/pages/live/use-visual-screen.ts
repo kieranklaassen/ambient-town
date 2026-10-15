@@ -8,13 +8,16 @@
 //
 // Nothing is sent, and no line is opened, until a screen is first asked for. From then on the frames go down
 // this page's line while a screen listens there, for the rest of the visit: a window that is closed and opened
-// again finds the picture where it left it.
+// again finds the picture where it left it. They go thirty times a second whether or not this page is seen:
+// neither their pace (`steady-timer.ts`) nor the playhead they are worked out for (`use-visuals.ts`) waits for
+// this page's own frames.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { FrameScheduler } from '@kieranklaassen/live-mix/react'
 import { sendVisuals, type VisualFrame, type VisualSender } from '@kieranklaassen/live-mix/visuals'
 
+import { steadily } from './steady-timer'
 import { newScreenId, SCREEN_FEATURES, SCREEN_PEDALS, SCREEN_WINDOW, screenAddress, screenLine } from './visual-screen'
 
 /** How often the page looks whether a screen still shows the picture, in milliseconds. */
@@ -68,9 +71,15 @@ export interface UseVisualScreenOptions {
   page: string
   /** Opens a window: the browser's own `window.open` where nothing is said. Null where it lets none open. */
   open?: (address: string, name: string, features: string) => ScreenWindow | null
-  /** Sends the frames down a line: live-mix's `sendVisuals` where nothing is said. */
+  /** Sends the frames down a line: live-mix's `sendVisuals`, at a pace a covered page keeps, where nothing is said. */
   send?: (line: string, frameAt: (nowMs: number) => VisualFrame) => VisualSender
 }
+
+/**
+ * The frames go at a pace that is kept in a worker (`steady-timer.ts`): the page with the piece is often covered by
+ * the very window it sends to, and a browser then gives its own timers one turn a second.
+ */
+const sendSteadily = (line: string, frameAt: (nowMs: number) => VisualFrame): VisualSender => sendVisuals(line, frameAt, { every: steadily })
 
 export interface VisualScreen {
   /** Whether the picture shows in a window of its own: one this page opened and that is still there, or one that listens now. */
@@ -89,7 +98,7 @@ export interface VisualScreen {
 
 const openWindow = (address: string, name: string, features: string): ScreenWindow | null => window.open(address, name, features)
 
-export function useVisualScreen({ frameAt, page, open = openWindow, send = sendVisuals }: UseVisualScreenOptions): VisualScreen {
+export function useVisualScreen({ frameAt, page, open = openWindow, send = sendSteadily }: UseVisualScreenOptions): VisualScreen {
   // This page's name on the line: made when a screen is first asked for, and kept for the visit.
   const [id, setId] = useState<string | null>(null)
   const opened = useRef<ScreenWindow | null>(null)

@@ -21,6 +21,7 @@ afterEach(cleanup)
 describe('useClipTransport', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('draws the playhead from where it was put, however near that is to where it was', () => {
@@ -79,6 +80,53 @@ describe('useClipTransport', () => {
     act(() => hook.result.current.changeTransport('stopped'))
     expect(playhead.get()).toBe(0)
     expect(playhead.elapsed()).toBe(0)
+  })
+
+  it('says where the playhead is off the clock itself, though this page paints no frame', () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    // The page's frames, painted only when the test says so.
+    const waiting = new Map<number, FrameRequestCallback>()
+    let handle = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      waiting.set(++handle, callback)
+      return handle
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => void waiting.delete(id))
+    const paint = () => {
+      const due = [...waiting.values()]
+      waiting.clear()
+      for (const callback of due) callback(performance.now())
+    }
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(() => useClipTransport({ engineRef, started: false, loopEnabled: true }))
+    const { playhead } = hook.result.current
+    const now = (aheadSec?: number) => hook.result.current.playheadNow(aheadSec)
+
+    // Stopped, it is where the playhead was put, whatever is asked ahead.
+    act(() => hook.result.current.locate(3))
+    expect(now()).toBe(3)
+    expect(now(0.5)).toBe(3)
+
+    act(() => hook.result.current.changeTransport('playing'))
+    act(() => vi.advanceTimersByTime(16))
+    act(paint)
+    const drawn = playhead.get()
+    expect(drawn).toBeGreaterThan(3)
+    // A covered page: two seconds go by and no frame is painted, so the store stands where it was drawn last.
+    act(() => vi.advanceTimersByTime(2000))
+    expect(playhead.get()).toBe(drawn)
+    expect(now()).toBeCloseTo(drawn + 2, 1)
+    // A little ahead for a picture that is seen a little later, and behind for an output that takes long.
+    expect(now(0.04) - now()).toBeCloseTo(0.04, 3)
+    expect(now(-0.2) - now()).toBeCloseTo(-0.2, 3)
+
+    // Round the loop it is a place in the piece again.
+    act(() => vi.advanceTimersByTime((LOOP_LENGTH_SEC - 4) * 1000))
+    expect(now()).toBeCloseTo((drawn + LOOP_LENGTH_SEC - 2) % LOOP_LENGTH_SEC, 1)
+
+    // Paused, it is where the store stands.
+    act(() => hook.result.current.changeTransport('paused'))
+    expect(now(0.04)).toBe(playhead.get())
   })
 
   it('counts how long the timeline has run since Stop: through the loop, a pause and a click', () => {
@@ -1145,6 +1193,21 @@ describe('useClipTransport on a remote', () => {
     expect(hook.result.current.playhead.get()).toBeCloseTo(1, 3)
     expect(hook.result.current.playhead.passStart()).toBeCloseTo(LOOP_LENGTH_SEC, 3)
     expect(hook.result.current.pass).toBe(1)
+  })
+
+  it('says where the main station\'s playhead is by that station\'s clock, though this page paints no frame', () => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    const { hook, main, frames } = remoteHook(part({ state: 'playing', elapsedSec: 4, at: 1000 }))
+    frames(1)
+    const drawn = hook.result.current.playhead.get()
+    // The main station's clock runs two seconds on, and nothing is painted here.
+    main.nowMs += 2000
+    expect(hook.result.current.playhead.get()).toBe(drawn)
+    expect(hook.result.current.playheadNow()).toBeCloseTo(drawn + 2, 3)
+    expect(hook.result.current.playheadNow(0.04)).toBeCloseTo(drawn + 2.04, 3)
+    // Round the loop it is a place in the piece.
+    main.nowMs += LOOP_LENGTH_SEC * 1000
+    expect(hook.result.current.playheadNow()).toBeCloseTo(drawn + 2, 3)
   })
 
   it('stands still while the main station\'s audio waits, whatever its transport says', () => {

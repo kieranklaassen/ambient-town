@@ -112,8 +112,16 @@ function describeShown(host: AgentHost) {
     section: state.visuals.section,
     full: state.visuals.full,
     screen: state.visuals.screen,
+    sync: state.visuals.sync,
   }
 }
+
+/** Said with a measure that has nothing to say yet, for each reason it can have. */
+const SYNC_OFF = 'The Sync view is off, so nothing is measured: show_visuals with sync true switches it on.'
+const SYNC_NOT_HEARING = 'Audio has not started on this page, so there is no sound to measure against: start_audio first.'
+const SYNC_NOT_PLAYING = 'The piece does not play: set_transport plays it. Measure after a few seconds in which sounds came in.'
+const SYNC_NOTHING_CAME_IN = 'No sound came in during the last seconds: the measure needs strokes that start, not a passage that only holds. Play a part of the piece where sounds come in and ask again.'
+const SYNC_NO_PICTURE = 'No picture is painted now: show_visuals with tab, full or screen shows one.'
 
 /** Said when the browser kept a window for the picture from opening. */
 const SCREEN_NOT_OPENED =
@@ -139,10 +147,10 @@ export function describeVisuals(host: AgentHost) {
 /** The visuals in a line of get_state; null while the piece has none and nothing of them is shown. */
 export function describeVisualsBriefly(host: AgentHost) {
   const set = host.arrangement.snapshot.visuals
-  const { section, full, screen } = host.state().visuals
-  if (set.list.length === 0 && set.pedals.length === 0 && !section && !full && !screen) return null
-  // The pedals on the picture are counted once one lies there.
-  return { count: set.list.length, ...(set.pedals.length > 0 ? { pedals: set.pedals.length } : {}), palette: set.palette, grain: set.grain, section, full, screen }
+  const { section, full, screen, sync } = host.state().visuals
+  if (set.list.length === 0 && set.pedals.length === 0 && !section && !full && !screen && !sync) return null
+  // The pedals on the picture are counted once one lies there, and the Sync view is named while it is on.
+  return { count: set.list.length, ...(set.pedals.length > 0 ? { pedals: set.pedals.length } : {}), palette: set.palette, grain: set.grain, section, full, screen, ...(sync ? { sync } : {}) }
 }
 
 // Finding -------------------------------------------------------------------------
@@ -537,16 +545,17 @@ export const visualTools: AgentTool[] = [
     name: 'show_visuals',
     title: 'Show the Visuals tab, section, picture or window',
     description:
-      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. screen true opens the picture of the piece in a window of its own, to put on a second screen or to share in a call (the Screen cell), or brings that window forward; screen false closes the one this page opened. A browser opens a window only on the person\'s own press, so there screen true may open none: the answer then says so in a note, and the person presses Screen. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full, screen), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
+      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. screen true opens the picture of the piece in a window of its own, to put on a second screen or to share in a call (the Screen cell), or brings that window forward; screen false closes the one this page opened. A browser opens a window only on the person\'s own press, so there screen true may open none: the answer then says so in a note, and the person presses Screen. sync switches the Sync view on or off (the Sync cell): it measures how far the picture is behind the sound and draws the two against each other under the picture, and get_visual_sync reads what it measures. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full, screen, sync), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
     area: 'strokes',
     input: object({
       tab: boolean('Bring up the Visuals tab of the browser (true), or go back to its samples if that tab is up (false).'),
       section: boolean('Show the Visuals section in the timeline, or put it away.'),
       full: boolean('Have the picture fill the window, or bring the page back.'),
       screen: boolean('Open the picture in a window of its own or bring it forward (true), or close the one this page opened (false).'),
+      sync: boolean('Switch the Sync view on, which measures the picture against the sound, or off.'),
       select: integer('The visual to pick, by its number in get_visuals; 0 picks none.', { minimum: 0, maximum: VISUAL_MAX }),
     }),
-    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; screen?: boolean; select?: number }, host) => {
+    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; screen?: boolean; sync?: boolean; select?: number }, host) => {
       // Looked up first: a number that is no visual's changes nothing.
       const picked = args.select === undefined || args.select === 0 ? null : need(host, args.select)
       const state = host.state()
@@ -556,10 +565,11 @@ export const visualTools: AgentTool[] = [
       } else if (args.tab === false && state.browser.mode === 'visuals') {
         host.showBrowser({ mode: 'samples' })
       }
-      if (args.section !== undefined || args.full !== undefined) {
+      if (args.section !== undefined || args.full !== undefined || args.sync !== undefined) {
         host.showVisuals({
           ...(args.section !== undefined ? { section: args.section } : {}),
           ...(args.full !== undefined ? { full: args.full } : {}),
+          ...(args.sync !== undefined ? { sync: args.sync } : {}),
         })
       }
       if (args.select !== undefined) host.selectVisual(picked ? picked.id : null)
@@ -574,6 +584,31 @@ export const visualTools: AgentTool[] = [
         drawn: after.drawn,
         ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       }
+    },
+  },
+  {
+    name: 'get_visual_sync',
+    title: 'Measure the picture against the sound',
+    description:
+      'How far the picture of the visuals is behind the sound, measured on this machine as the piece plays: what the Sync view of the browser\'s Visuals tab draws and says (the Sync cell). An agent cannot see the picture or hear the sound; this is how it checks that the two move together. It measures only while the view is on (show_visuals with sync true) and audio runs, over the last spanSec seconds, from where the sound rises and where the others rise: so play a part of the piece where sounds come in, wait a few seconds, then ask. speakersMs is how long the sound takes from the engine to the speakers as far as the browser says, which the picture allows for. piece is what the picture is handed of the strokes at the playhead, held against the sound: it reads a little before the sound, since a frame is worked out for the moment it will be seen. pictures has a line for each picture that is painted now (tab, full, screen), held against the sound too, with afterPiece (how long after the strokes were handed over the picture shows them), seen (when the picture is seen against the sound: piece and afterPiece together and screenMs, what a screen is taken to add, which nothing here can measure), paintedPerSecond and longestMs, the longest it went unpainted. In each line behindMs is how long after the other it moves, in milliseconds, under nothing where it moves first, null where it cannot be told; sure is false where the two did not clearly move together and behindMs is a guess, as with a sound that swells in slowly. seen within about 50 ms either way is with the sound; a picture painted fewer than about fifteen times a second is behind for that alone. A note says why there is nothing to read, where there is not.',
+    area: 'strokes',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: (_args: Record<string, never>, host) => {
+      const report = host.visualSync()
+      const playing = host.state().transport === 'playing'
+      const note = !report.on
+        ? SYNC_OFF
+        : !report.hearing
+          ? SYNC_NOT_HEARING
+          : report.pictures.length === 0
+            ? SYNC_NO_PICTURE
+            : report.piece.behindMs === null && report.pictures.every((line) => line.behindMs === null)
+              ? playing
+                ? SYNC_NOTHING_CAME_IN
+                : SYNC_NOT_PLAYING
+              : null
+      return { ...report, playing, ...(note ? { note } : {}) }
     },
   },
   ...visualPedalTools(describeVisuals),

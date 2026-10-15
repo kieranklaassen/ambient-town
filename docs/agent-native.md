@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-492 things a person can do: 479 an agent can do too, through 237 tools, and 13 only a person can.
+493 things a person can do: 480 an agent can do too, through 238 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -849,6 +849,7 @@ message.
 | See the visuals of the piece: which there are, where each is drawn and what its knobs follow | Browser, Visuals, Piece: the list, numbered from 1; the blocks of the Visuals section | `get_visuals` | An agent cannot see the picture: it reads what each visual draws and follows. get_state has the count, the palette and the grain in a line. |
 | Have the picture fill the window, and bring the page back | Browser, Visuals, the Full cell; Escape or a click brings the page back | `show_visuals` | With full. This visit's: not saved with the piece and no undo step. |
 | Open the picture in a window of its own, for a second screen or a call, and close it | Browser, Visuals, the Screen cell; the window is closed as any window is | `show_visuals` | With screen. The window shows the visuals of the piece, never a style that is only being tried. A browser opens a window only on the person's own press: the answer says so when none opened. This visit's: not saved with the piece and no undo step. |
+| Measure how far the picture is behind the sound, and see the two drawn against each other | Browser, Visuals, the Sync cell: three lines under the picture (the sound, the strokes at the playhead, the picture's light) and what each is behind the sound | `show_visuals`, `get_visual_sync` | show_visuals with sync switches the view on or off; get_visual_sync reads the measure in milliseconds, for each picture that is painted. It needs audio running and sounds that come in. This visit's: not saved with the piece and no undo step. |
 | Show the Visuals section of the timeline, and put it away | Browser, Visuals, the Section cell: the section is a lane under the ruler | `show_visuals` | With section. Kept in this browser, not in the piece. add_visual and update_visual show it when they draw a visual for a stretch. |
 | Switch the Visuals tab between the visuals of the piece, the styles to draw with and the pedals | Browser, Visuals: Piece, Styles and Pedals | `get_visuals`, `list_visual_styles` | Which part is up is the person's view. The agent reads the piece's visuals and the pedals on the picture with get_visuals, and the styles and bends with list_visual_styles. |
 | Pick the palette the picture is shown in | Browser, Visuals, Piece: Palette | `set_visual_look` | With palette, one of the ids list_visual_styles gives. It lies over every visual alike. Saved with the piece, and an undo step. |
@@ -1305,6 +1306,7 @@ message.
 | `remove_visual` | Remove a visual |  |
 | `set_visual_look` | Set the palette and grain of the picture |  |
 | `show_visuals` | Show the Visuals tab, section, picture or window |  |
+| `get_visual_sync` | Measure the picture against the sound | reads only |
 | `lay_pedal` | Lay an effect on the picture as a pedal | needs audio |
 | `lift_pedal` | Take a pedal off the picture |  |
 

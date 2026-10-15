@@ -12,6 +12,8 @@ export const SCREEN_FEATURES = 'popup=yes,width=1280,height=720'
 
 /** The place in the screen's page that is kept for what the page with the piece draws over the picture: the pedals. */
 export const SCREEN_PEDALS = 'pedals'
+/** The canvas in the screen's page that its picture is painted on. */
+export const SCREEN_PICTURE = 'picture'
 
 /** What comes after the # of a screen's address: letters and digits, and nothing else is taken for one. */
 const ID = /^[a-z0-9]{8,32}$/
