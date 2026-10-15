@@ -8,9 +8,17 @@
 //
 // What the list fades at an end it cuts (`list-fade.ts`) stands over the rows
 // there, so a row brought no further than that end is whole and drawn half
-// out. The list says how much it fades as its own scroll padding, which is
-// what the keys stop short of, and the room a row is brought into is the
-// list's less that.
+// out. The room a row is brought into is the list's less what it fades: how
+// much comes from the list's own scroll padding, which is what the keys stop
+// short of, and which of its ends from the list itself (`data-cut`). The two
+// are not the same thing: the padding is set at both ends whichever end is
+// cut, so that a focus ring is drawn whole wherever the keys land, and taking
+// it off an end that fades nothing would cost the room for a row.
+//
+// A list cut after the room was read keeps the room it was read at: the list
+// of ways holds every way of the library, which is longer than any bar is
+// tall, so it is cut from its first paint and there is no press that first
+// cuts it.
 
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
@@ -54,11 +62,15 @@ const pixels = (value: string): number => {
   return Number.isFinite(read) ? read : 0
 }
 
-/** What `list` keeps clear of its ends, which the stylesheet sets at the ends it fades. */
+/** What `list` keeps clear of an end it fades: its scroll padding at the ends it says it cuts, and nothing at an end it does not. */
 function endsOf(list: HTMLElement): Ends {
   if (typeof getComputedStyle !== 'function') return { top: 0, bottom: 0 }
   const look = getComputedStyle(list)
-  return { top: pixels(look.scrollPaddingBlockStart), bottom: pixels(look.scrollPaddingBlockEnd) }
+  const cut = list.dataset.cut
+  return {
+    top: cut === 'start' || cut === 'both' ? pixels(look.scrollPaddingBlockStart) : 0,
+    bottom: cut === 'end' || cut === 'both' ? pixels(look.scrollPaddingBlockEnd) : 0,
+  }
 }
 
 /**

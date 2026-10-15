@@ -353,24 +353,39 @@ describe('the Way part of Randomize', () => {
     list.scrollTop = 120
     rerender(block(strokeOf(drone, 'b')))
     expect(list.scrollTop).toBe(0)
-    // The same stroke's list, turned by hand, is left where it was put.
-    list.scrollTop = 90
-    rerender(block(strokeOf(drone, 'b')))
-    expect(list.scrollTop).toBe(90)
+    // The same stroke's list, turned by hand, is left where it was put: taking the way off is not another stroke's list.
+    cleanup()
+    const own = render(<Block start={strokeOf(phrase)} />)
+    const kept = screen.getByTestId('randomize-way-list')
+    fireEvent.click(row(way.id))
+    kept.scrollTop = 90
+    fireEvent.click(screen.getByTestId('randomize-way-none'))
+    expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
+    expect(kept.scrollTop).toBe(90)
+    own.unmount()
 
     // The list fades the end it cuts, and says how much as its own scroll padding (round eight): a row brought no further than that end would be whole and drawn half out, so the room it is brought into is the list's less that.
     cleanup()
     const seen = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 300, x: 0, y: top, toJSON: () => ({}) }) as DOMRect
     render(<Block start={strokeOf(phrase)} />)
     const rows = screen.getByTestId('randomize-way-list')
+    const another = pickable(strokeOf(phrase)).find((each) => each.id !== way.id)!
     vi.spyOn(rows, 'getBoundingClientRect').mockReturnValue(seen(100, 100))
-    vi.spyOn(row(way.id), 'getBoundingClientRect').mockReturnValue(seen(180, 20))
+    for (const each of [way, another]) vi.spyOn(row(each.id), 'getBoundingClientRect').mockReturnValue(seen(180, 20))
     const real = getComputedStyle
     vi.stubGlobal('getComputedStyle', (each: Element) => (each === rows ? { scrollPaddingBlockStart: '24px', scrollPaddingBlockEnd: '24px' } : real(each)))
+    // Cut at its end, the list fades its foot and nothing at its top: the row ends where the room does, so the room alone asks for nothing, and clear of the fade it asks for 24.
+    rows.dataset.cut = 'end'
     rows.scrollTop = 0
     fireEvent.click(row(way.id))
-    // The row ends where the room does, so the room alone asks for nothing; clear of the 24 it fades, it asks for 24.
     expect(rows.scrollTop).toBe(24)
+    // Cut at its top alone, its foot fades nothing: the row is left where the room ends, and the room is not shortened at an end that fades nothing.
+    rows.dataset.cut = 'start'
+    rows.scrollTop = 0
+    fireEvent.click(row(another.id))
+    expect(rows.scrollTop).toBe(0)
+    // What it fades it says in the stylesheet, at the ends it cuts (round eight): the hook reads how much from there and which ends from the list.
+    expect(rule('.al-ways__list[data-cut]', round8)).toContain('scroll-padding-block: 24px;')
   })
 
   it('gives its width before the bar scrolls, and its list says which end it cuts', () => {
