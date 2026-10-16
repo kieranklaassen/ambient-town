@@ -77,7 +77,9 @@ describe('agentGuide', () => {
     expect(head).toBeGreaterThanOrEqual(0)
     expect(lines[head]).toMatch(/\bget_notes\b/)
     expect(lines.slice(head + 1, head + 1 + AGENT_NOTES.length)).toEqual(AGENT_NOTES.map((note) => `- ${note.id}: ${note.when}`))
-    expect(AGENT_NOTES.map((note) => note.id)).toContain('beats-and-breath')
+    expect(AGENT_NOTES.map((note) => note.id)).toEqual(['beats-and-breath', 'beats-in-a-piece'])
+    // A line for each, and the list ends with the last of them.
+    expect(lines[head + 1 + AGENT_NOTES.length]).toBe('')
 
     const prose = GUIDE_PROSE.join('\n\n')
     expect(prose).not.toContain(lines[head])
