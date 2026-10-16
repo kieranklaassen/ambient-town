@@ -326,8 +326,9 @@ describe('the Visuals tab', () => {
     expect(infoOf(follow)?.title).toBe('Follow')
     expect(infoOf(follow)?.text).toContain('The picture follows the performance, with nothing to set up')
     expect(infoOf(follow)?.text).toContain('a press draws the picture as its visuals alone make it')
-    // Nothing is performed: the dot is there, holding its room, and the cell does not say it is lit.
-    expect(follow.querySelector('.al-perform-dot--kept')).not.toBeNull()
+    // Nothing is performed: the dot is there, holding its room, no part of the cell's name, and the cell does not say it is lit.
+    expect(follow.querySelector('.al-perform-dot--kept')?.getAttribute('aria-hidden')).toBe('true')
+    expect(follow.textContent).toBe('Follow')
     expect(follow.hasAttribute('data-performing')).toBe(false)
     expectDescribed(container)
 
@@ -348,9 +349,8 @@ describe('the Visuals tab', () => {
     const { container } = draw(emptyVisualSet(), { performSays: says })
     const follow = screen.getByTestId('visual-perform')
     expect(follow.getAttribute('aria-pressed')).toBe('true')
-    expect(follow.querySelector('.al-perform-dot')?.getAttribute('aria-hidden')).toBe('true')
+    // What says the dot is lit is the cell, since the dot itself is drawn either way: the stylesheet shows it on `data-performing` alone.
     expect(follow.hasAttribute('data-performing')).toBe(true)
-    // The dot is no part of the cell's name.
     expect(follow.textContent).toBe('Follow')
     expect(infoOf(follow)?.text).toBe(`The picture follows the performance, and the dot says it is moved now. ${says}`)
     expectDescribed(container)
