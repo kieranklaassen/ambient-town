@@ -779,7 +779,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return part
     },
     selectedMarkerId: null,
-    visuals: { section: false, full: false, screen: false, sync: false, selectedId: null, pedal: null, drawn: true },
+    visuals: { section: false, full: false, screen: false, sync: false, perform: true, selectedId: null, pedal: null, drawn: true },
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,

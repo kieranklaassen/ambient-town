@@ -196,6 +196,19 @@ function visualPlace(visual: Visual, strokeName: (strokeId: string) => string | 
   return `Drawn from bar ${bar} for ${length}, in ${row}.`
 }
 
+/** What the picture does as it follows a performance, as the Follow cell says it. */
+const FOLLOWING = 'fewer sounds in thin it out, Tone filters it as it does the mix, and Space lets its light ring on'
+
+/**
+ * The Follow cell's info: how the link stands, and while the performance moves the picture, what it does there
+ * in a sentence (`pictureWords`) with the way back.
+ */
+export function followInfo(on: boolean, says: string | null): string {
+  if (!on) return `The picture is drawn as its visuals alone make it, whatever is performed. Pressed, it follows the performance with nothing to set up: ${FOLLOWING}.`
+  if (says) return `The picture follows the performance, and the dot says it is moved now. ${says}`
+  return `The picture follows the performance, with nothing to set up: ${FOLLOWING}. It is on: a press draws the picture as its visuals alone make it.`
+}
+
 /**
  * A list's keys, but for a bare Space on the list itself. In the other lists Space plays the picked row; nothing
  * here is heard, so the key stays the transport's and the music can be started while a picture is looked at.
@@ -1189,6 +1202,18 @@ export default function VisualBrowser({ control, picture, sync, strokeName, sele
           )}
         >
           Sync
+        </button>
+        <button
+          type="button"
+          aria-pressed={control.perform}
+          onClick={() => control.setPerform(!control.perform)}
+          className={`al-cell gap-1 border-l border-r-0 ${control.perform ? 'al-cell--on' : ''}`}
+          data-testid="visual-perform"
+          data-performing={control.performSays ? '' : undefined}
+          {...infoProps('Follow', followInfo(control.perform, control.performSays))}
+        >
+          {control.performSays && <span aria-hidden="true" className="al-perform-dot al-perform-dot--on" />}
+          Follow
         </button>
       </div>
       {control.syncShown && sync}

@@ -22,6 +22,7 @@ The browser pane has a fifth tab, **Visuals**.
 | **Screen** | Opens the picture in a window of its own, for a second screen or a call (below). A press while it is open brings that window forward |
 | **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
 | **Sync** | Measures how far the picture is behind the sound while the piece plays, and draws the two against each other under the picture ([below](#in-step-with-the-sound)). Off when the page opens |
+| **Follow** | The picture follows the performance ([below](#following-a-performance)). On until it is switched off, and kept in the browser, not in the piece. A dot on it says the performance is moving the picture now |
 | **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
 | **Styles** | Every style under its group (Dots, Worlds, Gradients, Earth and sky) and the four bends, with a search. A click on a row shows it alone in the picture; **Add** adds it for the whole piece |
 | **Pedals** | Every effect of the piece with its channel. A press lays one on the picture as a pedal (below); the picked one shows **Across**, **Down**, **Size**, **Turn** and **Take off** |
@@ -221,6 +222,105 @@ plays, so it shows what it would do in this piece. While the piece stands
 still, or has no strokes yet, a small stand-in piece plays for that row
 alone, never for the piece's own picture.
 
+## Following a performance
+
+While a piece is performed ([perform.md](perform.md)) its whole picture
+follows, with nothing to set up. No visual, knob or control is mapped for
+it. **Follow** in the Visuals tab switches it off and on.
+
+| In the performance | In the picture |
+|---|---|
+| Fewer sounds in, by the Energy dial, a scene or a hand | The visuals drawn for the whole piece leave one after another, the last drawn first; the first never leaves, and with one painted sound left it shows alone. Every visual that stays, a linked one and one on a stretch too, shows less and stands further off, and the colours are less vivid |
+| Tone under its middle | The fine detail goes and the picture dims, as the filter closes over the mix. The grain is finer |
+| Tone over its middle | The broad light goes and the fine detail stays, as the low end leaves the mix. The grain is coarser |
+| Space over its middle | The light stays a while, drifts outward and spreads |
+| Space under its middle | Trails the piece already has are cut short |
+
+How full the piece stands is counted over the painted sounds, above the one
+that never leaves: 1 as composed, 0 with one sound left, whether the Energy
+dial, a scene or a hand took the others out. A sound is in as far as the
+dial and its ride both let it, as its channel plays it, so one that the dial
+holds out and a hand takes out too is counted once. The keys do not count.
+The Energy a style or a knob follows is then the lower of the dial and that
+fullness, so a scene that empties the piece moves a visual whose Glow
+follows Energy as the dial itself would.
+
+Which visual stays goes by the order they are drawn in: row by row from the
+top of the Visuals section, and within a row in the order of the list. The
+one that stays is the first in the top row, which need not be the first in
+the list, and a visual added for the whole piece goes in the first free row,
+so it is drawn last and leaves first.
+
+The picture takes as long as the sound. The engine says with each move how
+long it takes (a scene's morph or the one given with the move, at the speed
+the tape runs at; a dial's glide; Reset's half second; nothing for a cut),
+and the picture is eased over that. A dial turned while sounds are still
+fading leaves their fade alone. Within the rest of Tone, the same span the
+sound's filter leaves alone, nothing is done.
+
+A station that is not told the moves reads them off where the performance
+stands: one in control mode, which has the main station's performance and
+not its engine, and a page whose sound is off. There a scene's move takes
+the scene's morph, a sound brought in or out the set's, a dial is followed
+at once, and what brings the piece back as composed takes Reset's half
+second. Read that way a cut, a move with a morph of its own and a scene
+gone to again take another time in the picture than in the sound, and the
+tape's speed is not known.
+
+A piece that is not being performed is drawn exactly as its visuals make it,
+and so is any piece while Follow is off. The window of its own shows what
+the page that sends its frames shows. The mapping and its amounts are the
+engine's (`perform.ts` in its visuals, described in live-mix's
+`docs/visuals.md`); the page hands it a reading of where the performance
+stands (`perform-picture.ts`), which a station in control mode has too, of
+the main station's performance.
+
+A visual added while the piece is thinned out may not show: the Follow
+cell's dot and its info say what is moved, and Reset on the perform deck
+gives the picture back.
+
+Not done: a visual linked to a stroke still leaves at the start of its
+sound's morph, as it did before, while the thinning around it glides.
+
+### What has been measured of it, and where
+
+On 16 October 2026, on the built page (`npm run standalone`) in headless
+Chromium on a machine with no graphics card, with the engine of live-mix
+`4c624d7`: a piece of four painted drones and three visuals for the whole
+piece (a globe of dots first, then two that fill the picture), performed
+through the agent's tools, and the picture in the Visuals tab read back
+five times a second. Light is the mean of the picture from 0 to 255; detail
+is how much neighbouring points differ.
+
+| Move | Light | What else |
+|---|---|---|
+| As composed | 25.9 | Detail 4.4, seven tenths of the picture lit |
+| Energy at 0, one sound left | 3.7 | 1 of the 3 visuals shows; the cell carries its dot and says so |
+| The same with Follow off | 27.2 | All three show |
+| Reset | 27.8 | |
+| Tone at 0 | 15.9 | Detail 1.2: a little over a quarter of it is left |
+| Tone at 100 | 23.8 | Detail 4.3: the fine detail stays |
+| Space at 100 | 37.9 | |
+| A scene that leaves one sound, Energy at rest | 3.5 | 1 of 3; `get_visuals` names the scene and the three sounds |
+| The same with Follow off | 22.1 | |
+
+With the sound on, so that the engine says how long each move takes: 0.4 s
+after a cut to that scene the light stood at 7.0, from 24.5; 0.4 s into the
+same scene taken over its two bars it stood at 22.8, and at 3.5 once the
+morph was done. A visual added with Energy at 0 was answered with the three
+that do not show, itself among them. The page raised no error.
+
+Held by tests and not by the walk: the counting of how full the piece
+stands, the seconds taken from the engine and the fallback without them,
+the switch kept in the browser, and what the agent is told
+(`perform-picture.test.ts`, `use-visuals.test.tsx`, `agent/tools/visuals.test.ts`).
+
+Not tried: how any of it looks to an eye, and whether the amounts are right.
+With a sparse visual drawn first, one sound left leaves the picture nearly
+dark (3.7 of 25.9 above). Nor a real graphics card, the Mac app, the window
+of its own on a second screen, a station in control mode, a controller's
+encoders, or a picture that wakes while a move is under way.
+
 ## In step with the sound
 
 A sound that comes in should show as it is heard.
@@ -330,8 +430,10 @@ In the arrangement's document, under `score.meta.visuals`:
   from a later build is kept as it was written, with its knobs, and is drawn
   again by a build that has it.
 
-What is shown of the visuals is not the piece's: the section's switch is kept
-in the browser, and the picture filling the window, the picture in a window
+What is shown of the visuals is not the piece's: the section's switch and
+whether the picture follows the performance are kept in the browser
+(`ambient-live.visuals-section`, `ambient-live.visuals-perform`), and the
+picture filling the window, the picture in a window
 of its own, and the visual and the pedal that are picked are this visit's.
 
 ## The agent
@@ -344,12 +446,12 @@ as the Piece list shows it.
 | Tool | What it does |
 |---|---|
 | `list_visual_styles` | What there is to draw with: the styles (with what each draws and follows), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits. `group` and `query` narrow the styles |
-| `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here |
+| `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here. `performed` is what the performance is doing to the picture now: each move with how far, how many of the whole-piece visuals show, and what took the sounds out (the Energy dial, a scene, a hand) |
 | `add_visual` | A new visual of a kind: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
 | `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
-| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), and which visual is picked |
+| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), whether the picture follows the performance (`perform`), and which visual is picked |
 | `get_visual_sync` | How far the picture is behind the sound, as the Sync view measures it: the strokes against the sound, each painted picture against the strokes, when it is seen, and how often it is painted |
 | `lay_pedal` | Lays an effect on the picture, named as the device tools name it (`channel`, `soundId`, `index`), or moves the one that lies there: `x`, `y`, `size`, `turn`. With nothing but the effect it is only picked |
 | `lift_pedal` | Takes a pedal off by its number in `get_visuals`, or all of them |
@@ -357,7 +459,13 @@ as the Piece list shows it.
 An agent cannot see the picture. It picks a style by the words the list has
 for it, and reads what a knob follows rather than watching it move.
 `get_state` has the visuals in a line (how many, the palette, the grain, what
-is shown) once the piece has any. On a station in control mode they run on
+is shown) once the piece has any, and names the link to the performance only
+while it is off. What the performance does to the picture is read where it
+is heading, from where the performance stands, so `get_visuals` answers the
+same whether or not a picture is painted. It names the visuals that do not
+show by number (`out`), and a tool that adds or changes a visual says the
+same while the performance moves the picture, since the visual it just
+touched may be one of them. On a station in control mode they run on
 that station, against the piece it follows, but for `lay_pedal`, which is
 sent to the main station: an effect is found in the engine, and a station
 in control mode has none. For the same reason such a station lists no
@@ -374,6 +482,7 @@ length is held to the end.
 | `@kieranklaassen/live-mix/visuals` | The engine, in the audio library's package as an entry of its own: the saved model and its pure edits, the styles with their shaders, the palettes, the signals worked out each frame, the tap on the master, the frame, and the WebGL context and canvas it is painted with. Its reference is `docs/visuals.md` in live-mix |
 | `app/frontend/pages/live/use-visuals.ts` | The page's visuals: the desk fed with the piece and what is heard, and what the page shows of them |
 | `app/frontend/pages/live/visuals-control.ts` | The edits as the page's controls make them, each one undo step |
+| `app/frontend/pages/live/perform-picture.ts` | The performance as the picture follows it: the reading the desk is handed, and what it does to the picture in words, for the Follow cell and the agent |
 | `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |
 | `app/frontend/pages/live/visual-lane.tsx` | The Visuals section of the timeline |
 | `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |

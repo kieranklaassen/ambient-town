@@ -297,7 +297,7 @@ import {
   type FollowState,
 } from './timeline-view'
 import SettingsMenu, { type SettingsSection } from './settings-menu'
-import { playOnceRead, soundTrack, trackSound, type MoveOptions } from './perform'
+import { ladderOf, playOnceRead, soundTrack, trackSound, type MoveOptions } from './perform'
 import PerformDeck, { type CueLook } from './perform-deck'
 import { cueSampleId } from './perform-view'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from './perform-strip'
@@ -1696,6 +1696,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The visuals: pictures that follow the music, kept in the piece (live-mix's `./visuals`). The picture is worked
   // out here once a frame, from the strokes at the playhead, what the master sounds like, the dials and the keys.
   const onsetsOfSound = useCallback((sampleId: number) => shownInfo.get(sampleId)?.analysis?.onsetsSec, [shownInfo])
+  // The sounds a performance can take out, in the order the Energy dial brings them in: what the picture thins out by.
+  const performLadder = useMemo(() => ladderOf(sounds), [sounds])
   const visuals = useVisuals({
     arrangement,
     set: visualSet,
@@ -1714,6 +1716,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     screenPage: screenPage(agentServer !== undefined),
     sounds,
+    ladder: performLadder,
   })
   visualNote.current = visuals.note
   const visualControl = visuals.control
@@ -6463,6 +6466,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       full: visualControl.full,
       screen: visualControl.screen,
       sync: visualControl.syncShown,
+      perform: visualControl.perform,
       selectedId: visualControl.selectedId,
       pedal: visualControl.pickedPedal,
       drawn: visualControl.drawn,
@@ -6824,6 +6828,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       if (show.section !== undefined) visualControl.setSectionShown(show.section)
       if (show.full !== undefined) visualControl.setFull(show.full)
       if (show.sync !== undefined) visualControl.setSyncShown(show.sync)
+      if (show.perform !== undefined) visualControl.setPerform(show.perform)
     },
     visualSync: () => visuals.sync.report(),
     showVisualScreen: (shown) => {

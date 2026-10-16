@@ -3,9 +3,10 @@
 //
 // The piece's own visuals are the arrangement's (`meta.visuals`): saved, undone and carried by a session with the
 // strokes. What is shown of them (the section in the timeline, the picture filling the window or shown in a window
-// of its own, the visual that is picked) is this visit's, and the section's switch is kept in the browser.
+// of its own, the visual that is picked) is this visit's, and the section's switch is kept in the browser. So is
+// whether the picture follows the performance (`perform-picture.ts`).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { themes, type LiveMixThemeName } from '@kieranklaassen/live-mix/react'
@@ -27,10 +28,11 @@ import {
 } from '@kieranklaassen/live-mix/visuals'
 
 import type { LiveEngine } from '@/audio/live-engine'
-import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { BEAT_SEC, BEATS_PER_BAR, LOOP_LENGTH_SEC } from '@/audio/tempo'
 
 import type { Arrangement } from './arrangement'
 import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'
+import { PERFORM_PICTURE_STORAGE_KEY, PerformWatch, performPicture, pictureFollows, pictureWords } from './perform-picture'
 import { clipPhaseSec, isClipLooping, passSourceStartSec, soundingPassSec, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, type SampleRegion } from './timeline-model'
 import { steadily } from './steady-timer'
@@ -77,6 +79,8 @@ export interface UseVisualsOptions {
   screenPage: string
   /** The sounds of the piece: each has a channel whose effects can lie on the picture. */
   sounds: readonly PedalSound[]
+  /** The tracks the Energy dial climbs through (`ladderOf`): the sounds a performance can take out of the picture. */
+  ladder: readonly string[]
 }
 
 export interface Visuals {
@@ -100,7 +104,7 @@ const LATENCY_HOLDS_MS = 1000
 
 export function useVisuals(options: UseVisualsOptions): Visuals {
   const { arrangement, set, strokes, engineRef, started, playheadNow, transportRef, perform, storage } = options
-  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen, screenPage, sounds } = options
+  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen, screenPage, sounds, ladder } = options
 
   // The strokes as the visuals follow them: made again only when the piece or its colours change.
   const followed = useMemo((): FollowedStroke[] => {
@@ -128,19 +132,36 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     })
   }, [strokes, scheme, brushColours, kindOf, onsetsOf, silentSounds])
 
+  // Whether the picture follows the performance: on until it is switched off, and kept in this browser.
+  const [performOn, setPerformState] = useState(() => pictureFollows(storage))
+  const setPerform = useCallback(
+    (on: boolean) => {
+      setPerformState(on)
+      storeSwitch(storage, PERFORM_PICTURE_STORAGE_KEY, on)
+    },
+    [storage],
+  )
+  // What the performance is doing to the picture, in a sentence: the page renders again only when the sentence
+  // changes, not with every turn of a dial.
+  const performSays = useSyncExternalStore(perform.subscribe, () =>
+    pictureWords(performPicture(perform.snapshot, ladder, set, performOn)),
+  )
+
   // What the desk reads each frame, kept where the frame can reach it without the page rendering.
-  const now = useRef({ set, followed, inputOpen })
-  now.current = { set, followed, inputOpen }
+  const now = useRef({ set, followed, inputOpen, ladder, performOn })
+  now.current = { set, followed, inputOpen, ladder, performOn }
   const ear = useRef<VisualEar | null>(null)
   const playheadNowRef = useRef(playheadNow)
   playheadNowRef.current = playheadNow
   // How long the sound takes to the speakers, as the browser last said it.
   const latency = useRef({ sec: 0, at: -Infinity })
+  const [watch] = useState(() => new PerformWatch())
   const [desk] = useState(
     () =>
       new VisualDesk((): DeskReading => {
-        const { set: visuals, followed: strokesNow, inputOpen: open } = now.current
-        const dials = perform.snapshot.dials
+        const { set: visuals, followed: strokesNow, inputOpen: open, ladder: tracks, performOn: follows } = now.current
+        const state = perform.snapshot
+        const dials = state.dials
         const playing = transportRef.current === 'playing'
         const live = engineRef.current
         if (live && performance.now() - latency.current.at > LATENCY_HOLDS_MS) {
@@ -162,6 +183,8 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
           space: dials[SPACE_DIAL] ?? 0.5,
           tone: dials[TONE_DIAL] ?? 0.5,
           input: open ? (engineRef.current?.liveInputLevel() ?? 0) : 0,
+          // Where the performance stands, for the whole picture to follow; none while the link is off.
+          perform: follows ? watch.read(state, tracks, BEAT_SEC * BEATS_PER_BAR) : null,
         }
       }),
   )
@@ -186,13 +209,15 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     }
   }, [listening, engineRef])
 
-  // A cue fired on the perform deck shows in every style.
+  // A cue fired on the perform deck shows in every style. A scene, a ride and a dial each say how long the sound
+  // takes over the move, and the picture takes as long.
   useEffect(
     () =>
       perform.onEvent((event) => {
         if (event.type === 'cue') desk.cue()
+        else if (event.type === 'scene' || event.type === 'ride' || event.type === 'dial') watch.moved(event.seconds)
       }),
-    [perform, desk],
+    [perform, desk, watch],
   )
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -295,13 +320,16 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       closeScreen: screen.close,
       syncShown,
       setSyncShown,
+      perform: performOn,
+      setPerform,
+      performSays,
       effects,
       laid,
       pickedPedal: picked,
       pickPedal,
       drawn,
     }),
-    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, syncShown, setSyncShown, effects, laid, picked, drawn],
+    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, syncShown, setSyncShown, performOn, setPerform, performSays, effects, laid, picked, drawn],
   )
 
   const triedRef = useRef(tried)
