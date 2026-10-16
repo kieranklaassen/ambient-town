@@ -65,6 +65,11 @@ describe('searchTools', () => {
     expect(found('share the visuals in a call')[0]).toBe('show_visuals')
   })
 
+  it('finds the switch that has the picture follow the performance', () => {
+    expect(found('picture follow the performance').slice(0, 3)).toContain('show_visuals')
+    expect(found('visuals react to perform').slice(0, 3)).toContain('show_visuals')
+  })
+
   it('finds focus mode and the hand by the words a person has for them', () => {
     expect(found('focus mode')[0]).toBe('set_layout')
     expect(found('full screen')[0]).toBe('set_layout')

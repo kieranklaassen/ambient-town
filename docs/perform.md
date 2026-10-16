@@ -204,6 +204,16 @@ does nothing: the field is the instrument.
 
 Under a finger the Draw and Perform tab is two cells tall.
 
+## In the picture
+
+The piece's visuals follow the performance as a whole, with nothing to set
+up: with fewer sounds in, the picture thins out; Tone lies over it as the
+same filter; Space lets its light ring on; and it takes as long as the
+sound does. **Follow** in the browser's Visuals tab switches it off, and
+carries a dot while the performance moves the picture. The deck has no
+control for it. [visuals.md](visuals.md#following-a-performance) has what
+moves what, and what has been measured of it.
+
 ## What is kept, and what is not
 
 - The **set** is part of the piece: the scenes, the cues, Go on and Morph
@@ -248,7 +258,8 @@ None of it has run on a real Push.
 one undo step. `set_layout` shows the deck (`stripView: "perform"`) and, in
 focus mode, picks the bar (`focusBar`). `get_state` carries a short line on
 the performance, so an agent that hears something other than the mix knows
-why.
+why. `get_visuals` says what the performance is doing to the picture
+(`performed`), and `show_visuals` with `perform` switches that link.
 
 `map_control` gives a key or a pad to a scene or a cue by its place in the
 row (`action:perform.scene.<n>`, `action:perform.cue.<n>`, places 1 to 16)

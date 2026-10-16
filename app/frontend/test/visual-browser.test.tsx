@@ -15,7 +15,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
-import type { Device } from '@kieranklaassen/live-mix'
+import { emptyPerformSet, type Device } from '@kieranklaassen/live-mix'
 import {
   addVisual,
   emptyVisualSet,
@@ -36,7 +36,9 @@ import {
   visualStyle,
 } from '@kieranklaassen/live-mix/visuals'
 
-import VisualBrowser, { visualWhere } from '@/pages/live/visual-browser'
+import { PerformRig, soundTrack } from '@/pages/live/perform'
+import { performPicture, pictureWords } from '@/pages/live/perform-picture'
+import VisualBrowser, { followInfo, visualWhere } from '@/pages/live/visual-browser'
 import { VISUAL_DRAG_MIME, type VisualDragPayload } from '@/pages/live/visual-drag'
 import { laidPedals, type PedalDevice } from '@/pages/live/visual-pedals'
 import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
@@ -90,6 +92,7 @@ interface Kept {
   full: boolean
   screen: boolean
   syncShown: boolean
+  perform: boolean
   pickedPedal: string | null
   select(id: string | null): void
   pickPedal(device: string | null): void
@@ -111,11 +114,13 @@ interface HarnessProps {
   windowsRefused?: boolean
   /** The effects the piece has, as far as the tab lists them. */
   effects?: readonly PedalDevice[]
+  /** What the performance is doing to the picture now, in a sentence; none while it does nothing. */
+  performSays?: string | null
   onDragChange?: (dragged: VisualDragPayload | null) => void
 }
 
 /** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
-function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, effects = NO_EFFECTS, onDragChange }: HarnessProps) {
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, effects = NO_EFFECTS, performSays = null, onDragChange }: HarnessProps) {
   const set = useSyncExternalStore(store.subscribe, () => store.visuals)
   const [selectedId, select] = useState<string | null>(selectedAtFirst)
   const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
@@ -125,6 +130,8 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
   const [screenOpen, setScreenOpen] = useState(false)
   const [screenRefused, setScreenRefused] = useState(false)
   const [syncShown, setSyncShown] = useState(false)
+  // On until it is switched off, as the page keeps it.
+  const [perform, setPerform] = useState(true)
   const [pickedPedal, pickPedal] = useState<string | null>(null)
   const edits = useMemo(() => visualEdits(store), [store])
   const control: VisualsControl = {
@@ -148,13 +155,17 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
     closeScreen: () => setScreenOpen(false),
     syncShown,
     setSyncShown,
+    perform,
+    setPerform,
+    // The page has a sentence only while the link is on.
+    performSays: perform ? performSays : null,
     drawn,
     effects,
     laid: laidPedals(set, effects),
     pickedPedal,
     pickPedal,
   }
-  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, syncShown, pickedPedal, select, pickPedal }
+  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, syncShown, perform, pickedPedal, select, pickPedal }
   if (away) return null
   return (
     <VisualBrowser
@@ -301,6 +312,66 @@ describe('the Visuals tab', () => {
     fireEvent.click(sync)
     expect(kept.now.syncShown).toBe(false)
     expect(screen.queryByTestId('sync-strip')).toBeNull()
+  })
+
+  it('has the picture follow the performance until Follow is switched off', () => {
+    const { kept, container } = draw()
+    const follow = screen.getByTestId('visual-perform')
+    expect(follow.textContent).toBe('Follow')
+    expect(follow.getAttribute('aria-pressed')).toBe('true')
+    expect(infoOf(follow)?.title).toBe('Follow')
+    expect(infoOf(follow)?.text).toContain('The picture follows the performance, with nothing to set up')
+    expect(infoOf(follow)?.text).toContain('a press draws the picture as its visuals alone make it')
+    // Nothing is performed: no dot.
+    expect(follow.querySelector('.al-perform-dot')).toBeNull()
+    expect(follow.hasAttribute('data-performing')).toBe(false)
+    expectDescribed(container)
+
+    fireEvent.click(follow)
+    expect(kept.now.perform).toBe(false)
+    expect(follow.getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(follow)?.text).toContain('The picture is drawn as its visuals alone make it, whatever is performed.')
+    expectDescribed(container)
+
+    fireEvent.click(follow)
+    expect(kept.now.perform).toBe(true)
+    // The four cells before it are still there, each with its entry.
+    for (const id of ['visual-full', 'visual-screen', 'visual-section', 'visual-sync']) expect(infoOf(screen.getByTestId(id))?.text).toBeTruthy()
+  })
+
+  it('marks Follow while the performance moves the picture, and says what is moved and the way back', () => {
+    const says = 'Now the Energy dial has thinned it to 1 of its 3 visuals. Reset gives the picture back.'
+    const { container } = draw(emptyVisualSet(), { performSays: says })
+    const follow = screen.getByTestId('visual-perform')
+    expect(follow.getAttribute('aria-pressed')).toBe('true')
+    expect(follow.querySelector('.al-perform-dot')?.getAttribute('aria-hidden')).toBe('true')
+    expect(follow.hasAttribute('data-performing')).toBe(true)
+    // The dot is no part of the cell's name.
+    expect(follow.textContent).toBe('Follow')
+    expect(infoOf(follow)?.text).toBe(`The picture follows the performance, and the dot says it is moved now. ${says}`)
+    expectDescribed(container)
+
+    // Switched off, the picture is not moved and the dot goes.
+    fireEvent.click(follow)
+    expect(follow.querySelector('.al-perform-dot')).toBeNull()
+    expect(infoOf(follow)?.text).toContain('whatever is performed')
+  })
+
+  it('keeps the entry within the info view’s box with the longest sentence a performance can make', () => {
+    // Every cause at once, a scene whose name is cut, the most visuals a piece holds, and both dials at an end.
+    const scene = { id: 'long', name: 'A scene with a name as long as they come', rides: { [soundTrack(2)]: 0 }, dials: {} }
+    const set = { ...emptyPerformSet(), scenes: [scene] }
+    const ladder = [1, 2, 3, 4].map(soundTrack)
+    const rig = new PerformRig(set, { bpm: () => 120, seed: () => 1 })
+    rig.setPiece(set, ladder)
+    const state = { ...rig.snapshot, scene: 'long', rides: { [soundTrack(2)]: 0, [soundTrack(3)]: 0 }, dials: { energy: 0.4, tone: 1, space: 1 } }
+    let visuals = emptyVisualSet()
+    while (visuals.list.length < VISUAL_MAX) visuals = addVisual(visuals, 'dot-globe').set
+    const says = pictureWords(performPicture(state, ladder, visuals, true))!
+    expect(says).toContain('the Energy dial, the scene A scene with a name as… and sounds taken out by hand have thinned it to')
+    expect(followInfo(true, says).length).toBeLessThanOrEqual(300)
+    expect(followInfo(true, null).length).toBeLessThanOrEqual(300)
+    expect(followInfo(false, null).length).toBeLessThanOrEqual(300)
   })
 
   it('says so at its very top where the browser cannot draw the picture', () => {

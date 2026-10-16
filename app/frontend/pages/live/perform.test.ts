@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
+  DEFAULT_DIAL_GLIDE_SECONDS,
   DIAL_RIDE_LAYER,
   MAX_RIDE,
   RIDE_ARRIVAL_TIME_CONSTANT,
@@ -1330,12 +1331,15 @@ describe('what a rig tells of the music', () => {
     const of = <T extends PerformEvent['type']>(type: T) =>
       events.filter((event): event is Extract<PerformEvent, { type: T }> => event.type === type)
     expect(of('queue')).toEqual([{ type: 'queue', scene: 'night' }])
+    // Each move says how long the sound takes over it: the scene its two bars, the dial its glide.
     expect(of('scene')).toEqual([{ type: 'scene', scene: 'night', at: START + 2, seconds: 4 }])
     expect(of('ride').map((event) => [event.track, event.value, event.at])).toEqual([
       [BED, 0.5, START + 2],
       [BELL, 1, START + 2],
     ])
-    expect(of('dial')).toEqual([{ type: 'dial', dial: 'tone', value: 0.3, at: expect.closeTo(START + 0.05), seconds: 0.08 }])
+    expect(of('dial')).toEqual([
+      { type: 'dial', dial: 'tone', value: 0.3, at: expect.closeTo(START + 0.05), seconds: DEFAULT_DIAL_GLIDE_SECONDS },
+    ])
     expect(of('cue')).toEqual([{ type: 'cue', cue: 'bell', at: expect.closeTo(START + 0.5) }])
     // Each beat a little ahead of where it falls, with the time it falls on.
     expect(of('beat').map((event) => [event.bar, event.beat, event.at])).toEqual([
