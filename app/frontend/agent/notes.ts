@@ -61,51 +61,68 @@ const WHAT_THESE_ARE = [
 
 const WISHES = [
   'What the person asks for, and what to reach for',
-  'With all of it: slow tempo (60 to 80 bpm), few long notes, long fades, tones 10 to 20 dB under the music, carriers in the key between 100 and 300 Hz (notes 45 to 62), a bed of noise, Depth under 0.5 unless asked.',
-  '- Restful, relaxing: `binaural` at Beat 6, or `ear-shift` at 6 on a pad that is there; `twin-bars` at Beat 1 to 4 with a long Decay; `coloured-noise` as the bed.',
-  '- Sleep, winding down: slow, quiet, simple music first. Then `binaural` with Beat 10, Target 4, Glide 5 to 20 min; `winding-down`; `isochronic` at Rate 1 gliding to 0.8, low Depth; `coloured-noise` towards brown.',
+  'With all of it: slow tempo (60 to 80 bpm), a few long notes at a moderate touch (a hard chord of many keys can grit), long fades, tones 10 to 20 dB under the music, carriers in the key between 100 and 300 Hz (notes 45 to 62), a bed of noise, Depth under 0.5 unless asked.',
+  '- Restful, relaxing: `binaural` at Beat 6, or `ear-shift` at 6 on a pad that is there; `twin-bars` at Beat 1 to 4 with a long Decay.',
+  '- Sleep, winding down: slow, quiet, simple music first. Then `binaural` gliding from Beat 10 to 4 over 5 to 20 min; `winding-down`; `isochronic` from Rate 1 to 0.8, low Depth; `coloured-noise` towards brown.',
   '- Steady attention, work: `band-pulse` on 200 Hz to 1 kHz at Rate 12 to 20, Depth 0.6 or less; or `isochronic` at 14 to 16. Not a slow beat.',
   '- A lift: a rate that climbs from 8 to 16 (Target and Glide on `binaural` or `isochronic`), or `winding-down` with Direction Quicker.',
   '- Breathing with the sound, meditation: `breath-pacer` with In 5, Out 5 (6 breaths a minute) or In 4, Out 6; `still-point` under it. Long holds only when asked for.',
-  '- "Binaural beats": `binaural`, or `ear-shift` on a sound that is there. "Isochronic tones": `isochronic`. "Monaural beats": `binaural` or `twin-bars` with Ears 0. "Pink or brown noise": `coloured-noise`, Colour 0.5 or 1. "40 hertz": `isochronic` or `band-pulse` at Rate 40; a two-ear beat fades above about 30.',
-  '- A band by name. As a two-ear beat (`binaural` or `ear-shift`): delta 0.5 to 4 Hz, use 2; theta 4 to 8, use 6. As real pulsing (`isochronic`, `band-pulse`, or `binaural` with Ears 0): alpha 8 to 13, use 10; 12 to 15, use 14; beta 13 to 30, use 16 to 20; gamma 40.',
-  '- 432 Hz tuning, the "solfeggio" set, 7.83 Hz: do as asked, as sound, and say plainly there is no good evidence for them.',
+  '- "Binaural beats": `binaural`, or `ear-shift` on a sound that is there. "Isochronic tones": `isochronic`. "Monaural beats": `binaural` or `twin-bars` with Ears 0. "Pink or brown noise": `coloured-noise`, Colour 0.5 or 1. "40 hertz": `isochronic` or `band-pulse` at Rate 40.',
+  '- A band by name. Two-ear beat (`binaural`, `ear-shift`): delta 0.5 to 4 Hz, use 2; theta 4 to 8, use 6. Real pulsing (`isochronic`, `band-pulse`, `binaural` at Ears 0): alpha 8 to 13, use 10; 12 to 15, use 14; beta 13 to 30, use 16 to 20; gamma 40.',
+  '- 432 Hz tuning, the "solfeggio" set, 7.83 Hz: do as asked, as sound, and say there is no good evidence.',
 ]
 
 const IN_TIME = [
   'Rates in time with the piece',
-  'rate = tempo / 60 times 1, 2, 3, 4, 6 or 8. At 60 bpm: 1, 2, 3, 4, 6, 8 Hz. At 75 bpm: 2.5, 5, 10 Hz. At 90 bpm: 3, 6, 12 Hz. These devices are not told the tempo: set the rate yourself, and again after set_tempo.',
+  'rate = tempo / 60 times 1, 2, 3, 4, 6 or 8. At 60 bpm: 1, 2, 3, 4, 6, 8 Hz. At 75 bpm: 2.5, 5, 10 Hz. No device is told the tempo: set the rate again after set_tempo.',
 ]
 
-// MEASURED: the orchestrator puts one line here, of figures measured at the app's output (side over mid
-// of a two-ear beat on a plain piece, with the master reverb as it comes and with its mix at 0). It is
-// printed as a line of "Putting it in a piece so it works"; left empty, nothing is printed.
-const MEASURED_AT_THE_OUTPUT = ''
+// MEASURED: one line of figures, printed as a line of "Putting it in a piece so it works"; left empty,
+// nothing is printed. How it was measured: one held key of `binaural` as it comes (Beat 6, Ears 1) was
+// rendered with the engine's `renderPatch` through the master's chain as the app builds it, on six keys
+// from 110 to 660 Hz, and each ear's two tones were read over five seconds once the tail had filled.
+// The figure is how far the other ear's tone stands under the ear's own, at the worse ear. The chains:
+// a plain piece's (the plate at its own knobs, then the limiter), and each of the ten spaces a start is
+// drawn from at its smallest, middle and largest (the space, the Master's EQ and compressor, then the
+// limiter), each also with the reverb's Mix at 0. A tone through `ear-shift` in front of the same chains
+// read the same at 220 Hz, and `ear-shift` behind the reverb, where add_effect puts it on the master,
+// 47 dB under or more. Nobody listened, and the track's strip and fader are not in such a render. The
+// figures move with the engine's reverbs: measure again when the line is changed.
+const MEASURED_AT_THE_OUTPUT =
+  'Measured in renders (`binaural`, Ears 1, keys 110 to 660 Hz): after a plain start\'s plate the other ear\'s tone is 4 to 10 dB under the ear\'s own; after a drawn reverb, from 9 dB over to 29 dB under; with the reverb\'s mix at 0 it is gone (not on `bloom-reverb`, whose Width folds).'
 
 const IN_A_PIECE = [
   'Putting it in a piece so it works',
-  `- A made sound (create_sound) is at most ${MADE_SOUND_MAX_SEC} s and repeats. With loop true its end is crossfaded into its start, so a beat stays even only when rate times durationSec is a whole number (6 Hz and 20 s, or an in-time rate over whole bars). skipSec drops the attack. A glide or a Halving of minutes cannot live in a made sound.`,
-  '- Live instead: set_instrument or load_preset puts an instrument on the "instrument" channel; note_on holds keys until note_off; set_chords plays it with the piece and is saved with it. A glide runs from the first key.',
-  '- To make one sound or a whole piece beat or pulse: add_effect with `ear-shift`, `band-pulse` or `winding-down` on channel "sound" (every stroke of one sound), "instrument" or "master". Their clocks run for as long as the piece plays.',
-  '- What folds the two ears together: the rows (below the front a stroke is panned to a side, dulled and sent into the room; row 0, 1 or 2 rows thick, is the front; set_depth 0 makes all rows alike); a pan off centre (set_sound_mix, synth.pan); the plate reverb first on the master, its wet part both sides summed (reverb.mix, set_control); any reverb fed from both sides.',
-  '- To keep a two-ear beat whole: front row or depth 0, pan 0, reverb.mix low. `ear-shift` on a sound\'s channel works after the row, and on the master after the plate. Or set Ears to 0: the beat is then in the air and survives anything.',
+  `- A made sound (create_sound) is at most ${MADE_SOUND_MAX_SEC} s and repeats. With loop true a beat stays even only when rate times durationSec is a whole number (6 Hz and 20 s). skipSec drops the attack. A glide or a Halving of minutes cannot live in it.`,
+  '- Live instead: set_instrument or load_preset puts an instrument on the "instrument" channel; note_on holds keys until note_off; set_chords plays it with the piece. A glide starts when a key sounds.',
+  '- To make one sound or the whole piece beat or pulse: add_effect `ear-shift`, `band-pulse` or `winding-down` on channel "sound" (every stroke of one sound), "instrument" or "master". Their clocks run as long as the piece plays.',
+  '- What folds the two ears together: the rows (a stroke below row 0 is panned to a side, dulled and sent into the room; set_depth 0 stops that); a pan off centre (set_sound_mix, synth.pan); any reverb. One is first on the master: a new piece is drawn one (set_start reads which), a plain start has the plate.',
+  '- To keep a two-ear beat whole: front row or depth 0, pan 0, the master reverb\'s mix at 0.1 or less (update_effect on "master", index 0; set_control reverb.mix for the plate). `ear-shift` on a sound\'s channel works after the row, and added to the master after its reverb. Or Ears 0: the beat is then in the air and survives anything.',
   ...(MEASURED_AT_THE_OUTPUT ? [`- ${MEASURED_AT_THE_OUTPUT}`] : []),
-  '- Check with listen and say what it measured, not what you heard. A two-ear beat: stereo widthDb near 0 (side as strong as mid) with a steady overTime; folded, widthDb falls (null is mono). Tones under about 10 Hz apart are named as one. A pulse up to 3 a second shows in overTime when seconds is 1.2 or less.',
+  '- Check with listen and say what it measured, not what you heard. A two-ear beat: widthDb near 0 (side as strong as mid), overTime steady; folded, widthDb falls (null is mono). Tones under about 10 Hz apart are named as one.',
 ]
 
-// PRESETS: the orchestrator fills this list once the presets are final. One line each: what it is for
-// in a few words, then the preset as `device id / Preset name` in backticks, as in
-//   '- Restful, on headphones: `binaural / Name of the preset`',
+// PRESETS: a line for each wish: what it is for in a word or two, then its presets, each as
+// `device id / Preset name` in backticks, as in
+//   '- Restful: `binaural / Name of the preset`, `twin-bars / Name of another`',
 // The name is a device's own preset, a preset of the bank under that instrument, or a chain of the bank
-// that holds that effect: `notes.test.ts` fails for one the engine does not have. Left empty, the page
-// says where presets are read instead.
-const PRESETS_TO_START_FROM: readonly string[] = []
+// that holds that effect: `notes.test.ts` fails for one the engine does not have. Every one here is a
+// device's own. Left empty, the page says where presets are read instead.
+const PRESETS_TO_START_FROM: readonly string[] = [
+  '- Restful: `binaural / Six a second`, `twin-bars / Slow metal bowl`, `coloured-noise / Pink`',
+  '- Winding down: `binaural / Ten down to six`, `binaural / Twelve to four`, `isochronic / Slowing from one`, `coloured-noise / Brown`',
+  '- Attention: `band-pulse / Sixteen mid band`, `isochronic / Fourteen a second`',
+  '- A lift: `binaural / Eight to sixteen`, `isochronic / Eight to sixteen`, `winding-down / Ever quicker`',
+  '- Breathing: `breath-pacer / Five five`, `breath-pacer / Four six`, `breath-pacer / Five slowing to ten`, `still-point / One minute pass`, `coloured-noise / Pink, 4 s swells`',
+  '- On speakers: `binaural / Four in the air`, `ear-shift / Four in the air`',
+  '- Forty: `isochronic / Forty smooth`, `band-pulse / Forty, smooth`',
+]
 
 const PRESETS = [
   'Presets to start from',
   ...(PRESETS_TO_START_FROM.length > 0
     ? [
-        'A device\'s own goes by name to set_instrument_params or add_effect; the bank\'s are found with list_patches.',
+        'Each is a device\'s own: name it to set_instrument_params or add_effect. list_patches has the bank\'s.',
         ...PRESETS_TO_START_FROM,
       ]
     : ['None are picked out yet: get_device lists a device\'s own, and list_patches with instrument the bank\'s.']),
@@ -113,14 +130,13 @@ const PRESETS = [
 
 const RESEARCH = [
   'What research supports',
-  '- Sound whose level really pulses (two close tones in one ear, a pulsed tone) drives the hearing system far harder than a two-ear beat.',
+  '- Real pulsing (two close tones in one ear, a pulsed tone) drives the hearing system far harder than a two-ear beat.',
   '- A two-ear beat needs headphones, tones under about 1 kHz and rates up to about 30 Hz. It is faint; some barely hear it.',
   '- Whether any of it moves the brain\'s own rhythms is unsettled; most careful tests did not find it. Playing a band\'s rate does not reliably bring its state.',
   '- Breathing at about six breaths a minute is the best supported effect here.',
   '- Slow, quiet, simple music helps many people fall asleep.',
   '- Steady noise masks a noisy room; it is not shown to improve sleep.',
   '- 40 Hz is under study and proves nothing for a healthy listener.',
-  '- Slow beats are not shown to help study or memory; some tests found worse.',
 ]
 
 const HOW_TO_SPEAK = [
@@ -130,7 +146,7 @@ const HOW_TO_SPEAK = [
 
 const CAUTIONS = [
   'Cautions',
-  'Pass on those that fit. Keep it quiet: none of this needs to be loud. Stop if dizzy or unwell. Not while driving. With a history of seizures: ask a doctor first. Breathing slower than about 4.5 breaths a minute can cause light-headedness.',
+  'Keep it quiet. Stop if dizzy or unwell. Not while driving. With a history of seizures: ask a doctor first. Breathing slower than about 4.5 breaths a minute can cause light-headedness.',
 ]
 
 const BEATS_AND_BREATH = [OPENING, WHAT_THESE_ARE, WISHES, IN_TIME, IN_A_PIECE, PRESETS, RESEARCH, HOW_TO_SPEAK, CAUTIONS]

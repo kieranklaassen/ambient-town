@@ -123,9 +123,26 @@ describe('the page on beats and breath', () => {
     expect(devicesNamed(body).filter((id) => !has.has(id))).toEqual([])
   })
 
-  // The presets are listed once they are final: none listed is no fault, and each one listed is checked.
+  // None listed would be no fault of a page, and each one listed is checked.
   it('names only presets the engine has, each under the device it is given with', () => {
     expect(presetsNamed(body).filter((preset) => whereItIs(preset).length === 0)).toEqual([])
+  })
+
+  // The page says each is a device's own, which is what set_instrument_params and add_effect take by name.
+  it('names a preset to start from for each of the nine, every one the device\'s own', () => {
+    const named = presetsNamed(body)
+    const withOne = new Set(named.map((preset) => preset.deviceId))
+    expect(NINE.filter((id) => !withOne.has(id))).toEqual([])
+    expect(named.filter((preset) => !whereItIs(preset).includes('its own'))).toEqual([])
+    expect(new Set(named.map((preset) => `${preset.deviceId} / ${preset.name}`)).size).toBe(named.length)
+  })
+
+  it('says what was measured after the master\'s reverb, and under which conditions', () => {
+    const line = body.split('\n').find((text) => text.startsWith('- Measured in renders'))
+    expect(line).toBeDefined()
+    expect(line).toMatch(/plain start/)
+    expect(line).toMatch(/mix at 0/)
+    expect(line).toMatch(/\d+ to \d+ dB under/)
   })
 
   it('reads presets and devices out of a page as they are written', () => {
