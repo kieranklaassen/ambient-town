@@ -12597,3 +12597,19 @@ html.al-number-dragging * {
   display: inline-flex;
   vertical-align: top;
 }
+
+/* --- The Visuals row stands still when the dot comes (round twelve) --- */
+/* The dot on the Follow cell comes and goes while a piece is performed, and it
+   is 5 px wide with 4 px of gap before the word. The row it stands in gives its
+   spare width to the name of what the picture shows, at the far left, which is
+   already as narrow as its words; so the dot's 9 px came off the cells instead
+   and Full, Screen, Section and Sync each moved left the moment a sound was
+   taken out, under a finger already aimed at one of them. The cell keeps that
+   room at rest instead: the dot is always drawn and is only made invisible,
+   which leaves it its place in the row. The name at the left gives up the 9 px
+   once and for all and cuts a word short if it must, which no press depends on.
+   `--kept` is what asks for this, so a dot anywhere else is drawn as it was;
+   the cell whose dot is lit says so with `data-performing`. */
+.al-cell:not([data-performing]) > .al-perform-dot--kept {
+  visibility: hidden;
+}

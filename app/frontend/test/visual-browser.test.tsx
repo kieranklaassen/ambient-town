@@ -10,6 +10,10 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as a page, and `entrypoints/` files are
 // Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -322,8 +326,8 @@ describe('the Visuals tab', () => {
     expect(infoOf(follow)?.title).toBe('Follow')
     expect(infoOf(follow)?.text).toContain('The picture follows the performance, with nothing to set up')
     expect(infoOf(follow)?.text).toContain('a press draws the picture as its visuals alone make it')
-    // Nothing is performed: no dot.
-    expect(follow.querySelector('.al-perform-dot')).toBeNull()
+    // Nothing is performed: the dot is there, holding its room, and the cell does not say it is lit.
+    expect(follow.querySelector('.al-perform-dot--kept')).not.toBeNull()
     expect(follow.hasAttribute('data-performing')).toBe(false)
     expectDescribed(container)
 
@@ -351,9 +355,10 @@ describe('the Visuals tab', () => {
     expect(infoOf(follow)?.text).toBe(`The picture follows the performance, and the dot says it is moved now. ${says}`)
     expectDescribed(container)
 
-    // Switched off, the picture is not moved and the dot goes.
+    // Switched off, the picture is not moved: the dot is no longer lit, and its room stays so the row does not move.
     fireEvent.click(follow)
-    expect(follow.querySelector('.al-perform-dot')).toBeNull()
+    expect(follow.hasAttribute('data-performing')).toBe(false)
+    expect(follow.querySelector('.al-perform-dot--kept')).not.toBeNull()
     expect(infoOf(follow)?.text).toContain('whatever is performed')
   })
 
@@ -387,6 +392,21 @@ describe('the Visuals tab', () => {
 
     draw()
     expect(screen.queryByTestId('visual-not-drawn')).toBeNull()
+  })
+
+  it('keeps the dot on Follow out of sight at rest rather than out of the row', () => {
+    // jsdom lays nothing out, so what keeps the cells still is read from the stylesheet itself.
+    const here = dirname(fileURLToPath(import.meta.url))
+    const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+    const from = css.indexOf('/* --- The Visuals row stands still when the dot comes (round twelve) --- */')
+    expect(from).toBeGreaterThan(0)
+    const round12 = css.slice(from)
+    const at = round12.indexOf('\n.al-cell:not([data-performing]) > .al-perform-dot--kept {')
+    expect(at).toBeGreaterThan(0)
+    // Hidden, not undrawn: a dot that is laid out keeps the room the lit one takes.
+    const declarations = round12.slice(at, round12.indexOf('}', at))
+    expect(declarations).toContain('visibility: hidden;')
+    expect(declarations).not.toContain('display: none')
   })
 })
 
