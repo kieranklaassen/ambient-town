@@ -1212,7 +1212,8 @@ export default function VisualBrowser({ control, picture, sync, strokeName, sele
           data-performing={control.performSays ? '' : undefined}
           {...infoProps('Follow', followInfo(control.perform, control.performSays))}
         >
-          {control.performSays && <span aria-hidden="true" className="al-perform-dot al-perform-dot--on" />}
+          {/* The dot keeps its room whether or not the picture is moved now (`al-perform-dot--kept`), so the cells before this one never move under a finger aimed at them. */}
+          <span aria-hidden="true" className="al-perform-dot al-perform-dot--on al-perform-dot--kept" />
           Follow
         </button>
       </div>
