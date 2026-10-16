@@ -112,7 +112,7 @@ export interface VisualsControl extends VisualEdits {
   /** Whether the picture follows the performance (`perform-picture.ts`): the Follow cell. Kept in the browser, and on until switched off. */
   perform: boolean
   setPerform(on: boolean): void
-  /** What the performance is doing to the picture now, in one sentence; null while it does nothing, or the link is off. */
+  /** What the performance is doing to the picture now, in words, with the way back; null while it does nothing, or the link is off. */
   performSays: string | null
   /** Every effect of the piece that is in the graph now and could lie on the picture, in the channels' order. */
   effects: readonly PedalDevice[]

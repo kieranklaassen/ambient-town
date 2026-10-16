@@ -24,7 +24,7 @@ import {
   type VisualSet,
 } from '@kieranklaassen/live-mix/visuals'
 
-import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, energyOf, type PerformSnapshot } from './perform'
+import { SPACE_DIAL, TONE_DIAL, energyOf, sameRecord, type PerformSnapshot } from './perform'
 import { morphOf } from './perform-view'
 import { readStoredSwitch } from './workstation-layout'
 
@@ -56,17 +56,12 @@ export function performShares(state: PerformSnapshot, ladder: readonly string[])
   return { rides: clamp01((ridden - 1) / canLeave), ladder: clamp01((through - 1) / canLeave) }
 }
 
-function sameRecord(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
-  if (a === b) return true
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
-}
-
 /**
  * How long the move takes that led from one snapshot to the next, in seconds, as the sound takes it; null where
  * nothing the picture follows has changed. `barSec` is a bar of the piece. The snapshot says where a move is
  * heading and not what made it, so the move is read off what changed: the rides emptied is Reset, the only move
- * that empties them; else a scene gone to takes its morph; else a ride takes the set's; else a dial was turned.
+ * that empties them; else a scene gone to takes its morph, and a scene left for none takes Reset's time; else a
+ * ride takes the set's; else a dial was turned.
  */
 export function moveSeconds(before: PerformSnapshot | null, now: PerformSnapshot, barSec: number): number | null {
   if (!before) return null
@@ -96,7 +91,10 @@ export class PerformWatch {
   private reading: PerformReading = { rides: 1, ladder: 1, overSec: DEFAULT_DIAL_GLIDE_SECONDS }
 
   read(state: PerformSnapshot, ladder: readonly string[], barSec: number): PerformReading {
-    if (state === this.state && sameTracks(ladder, this.ladder)) return this.reading
+    if (state === this.state && sameTracks(ladder, this.ladder)) {
+      this.ladder = ladder
+      return this.reading
+    }
     const overSec = moveSeconds(this.state, state, barSec) ?? this.reading.overSec
     this.state = state
     this.ladder = ladder
@@ -131,7 +129,6 @@ export function performPicture(state: PerformSnapshot, ladder: readonly string[]
   const shares = performShares(state, ladder)
   const moves = performMoves({
     ...shares,
-    energy: state.dials[ENERGY_DIAL] ?? 1,
     space: state.dials[SPACE_DIAL] ?? 0.5,
     tone: state.dials[TONE_DIAL] ?? 0.5,
   })
@@ -165,9 +162,17 @@ function causeWords(cause: PictureCause): string {
   return `the scene ${name}`
 }
 
-function listed(words: readonly string[]): string {
-  if (words.length < 3) return words.join(' and ')
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+function listed(words: readonly string[], and = ' and '): string {
+  if (words.length < 3) return words.join(and)
+  return `${words.slice(0, -1).join(', ')}${and}${words[words.length - 1]}`
+}
+
+/** What each move of a dial does to the picture, as it is said. */
+const DIAL_WORDS: Record<Exclude<PerformMove['does'], 'thins'>, string> = {
+  softens: 'Tone softens and dims it',
+  sharpens: 'Tone takes its broad light away',
+  rings: 'Space lets its light ring on',
+  dries: 'Space cuts its trails short',
 }
 
 /**
@@ -178,18 +183,16 @@ export function pictureWords(picture: PerformPicture): string | null {
   if (!picture.on || picture.moves.length === 0) return null
   const parts: string[] = []
   for (const move of picture.moves) {
-    if (move.does === 'thins') {
-      const causes = picture.causes.map(causeWords)
-      // One cause that is one thing takes "has"; sounds, or more than one cause, take "have".
-      const have = causes.length === 1 && picture.causes[0].by !== 'hand' ? 'has' : 'have'
-      const done =
-        picture.shown < picture.whole ? `thinned it to ${picture.shown} of its ${picture.whole} visuals` : 'it dimmer and further off'
-      parts.push(`${listed(causes)} ${have} ${done}`)
-    } else if (move.does === 'softens') parts.push('Tone softens and dims it')
-    else if (move.does === 'sharpens') parts.push('Tone takes its broad light away')
-    else if (move.does === 'rings') parts.push('Space lets its light ring on')
-    else parts.push('Space cuts its trails short')
+    if (move.does !== 'thins') {
+      parts.push(DIAL_WORDS[move.does])
+      continue
+    }
+    const causes = picture.causes.map(causeWords)
+    // Sounds taken out by hand, or more than one cause, take "have".
+    const oneThing = causes.length === 1 && picture.causes[0].by !== 'hand'
+    const done =
+      picture.shown < picture.whole ? `thinned it to ${picture.shown} of its ${picture.whole} visuals` : 'it dimmer and further off'
+    parts.push(`${listed(causes)} ${oneThing ? 'has' : 'have'} ${done}`)
   }
-  const said = parts.length < 3 ? parts.join(', and ') : `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`
-  return `Now ${said}. Reset gives the picture back.`
+  return `Now ${listed(parts, ', and ')}. Reset gives the picture back.`
 }

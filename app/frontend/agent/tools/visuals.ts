@@ -9,7 +9,7 @@
 
 import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, MAX_FIELD_BEATS } from '@/audio/tempo'
 import { ladderOf, trackSound } from '@/pages/live/perform'
-import { performPicture, pictureWords, type PictureCause } from '@/pages/live/perform-picture'
+import { performPicture, pictureWords } from '@/pages/live/perform-picture'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import {
   addVisual,
@@ -51,7 +51,7 @@ import {
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
-import { standingOf } from './perform'
+import { percent, standingOf } from './perform'
 import { describePedals, visualPedalTools } from './visual-pedals'
 
 // Reading -------------------------------------------------------------------------
@@ -145,7 +145,7 @@ export function describePerformed(host: AgentHost) {
       const soundId = trackSound(track)
       return { soundId, name: sounds.find((sound) => sound.sampleId === soundId)?.name ?? track }
     })
-  const tookOut = picture.causes.map((cause: PictureCause) =>
+  const tookOut = picture.causes.map((cause) =>
     cause.by === 'energy'
       ? { by: 'the Energy dial' }
       : cause.by === 'scene'
@@ -156,8 +156,8 @@ export function describePerformed(host: AgentHost) {
   const others = visuals.list.length > picture.whole
   return {
     follows: true,
-    moves: picture.moves.map((move) => ({ from: move.from, does: move.does, amount: Math.round(move.amount * 100) })),
-    ...(thinned ? { full: Math.round(picture.full * 100), wholePiece: picture.whole, showing: picture.shown, tookOut } : {}),
+    moves: picture.moves.map((move) => ({ from: move.from, does: move.does, amount: percent(move.amount) })),
+    ...(thinned ? { full: percent(picture.full), wholePiece: picture.whole, showing: picture.shown, tookOut } : {}),
     says: pictureWords(picture),
     ...(thinned && others ? { note: PERFORM_NOT_COUNTED } : {}),
   }

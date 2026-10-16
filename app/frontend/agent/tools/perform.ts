@@ -61,7 +61,7 @@ const NAME_LENGTH = 40
 /** The most bars a follow rule waits: what the deck's own field holds. */
 const MAX_FOLLOW_BARS = 256
 
-const percent = (value: number) => Math.round(value * 100)
+export const percent = (value: number) => Math.round(value * 100)
 
 // How moves land ------------------------------------------------------------------
 
