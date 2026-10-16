@@ -607,7 +607,7 @@ describe('a rig when the sound comes on', () => {
     expect(approach(BED)).toEqual([0.5, START, 1])
     expect(approach(BELL)).toEqual([1, START, 1])
     expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null, rides: { [BED]: 0.5, [BELL]: 1 } })
-    expect(events.filter((event) => event.type === 'scene')).toEqual([{ type: 'scene', scene: 'night', at: START }])
+    expect(events.filter((event) => event.type === 'scene')).toEqual([{ type: 'scene', scene: 'night', at: START, seconds: 4 }])
     expect(rig.go('dusk')).toBe(false)
   })
 
@@ -820,7 +820,7 @@ describe('a rig when the sound comes on', () => {
       ['tone', 0.5, 2],
     ])
     expect(rig.snapshot).toMatchObject({ scene: null, queued: null, rides: {}, dials: REST, performing: false })
-    expect(events.at(-1)).toEqual({ type: 'scene', scene: null, at: START })
+    expect(events.at(-1)).toEqual({ type: 'scene', scene: null, at: START, seconds: 2 })
 
     // Half a second unless told, and at once for a piece that is being put away.
     rig.go('dawn')
@@ -1330,12 +1330,12 @@ describe('what a rig tells of the music', () => {
     const of = <T extends PerformEvent['type']>(type: T) =>
       events.filter((event): event is Extract<PerformEvent, { type: T }> => event.type === type)
     expect(of('queue')).toEqual([{ type: 'queue', scene: 'night' }])
-    expect(of('scene')).toEqual([{ type: 'scene', scene: 'night', at: START + 2 }])
+    expect(of('scene')).toEqual([{ type: 'scene', scene: 'night', at: START + 2, seconds: 4 }])
     expect(of('ride').map((event) => [event.track, event.value, event.at])).toEqual([
       [BED, 0.5, START + 2],
       [BELL, 1, START + 2],
     ])
-    expect(of('dial')).toEqual([{ type: 'dial', dial: 'tone', value: 0.3, at: expect.closeTo(START + 0.05) }])
+    expect(of('dial')).toEqual([{ type: 'dial', dial: 'tone', value: 0.3, at: expect.closeTo(START + 0.05), seconds: 0.08 }])
     expect(of('cue')).toEqual([{ type: 'cue', cue: 'bell', at: expect.closeTo(START + 0.5) }])
     // Each beat a little ahead of where it falls, with the time it falls on.
     expect(of('beat').map((event) => [event.bar, event.beat, event.at])).toEqual([
@@ -1365,7 +1365,7 @@ describe('what a rig tells of the music', () => {
     rig.attach(next.host)
     events.length = 0
     rig.go('night')
-    expect(events.at(-1)).toEqual({ type: 'scene', scene: 'night', at: START })
+    expect(events.at(-1)).toEqual({ type: 'scene', scene: 'night', at: START, seconds: 4 })
   })
 
   it('counts the beats down to a scene that waits, a step with each beat', () => {

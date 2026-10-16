@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-493 things a person can do: 480 an agent can do too, through 238 tools, and 13 only a person can.
+494 things a person can do: 481 an agent can do too, through 239 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
