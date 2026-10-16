@@ -19,7 +19,7 @@ import {
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
-import { VISUALS_NOT_DRAWN } from './visuals'
+import { PERFORM_AT_REST, PERFORM_NOT_COUNTED, PERFORM_OFF, VISUALS_NOT_DRAWN } from './visuals'
 
 type Row = Record<string, any>
 
@@ -56,7 +56,10 @@ const kinds = (result: Row): string[] => result.visuals.map((visual: Row) => vis
 
 /** The knobs of a new visual of a style, as a tool tells them. */
 const FIRST_STYLE_KNOBS = { level: { value: 0.9 }, size: { value: 0.5 }, glow: { value: 0.7, follows: 'energy' }, colour: { value: 0.5 } }
-const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false, sync: false }
+// The picture follows the performance until that is switched off.
+const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false, sync: false, perform: true }
+/** What get_visuals says of a performance that moves nothing. */
+const NOT_PERFORMED = { follows: true, moves: [], note: PERFORM_AT_REST }
 
 afterEach(() => {
   setFieldTempo(DEFAULT_BPM)
@@ -148,6 +151,7 @@ describe('get_visuals', () => {
       pedals: [],
       shown: NOTHING_SHOWN,
       drawn: true,
+      performed: NOT_PERFORMED,
     })
   })
 
@@ -744,9 +748,131 @@ describe('get_visual_sync', () => {
   })
 })
 
+describe('the performance in the picture', () => {
+  /** Four sounds on the field, painted in this order, and three visuals for the whole piece. */
+  async function performed() {
+    const host = await drawn('dot-globe', 'dusk', 'liquid-metal')
+    const sounds = host.state().sounds.slice(0, 4)
+    await call(host, 'add_strokes', { strokes: sounds.map((sound, index) => ({ soundId: sound.id, startSec: index * 2 })) })
+    return { host, sounds }
+  }
+  const reading = async (host: TestHost): Promise<Row> => (await call(host, 'get_visuals')).performed
+
+  it('follows until it is switched off, which is no part of the piece and no undo step', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_visuals')).shown.perform).toBe(true)
+    const before = stored(host)
+    const off = await call(host, 'show_visuals', { perform: false })
+    expect(off).toEqual({ shown: { ...NOTHING_SHOWN, perform: false }, performed: { follows: false, moves: [], note: PERFORM_OFF }, drawn: true })
+    expect(host.page.visuals.perform).toBe(false)
+    expect(stored(host)).toBe(before)
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    // What else is asked leaves it where it is, and an answer that did not ask has no reading.
+    expect(await call(host, 'show_visuals', { section: true })).toEqual({ shown: { ...NOTHING_SHOWN, perform: false, section: true }, drawn: true })
+    const on = await call(host, 'show_visuals', { perform: true })
+    expect(on.shown.perform).toBe(true)
+    expect(on.performed).toEqual(NOT_PERFORMED)
+  })
+
+  it('names Tone for a softened, dimmed picture, and says the picture is the piece’s again after a reset', async () => {
+    const { host } = await performed()
+    await call(host, 'set_dial', { dial: 'tone', value: 0 })
+    expect(await reading(host)).toEqual({
+      follows: true,
+      moves: [{ from: 'tone', does: 'softens', amount: 100 }],
+      says: 'Now Tone softens and dims it. Reset gives the picture back.',
+    })
+    await call(host, 'set_dial', { dial: 'tone', value: 100 })
+    expect((await reading(host)).moves).toEqual([{ from: 'tone', does: 'sharpens', amount: 100 }])
+    await call(host, 'set_dial', { dial: 'space', value: 100 })
+    expect((await reading(host)).moves[1]).toEqual({ from: 'space', does: 'rings', amount: 100 })
+    await call(host, 'reset_performance')
+    expect(await reading(host)).toEqual(NOT_PERFORMED)
+  })
+
+  it('says how many visuals show with Energy all the way down, and that the dial took the sounds out', async () => {
+    const { host } = await performed()
+    await call(host, 'set_dial', { dial: 'energy', value: 0 })
+    expect(await reading(host)).toEqual({
+      follows: true,
+      moves: [{ from: 'sounds', does: 'thins', amount: 100 }],
+      full: 0,
+      wholePiece: 3,
+      showing: 1,
+      tookOut: [{ by: 'the Energy dial' }],
+      says: 'Now the Energy dial has thinned it to 1 of its 3 visuals. Reset gives the picture back.',
+    })
+  })
+
+  it('names the sounds a hand took out, and not Energy', async () => {
+    const { host, sounds } = await performed()
+    await call(host, 'set_sound_in', { soundId: sounds[1].id, in: false })
+    await call(host, 'set_sound_in', { soundId: sounds[2].id, in: false })
+    const read = await reading(host)
+    expect(read).toMatchObject({ full: 33, wholePiece: 3, showing: 2 })
+    expect(read.tookOut).toEqual([
+      {
+        by: 'a hand',
+        sounds: [
+          { soundId: sounds[1].id, name: sounds[1].name },
+          { soundId: sounds[2].id, name: sounds[2].name },
+        ],
+      },
+    ])
+    // The keys are no part of it.
+    await call(host, 'set_sound_in', { keys: true, in: false })
+    expect((await reading(host)).full).toBe(33)
+  })
+
+  it('names the scene that took them out', async () => {
+    const { host, sounds } = await performed()
+    await call(host, 'set_sound_in', { soundId: sounds[3].id, in: false })
+    await call(host, 'capture_scene', { name: 'Verse' })
+    expect((await reading(host)).tookOut).toEqual([{ by: 'a scene', scene: 'Verse', sounds: [{ soundId: sounds[3].id, name: sounds[3].name }] }])
+  })
+
+  it('leaves a visual linked to a stroke out of the count, and says how such a one shows', async () => {
+    const { host } = await performed()
+    const stroke = host.arrangement.strokes[0]
+    await call(host, 'add_visual', { kind: 'ripples', strokeId: stroke.id })
+    // As composed there is nothing to say of it.
+    expect(await reading(host)).toEqual(NOT_PERFORMED)
+    await call(host, 'set_dial', { dial: 'energy', value: 0 })
+    expect(await reading(host)).toMatchObject({ wholePiece: 3, showing: 1, note: PERFORM_NOT_COUNTED })
+  })
+
+  it('reports no move while the link is off', async () => {
+    const { host } = await performed()
+    await call(host, 'set_dial', { dial: 'energy', value: 0 })
+    await call(host, 'show_visuals', { perform: false })
+    expect(await reading(host)).toEqual({ follows: false, moves: [], note: PERFORM_OFF })
+  })
+
+  it('reads the same with the Visuals tab shown and put away', async () => {
+    const { host } = await performed()
+    await call(host, 'set_dial', { dial: 'energy', value: 30 })
+    const away = await reading(host)
+    await call(host, 'show_visuals', { tab: true, full: true })
+    expect(await reading(host)).toEqual(away)
+  })
+
+  it('is pointed to from the performance', async () => {
+    const { tools } = await call(createTestHost(), 'find_tools', { names: ['get_perform'] })
+    expect(tools[0].description).toContain('get_visuals says what the performance is doing to it (performed)')
+  })
+})
+
 describe('get_state', () => {
   it('says nothing of visuals while the piece has none and none is shown', async () => {
     expect((await call(createTestHost(), 'get_state')).visuals).toBeUndefined()
+  })
+
+  it('names the link to the performance only while it is off', async () => {
+    const host = createTestHost()
+    await call(host, 'show_visuals', { perform: false })
+    expect((await call(host, 'get_state')).visuals).toEqual({ count: 0, palette: DEFAULT_PALETTE, grain: 0.5, section: false, full: false, screen: false, perform: false })
+    await call(host, 'show_visuals', { perform: true })
+    expect((await call(host, 'get_state')).visuals).toBeUndefined()
   })
 
   it('has the visuals in a line once the piece has any', async () => {

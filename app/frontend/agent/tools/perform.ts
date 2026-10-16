@@ -267,7 +267,7 @@ function describeCue(host: AgentHost, cue: PerformCue, index: number, set: Perfo
  * remote they are the main station's, as its status last said them, with the
  * set of the piece this station follows: nothing is performed here.
  */
-function standingOf(host: AgentHost) {
+export function standingOf(host: AgentHost) {
   const own = host.perform.snapshot
   const said = remoteOf(host)?.status.perform.get()
   if (!said) return { state: own, clock: host.perform.clock.get() }
@@ -455,7 +455,7 @@ export const performTools: AgentTool[] = [
     name: 'get_perform',
     title: 'Read the performance',
     description:
-      'The perform deck: the live set the piece is performed with, and where the performance stands. scenes are the places the music can be, each with its number in the row, its id and name, the bars it takes to come in (morphBars, or "as the set"), every sound of the piece as the scene has it (in, out, or leaves: left as it is), the dials it sets (null for one it leaves) and what follows it (follow, and then in words). cues are sounds played once on the beat. goOn is what a scene or a sound waits for (now, beat, bar, 4bars), morphBars how long a scene takes to come in, followRules whether the set plays itself by the scenes\' rules. Then the state: the scene in play and the one waiting for its line, every sound of the piece with whether it is in, out, coming in, going out or held down by Energy, and the three dials from 0 to 100 with where each rests. performing says that something is not as the piece has it, live that the sound is on. A performance rides on top of the piece and never writes to it: the mix, the strokes and an export stay as composed, and reset_performance gives the piece back. Only the set itself (scenes, cues, how moves land) is saved with the piece and undone with it.',
+      'The perform deck: the live set the piece is performed with, and where the performance stands. scenes are the places the music can be, each with its number in the row, its id and name, the bars it takes to come in (morphBars, or "as the set"), every sound of the piece as the scene has it (in, out, or leaves: left as it is), the dials it sets (null for one it leaves) and what follows it (follow, and then in words). cues are sounds played once on the beat. goOn is what a scene or a sound waits for (now, beat, bar, 4bars), morphBars how long a scene takes to come in, followRules whether the set plays itself by the scenes\' rules. Then the state: the scene in play and the one waiting for its line, every sound of the piece with whether it is in, out, coming in, going out or held down by Energy, and the three dials from 0 to 100 with where each rests. performing says that something is not as the piece has it, live that the sound is on. A performance rides on top of the piece and never writes to it: the mix, the strokes and an export stay as composed, and reset_performance gives the piece back. The picture of the visuals follows the performance unless its Follow cell is off: get_visuals says what the performance is doing to it (performed). Only the set itself (scenes, cues, how moves land) is saved with the piece and undone with it.',
     area: 'performing',
     input: NO_ARGUMENTS,
     readOnly: true,

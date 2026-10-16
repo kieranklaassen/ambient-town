@@ -4,9 +4,12 @@
 // first from 1, so "visual 2" is the second in the list of the browser's
 // Visuals tab. Every edit is the model's own, written to the arrangement as
 // one undo step. What is shown of them (the tab, the section, the picture
-// filling the window, the visual that is picked) is the page's, and no step.
+// filling the window, the visual that is picked, whether the picture follows
+// the performance) is the page's, and no step.
 
 import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, MAX_FIELD_BEATS } from '@/audio/tempo'
+import { ladderOf, trackSound } from '@/pages/live/perform'
+import { performPicture, pictureWords, type PictureCause } from '@/pages/live/perform-picture'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import {
   addVisual,
@@ -48,6 +51,7 @@ import {
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
+import { standingOf } from './perform'
 import { describePedals, visualPedalTools } from './visual-pedals'
 
 // Reading -------------------------------------------------------------------------
@@ -103,7 +107,7 @@ function describeVisual(visual: Visual, index: number, strokes: ReadonlyMap<stri
 
 /**
  * What the person has up of the visuals: the browser's tab, the section in the timeline, the picture filling the
- * window, and the picture in a window of its own.
+ * window, the picture in a window of its own, the Sync view, and whether the picture follows the performance.
  */
 function describeShown(host: AgentHost) {
   const state = host.state()
@@ -113,6 +117,49 @@ function describeShown(host: AgentHost) {
     full: state.visuals.full,
     screen: state.visuals.screen,
     sync: state.visuals.sync,
+    perform: state.visuals.perform,
+  }
+}
+
+/** Said of the performance in the picture where it moves nothing, for each reason it can have. */
+export const PERFORM_OFF =
+  'The picture does not follow the performance (the Follow cell is off): it is drawn as its visuals alone make it. show_visuals with perform true has it follow again.'
+export const PERFORM_AT_REST = 'Nothing in the performance moves the picture: it is as the piece has it.'
+/** Said where the piece is thinned out and has visuals that do not leave with the others. */
+export const PERFORM_NOT_COUNTED =
+  'Visuals linked to a stroke or drawn for a stretch are not in the count: a linked one shows only while its sound does, and each is dimmer and further off like the rest.'
+
+/**
+ * What the performance is doing to the picture (`pages/live/perform-picture.ts`). It is where the picture is
+ * heading, worked out from where the performance stands: the same with a picture painted or none, and on a remote
+ * it is the main station's performance.
+ */
+export function describePerformed(host: AgentHost) {
+  const { state } = standingOf(host)
+  const { visuals, sounds } = host.arrangement.snapshot
+  const picture = performPicture(state, ladderOf(sounds), visuals, host.state().visuals.perform)
+  if (!picture.on) return { follows: false, moves: [], note: PERFORM_OFF }
+  if (picture.moves.length === 0) return { follows: true, moves: [], note: PERFORM_AT_REST }
+  const named = (tracks: readonly string[]) =>
+    tracks.map((track) => {
+      const soundId = trackSound(track)
+      return { soundId, name: sounds.find((sound) => sound.sampleId === soundId)?.name ?? track }
+    })
+  const tookOut = picture.causes.map((cause: PictureCause) =>
+    cause.by === 'energy'
+      ? { by: 'the Energy dial' }
+      : cause.by === 'scene'
+        ? { by: 'a scene', scene: cause.name, sounds: named(cause.tracks) }
+        : { by: 'a hand', sounds: named(cause.tracks) },
+  )
+  const thinned = picture.full < 1
+  const others = visuals.list.length > picture.whole
+  return {
+    follows: true,
+    moves: picture.moves.map((move) => ({ from: move.from, does: move.does, amount: Math.round(move.amount * 100) })),
+    ...(thinned ? { full: Math.round(picture.full * 100), wholePiece: picture.whole, showing: picture.shown, tookOut } : {}),
+    says: pictureWords(picture),
+    ...(thinned && others ? { note: PERFORM_NOT_COUNTED } : {}),
   }
 }
 
@@ -147,10 +194,21 @@ export function describeVisuals(host: AgentHost) {
 /** The visuals in a line of get_state; null while the piece has none and nothing of them is shown. */
 export function describeVisualsBriefly(host: AgentHost) {
   const set = host.arrangement.snapshot.visuals
-  const { section, full, screen, sync } = host.state().visuals
-  if (set.list.length === 0 && set.pedals.length === 0 && !section && !full && !screen && !sync) return null
-  // The pedals on the picture are counted once one lies there, and the Sync view is named while it is on.
-  return { count: set.list.length, ...(set.pedals.length > 0 ? { pedals: set.pedals.length } : {}), palette: set.palette, grain: set.grain, section, full, screen, ...(sync ? { sync } : {}) }
+  const { section, full, screen, sync, perform } = host.state().visuals
+  if (set.list.length === 0 && set.pedals.length === 0 && !section && !full && !screen && !sync && perform) return null
+  // The pedals on the picture are counted once one lies there, the Sync view is named while it is on, and the
+  // link to the performance while it is off.
+  return {
+    count: set.list.length,
+    ...(set.pedals.length > 0 ? { pedals: set.pedals.length } : {}),
+    palette: set.palette,
+    grain: set.grain,
+    section,
+    full,
+    screen,
+    ...(sync ? { sync } : {}),
+    ...(perform ? {} : { perform }),
+  }
 }
 
 // Finding -------------------------------------------------------------------------
@@ -363,13 +421,13 @@ export const visualTools: AgentTool[] = [
   {
     name: 'get_visuals',
     title: 'Read the piece\'s visuals',
-    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window (show_visuals). pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
+    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never, and every visual is dimmer, further off and less vivid; full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
     area: 'strokes',
     input: NO_ARGUMENTS,
     readOnly: true,
     run: async (_args: Record<string, never>, host) => {
       await host.settle()
-      return describeVisuals(host)
+      return { ...describeVisuals(host), performed: describePerformed(host) }
     },
   },
   {
@@ -545,7 +603,7 @@ export const visualTools: AgentTool[] = [
     name: 'show_visuals',
     title: 'Show the Visuals tab, section, picture or window',
     description:
-      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. screen true opens the picture of the piece in a window of its own, to put on a second screen or to share in a call (the Screen cell), or brings that window forward; screen false closes the one this page opened. A browser opens a window only on the person\'s own press, so there screen true may open none: the answer then says so in a note, and the person presses Screen. sync switches the Sync view on or off (the Sync cell): it measures how far the picture is behind the sound and draws the two against each other under the picture, and get_visual_sync reads what it measures. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full, screen, sync), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
+      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. screen true opens the picture of the piece in a window of its own, to put on a second screen or to share in a call (the Screen cell), or brings that window forward; screen false closes the one this page opened. A browser opens a window only on the person\'s own press, so there screen true may open none: the answer then says so in a note, and the person presses Screen. sync switches the Sync view on or off (the Sync cell): it measures how far the picture is behind the sound and draws the two against each other under the picture, and get_visual_sync reads what it measures. perform has the picture follow the performance (the Follow cell; on until switched off, and kept in this browser): with fewer sounds in it thins out, Tone filters it as it does the mix and Space lets its light ring on; perform false draws the picture as its visuals alone make it, whatever is performed. The answer then has performed, as get_visuals does. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full, screen, sync, perform), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
     area: 'strokes',
     input: object({
       tab: boolean('Bring up the Visuals tab of the browser (true), or go back to its samples if that tab is up (false).'),
@@ -553,9 +611,10 @@ export const visualTools: AgentTool[] = [
       full: boolean('Have the picture fill the window, or bring the page back.'),
       screen: boolean('Open the picture in a window of its own or bring it forward (true), or close the one this page opened (false).'),
       sync: boolean('Switch the Sync view on, which measures the picture against the sound, or off.'),
+      perform: boolean('Have the picture follow the performance (true), or draw it as its visuals alone make it (false).'),
       select: integer('The visual to pick, by its number in get_visuals; 0 picks none.', { minimum: 0, maximum: VISUAL_MAX }),
     }),
-    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; screen?: boolean; sync?: boolean; select?: number }, host) => {
+    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; screen?: boolean; sync?: boolean; perform?: boolean; select?: number }, host) => {
       // Looked up first: a number that is no visual's changes nothing.
       const picked = args.select === undefined || args.select === 0 ? null : need(host, args.select)
       const state = host.state()
@@ -565,11 +624,12 @@ export const visualTools: AgentTool[] = [
       } else if (args.tab === false && state.browser.mode === 'visuals') {
         host.showBrowser({ mode: 'samples' })
       }
-      if (args.section !== undefined || args.full !== undefined || args.sync !== undefined) {
+      if (args.section !== undefined || args.full !== undefined || args.sync !== undefined || args.perform !== undefined) {
         host.showVisuals({
           ...(args.section !== undefined ? { section: args.section } : {}),
           ...(args.full !== undefined ? { full: args.full } : {}),
           ...(args.sync !== undefined ? { sync: args.sync } : {}),
+          ...(args.perform !== undefined ? { perform: args.perform } : {}),
         })
       }
       if (args.select !== undefined) host.selectVisual(picked ? picked.id : null)
@@ -580,6 +640,7 @@ export const visualTools: AgentTool[] = [
       const notes = [...(after.drawn ? [] : [VISUALS_NOT_DRAWN]), ...(opened ? [] : [SCREEN_NOT_OPENED])]
       return {
         shown: describeShown(host),
+        ...(args.perform !== undefined ? { performed: describePerformed(host) } : {}),
         ...(selected > 0 ? { selected } : {}),
         drawn: after.drawn,
         ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
