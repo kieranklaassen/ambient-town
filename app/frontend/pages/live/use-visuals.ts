@@ -209,13 +209,15 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     }
   }, [listening, engineRef])
 
-  // A cue fired on the perform deck shows in every style.
+  // A cue fired on the perform deck shows in every style. A scene, a ride and a dial each say how long the sound
+  // takes over the move, and the picture takes as long.
   useEffect(
     () =>
       perform.onEvent((event) => {
         if (event.type === 'cue') desk.cue()
+        else if (event.type === 'scene' || event.type === 'ride' || event.type === 'dial') watch.moved(event.seconds)
       }),
-    [perform, desk],
+    [perform, desk, watch],
   )
 
   const [selectedId, setSelectedId] = useState<string | null>(null)

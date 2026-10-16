@@ -39,29 +39,39 @@ export function pictureFollows(storage: StorageLike | null): boolean {
 const clamp01 = (value: number): number => (value > 0 ? (value < 1 ? value : 1) : 0)
 
 /**
- * How much of the sounds that can leave are in, counted two ways over the tracks the Energy dial climbs through
- * (`ladderOf`): what the rides leave in, and what the Energy dial lets through. Each is counted above the one
- * sound that never leaves, so one sound left reads 0, and a piece with fewer than two painted sounds reads 1. The
- * keys do not count.
+ * How much of the sounds that can leave are in, in two shares over the tracks the Energy dial climbs through
+ * (`ladderOf`): what the Energy dial lets through (`ladder`), and how much of that the rides leave in (`rides`).
+ * A sound is in as far as both let it, as its strip plays it, so the two multiplied are the sounds that are in.
+ * Each share is counted above the one sound that never leaves: one sound left reads 0, and a piece with fewer
+ * than two painted sounds reads 1. A sound the Energy dial holds out is not counted again when a hand takes it
+ * out too. The keys do not count.
  */
 export function performShares(state: PerformSnapshot, ladder: readonly string[]): Pick<PerformReading, 'rides' | 'ladder'> {
   const canLeave = ladder.length - 1
   if (canLeave < 1) return { rides: 1, ladder: 1 }
-  let ridden = 0
   let through = 0
+  let sounding = 0
   for (const track of ladder) {
-    ridden += clamp01(state.rides[track] ?? 1)
-    through += clamp01(energyOf(state.set, state.dials, track))
+    const letIn = clamp01(energyOf(state.set, state.dials, track))
+    through += letIn
+    sounding += letIn * clamp01(state.rides[track] ?? 1)
   }
-  return { rides: clamp01((ridden - 1) / canLeave), ladder: clamp01((through - 1) / canLeave) }
+  // With Energy all the way down one sound is let through, and there is nothing left for a ride to take.
+  const rides = through > 1 ? clamp01((sounding - 1) / (through - 1)) : 1
+  return { rides, ladder: clamp01((through - 1) / canLeave) }
 }
 
 /**
  * How long the move takes that led from one snapshot to the next, in seconds, as the sound takes it; null where
- * nothing the picture follows has changed. `barSec` is a bar of the piece. The snapshot says where a move is
- * heading and not what made it, so the move is read off what changed: the rides emptied is Reset, the only move
- * that empties them; else a scene gone to takes its morph, and a scene left for none takes Reset's time; else a
- * ride takes the set's; else a dial was turned.
+ * nothing the picture follows has changed. `barSec` is a bar of the piece. This is the reading of a station that
+ * is not told its moves: one in control mode, which has the main station's snapshot and no more, and one whose
+ * sound is off. Where the engine performs, it says how long each move takes and that is used (`PerformWatch`).
+ *
+ * The snapshot says where a move is heading and not what made it, so the move is read off what changed: the
+ * rides emptied is Reset, the only move that empties them; else a scene gone to takes its morph, and a scene left
+ * for none takes Reset's time; else a ride takes the set's; else a dial was turned, and where that leaves the
+ * piece as composed it is read as Reset. Read this way a cut, a move with a morph of its own and a scene gone to
+ * again take the wrong time, and the tape's speed is not known.
  */
 export function moveSeconds(before: PerformSnapshot | null, now: PerformSnapshot, barSec: number): number | null {
   if (!before) return null
@@ -74,7 +84,7 @@ export function moveSeconds(before: PerformSnapshot | null, now: PerformSnapshot
     return Math.max(0, scene ? morphOf(scene, now.set) : setMorph) * barSec
   }
   if (rides) return Math.max(0, setMorph) * barSec
-  if (!sameRecord(before.dials, now.dials)) return DEFAULT_DIAL_GLIDE_SECONDS
+  if (!sameRecord(before.dials, now.dials)) return now.performing ? DEFAULT_DIAL_GLIDE_SECONDS : DEFAULT_RESET_SECONDS
   return null
 }
 
@@ -89,13 +99,25 @@ export class PerformWatch {
   private state: PerformSnapshot | null = null
   private ladder: readonly string[] = []
   private reading: PerformReading = { rides: 1, ladder: 1, overSec: DEFAULT_DIAL_GLIDE_SECONDS }
+  // How long the engine said its last move takes, until a snapshot shows that move.
+  private told: number | null = null
+
+  /**
+   * The engine made a move that takes `seconds`: a scene, a ride or a dial, as the rig's events report them
+   * (`PerformRig.onEvent`). The event comes before the snapshot that shows the move, and the next snapshot that
+   * differs takes its seconds from here.
+   */
+  moved(seconds: number): void {
+    this.told = Math.max(0, seconds)
+  }
 
   read(state: PerformSnapshot, ladder: readonly string[], barSec: number): PerformReading {
     if (state === this.state && sameTracks(ladder, this.ladder)) {
       this.ladder = ladder
       return this.reading
     }
-    const overSec = moveSeconds(this.state, state, barSec) ?? this.reading.overSec
+    const overSec = this.told ?? moveSeconds(this.state, state, barSec) ?? this.reading.overSec
+    this.told = null
     this.state = state
     this.ladder = ladder
     this.reading = { ...performShares(state, ladder), overSec }

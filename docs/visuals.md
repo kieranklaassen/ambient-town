@@ -238,16 +238,34 @@ it. **Follow** in the Visuals tab switches it off and on.
 
 How full the piece stands is counted over the painted sounds, above the one
 that never leaves: 1 as composed, 0 with one sound left, whether the Energy
-dial, a scene or a hand took the others out. The keys do not count. The
-Energy a style or a knob follows is then the lower of the dial and that
+dial, a scene or a hand took the others out. A sound is in as far as the
+dial and its ride both let it, as its channel plays it, so one that the dial
+holds out and a hand takes out too is counted once. The keys do not count.
+The Energy a style or a knob follows is then the lower of the dial and that
 fullness, so a scene that empties the piece moves a visual whose Glow
 follows Energy as the dial itself would.
 
-The picture takes as long as the sound: a scene's move takes the scene's
-morph, a sound brought in or out by hand the set's, a dial turned by hand is
-followed at once, and Reset takes half a second. A dial turned while sounds
-are still fading leaves their fade alone. Within the rest of Tone, the same
-span the sound's filter leaves alone, nothing is done.
+Which visual stays goes by the order they are drawn in: row by row from the
+top of the Visuals section, and within a row in the order of the list. The
+one that stays is the first in the top row, which need not be the first in
+the list, and a visual added for the whole piece goes in the first free row,
+so it is drawn last and leaves first.
+
+The picture takes as long as the sound. The engine says with each move how
+long it takes (a scene's morph or the one given with the move, at the speed
+the tape runs at; a dial's glide; Reset's half second; nothing for a cut),
+and the picture is eased over that. A dial turned while sounds are still
+fading leaves their fade alone. Within the rest of Tone, the same span the
+sound's filter leaves alone, nothing is done.
+
+A station that is not told the moves reads them off where the performance
+stands: one in control mode, which has the main station's performance and
+not its engine, and a page whose sound is off. There a scene's move takes
+the scene's morph, a sound brought in or out the set's, a dial is followed
+at once, and what brings the piece back as composed takes Reset's half
+second. Read that way a cut, a move with a morph of its own and a scene
+gone to again take another time in the picture than in the sound, and the
+tape's speed is not known.
 
 A piece that is not being performed is drawn exactly as its visuals make it,
 and so is any piece while Follow is off. The window of its own shows what
@@ -405,7 +423,10 @@ for it, and reads what a knob follows rather than watching it move.
 is shown) once the piece has any, and names the link to the performance only
 while it is off. What the performance does to the picture is read where it
 is heading, from where the performance stands, so `get_visuals` answers the
-same whether or not a picture is painted. On a station in control mode they run on
+same whether or not a picture is painted. It names the visuals that do not
+show by number (`out`), and a tool that adds or changes a visual says the
+same while the performance moves the picture, since the visual it just
+touched may be one of them. On a station in control mode they run on
 that station, against the piece it follows, but for `lay_pedal`, which is
 sent to the main station: an effect is found in the engine, and a station
 in control mode has none. For the same reason such a station lists no

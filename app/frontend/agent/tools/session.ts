@@ -631,7 +631,7 @@ export function describeState(host: AgentHost) {
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
     perform: performed,
-    // The pictures that follow the music, only where the piece has any or the page shows their section or the picture whole: how many, the palette and grain over them, and what is shown (get_visuals has the rest).
+    // The pictures that follow the music, only where the piece has any, the page shows their section or the picture whole, or the picture does not follow the performance: how many, the palette and grain over them, and what is shown (get_visuals has the rest).
     ...(visuals ? { visuals } : {}),
     // The Publish page of the Export panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),

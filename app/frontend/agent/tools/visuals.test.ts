@@ -799,9 +799,38 @@ describe('the performance in the picture', () => {
       full: 0,
       wholePiece: 3,
       showing: 1,
+      out: [2, 3],
       tookOut: [{ by: 'the Energy dial' }],
       says: 'Now the Energy dial has thinned it to 1 of its 3 visuals. Reset gives the picture back.',
     })
+  })
+
+  it('says which visuals do not show: the last drawn, which go by the row and not by the number', async () => {
+    const { host } = await performed()
+    await call(host, 'set_sound_in', { soundId: host.state().sounds[1].id, in: false })
+    await call(host, 'set_sound_in', { soundId: host.state().sounds[2].id, in: false })
+    expect(await reading(host)).toMatchObject({ wholePiece: 3, showing: 2, out: [3] })
+    // The first visual put in the bottom row is the last drawn, and now the first to leave.
+    await call(host, 'update_visual', { visual: 1, row: 4 })
+    expect(await reading(host)).toMatchObject({ wholePiece: 3, showing: 2, out: [1] })
+    await call(host, 'set_dial', { dial: 'energy', value: 0 })
+    expect(await reading(host)).toMatchObject({ showing: 1, out: [1, 3] })
+  })
+
+  it('tells an edit made while the picture is thinned that its visual may not show', async () => {
+    const { host } = await performed()
+    // As composed an edit's answer says nothing of the performance.
+    expect(await call(host, 'update_visual', { visual: 1, knobs: [{ knob: 'level', value: 0.5 }] })).not.toHaveProperty('performed')
+    await call(host, 'set_dial', { dial: 'energy', value: 0 })
+    // A visual added for the whole piece is drawn last: it is added, and it is not in the picture.
+    const added = await call(host, 'add_visual', { kind: 'ripples' })
+    expect(added.visual).toBe(4)
+    expect(added.performed).toMatchObject({ wholePiece: 4, showing: 1, out: [2, 3, 4] })
+    expect(added.performed).toEqual(await reading(host))
+    expect((await call(host, 'remove_visual', { visual: 4 })).performed).toMatchObject({ wholePiece: 3, out: [2, 3] })
+    // With the link off there is nothing to tell.
+    await call(host, 'show_visuals', { perform: false })
+    expect(await call(host, 'update_visual', { visual: 1, knobs: [{ knob: 'level', value: 0.6 }] })).not.toHaveProperty('performed')
   })
 
   it('names the sounds a hand took out, and not Energy', async () => {
@@ -839,6 +868,15 @@ describe('the performance in the picture', () => {
     expect(await reading(host)).toEqual(NOT_PERFORMED)
     await call(host, 'set_dial', { dial: 'energy', value: 0 })
     expect(await reading(host)).toMatchObject({ wholePiece: 3, showing: 1, note: PERFORM_NOT_COUNTED })
+  })
+
+  it('says nothing of visuals outside the count where the only other one is a bend', async () => {
+    const { host } = await performed()
+    await call(host, 'add_visual', { kind: 'trails' })
+    await call(host, 'set_dial', { dial: 'energy', value: 0 })
+    const read = await reading(host)
+    expect(read).toMatchObject({ wholePiece: 3, showing: 1, out: [2, 3] })
+    expect(read).not.toHaveProperty('note')
   })
 
   it('reports no move while the link is off', async () => {

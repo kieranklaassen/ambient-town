@@ -13,10 +13,12 @@ import { performPicture, pictureWords } from '@/pages/live/perform-picture'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import {
   addVisual,
+  drawOrder,
   isVisualKind,
   isVisualSource,
   linkVisual,
   paints,
+  paintsWholePiece,
   placeVisual,
   removeVisual,
   sameVisualSet,
@@ -153,11 +155,17 @@ export function describePerformed(host: AgentHost) {
         : { by: 'a hand', sounds: named(cause.tracks) },
   )
   const thinned = picture.full < 1
-  const others = visuals.list.length > picture.whole
+  // The ones that do not show, by number: the last drawn of those that paint for the whole piece.
+  const out = drawOrder(visuals)
+    .filter(paintsWholePiece)
+    .slice(picture.shown)
+    .map((visual) => visualNumber(visuals, visual.id))
+    .sort((a, b) => a - b)
+  const others = visuals.list.some((visual) => paints(visual.kind) && !paintsWholePiece(visual))
   return {
     follows: true,
     moves: picture.moves.map((move) => ({ from: move.from, does: move.does, amount: percent(move.amount) })),
-    ...(thinned ? { full: percent(picture.full), wholePiece: picture.whole, showing: picture.shown, tookOut } : {}),
+    ...(thinned ? { full: percent(picture.full), wholePiece: picture.whole, showing: picture.shown, out, tookOut } : {}),
     says: pictureWords(picture),
     ...(thinned && others ? { note: PERFORM_NOT_COUNTED } : {}),
   }
@@ -174,11 +182,16 @@ const SYNC_NO_PICTURE = 'No picture is painted now: show_visuals with tab, full 
 const SCREEN_NOT_OPENED =
   'The browser did not let a window open: it does that only on a press of the person\'s own. Ask them to press Screen in the Visuals tab of the browser.'
 
-/** The piece's visuals as a tool answers with them: numbered from the first, with what is shown of them. */
+/**
+ * The piece's visuals as a tool answers with them: numbered from the first, with what is shown of them, and with
+ * what the performance is doing to the picture while it does anything. A visual that was just added or changed
+ * may be one a thinned picture leaves out, and the answer has to say so. Only get_visuals has `performed` always.
+ */
 export function describeVisuals(host: AgentHost) {
   const set = host.arrangement.snapshot.visuals
   const state = host.state()
   const strokes = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+  const performed = describePerformed(host)
   return {
     palette: set.palette,
     grain: set.grain,
@@ -188,10 +201,11 @@ export function describeVisuals(host: AgentHost) {
     shown: describeShown(host),
     drawn: state.visuals.drawn,
     ...(state.visuals.drawn ? {} : { note: VISUALS_NOT_DRAWN }),
+    ...(performed.moves.length > 0 ? { performed } : {}),
   }
 }
 
-/** The visuals in a line of get_state; null while the piece has none and nothing of them is shown. */
+/** The visuals in a line of get_state; null while the piece has none, nothing of them is shown and the picture follows the performance. */
 export function describeVisualsBriefly(host: AgentHost) {
   const set = host.arrangement.snapshot.visuals
   const { section, full, screen, sync, perform } = host.state().visuals
@@ -421,7 +435,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'get_visuals',
     title: 'Read the piece\'s visuals',
-    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never, and every visual is dimmer, further off and less vivid; full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
+    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never (they are drawn row by row from the top, and within a row as they are numbered, so the one that stays is the first in the top row, not always number 1), and every visual is dimmer, further off and less vivid. A knob that follows Energy is handed the lower of the dial and that fullness, so it drops when a scene or a hand takes sounds out. full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, out which of them do not, by number, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
     area: 'strokes',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -433,7 +447,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'add_visual',
     title: 'Add a visual',
-    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them.`,
+    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them. While sounds are out, a visual added for the whole piece is drawn last and is the first to leave: the answer then says which visuals do not show, as get_visuals does.`,
     area: 'strokes',
     input: object(
       {

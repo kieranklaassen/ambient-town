@@ -11,11 +11,11 @@ import {
   type PerformSet,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { DIAL_REST_SPAN, emptyVisualSet, type Visual, type VisualSet } from '@kieranklaassen/live-mix/visuals'
+import { DIAL_REST_SPAN, emptyVisualSet, fullnessOf, type Visual, type VisualSet } from '@kieranklaassen/live-mix/visuals'
 
 import { TONE_DEAD } from '@/audio/tone-stage'
 
-import { KEYS_TRACK, PerformRig, soundTrack, type PerformSnapshot } from './perform'
+import { KEYS_TRACK, PerformRig, energyOf, soundTrack, type PerformSnapshot } from './perform'
 import {
   PERFORM_PICTURE_STORAGE_KEY,
   PerformWatch,
@@ -95,6 +95,34 @@ describe('how much of the sounds a performance leaves in', () => {
     expect(half).toBeLessThan(1)
   })
 
+  it('counts a sound once that the Energy dial and a hand both have out', () => {
+    // Energy half way holds some of the sounds out. One of those taken out by hand as well changes nothing.
+    const half = standing({ dials: { ...REST, energy: 0.5 } })
+    const held = TRACKS.filter((track) => energyOf(half.set, half.dials, track) === 0)
+    const through = TRACKS.filter((track) => energyOf(half.set, half.dials, track) === 1)
+    expect(held.length).toBeGreaterThan(0)
+    expect(through.length).toBeGreaterThan(1)
+    expect(performShares({ ...half, rides: { [held[0]]: 0 } }, TRACKS)).toEqual(performShares(half, TRACKS))
+    // One that Energy lets through, taken out by hand, is one sound fewer of those that are in.
+    const fewer = performShares({ ...half, rides: { [through[through.length - 1]]: 0 } }, TRACKS)
+    expect(fewer.ladder).toBe(performShares(half, TRACKS).ladder)
+    expect(fewer.rides).toBeLessThan(1)
+  })
+
+  it('multiplies to the sounds that are in, wherever the dial and the rides stand', () => {
+    for (const energy of [0, 0.2, 0.35, 0.5, 0.65, 0.8, 1]) {
+      for (const rides of [{}, { [BELL]: 0 }, { [RAIN]: 0 }, { [BED]: 0.5, [WIND]: 0 }, { [BELL]: 0, [WIND]: 0, [RAIN]: 0 }]) {
+        const state = standing({ dials: { ...REST, energy }, rides })
+        let sounding = 0
+        for (const track of TRACKS) {
+          sounding += energyOf(state.set, state.dials, track) * Math.min(1, state.rides[track] ?? 1)
+        }
+        const full = Math.min(1, Math.max(0, (sounding - 1) / (TRACKS.length - 1)))
+        expect(fullnessOf(performShares(state, TRACKS)), `Energy ${energy}`).toBeCloseTo(full, 9)
+      }
+    }
+  })
+
   it('leaves the keys out of the count', () => {
     expect(shares({ rides: { [KEYS_TRACK]: 0 } })).toEqual({ rides: 1, ladder: 1 })
   })
@@ -130,7 +158,7 @@ describe('how long the move that was made last takes', () => {
   })
 
   it('follows a dial turned by hand as fast as the sound does', () => {
-    const turned = { ...composed, dials: { ...REST, tone: 0 } }
+    const turned = { ...composed, performing: true, dials: { ...REST, tone: 0 } }
     expect(moveSeconds(composed, turned, BAR_SEC)).toBe(DEFAULT_DIAL_GLIDE_SECONDS)
   })
 
@@ -142,6 +170,11 @@ describe('how long the move that was made last takes', () => {
     // A scene that sets only dials leaves no ride: leaving it is still half a second.
     const dialsOnly = { ...composed, scene: 'dawn', dials: { ...REST, space: 1 } }
     expect(moveSeconds(dialsOnly, composed, BAR_SEC)).toBe(DEFAULT_RESET_SECONDS)
+    // Dials turned by hand and nothing else: what brings the piece back as composed is read as Reset.
+    const turned = { ...composed, performing: true, dials: { ...REST, tone: 0, space: 1 } }
+    expect(moveSeconds(turned, composed, BAR_SEC)).toBe(DEFAULT_RESET_SECONDS)
+    // One of two dials put back by hand is still a hand's turn.
+    expect(moveSeconds(turned, { ...turned, dials: { ...REST, space: 1 } }, BAR_SEC)).toBe(DEFAULT_DIAL_GLIDE_SECONDS)
   })
 
   it('reads no new move where nothing the picture follows has changed', () => {
@@ -164,6 +197,28 @@ describe('the reading the desk is handed', () => {
     // Read again every frame: the same answer, and the same object while nothing changes.
     expect(watch.read(dawn, TRACKS, BAR_SEC)).toBe(read)
     // A cue waiting changes the snapshot and not the move.
+    expect(watch.read({ ...dawn, queued: 'night' }, TRACKS, BAR_SEC).overSec).toBe(4 * BAR_SEC)
+    expect(watch.read(composed, TRACKS, BAR_SEC).overSec).toBe(DEFAULT_RESET_SECONDS)
+  })
+
+  it('takes the seconds the engine said the move takes, ahead of what the snapshot looks like', () => {
+    const watch = new PerformWatch()
+    const composed = standing()
+    watch.read(composed, TRACKS, BAR_SEC)
+    // A sound cut out at once, as a turn of a pad's encoder does it: read off the snapshot it is the set's morph.
+    const cut = { ...composed, performing: true, rides: { [BELL]: 0 } }
+    watch.moved(0)
+    expect(watch.read(cut, TRACKS, BAR_SEC).overSec).toBe(0)
+    // A scene gone to again after a dial was turned by hand glides the dial back over its morph.
+    const dawn = { ...composed, performing: true, scene: 'dawn', rides: { [BELL]: 0, [WIND]: 0 } }
+    watch.moved(4 * BAR_SEC)
+    watch.read(dawn, TRACKS, BAR_SEC)
+    const turned = { ...dawn, dials: { ...REST, tone: 0 } }
+    watch.moved(DEFAULT_DIAL_GLIDE_SECONDS)
+    expect(watch.read(turned, TRACKS, BAR_SEC).overSec).toBe(DEFAULT_DIAL_GLIDE_SECONDS)
+    watch.moved(4 * BAR_SEC)
+    expect(watch.read(dawn, TRACKS, BAR_SEC).overSec).toBe(4 * BAR_SEC)
+    // What was said is used once: a move the engine did not report is read off the snapshot again.
     expect(watch.read({ ...dawn, queued: 'night' }, TRACKS, BAR_SEC).overSec).toBe(4 * BAR_SEC)
     expect(watch.read(composed, TRACKS, BAR_SEC).overSec).toBe(DEFAULT_RESET_SECONDS)
   })
