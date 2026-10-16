@@ -1592,11 +1592,21 @@ describe('PresetBrowser and ChainBrowser', () => {
     const known = new Set(FACTORY_PRESET_CATEGORIES.map((category) => category.label))
     for (const heading of screen.getAllByRole('heading')) expect(known.has(heading.textContent!)).toBe(true)
 
-    const sine = view.container.querySelector<HTMLElement>(`[data-patch-id="${SINE_PRESETS[0].id}"]`)!
+    // The list draws its first rows and the rest as they are reached. The pads alone are more than
+    // those, and the sine's first preset is among the keys: the rows below are drawn until it is there.
+    const reached = (id: string): HTMLElement => {
+      for (;;) {
+        const row = view.container.querySelector<HTMLElement>(`[data-patch-id="${id}"]`)
+        const rest = screen.queryByTestId('preset-rest')
+        if (row || !rest) return row!
+        fireEvent.click(rest)
+      }
+    }
+    const sine = reached(SINE_PRESETS[0].id)
     expect(sine.getAttribute('aria-current')).toBe('true')
     expect(sine.textContent).toContain('Sine')
     const library = PRESETS[SINE_PRESETS.length]
-    const libraryRow = view.container.querySelector<HTMLElement>(`[data-patch-id="${library.id}"]`)!
+    const libraryRow = reached(library.id)
     expect(libraryRow.textContent).toContain(instrumentName(library.instrument.deviceId))
     // A preset is on Keys, and the row says so.
     expect(within(sine).getByTestId('preset-where').textContent).toBe('on Keys')

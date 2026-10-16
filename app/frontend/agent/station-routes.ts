@@ -115,6 +115,8 @@ const SESSION = {
   share_session: refuse('session'),
   copy_shared_session: refuse('session'),
   find_tools: HERE,
+  // The agent's own notes on a kind of sound: pages of the app, the same on any station.
+  get_notes: HERE,
 } satisfies Record<string, ToolRow>
 
 // Transport and timeline. What moves the playhead or the clock is the main station's; how the piece is set up is an edit.

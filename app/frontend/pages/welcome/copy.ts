@@ -198,12 +198,15 @@ export const INSTRUMENTS = [
   'Atmosphere',
   'Aurora',
   'Bells',
+  'Binaural',
   'Bow',
+  'Breath Pacer',
   'Chamber Strings',
   'Choir',
   'Chord Harp',
   'Clarinet',
   'Club Kit',
+  'Coloured Noise',
   'Drone',
   'Droplets',
   'Drum Kit',
@@ -223,6 +226,7 @@ export const INSTRUMENTS = [
   'Harp',
   'Horns',
   'Ice',
+  'Isochronic',
   'Ladder Bass',
   'Magnet Piano',
   'Mallets',
@@ -235,6 +239,7 @@ export const INSTRUMENTS = [
   'Sampler',
   'Shortwave',
   'Staircase',
+  'Still Point',
   'String Bass',
   'String Machine',
   'Sub Bass',
@@ -242,6 +247,7 @@ export const INSTRUMENTS = [
   'Tape Orchestra',
   'Thesis',
   'Tine',
+  'Twin Bars',
   'Wavetable',
   'West Coast',
   'Wind Harp',
@@ -264,11 +270,11 @@ export const EFFECTS: NameList[] = [
     names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Common Tones', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Sift', 'Sine Shadow', 'Stretch', 'Underwater', 'Vessel', 'Weather'],
   },
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter', 'Size', 'Stops', 'Warp'] },
-  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring'] },
+  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Band Pulse', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring', 'Winding Down'] },
   { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Imprint', 'Overtone Singer', 'Scale Filter'] },
   { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell', 'Lift', 'Reveal'] },
   { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator', 'Howl'] },
-  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Around', 'Distance', 'Spread'] },
+  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Around', 'Distance', 'Ear Shift', 'Spread'] },
 ]
 
 export const SCALES = ['Major', 'Minor', 'Dorian', 'Lydian', 'Mixolydian', 'Major pentatonic', 'Minor pentatonic', 'Hirajoshi', 'In sen', 'Whole tone']
@@ -285,13 +291,13 @@ export const COUNTS = {
   /** What a pack holds of each kind: sounds, presets and effect chains. */
   inAPack: 100,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1128,
+  bankPresets: 1308,
   /** Effect chains in the bank. */
-  bankChains: 334,
+  bankChains: 364,
   /** The presets the effects have between them. */
-  effectPresets: 1505,
+  effectPresets: 1569,
   /** The effects whose display has points to drag. */
-  dragged: 102,
+  dragged: 105,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
@@ -468,7 +474,7 @@ export const SECTIONS: Section[] = [
     lead: `The keys play one of ${instruments} instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.`,
     pictures: [{ name: 'chords', caption: 'Chords: a loop of four, picked from the seven chords of the key.' }],
     highlights: [
-      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, basses, drum kits and thirteen invented ones, all synthesised in the page.' },
+      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, basses, drum kits, beats, noise and breath, and thirteen invented ones.' },
       { icon: 'star', name: `${n(presets)} presets`, text: 'An instrument with its settings and effects in one press. Hear eight seconds first.' },
       { icon: 'chords', name: 'Chords', text: 'A loop of four chords plays the instrument for you, picked from the seven of the key.' },
       { icon: 'scale', name: 'One key', text: 'Twelve notes and ten scales. The chords are in it and what you play snaps to it.' },
@@ -477,7 +483,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static.' },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static. Six more are beats, pulses, noise and breath: a pair of tones a few hertz apart, one to each ear, a tone switched on and off, noise from white to brown, a swell to breathe with.' },
           { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in twelve groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },

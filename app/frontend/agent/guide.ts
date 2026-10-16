@@ -9,7 +9,9 @@
 // most of them: the agent window's model is handed a few tools outright and
 // reads the rest when it needs one (`window-tools.ts`, `find_tools`). What is
 // written by hand here has a length it must keep to (`guide.test.ts`); the
-// lists of tools and devices grow with the app, a line or less for each.
+// lists of tools and devices grow with the app, a line or less for each, and
+// so does the list of what the agent has notes on (`notes.ts`): a line for
+// each topic, with the page itself left to `get_notes`.
 
 import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import {
@@ -25,6 +27,7 @@ import { SCALES } from '@/audio/play-tools'
 import { MAX_STROKE_ROWS, ROOM_ROWS } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from './host'
+import { AGENT_NOTES } from './notes'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
 import { describeState } from './tools/session'
 import { DEVICES } from './tools/shared'
@@ -40,7 +43,7 @@ Words the app uses, and you should use with the person:
 - Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
 - Focus mode and the hand: the field alone, with one bar under it (set_layout, focus). The bar is the hand (get_hand): five sounds to draw with, one of each kind, dealt by lot from the factory and the made sounds. The person draws and each stroke is a sound of the hand; Deal brings five others (deal_hand), Scatter throws the hand onto the field as a first sketch (scatter_hand), and a sketch left without words is filled by the hand. A phone and an iPad start in it. It is for finding sounds by chance and drawing, so there offer what fits that: a dealt hand, a throw, a sound made for a slot (generate_sound, then set_hand), before long explanations.
 - Performing: the piece played as an instrument (get_perform): scenes to go to, sounds to take out and bring in, and the Energy, Space and Tone dials, none of which changes the piece.
-- Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument, or in the desktop app a channel another program sends over Ableton Link (get_live_input lists them). "master" is everything, with a plate reverb first.
+- Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument, or in the desktop app a channel another program sends over Ableton Link (get_live_input lists them). "master" is everything, with a reverb first.
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
 - Pack: a hundred presets, factory sounds and chains in one idea of sound (list_packs). Thousands in all: read presets and chains by pack, instrument or category (list_patches), sounds by pack (list_sounds).
@@ -90,6 +93,14 @@ function deviceLines(): string {
     .join('\n')
 }
 
+/**
+ * The topics of the agent's notes, a line each with when to read it. The
+ * pages are not here: `get_notes` hands one over when it is asked for.
+ */
+function noteLines(): string {
+  return AGENT_NOTES.map((note) => `- ${note.id}: ${note.when}`).join('\n')
+}
+
 function toolLines(): string {
   return TOOL_AREAS.map(({ id, label }) => {
     const tools = AGENT_TOOLS.filter((tool) => tool.area === id)
@@ -111,6 +122,7 @@ export function agentGuide(): string {
     `Devices (id: what it is, in short; list_devices says the rest and finds one by a word). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
     `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
     `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
+    `Notes on a kind of sound, a page for each topic, read with get_notes and the topic. Read the page before you act when its line fits what the person asks, and a page it sends you to before you add anything to the piece:\n${noteLines()}`,
     `${TOOLS}\n${toolLines()}`,
   ].join('\n\n')
 }

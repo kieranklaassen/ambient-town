@@ -20,6 +20,7 @@ import { makingTools } from './making'
 import { mappingTools } from './mapping'
 import { markerTools } from './markers'
 import { mixTools } from './mix'
+import { notesTools } from './notes'
 import { patchTools } from './patches'
 import { performTools } from './perform'
 import { playingTools } from './playing'
@@ -41,6 +42,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...sharingTools,
   ...stationTools,
   ...findingTools(() => ({ tools: AGENT_TOOLS, areas: TOOL_AREAS })),
+  ...notesTools,
   ...transportTools,
   ...markerTools,
   ...soundTools,
