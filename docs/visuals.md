@@ -282,6 +282,45 @@ gives the picture back.
 Not done: a visual linked to a stroke still leaves at the start of its
 sound's morph, as it did before, while the thinning around it glides.
 
+### What has been measured of it, and where
+
+On 16 October 2026, on the built page (`npm run standalone`) in headless
+Chromium on a machine with no graphics card, with the engine of live-mix
+`4c624d7`: a piece of four painted drones and three visuals for the whole
+piece (a globe of dots first, then two that fill the picture), performed
+through the agent's tools, and the picture in the Visuals tab read back
+five times a second. Light is the mean of the picture from 0 to 255; detail
+is how much neighbouring points differ.
+
+| Move | Light | What else |
+|---|---|---|
+| As composed | 25.9 | Detail 4.4, seven tenths of the picture lit |
+| Energy at 0, one sound left | 3.7 | 1 of the 3 visuals shows; the cell carries its dot and says so |
+| The same with Follow off | 27.2 | All three show |
+| Reset | 27.8 | |
+| Tone at 0 | 15.9 | Detail 1.2: a little over a quarter of it is left |
+| Tone at 100 | 23.8 | Detail 4.3: the fine detail stays |
+| Space at 100 | 37.9 | |
+| A scene that leaves one sound, Energy at rest | 3.5 | 1 of 3; `get_visuals` names the scene and the three sounds |
+| The same with Follow off | 22.1 | |
+
+With the sound on, so that the engine says how long each move takes: 0.4 s
+after a cut to that scene the light stood at 7.0, from 24.5; 0.4 s into the
+same scene taken over its two bars it stood at 22.8, and at 3.5 once the
+morph was done. A visual added with Energy at 0 was answered with the three
+that do not show, itself among them. The page raised no error.
+
+Held by tests and not by the walk: the counting of how full the piece
+stands, the seconds taken from the engine and the fallback without them,
+the switch kept in the browser, and what the agent is told
+(`perform-picture.test.ts`, `use-visuals.test.tsx`, `agent/tools/visuals.test.ts`).
+
+Not tried: how any of it looks to an eye, and whether the amounts are right.
+With a sparse visual drawn first, one sound left leaves the picture nearly
+dark (3.7 of 25.9 above). Nor a real graphics card, the Mac app, the window
+of its own on a second screen, a station in control mode, a controller's
+encoders, or a picture that wakes while a move is under way.
+
 ## In step with the sound
 
 A sound that comes in should show as it is heard.
