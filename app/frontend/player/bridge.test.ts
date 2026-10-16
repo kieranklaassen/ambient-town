@@ -1252,9 +1252,9 @@ describe('telling of the music', () => {
 
   it('tells of the scene the music comes into, by its id and its name', async () => {
     const { host, town } = await opened()
-    town.emit({ type: 'scene', scene: 'scene-2', at: 14 })
-    town.emit({ type: 'scene', scene: null, at: 16 })
-    town.emit({ type: 'scene', scene: 'gone', at: 18 })
+    town.emit({ type: 'scene', scene: 'scene-2', at: 14, seconds: 0 })
+    town.emit({ type: 'scene', scene: null, at: 16, seconds: 0 })
+    town.emit({ type: 'scene', scene: 'gone', at: 18, seconds: 0 })
     expect(host.events('scene')).toEqual([
       { id: 'scene-2', name: 'Night', time: 14, now: 12 },
       { id: null, name: null, time: 16, now: 12 },
@@ -1290,8 +1290,8 @@ describe('telling of the music', () => {
 
   it('leaves rides, dials and the set to the state', async () => {
     const { host, town } = await opened()
-    town.emit({ type: 'ride', track: BELL, value: 0, at: 12 })
-    town.emit({ type: 'dial', dial: 'glow', value: 0.5, at: 12 })
+    town.emit({ type: 'ride', track: BELL, value: 0, at: 12, seconds: 0 })
+    town.emit({ type: 'dial', dial: 'glow', value: 0.5, at: 12, seconds: 0 })
     town.emit({ type: 'set' })
     await settle()
     expect(host.posted).toEqual([])
