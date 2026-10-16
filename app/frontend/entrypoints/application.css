@@ -5792,6 +5792,11 @@
   background: var(--lm-accent);
 }
 
+/* On a cell that is switched on the ground is the accent itself: there the dot is the cell's ink. */
+.al-perform-dot--on {
+  background: currentColor;
+}
+
 /*
   Focus mode's bar while the piece is performed (`perform-strip.tsx`): the
   hand's bar with other cells in it. The scenes have the first row and take
