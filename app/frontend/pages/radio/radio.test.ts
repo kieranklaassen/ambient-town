@@ -1006,6 +1006,32 @@ describe('a playable piece, played live', () => {
     expect(wanted).toEqual(['town'])
   })
 
+  it('goes first at the press where it heads the round, though nothing is ready yet: the deck it is handed opens it', () => {
+    const { radio, decks } = rig([town, first, second], wings())
+
+    radio.play()
+    expect(radio.onAir()).toMatchObject({ now: town, status: 'loading' })
+    expect(decks[0].opened).toBe(town)
+  })
+
+  it('does not go first at the press where it cannot be played here at all', () => {
+    const { radio, decks } = rig([town, first, second], wings({ town: 'gone' }))
+
+    radio.play()
+    expect(radio.onAir().now).toBe(first)
+    expect(decks[0].src).toBe(first.audio)
+  })
+
+  it('leaves the lot to say which piece the radio begins with, where most pieces are played live and one is a file', () => {
+    const begun = new Set<string>()
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const { radio } = rig([first, town, playable('other'), playable('third')], { ...wings(), random: lot(seed) })
+      radio.play()
+      begun.add(radio.onAir().now?.slug ?? '')
+    }
+    expect([...begun].sort()).toEqual(['first', 'other', 'third', 'town'])
+  })
+
   it('is never handed to a deck ahead of time: at the press the deck beside is handed the playing piece again, so it has played in the press', async () => {
     const { radio, decks } = rig([first, town, second], wings())
 
@@ -1115,8 +1141,8 @@ describe('a playable piece, played live', () => {
     expect(decks[0].opened).toBe(town)
   })
 
-  it('gives its place at the first press and at a Skip too, so neither is answered with silence', async () => {
-    const { radio, decks } = rig([town, first, second], wings())
+  it('gives its place at a Skip, so it is not answered with silence', async () => {
+    const { radio, decks } = rig([first, town, second], wings())
 
     radio.play()
     expect(decks[0].src).toBe(first.audio)
@@ -1525,7 +1551,7 @@ describe('a playable piece, played live', () => {
       const { opener, says, wanted } = wings()
       const { radio, decks, passes } = tuned([first, town, other], { opener, random: lot(seed) })
       await settle()
-      // Nothing is ready at the press, so the file is the first on the air wherever it stood in the round.
+      // The round's first goes on the air at the press, ready or not.
       const heard = [radio.onAir().now?.slug]
       let live = 0
       const comesUp = () => {
@@ -1537,7 +1563,7 @@ describe('a playable piece, played live', () => {
         decks[live].says('playing')
       }
 
-      // A Skip a second in, before either playable piece is ready: the file plays on until one is.
+      // A Skip a second in, before either playable piece is ready: it goes to the file, or the file plays on until one is.
       decks[0].stands(1, 200)
       radio.skip()
       expect(radio.onAir().now, `lot ${seed}`).toBe(first)
