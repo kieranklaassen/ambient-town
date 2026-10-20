@@ -751,9 +751,25 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     },
   })
 
+  /**
+   * Where the radio begins at a press: the first in line that can be played here, whether or
+   * not it can sound at once. Nothing has been made ready at a press, so a playable piece is
+   * opened by the deck it is handed, and is waited for. Were the first that can sound at once
+   * taken, it would be a file every time, and where the list has one file the radio would
+   * begin with it on every visit.
+   */
+  function head(): number {
+    for (let at = 0; at < places(); at += 1) {
+      const piece = standing(at)
+      if (!piece) break
+      if (!playedLive(piece) || opener?.state(piece) !== 'gone') return at
+    }
+    return held.length
+  }
+
   /** Starts the radio at a press: the first piece, and the deck beside it made ready. */
   function begin() {
-    const piece = take(spot())
+    const piece = take(head())
     if (!piece) return set({ failed: false })
     misses = 0
     put(live, piece)
