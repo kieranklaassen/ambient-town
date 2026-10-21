@@ -8,7 +8,7 @@ import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
-import { deviceWords } from '@/audio/device-words'
+import { deviceWords, wordsAnswer } from '@/audio/device-words'
 import { INSTRUMENT_FAMILY_NAMES, instrumentFamily, instrumentFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import {
@@ -375,8 +375,9 @@ export const makingTools: AgentTool[] = [
         .filter((device) => !args.category || device.category === args.category)
         .filter((device) => !family || (device.category === 'instrument' && instrumentFamily(device.id)?.id === family.id))
         .filter((device) => {
-          const text = `${device.id} ${device.name} ${device.description ?? ''} ${deviceWords(device.id).join(' ')}`.toLowerCase()
-          return words.every((word) => text.includes(word))
+          const text = `${device.id} ${device.name} ${device.description ?? ''}`.toLowerCase()
+          const asked = deviceWords(device.id)
+          return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
         .map((device) => ({
           deviceId: device.id,

@@ -149,7 +149,8 @@ export function chainResults({
   const found = searchRows(
     inContext.map((row) => ({
       name: row.patch.name,
-      more: [row.kindLabel, ...row.steps, row.pack ?? '', row.patch.description, ...patchWords(row.patch)],
+      more: [row.kindLabel, ...row.steps, row.pack ?? '', row.patch.description],
+      words: patchWords(row.patch),
       row,
     })),
     query,

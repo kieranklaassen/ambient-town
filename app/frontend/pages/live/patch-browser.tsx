@@ -109,7 +109,8 @@ export function groupPatches<T extends Patch>(
 export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: string): Searchable {
   return {
     name: row.patch.name,
-    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description, ...patchWords(row.patch)],
+    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
+    words: patchWords(row.patch),
     ...(row.under !== undefined ? { nested: true } : {}),
   }
 }

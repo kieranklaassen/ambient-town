@@ -58,6 +58,24 @@ describe('deviceWords', () => {
   })
 })
 
+describe('a word typed', () => {
+  it('finds one of these words only from its start, so rain and wave find none of the nine', async () => {
+    const host = createTestHost()
+    const ids = async (query: string) => (await ok(host, 'list_devices', { query })).devices.map((device: Result) => device.deviceId)
+    expect((await ids('brain')).sort()).toEqual([...INSTRUMENTS, ...EFFECTS].sort())
+    for (const typed of ['rain', 'wave', 'train', 'eta']) {
+      for (const id of await ids(typed)) expect(DEVICES_WITH_WORDS, `${typed} found ${id}`).not.toContain(id)
+    }
+    const rows = effectRows(STOCK_WASM_DEVICES.filter(isInsertDevice))
+    const wave = findEffects(rows, 'wave')
+    for (const row of [...wave.named, ...wave.deep.map((entry) => entry.row)]) {
+      if (!DEVICES_WITH_WORDS.includes(row.id)) continue
+      // Found by a preset or control of its own that has the word, never by a hidden one.
+      expect([...row.controls, ...row.presets].some((name) => name.toLowerCase().includes('wave')), row.id).toBe(true)
+    }
+  })
+})
+
 describe('the instrument picker', () => {
   const listed = pickInstruments(instrumentChoices(), null)
   const found = (query: string) =>

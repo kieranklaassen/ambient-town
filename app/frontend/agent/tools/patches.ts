@@ -13,7 +13,7 @@ import {
 
 import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
-import { devicesWords } from '@/audio/device-words'
+import { devicesWords, wordsAnswer } from '@/audio/device-words'
 import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
@@ -325,8 +325,8 @@ export const patchTools: AgentTool[] = [
         .map(describePatch)
         .filter((row) => {
           const asked = devicesWords([...(row.instrument ? [row.instrument] : []), ...row.effects])
-          const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')} ${asked.join(' ')}`.toLowerCase()
-          return words.every((word) => text.includes(word))
+          const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')}`.toLowerCase()
+          return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
       const offset = args.offset ?? 0
       // A pack's presets or chains were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.

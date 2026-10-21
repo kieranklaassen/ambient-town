@@ -4,7 +4,10 @@
 // a band of brainwaves or a state of mind, so a search for "theta",
 // "brainwave" or "sleep" found none of them. These words are never shown. The
 // pickers, the Presets and Chains lists and the agent's lists find a device by
-// them, and a preset or chain by the words of the devices it holds.
+// them, and a preset or chain by the words of the devices it holds. A typed
+// word finds one only from its start ("brain" finds brainwave), where the
+// rest of a row is searched anywhere in it: "rain" and "wave" are asked for
+// on their own, and are not these words.
 //
 // No word here has "beat" in it: that word finds the drums
 // (`families.ts`), and a search for it is held to them.
@@ -46,6 +49,11 @@ export const DEVICES_WITH_WORDS: readonly string[] = Object.keys(WORDS)
 /** The words a device is found by beside its name and description; none for most. */
 export function deviceWords(deviceId: string): readonly string[] {
   return Object.prototype.hasOwnProperty.call(WORDS, deviceId) ? WORDS[deviceId] : []
+}
+
+/** A typed word, lower case, finds one of these words when it starts it. */
+export function wordsAnswer(words: readonly string[], typed: string): boolean {
+  return words.some((word) => word.startsWith(typed))
 }
 
 /** The words of every device named, once each. */

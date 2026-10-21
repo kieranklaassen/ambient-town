@@ -73,7 +73,7 @@ export interface PickInstrument {
    */
   family?: InstrumentFamily
   /** What else it is found by, never shown (`audio/device-words.ts`): "theta" finds Binaural. */
-  more?: readonly string[]
+  words?: readonly string[]
 }
 
 /** The plug-in instruments are a family of their own, after the app's: what a plug-in is cannot be read off it. */
@@ -99,13 +99,13 @@ export function pickInstruments(
     const descriptor = registry?.get(choice.id)
     const plugin = descriptor?.kind === 'native' || isNativeDeviceId(choice.id)
     const family = plugin ? PLUGIN_FAMILY : instrumentFamily(choice.id)
-    const more = deviceWords(choice.id)
+    const words = deviceWords(choice.id)
     return {
       ...choice,
       presets: Object.keys(descriptor?.presets ?? {}),
       plugin,
       ...(family ? { family } : {}),
-      ...(more.length > 0 ? { more } : {}),
+      ...(words.length > 0 ? { words } : {}),
     }
   })
 }
