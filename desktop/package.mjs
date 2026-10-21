@@ -56,7 +56,7 @@ import { Arch, Platform, build } from 'electron-builder'
 
 import { pluginHostBinaryPath } from '@kieranklaassen/live-mix/native/shell'
 
-import { ELECTRON_FUSES, gitCommit, packagedFiles, stationCompat, writeBuildManifest, writeBuildStamp } from './publish.mjs'
+import { ELECTRON_FUSES, buildVersion, gitCommit, gitCommitCount, packagedFiles, stationCompat, writeBuildManifest, writeBuildStamp } from './publish.mjs'
 import { SESSION_EXTENSION, SESSION_KIND } from './session-files.mjs'
 import { SIGNING_FILE, readSigningFile, signingFor } from './signing.mjs'
 
@@ -98,7 +98,8 @@ if (missing.length > 0) {
 const PRODUCT = 'Ambient Town'
 
 const read = (path) => JSON.parse(readFileSync(path, 'utf8'))
-const { version } = read(join(desktop, 'package.json'))
+// The version the app carries counts up with every build: see buildVersion.
+const version = buildVersion(read(join(desktop, 'package.json')).version, gitCommitCount(repo))
 const electronVersion = read(join(desktop, 'node_modules', 'electron', 'package.json')).version
 
 // What goes into the app: the shell as one file (it imports live-mix's shell

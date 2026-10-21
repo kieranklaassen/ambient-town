@@ -4,7 +4,7 @@
 // made up.
 
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -22,8 +22,10 @@ import {
   SLICE_BYTES,
   accountFolders,
   archOf,
+  buildVersion,
   builtFile,
   gitCommit,
+  gitCommitCount,
   keptSignIn,
   manifestFor,
   packagedFiles,
@@ -607,6 +609,59 @@ describe('when the server refuses', () => {
     writeFileSync(file, '')
     await assert.rejects(publish(file), /is empty\.$/)
     assert.deepEqual(rails.state.asked, [])
+  })
+})
+
+describe('the version a build carries', () => {
+  it('takes the major and the minor from the file and the patch from the number of commits', () => {
+    assert.equal(buildVersion('0.1.0', 573), '0.1.573')
+    assert.equal(buildVersion('1.4.9', 12), '1.4.12')
+    // A build of a later commit is a higher version than the one before it.
+    assert.ok(Number(buildVersion('0.1.0', 574).split('.')[2]) > Number(buildVersion('0.1.0', 573).split('.')[2]))
+  })
+
+  it('leaves the file’s version as it is where the count or its form says nothing', () => {
+    assert.equal(buildVersion('0.1.0', null), '0.1.0')
+    assert.equal(buildVersion('0.1.0', 0), '0.1.0')
+    assert.equal(buildVersion('0.1.0', 2.5), '0.1.0')
+    assert.equal(buildVersion('0.1.0-beta', 5), '0.1.0-beta')
+    assert.equal(buildVersion(undefined, 5), '')
+  })
+
+  describe('counting a checkout’s commits', () => {
+    let folder
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: folder, stdio: 'ignore' })
+    beforeEach(() => {
+      folder = mkdtempSync(join(tmpdir(), 'ambient-live-count-'))
+    })
+    afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+    it('counts the commits that lead to the one it is at', () => {
+      git('init', '-q')
+      // No commit yet: nothing to count.
+      assert.equal(gitCommitCount(folder), null)
+      git('commit', '-q', '--allow-empty', '-m', 'one')
+      assert.equal(gitCommitCount(folder), 1)
+      git('commit', '-q', '--allow-empty', '-m', 'two')
+      git('commit', '-q', '--allow-empty', '-m', 'three')
+      assert.equal(gitCommitCount(folder), 3)
+    })
+
+    it('says nothing of a folder that is not a checkout', () => {
+      assert.equal(gitCommitCount(folder), null)
+    })
+
+    it('says nothing of a shallow checkout, which would count too few', () => {
+      git('init', '-q')
+      for (const name of ['one', 'two', 'three']) git('commit', '-q', '--allow-empty', '-m', name)
+      const shallow = mkdtempSync(join(tmpdir(), 'ambient-live-shallow-'))
+      try {
+        execFileSync('git', ['clone', '-q', '--depth', '1', `file://${folder}`, shallow], { stdio: 'ignore' })
+        assert.equal(gitCommitCount(shallow), null)
+      } finally {
+        rmSync(shallow, { recursive: true, force: true })
+      }
+    })
   })
 })
 
