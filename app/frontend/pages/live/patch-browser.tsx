@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
 import { Group, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { patchWords } from '@/audio/device-words'
 
 import {
   FooterNote,
@@ -108,7 +109,7 @@ export function groupPatches<T extends Patch>(
 export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: string): Searchable {
   return {
     name: row.patch.name,
-    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
+    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description, ...patchWords(row.patch)],
     ...(row.under !== undefined ? { nested: true } : {}),
   }
 }

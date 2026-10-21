@@ -8,6 +8,7 @@ import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
+import { deviceWords } from '@/audio/device-words'
 import { INSTRUMENT_FAMILY_NAMES, instrumentFamily, instrumentFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import {
@@ -364,7 +365,7 @@ export const makingTools: AgentTool[] = [
         'Only the instruments of this family, as the instrument picker groups them: "drum" for the kits, "bass" for the basses. A family is taken by its id or by its group\'s name, so "drum" and "drums" are the same.',
         INSTRUMENT_FAMILY_NAMES,
       ),
-      query: string('Only devices whose name or description has every one of these words.'),
+      query: string('Only devices whose name, description or what they are asked for by (binaural, brainwave, theta, sleep) has every one of these words.'),
     }),
     readOnly: true,
     run: (args: { category?: string; family?: string; query?: string }, host) => {
@@ -374,7 +375,7 @@ export const makingTools: AgentTool[] = [
         .filter((device) => !args.category || device.category === args.category)
         .filter((device) => !family || (device.category === 'instrument' && instrumentFamily(device.id)?.id === family.id))
         .filter((device) => {
-          const text = `${device.id} ${device.name} ${device.description ?? ''}`.toLowerCase()
+          const text = `${device.id} ${device.name} ${device.description ?? ''} ${deviceWords(device.id).join(' ')}`.toLowerCase()
           return words.every((word) => text.includes(word))
         })
         .map((device) => ({

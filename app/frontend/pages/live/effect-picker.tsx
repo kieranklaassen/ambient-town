@@ -45,6 +45,7 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
+import { deviceWords } from '@/audio/device-words'
 import type { ChainPatch } from '@/audio/factory'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
@@ -207,7 +208,7 @@ export interface FoundEffect {
  * with the control or preset that did.
  */
 export function findEffects(rows: readonly EffectRow[], query: string): { named: EffectRow[]; deep: FoundEffect[] } {
-  const about = (row: EffectRow) => [row.kind, row.format ?? '', row.maker ?? '']
+  const about = (row: EffectRow) => [row.kind, row.format ?? '', row.maker ?? '', ...deviceWords(row.id)]
   const named = searchRows(
     rows.map((row) => ({ name: row.name, more: about(row), row })),
     query,
