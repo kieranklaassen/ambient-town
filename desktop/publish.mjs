@@ -358,6 +358,36 @@ export function gitCommit(dir) {
   }
 }
 
+/**
+ * How many commits lead to the one a checkout is at, or null where that cannot
+ * be told: not a checkout, no git here, or a shallow checkout (the one CI makes
+ * by default), which holds only the last commit or few and would count too few.
+ */
+export function gitCommitCount(dir) {
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  try {
+    if (git('rev-parse', '--is-shallow-repository') !== 'false') return null
+    const said = git('rev-list', '--count', 'HEAD')
+    return /^[1-9][0-9]*$/.test(said) ? Number(said) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The version a build carries. `desktop/package.json` gives the major and the
+ * minor (`0.1`); the patch is the number of commits that lead to the commit the
+ * build is made from, so a build of a later commit has a higher number than the
+ * one before it, with nothing to bump and nothing to forget. Where the count
+ * cannot be told, or the file's version is not of the form `1.2.3`, the file's
+ * version stands as it is.
+ */
+export function buildVersion(fileVersion, count) {
+  const given = String(fileVersion ?? '')
+  const parts = /^(\d+)\.(\d+)\.\d+$/.exec(given)
+  return parts && Number.isInteger(count) && count > 0 ? `${parts[1]}.${parts[2]}.${count}` : given
+}
+
 /** Which chips a file is for, read from its name (`Ambient-Town-mac-universal.dmg`), or null. */
 export function archOf(name) {
   const words = basename(name).toLowerCase().split(/[^a-z0-9]+/)
