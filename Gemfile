@@ -38,7 +38,7 @@ gem "image_processing", "~> 2.0"
 gem "ruby-vips", "~> 2.0"
 
 # One API for the LLM providers behind the agent window [https://rubyllm.com]
-gem "ruby_llm", "~> 2.0"
+gem "ruby_llm", "~> 2.1"
 
 # The S3 API, which is how an object store is spoken to (ObjectStore, config/storage.yml).
 # Loaded only where one is set up: Active Storage requires it when it builds that service.
