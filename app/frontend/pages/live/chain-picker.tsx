@@ -4,6 +4,7 @@ import { FACTORY_CHAIN_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 import { Choice, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { patchWords } from '@/audio/device-words'
 import { CHAINS, chainById, type ChainPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACK_CHAIN_COUNT, loadPackChains, packById } from '@/audio/factory-packs'
 import { PlayCell } from './browser-list'
@@ -149,6 +150,7 @@ export function chainResults({
     inContext.map((row) => ({
       name: row.patch.name,
       more: [row.kindLabel, ...row.steps, row.pack ?? '', row.patch.description],
+      words: patchWords(row.patch),
       row,
     })),
     query,

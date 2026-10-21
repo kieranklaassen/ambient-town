@@ -4,6 +4,7 @@ import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
+import { deviceWords } from '@/audio/device-words'
 import { INSTRUMENT_FAMILIES, familyAnswers, instrumentFamily, type InstrumentFamily } from '@/audio/families'
 import type { PresetPatch } from '@/audio/factory'
 import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
@@ -71,6 +72,8 @@ export interface PickInstrument {
    * the families, and no family's word finds it.
    */
   family?: InstrumentFamily
+  /** What else it is found by, never shown (`audio/device-words.ts`): "theta" finds Binaural. */
+  words?: readonly string[]
 }
 
 /** The plug-in instruments are a family of their own, after the app's: what a plug-in is cannot be read off it. */
@@ -96,11 +99,13 @@ export function pickInstruments(
     const descriptor = registry?.get(choice.id)
     const plugin = descriptor?.kind === 'native' || isNativeDeviceId(choice.id)
     const family = plugin ? PLUGIN_FAMILY : instrumentFamily(choice.id)
+    const words = deviceWords(choice.id)
     return {
       ...choice,
       presets: Object.keys(descriptor?.presets ?? {}),
       plugin,
       ...(family ? { family } : {}),
+      ...(words.length > 0 ? { words } : {}),
     }
   })
 }

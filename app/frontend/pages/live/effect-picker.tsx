@@ -45,6 +45,7 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
+import { deviceWords } from '@/audio/device-words'
 import type { ChainPatch } from '@/audio/factory'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
@@ -209,7 +210,7 @@ export interface FoundEffect {
 export function findEffects(rows: readonly EffectRow[], query: string): { named: EffectRow[]; deep: FoundEffect[] } {
   const about = (row: EffectRow) => [row.kind, row.format ?? '', row.maker ?? '']
   const named = searchRows(
-    rows.map((row) => ({ name: row.name, more: about(row), row })),
+    rows.map((row) => ({ name: row.name, more: about(row), words: deviceWords(row.id), row })),
     query,
   ).map((entry) => entry.row)
   const taken = new Set(named)
@@ -218,7 +219,7 @@ export function findEffects(rows: readonly EffectRow[], query: string): { named:
   for (const row of rows) {
     if (taken.has(row)) continue
     const more = [...about(row), ...row.controls, ...row.presets]
-    if (searchScore({ name: row.name, more }, query) === null) continue
+    if (searchScore({ name: row.name, more, words: deviceWords(row.id) }, query) === null) continue
     // The words the name and kind did not have are the ones a control or preset answered. The one
     // that holds the most of them is named: "dark infinite" was found by the preset of that name,
     // not by the first that has "dark". Of two that hold as many, a control leads, then the earlier.

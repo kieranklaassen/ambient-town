@@ -13,6 +13,7 @@ import {
 
 import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
+import { devicesWords, wordsAnswer } from '@/audio/device-words'
 import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
@@ -287,7 +288,7 @@ export const patchTools: AgentTool[] = [
       pack: string(`Only the presets and chains of this pack, by its id from list_packs; "${FACTORY_PACK}" for the factory ones that belong to no pack. With type, only its presets or only its chains.`),
       instrument: string('Only presets of this instrument, by its device id.'),
       made: boolean('Only made ones (true) or only factory ones (false).'),
-      query: string('Only patches whose name, description or devices have every one of these words.'),
+      query: string('Only patches whose name, description or devices (by id, or by what they are asked for by: binaural, brainwave, theta, sleep) have every one of these words.'),
       limit: integer('At most this many (default 80).', { minimum: 1, maximum: 400 }),
       offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
     }),
@@ -323,8 +324,9 @@ export const patchTools: AgentTool[] = [
         .filter((entry) => args.made === undefined || entry.made === args.made)
         .map(describePatch)
         .filter((row) => {
+          const asked = devicesWords([...(row.instrument ? [row.instrument] : []), ...row.effects])
           const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')}`.toLowerCase()
-          return words.every((word) => text.includes(word))
+          return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
       const offset = args.offset ?? 0
       // A pack's presets or chains were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.

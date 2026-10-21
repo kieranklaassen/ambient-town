@@ -46,6 +46,12 @@ export interface Searchable {
   name: string
   /** Kind, maker, the instrument a preset belongs to, control names: found, but ranked under a name. */
   more?: readonly string[]
+  /**
+   * Words it is asked for by and never shown (`audio/device-words.ts`): a
+   * typed word finds the row when one of these starts with it, so "brain"
+   * finds what "brainwave" does and "rain" does not. Ranked as the rest is.
+   */
+  words?: readonly string[]
   /** It stands under another row (a preset under its effect): where two answer a query alike, the one that stands alone leads. */
   nested?: boolean
 }
@@ -63,7 +69,7 @@ export function searchScore(row: Searchable, query: string): 0 | 1 | 2 | null {
   let inName = true
   for (const word of words) {
     if (name.includes(word)) continue
-    if (!more.includes(word)) return null
+    if (!more.includes(word) && !row.words?.some((asked) => asked.startsWith(word))) return null
     inName = false
   }
   if (!inName) return 2
