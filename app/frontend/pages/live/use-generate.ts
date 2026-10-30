@@ -181,6 +181,8 @@ export function useGenerate(
   pieceTuningRef.current = { tuning, root }
   // The tuning the made sounds in the engine were last followed to: they were rendered in it.
   const madeTunedAt = useRef<KeyTuning>(pieceTuningRef.current)
+  // The made sounds in another tuning than that one: a follow cut short, or a render that failed.
+  const madeTunedApart = useRef(new Map<number, KeyTuning>())
 
   const [busy, setBusy] = useState<GeneratedKind | number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -212,20 +214,27 @@ export function useGenerate(
    * a way. A generated sound that following the key has just made again was
    * rendered in that tuning already (`before` is what each sound was before
    * then). Stops when the tuning moves on meanwhile: the next change in line
-   * follows from where this one was.
+   * follows each sound from the tuning it was left in.
    */
   const followTuning = useCallback(async (page: AgentHost, before: ReadonlyMap<number, MadeSound | undefined>) => {
     const was = madeTunedAt.current
+    const apart = madeTunedApart.current
     const now = pieceTuningRef.current
-    if (sameJobTuning(was, now)) return
+    if (sameJobTuning(was, now) && apart.size === 0) return
     const movedOn = () => !sameJobTuning(pieceTuningRef.current, now)
     for (const { sampleId } of page.made.snapshot.sounds) {
       if (movedOn()) return
       // Read again each time: an earlier render took a while, and the list may have changed under it.
       const recipe = page.made.sound(sampleId)
       const engine = page.engine()
-      if (!recipe || recipe !== before.get(sampleId) || !engine?.sample(sampleId)) continue
-      if (sameJobTuning(madeKeyTuning(recipe, was), madeKeyTuning(recipe, now))) continue
+      if (!recipe || !engine?.sample(sampleId)) continue
+      // Made again by following the key, so in this tuning already.
+      if (recipe !== before.get(sampleId)) {
+        apart.set(sampleId, now)
+        continue
+      }
+      const at = apart.get(sampleId) ?? was
+      if (sameJobTuning(madeKeyTuning(recipe, at), madeKeyTuning(recipe, now))) continue
       // One that plays another sound's audio plays it as it is loaded now.
       const from = recipe.source === null ? undefined : engine.sample(recipe.source)
       if (recipe.source !== null && !from) continue
@@ -236,16 +245,21 @@ export function useGenerate(
         audio = await (page.renderMade?.(recipe, source) ??
           renderMadeSound(recipe, { ...page.renderContext(), source, keyTuning: madeKeyTuning(recipe, now) }))
       } catch {
-        // A render that fails leaves the sound as it was.
+        // A render that fails leaves the sound as it was, and the next follow tries it again.
+        apart.set(sampleId, at)
         continue
       }
       if (movedOn()) return
       // The sound was deleted, or changed, meanwhile: this render is of a sound that is no longer there.
       if (page.made.sound(sampleId) !== recipe) continue
       await page.adoptSample(sampleId, audio, true)
+      apart.set(sampleId, now)
       await passesMadeAgain(page, sampleId, audio)
     }
     madeTunedAt.current = now
+    // Only the sounds still there, and still in another tuning, stay apart.
+    const there = new Set(page.made.snapshot.sounds.map(({ sampleId }) => sampleId))
+    for (const [sampleId, at] of apart) if (!there.has(sampleId) || sameJobTuning(at, now)) apart.delete(sampleId)
   }, [])
   // One change of key or tempo is followed at a time, in the order the changes came.
   const following = useRef<Promise<void>>(Promise.resolve())

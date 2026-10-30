@@ -681,6 +681,57 @@ describe('useGenerate', () => {
       }
     })
 
+    it('renders again the made sounds a change of tuning swapped in, when the tuning goes back before they are all done', async () => {
+      const { host, engine, hook, set } = await mounted()
+      try {
+        const made = (name: string): MadeSound => ({
+          sampleId: host.made.claimSampleId(),
+          name,
+          kind: 'pad',
+          description: '',
+          patch: PRESETS[0],
+          notes: [{ atSec: 0, durSec: 0.4, note: 64 }],
+          source: null,
+          durationSec: 0.5,
+          skipSec: 0,
+          loopCrossfadeSec: 0,
+          fadeOutSec: 0.05,
+          peakDb: -6,
+        })
+        const first = made('First pad')
+        const second = made('Second pad')
+        act(() => {
+          host.made.saveSound(first)
+          host.made.saveSound(second)
+        })
+        await engine.adoptSample(first.sampleId, loaded())
+        await engine.adoptSample(second.sampleId, loaded())
+        // The second sound's render in Just takes until the tuning has gone back to Equal.
+        let finish = () => {}
+        const held = new Promise<void>((done) => (finish = done))
+        const lengths = [1200, 2400, 3600]
+        const renderMade = vi.fn(async (recipe: MadeSound) => {
+          const call = renderMade.mock.calls.length
+          if (recipe.sampleId === second.sampleId && call === 2) await held
+          return { sampleRate: 48_000, channels: [new Float32Array(lengths[call - 1]).fill(0.2)] }
+        })
+        Object.assign(host, { renderMade })
+
+        set(C_MAJOR, 'just')
+        await waitFor(() => expect(engine.sample(first.sampleId)?.durationSec).toBe(0.025))
+        await waitFor(() => expect(renderMade).toHaveBeenCalledTimes(2))
+        set(C_MAJOR, 'equal')
+        finish()
+        // The first, swapped in Just, is rendered in Equal again; the second never left it.
+        await waitFor(() => expect(engine.sample(first.sampleId)?.durationSec).toBe(0.075))
+        expect(renderMade.mock.calls.map(([recipe]) => recipe.sampleId)).toEqual([first.sampleId, second.sampleId, first.sampleId])
+        expect(engine.sample(second.sampleId)?.durationSec).toBe(0.1)
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
     it('leaves a made sound alone that the tuning does not change: effects alone', async () => {
       const { host, engine, hook, set } = await mounted()
       try {
