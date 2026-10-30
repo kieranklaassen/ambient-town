@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { NoteDevice } from '@kieranklaassen/live-mix'
+import { type KeyTuning, tuneKey } from '@kieranklaassen/live-mix/dsp'
 
 import {
   ANSWER_BEATS,
@@ -14,7 +15,6 @@ import {
   type Stretch,
 } from '@/audio/answer'
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
-import { type KeyTuning, tuneKey } from '@kieranklaassen/live-mix/dsp'
 
 import { midiToFrequency } from '@/audio/midi'
 import type { ScaleLock } from '@/audio/play-tools'

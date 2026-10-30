@@ -241,12 +241,10 @@ export function heardKey(
     for (let other = nearest - TUNED_REACH; other <= nearest + TUNED_REACH; other += 1) {
       const at = tuneKey(other, tuning)
       const otherOff = Math.abs(exact - at)
-      const tie = Math.abs(otherOff - off) < SAME_PITCH
-      const wins = tie
-        ? prefer(other) !== prefer(key)
-          ? prefer(other)
-          : Math.abs(exact - other) < Math.abs(exact - key)
-        : otherOff < off
+      let wins = otherOff < off
+      if (Math.abs(otherOff - off) < SAME_PITCH) {
+        wins = prefer(other) !== prefer(key) ? prefer(other) : Math.abs(exact - other) < Math.abs(exact - key)
+      }
       if (wins) {
         key = other
         pitch = at
@@ -263,17 +261,9 @@ export function keyName(key: number): string {
   return `${NOTE_NAMES[((key % 12) + 12) % 12]}${Math.floor(key / 12) - 1}`
 }
 
-/**
- * The note a frequency is heard as, with its octave, and how far off it the
- * frequency is: the nearest key, or in a tuning the key whose tuned pitch is
- * nearest (`heardKey`).
- */
-export function noteOf(
-  hz: number,
-  tuning?: KeyTuning,
-  prefer?: (key: number) => boolean,
-): { note: string; cents: number } {
-  const { key, cents } = heardKey(hz, tuning, prefer)
+/** The note a frequency is heard as, with its octave, and how far off it the frequency is. */
+export function noteOf(hz: number): { note: string; cents: number } {
+  const { key, cents } = heardKey(hz)
   return { note: keyName(key), cents }
 }
 

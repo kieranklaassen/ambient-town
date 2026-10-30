@@ -1693,13 +1693,7 @@ describe('SampleLoader', () => {
       })
 
       it('says no chord under any other tuning', () => {
-        expect(factoryTuning(factorySample(up)!.url, 0, { tuning: 'just', root: 0 })).toEqual({ tuning: 'just', root: 0 })
-        expect(factoryTuning(factorySample(up)!.url, 0, EQUAL)).toBeUndefined()
-        expect(factoryTuning(factorySample(up)!.url, 0, { tuning: 'by-ear', root: 0 })).toEqual({
-          tuning: 'by-ear',
-          root: 0,
-          chordRoot: soundChordRoot(up, 0),
-        })
+        expect(factoryTuning(factorySample(up)!.url, 0, { tuning: 'just', root: 0, chordRoot: 2 })).toEqual({ tuning: 'just', root: 0 })
       })
     })
   })

@@ -4,8 +4,9 @@
 import { describe, expect, it } from 'vitest'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
-import { HEARING_BANDS, Hearing, hear, heardKey, noteOf } from './hearing'
+import { HEARING_BANDS, Hearing, hear, heardKey, keyName, noteOf } from './hearing'
 import { inScale } from './play-tools'
 
 const RATE = 48_000
@@ -346,28 +347,32 @@ describe('noteOf', () => {
   // Middle C, and a pitch so many cents above it.
   const C4 = 440 * 2 ** (-9 / 12)
   const above = (cents: number) => C4 * 2 ** (cents / 1200)
+  const tunedNote = (hz: number, tuning: KeyTuning, prefer?: (key: number) => boolean) => {
+    const { key, cents } = heardKey(hz, tuning, prefer)
+    return { note: keyName(key), cents }
+  }
 
   it('reads a pure third as in tune under Just, and about 14 cents flat under Equal', () => {
-    expect(noteOf(C4 * (5 / 4), { tuning: 'just', root: 0 })).toEqual({ note: 'E4', cents: 0 })
-    expect(noteOf(C4 * (5 / 4), { tuning: 'equal', root: 0 })).toEqual({ note: 'E4', cents: -14 })
+    expect(heardKey(C4 * (5 / 4), { tuning: 'just', root: 0 })).toEqual({ key: 64, cents: 0 })
+    expect(heardKey(C4 * (5 / 4), { tuning: 'equal', root: 0 })).toEqual({ key: 64, cents: -14 })
     expect(noteOf(C4 * (5 / 4))).toEqual({ note: 'E4', cents: -14 })
     // On the root of the key: a pure third above A.
-    expect(noteOf(440 * (5 / 4), { tuning: 'just', root: 9 })).toEqual({ note: 'C♯5', cents: 0 })
+    expect(heardKey(440 * (5 / 4), { tuning: 'just', root: 9 })).toEqual({ key: 73, cents: 0 })
   })
 
   it('places a quarter tone of Rast on its own key, not between two', () => {
-    expect(noteOf(above(350), { tuning: 'rast', root: 0 })).toEqual({ note: 'E4', cents: 0 })
-    expect(noteOf(above(1050), { tuning: 'rast', root: 0 })).toEqual({ note: 'B4', cents: 0 })
-    expect(noteOf(above(150), { tuning: 'bayati', root: 0 })).toEqual({ note: 'D4', cents: 0 })
+    expect(tunedNote(above(350), { tuning: 'rast', root: 0 })).toEqual({ note: 'E4', cents: 0 })
+    expect(tunedNote(above(1050), { tuning: 'rast', root: 0 })).toEqual({ note: 'B4', cents: 0 })
+    expect(tunedNote(above(150), { tuning: 'bayati', root: 0 })).toEqual({ note: 'D4', cents: 0 })
     // A plain E flat is still E flat.
-    expect(noteOf(above(300), { tuning: 'rast', root: 0 })).toEqual({ note: 'E♭4', cents: 0 })
+    expect(tunedNote(above(300), { tuning: 'rast', root: 0 })).toEqual({ note: 'E♭4', cents: 0 })
   })
 
   it('tunes By ear against the chord that sounds', () => {
     // Under D minor, ii of C, A is a pure fifth above D: 27/16 above C.
-    expect(noteOf(C4 * (27 / 16), { tuning: 'by-ear', root: 0, chordRoot: 2 })).toEqual({ note: 'A4', cents: 0 })
+    expect(tunedNote(C4 * (27 / 16), { tuning: 'by-ear', root: 0, chordRoot: 2 })).toEqual({ note: 'A4', cents: 0 })
     // With no chord it is a pure sixth above the root, and the same tone reads sharp of it.
-    expect(noteOf(C4 * (27 / 16), { tuning: 'by-ear', root: 0 })).toEqual({ note: 'A4', cents: 22 })
+    expect(tunedNote(C4 * (27 / 16), { tuning: 'by-ear', root: 0 })).toEqual({ note: 'A4', cents: 22 })
   })
 
   it('gives a pitch two keys of a gamelan tuning share to the key in the scale', () => {

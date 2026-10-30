@@ -4,7 +4,7 @@ import { infoText } from '@kieranklaassen/live-mix/react'
 import { SCALES } from '@/audio/play-tools'
 
 /** What each tuning is and what it suits, as the info view of both tuning pickers says it of the one picked. */
-export const TUNING_SUITS: Readonly<Record<KeyTuningId, string>> = {
+const TUNING_SUITS: Readonly<Record<KeyTuningId, string>> = {
   equal: 'Every key is the same step from the next, with A at 440 hertz: the tuning most music is played in today, and the one every piece starts in. It suits anything.',
   'by-ear':
     'Tunes each new note pure against the chord that is sounding, the way a cellist or a singer does. Held notes stay where they are and the root never moves. It suits drones and held chords.',

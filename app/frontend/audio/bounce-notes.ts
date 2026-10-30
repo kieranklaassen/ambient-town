@@ -5,11 +5,11 @@
 // they do live, so a chord note and a latched note of one pitch share a
 // voice, and each note takes the level the page would give it. Pure.
 
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
+
 import { createChordEngine, roundOf } from './chord-player'
 import type { ChordParameters } from './chord-engine'
 import { CHORD_BEAT_SEC, chordShare } from './chords'
-import { type KeyTuning } from '@kieranklaassen/live-mix/dsp'
-
 import { EQUAL_TUNING, NoteRouter, type LatchedNote } from './play-tools'
 
 /**

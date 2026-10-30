@@ -8,6 +8,7 @@ import { FACTORY_SAMPLES, lookAsListed } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { isLocalFileUrl } from '@/audio/local-file-url'
 import type { MadeSound } from '@/audio/made-sounds'
+import { EQUAL_TUNING } from '@/audio/play-tools'
 import { sameJobTuning, soundJob } from '@/audio/render-jobs'
 import { createRenderRunner, type RenderRunner } from '@/audio/render-pool'
 import { renderPrefix, rendersAreKept } from '@/audio/render-stamp'
@@ -21,8 +22,6 @@ import type { SampleInfo } from './timeline'
 
 /** The engine's own devices take this share of real time before background preparation waits. */
 export const CALM_LOAD = 0.6
-/** The tuning of a piece that names none. */
-const EQUAL: KeyTuning = { tuning: 'equal', root: 0 }
 /** How long sounds loaded on a prediction wait to be shown together, in milliseconds: one redraw for a burst of them. */
 const LOOK_BATCH_MS = 80
 
@@ -212,7 +211,7 @@ export function useSampleLoader({
               : host.current.factoryRendered(sampleId, shift, bpm, keyTuning),
           factoryTempo: () => host.current.factoryTempo,
           factoryTempoOf: (sampleId) => host.current.factoryTempoOf(sampleId),
-          tuning: () => host.current.tuning ?? EQUAL,
+          tuning: () => host.current.tuning ?? EQUAL_TUNING,
           factoryTuningOf: (sampleId) => host.current.factoryTuningOf?.(sampleId),
           unreadable: (sampleId, reason) => setSampleFaults((faults) => withFault(faults, sampleId, reason)),
           loaded: (sampleId, sample, asked) => {

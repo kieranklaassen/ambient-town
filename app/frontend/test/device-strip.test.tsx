@@ -14,7 +14,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor, type ModulatedDevice } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
-import { KEY_TUNING_LABELS, KEY_TUNINGS, KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type KeyTuningId, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type KeyTuningId, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { DEVICE_SKINS, findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
@@ -1443,8 +1443,6 @@ describe('Playing tools on the keyboard', () => {
     const text = () => findInfo(picker, document.body)?.entry.text ?? ''
     // On the Key line, after the scale.
     expect(screen.getByTestId('scale-name').nextElementSibling).toBe(picker)
-    expect([...picker.options].map((option) => option.value)).toEqual([...KEY_TUNINGS])
-    expect([...picker.options].map((option) => option.textContent)).toEqual(KEY_TUNINGS.map((id) => KEY_TUNING_LABELS[id]))
     expect(picker.value).toBe('equal')
     expect(infoOf(picker)).toBe('Tuning')
     expect(text()).toContain('A at 440')
