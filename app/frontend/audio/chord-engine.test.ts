@@ -231,9 +231,10 @@ describe('ChordEngine and the chord that sounds', () => {
     expect(engine.chordRoot).toBeNull()
   })
 
-  it('says which notes a hit strikes again that the hit before it was holding', () => {
+  // Every feel's gate ends a chord before the next hit (62, 78 and 94), and a full gate holds it to the hit.
+  it.each([62, 78, 94, 100])('says which notes a hit strikes again that the hit before struck, at a gate of %i', (gate) => {
     const engine = new ChordEngine()
-    const p = { ...LOOP, gate: 100, voiceLeading: 1 }
+    const p = { ...LOOP, gate, voiceLeading: 1 }
     const again: number[] = []
     const fresh: number[] = []
     engine.process(p, 0, 4 + 1e-6, () => {})
@@ -247,5 +248,19 @@ describe('ChordEngine and the chord that sounds', () => {
     expect(again.length).toBeGreaterThan(0)
     expect(again.every((note) => v.has(note))).toBe(true)
     expect(fresh.every((note) => !v.has(note))).toBe(true)
+  })
+
+  it('strikes nothing again after a jump or a stop', () => {
+    const engine = new ChordEngine()
+    const p = { ...LOOP, gate: 78, voiceLeading: 1 }
+    const struck: boolean[] = []
+    // I, then a stop just before IV, which shares a note with it; then IV from its own hit.
+    engine.process(p, 0, 4 - 1e-6, () => {})
+    engine.stop(() => {}, 4 - 1e-6)
+    engine.process(p, 4, 8, (_beat, _note, _velocity, on, again) => {
+      if (on && engine.chordRoot === 5) struck.push(again === true)
+    })
+    expect(struck.length).toBeGreaterThan(0)
+    expect(struck.some(Boolean)).toBe(false)
   })
 })

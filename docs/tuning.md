@@ -76,8 +76,10 @@ then pure above that chord root, except the piece's own root, which never
 moves. With no chord playing, By ear sounds the same as Just.
 
 A key held by hand keeps its pitch through a change of chord. So does a note
-the chord loop ends and strikes again at the change, so the two notes IV and
-ii share do not jump by a comma.
+the chord loop struck in one chord and strikes again in the next, whether the
+feel's gate ended it before the change or not, so the two notes IV and ii
+share do not jump by a comma. It keeps it only while the piece stays in the
+same tuning on the same root; after a change of either it is tuned afresh.
 
 ### Slendro, Pelog, Rast and Bayati
 

@@ -152,11 +152,14 @@ describe('planNotes', () => {
     })
   })
 
-  it('tunes the chords as live playing does, each against the chord it starts in', () => {
-    const p = { ...chordParameters({ ...DEFAULT_CHORDS, degrees: [0, 3, 1, 4] }, C_MAJOR), gate: 100, strum: 0 }
+  it('tunes the chords as live playing does, each against the chord it starts in, and a note struck again keeps its pitch', () => {
+    // The feel's own gate, which ends each chord before the next.
+    const p = { ...chordParameters({ ...DEFAULT_CHORDS, degrees: [0, 3, 1, 4] }, C_MAJOR), strum: 0 }
+    expect(p.gate).toBeLessThan(100)
     const seconds = 32
     const state = { clock: 0 }
     const live: [number, number][] = []
+    const struck: boolean[] = []
     const router = new NoteRouter({
       noteOn: (noteId, frequency) => live.push([noteId, frequency]),
       noteOff: () => {},
@@ -165,7 +168,10 @@ describe('planNotes', () => {
     const player = new ChordPlayer(p, {
       now: () => state.clock,
       timeline: () => state.clock,
-      noteOn: (note, velocity, again) => router.start(note, chordShare(velocity), note, 'app', again),
+      noteOn: (note, velocity, again) => {
+        struck.push(again === true)
+        router.start(note, chordShare(velocity), note, 'app', again)
+      },
       noteOff: (note) => router.stop(note),
       timer: { set: (fn) => ((tick = fn), 'timer'), clear: () => (tick = null) },
     })
@@ -183,6 +189,14 @@ describe('planNotes', () => {
     expect(planned).toEqual(live)
     // Not Equal: some chord note is off its equal pitch.
     expect(live.some(([note, frequency]) => Math.abs(frequency - midiToFrequency(note)) > 0.1)).toBe(true)
+    // A note the chord before struck too sounds at the pitch it had there, not tuned against the new chord.
+    const kept = live.flatMap(([note, frequency], index) => {
+      if (!struck[index]) return []
+      const before = live.slice(0, index).findLast((event) => event[0] === note)
+      return [[before?.[1], frequency]]
+    })
+    expect(kept.length).toBeGreaterThan(0)
+    for (const [before, frequency] of kept) expect(frequency).toBe(before)
   })
 
   it('gives each round of the four chords the chords the plan has for it', () => {

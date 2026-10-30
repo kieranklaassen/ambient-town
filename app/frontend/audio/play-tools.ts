@@ -144,8 +144,11 @@ export class NoteRouter {
   private readonly started = new Map<string, { note: number; share: number }>()
   /** The pitch of each of the app's own notes that is not its id: a note between two keys. */
   private readonly tuned = new Map<number, number>()
-  /** The pitch each key last started at, in its tuning: a key struck again at a change of chord keeps it. */
-  private readonly sounded = new Map<number, number>()
+  /**
+   * The pitch each key last started at, and the tuning and root it was tuned in: a key struck
+   * again at a change of chord keeps it, while the piece is still in that tuning on that root.
+   */
+  private readonly sounded = new Map<number, { pitch: number; tuning: KeyTuningId; root: number }>()
   /**
    * What a key is tuned against when its voice starts: the piece's tuning,
    * its root and the chord that sounds. A held voice keeps its pitch.
@@ -401,9 +404,19 @@ export class NoteRouter {
     const next = (this.holders.get(note) ?? 0) + 1
     this.holders.set(note, next)
     if (next !== 1) return
-    const pitch = this.tuned.get(note) ?? (again ? this.sounded.get(note) : undefined) ?? this.pitchOf(note)
-    if (note < TUNED_NOTE_BASE) this.sounded.set(note, pitch)
+    const pitch = this.tuned.get(note) ?? (again ? this.kept(note) : undefined) ?? this.pitchOf(note)
+    if (note < TUNED_NOTE_BASE) {
+      const { tuning, root } = this.tuning()
+      this.sounded.set(note, { pitch, tuning, root })
+    }
     this.sink.noteOn(note, midiToFrequency(pitch), gain, share)
+  }
+
+  /** The pitch a key last started at, while the piece's tuning and root are still the ones it was tuned in. */
+  private kept(note: number): number | undefined {
+    const last = this.sounded.get(note)
+    const { tuning, root } = this.tuning()
+    return last && last.tuning === tuning && last.root === root ? last.pitch : undefined
   }
 
   /** Where a key sounds in the tuning; a note named past every key is a pitch already. */

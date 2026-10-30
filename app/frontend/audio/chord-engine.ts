@@ -19,8 +19,9 @@ export type ChordParameters = Record<string, number>
 
 /**
  * `beat` is in quarter notes, on the same axis as the window being processed.
- * `again` is true for a note-on of a note the hit before was holding when
- * this one ended it: the same key struck again at the change of chord.
+ * `again` is true for a note-on of a note the hit before struck too, held
+ * to the change or ended by its gate: the same key struck again at the
+ * change of chord.
  */
 export type ChordEmit = (beat: number, note: number, velocity: number, on: boolean, again?: boolean) => void
 
@@ -158,7 +159,7 @@ export class ChordEngine {
   /** `placeKey` of the chord the last hit played. */
   private cued: string | null = null
   private rootValue: number | null = null
-  /** The notes the last `silence` ended: a hit right after it strikes them again. */
+  /** The notes the hit before struck, kept by the last `silence` at a hit: the next hit strikes them again. */
   private ended = new Set<number>()
 
   constructor(options: ChordEngineOptions = {}) {
@@ -189,10 +190,11 @@ export class ChordEngine {
 
   /**
    * Ends every sounding note and forgets the ones still to come. At a hit
-   * (`hit`), the next chord's notes that were sounding are struck again.
+   * (`hit`), the next chord's notes that the hit before struck, whether its
+   * gate ended them already or not, are struck again.
    */
   silence(emit: ChordEmit, beat: number, hit = false): void {
-    this.ended = hit ? new Set(this.voices.filter((voice) => voice.on).map((voice) => voice.note)) : new Set()
+    this.ended = hit ? new Set(this.voices.filter((voice) => !voice.pending).map((voice) => voice.note)) : new Set()
     for (const voice of this.voices) if (voice.on) emit(beat, voice.note, 0, false)
     this.voices = []
     this.stepValue = -1

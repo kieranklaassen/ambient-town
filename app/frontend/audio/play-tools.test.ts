@@ -615,6 +615,21 @@ describe('NoteRouter in a tuning', () => {
     expect(on.get(69)).toBeCloseTo(hertz(ratio(27 / 16)), 6)
   })
 
+  it('tunes a note struck again afresh once the tuning or its root has changed since it last sounded', () => {
+    let tuning: KeyTuning = { tuning: 'by-ear', root: 0, chordRoot: 5 }
+    const { router, on } = tuned(() => tuning)
+    router.start(69, 0.5)
+    router.stop(69)
+    tuning = { tuning: 'equal', root: 0 }
+    router.start(69, 0.5, 69, 'app', true)
+    expect(on.get(69)).toBe(midiToFrequency(69))
+    router.stop(69)
+    tuning = { tuning: 'just', root: 2 }
+    router.start(69, 0.5, 69, 'app', true)
+    // A pure fifth over D, the new root.
+    expect(on.get(69)).toBeCloseTo(midiToFrequency(62) * 1.5, 6)
+  })
+
   it('passes a sung pitch between the keys through as it is', () => {
     const { router, on } = tuned(() => ({ tuning: 'just', root: 0 }))
     router.start(TUNED_NOTE_BASE, 1, 64.3, 'sing')
