@@ -43,7 +43,7 @@ export const HANDLE_INFO: Record<ClipDragTarget, InfoEntry> = {
   },
   'trim-end': {
     title: 'Trim end',
-    text: 'Drag to set where the stroke ends; its start stays where it is. Pulled out past the end of its sound, the stroke repeats it, as far as the end of the loop.\nAlt lets go of the snap.',
+    text: 'Drag to set where the stroke ends; its start stays where it is. Pulled out past the end of its sound, the stroke repeats it, as far as the end of the loop. A fill or a rise, which keeps time and ends, is not repeated: its end stops there.\nAlt lets go of the snap.',
   },
   'fade-in': {
     title: 'Fade in',

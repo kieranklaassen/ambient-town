@@ -3,7 +3,7 @@
 // chord loop, which is the arrangement's: a chord swapped here is saved and
 // undone like a stroke moved.
 
-import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+import { KEY_TUNINGS, KEY_TUNING_SCALES, isKitInstrument, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import {
   CHORD_FEELS,
@@ -40,6 +40,11 @@ import { needEngine } from './shared'
 /** The router keeps each input's presses apart by this name, as it does for the keys and MIDI. */
 const AGENT_INPUT = 'agent'
 const PHRASE_MAX_SEC = 120
+
+/** The tunings that bring a scale of their own, as the description says them: "slendro (major-pentatonic), ...". */
+const TUNED_SCALES = Object.entries(KEY_TUNING_SCALES)
+  .map(([tuning, scale]) => `${tuning} (${scale})`)
+  .join(', ')
 
 const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, maximum: 127 })
 
@@ -97,6 +102,59 @@ export function releaseAgentNotes(router: NoteRouter): number {
   return held
 }
 
+/** One note of a phrase the agent plays: when it starts, from now, and how long it is held. */
+export interface PhraseNote {
+  note: number
+  atSec?: number
+  durSec: number
+  gain?: number
+}
+
+/** What a phrase is given as: play_notes takes it, and so does whatever plays one to listen to it. */
+export const PHRASE_NOTES = list(
+  'The phrase.',
+  object(
+    {
+      note: MIDI_NOTE,
+      atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
+      durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
+      gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
+    },
+    ['note', 'durSec'],
+  ),
+  { minItems: 1, maxItems: 256 },
+)
+
+/**
+ * Plays a phrase on the instrument in real time, and answers at once with
+ * how long it is: each note is pressed and let go by a timer of its own.
+ */
+export function playPhrase(router: NoteRouter, notes: readonly PhraseNote[]): number {
+  const own = handsOn(router)
+  let lengthSec = 0
+  for (const { note, atSec = 0, durSec, gain } of notes) {
+    const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
+    lengthSec = Math.max(lengthSec, endSec)
+    const at = (seconds: number, act: () => void) => {
+      const timer = setTimeout(() => {
+        own.timers.delete(timer)
+        act()
+      }, seconds * 1000)
+      own.timers.add(timer)
+    }
+    let pressed: symbol | undefined
+    const start = () => {
+      pressed = press(router, note, gain ?? null)
+    }
+    if (atSec === 0) start()
+    else at(atSec, start)
+    at(endSec, () => {
+      if (pressed) release(router, note, pressed)
+    })
+  }
+  return lengthSec
+}
+
 function describePlayTools(host: AgentHost) {
   const state = host.state()
   return {
@@ -109,6 +167,7 @@ function describePlayTools(host: AgentHost) {
       root: state.scale.root,
       rootName: NOTE_NAMES[state.scale.root],
       scale: state.scale.scale,
+      tuning: host.arrangement.snapshot.tuning,
     },
     computerKeys: state.computerKeys,
   }
@@ -204,57 +263,17 @@ export const playingTools: AgentTool[] = [
     title: 'Play a phrase',
     description: `Plays a phrase on the instrument in real time: each note starts atSec seconds from now and is held for durSec. Returns at once, while the phrase plays; note_off stops it. Up to ${PHRASE_MAX_SEC} seconds. It is a live performance: heard now, in an export only if still held, and not on the timeline until it is kept. keep_played, called once the phrase has ended, lays what was just played on the timeline as audio; create_sound makes a phrase a sound from its notes instead.`,
     area: 'playing',
-    input: object(
-      {
-        notes: list(
-          'The phrase.',
-          object(
-            {
-              note: MIDI_NOTE,
-              atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
-              durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
-              gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
-            },
-            ['note', 'durSec'],
-          ),
-          { minItems: 1, maxItems: 256 },
-        ),
-      },
-      ['notes'],
-    ),
+    input: object({ notes: PHRASE_NOTES }, ['notes']),
     needsAudio: true,
-    run: (args: { notes: { note: number; atSec?: number; durSec: number; gain?: number }[] }, host) => {
+    run: (args: { notes: PhraseNote[] }, host) => {
       needEngine(host)
-      const router = host.noteRouter
-      const own = handsOn(router)
-      let lengthSec = 0
-      for (const { note, atSec = 0, durSec, gain } of args.notes) {
-        const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
-        lengthSec = Math.max(lengthSec, endSec)
-        const at = (seconds: number, act: () => void) => {
-          const timer = setTimeout(() => {
-            own.timers.delete(timer)
-            act()
-          }, seconds * 1000)
-          own.timers.add(timer)
-        }
-        let pressed: symbol | undefined
-        const start = () => {
-          pressed = press(router, note, gain ?? null)
-        }
-        if (atSec === 0) start()
-        else at(atSec, start)
-        at(endSec, () => {
-          if (pressed) release(router, note, pressed)
-        })
-      }
-      return { playing: args.notes.length, lengthSec }
+      return { playing: args.notes.length, lengthSec: playPhrase(host.noteRouter, args.notes) }
     },
   },
   {
     name: 'set_play_tools',
-    title: 'Latch, scale lock and the key',
-    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. computerKeys is the person's own switch (the N key; Ableton Live has it on M, which is the mixer here): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
+    title: 'Latch, scale lock, the key and tuning',
+    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. tuning is what the keys are tuned in, above the root (${KEY_TUNINGS.join(', ')}); ${TUNED_SCALES} set that scale too. It is saved and undone like the key, and given with root or scale the three are one undo step. A kit is never tuned, and hosted plug-ins and the Felt piano play the nearest key. computerKeys is the person's own switch (the N key; the usual key for it is M, which is the mixer here): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
     area: 'playing',
     input: object({
       latch: boolean('Hold notes after release.'),
@@ -262,16 +281,21 @@ export const playingTools: AgentTool[] = [
       computerKeys: boolean('The person\'s computer keyboard plays notes (true) or its letters are shortcuts (false).'),
       root: integer('The key: 0 (C) to 11 (B).', { minimum: 0, maximum: 11 }),
       scale: choice('The scale.', SCALES.map((scale) => scale.id)),
+      tuning: choice('The tuning of the keys, above the root.', KEY_TUNINGS),
     }),
     run: async (
-      args: { latch?: boolean; scaleLock?: boolean; computerKeys?: boolean; root?: number; scale?: ScaleId },
+      args: { latch?: boolean; scaleLock?: boolean; computerKeys?: boolean; root?: number; scale?: ScaleId; tuning?: KeyTuningId },
       host,
     ) => {
-      if (Object.keys(args).length === 0) fail('Give latch, scaleLock, computerKeys, root or scale.')
+      if (Object.keys(args).length === 0) fail('Give latch, scaleLock, computerKeys, root, scale or tuning.')
       const state = host.state()
-      if (args.root !== undefined || args.scale !== undefined) {
-        host.setScale({ root: args.root ?? state.scale.root, scale: args.scale ?? state.scale.scale })
-      }
+      const keyed = args.root !== undefined || args.scale !== undefined
+      // A gamelan or maqam tuning brings its own scale: a root given beside it keeps that scale, and a scale given wins.
+      const tuned = args.tuning !== undefined ? KEY_TUNING_SCALES[args.tuning] : undefined
+      const key = keyed ? { root: args.root ?? state.scale.root, scale: args.scale ?? tuned ?? state.scale.scale } : undefined
+      // A tuning and a key given together are one undo step.
+      if (args.tuning !== undefined) host.setTuning(args.tuning, key)
+      else if (key) host.setScale(key)
       if (args.scaleLock !== undefined) host.setScaleOn(args.scaleLock)
       if (args.latch !== undefined) host.setLatch(args.latch)
       if (args.computerKeys !== undefined) host.setComputerKeys(args.computerKeys)

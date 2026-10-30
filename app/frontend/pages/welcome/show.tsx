@@ -1,5 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
 import { PLACE } from '@/lib/place'
 
@@ -9,6 +9,7 @@ import {
   HERO,
   IDEA,
   INVITE,
+  MAC_APP,
   MAKER,
   MARKS,
   MARKS_IN_USE,
@@ -16,6 +17,7 @@ import {
   SECTIONS,
   SMALL_PRINT,
   THEMES,
+  meaning,
   type Feature,
   type Highlight,
   type Mark,
@@ -31,29 +33,34 @@ import { WIDE, picture, type Picture } from './pictures'
 import { Player } from './player'
 import { Town } from './town'
 
-/** Where the early access code is sent, and where on this page it is given. */
-const CODE_PATH = '/early-access'
-const CODE_HERE = '#code'
-/** Said with a code given here, so one that is wrong comes back here and not to the page that asks for it alone. */
-const CODE_FROM = 'welcome'
-/** Where a person with an account signs in. It asks for no code. */
-const SIGN_IN_PATH = '/session/new'
+/** The instrument, which whoever reads this page has been let in to. */
+const INSTRUMENT_PATH = '/'
 const INVITES_PATH = '/invites'
 
+/** Where the Mac app is downloaded, when the site has one and this visitor can have it. */
+interface MacApp {
+  url: string
+}
+
 interface WelcomeProps {
-  /** This browser has already been let in: the door is offered open, not a place to give a code. */
-  inside: boolean
   /** The piece on the field of the first picture, drawn by the server for this visit: any whole number. */
   piece?: number
+  /** Null when there is no Mac app to download: the page then says so. */
+  macApp?: MacApp | null
 }
+
+/** What the server said of the Mac app, for the marks, which stand deep in every part of the page. */
+const MacAppContext = createContext<MacApp | null>(null)
 
 /**
  * The landing page: what the instrument is, a piece of it to hear, every part of it in a few
- * lines with the rest folded under them, and where to ask to be let in.
+ * lines with the rest folded under them, and where to leave an address for an invite. It is
+ * behind early access with the rest of the site, so whoever reads it is offered the
+ * instrument, open.
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
  * welcome.tsx), and it works before that script arrives: the form posts as a plain form.
  */
-export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
+export default function Welcome({ piece = 0, macApp = null }: WelcomeProps) {
   const [scheme, setScheme] = useState<Scheme>('graphite')
 
   // The theme is the document's, as it is in the instrument, so the ground behind the page
@@ -63,8 +70,8 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
   }, [scheme])
 
   return (
-    <>
-      <Bar inside={inside} />
+    <MacAppContext.Provider value={macApp}>
+      <Bar />
       <main>
         <div className="wrap">
           <section className="hero">
@@ -78,7 +85,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
                 </span>
               </p>
               <p className="lead">{HERO.lead}</p>
-              <InviteForm inside={inside}>{!inside && <CodeForm />}</InviteForm>
+              <InviteForm />
             </div>
             <div>
               <Loop />
@@ -133,7 +140,15 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
                     <dt>
                       <span className={`mark mark-${mark}`}>{MARKS[mark].label}</span>
                     </dt>
-                    <dd>{MARKS[mark].means}</dd>
+                    <dd>
+                      {meaning(mark, macApp !== null)}
+                      {mark === 'mac' && macApp && (
+                        <>
+                          {' '}
+                          <a href={macApp.url}>{MAC_APP.download}</a>.
+                        </>
+                      )}
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -150,7 +165,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
 
           <section className="ask">
             <h2>{INVITE.button}.</h2>
-            <InviteForm inside={inside} />
+            <InviteForm />
           </section>
         </div>
       </main>
@@ -160,16 +175,16 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
             {MAKER.foot} {MAKER.name}, {MAKER.roles} <Every />
           </p>
           <p>
-            <a href={inside ? '/' : CODE_HERE}>{inside ? INVITE.open : 'Enter your code'}</a>
+            <a href={INSTRUMENT_PATH}>{INVITE.open}</a>
           </p>
           <p className="small-print">{SMALL_PRINT}</p>
         </div>
       </footer>
-    </>
+    </MacAppContext.Provider>
   )
 }
 
-function Bar({ inside }: { inside: boolean }) {
+function Bar() {
   return (
     <header className="bar">
       <div className="wrap bar-in">
@@ -192,8 +207,8 @@ function Bar({ inside }: { inside: boolean }) {
         <a className="cell cell-small" href={PLACE.path}>
           {PLACE.label}
         </a>
-        <a className="cell cell-small" href={inside ? '/' : CODE_HERE}>
-          {inside ? INVITE.open : 'Enter code'}
+        <a className="cell cell-small" href={INSTRUMENT_PATH}>
+          {INVITE.open}
         </a>
       </div>
     </header>
@@ -205,7 +220,7 @@ function Bar({ inside }: { inside: boolean }) {
  * the page; without it the same form posts and the server sends the page back. Either way
  * what the server says, thanks or what was wrong, comes back on the page itself.
  */
-function InviteForm({ inside, children }: { inside: boolean; children?: ReactNode }) {
+function InviteForm() {
   const page = usePage()
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -258,72 +273,9 @@ function InviteForm({ inside, children }: { inside: boolean; children?: ReactNod
         </form>
       )}
       <p className="invite-note">
-        {INVITE.note}{' '}
-        {inside ? (
-          <a href="/">{INVITE.open}</a>
-        ) : (
-          <>
-            {!children && (
-              <>
-                {INVITE.code} <a href={CODE_HERE}>{INVITE.enter}</a>.{' '}
-              </>
-            )}
-            {INVITE.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
-          </>
-        )}
+        {INVITE.note} <a href={INSTRUMENT_PATH}>{INVITE.open}</a>
       </p>
-      {children}
     </div>
-  )
-}
-
-/**
- * Where a code is given by someone who has one: it opens the instrument. It is sent as the
- * address above it is, with the page's script or without, and a code that is wrong comes
- * back to this field with what the server said.
- */
-function CodeForm() {
-  const page = usePage()
-  const field = useId()
-  const input = useRef<HTMLInputElement>(null)
-  const form = useForm({ password: '', from: CODE_FROM })
-  const wrong = [page.props.errors?.password ?? []].flat().join(' ')
-
-  useTypedBefore(input, (typed) => form.setData('password', typed))
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    form.post(CODE_PATH, { preserveScroll: true })
-  }
-
-  return (
-    <form className="code" id="code" method="post" action={CODE_PATH} onSubmit={submit}>
-      <input type="hidden" name="from" value={CODE_FROM} />
-      <div className="code-row">
-        <label htmlFor={field}>{INVITE.code}</label>
-        <input
-          ref={input}
-          id={field}
-          type="password"
-          name="password"
-          required
-          autoComplete="off"
-          placeholder={INVITE.codePlaceholder}
-          value={form.data.password}
-          onChange={(event) => form.setData('password', event.target.value)}
-          aria-invalid={wrong ? true : undefined}
-          aria-describedby={wrong ? `${field}-wrong` : undefined}
-        />
-        <button className="cell" type="submit" disabled={form.processing}>
-          {INVITE.open}
-        </button>
-      </div>
-      {wrong && (
-        <p className="invite-wrong" id={`${field}-wrong`} role="alert">
-          {wrong}
-        </p>
-      )}
-    </form>
   )
 }
 
@@ -531,8 +483,9 @@ function FeatureRow({ feature }: { feature: Feature }) {
 }
 
 function MarkTag({ mark }: { mark: Mark }) {
+  const macApp = useContext(MacAppContext)
   return (
-    <a className={`mark mark-${mark}`} href="#early" title={MARKS[mark].means}>
+    <a className={`mark mark-${mark}`} href="#early" title={meaning(mark, macApp !== null)}>
       {MARKS[mark].label}
     </a>
   )

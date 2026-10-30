@@ -33,11 +33,12 @@
 
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { stateDirOf } from '../bridge/state.mjs'
+import { keepJsonSync } from './whole-file.mjs'
 
 /** How long a login shell gets to say what it exports; a slow one is left be. */
 export const SHELL_TIMEOUT_MS = 5000
@@ -111,16 +112,9 @@ export function writeGiven(stateDir, patch) {
   const { key, automatic, model } = { ...readGiven(stateDir), ...patch }
   // The key is a password: the folder and the file are the owner's alone.
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  // Written beside the file and moved over it, so a reader never sees half of it.
-  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  try {
-    const kept = { version: 1, automatic, ...(model ? { model } : {}), ...(key ? { key } : {}) }
-    writeFileSync(temp, `${JSON.stringify(kept, null, 1)}\n`, { mode: 0o600 })
-    renameSync(temp, file)
-  } catch (error) {
-    rmSync(temp, { force: true })
-    throw error
-  }
+  // Written whole, so a reader never sees half of it. The file is the person's to edit: one
+  // with a slip in it, which reads as nothing given, is moved aside and not written over.
+  keepJsonSync(file, { version: 1, automatic, ...(model ? { model } : {}), ...(key ? { key } : {}) }, { space: 1 })
 }
 
 /** The lines between the two marks, whatever the shell's own files printed around them. */

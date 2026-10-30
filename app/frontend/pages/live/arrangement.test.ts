@@ -11,19 +11,28 @@ import {
   type ScoreAudioTrack,
 } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, createArrangementScore, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
+import { brushLaneId, createArrangementScore, sampleSourceId, soundMeta, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
 import {
+  BEATS_PER_BAR,
   DEFAULT_BARS,
   DEFAULT_BPM,
+  DEFAULT_SIGNATURE,
   FIELD_BARS,
   FIELD_BEATS,
   LOOP_LENGTH_SEC,
   MAX_BPM,
   MIN_BPM,
+  SIGNATURE,
   SNAP_SEC,
   TEMPO_TURN_MS,
+  TIME_BASE,
+  defaultGrid,
   setFieldBars,
+  setFieldGrid,
   setFieldTempo,
+  setFieldTime,
+  type TimeBase,
+  type TimeSignature,
 } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { chordMoves } from '@kieranklaassen/live-mix/dsp'
@@ -747,6 +756,62 @@ describe('Arrangement', () => {
     expect(arrangement.redo()).toBe(false)
   })
 
+  it('reads a stroke that begins partway into a repeat back as it was written, forwards and reversed, through a save', () => {
+    const arrangement = new Arrangement()
+    // Each repeats 8.5 s of the 10 s sound and begins 3 s into a repeat: the piece after a cut inside one.
+    const strokes = [
+      stroke({ durationSec: 20, phaseSec: 3, fixedLength: true }),
+      stroke({ id: 'b', startSec: 30, durationSec: 20, phaseSec: 3, reversed: true, fixedLength: true }),
+      // Shorter than a repeat, across the top of the sound.
+      stroke({ id: 'c', startSec: 60, durationSec: 6, phaseSec: 3, fixedLength: true }),
+    ]
+    arrangement.commit(strokes, 'Split stroke')
+    expect(arrangement.strokes).toEqual(strokes)
+    const [a, b, c] = track(arrangement.score, 7).clips
+    // The clip enters the part it repeats that far in; where the part starts, and the phase, ride in its meta.
+    expect(a).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    expect(a.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(b).toMatchObject({ reversed: true, offsetSec: 3, loop: true, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(c).toMatchObject({ offsetSec: 4.5, durationSec: 6, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.serialize()).toBe(arrangement.serialize())
+    // A clip that says its phase and not where its part starts is read by the part it loops.
+    const bare = parseScore(arrangement.serialize())
+    delete (track(bare, 7).clips[0].meta!.paint as Record<string, unknown>).off
+    expect(new Arrangement(bare).strokes[0]).toMatchObject({ offsetSec: 1.5, phaseSec: 3 })
+    // A stroke with no phase carries neither word, as before.
+    const plain = new Arrangement()
+    plain.commit([stroke({ durationSec: 20 })], 'Paint')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('phase')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('off')
+  })
+
+  it('keeps a phase only on a stroke that comes round: one committed that does not enters the sound there instead', () => {
+    const arrangement = new Arrangement()
+    // 5.5 s are left of its first repeat: 4 s of stroke end before the sound comes round.
+    arrangement.commit([stroke({ durationSec: 4, phaseSec: 3 })], 'Paint')
+    expect(arrangement.strokes[0]).toMatchObject({ offsetSec: 4.5, durationSec: 4 })
+    expect('phaseSec' in arrangement.strokes[0]).toBe(false)
+    const [clip] = track(arrangement.score, 7).clips
+    expect(clip).toMatchObject({ offsetSec: 4.5 })
+    expect(clip).not.toHaveProperty('loop')
+    expect(clip.meta?.paint).not.toHaveProperty('phase')
+    // Committing the same stroke again is no step: the phase is part of what a stroke is.
+    const repeating = stroke({ durationSec: 20, phaseSec: 3, fixedLength: true })
+    arrangement.commit([repeating], 'Split stroke')
+    const steps = arrangement.snapshot.canUndo
+    arrangement.commit([{ ...repeating }], 'Split stroke')
+    expect(arrangement.strokes[0]).toEqual(repeating)
+    arrangement.commit([{ ...repeating, phaseSec: 2 }], 'Edit')
+    expect(arrangement.strokes[0].phaseSec).toBe(2)
+    expect(steps).toBe(true)
+    arrangement.undo()
+    expect(arrangement.strokes[0].phaseSec).toBe(3)
+  })
+
   it('reversing a stroke is one undo step, and turning it back leaves the clip as it was', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke(), stroke({ id: 'b', startSec: 10, durationSec: 20 })], 'Paint')
@@ -757,8 +822,10 @@ describe('Arrangement', () => {
     // The one that plays once keeps its part of the source: seconds 1.5 to 5.5.
     expect(a).toMatchObject({ reversed: true, offsetSec: 1.5 })
     expect(a.meta?.paint).toMatchObject({ off: 4.5 })
-    // The one that repeats now cycles over the first 8.5 s instead of the last.
-    expect(b).toMatchObject({ reversed: true, offsetSec: 0, loopStartSec: 0, loopEndSec: 8.5 })
+    // The one that repeats now cycles over the first 8.5 s instead of the last. It ended 3 s into a repeat
+    // (20 s over repeats of 8.5), so it begins 3 s short of the top: 5.5 s into the part, played the other way.
+    expect(b).toMatchObject({ reversed: true, offsetSec: 5.5, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 5.5 })
 
     arrangement.undo()
     expect(arrangement.serialize()).toBe(before)
@@ -795,6 +862,58 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.canUndo).toBe(false)
     arrangement.redo()
     expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
+  })
+
+  it('keeps the folder a local sound’s file is in when the sound is first painted with, and not after', () => {
+    const arrangement = new Arrangement()
+    // The page says which folder added each local sound is a file of.
+    const folders = new Map([[-2, 'Pack two'], [7, 'Pack two']])
+    arrangement.placeWith((sampleId) => folders.get(sampleId))
+    arrangement.commit([stroke({ sampleId: -2, name: 'Kick.wav', url: '' }), stroke({ id: 'b' })], 'Paint')
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)).toMatchObject({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+    expect(arrangement.score.sources.find((source) => source.id === sampleSourceId(-2))?.meta).toMatchObject({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+    // A sound that is no local file is in no such folder, whatever the page would say of its number.
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === 7)).not.toHaveProperty('folder')
+    // One given its place by itself, as an agent's stroke has it, is asked of the page too.
+    folders.set(-5, 'Pack three')
+    arrangement.ensureSound({ sampleId: -5, name: 'Hat.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -5)).toMatchObject({ name: 'Hat.wav', local: true, folder: 'Pack three' })
+
+    // Painted with again on a day a file of its name in another folder stands in for it: the folder it was painted from stays its own.
+    folders.set(-2, 'Pack one')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', sampleId: -2, name: 'Kick.wav', url: '', startSec: 9 })], 'Paint')
+    arrangement.ensureSound({ sampleId: -2, name: 'Kick.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)?.folder).toBe('Pack two')
+
+    // Undo takes the strokes back and not the sound: its folder is there on redo.
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    arrangement.redo()
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)?.folder).toBe('Pack two')
+  })
+
+  it('keeps no folder for a local sound that is in none, or where no page says', () => {
+    const arrangement = new Arrangement()
+    // A recording of the watched folder, or a file picked by itself: the page knows no folder for it.
+    arrangement.placeWith(() => undefined)
+    arrangement.ensureSound({ sampleId: -1, name: 'Rain.m4a' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -1)).toMatchObject({ local: true })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -1)).not.toHaveProperty('folder')
+    // No page at all, as in a test or a bounce.
+    arrangement.placeWith(null)
+    arrangement.ensureSound({ sampleId: -3, name: 'Kick.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -3)).not.toHaveProperty('folder')
+    // What the caller says of a sound's folder is kept as said.
+    arrangement.ensureSound({ sampleId: -4, name: 'Snare.wav', folder: 'Pack one' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -4)?.folder).toBe('Pack one')
+  })
+
+  it('reads a folder only off a local sound, and only a name', () => {
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: 'Pack two' } })).toMatchObject({ local: true, folder: 'Pack two' })
+    expect(soundMeta({ meta: { name: 'Rain', folder: 'Pack two' } }).folder).toBeUndefined()
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: '' } }).folder).toBeUndefined()
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: 3 } }).folder).toBeUndefined()
   })
 
   it('a reversed stroke laid down before its sound decoded settles once the length arrives', () => {
@@ -1334,12 +1453,15 @@ describe('Arrangement', () => {
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
     // Beside the marks every piece carries: that it was given its master limiter, that it holds the Master fader,
-    // and which version of a device its numbers are written for.
+    // which version of a device, and which pan, its numbers are written for, and that its reverb is on the
+    // master's chain (the mix an earlier build would read is 0).
     expect(arrangement.score.meta).toEqual({
       depth: { amount: 0.5 },
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
       beats: { a: 6 },
     })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
@@ -1490,11 +1612,14 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
     // Neither is written until it is set: a new piece's meta says only that it has its master limiter, that it
-    // holds the Master fader, and which version of a device its numbers are written for.
+    // holds the Master fader, which version of a device, and which pan, its numbers are written for, and that
+    // its reverb is on the master's chain.
     expect(arrangement.score.meta).toEqual({
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
     })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
@@ -2730,6 +2855,65 @@ describe('the workstation’s own controls', () => {
     arrangement.replace(saved())
     expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
     expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('opens a piece saved before the master’s plate was an effect with the plate on the master’s chain, on the knobs it kept', () => {
+    const saved = () => {
+      const old = parseScore(new Arrangement().serialize())
+      old.master.inserts = old.master.inserts.filter((device) => device.id !== 'reverb')
+      old.meta = { ...old.meta, reverb: { mix: 0.6, decay: 0.8 } }
+      return old
+    }
+    const arrangement = new Arrangement(saved())
+    expect(arrangement.score.master.inserts).toEqual([
+      { id: 'reverb', deviceId: 'plate-reverb', params: { mix: 0.6, decay: 0.8, damping: 0.3, predelayMs: 20 }, bypass: false },
+      expect.objectContaining({ id: 'ambient-limiter-1' }),
+    ])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    // The entry it was kept in says there is nothing left to carry, and the earlier build's own plate is all the way down.
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    // The plate is there before the audio is: nothing is left for the engine to carry, and a knob turned by then turns it.
+    expect(upgradeOps(arrangement.score)).toEqual([])
+    arrangement.setControl('reverb.mix', 0.2)
+    expect(arrangement.score.master.inserts[0].params).toEqual({ mix: 0.2, decay: 0.8, damping: 0.3, predelayMs: 20 })
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+
+    // The same for one opened over what is there.
+    arrangement.replace(saved())
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('puts the plate back when the reverb’s Mix is turned up on a piece without it, the whole turn one undo step', () => {
+    const bare = createArrangementScore()
+    bare.master.inserts = bare.master.inserts.filter((device) => device.id !== 'reverb')
+    const arrangement = new Arrangement(bare)
+    const masterIds = () => arrangement.score.master.inserts.map((device) => device.id)
+    // Taken off, it is not carried in again, and reads as no reverb.
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0 })
+    // No other knob has a plate to turn.
+    let now = 1000
+    arrangement.setControl('reverb.decay', 0.9, (now += 16))
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    for (const mix of [0.2, 0.4, 0.6]) arrangement.setControl('reverb.mix', mix, (now += 16))
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6 })
+    arrangement.undo()
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0.6)
+
+    // Turned all the way down again, the plate stays on the chain at 0, and is saved so.
+    arrangement.setControl('reverb.mix', 0, (now += CONTROL_TURN_MS + 1))
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(reopened.snapshot.controls['reverb.mix']).toBe(0)
   })
 })
 
@@ -4152,6 +4336,144 @@ describe('a stroke that plays a variant of its sound', () => {
   })
 })
 
+describe('strokes of a sound that keeps time and ends', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+  /** A stroke of a sound of the bank from the start of the piece, on rows of its own, with the sound as long as it is at 120. */
+  const of = (number: number, id: string, row: number, overrides: Partial<SampleRegion> = {}): SampleRegion => {
+    const sample = banked(number)
+    return stroke({ sampleId: sample.id, name: sample.name, url: sample.url, id, row, startSec: 0, offsetSec: 0, sourceDurationSec: sample.sound.durationSec, durationSec: sample.sound.durationSec, fadeInSec: 0, fadeOutSec: 0, ...overrides })
+  }
+  const byId = (arrangement: Arrangement, id: string) => arrangement.strokes.find((each) => each.id === id)!
+  const clipOf = (arrangement: Arrangement, number: number, id: string) => track(arrangement.score, banked(number).id).clips.find((clip) => clip.id === id)!
+  /** A fill of one bar, a rise of eight, a groove of two that comes round, and a single hit. */
+  const [FILL, RISE, GROOVE, HIT] = [437, 474, 401, 451]
+
+  it('end with the sound however long they were laid: a rise painted for sixteen bars plays once and stops', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { durationSec: 16 }), of(RISE, 'r', 4, { durationSec: 32 }), of(GROOVE, 'g', 8, { durationSec: 16 }), of(HIT, 'h', 12, { durationSec: 16 })], 'Paint')
+    // The fill is one bar and the rise eight, as the sounds are: neither starts again.
+    expect(byId(arrangement, 'f')).toMatchObject({ startSec: 0, durationSec: 2, sourceDurationSec: 2 })
+    expect(byId(arrangement, 'r')).toMatchObject({ startSec: 0, durationSec: 16, sourceDurationSec: 16 })
+    expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 0, durationSec: 2, offsetSec: 0 })
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    expect(clipOf(arrangement, RISE, 'r').loop ?? false).toBe(false)
+    // The groove comes round under them for as long as it was painted, and a single hit is still repeated as any sound is.
+    expect(byId(arrangement, 'g').durationSec).toBe(16)
+    expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+    expect(byId(arrangement, 'h').durationSec).toBe(16)
+    expect(clipOf(arrangement, HIT, 'h')).toMatchObject({ loop: true })
+  })
+
+  it('stay as many beats long at any tempo, and still end with the sound there', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 6 }), of(RISE, 'r', 4), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const before = arrangement.strokes
+    for (const bpm of [96, 126, 60, 174]) {
+      arrangement.setTempo(bpm)
+      const beat = 60 / bpm
+      const fill = byId(arrangement, 'f')
+      const rise = byId(arrangement, 'r')
+      // A bar and eight bars, from beat twelve and from the start, with the sound as long as the stroke.
+      expect(fill.startSec / beat, String(bpm)).toBeCloseTo(12, 9)
+      expect(fill.durationSec / beat, String(bpm)).toBeCloseTo(4, 9)
+      expect(rise.durationSec / beat, String(bpm)).toBeCloseTo(32, 9)
+      expect(fill.sourceDurationSec, String(bpm)).toBeCloseTo(fill.durationSec, 9)
+      expect(rise.sourceDurationSec, String(bpm)).toBeCloseTo(rise.durationSec, 9)
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false, String(bpm)).toBe(false)
+      expect(clipOf(arrangement, RISE, 'r').loop ?? false, String(bpm)).toBe(false)
+      // The groove is still eight bars of a loop of two.
+      expect(byId(arrangement, 'g').durationSec / beat, String(bpm)).toBeCloseTo(32, 9)
+      expect(clipOf(arrangement, GROOVE, 'g').loop, String(bpm)).toBe(true)
+      // Another stroke painted at this tempo is a step that writes every stroke: the fill is not cut by the float dust of its beats.
+      arrangement.commit([...arrangement.strokes, stroke({ id: `n${bpm}`, row: 16 })], 'Paint')
+      expect(byId(arrangement, 'f'), String(bpm)).toEqual(fill)
+      expect(byId(arrangement, 'r'), String(bpm)).toEqual(rise)
+      arrangement.undo()
+    }
+    // Made longer at 96, the fill ends with the sound as it is there: a bar of 2.5 seconds.
+    arrangement.setTempo(96)
+    arrangement.commit(arrangement.strokes.map((each) => (each.id === 'f' ? { ...each, durationSec: 10 } : each)), 'Trim')
+    expect(byId(arrangement, 'f').durationSec).toBeCloseTo(2.5, 9)
+    arrangement.undo()
+    arrangement.setTempo(120)
+    expect(arrangement.strokes).toEqual(before)
+  })
+
+  it('laid before the sound was rendered end with it once it is', () => {
+    const arrangement = new Arrangement()
+    const sample = banked(FILL)
+    arrangement.ensureSound({ sampleId: sample.id, name: sample.name, url: sample.url })
+    arrangement.commit([of(FILL, 'f', 0, { sourceDurationSec: null, durationSec: 16, fixedLength: true })], 'Paint')
+    // Nothing to hold it to yet: it lies as it was painted.
+    expect(byId(arrangement, 'f').durationSec).toBe(16)
+    arrangement.sourceLoaded(sample.id, 2)
+    expect(byId(arrangement, 'f')).toMatchObject({ durationSec: 2, sourceDurationSec: 2 })
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  /** A piece as another hand wrote it: the fill's clip seven bars long and repeating its one bar, as the groove's clip does its two. */
+  const writtenLong = (): Score => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 2 }), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const score = structuredClone(arrangement.score)
+    const clip = track(score, banked(FILL).id).clips.find((each) => each.id === 'f')!
+    Object.assign(clip, { durationSec: 14, loop: true, loopStartSec: 0, loopEndSec: 2 })
+    return score
+  }
+
+  it('end with the sound in a piece that is opened, which no step here wrote: the clip is not left repeating', () => {
+    // As the page finds it when it loads, and as a session file, a town piece or a saved one comes in.
+    const loaded = new Arrangement(writtenLong())
+    const opened = new Arrangement()
+    opened.replace(writtenLong())
+    for (const arrangement of [loaded, opened]) {
+      expect(byId(arrangement, 'f')).toMatchObject({ startSec: 2, durationSec: 2, sourceDurationSec: 2 })
+      expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 2, durationSec: 2, offsetSec: 0 })
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+      // The groove beside it comes round as it was written to.
+      expect(byId(arrangement, 'g').durationSec).toBe(16)
+      expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+      // Opening is no step: there is nothing to undo, and the piece opened whole is the same piece again.
+      expect(arrangement.snapshot.canUndo).toBe(false)
+      const again = new Arrangement(structuredClone(arrangement.score))
+      expect(again.strokes).toEqual(arrangement.strokes)
+    }
+  })
+
+  it('are held again by an undo that brings back a step where one was longer', () => {
+    const arrangement = new Arrangement(writtenLong())
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'n', row: 16 })], 'Paint')
+    arrangement.undo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    arrangement.redo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  it('leave every other sound as it was laid: an upload, a made sound, a take and a pack\u2019s sound repeat under a longer stroke', () => {
+    // A file of the library, a made sound, a take, and a number in a pack's range (no pack is fetched here).
+    const others = [41, 2_000_000_003, 3_000_000_001, 1_000_001_001]
+    const long = others.map((sampleId, index) =>
+      stroke({ sampleId, name: `Other ${sampleId}`, url: `/other-${sampleId}.wav`, id: `o${index}`, row: index * 2, startSec: 0, offsetSec: 0, sourceDurationSec: 2, durationSec: 16, fadeInSec: 0, fadeOutSec: 0 }),
+    )
+    const arrangement = new Arrangement()
+    arrangement.commit(long, 'Paint')
+    const reopened = new Arrangement(structuredClone(arrangement.score))
+    for (const each of [arrangement, reopened]) {
+      for (const [index, sampleId] of others.entries()) {
+        expect(byId(each, `o${index}`), String(sampleId)).toMatchObject({ durationSec: 16, sourceDurationSec: 2 })
+        expect(track(each.score, sampleId).clips[0], String(sampleId)).toMatchObject({ durationSec: 16, loop: true, loopStartSec: 0, loopEndSec: 2 })
+      }
+    }
+  })
+})
+
 describe('strokes of a sound that keeps time', () => {
   afterEach(() => {
     setFieldTempo(DEFAULT_BPM)
@@ -4280,6 +4602,25 @@ describe('strokes of a sound that keeps time', () => {
       durationSec: LENGTH,
       meta: { paint: { off: LENGTH / 2, bpm: 60 } },
     })
+  })
+
+  it('take a phase along with the tempo, as they take an offset', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    // Twice round the last three quarters of the pulse, beginning a quarter of it into a repeat.
+    const round = timed({ durationSec: 2 * LENGTH, phaseSec: LENGTH / 4, fadeInSec: 0, fadeOutSec: 0 })
+    arrangement.commit([round], 'Split stroke')
+    expect(byId(arrangement, 'p')).toEqual(round)
+    arrangement.setTempo(60)
+    expect(byId(arrangement, 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      offsetSec: LENGTH,
+      loopStartSec: LENGTH / 2,
+      loopEndSec: 2 * LENGTH,
+      meta: { paint: { off: LENGTH / 2, phase: LENGTH / 2, bpm: 60 } },
+    })
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes.find((each) => each.id === 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
   })
 
   it('take every variant of the sound along: its length goes with the tempo as the sound’s does', () => {
@@ -4868,5 +5209,803 @@ describe('a stroke that takes chords in turn', () => {
     expect(saved).not.toContain('"turns"')
     expect(saved).toBe(serializeScore(arrangement.score))
     expect(arrangement.strokes.every((each) => !('chords' in each))).toBe(true)
+  })
+})
+
+describe('a stroke that stays on a pass', () => {
+  const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 3) ?? FACTORY_SAMPLES[0]
+  const [one, two] = chordMoves(bank.sound)
+  const variant = variantSampleId(bank.sound, 471, { pattern: 35, touch: 25 })
+  const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
+  const laid = (overrides: Partial<SampleRegion> = {}) =>
+    stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
+  const chords = { steps: [0, one, two], every: 4 }
+  const onChord = (step: number, of?: number) => String(variantOnChord(bank.id, of, step))
+  const paintOf = (clip: { meta?: JsonObject }) => clip.meta?.paint as JsonObject
+
+  function painted(strokes: SampleRegion[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    arrangement.commit(strokes, 'Paint')
+    return arrangement
+  }
+
+  it('is held as a clip that plays the kept pass alone: its audio, no turns and no chance, with its chance in its paint', () => {
+    // Pass 5 is on the second chord, pass 9 on the third.
+    const arrangement = painted([
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ])
+    const [a, b] = track(arrangement.score, bank.id).clips
+    expect(a.sourceId).toBe(onChord(one))
+    expect('turns' in a).toBe(false)
+    expect(paintOf(a)).toMatchObject({ chords, stay: 5 })
+    expect('chance' in paintOf(a)).toBe(false)
+    expect(b.sourceId).toBe(onChord(two, variant))
+    expect('turns' in b).toBe(false)
+    expect('chance' in b).toBe(false)
+    expect(paintOf(b)).toMatchObject({ chords, stay: 9, chance: 0.5 })
+    // A stroke of a take that is left to chance: it has one audio, and now sounds on every pass.
+    const [r] = track(arrangement.score, 7).clips
+    expect(r.sourceId).toBe('7')
+    expect('chance' in r).toBe(false)
+    expect(paintOf(r)).toMatchObject({ stay: 0, chance: 0.25 })
+    // The strokes are what was laid, their chance and their chords with them.
+    expect(arrangement.strokes).toEqual([
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ])
+    // The piece has a source for the audio each plays, and none for the chords they would take in turn.
+    const sources = arrangement.score.sources.map((each) => each.id)
+    expect(sources).toEqual(expect.arrayContaining([onChord(one), onChord(two, variant)]))
+    expect(sources).not.toContain(onChord(two))
+    expect(sources).not.toContain(onChord(one, variant))
+  })
+
+  it('is kept, kept elsewhere and let move by an edit: one step back each, and the clip is the same clip', () => {
+    const arrangement = painted([laid({ id: 'a', chords, chance: 0.5 })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    const moving = { sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 }
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().chance).toBe(0.5)
+    const steps = arrangement.undoSteps.length
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 5 })], 'Stay')
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    expect(clipOf().id).toBe('a')
+    expect(clipOf().sourceId).toBe(onChord(one))
+    expect(clipOf().turns).toBeUndefined()
+    // Every pass: the engine is told no chance, or that of every pass.
+    expect(clipOf().chance ?? 1).toBe(1)
+    // The same again is no step.
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 5 })], 'Stay')
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 9 })], 'Stay')
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect(arrangement.strokes[0].stay).toBe(9)
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5 })], 'Let it move')
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().sourceId).toBe(String(bank.id))
+    expect(clipOf().chance).toBe(0.5)
+    expect('stay' in paintOf(clipOf())).toBe(false)
+    expect('chance' in paintOf(clipOf())).toBe(false)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+    // Back through every step, and forward again.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].stay).toBe(9)
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect(clipOf().turns).toBeUndefined()
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', chords, chance: 0.5, stay: 5 }))
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().chance).toBe(0.5)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes[0].stay).toBe(5)
+    expect(clipOf().sourceId).toBe(onChord(one))
+  })
+
+  it('keeps its stay through another variant and other chords, and loses it once nothing about it moves', () => {
+    const arrangement = painted([laid({ id: 'a', chords, stay: 5 })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    arrangement.commit([laid({ id: 'a', variant, chords, stay: 5 })], 'Again')
+    expect(clipOf().sourceId).toBe(onChord(one, variant))
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', variant, chords, stay: 5 }))
+    // Other chords: the pass kept is on whatever chord those have there.
+    arrangement.commit([laid({ id: 'a', variant, chords: { steps: [two, 0], every: 4 }, stay: 5 })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(0, variant))
+    expect(arrangement.strokes[0].stay).toBe(5)
+    // Held on one chord it has no pass to stay on: the word goes with the edit.
+    arrangement.commit([laid({ id: 'a', variant, chords: { steps: [two], every: 1 }, stay: 5 })], 'Set chords')
+    expect('stay' in paintOf(clipOf())).toBe(false)
+    expect('stay' in arrangement.strokes[0]).toBe(false)
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', variant, chords: { steps: [two], every: 1 } }))
+    // And a stroke left to chance alone, once it is asked to sound on every pass.
+    const take = painted([stroke({ id: 'r', chance: 0.25, stay: 0 })])
+    take.commit([stroke({ id: 'r', chance: 1, stay: 0 })], 'Chance')
+    expect(take.strokes).toEqual([stroke({ id: 'r' })])
+    expect(Object.keys(paintOf(track(take.score, 7).clips[0])).sort()).toEqual(['row', 'rows', 'z'])
+    // A stroke that never moved takes no stay at all.
+    const still = painted([stroke({ id: 'r', stay: 3 }), laid({ id: 'a', stay: 3 })])
+    expect(still.strokes).toEqual([laid({ id: 'a' }), stroke({ id: 'r' })])
+    expect(still.serialize()).not.toContain('"stay"')
+  })
+
+  it('is saved as the stroke that moves and one word more, and comes back through a save exactly as it was', () => {
+    const strokes = [
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      laid({ id: 'c', startSec: 16, chance: 0.75, stay: 0 }),
+      laid({ id: 'd', startSec: 24, chords }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ]
+    const arrangement = painted(strokes)
+    expect(arrangement.strokes).toEqual(strokes)
+    const text = arrangement.serialize()
+    const saved = parseScore(text)
+    // Every clip on its sound, with its chance, no turns, and no source for a chord.
+    expect(saved.sources.map((source) => source.id).sort()).toEqual(['7', String(bank.id)].sort())
+    expect(text).not.toContain('"turns"')
+    expect(track(saved, bank.id).clips.map((clip) => [clip.id, clip.sourceId, clip.chance, paintOf(clip).variant, paintOf(clip).chords, paintOf(clip).stay])).toEqual([
+      ['a', String(bank.id), undefined, undefined, chords, 5],
+      ['b', String(bank.id), 0.5, String(variant), chords, 9],
+      ['c', String(bank.id), 0.75, undefined, undefined, 0],
+      ['d', String(bank.id), undefined, undefined, chords, undefined],
+    ])
+    expect(track(saved, 7).clips.map((clip) => [clip.sourceId, clip.chance, paintOf(clip).stay])).toEqual([['7', 0.25, 0]])
+    // The chance is the clip's in a saved piece, never the paint's.
+    for (const each of [...track(saved, bank.id).clips, ...track(saved, 7).clips]) expect('chance' in paintOf(each)).toBe(false)
+    const restored = new Arrangement(parseScore(text))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.score).toEqual(arrangement.score)
+    expect(restored.serialize()).toBe(text)
+    // And put in place of another piece, as a saved session opened is.
+    const opened = painted([laid({ id: 'z' })])
+    opened.replace(parseScore(text))
+    expect(opened.strokes).toEqual(strokes)
+    expect(opened.serialize()).toBe(text)
+    // A piece saved as the document holds it opens the same, and is saved the same.
+    const held = new Arrangement(parseScore(serializeScore(arrangement.score)))
+    expect(held.strokes).toEqual(strokes)
+    expect(held.score).toEqual(arrangement.score)
+    expect(held.serialize()).toBe(text)
+  })
+
+  it('is the stroke as it moves to a build from before there was Stay', () => {
+    const kept = [
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      laid({ id: 'c', startSec: 16, chance: 0.75, stay: 0 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ]
+    const free = kept.map(({ stay: _stay, ...each }) => each)
+    const saved = parseScore(painted(kept).serialize())
+    // Such a build reads a stroke by the words it knows: without the one it does not, the piece is the one saved with no Stay.
+    const plain = parseScore(painted(free).serialize())
+    const without = (score: Score, sampleId: number) =>
+      track(score, sampleId).clips.map((clip) => {
+        const { stay: _, ...paint } = paintOf(clip)
+        return { ...clip, meta: { ...clip.meta, paint } }
+      })
+    expect(without(saved, bank.id)).toEqual(track(plain, bank.id).clips)
+    expect(without(saved, 7)).toEqual(track(plain, 7).clips)
+    expect(saved.sources).toEqual(plain.sources)
+    // And the piece it saves again has lost nothing but the word it never read: the strokes move, with their chance.
+    expect(new Arrangement(plain).strokes).toEqual(free)
+  })
+
+  it('reads a pass it cannot keep as none, and leaves the stroke as it moves', () => {
+    const saved = JSON.parse(painted([laid({ id: 'a', chords, chance: 0.5, stay: 5 })]).serialize())
+    const clip = track(saved, bank.id).clips[0]
+    for (const odd of [null, -1, 1.5, '5', [], {}]) {
+      ;(clip.meta?.paint as JsonObject).stay = odd as never
+      const opened = new Arrangement(parseScore(saved))
+      expect(opened.strokes, JSON.stringify(odd)).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+      const read = track(opened.score, bank.id).clips[0]
+      expect(read.turns?.sourceIds).toHaveLength(3)
+      expect(read.chance).toBe(0.5)
+    }
+    // A pass far past the round is on the chord that pass is on.
+    ;(clip.meta?.paint as JsonObject).stay = 4 + 12 * 50
+    const far = new Arrangement(parseScore(saved))
+    expect(track(far.score, bank.id).clips[0].sourceId).toBe(onChord(one))
+    expect(far.strokes[0].chance).toBe(0.5)
+  })
+
+  it('leaves a piece with none exactly as it was saved before there was Stay', () => {
+    const arrangement = painted([
+      laid({ id: 'a', chords }),
+      laid({ id: 'b', startSec: 8, variant, chance: 0.5 }),
+      laid({ id: 'c', startSec: 16 }),
+      stroke({ id: 'r', chance: 0.25 }),
+    ])
+    const saved = arrangement.serialize()
+    expect(saved).not.toContain('"stay"')
+    // A chance is the clip's own word, as it was: no paint says one.
+    for (const each of [...track(parseScore(saved), bank.id).clips, ...track(parseScore(saved), 7).clips]) expect('chance' in paintOf(each)).toBe(false)
+    expect(track(parseScore(saved), bank.id).clips[1].chance).toBe(0.5)
+    expect(arrangement.strokes.every((each) => !('stay' in each))).toBe(true)
+    // Read and written again it is the same text.
+    expect(new Arrangement(parseScore(saved)).serialize()).toBe(saved)
+  })
+})
+
+describe('how the piece is read, and its time signature', () => {
+  afterEach(() => {
+    // The signature first: the bars are counted in bars of it.
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldGrid(defaultGrid())
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const THREE_FOUR: TimeSignature = { beats: 3, unit: 4 }
+
+  /** A stroke per start time, each 4 s of one sound. */
+  function painted(...starts: number[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      starts.map((startSec, index) => stroke({ id: `s${index}`, startSec })),
+      'Paint',
+    )
+    return arrangement
+  }
+  const spans = (arrangement: Arrangement) =>
+    arrangement.strokes.map((kept) => [kept.startSec, kept.durationSec])
+  /** Everything of the piece that sounds, and how long it is. */
+  const sounding = (arrangement: Arrangement) => ({
+    bpm: arrangement.bpm,
+    bars: arrangement.bars,
+    loop: arrangement.score.transport.loop,
+    fieldSec: LOOP_LENGTH_SEC,
+    strokes: arrangement.strokes,
+    markers: arrangement.snapshot.markers,
+    tracks: arrangement.score.tracks,
+    lanes: arrangement.score.lanes,
+  })
+
+  it('is by time and in four four until it is told otherwise, and is saved with no word of either', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.snapshot.time).toBe(arrangement.time)
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    // An ordinary edit or two later it still says nothing of how it is read.
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setBars(24)
+    arrangement.setTempo(96)
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(parseScore(arrangement.serialize()).meta).not.toHaveProperty('time')
+    expect(arrangement.serialize()).not.toContain('"time"')
+  })
+
+  it('read by tempo and then by time again, is saved exactly as it was before', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    const saved = arrangement.serialize()
+
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.score.meta?.time).toEqual({ by: 'bpm' })
+    expect(arrangement.serialize()).not.toBe(saved)
+    expect(parseScore(arrangement.serialize()).meta?.time).toEqual({ by: 'bpm' })
+
+    arrangement.setTimeBase('time')
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('is saved exactly as it was when the change is undone, of the reading and of the signature', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    const saved = arrangement.serialize()
+
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.serialize()).toBe(saved)
+
+    arrangement.setSignature(THREE_FOUR, 'bpm')
+    expect(arrangement.serialize()).not.toBe(saved)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.serialize()).toBe(saved)
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(arrangement.score.meta).not.toHaveProperty('length')
+  })
+
+  it('is read by tempo in one undo step that changes nothing that sounds', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    arrangement.setBars(24)
+    arrangement.setTempo(60)
+    const before = sounding(arrangement)
+    expect(before).toMatchObject({ bpm: 60, bars: 24, fieldSec: 96 })
+    const steps = arrangement.undoSteps.length
+
+    expect(arrangement.setTimeBase('bpm')).toBe('bpm')
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(TIME_BASE).toBe('bpm')
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Read the piece in bars')
+    // The tempo, the bars, the loop and every stroke, marker, clip and lane are what they were.
+    expect(sounding(arrangement)).toEqual(before)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 24 })
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time.by).toBe('time')
+    expect(TIME_BASE).toBe('time')
+    expect(sounding(arrangement)).toEqual(before)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.time.by).toBe('bpm')
+    expect(TIME_BASE).toBe('bpm')
+
+    // And back by time, a step of its own.
+    expect(arrangement.setTimeBase('time')).toBe('time')
+    expect(arrangement.undoSteps).toHaveLength(steps + 2)
+    expect(arrangement.undoLabel).toBe('Read the piece in seconds')
+    expect(sounding(arrangement)).toEqual(before)
+  })
+
+  it('adds no step when it is told to be read the way it already is, or a way there is none of', () => {
+    const arrangement = painted(3)
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setTimeBase('time')).toBe('time')
+    expect(arrangement.setTimeBase('bars' as TimeBase)).toBe('time')
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(listener).not.toHaveBeenCalled()
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.setTimeBase('bpm')).toBe('bpm')
+    expect(arrangement.setTimeBase('bars' as TimeBase)).toBe('bpm')
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
+  it('keeps its sixteen bars in three four when nothing is painted: 24 seconds at 120, and one undo brings four four back', () => {
+    const arrangement = new Arrangement()
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature(THREE_FOUR)).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.snapshot.bars).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 24 })
+    // The field is read in the new bars at once.
+    expect(SIGNATURE).toEqual({ beats: 3, unit: 4 })
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(FIELD_BARS).toBe(16)
+    expect(FIELD_BEATS).toBe(48)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+    // Written so a build from before signatures comes to the same 24 s: twelve bars of four.
+    expect(arrangement.score.meta?.length).toEqual({ bars: 12 })
+    expect(arrangement.score.meta?.time).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Change time signature')
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(FIELD_BEATS).toBe(64)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.time.signature).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.bars).toBe(16)
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+  })
+
+  it('keeps its count of bars where that cuts nothing off', () => {
+    // The last stroke ends at 24 s, beat 48: just what sixteen bars of three hold.
+    const arrangement = painted(3, 20)
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+    // Longer bars leave room to spare: sixteen of six beats are 48 s.
+    arrangement.setSignature({ beats: 12, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 24 })
+    // And back in four four it is the sixteen bars it started as.
+    arrangement.setSignature({ beats: 4, unit: 4 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 16 })
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+  })
+
+  it('takes as many bars as hold what is painted, where its own count of them would end sooner', () => {
+    // The last stroke ends at 30 s, beat 60: twenty bars of three, where sixteen hold only 48 beats.
+    const arrangement = painted(3, 26)
+    const steps = arrangement.undoSteps.length
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(20)
+    expect(FIELD_BARS).toBe(20)
+    expect(LOOP_LENGTH_SEC).toBe(30)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 30 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 15 })
+    // Every stroke stays where it is and as long as it is.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [26, 4],
+    ])
+    // The signature and the length are the one step.
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [26, 4],
+    ])
+  })
+
+  it('takes a bar more for a stroke that ends part of the way into one', () => {
+    // Ends at 25 s, beat 50: sixteen bars of three and two beats, so seventeen.
+    const arrangement = painted(21)
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(17)
+    expect(LOOP_LENGTH_SEC).toBe(25.5)
+    expect(spans(arrangement)).toEqual([[21, 4]])
+  })
+
+  it('counts a marker as it counts a stroke', () => {
+    const arrangement = new Arrangement()
+    // At 28 s, beat 56: in the nineteenth bar of three.
+    arrangement.setMarkers([{ id: 'm1', sec: 28, name: 'Late' }], 'Set marker')
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(19)
+    expect(LOOP_LENGTH_SEC).toBe(28.5)
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 28, name: 'Late' }])
+  })
+
+  it('takes the signature and the reading in one undo step when it is handed both', () => {
+    const arrangement = painted(3)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature(THREE_FOUR, 'bpm')).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.score.meta?.time).toEqual({ by: 'bpm', beats: 3, unit: 4 })
+    expect(TIME_BASE).toBe('bpm')
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+  })
+
+  it('keeps how it is read when it is handed a signature alone', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTimeBase('bpm')
+    arrangement.setSignature({ beats: 6, unit: 8 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 6, unit: 8 } })
+    arrangement.setSignature({ beats: 5, unit: 4 }, 'time')
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 5, unit: 4 } })
+    expect(arrangement.score.meta?.time).toEqual({ beats: 5, unit: 4 })
+  })
+
+  it('only changes how it is read when it is handed the signature it has', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    const before = sounding(arrangement)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Read the piece in bars')
+    expect(sounding(arrangement)).toEqual(before)
+    // The signature and the reading it has: no step at all.
+    arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')
+    arrangement.setSignature({ beats: 3, unit: 4 })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
+  it('changes nothing for a signature the field cannot be in, not even how it is read', () => {
+    const arrangement = painted(3)
+    const saved = arrangement.serialize()
+    const steps = arrangement.undoSteps.length
+    for (const signature of [
+      { beats: 0, unit: 4 },
+      { beats: 3, unit: 3 },
+      { beats: 3.5, unit: 4 },
+      { beats: 33, unit: 16 },
+      { beats: 17, unit: 4 },
+    ]) {
+      expect(arrangement.setSignature(signature, 'bpm')).toEqual({ beats: 4, unit: 4 })
+    }
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(arrangement.serialize()).toBe(saved)
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(TIME_BASE).toBe('time')
+  })
+
+  it('is made longer and shorter in bars of its signature, up to the most of them it can hold', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setSignature(THREE_FOUR)
+    // Eight bars of three are 12 s: the stroke at 14 starts past the end.
+    expect(arrangement.setBars(8)).toBe(8)
+    expect(LOOP_LENGTH_SEC).toBe(12)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 6 })
+    expect(spans(arrangement)).toEqual([[3, 4]])
+    // 341 bars of three are 1023 beats: 511.5 s at 120.
+    expect(arrangement.setBars(1000)).toBe(341)
+    expect(arrangement.bars).toBe(341)
+    expect(FIELD_BARS).toBe(341)
+    expect(LOOP_LENGTH_SEC).toBe(511.5)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 255.75 })
+    expect(arrangement.setBars(0)).toBe(1)
+    expect(LOOP_LENGTH_SEC).toBe(1.5)
+  })
+
+  it('does not duplicate a piece in three four past the 341 bars it can hold', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.setBars(171)
+    const steps = arrangement.undoSteps.length
+    // Twice 171 is one bar too many.
+    expect(arrangement.duplicateBars()).toBe(false)
+    expect(arrangement.bars).toBe(171)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    arrangement.setBars(170)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(340)
+    expect(LOOP_LENGTH_SEC).toBe(510)
+    // The copy stands one length of the piece later: 170 bars of three are 255 s.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [258, 4],
+    ])
+    expect(arrangement.duplicateBars()).toBe(false)
+  })
+
+  it('duplicates a piece in four four that one in three four could not: its bars are counted, not the field’s before', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(128)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    expect(arrangement.duplicateBars()).toBe(false)
+  })
+
+  it('is cut only where it is already as long as a piece can be', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(256)
+    // The last four of its 512 seconds.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'late', startSec: 508 })], 'Paint')
+    const steps = arrangement.undoSteps.length
+    // 256 bars of six beats would be 1536 beats; a piece holds 1024, so 170 bars: 510 s.
+    arrangement.setSignature({ beats: 12, unit: 8 })
+    expect(arrangement.bars).toBe(170)
+    expect(LOOP_LENGTH_SEC).toBe(510)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [508, 2],
+    ])
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [508, 4],
+    ])
+  })
+
+  it('keeps its bars of three when the tempo changes, with every stroke on its beat', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.setTempo(60)
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.time.signature).toEqual({ beats: 3, unit: 4 })
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 48 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 12 })
+    // Beat 6 is at 6 s now.
+    expect(spans(arrangement)).toEqual([[6, 4]])
+  })
+
+  it('hands the same snapshot entry back until how it is read or its signature changes', () => {
+    const arrangement = new Arrangement()
+    arrangement.setSignature(THREE_FOUR, 'bpm')
+    const time = arrangement.snapshot.time
+    expect(arrangement.time).toBe(time)
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setBars(8)
+    arrangement.setTempo(96)
+    arrangement.setMarkers([{ id: 'm1', sec: 2, name: '' }], 'Set marker')
+    expect(arrangement.snapshot.time).toBe(time)
+    arrangement.setTimeBase('time')
+    expect(arrangement.snapshot.time).not.toBe(time)
+    expect(arrangement.snapshot.time).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    // Back as it was, the entry is the one that came with the change.
+    arrangement.undo()
+    expect(arrangement.snapshot.time).toEqual(time)
+  })
+
+  it('gives a new snapshot when only how the piece is read changed', () => {
+    const arrangement = new Arrangement()
+    const before = arrangement.snapshot
+    arrangement.setTimeBase('bpm')
+    const after = arrangement.snapshot
+    expect(after).not.toBe(before)
+    expect(after.time).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(after.strokes).toBe(before.strokes)
+    expect(after.bars).toBe(before.bars)
+    expect(after.bpm).toBe(before.bpm)
+  })
+
+  it('is saved with the piece and read back by whoever opens it', () => {
+    const other = painted(3)
+    other.setSignature(THREE_FOUR, 'bpm')
+    other.setBars(20)
+    const saved = parseScore(other.serialize())
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+
+    const reopened = new Arrangement(saved)
+    expect(reopened.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(reopened.bars).toBe(20)
+    expect(TIME_BASE).toBe('bpm')
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(FIELD_BARS).toBe(20)
+    expect(LOOP_LENGTH_SEC).toBe(30)
+    expect(spans(reopened)).toEqual([[3, 4]])
+    // Opening it wrote nothing: it is saved as it was.
+    expect(reopened.serialize()).toBe(other.serialize())
+
+    // Another piece put in its place is read by time, in four four.
+    reopened.replace()
+    expect(reopened.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(reopened.bars).toBe(16)
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(reopened.score.transport.loop).toMatchObject({ lengthSec: 32 })
+  })
+
+  it('tells whoever listens after the field already has the new bars', () => {
+    const arrangement = painted(3)
+    const seen: [number, number][] = []
+    arrangement.onChange(() => seen.push([BEATS_PER_BAR, LOOP_LENGTH_SEC]))
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.undo()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen[0]).toEqual([3, 24])
+    expect(seen[seen.length - 1]).toEqual([4, 32])
+  })
+
+  it('takes a bar more for a marker that would stand on the new end, where a marker never stands', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([{ id: 'm1', sec: 24, name: 'Out' }], 'Set marker')
+    arrangement.setSignature(THREE_FOUR)
+    // Sixteen bars of three end at 24 s, on the marker: seventeen have it inside them.
+    expect(arrangement.bars).toBe(17)
+    expect(LOOP_LENGTH_SEC).toBe(25.5)
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+    // Saved and opened again it is on the same beat.
+    const saved = parseScore(arrangement.serialize())
+    expect(new Arrangement(saved).snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+
+    arrangement.undo()
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.time.signature).toEqual({ beats: 4, unit: 4 })
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+  })
+
+  it('keeps its bars for a marker that is inside them, and takes as many as hold one further on', () => {
+    const inside = new Arrangement()
+    inside.setMarkers([{ id: 'm1', sec: 23.5, name: '' }], 'Set marker')
+    inside.setSignature(THREE_FOUR)
+    expect(inside.bars).toBe(16)
+
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+    const further = new Arrangement()
+    further.setMarkers([{ id: 'm1', sec: 30, name: '' }], 'Set marker')
+    further.setSignature(THREE_FOUR)
+    // Beat 60 is the first of bar 21.
+    expect(further.bars).toBe(21)
+    expect(LOOP_LENGTH_SEC).toBe(31.5)
+  })
+
+  it('takes no bars for the part of a stroke that hangs over the end as the piece stands', () => {
+    // A stroke of two seconds from 30 s; at twice the tempo it starts at 15 s of 16 and keeps its length.
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 's0', startSec: 30, durationSec: 2 })], 'Paint')
+    arrangement.setTempo(240)
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Eight eighths are a bar as long as four quarters: nothing about the length changes.
+    arrangement.setSignature({ beats: 8, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Two four: twice the bars hold what is painted up to the end, and none are added for what hangs over it.
+    arrangement.setSignature({ beats: 2, unit: 4 })
+    expect(arrangement.bars).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // The stroke is whole through all of it, the part past the end too: back at the tempo it was laid at it is as it was.
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    arrangement.setTempo(120)
+    expect(spans(arrangement)).toEqual([[30, 2]])
+  })
+})
+
+describe('the tuning the keys play in', () => {
+  it('is Equal until it is told otherwise, and a piece in Equal is saved as it always was', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setKey({ root: 2, scale: 'minor' })
+    const saved = arrangement.serialize()
+    expect(arrangement.snapshot.tuning).toBe('equal')
+    expect(saved).not.toContain('"tuning"')
+
+    // Opened and saved again, it is the same file.
+    const opened = new Arrangement(parseScore(saved))
+    expect(opened.snapshot.tuning).toBe('equal')
+    expect(opened.serialize()).toBe(saved)
+
+    arrangement.setTuning('just')
+    expect(arrangement.score.meta?.tuning).toEqual({ name: 'just' })
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.tuning).toBe('just')
+    arrangement.setTuning('equal')
+    expect(arrangement.score.meta).not.toHaveProperty('tuning')
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('reads a tuning it does not know as Equal', () => {
+    const arrangement = new Arrangement()
+    const saved = JSON.parse(arrangement.serialize())
+    saved.meta.tuning = { name: 'nineteen-equal' }
+    expect(new Arrangement(parseScore(JSON.stringify(saved))).snapshot.tuning).toBe('equal')
+  })
+
+  it('leaves the scale where it is for a tuning that fixes all twelve keys', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 9, scale: 'dorian' })
+    arrangement.setTuning('just')
+    expect(arrangement.snapshot.key).toEqual({ root: 9, scale: 'dorian' })
+  })
+
+  it('puts the key in the scale a gamelan tuning is laid on, in the one step an undo takes back', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 0, scale: 'minor' })
+    arrangement.setTuning('slendro')
+    expect(arrangement.snapshot.key).toEqual({ root: 0, scale: 'major-pentatonic' })
+    expect(arrangement.snapshot.tuning).toBe('slendro')
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.snapshot.key).toEqual({ root: 0, scale: 'minor' })
+    expect(arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('names the scale each maqam and gamelan tuning sets', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 2, scale: 'lydian' })
+    arrangement.setTuning('pelog')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+    arrangement.setTuning('rast')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'major' })
+    arrangement.setTuning('bayati')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+  })
+
+  it('keeps its tuning when another scale is picked under it', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTuning('pelog')
+    arrangement.setKey({ root: 0, scale: 'dorian' })
+    expect(arrangement.snapshot.tuning).toBe('pelog')
   })
 })

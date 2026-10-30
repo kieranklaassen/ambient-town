@@ -1,9 +1,9 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Hint, infoProps, infoText, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { Hint, Says, Tick, Well } from '@/kit'
 
+import { FREEZE_HOLD_ACTION, MAP_TARGET } from './map-targets'
 import RecordNote from './record-mode-note'
 import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { FREEZE_BINS, type FreezeView } from './use-freeze'
@@ -104,12 +104,18 @@ export function freezeState(freeze: FreezeTools): WayState {
  */
 export default function FreezeBody({ enabled, freeze }: { enabled: boolean; freeze: FreezeTools }) {
   const { held, latch, note, keeping, inputOn, view, onPress, onLatchChange, onKeep, onNoteDismiss } = freeze
+  // Whether the pad's own pointer or key is down on it: what the focus going lets go of.
+  const own = useRef(false)
+  const press = (down: boolean) => {
+    own.current = down
+    onPress(down)
+  }
   // A key held down repeats: only its first press is a press.
   const key = (down: boolean) => (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== ' ' && event.key !== 'Enter') return
     event.preventDefault()
     if (down && event.repeat) return
-    onPress(down)
+    press(down)
   }
   const listens = inputOn ? 'The keys and the live input' : 'The keys'
 
@@ -135,17 +141,20 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
             if (event.button !== 0) return
             // The hold is the pad's until the pointer comes up, wherever it has drifted to.
             event.currentTarget.setPointerCapture?.(event.pointerId)
-            onPress(true)
+            press(true)
           }}
-          onPointerUp={() => onPress(false)}
-          onPointerCancel={() => onPress(false)}
+          onPointerUp={() => press(false)}
+          onPointerCancel={() => press(false)}
           onKeyDown={key(true)}
           onKeyUp={key(false)}
           onBlur={() => {
-            if (!latch && held) onPress(false)
+            // A key that is down as the focus goes never comes up here. A hold under a pedal is not the pad's to let go.
+            if (own.current && !latch && held) press(false)
           }}
           className="al-way__hold touch-none select-none"
           data-testid="freeze-hold"
+          // To a key, a pad or a pedal it is a pad that is held, wherever the page is: not a click on it.
+          {...{ [MAP_TARGET]: FREEZE_HOLD_ACTION }}
           {...infoProps(
             'Freeze',
             !enabled
@@ -159,6 +168,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
                     : 'It holds for as long as the pad is held down, by the pointer or by Space or Enter with the pad in focus.',
                   'Pressed in silence, it waits and holds the next sound that comes.',
                   'The whole pad is the button, and what is held is drawn in it as bars, low on the left.',
+                  'A sustain pedal, a pad of a controller or a key given to it in MIDI Map or Key Map holds it the same way, under the foot, whatever the page shows.',
                 ),
           )}
         >

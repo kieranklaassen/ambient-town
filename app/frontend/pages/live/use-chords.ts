@@ -36,8 +36,11 @@ export interface UseChordsOptions {
   timeline: (clock: number) => number | null
   /** How fast the timeline runs against the clock; 1 when left out. */
   speed?: () => number
-  /** `share` is the note's part of the level a key press gets. */
-  noteOn: (note: number, share: number) => void
+  /**
+   * `share` is the note's part of the level a key press gets. `again`: the
+   * change of chord strikes again a note that was sounding (`ChordEmit`).
+   */
+  noteOn: (note: number, share: number, again: boolean) => void
   noteOff: (note: number) => void
   timer?: ChordTimer
   random?: () => number
@@ -81,6 +84,8 @@ export interface Chords {
    * from its own first round.
    */
   forget: () => void
+  /** The pitch class of the root of the chord that sounds, read as its notes start; null while none does. */
+  chordRoot: () => number | null
 }
 
 /**
@@ -151,7 +156,7 @@ export function useChords(options: UseChordsOptions): Chords {
         now: () => latest.current.options.now(),
         timeline: (clock) => latest.current.options.timeline(clock),
         speed: () => latest.current.options.speed?.() ?? 1,
-        noteOn: (note, velocity) => latest.current.options.noteOn(note, chordShare(velocity)),
+        noteOn: (note, velocity, again) => latest.current.options.noteOn(note, chordShare(velocity), again),
         noteOff: (note) => latest.current.options.noteOff(note),
         onStep: setStep,
         parametersAt: (at) => {
@@ -183,6 +188,7 @@ export function useChords(options: UseChordsOptions): Chords {
   // that changed the chord is answered by the player's next tick.
   player.parameters = parameters
   useEffect(() => () => player.stop(), [player])
+  const [chordRoot] = useState(() => () => player.chordRoot)
 
   // Edits go to the chord the loop stays on, or the one named for them while it stays there,
   // else the one that was clicked, else the one that sounds.
@@ -269,5 +275,5 @@ export function useChords(options: UseChordsOptions): Chords {
     latest.current.heldAt.clear()
   }
 
-  return { tools, commit: change, playingPlan, round: playing ? round : -1, forget }
+  return { tools, commit: change, playingPlan, round: playing ? round : -1, forget, chordRoot }
 }

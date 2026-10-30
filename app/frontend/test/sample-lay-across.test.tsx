@@ -40,13 +40,11 @@ function show(overrides: Partial<Props> = {}) {
   const props = {
     samples: [],
     localSamples: [AIR, BROKEN, RAIN],
-    localFolderName: 'Sounds',
     view: LOCAL_VIEW,
     enabled: true,
     playingSampleId: null,
     onPlay: vi.fn<Props['onPlay']>(),
     onStop: vi.fn<Props['onStop']>(),
-    onLocalSamplesChange: vi.fn<Props['onLocalSamplesChange']>(),
     brushSampleId: RAIN.id,
     onPickBrush: vi.fn<Props['onPickBrush']>(),
     onOpenChain: vi.fn<NonNullable<Props['onOpenChain']>>(),
@@ -84,9 +82,9 @@ describe('Return in the Samples list', () => {
 
   it('counts as picking it to paint with: it is in Recent', () => {
     show()
-    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent0')
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent 0')
     fireEvent.keyDown(list(), { key: 'Enter' })
-    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent1')
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent 1')
   })
 
   it('lays nothing while no row is picked', () => {
@@ -110,7 +108,7 @@ describe('Return in the Samples list', () => {
     expect(props.onLayAcross).not.toHaveBeenCalled()
   })
 
-  it('hears the brush on Shift+Return, Live’s key for it, and lays nothing', () => {
+  it('hears the brush on Shift+Return and lays nothing', () => {
     const { props } = show()
     // The list keeps the key, as it keeps Space.
     expect(fireEvent.keyDown(list(), { key: 'Enter', shiftKey: true })).toBe(false)

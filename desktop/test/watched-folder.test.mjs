@@ -310,6 +310,90 @@ describe('a watched folder', () => {
     assert.equal(changes.length, 2)
   })
 
+  it('leaves a folder that took long to read alone for a while, whatever the system says changed in it', async () => {
+    let heard
+    let readings = 0
+    put(HUM, HUM)
+    make({
+      quietMs: 5,
+      watch: (place, options, listener) => {
+        heard = listener
+        return new EventEmitter()
+      },
+      fs: {
+        // A whole drive: a reading of it takes three seconds by the folder's clock.
+        readdir: async (...args) => {
+          readings += 1
+          now += 3000
+          return readdir(...args)
+        },
+        stat,
+      },
+    })
+    answer = folder
+    await watched.choose()
+    assert.equal(readings, 1)
+
+    // Something changes in it every moment, as in a home folder: it is not read again for each.
+    put(RAIN, RAIN)
+    heard('rename', RAIN)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(readings, 1)
+    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a'])
+
+    // A minute on, the next word from the system has it read.
+    now += 60_000
+    heard('change', RAIN)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await watched.look()
+    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a', 'Rain on the roof.m4a'])
+  })
+
+  it('does not read a folder that took long to read every few seconds either', async () => {
+    let readings = 0
+    put(HUM, HUM)
+    make({
+      pollMs: 10,
+      fs: {
+        readdir: async (...args) => {
+          readings += 1
+          now += 3000
+          return readdir(...args)
+        },
+        stat,
+      },
+    })
+    answer = folder
+    await watched.choose()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assert.equal(readings, 1)
+    // A minute on it is read once, and left alone again after that reading.
+    now += 60_000
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    assert.equal(readings, 2)
+  })
+
+  it('reads a folder that took long to read at once when it is asked to', async () => {
+    let readings = 0
+    put(HUM, HUM)
+    make({
+      fs: {
+        readdir: async (...args) => {
+          readings += 1
+          now += 3000
+          return readdir(...args)
+        },
+        stat,
+      },
+    })
+    answer = folder
+    await watched.choose()
+    put(BARE, BARE)
+    await watched.look()
+    assert.equal(readings, 2)
+    assert.equal(names(watched.status()).length, 2)
+  })
+
   it('holds a file back while it is still being written', async () => {
     put(HUM, HUM)
     const recording = put(RAIN, RAIN, new Date(now - 500))
@@ -611,6 +695,327 @@ describe('a watched folder', () => {
     writeFileSync(join(dir, WATCHED_FILE), JSON.stringify({ folder: 7, names: [1] }))
     make()
     assert.equal(watched.status().folder, null)
+  })
+
+  it('moves what it could not read aside when it next writes, and does not write over it', async () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, WATCHED_FILE), '{ "folder": "/half')
+    put(HUM, HUM)
+    make()
+    answer = folder
+    await watched.choose()
+    watched.close()
+    assert.equal(JSON.parse(readFileSync(join(dir, WATCHED_FILE), 'utf8')).folder, folder)
+    const [aside] = readdirSync(dir).filter((name) => name.startsWith(`${WATCHED_FILE}.unread-`))
+    assert.equal(readFileSync(join(dir, aside), 'utf8'), '{ "folder": "/half')
+  })
+})
+
+describe('the tags on a watched folder\'s files', () => {
+  const RED = [{ name: 'Red', colour: 'red' }]
+  const BLUE = [{ name: 'Keepers', colour: 'blue' }]
+  /** What the system is made to say of each file, by its name; and each time it was asked, the names asked about. */
+  let said
+  let asked
+  /** When anything about a file last changed, which is all a tag given to it moves. */
+  let stamps
+
+  /** Something the system's answer waits for, where a test holds it back. */
+  let held
+
+  const reader = async (paths) => {
+    asked.push(paths.map((path) => path.slice(folder.length + 1)))
+    await held
+    return paths.map((path) => said[path.slice(folder.length + 1)] ?? [])
+  }
+  const fs = {
+    readdir,
+    stat: async (path) => {
+      const info = await stat(path)
+      return { size: info.size, mtimeMs: info.mtimeMs, ctimeMs: stamps[path.slice(folder.length + 1)] ?? 1 }
+    },
+  }
+  const tagsOf = (status) => Object.fromEntries(status.files.map((file) => [file.name, file.tags]))
+  const watch = async (options = {}) => {
+    answer = folder
+    await make({ tags: reader, fs, ...options }).choose()
+    await watched.tagged()
+    return watched
+  }
+
+  beforeEach(() => {
+    said = {}
+    asked = []
+    stamps = {}
+    held = undefined
+  })
+
+  it('lists the files at once, and tells of them again with their tags once those are read', async () => {
+    put('Kick.wav')
+    put('Rain.wav')
+    said = { 'Kick.wav': RED }
+    await watch()
+
+    assert.deepEqual(changes.map(tagsOf), [
+      { 'Kick.wav': [], 'Rain.wav': [] },
+      { 'Kick.wav': RED, 'Rain.wav': [] },
+    ])
+    assert.deepEqual(asked, [['Kick.wav', 'Rain.wav']])
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': RED, 'Rain.wav': [] })
+  })
+
+  it('says nothing twice when no file has a tag', async () => {
+    put('Kick.wav')
+    await watch()
+    assert.equal(changes.length, 1)
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': [] })
+  })
+
+  it('reads a file\'s tags once for as long as nothing about the file changes', async () => {
+    put('Kick.wav')
+    said = { 'Kick.wav': RED }
+    await watch()
+    await watched.look()
+    await watched.look()
+    await watched.tagged()
+    assert.equal(asked.length, 1)
+  })
+
+  it('reads them again of the one file something changed about, and shows the tags it had until then', async () => {
+    put('Kick.wav')
+    put('Rain.wav')
+    said = { 'Kick.wav': RED, 'Rain.wav': BLUE }
+    await watch()
+    changes.length = 0
+    asked.length = 0
+
+    // Given another colour in the system's own file window: the file is as it was, but for when it last changed.
+    said['Kick.wav'] = BLUE
+    stamps['Kick.wav'] = 2
+    let release
+    held = new Promise((resolve) => (release = resolve))
+    await watched.look()
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': RED, 'Rain.wav': BLUE })
+    release()
+    await watched.tagged()
+
+    assert.deepEqual(asked, [['Kick.wav']])
+    assert.deepEqual(changes.map(tagsOf), [{ 'Kick.wav': BLUE, 'Rain.wav': BLUE }])
+  })
+
+  it('does not read the folder again to say the tags it read', async () => {
+    put('Kick.wav')
+    put('Rain.wav')
+    said = { 'Kick.wav': RED, 'Rain.wav': BLUE }
+    let walks = 0
+    await watch({ fs: { ...fs, readdir: (...args) => ((walks += 1), readdir(...args)) } })
+    assert.equal(walks, 1)
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': RED, 'Rain.wav': BLUE })
+  })
+
+  it('shows a tag taken off as gone', async () => {
+    put('Kick.wav')
+    said = { 'Kick.wav': RED }
+    await watch()
+    delete said['Kick.wav']
+    stamps['Kick.wav'] = 2
+    await watched.look()
+    await watched.tagged()
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': [] })
+  })
+
+  it('lists no tags, and stops asking after a few readings, when the system cannot be asked', async () => {
+    put('Kick.wav')
+    put('Rain.wav')
+    await watch({
+      tags: async (paths) => {
+        asked.push(paths.length)
+        return paths.map(() => null)
+      },
+    })
+    // Once at each reading of the folder, and not over and over within one.
+    assert.deepEqual(asked, [2])
+    for (let i = 0; i < 5; i += 1) {
+      await watched.look()
+      await watched.tagged()
+    }
+    assert.deepEqual(asked, [2, 2, 2])
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': [], 'Rain.wav': [] })
+
+    watched.close()
+    await watch({
+      tags: async () => {
+        asked.push('threw')
+        throw new Error('no such thing here')
+      },
+    })
+    for (let i = 0; i < 5; i += 1) {
+      await watched.look()
+      await watched.tagged()
+    }
+    assert.deepEqual(asked, [2, 2, 2, 'threw', 'threw', 'threw'])
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': [], 'Rain.wav': [] })
+  })
+
+  it('keeps the tags a file shows when the system has no answer for it, and shows the new ones once it has', async () => {
+    put('Kick.wav')
+    put('Rain.wav')
+    said = { 'Kick.wav': RED, 'Rain.wav': BLUE }
+    let answers = true
+    await watch({
+      tags: async (paths) => {
+        const read = await reader(paths)
+        return answers ? read : read.map(() => null)
+      },
+    })
+    changes.length = 0
+
+    // Given another colour, at a moment the system does not answer (a slow drive, a batch that took too long).
+    said['Kick.wav'] = BLUE
+    stamps['Kick.wav'] = 2
+    answers = false
+    await watched.look()
+    await watched.tagged()
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': RED, 'Rain.wav': BLUE })
+    assert.deepEqual(changes, [])
+
+    answers = true
+    await watched.look()
+    await watched.tagged()
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': BLUE, 'Rain.wav': BLUE })
+    // Only the one file was ever asked about again.
+    assert.deepEqual(asked.slice(1), [['Kick.wav'], ['Kick.wav']])
+  })
+
+  it('keeps the tags a file had when the system never answers for it', async () => {
+    put('Kick.wav')
+    said = { 'Kick.wav': RED }
+    let answers = true
+    await watch({
+      tags: async (paths) => {
+        const read = await reader(paths)
+        return answers ? read : read.map(() => null)
+      },
+    })
+    stamps['Kick.wav'] = 2
+    answers = false
+    for (let i = 0; i < 6; i += 1) {
+      await watched.look()
+      await watched.tagged()
+    }
+    assert.equal(asked.length, 4)
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': RED })
+  })
+
+  it('takes nothing for a file\'s tags while the folder cannot be read, and reads them when it is back', async () => {
+    put('Kick.wav')
+    said = { 'Kick.wav': RED }
+    let release
+    held = new Promise((resolve) => (release = resolve))
+    answer = folder
+    await make({ tags: reader, fs }).choose()
+    // The drive goes while the tags are asked for: the system then says nothing of the file, which reads as no tags.
+    const away = `${folder} away`
+    renameSync(folder, away)
+    await watched.look()
+    assert.notEqual(watched.status().error, null)
+    said = {}
+    release()
+    await watched.tagged()
+    held = undefined
+
+    renameSync(away, folder)
+    said = { 'Kick.wav': RED }
+    await watched.look()
+    await watched.tagged()
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': RED })
+  })
+
+  it('reads a file that went and came back again, and keeps nothing of one that is gone', async () => {
+    const kick = put('Kick.wav')
+    said = { 'Kick.wav': RED }
+    await watch()
+    rmSync(kick)
+    await watched.look()
+    await watched.tagged()
+    assert.deepEqual(tagsOf(watched.status()), {})
+
+    put('Kick.wav')
+    said = {}
+    await watched.look()
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': [] })
+    await watched.tagged()
+    assert.equal(asked.length, 2)
+    assert.deepEqual(tagsOf(watched.status()), { 'Kick.wav': [] })
+  })
+
+  it('asks about a large folder some hundreds of files at a time, and of each file once', async () => {
+    for (let i = 0; i < 900; i += 1) put(`s${String(i).padStart(3, '0')}.wav`)
+    said = { 's000.wav': RED, 's450.wav': BLUE, 's899.wav': RED }
+    await watch()
+    assert.deepEqual(
+      asked.map((names) => names.length),
+      [400, 400, 100],
+    )
+    assert.equal(new Set(asked.flat()).size, 900)
+    const tagged = watched.status().files.filter((file) => file.tags.length > 0)
+    assert.deepEqual(
+      tagged.map((file) => file.name),
+      ['s000.wav', 's450.wav', 's899.wav'],
+    )
+  })
+
+  it('says nothing of a folder let go while its tags were being read, and reads the next folder\'s own', async () => {
+    put('Kick.wav')
+    said = { 'Kick.wav': RED }
+    let letGo
+    const held = new Promise((resolve) => (letGo = resolve))
+    let first = true
+    answer = folder
+    make({
+      fs,
+      tags: async (paths) => {
+        if (first) {
+          first = false
+          await held
+        }
+        return reader(paths)
+      },
+    })
+    await watched.choose()
+
+    const other = join(home, 'Other')
+    mkdirSync(other)
+    writeFileSync(join(other, 'Snare.wav'), 'not really audio')
+    utimesSync(join(other, 'Snare.wav'), OLD, OLD)
+    answer = other
+    await watched.choose()
+    changes.length = 0
+    letGo()
+    await watched.tagged()
+
+    assert.deepEqual(names(watched.status()), ['Snare.wav'])
+    assert.deepEqual(tagsOf(watched.status()), { 'Snare.wav': [] })
+    assert.ok(changes.every((status) => status.folder?.path === other))
+  })
+
+  it('gives no file any tags where the system keeps none', async () => {
+    put('Kick.wav')
+    answer = folder
+    const status = await make().choose()
+    assert.equal('tags' in status.files[0], false)
+    await watched.tagged()
+  })
+
+  it('never writes to the folder for it', async () => {
+    put('Kick.wav')
+    put('Deep/Rain.wav')
+    said = { 'Kick.wav': RED }
+    const before = readdirSync(folder, { recursive: true }).sort()
+    const stamp = statSync(join(folder, 'Kick.wav')).mtimeMs
+    await watch()
+    assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), before)
+    assert.equal(statSync(join(folder, 'Kick.wav')).mtimeMs, stamp)
   })
 })
 

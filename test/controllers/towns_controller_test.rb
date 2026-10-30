@@ -46,7 +46,7 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "every page of the static build names its script as the site looks for it" do
-    %w[ demo player ].each do |page|
+    %w[ demo player screen ].each do |page|
       markup = Rails.root.join("standalone", "#{page}.html").read
       assert_equal 1, markup.scan(StandalonePage::SCRIPT).size, page
     end
@@ -58,8 +58,33 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
     assert_select "header a[href=?][target=_blank][rel=noopener]", "https://ambient.town/", text: "Ambient Town"
   end
 
-  test "a stranger is given both: they stand in front of early access, as the landing page does" do
+  test "a stranger is given neither: they are behind early access, as the landing page that frames the town is" do
     with_early_access do
+      [ town_path, player_path, "#{town_path}?frame&play" ].each do |path|
+        get path
+        assert_redirected_to new_early_access_path, path
+      end
+    end
+  end
+
+  test "the password leads a stranger back to the one they asked for, with what the address asked of it" do
+    [ town_url, player_url, "#{town_url}?frame&play" ].each do |address|
+      with_early_access do
+        get address
+        post early_access_path, params: { password: PASSWORD }
+        assert_redirected_to address
+
+        follow_redirect!
+        assert_response :success, address
+      end
+      reset!
+    end
+  end
+
+  test "a browser that has been let in is given both, and the town in a frame as the landing page asks for it" do
+    with_early_access do
+      let_in_by_early_access
+
       [ town_path, player_path, "#{town_path}?frame&play" ].each do |path|
         get path
         assert_response :success, path
@@ -79,7 +104,15 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
 
   test "reading either starts no session, where forged requests are refused as they are in production" do
     with_forgery_protection do
+      [ town_path, player_path ].each do |path|
+        get path
+        assert_response :success, path
+        assert_nil response.headers["Set-Cookie"], path
+      end
+
       with_early_access do
+        let_in_by_early_access
+
         [ town_path, player_path ].each do |path|
           get path
           assert_response :success, path

@@ -1,13 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Group, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { patchWords } from '@/audio/device-words'
 
 import {
   FooterNote,
   FooterTitle,
   GroupHeader,
-  KindCells,
+  KindChips,
   ListFooter,
   LOADED_ROW,
   Matched,
@@ -108,6 +110,7 @@ export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: s
   return {
     name: row.patch.name,
     more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
+    words: patchWords(row.patch),
     ...(row.under !== undefined ? { nested: true } : {}),
   }
 }
@@ -135,6 +138,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   thing?: string
   /** What they call them all, where that is not the thing with an s: "effects and presets". */
   things?: string
+  /** What the search field says it holds, where those words are too long for the field beside Play on click: "effects", for rows that each add an effect. */
+  searchFor?: string
   /** For the info view, what one group of the list is; left out, a category of the factory bank. */
   groupInfo?: string
   /** Given, a row can be dragged out of the list: this writes what the drag carries. */
@@ -205,6 +210,14 @@ const NOTHING_MADE: readonly PatchRow<never>[] = []
  * what is being looked at is in the page.
  */
 export const ROWS_AT_A_TIME = 200
+
+/**
+ * How many rows a search draws at first. What it found stands best first and
+ * is one list in place of the groups, so every row of it is made anew: fewer
+ * of them are drawn before the first frame than at rest, and the rest as the
+ * view nears them, as everywhere.
+ */
+export const ROWS_FOUND_AT_FIRST = 100
 
 /**
  * How many more rows are drawn each time the end of what is drawn nears the
@@ -411,7 +424,7 @@ function ListRow<T extends Patch>({
               isPicked
                 ? `Picked: the foot of the list says what this ${one} is and holds its actions.`
                 : `Picks this ${one}: the foot of the list then says what it is and holds its actions.`
-            }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
+            }${previewMode && enabled ? ' Play on click is on, so a click plays it too.' : ''}${
               loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
             }`,
             [
@@ -494,11 +507,11 @@ const Row = memo(ListRow) as typeof ListRow
 /**
  * A list of patches under a search. The chips say which of them show: the
  * ones that suit where things stand now, all, the ones loaded lately or the
- * starred; the kind cells count each group and narrow to one. At rest the
+ * starred; the kind chips count each group and narrow to one. At rest the
  * rows sit by category, each group under a header that folds; while a search
  * is typed they are one flat list, best match first. The cell that leads a
  * row sounds it first, beside the session, without loading anything; a click
- * on the row picks it (and, with Preview on, sounds it), and the footer says
+ * on the row picks it (and, with Play on click on, sounds it), and the footer says
  * what it is and holds the one action that loads it. A double-click loads
  * outright, and the cell that ends a row stars it.
  */
@@ -506,6 +519,7 @@ export default function PatchBrowser<T extends Patch>({
   noun,
   thing = noun,
   things,
+  searchFor,
   groupInfo,
   onDragRow,
   dragInfo,
@@ -685,7 +699,9 @@ export default function PatchBrowser<T extends Patch>({
   const drawn =
     more && more.rows === rows && more.filter === filter && more.scope === scope && more.kind === narrowed
       ? more.count
-      : ROWS_AT_A_TIME
+      : searching
+        ? ROWS_FOUND_AT_FIRST
+        : ROWS_AT_A_TIME
   // The groups as they are drawn: each with all it holds, for its count, and the rows of it that are in the page.
   let room = drawn
   // What the groups above hold back. A group's header shows as soon as nothing before it waits, folded or open, so unfolding one never takes its header away; one still out of reach keeps all it holds waiting.
@@ -862,42 +878,41 @@ export default function PatchBrowser<T extends Patch>({
 
   return (
     <>
-      <SearchRow
-        value={filter}
-        onChange={setFilter}
-        placeholder={`Search ${countOf(total, thing, plural)}`}
-        shown={shown.length}
-        total={total}
-        label={`Search ${plural}`}
-        testId="patch-filter"
-        countTestId="patch-count"
-        info={`Finds the ${plural} that have every word you type in their name, their kind or what they are made of. The best match comes first, in one list.`}
-        onInto={intoList}
-        previewMode={previewMode}
-        onPreviewModeChange={onPreviewModeChange}
-      />
-      {children}
-      <ScopeChips
-        chips={chips}
-        value={scope}
-        onChange={setChosen}
-        label={`Which ${plural} show`}
-        testId={`${noun}-scope`}
-      />
-      {groups.length > 1 && (
-        <KindCells
-          kinds={groups.map((group) => ({
-            key: groupKey(group),
-            label: group.label,
-            count: scoped.filter((entry) => entry.group === group).length,
-          }))}
-          value={narrowed}
-          onChange={setKind}
-          label={`Kinds of ${plural}`}
-          testId={`${noun}-jump`}
-          cellTestId={(key) => `${noun}-jump-${key}`}
+      {/* The head reads as the Samples list's does: the search, what the list holds and where a pick goes, then what narrows it. */}
+      <div className="al-head shrink-0" data-testid={`${noun}-head`}>
+        <SearchRow
+          value={filter}
+          onChange={setFilter}
+          placeholder={`Search ${searchFor ? `${total} ${searchFor}` : countOf(total, thing, plural)}`}
+          shown={shown.length}
+          total={total}
+          label={`Search ${plural}`}
+          testId="patch-filter"
+          countTestId="patch-count"
+          info={`Finds the ${plural} that have every word you type in their name, their kind or what they are made of. The best match comes first, in one list.`}
+          onInto={intoList}
+          previewMode={previewMode}
+          onPreviewModeChange={onPreviewModeChange}
         />
-      )}
+        {children}
+        <Group name="Show only" note={groups.length > 1 ? 'Press a kind to see it alone' : undefined}>
+          <ScopeChips chips={chips} value={scope} onChange={setChosen} label={`Which ${plural} show`} testId={`${noun}-scope`} />
+          {groups.length > 1 && (
+            <KindChips
+              kinds={groups.map((group) => ({
+                key: groupKey(group),
+                label: group.label,
+                count: scoped.filter((entry) => entry.group === group).length,
+              }))}
+              value={narrowed}
+              onChange={setKind}
+              label={`Kinds of ${plural}`}
+              testId={`${noun}-jump`}
+              chipTestId={(key) => `${noun}-jump-${key}`}
+            />
+          )}
+        </Group>
+      </div>
       {head && <div className="al-browser__list-head shrink-0">{head}</div>}
       <div
         ref={list}
@@ -984,7 +999,7 @@ export default function PatchBrowser<T extends Patch>({
             data-testid={`${noun}-rest`}
             {...infoProps(
               'More rows',
-              `The list draws its first ${ROWS_AT_A_TIME} rows and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
+              `The list draws its first rows at once and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
             )}
           >
             <span className="min-w-0 truncate">{waiting} more below</span>

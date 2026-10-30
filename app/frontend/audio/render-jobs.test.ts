@@ -4,10 +4,21 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
-import { FACTORY_SOUNDS, peakOf, type FactorySound, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import {
+  FACTORY_PRESETS,
+  FACTORY_SOUNDS,
+  KEY_TUNINGS,
+  peakOf,
+  tuneKey,
+  type FactorySound,
+  type KeyTuning,
+  type RenderPatchOptions,
+} from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { CHAINS, PRESETS, renderSound } from './factory'
+import { generatedRecipe } from './generated-sounds'
+import { madeKeyTuning } from './made-render'
 import type { MadeSound } from './made-sounds'
 import { DRY_CHAIN, TRIAL_SECONDS, renderTrial } from './patch-meter'
 import {
@@ -15,8 +26,11 @@ import {
   audioTransfers,
   compactAudio,
   compactJob,
+  jobTuning,
+  madeJob,
   renderJobKey,
   runRenderJob,
+  sameJobTuning,
   soundJob,
   soundTempo,
   stampOf,
@@ -459,5 +473,108 @@ describe('compactAudio and compactJob', () => {
       { kind: 'trial', patch: PRESETS[0] },
     ]
     for (const job of plain) expect(compactJob(job)).toBe(job)
+  })
+})
+
+describe('the tuning of the piece', () => {
+  const EQUAL: KeyTuning = { tuning: 'equal', root: 0 }
+  const JUST_IN_A: KeyTuning = { tuning: 'just', root: 9 }
+  const kit = FACTORY_SOUNDS.find((sound) => sound.kit)!
+  const pitched = recipe({ notes: [{ atSec: 0, durSec: 1, note: 64 }] })
+
+  it('leaves every key of a piece on Equal as it was before tunings, on any root', () => {
+    // The keys of then, worked out as they were: the job with nothing said of a tuning.
+    for (const sound of [untimed, timed, kit]) {
+      for (const transpose of [0, -5, 3]) {
+        const before = renderJobKey(soundJob(sound, transpose, 90))
+        expect(before).toMatch(new RegExp(`^sound:${sound.id}:[0-9a-z]+:${transpose}(:90bpm)?$`))
+        for (const root of [0, 4, 9]) {
+          const equal = soundJob(sound, transpose, 90, { tuning: 'equal', root })
+          // Strictly: the job of a piece on Equal carries no tuning at all.
+          expect(equal).toStrictEqual(soundJob(sound, transpose, 90))
+          expect(renderJobKey(equal)).toBe(before)
+        }
+      }
+    }
+    const made = renderJobKey({ kind: 'made', recipe: pitched })
+    expect(made).toMatch(/^made:[0-9a-z]+:none$/)
+    expect(madeJob(pitched, { tuning: 'equal', root: 9 })).toStrictEqual({ kind: 'made', recipe: pitched })
+    expect(madeJob(pitched, undefined)).toStrictEqual({ kind: 'made', recipe: pitched })
+    expect(renderJobKey(madeJob(pitched, EQUAL))).toBe(made)
+    const source = { key: 'sound:pad:1', audio: silence }
+    expect(renderJobKey(madeJob(pitched, EQUAL, source))).toBe(renderJobKey({ kind: 'made', recipe: pitched, source }))
+  })
+
+  it('names the tuning and the root of the piece after a factory sound\u2019s key, and a made sound\u2019s', () => {
+    const before = renderJobKey(soundJob(untimed, 0))
+    const just = soundJob(untimed, 0, undefined, JUST_IN_A)
+    expect(just).toStrictEqual({ kind: 'sound', soundId: untimed.id, transpose: 0, keyTuning: JUST_IN_A })
+    expect(renderJobKey(just)).toBe(`${before}:just@9`)
+    expect(renderJobKey(soundJob(timed, 2, 90, JUST_IN_A))).toMatch(/:2:90bpm:just@9$/)
+    // Each tuning, and each root under one, is a render of its own.
+    const keys = KEY_TUNINGS.filter((id) => id !== 'equal').flatMap((tuning) =>
+      [0, 9].map((root) => renderJobKey(soundJob(untimed, 0, undefined, { tuning, root }))),
+    )
+    expect(new Set([before, ...keys]).size).toBe(keys.length + 1)
+
+    const made = renderJobKey({ kind: 'made', recipe: pitched })
+    expect(madeJob(pitched, JUST_IN_A)).toStrictEqual({ kind: 'made', recipe: pitched, keyTuning: JUST_IN_A })
+    expect(renderJobKey(madeJob(pitched, JUST_IN_A))).not.toBe(made)
+    expect(renderJobKey(madeJob(pitched, JUST_IN_A))).toBe(`${made}:just@9`)
+  })
+
+  it('names the chord\u2019s root under By ear alone, and a chord nobody named as the root\u2019s own', () => {
+    const onIi = soundJob(untimed, 0, undefined, { tuning: 'by-ear', root: 0, chordRoot: 2 })
+    expect(renderJobKey(onIi)).toMatch(/:by-ear@0\/2$/)
+    expect(renderJobKey(soundJob(untimed, 0, undefined, { tuning: 'by-ear', root: 0, chordRoot: 7 }))).toMatch(/:by-ear@0\/7$/)
+    // With no chord By ear tunes against the root: the same render as the root's own chord.
+    const plain = soundJob(untimed, 0, undefined, { tuning: 'by-ear', root: 0 })
+    expect(renderJobKey(plain)).toBe(renderJobKey(soundJob(untimed, 0, undefined, { tuning: 'by-ear', root: 0, chordRoot: 0 })))
+    // Under any other tuning a chord is not heard, so it is not carried.
+    expect(soundJob(untimed, 0, undefined, { tuning: 'just', root: 0, chordRoot: 2 }).keyTuning).toEqual({ tuning: 'just', root: 0 })
+    expect(jobTuning({ tuning: 'meantone', root: 14, chordRoot: 2 })).toEqual({ tuning: 'meantone', root: 2 })
+    expect(sameJobTuning(undefined, { tuning: 'equal', root: 5 })).toBe(true)
+    expect(sameJobTuning(JUST_IN_A, { tuning: 'just', root: 0 })).toBe(false)
+  })
+
+  it('carries no tuning for what it does not change: a kit, effects alone, a made sound with no notes or no pitch', () => {
+    expect(soundJob(kit, 0, undefined, JUST_IN_A)).not.toHaveProperty('keyTuning')
+    expect(madeJob(recipe(), JUST_IN_A)).not.toHaveProperty('keyTuning')
+    expect(madeJob(recipe({ patch: { ...PRESETS[0], instrument: undefined }, notes: pitched.notes }), JUST_IN_A)).not.toHaveProperty('keyTuning')
+    const drums = FACTORY_PRESETS.find((preset) => preset.instrument.deviceId === 'drum-kit')!
+    expect(madeJob(recipe({ patch: drums, notes: pitched.notes }), JUST_IN_A)).not.toHaveProperty('keyTuning')
+    const weather = recipe({
+      notes: pitched.notes,
+      generated: { seed: 1, kind: 'texture', degree: 0, key: { root: 0, mode: 'major' }, chord: 'C', pitched: false },
+    })
+    expect(madeJob(weather, JUST_IN_A)).not.toHaveProperty('keyTuning')
+  })
+
+  it('tunes a generated sound under By ear against its own chord, so a pad on ii has its A a pure fifth above its D', () => {
+    const pad = generatedRecipe(2_000_000_005, { seed: 7, kind: 'pad', degree: 1 }, { root: 0, mode: 'major' })
+    expect(pad.generated).toMatchObject({ degree: 1, pitched: true })
+    const tuning = madeKeyTuning(pad, { tuning: 'by-ear', root: 0 })!
+    expect(tuning).toEqual({ tuning: 'by-ear', root: 0, chordRoot: 2 })
+    expect(madeJob(pad, { tuning: 'by-ear', root: 0 }).keyTuning).toEqual(tuning)
+    // 3/2 is 701.955 cents.
+    expect((tuneKey(69, tuning) - tuneKey(62, tuning)) * 100).toBeCloseTo(1200 * Math.log2(3 / 2), 3)
+    // Under Just the D is the 9/8 above C, and the A the 5/3: a fifth a comma narrow.
+    const just = madeKeyTuning(pad, { tuning: 'just', root: 0 })!
+    expect((tuneKey(69, just) - tuneKey(62, just)) * 100).toBeCloseTo(1200 * Math.log2(40 / 27), 3)
+    // A made sound nobody generated has no chord of its own, and is tuned against the root.
+    expect(madeKeyTuning(pitched, { tuning: 'by-ear', root: 4 })).toEqual({ tuning: 'by-ear', root: 4 })
+  })
+
+  it('renders a made sound in the tuning its job carries, and as it always did under Equal', async () => {
+    const context = { sampleRate: 48000, compile, sliceMs: 0 }
+    const short = recipe({ notes: [{ atSec: 0, durSec: 0.25, note: 64 }], durationSec: 0.3 })
+    const [plain, equal, just] = await Promise.all([
+      runRenderJob({ kind: 'made', recipe: short }, context),
+      runRenderJob(madeJob(short, EQUAL), context),
+      runRenderJob(madeJob(short, { tuning: 'just', root: 0 }), context),
+    ])
+    expect(peakOf(plain.channels)).toBeGreaterThan(0.01)
+    expect(equal.channels[0]).toEqual(plain.channels[0])
+    expect(just.channels[0]).not.toEqual(plain.channels[0])
   })
 })

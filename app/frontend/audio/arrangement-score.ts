@@ -28,7 +28,7 @@
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
 //   meta   masterLimiter         that the piece has been given its limiter
-//   meta   reverb                the master reverb's four knobs
+//   meta   reverb                where an earlier build kept the master reverb's knobs; its mix is 0 once the plate is in the chain
 //   meta   mix                   that the piece holds the Master fader's own level
 //   transport.seed               what everything left to chance is drawn from
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
@@ -57,11 +57,20 @@
 //
 // So is the live input's track, and an older arrangement is given one the
 // same way. The levels of the keys, of all painted sound, of the input and of
-// the Master are their strips' own, and the master reverb's knobs are an entry
-// of `meta`: turned, they are edits like a stroke moved, saved and undone
-// with the rest. A piece saved before the Master fader was kept has the
-// library's level of 1 in its document where the app played it at
-// `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once (`meta.mix`).
+// the Master are their strips' own: turned, they are edits like a stroke
+// moved, saved and undone with the rest. A piece saved before the Master
+// fader was kept has the library's level of 1 in its document where the app
+// played it at `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once
+// (`meta.mix`).
+//
+// The reverb every channel runs into is a plate on the master, and it is an
+// effect of the master's chain like any other: the first one, under the
+// instance id `MASTER_REVERB`, so it can be turned, switched off, moved or
+// taken away, and what always turned it (a controller's Reverb knob, the
+// Space dial of a performance) still finds it. Builds before that kept the
+// plate out of the document, built into the engine, with its knobs in
+// `meta.reverb`: such a piece is carried over once (`mixUpgradeOps`), its
+// plate put on the chain as it stood, so it sounds as it did.
 //
 // So is a limiter on the master: the mix cannot leave the page over full
 // scale, and its Auto gain turns a quiet mix up to that ceiling and holds it
@@ -86,10 +95,12 @@ import {
   clampParam,
   createScore,
   defaultStrip,
+  findStripHost,
   findTrack,
   groupDestination,
   masterDestination,
   patchEffectOps,
+  scoreDeviceFromPatch,
   validateScore,
   type DeviceRegistry,
   type JsonObject,
@@ -106,11 +117,27 @@ import {
   type ScoreLiveTrack,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
+import { type KeyTuningId, PLATE_REVERB_PARAMS, isKeyTuningId } from '@kieranklaassen/live-mix/dsp'
+import { VISUALS_META, visualsFromJson } from '@kieranklaassen/live-mix/visuals'
 
 import { currentDeviceId } from './device-ids'
 import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
 import { isLocalFileUrl } from './local-file-url'
-import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
+import {
+  DEFAULT_BARS,
+  DEFAULT_BAR_BEATS,
+  DEFAULT_BPM,
+  DEFAULT_SIGNATURE,
+  DEFAULT_TIME_BASE,
+  barBeatsOf,
+  clampBars,
+  clampBpm,
+  isSignature,
+  loopLengthAt,
+  sameSignature,
+  type TimeBase,
+  type TimeSignature,
+} from './tempo'
 import { ZONE_INSTRUMENT, madeInstrumentRefFrom, type MadeInstrumentRef } from './made-instruments'
 import { ownKey } from './own-key'
 
@@ -154,11 +181,29 @@ export const AGE_META = 'age'
  */
 export const MARKERS_META = 'markers'
 /**
- * The entry that holds how long the piece is: `{ bars }`, whole bars of four
- * beats. Missing, the piece is the sixteen bars every piece was before it
- * could be made longer.
+ * The entry that holds how long the piece is: `{ bars }`, counted in bars of
+ * four beats whatever the piece's signature is, so sixteen bars of three four
+ * are written as 12 and five of them as 3.75. A build from before a piece had
+ * a signature reads it as it always did and comes to the same length, or the
+ * nearest it knows. Missing, the piece is the sixteen bars of four every
+ * piece was before it could be made longer.
  */
 export const LENGTH_META = 'length'
+/**
+ * The entry that holds how the piece is read and what its bars are:
+ * `{ by: 'bpm', beats, unit }`. `by` is left out of a piece read by time, and
+ * `beats` and `unit` of one in four four; a piece read by time in four four,
+ * which is every piece saved before there was a choice, has no entry at all.
+ * `audio/tempo.ts` says what the two ways of reading are.
+ */
+export const TIME_META = 'time'
+/**
+ * The entry that holds the piece's tuning: `{ name }`, one of live-mix's
+ * `KEY_TUNINGS`. A piece in Equal, which is every piece saved before there
+ * was a choice, has no entry at all, and a build from before then reads a
+ * piece that has one in Equal. `docs/tuning.md` says what each tuning does.
+ */
+export const TUNING_META = 'tuning'
 /**
  * The entry that holds the beat every stroke starts on, by its clip's id. A
  * clip's own start is that beat in seconds at the document's tempo; an undo
@@ -174,7 +219,9 @@ export const BEATS_META = 'beats'
  * synth track is the Zone Sampler; missing, or with another instrument there,
  * the piece plays no made instrument. The instrument itself is in the
  * person's library and not here: a piece that names one this browser does not
- * have opens all the same, and says so.
+ * have opens all the same, and says so. With `edits`, the entry also holds
+ * the piece's own edits of the instrument's sounds, by sound name, which it
+ * plays in place of the ones the library's instrument has.
  */
 export const INSTRUMENT_META = 'instrument'
 
@@ -194,13 +241,26 @@ export const KEPT_META = 'kept'
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
 /**
- * The entry that holds the master reverb's knobs: `{ mix, decay, damping,
- * predelayMs }`, each in the plate's own units. A knob it does not name is at
- * the plate's default. `audio/live-controls.ts` reads and writes it.
+ * Where builds from before the master's plate was an effect of its chain kept
+ * the plate's knobs: `{ mix, decay, damping, predelayMs }`, each in the
+ * plate's own units, a knob it does not name at the plate's default. Nothing
+ * plays from it now. A piece is carried over once (`mixUpgradeOps`): its plate
+ * goes onto the master's chain and the entry's `mix` is left at 0, which says
+ * there is nothing left to carry, and which a build from before reads as its
+ * own plate turned all the way down, so it does not add a second reverb.
  */
 export const REVERB_META = 'reverb'
 /** The entry that says the document's master level is the Master fader's: `{ held: true }`. */
 export const MIX_META = 'mix'
+/**
+ * The entry that says which pan a piece's levels are written for: `{ pan: 2 }`,
+ * with `unheard`, the ids of its sounds still to be heard, while it is being
+ * carried over. A piece without it is from before a pan took two channels
+ * whatever it was handed. `audio/one-channel.ts` says what follows from it.
+ */
+export const ONE_CHANNEL_META = 'oneChannel'
+/** The pan a new piece's levels are written for: the one that plays a sound in one channel as loud as the same sound in two. */
+export const ONE_CHANNEL_PAN = 2
 /** Where the Master fader stands in a new piece. */
 export const DEFAULT_MASTER_GAIN = 0.8
 
@@ -247,6 +307,28 @@ export const EARLIER_MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
 }
 /** The limiter's parameter that turns a quiet mix up by itself, in dB; 0 is off. */
 export const LIMITER_AUTO_GAIN = 'autoGain'
+
+/** The instance id of the master's plate: the reverb every channel runs into, as the piece knows it. */
+export const MASTER_REVERB = 'reverb'
+/** The registry device the master's plate is. */
+export const MASTER_REVERB_DEVICE = 'plate-reverb'
+/** The plate's knobs, by its own parameter names. */
+export const REVERB_PARAMS = ['mix', 'decay', 'damping', 'predelayMs'] as const
+export type ReverbParam = (typeof REVERB_PARAMS)[number]
+export type ReverbValues = Readonly<Record<ReverbParam, number>>
+/**
+ * Where Decay and Damping stop when the workstation's own Reverb controls
+ * turn them, and where a plate carried over stands at most: short of 1, an
+ * endless tail, which the plate's own knobs on its box still reach.
+ */
+export const PLATE_FEEDBACK_MAX = 0.99
+/** The plate with every knob where the device has it by default: the reverb a plain piece has. */
+export const PLATE_DEFAULTS: ReverbValues = {
+  mix: PLATE_REVERB_PARAMS.mix.default,
+  decay: PLATE_REVERB_PARAMS.decay.default,
+  damping: PLATE_REVERB_PARAMS.damping.default,
+  predelayMs: PLATE_REVERB_PARAMS.predelayMs.default,
+}
 
 const BRUSH_PREFIX = 'brush-'
 const CHANNEL_PREFIX = 'channel-'
@@ -297,7 +379,10 @@ export function brushSampleId(trackId: string): number | null {
 /**
  * An instance id for a new `deviceId` device that nothing in the document
  * has: `tape-1`, `tape-2`, … Nor one that settings are kept under for a
- * device that was there (`KEPT_META`): a new device is not handed them.
+ * device that was there (`KEPT_META`): a new device is not handed them. Nor
+ * one a pedal on the picture names (`VISUALS_META`): a pedal stays in the
+ * piece when its effect leaves, so that an undo brings both back, and a new
+ * effect is not found lying where nobody laid it.
  */
 export function freshDeviceId(score: Score, deviceId: string): string {
   const taken = takenDeviceIds(score)
@@ -306,11 +391,36 @@ export function freshDeviceId(score: Score, deviceId: string): string {
   return `${deviceId}-${n}`
 }
 
-/** Every instance id a new device must not take: those in the document, and those settings are kept under. */
+/**
+ * Every instance id a new device must not take: those in the document, those
+ * settings are kept under, and those the pedals on the picture name.
+ */
 export function takenDeviceIds(score: Score): Set<string> {
   const taken = new Set(allDevices(score).map(({ device }) => device.id))
   for (const id of Object.keys(keptParamsOf(score))) taken.add(id)
+  for (const pedal of visualsFromJson(score.meta?.[VISUALS_META]).pedals) taken.add(pedal.device)
   return taken
+}
+
+/**
+ * The same edits, with every device they bring in under an id that is free
+ * (`takenDeviceIds`). The engine names a patch's devices after the ones in the
+ * document alone (`patchEffectOps`, `patchInstrumentOps`: `tape-1`, `tape-2`,
+ * …), and the piece keeps ids besides those. Each is named anew in the same
+ * way, past the ids the piece keeps: where it keeps none of them, as it was.
+ */
+export function withFreeDeviceIds(score: Score, ops: readonly Operation[]): Operation[] {
+  const taken = takenDeviceIds(score)
+  return ops.map((op): Operation => {
+    // An instrument that stays the instance it is keeps its id.
+    const brought = op.type === 'device.add' || (op.type === 'device.replace' && op.device.id !== op.id)
+    if (!brought) return op
+    let n = 1
+    while (taken.has(`${op.device.deviceId}-${n}`)) n += 1
+    const id = `${op.device.deviceId}-${n}`
+    taken.add(id)
+    return id === op.device.id ? op : { ...op, device: { ...op.device, id } }
+  })
 }
 
 function synthTrack(score: Score): ScoreInstrumentTrack {
@@ -351,22 +461,120 @@ function masterLimiter(
   }
 }
 
-/** An arrangement with nothing painted: the clips group, the instrument, the live input, the loop and the master's limiter. */
+/** The master's plate in the document, wherever it stands in the chain, on or off; null for a piece without one. */
+export function masterReverbOf(score: Score): ScoreDevice | null {
+  return (
+    score.master.inserts.find(
+      (device) => device.id === MASTER_REVERB && currentDeviceId(device.deviceId) === MASTER_REVERB_DEVICE,
+    ) ?? null
+  )
+}
+
+/**
+ * True when a device of the piece goes by the plate's id: the master's plate
+ * where it has one, and otherwise something that stands where the plate would
+ * come back to. Settings kept under that id with no device (`KEPT_META`) do
+ * not count: the id is only ever the plate's, so they are the plate's own
+ * from before it left, and follow it back.
+ */
+export function masterReverbIdHeld(score: Score): boolean {
+  return allDevices(score).some(({ device }) => device.id === MASTER_REVERB)
+}
+
+/**
+ * A plate for the master on these knobs, every one written out. It takes the
+ * id `MASTER_REVERB` while no device of the piece has it: with that id it is
+ * the master's own plate.
+ */
+export function masterReverb(score: Score, params: ReverbValues = PLATE_DEFAULTS): ScoreDevice {
+  return {
+    id: masterReverbIdHeld(score) ? freshDeviceId(score, MASTER_REVERB_DEVICE) : MASTER_REVERB,
+    deviceId: MASTER_REVERB_DEVICE,
+    params: { ...params },
+    bypass: false,
+  }
+}
+
+/**
+ * How many of the master's inserts a chain put on it leaves standing in
+ * front: its plate, while that is the first thing there. The plate is the
+ * piece's own room, and a chain is what comes after it, as it was while the
+ * engine kept the plate itself. Moved from the head, it is one of the effects
+ * a chain replaces.
+ */
+export function masterChainPinned(score: Score): number {
+  const plate = masterReverbOf(score)
+  return plate && score.master.inserts[0] === plate ? 1 : 0
+}
+
+/** One knob of the plate held to its range; anything that is no number is the plate's default. */
+export function clampPlate(param: ReverbParam, value: unknown, max: number = PLATE_REVERB_PARAMS[param].max): number {
+  const spec = PLATE_REVERB_PARAMS[param]
+  if (typeof value !== 'number' || !Number.isFinite(value)) return spec.default
+  return Math.min(max, Math.max(spec.min, value))
+}
+
+/**
+ * The plate as a build from before it was an effect played it: the knobs
+ * `meta.reverb` names, each held to the range that build's Reverb block had,
+ * and the plate's default for one it does not name. A piece from before the
+ * knobs were kept at all has no entry and played the plate at its defaults.
+ */
+export function earlierReverbOf(score: Score): ReverbValues {
+  const entry = score.meta?.[REVERB_META]
+  const kept: JsonObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+  return {
+    mix: clampPlate('mix', kept.mix),
+    decay: clampPlate('decay', kept.decay, PLATE_FEEDBACK_MAX),
+    damping: clampPlate('damping', kept.damping, PLATE_FEEDBACK_MAX),
+    predelayMs: clampPlate('predelayMs', kept.predelayMs),
+  }
+}
+
+/**
+ * What carries a piece's plate over from `meta.reverb` onto the master's
+ * chain: the plate as it stood, first in the chain, where it always sounded,
+ * and the entry's mix left at 0. Nothing for a plate that was turned all the
+ * way down or switched off (it was not in the sound, and no box is put on the
+ * chain for it), and nothing for a piece that has been carried over. Nor
+ * for a piece that has its plate on the chain and no entry: only this build
+ * puts it there, so there is none left to carry. With an entry above 0 beside
+ * the plate (a build from before turned its own plate up on a piece this one
+ * had carried), both were heard there, and both are on the chain here.
+ */
+function carriedReverbOps(score: Score): Operation[] {
+  const earlier = earlierReverbOf(score)
+  if (earlier.mix <= 0) return []
+  const entry = score.meta?.[REVERB_META]
+  if (entry === undefined && masterReverbOf(score)) return []
+  const kept: JsonObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+  return [
+    { type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, earlier), index: 0 },
+    { type: 'score.setMeta', patch: { [REVERB_META]: { ...kept, mix: 0 } } },
+  ]
+}
+
+/** An arrangement with nothing painted: the clips group, the instrument, the live input, the loop, and on the master its plate and its limiter. */
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   // A new document is at 120 bpm, which is live-mix's own default tempo map.
-  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM, DEFAULT_BARS) }
+  // In bars of four, whatever the field is read in as this is made: a new document says no signature.
+  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM, DEFAULT_BARS, DEFAULT_BAR_BEATS) }
   score.transport.seed = NEW_PIECE_SEED
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
   ]
   score.tracks = [synthTrack(score), inputTrack()]
   score.master.level = DEFAULT_MASTER_GAIN
-  score.master.inserts = [masterLimiter(score)]
+  score.master.inserts = [masterReverb(score)]
+  score.master.inserts.push(masterLimiter(score))
   score.meta = {
     [MASTER_LIMITER_META]: { given: true },
     [MIX_META]: { held: true },
+    // The plate is on the chain: nothing to carry over, and an earlier build's own plate stays out.
+    [REVERB_META]: { mix: 0 },
     [DEVICE_VERSIONS_META]: currentDeviceVersions(),
+    [ONE_CHANNEL_META]: { pan: ONE_CHANNEL_PAN },
   }
   return score
 }
@@ -393,11 +601,78 @@ export function tempoOf(score: Score): number {
   return clampBpm(score.tempo[0]?.bpm ?? DEFAULT_BPM)
 }
 
-/** How many bars the document's field is. */
-export function barsOf(score: Score): number {
-  const entry = score.meta?.[LENGTH_META]
-  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_BARS
-  return typeof entry.bars === 'number' ? clampBars(entry.bars) : DEFAULT_BARS
+/** How the document's piece is read, and its time signature. */
+export interface PieceTime {
+  by: TimeBase
+  signature: TimeSignature
+}
+
+const DEFAULT_PIECE_TIME: PieceTime = { by: DEFAULT_TIME_BASE, signature: DEFAULT_SIGNATURE }
+
+/** How the document's piece is read and what its bars are: by time and in four four where it does not say. */
+export function timeOf(score: Score): PieceTime {
+  const entry = score.meta?.[TIME_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_PIECE_TIME
+  const by: TimeBase = entry.by === 'bpm' ? 'bpm' : 'time'
+  const signature = { beats: entry.beats ?? DEFAULT_SIGNATURE.beats, unit: entry.unit ?? DEFAULT_SIGNATURE.unit }
+  if (!isSignature(signature)) return by === DEFAULT_TIME_BASE ? DEFAULT_PIECE_TIME : { by, signature: DEFAULT_SIGNATURE }
+  if (by === DEFAULT_TIME_BASE && sameSignature(signature, DEFAULT_SIGNATURE)) return DEFAULT_PIECE_TIME
+  return { by, signature: sameSignature(signature, DEFAULT_SIGNATURE) ? DEFAULT_SIGNATURE : signature }
+}
+
+/** The tuning a tuning entry names: Equal for none, and for a name this build does not know. */
+export function tuningFrom(entry: JsonValue | undefined): KeyTuningId {
+  const name = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry.name : undefined
+  return isKeyTuningId(name) ? name : 'equal'
+}
+
+/** The tuning a tuning should be saved as: the entry, or null for Equal, which has none. */
+export function tuningEntry(tuning: KeyTuningId): JsonObject | null {
+  return tuning === 'equal' ? null : { name: tuning }
+}
+
+/** How many beats (quarter notes) a bar of the document's piece is. */
+export function barBeatsIn(score: Score): number {
+  return barBeatsOf(timeOf(score).signature)
+}
+
+/** The entry that says `time`, or null for the piece every piece was before there was a choice: no entry at all. */
+function timeEntry(time: PieceTime): JsonObject | null {
+  const entry: JsonObject = {}
+  if (time.by !== DEFAULT_TIME_BASE) entry.by = time.by
+  if (!sameSignature(time.signature, DEFAULT_SIGNATURE)) {
+    entry.beats = time.signature.beats
+    entry.unit = time.signature.unit
+  }
+  return Object.keys(entry).length > 0 ? entry : null
+}
+
+/**
+ * What it takes to have the document's piece read as `time` says: the entry,
+ * or its going. The length is counted in bars of the signature, so a change
+ * of signature comes with `lengthOps` from whoever applies this
+ * (`pages/live/arrangement.ts`).
+ */
+export function timeOps(score: Score, time: PieceTime): Operation[] {
+  const now = timeOf(score)
+  if (now.by === time.by && sameSignature(now.signature, time.signature)) return []
+  return [{ type: 'score.setMeta', patch: { [TIME_META]: timeEntry(time) } }]
+}
+
+/** How many bars of `barBeats` beats a length entry's figure comes to: it is written in bars of four. */
+function barsWritten(entry: JsonValue | undefined, barBeats: number): number {
+  const written =
+    typeof entry === 'object' && entry !== null && !Array.isArray(entry) && typeof entry.bars === 'number'
+      ? entry.bars
+      : DEFAULT_BARS
+  // In four four the figure is the bars, as it was written before a piece had a signature.
+  if (barBeats === DEFAULT_BAR_BEATS) return clampBars(written, barBeats)
+  return clampBars((written * DEFAULT_BAR_BEATS) / barBeats, barBeats)
+}
+
+/** How many bars the document's field is, in bars of its own signature (or of `barBeats`, for a signature it is about to take). */
+export function barsOf(score: Score, barBeats: number = barBeatsIn(score)): number {
+  return barsWritten(score.meta?.[LENGTH_META], barBeats)
 }
 
 /**
@@ -411,7 +686,7 @@ export function tempoOps(score: Score, bpm: number): Operation[] {
   if (score.tempo.length !== 1 || score.tempo[0].bpm !== next) {
     ops.push({ type: 'tempo.set', segments: [{ atSec: 0, bpm: next }] })
   }
-  const lengthSec = loopLengthAt(next, barsOf(score))
+  const lengthSec = loopLengthAt(next, barsOf(score), barBeatsIn(score))
   if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
   return ops
 }
@@ -420,15 +695,24 @@ export function tempoOps(score: Score, bpm: number): Operation[] {
  * What it takes to make the document's field another number of bars: the
  * entry that says so, and the loop at that many bars of its tempo. What
  * becomes of the strokes past a nearer end is up to whoever applies this
- * (`pages/live/arrangement.ts`).
+ * (`pages/live/arrangement.ts`). The bars are of the document's signature, or
+ * of `barBeats` beats for one it takes in the same change.
  */
-export function lengthOps(score: Score, bars: number): Operation[] {
-  const next = clampBars(bars)
+export function lengthOps(score: Score, bars: number, barBeats: number = barBeatsIn(score)): Operation[] {
+  const next = clampBars(bars, barBeats)
   const ops: Operation[] = []
-  if (barsOf(score) !== next || (next !== DEFAULT_BARS && score.meta?.[LENGTH_META] === undefined)) {
-    ops.push({ type: 'score.setMeta', patch: { [LENGTH_META]: { bars: next } } })
+  // Written in bars of four, which in four four is the bars themselves: such a piece is saved as it always was.
+  const written = barBeats === DEFAULT_BAR_BEATS ? next : (next * barBeats) / DEFAULT_BAR_BEATS
+  const entry = score.meta?.[LENGTH_META]
+  // In another signature the figure is kept exact too: one that only rounds to these bars (a build from
+  // before signatures set it) is written as what the piece now is.
+  const exact =
+    barBeats === DEFAULT_BAR_BEATS ||
+    (typeof entry === 'object' && entry !== null && !Array.isArray(entry) && entry.bars === written)
+  if (barsOf(score, barBeats) !== next || !exact || (written !== DEFAULT_BARS && entry === undefined)) {
+    ops.push({ type: 'score.setMeta', patch: { [LENGTH_META]: { bars: written } } })
   }
-  const lengthSec = loopLengthAt(tempoOf(score), next)
+  const lengthSec = loopLengthAt(tempoOf(score), next, barBeats)
   if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
   return ops
 }
@@ -443,6 +727,17 @@ export function instrumentOf(score: Score): ScoreDevice | null {
 export function madeInstrumentOf(score: Score): MadeInstrumentRef | null {
   if (instrumentOf(score)?.deviceId !== ZONE_INSTRUMENT) return null
   return madeInstrumentRefFrom(score.meta?.[INSTRUMENT_META])
+}
+
+/**
+ * What a piece says of its instrument as the entry it is kept in
+ * (`INSTRUMENT_META`): `edits` only where the piece keeps its own, so a piece
+ * that keeps none is saved as one always was.
+ */
+export function madeInstrumentEntry(instrument: MadeInstrumentRef): JsonObject {
+  const entry: JsonObject = { id: instrument.id, name: instrument.name }
+  if (instrument.edits !== undefined) entry.edits = instrument.edits.map((edit) => ({ ...edit }))
+  return entry
 }
 
 /**
@@ -463,7 +758,8 @@ export function chainOps(
   pinned = 0,
   named: (device: PatchDevice) => Readonly<Record<string, number>> = (device) => device.params ?? {},
 ): Operation[] {
-  const ops = patchEffectOps(score, owner, chain, { pinned })
+  // The chain's devices take ids nothing has and nothing in the piece still names.
+  const ops = withFreeDeviceIds(score, patchEffectOps(score, owner, chain, { pinned }))
   const limiter = owner === MASTER_OWNER ? masterLimiterOf(score) : null
   if (!limiter) return ops
   const own = chain.effects.map((effect) => effect.deviceId).lastIndexOf(MASTER_LIMITER)
@@ -488,11 +784,49 @@ export function chainOps(
 }
 
 /**
+ * The edits that add a chain's effects to `owner` after the effects it has, in
+ * the chain's order, each where an effect added alone would go: at the end,
+ * and on the master in front of the limiter while that is the last thing
+ * there. Nothing comes off. On such a master a chain that ends in a limiter
+ * of the master's kind (`MASTER_LIMITER`) is added without it: the piece's
+ * stays the ceiling, with the Auto gain it has, and a second one behind it
+ * would only be in the way. That limiter anywhere else in a chain, and a
+ * limiter of another kind wherever it stands, the chain's last place
+ * included, is one of its effects and goes with them, as `chainOps` has it.
+ * Apply them as one `batch` and the chain is one undo step. Throws when the
+ * score has no such owner.
+ */
+export function chainAddOps(score: Score, owner: string, chain: Pick<Patch, 'effects'>): Operation[] {
+  if (owner !== MASTER_OWNER && !findStripHost(score, owner)) {
+    throw new Error(`The piece has no "${owner}" to add effects to`)
+  }
+  const at = addedEffectIndex(score, owner)
+  const last = chain.effects[chain.effects.length - 1]
+  const effects = at !== undefined && last?.deviceId === MASTER_LIMITER ? chain.effects.slice(0, -1) : chain.effects
+  // Two of one effect in a chain are two devices: each takes an id nothing has, the one before it included.
+  const taken = takenDeviceIds(score)
+  return effects.map((effect, index): Operation => {
+    let n = 1
+    while (taken.has(`${effect.deviceId}-${n}`)) n += 1
+    const id = `${effect.deviceId}-${n}`
+    taken.add(id)
+    return {
+      type: 'device.add',
+      owner,
+      device: scoreDeviceFromPatch(id, effect),
+      ...(at !== undefined ? { index: at + index } : {}),
+    }
+  })
+}
+
+/**
  * The part of `upgradeOps` the workstation's own controls stand on: the live
- * input's track, put at `index`, and the level the Master fader stood at
- * while the document did not keep it. The page gives a document these as it
- * takes it in, before anything is turned, so a fader moved before the audio
- * starts is not overwritten when the engine brings the rest up to date.
+ * input's track, put at `index`, the level the Master fader stood at while
+ * the document did not keep it, and the master's plate, carried over from
+ * where an earlier build kept it (`carriedReverbOps`). The page gives a
+ * document these as it takes it in, before anything is turned, so a fader
+ * moved before the audio starts is not overwritten when the engine brings
+ * the rest up to date.
  */
 export function mixUpgradeOps(score: Score, index?: number): Operation[] {
   const ops: Operation[] = []
@@ -507,6 +841,7 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
     }
     ops.push({ type: 'score.setMeta', patch: { [MIX_META]: { held: true } } })
   }
+  ops.push(...carriedReverbOps(score))
   return ops
 }
 
@@ -514,8 +849,9 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
  * What it takes to bring a document written by an earlier build up to this
  * one: the synth track, the live input's track and the seed, when it has
  * none, the master's limiter for a piece that was never given one (the soft
- * one of `EARLIER_MASTER_LIMITER_PARAMS`, without auto gain), and the level
- * the Master fader stood at while the document did not keep it. A piece saved
+ * one of `EARLIER_MASTER_LIMITER_PARAMS`, without auto gain), the level
+ * the Master fader stood at while the document did not keep it, and the
+ * master's plate on its chain for a piece that kept it in `meta`. A piece saved
  * with a limiter on its master keeps that one as it is, on or off. A merged
  * channel an earlier build left under a number no sound has is mended
  * (`strayBusOps`). Nothing for a current document.
@@ -682,13 +1018,20 @@ export interface SoundSpec {
   /** Brush colour index. */
   colour?: number
   durationSec?: number | null
+  /** For a file of a folder added under Local: the folder's own name, which says which of two files of one name it is. */
+  folder?: string
 }
 
-/** A source's `meta`: the sound's display name and brush colour, and whether it came from the local folder. */
+/**
+ * A source's `meta`: the sound's display name and brush colour, whether it
+ * came from the local folder, and for one that did, the name of the folder
+ * added under Local that its file was in when it was first painted with.
+ */
 export interface SoundMeta {
   name?: string
   colour?: number
   local?: boolean
+  folder?: string
 }
 
 export function soundMeta(source: Pick<ScoreSource, 'meta'> | undefined): SoundMeta {
@@ -697,6 +1040,66 @@ export function soundMeta(source: Pick<ScoreSource, 'meta'> | undefined): SoundM
     name: typeof meta.name === 'string' ? meta.name : undefined,
     colour: typeof meta.colour === 'number' ? meta.colour : undefined,
     local: meta.local === true ? true : undefined,
+    folder: meta.local === true && typeof meta.folder === 'string' && meta.folder !== '' ? meta.folder : undefined,
+  }
+}
+
+/** A source's `meta` without the folder's name: the same one where it says none. */
+function withoutFolder<Meta>(meta: Meta): Meta {
+  if (typeof meta !== 'object' || meta === null || !('folder' in meta)) return meta
+  const { folder: _folder, ...rest } = meta as Meta & { folder: unknown }
+  return rest as Meta
+}
+
+/**
+ * A score as it leaves this computer (saved to the account, written to a
+ * file, published, sent to another station): without the name of the folder
+ * a local sound was painted from (`SoundMeta.folder`). That name says which
+ * of two files of one name a sound is among the folders added here, and is
+ * of use only here, where the piece on the field keeps it. The same score
+ * where no sound says one.
+ */
+export function withoutFolders(score: unknown): unknown {
+  if (typeof score !== 'object' || score === null) return score
+  const { sources } = score as { sources?: unknown }
+  if (!Array.isArray(sources)) return score
+  let dropped = false
+  const lighter = sources.map((source: unknown) => {
+    if (typeof source !== 'object' || source === null) return source
+    const { meta } = source as { meta?: unknown }
+    const without = withoutFolder(meta)
+    if (without === meta) return source
+    dropped = true
+    return { ...source, meta: without }
+  })
+  return dropped ? { ...score, sources: lighter } : score
+}
+
+/**
+ * An operation as it leaves this computer for another station: what it says
+ * of a sound, without that name. Every operation that can carry a source's
+ * `meta` is here; the same operation where it carries no folder's name.
+ */
+export function opWithoutFolders(op: Operation): Operation {
+  switch (op.type) {
+    case 'source.add': {
+      const meta = withoutFolder(op.source.meta)
+      return meta === op.source.meta ? op : { ...op, source: { ...op.source, meta } }
+    }
+    case 'source.update': {
+      const meta = withoutFolder(op.patch.meta)
+      return meta === op.patch.meta ? op : { ...op, patch: { ...op.patch, meta } }
+    }
+    case 'batch': {
+      const ops = op.ops.map(opWithoutFolders)
+      return ops.some((inner, index) => inner !== op.ops[index]) ? { ...op, ops } : op
+    }
+    case 'score.replace': {
+      const score = withoutFolders(op.score) as Score
+      return score === op.score ? op : { ...op, score }
+    }
+    default:
+      return op
   }
 }
 
@@ -705,8 +1108,12 @@ function soundSource(sound: SoundSpec): ScoreSource {
   if (sound.colour != null) meta.colour = sound.colour
   // Local files get negative ids and addresses that mean nothing after a
   // reload (local-file-url.ts): the name is what relinks them when the folder
-  // is opened again, or the watched folder is listed again.
-  if (sound.sampleId < 0) meta.local = true
+  // is opened again, or the watched folder is listed again, and the folder's
+  // name says which of two files of that name it is.
+  if (sound.sampleId < 0) {
+    meta.local = true
+    if (sound.folder) meta.folder = sound.folder
+  }
   const source: ScoreSource = { id: sampleSourceId(sound.sampleId), meta }
   if (sound.url && !isLocalFileUrl(sound.url)) source.url = sound.url
   if (sound.durationSec != null) source.durationSec = sound.durationSec

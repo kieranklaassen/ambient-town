@@ -83,12 +83,16 @@ const SESSION = {
   // Sent on, so that the answer is about the audio there is: running, or held until someone presses on the main station. A remote has none to start, and here the call would wait for an engine that never comes.
   start_audio: MAIN,
   set_theme: HERE,
+  set_plate_look: HERE,
   set_layout: HERE,
   get_picks: HERE,
   set_starred: HERE,
   set_outside_agent: HERE,
   set_agent_key: HERE,
   set_agent_model: HERE,
+  // Which copy of the app this is and whether there is a newer one is the app's own, on any station.
+  set_app_update: HERE,
+  ask_app_permission: HERE,
   save_now: refuse('session'),
   // The engine's own count of its load and its dropouts.
   get_performance: MAIN,
@@ -111,6 +115,8 @@ const SESSION = {
   share_session: refuse('session'),
   copy_shared_session: refuse('session'),
   find_tools: HERE,
+  // The agent's own notes on a kind of sound: pages of the app, the same on any station.
+  get_notes: HERE,
 } satisfies Record<string, ToolRow>
 
 // Transport and timeline. What moves the playhead or the clock is the main station's; how the piece is set up is an edit.
@@ -121,7 +127,12 @@ const TRANSPORT = {
   set_tape_speed: MAIN,
   set_timeline_view: HERE,
   set_loop: HERE,
+  set_loop_brace: HERE,
   set_length: HERE,
+  // The note is this station's own, and extending the piece is an edit like its length.
+  answer_loop_offer: HERE,
+  // How the piece is read and its time signature are edits, set up as its length is; the grid is this station's own view.
+  set_time: HERE,
   set_realign: HERE,
   set_pass: MAIN,
   set_seed: HERE,
@@ -150,6 +161,9 @@ const SOUNDS = {
   stop_audition: MAIN,
   save_sound_to_library: refuse('sounds'),
   delete_library_sound: refuse('sounds'),
+  // Which folders this copy of the app lists under Local is the app's own, on any station. Their files are not what a remote lists, and the answer says so.
+  list_local_folders: HERE,
+  remove_local_folder: refuse('sounds'),
   clear_local_sounds: refuse('sounds'),
   // Read where everything they describe is made and heard.
   list_devices: MAIN,
@@ -168,6 +182,7 @@ const PATCHES = {
   get_patch: MAIN,
   load_preset: refuse('chain'),
   load_chain: refuse('chain'),
+  add_chain: refuse('chain'),
   audition_patch: MAIN,
   measure_patch: MAIN,
   save_preset: refuse('chain'),
@@ -184,14 +199,31 @@ const STROKES = {
   vary_strokes: MAIN,
   // The audio of each chord is rendered where it sounds.
   set_stroke_chords: MAIN,
+  // The ways a stroke can be played are read off its sound's notes, which are where the sound is rendered; a
+  // stroke's id does not say what kind its sound is, so the call goes whole.
+  list_stroke_ways: MAIN,
+  // The audio of each pass of a way is rendered where it sounds.
+  set_stroke_way: MAIN,
+  // What a stroke plays on the passes it is coming to is read off the piece this station follows.
+  list_stroke_passes: HERE,
+  // A pass is heard where the audio is.
+  play_stroke_pass: MAIN,
+  // The audio of the pass a stroke is kept on, and of each chord of one let move again, is rendered where it sounds.
+  set_stroke_stay: MAIN,
   remove_strokes: HERE,
   duplicate_strokes: HERE,
   erase_span: HERE,
+  split_strokes: HERE,
+  // A part of strokes, selected or edited: the selection is this page's own, and the edit is an edit like any other.
+  select_span: HERE,
+  edit_span: HERE,
   clear_strokes: HERE,
   set_depth: HERE,
   set_age: HERE,
   set_vibe: HERE,
   select_stroke: HERE,
+  // A merge makes a sound: the strokes are rendered to one take on the engine that plays them, and the take is kept there.
+  merge_strokes: refuse('sounds'),
   set_paint_tool: HERE,
   set_brush: HERE,
   propose_strokes: HERE,
@@ -208,11 +240,30 @@ const STROKES = {
   scatter_hand: HERE,
 } satisfies Record<string, ToolRow>
 
+// The visuals: pictures that follow the music, kept in the piece. Adding, changing and removing one are edits like a stroke's, and so are the pedals laid on the picture; what there is to draw with is the app's own, the same on every station; the tab, the section, the picture filling the window and the picture in a window of its own are this station's view.
+const VISUALS = {
+  list_visual_styles: HERE,
+  get_visuals: HERE,
+  get_visual_sync: HERE,
+  add_visual: HERE,
+  update_visual: HERE,
+  remove_visual: HERE,
+  set_visual_look: HERE,
+  show_visuals: HERE,
+  // An effect is found in the engine, by its place in its chain: laying one is the main station's, as reading a chain is. Taking one off names it by its number in the piece, and runs here.
+  lay_pedal: MAIN,
+  lift_pedal: HERE,
+} satisfies Record<string, ToolRow>
+
 // The mixer and the chains. Both are switched off on a remote, and what they read (levels, meters, the devices as they stand) is the engine's.
 const MIX = {
   get_mix: MAIN,
+  // The ears are on the engine, and the timeline that is played for them is the main station's.
+  listen: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
+  // The peaks a strip holds are read where the sound is: a remote's strips hold none.
+  reset_peaks: refuse('mixer'),
   // Which sounds share a strip is the mix as much as a strip's level is.
   merge_channels: refuse('mixer'),
   split_channel: refuse('mixer'),
@@ -228,7 +279,7 @@ const MIX = {
   load_instrument: refuse('chain'),
   rename_instrument: refuse('chain'),
   delete_instrument: refuse('chain'),
-  // An edit is the instrument's, in the library of the station that plays.
+  // An edit is the piece's while it plays the instrument, and else the instrument's, in the library of the station that plays.
   edit_instrument_sounds: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,
@@ -297,6 +348,9 @@ const INPUT = {
   set_keep_source: refuse('keep'),
   // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
   set_sing: refuse('live-input'),
+  // The knobs the voice moves are moved by what Sing hears, and Sing listens on the main station alone.
+  map_voice: refuse('live-input'),
+  unmap_voice: refuse('live-input'),
   keep_sung: refuse('keep'),
   // The Record panel is this station's own view: which way of recording it shows.
   set_record_mode: HERE,
@@ -376,6 +430,7 @@ const ROWS = {
   ...SOUNDS,
   ...PATCHES,
   ...STROKES,
+  ...VISUALS,
   ...MIX,
   ...PLAYING,
   ...INPUT,
@@ -518,11 +573,20 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'stroke.delete': stands('remove_strokes'),
   'stroke.mute': stands('update_strokes'),
   'stroke.reverse': stands('update_strokes'),
+  'stroke.quantize': stands('update_strokes'),
   'stroke.vary': stands('vary_strokes'),
   // The clipboard is this page's.
   'stroke.copy': 'here',
   'stroke.cut': stands('remove_strokes'),
   'stroke.paste': stands('add_strokes'),
+  'stroke.merge': stands('merge_strokes'),
+  'stroke.split': stands('split_strokes'),
+  'stroke.crop': stands('edit_span'),
+  // The part that is selected is this page's own, as what is selected is.
+  'range.shorter': 'here',
+  'range.longer': 'here',
+  // What is selected is this page's own.
+  'stroke.selectAll': 'here',
   // A stroke or a marker that is selected is moved, which is an edit. With nothing selected the arrows move the playhead.
   'nudge.left': { tool: 'update_strokes', unselected: 'seek' },
   'nudge.right': { tool: 'update_strokes', unselected: 'seek' },
@@ -549,6 +613,11 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'view.zoomIn': stands('set_timeline_view'),
   'view.zoomOut': stands('set_timeline_view'),
   'view.zoomAll': stands('set_timeline_view'),
+  // The grid is this station's own view, as the zoom is.
+  'grid.narrow': stands('set_time'),
+  'grid.widen': stands('set_time'),
+  'grid.triplet': stands('set_time'),
+  'grid.snap': stands('set_time'),
   // A pane that is switched off on a remote is still shown and put away: that is the view, and its line says where it is worked.
   'view.fullScreen': stands('set_layout'),
   'view.perform': stands('set_layout'),
@@ -579,7 +648,11 @@ const MIXER_MUTE: PressRow = stands('set_sound_mix')
 /** The commands Find has beside the shortcuts (`use-palette-commands.ts`), by their ids. */
 const FIND: Readonly<Record<string, PressRow>> = {
   'tempo.set': stands('set_tempo'),
+  'signature.set': stands('set_time'),
+  'grid.set': stands('set_time'),
+  'click.toggle': stands('set_time'),
   'seed.another': stands('set_seed'),
+  'loop.whole': stands('set_loop_brace'),
   // The panels are for nothing but the export and the upload, so their commands answer as those do.
   'panel.export': stands('export_audio'),
   'panel.upload': stands('upload_to_soundcloud'),
@@ -592,8 +665,15 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.scatter': stands('scatter_hand'),
   // New in the hand makes a sound.
   'hand.new': stands('generate_sound'),
-  // The menu is this page's; what is set in it goes to the main station as set_stroke_chords.
+  // The menu is this page's; what is set in it goes to the main station as set_stroke_chords and set_stroke_stay.
   'stroke.chords': 'here',
+  // The same menu, opened on its Way part; what is set there goes to the main station as set_stroke_way.
+  'stroke.way': 'here',
+  // Stay for the selected stroke: the audio of the pass it is kept on is rendered where it sounds.
+  'stroke.stay': stands('set_stroke_stay'),
+  // The two rows of a sound's menu, for the sound in hand: each opens a window the main station works.
+  'sound.clean': stands('clean_sound'),
+  'sound.pull': stands('pull_instrument'),
   'strip.mix': stands('set_layout'),
   'strip.chain': stands('set_layout'),
   // The station cell's own switch: a remote presses Play here to leave, and Control mode there changes nothing.
@@ -607,9 +687,11 @@ const FIND_OF: ReadonlyMap<string, PressRow> = new Map(Object.entries(FIND))
 const FIND_CHOICES: ReadonlyMap<string, PressRow> = new Map(
   Object.entries({
     scheme: stands('set_theme'),
+    plates: stands('set_plate_look'),
     vibe: stands('set_vibe'),
     age: stands('set_age'),
     realign: stands('set_realign'),
+    time: stands('set_time'),
     brush: stands('set_brush'),
   }),
 )

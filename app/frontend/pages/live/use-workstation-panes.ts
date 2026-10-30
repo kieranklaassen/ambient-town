@@ -13,10 +13,12 @@ import {
   HEADER_ROWS,
   MIN_DEVICE_ROWS,
   NARROW_INFO_STORAGE_KEY,
+  RANDOMIZE_STORAGE_KEY,
   SHORT_BAR_STORAGE_KEY,
   STATUS_ROWS,
   WORKSTATION_CELL,
   agentPaneFits,
+  barHeightOf,
   layoutWorkstation,
   readStoredAgentPane,
   readStoredInfoView,
@@ -29,6 +31,7 @@ import {
   storeSwitch,
   workstationForm,
   type AgentPane,
+  type BarHeight,
   type BarView,
   type StripView,
   type WorkstationLayout,
@@ -51,7 +54,7 @@ export interface WorkstationPanes {
   layout: WorkstationLayout
   /** What the shell has left under its last whole row, in px: the panes over the bottom bar take it. 0 in focus mode. */
   footSparePx: number
-  /** What the bottom bar shows. Each view keeps its own height. */
+  /** What the bottom bar shows. The chain and the mix share one height, the perform deck keeps its own. */
   stripView: StripView
   /** The chain or the mix: the one that shows, or under the perform deck the one that showed last. */
   barView: BarView
@@ -89,6 +92,12 @@ export interface WorkstationPanes {
   barOpen: boolean
   setBarOpen: (open: boolean) => void
   /**
+   * Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine at the head of
+   * the chain and the effects have its room. The choice is kept between visits, and is no part of a piece.
+   */
+  randomizeOpen: boolean
+  setRandomizeOpen: (open: boolean) => void
+  /**
    * In focus mode: whether the mixer is brought up under the field (M). The
    * bottom bar then has its rows there, on the chain or the mix (`barView`).
    * It is for the visit, not kept: focus mode starts as the field alone.
@@ -114,13 +123,17 @@ function readCellPx(el: HTMLElement): number {
   return Number.isFinite(cellPx) && cellPx > 0 ? cellPx : WORKSTATION_CELL
 }
 
-/** The bottom bar: which view shows, and the height each view was last given. */
+/** The bottom bar: which view shows, and the height it was last given. */
 interface StripPane {
   view: StripView
   /** The chain or the mix, whichever showed last: what the device strip is on under the perform deck. */
   bar: BarView
-  /** The height a view was dragged or set to; a view without one has its default for this window (`defaultViewRows`). */
-  rows: Readonly<Partial<Record<StripView, number>>>
+  /**
+   * The height the bar was dragged or set to: one for the chain and the mix between them, so the bar does not
+   * jump from one to the other, and one for the perform deck. Without one it is the default for this window
+   * (`defaultViewRows`).
+   */
+  rows: Readonly<Partial<Record<BarHeight, number>>>
 }
 
 function stripPaneOn(view: StripView, bar: BarView): Pick<StripPane, 'view' | 'bar'> {
@@ -153,13 +166,13 @@ export function useWorkstationPanes(
   // In focus mode the bar is the device strip's alone (the perform deck is the bar on the field's foot there).
   const shownView = focus ? strip.bar : strip.view
   const shellRows = cellPx > 0 ? Math.floor(shellSize.heightPx / cellPx) : 0
-  const deviceRows = strip.rows[shownView] ?? defaultViewRows(shownView, shellRows)
-  /** The height of the view that shows; the other view keeps its own. */
+  const deviceRows = strip.rows[barHeightOf(shownView)] ?? defaultViewRows(shownView, shellRows)
+  /** The height of the view that shows: the chain's is the mix's too, the perform deck keeps its own. */
   const setDeviceRows = useCallback(
     (rows: number) => {
       setStrip((current) => {
-        const view = focus ? current.bar : current.view
-        return current.rows[view] === rows ? current : { ...current, rows: { ...current.rows, [view]: rows } }
+        const height = barHeightOf(focus ? current.bar : current.view)
+        return current.rows[height] === rows ? current : { ...current, rows: { ...current.rows, [height]: rows } }
       })
     },
     [focus],
@@ -222,6 +235,14 @@ export function useWorkstationPanes(
       storeSwitch(storage, small ? SHORT_BAR_STORAGE_KEY : BAR_STORAGE_KEY, open)
     },
     [storage, small],
+  )
+  const [randomizeOpen, setRandomizeShown] = useState(() => readStoredSwitch(storage, RANDOMIZE_STORAGE_KEY) ?? true)
+  const setRandomizeOpen = useCallback(
+    (open: boolean) => {
+      setRandomizeShown(open)
+      storeSwitch(storage, RANDOMIZE_STORAGE_KEY, open)
+    },
+    [storage],
   )
   const [focusMixer, setFocusMixer] = useState(false)
   // It belongs to the mode: left with the mixer up, focus mode is the field alone the next time.
@@ -410,6 +431,8 @@ export function useWorkstationPanes(
     setBrowserShown,
     barOpen: layout.barOpen,
     setBarOpen,
+    randomizeOpen,
+    setRandomizeOpen,
     focusMixer: focus && focusMixer,
     setFocusMixer,
     menuOpen: layout.menuBar && menuOpen,

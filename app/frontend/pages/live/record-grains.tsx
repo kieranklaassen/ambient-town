@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText, MainAction, PlainAction, Row, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { MainAction, PlainAction, Row, Says, Tick, Well } from '@/kit'
 
 import RecordNote from './record-mode-note'
 import { grainMarkPaths, grainMarks, grainWavePath } from '@/audio/grain-picture'

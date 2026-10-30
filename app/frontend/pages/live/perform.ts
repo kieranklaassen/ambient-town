@@ -256,7 +256,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min))
 }
 
-function sameRecord(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
+export function sameRecord(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
 }
@@ -285,7 +285,7 @@ export class PerformRig {
   private readonly listeners = new Set<() => void>()
   private readonly eventListeners = new Set<(event: PerformEvent) => void>()
   private readonly clockStore = createValueStore<PerformClock>(NO_CLOCK)
-  private tempoCache: { bpm: number; map: TempoMap } | null = null
+  private tempoCache: { bpm: number; barBeats: number; map: TempoMap } | null = null
   // The main station, while this rig is a remote's.
   private main: RigMain | null = null
   private stopMain: (() => void) | null = null
@@ -606,7 +606,11 @@ export class PerformRig {
 
   private tempo(): TempoMap {
     const bpm = this.options.bpm()
-    if (this.tempoCache?.bpm !== bpm) this.tempoCache = { bpm, map: TempoMap.constant(bpm, BEATS_PER_BAR) }
+    // The bar is the piece's own: three beats in three four, and a launch on the bar waits for that one.
+    const barBeats = BEATS_PER_BAR
+    if (this.tempoCache?.bpm !== bpm || this.tempoCache.barBeats !== barBeats) {
+      this.tempoCache = { bpm, barBeats, map: TempoMap.constant(bpm, barBeats) }
+    }
     return this.tempoCache.map
   }
 

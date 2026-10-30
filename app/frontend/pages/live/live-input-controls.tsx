@@ -1,13 +1,12 @@
 import { useEffect, useRef } from 'react'
 
-import { DeviceFrame, Fader, STRIP_INFO, heldPeak, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, DeviceFrame, Dropdown, Fader, Group, heldPeak, Hint, infoProps, infoText, Row, State, STRIP_INFO, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
-import { Choice, Dropdown, Group, Hint, Row, State, Tick } from '@/kit'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { SecondInputSource } from './second-input-controls'
@@ -362,7 +361,7 @@ export default function LiveInputControls({
       onPowerChange={onInputEnabledChange}
       info={
         link
-          ? 'Another program’s audio, sent over Ableton Link as a channel: Ableton Live, for one. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, on the beat the two programs share.'
+          ? 'Another program’s audio, sent over Ableton Link as a channel. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, on the beat the two programs share.'
           : 'A microphone, or an instrument played in through an audio interface. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, one for each pass of the loop.'
       }
       powerInfo={
@@ -700,6 +699,8 @@ export default function LiveInputControls({
           )}
           <dl
             className="al-input__readings"
+            // The line shows as many of the four as it has room for: all of them are here.
+            title={`${link ? `Link delay ${figures.link}` : `Input ${figures.input}`}, output ${figures.output}, base ${figures.base}, round trip ${figures.trip}`}
             data-testid="latency-readout"
             {...infoProps(
               'Latency',

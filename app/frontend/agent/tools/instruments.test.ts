@@ -81,6 +81,7 @@ describe('edit_instrument_sounds', () => {
     host.made.saveInstrument(FELT)
     expect(await call(host, 'edit_instrument_sounds', { instrument: 'Felt' })).toEqual({
       instrument: { id: FELT.id, name: 'Felt' },
+      in: 'library',
       playing: false,
       sounds: [
         { name: 'C2', keys: ['C2'], madeSec: MADE_SEC, startSec: 0, endSec: MADE_SEC, playsSec: MADE_SEC, fadeInSec: 0, fadeOutSec: 0, gainDb: 0, edited: false },
@@ -144,13 +145,104 @@ describe('edit_instrument_sounds', () => {
     expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', reset: true, fadeInSec: 0.1 })).toBe('reset puts a sound back as it was made: give it alone, or the changes without it.')
   })
 
-  it('says where the piece plays the instrument, and hands the edit to what plays', async () => {
+  it('keeps an edit in the piece that plays the instrument, and leaves the library\'s as it is', async () => {
     const host = createTestHost({ engine })
     host.made.saveInstrument(FELT)
     await call(host, 'load_instrument', { instrument: 'Felt' })
+    const before = await call(host, 'edit_instrument_sounds', { instrument: 'Felt' })
+    expect(before).toMatchObject({ in: 'piece', playing: true, pieceKeepsItsOwnEdits: false, soundsThatDifferFromLibrary: 0 })
     const edited = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', endSec: 1 })
-    expect(edited.playing).toBe(true)
+    expect(edited).toMatchObject({ in: 'piece', playing: true, pieceKeepsItsOwnEdits: true, soundsThatDifferFromLibrary: 1, soundsEdited: 1 })
+    expect(edited.sounds[0]).toMatchObject({ name: 'C2', endSec: 1, edited: true })
+    // What plays is the piece's; the library's instrument was not touched.
+    expect(host.page.madeInstrument.named).toEqual({ id: FELT.id, name: 'Felt', edits: [{ sound: 'C2', end: 48000 }] })
     expect(host.page.madeInstrument.instrument?.sounds[0]!.edit).toEqual({ end: 48000 })
+    expect(host.page.madeInstrument).toMatchObject({ own: true, differs: 1 })
+    expect(host.made.instrument(FELT.id)).toEqual(FELT)
+    expect(host.log).toContain('edit instrument Felt C2 in the piece')
+    expect((await call(host, 'list_instruments')).playing).toMatchObject({ keepsItsOwnEdits: true, soundsThatDifferFromLibrary: 1 })
+    // The library's can be read beside it, and is as it was made.
+    const library = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', in: 'library' })
+    expect(library).toMatchObject({ in: 'library', playing: true, soundsEdited: 0, soundsThatDifferFromLibrary: 1 })
+    // A later edit in the piece is laid over the piece's own, not over the library's.
+    const again = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', fadeOutSec: 0.1 })
+    expect(again.sounds[0]).toMatchObject({ endSec: 1, fadeOutSec: 0.1 })
+    expect(host.made.instrument(FELT.id)).toEqual(FELT)
+  })
+
+  it('saves the piece\'s edits to the instrument only when asked, and the piece keeps its own', async () => {
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    await call(host, 'load_instrument', { instrument: 'Felt' })
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'instrument' })).toBe('This piece keeps no edits of its own for “Felt”: it plays it as the library has it.')
+    await call(host, 'edit_instrument_sounds', { instrument: 'Felt', fadeOutSec: 0.1 })
+    expect(host.made.instrument(FELT.id)).toEqual(FELT)
+    const saved = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'instrument' })
+    expect(saved).toMatchObject({ savedTo: 'Felt', soundsChangedInLibrary: 2, in: 'piece', pieceKeepsItsOwnEdits: true, soundsThatDifferFromLibrary: 0 })
+    expect(host.made.instrument(FELT.id)!.sounds.map((sound) => sound.edit)).toEqual([{ fadeOut: 4800 }, { fadeOut: 4800 }])
+    expect(host.made.instrument(FELT.id)!.editedAt).toBeGreaterThan(0)
+    expect(host.page.madeInstrument.named?.edits).toEqual([
+      { sound: 'C2', fadeOut: 4800 },
+      { sound: 'G2', fadeOut: 4800 },
+    ])
+    // Saved again with nothing new, nothing changes there.
+    expect((await call(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'instrument' })).soundsChangedInLibrary).toBe(0)
+    // The library's can still be edited by itself: the piece, which keeps its own, does not follow.
+    await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', gainDb: -6, in: 'library' })
+    expect(host.made.instrument(FELT.id)!.sounds[0]!.edit).toEqual({ fadeOut: 4800, gainDb: -6 })
+    expect(host.page.madeInstrument.instrument?.sounds[0]!.edit).toEqual({ fadeOut: 4800 })
+    expect(host.page.madeInstrument).toMatchObject({ own: true, differs: 1 })
+  })
+
+  it('saves the piece\'s edits as a new instrument, which the piece then plays', async () => {
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    await call(host, 'load_instrument', { instrument: 'Felt' })
+    await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'G2', startSec: 0.5 })
+    const saved = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'new', name: 'Felt, short' })
+    expect(saved).toMatchObject({ savedAs: 'Felt, short', in: 'piece', playing: true, pieceKeepsItsOwnEdits: false, soundsThatDifferFromLibrary: 0, soundsEdited: 1 })
+    const fresh = host.made.snapshot.instruments.find((one) => one.name === 'Felt, short')!
+    expect(fresh.id).not.toBe(FELT.id)
+    expect(fresh).toMatchObject({ take: FELT.take, zones: FELT.zones, from: 'played' })
+    expect(fresh.sounds[1]!.edit).toEqual({ start: 24000 })
+    expect(host.page.madeInstrument.named).toEqual({ id: fresh.id, name: 'Felt, short' })
+    // The instrument it played is as it was.
+    expect(host.made.instrument(FELT.id)).toEqual(FELT)
+    // With no name it takes the one it has, with a number.
+    await call(host, 'edit_instrument_sounds', { instrument: fresh.id, sound: 'C2', gainDb: 3 })
+    expect((await call(host, 'edit_instrument_sounds', { instrument: fresh.id, save: 'new' })).savedAs).toBe('Felt, short 2')
+    expect(host.made.snapshot.instruments).toHaveLength(3)
+  })
+
+  it('reverts the piece to the instrument as the library has it', async () => {
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    await call(host, 'load_instrument', { instrument: 'Felt' })
+    await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', endSec: 1 })
+    const reverted = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', revert: true })
+    expect(reverted).toMatchObject({ reverted: 'Felt', in: 'piece', pieceKeepsItsOwnEdits: false, soundsThatDifferFromLibrary: 0, soundsEdited: 0 })
+    expect(host.page.madeInstrument.named).toEqual({ id: FELT.id, name: 'Felt' })
+    expect(host.page.madeInstrument).toMatchObject({ own: false, differs: 0 })
+    expect(host.log).toContain('revert sounds of Felt')
+    // With none of its own left there is nothing to let go of, and that is said, as it is for a save.
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', revert: true })).toBe('This piece keeps no edits of its own for “Felt”: it plays it as the library has it.')
+    expect(host.log.filter((line) => line === 'revert sounds of Felt')).toHaveLength(1)
+  })
+
+  it('refuses the piece\'s for an instrument the piece does not play, and save or revert with anything else', async () => {
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    const notPlayed = 'This piece does not play “Felt”, so it keeps no edits of its own for it. Load it onto the keys first, or edit the instrument in the library.'
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', in: 'piece' })).toBe(notPlayed)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', endSec: 1, in: 'piece' })).toBe(notPlayed)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'new' })).toBe(notPlayed)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', revert: true })).toBe(notPlayed)
+    expect(host.made.snapshot.instruments).toEqual([FELT])
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'instrument', revert: true })).toBe('save keeps the piece\'s edits and revert lets go of them: give one of the two.')
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'instrument', fadeInSec: 0.1 })).toBe('save is given alone, with the instrument: make the edits first, then ask for it.')
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', revert: true, in: 'library' })).toBe('revert is of the open piece\'s own edits: leave in out.')
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', name: 'Glass' })).toBe('name is the name of a new instrument: give it with save "new".')
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', save: 'instrument', name: 'Glass' })).toBe('name is the name of a new instrument: give it with save "new".')
   })
 
   it('hears one sound as it is edited, and needs it named and audio on', async () => {
@@ -183,7 +275,7 @@ describe('load_instrument, rename_instrument and delete_instrument', () => {
     expect(await refusal(host, 'load_instrument', { instrument: 'Glass' })).toBe('No made instrument has the id or name "Glass": there are "Felt".')
     const loaded = await call(host, 'load_instrument', { instrument: 'felt' })
     expect(loaded.loaded).toBe('Felt')
-    expect(loaded.playing).toEqual({ id: FELT.id, name: 'Felt', here: true, memoryUsed: '2.0 MB', memoryBudget: '61.0 MB' })
+    expect(loaded.playing).toEqual({ id: FELT.id, name: 'Felt', here: true, memoryUsed: '2.0 MB', memoryBudget: '61.0 MB', keepsItsOwnEdits: false, soundsThatDifferFromLibrary: 0 })
     expect(host.log).toContain('load instrument Felt')
     expect((await call(host, 'load_instrument', { instrument: FELT.id })).playing.id).toBe(FELT.id)
   })

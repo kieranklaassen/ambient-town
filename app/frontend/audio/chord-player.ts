@@ -36,7 +36,8 @@ export interface ChordPlayerOptions {
    * speed to another, is not taken for one that jumped.
    */
   speed?: () => number
-  noteOn: (note: number, velocity: number) => void
+  /** `again`: the note was sounding a moment ago and the change of chord strikes it again (`ChordEmit`). */
+  noteOn: (note: number, velocity: number, again: boolean) => void
   noteOff: (note: number) => void
   /** Which of the four chords plays; -1 when none does. */
   onStep?: (step: number) => void
@@ -144,6 +145,11 @@ export class ChordPlayer {
     return roundOf(this.last.beat, this.engine.loopBeats(parameters))
   }
 
+  /** The pitch class of the chord that sounds now, read at the moment its notes start; null while none does. */
+  get chordRoot(): number | null {
+    return this.playing ? this.engine.chordRoot : null
+  }
+
   /** Starts with the first chord, or where the timeline is if it is playing. */
   start(): void {
     if (this.playing) return
@@ -221,8 +227,8 @@ export class ChordPlayer {
     return this.options.parametersAt?.(round) ?? this.parameters
   }
 
-  private readonly emit: ChordEmit = (_beat, note, velocity, on) => {
-    if (on) this.options.noteOn(note, velocity)
+  private readonly emit: ChordEmit = (_beat, note, velocity, on, again = false) => {
+    if (on) this.options.noteOn(note, velocity, again)
     else this.options.noteOff(note)
   }
 

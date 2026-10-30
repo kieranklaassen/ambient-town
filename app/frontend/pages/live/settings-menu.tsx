@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -8,10 +9,45 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText, type PlateLook } from '@kieranklaassen/live-mix/react'
 
 import AccountKeyField, { accountKeyLine, accountKeyLineInfo } from './account-key-field'
 import AccountNameField from './account-name-field'
+import {
+  APP_UPDATE_AUTOMATIC,
+  APP_UPDATE_DEED_LABEL,
+  APP_UPDATE_DEED_TITLE,
+  GENERAL_SECTION_INFO_WITH_UPDATES,
+  appCopyInfo,
+  appCopyName,
+  appUpdateAutomaticInfo,
+  appUpdateDeed,
+  appUpdateDeedInfo,
+  appUpdateErrorInfo,
+  appUpdateGroupInfo,
+  appUpdateInfo,
+  appUpdateLine,
+  appUpdateUnderWay,
+} from './app-update'
+import {
+  APP_PERMISSIONS,
+  APP_PRIVACY_ERROR_INFO,
+  APP_PRIVACY_GROUP_INFO,
+  APP_PRIVACY_HEADING,
+  APP_PRIVACY_REOPEN,
+  APP_PRIVACY_REOPEN_INFO,
+  GENERAL_SECTION_INFO_PERMISSIONS,
+  KEPT_OUT_ALLOW_INFO,
+  KEPT_OUT_REOPEN_INFO,
+  appPermissionDeed,
+  appPermissionDeedInfo,
+  appPermissionDeedLabel,
+  appPermissionInfo,
+  appPermissionKept,
+  appPermissionLine,
+  appPrivacyOffersReopen,
+  keptOutOfFolder,
+} from './app-privacy'
 import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
@@ -20,11 +56,15 @@ import { shortcutLabel } from './keymap'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
+import PlateLookSwitch from './plate-look'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
+import { TimeRows, type PieceTimeControls } from './time-controls'
 import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
 import type { AccountKey } from './use-account-key'
 import type { AccountName } from './use-account-name'
 import type { AgentKey } from './use-agent-key'
+import type { AppPrivacy } from './use-app-privacy'
+import type { AppUpdate } from './use-app-update'
 import type { Invitations } from './use-invitations'
 import type { OutsideAgent } from './use-outside-agent'
 import type { WatchedFolder } from './use-watched-folder'
@@ -59,7 +99,7 @@ function linkReceiveInfo(link: Pick<LinkSettings, 'on' | 'canReceive'>): string 
     return `This plug-in host was built before the app could take audio in over Link, so the channels other programs send are not offered as inputs. Run ${HOST_REBUILD_COMMAND} in the app folder and start the app again. Sending audio to Link works as it is.`
   }
   return infoText(
-    'A channel another Link program sends, Ableton Live for one, is listed among the input devices: under Input in the Audio section, and in the Mic tab. Picked and switched on, it is heard, recorded and painted with like a microphone.',
+    'A channel another Link program sends is listed among the input devices: under Input in the Audio section, and in the Mic tab. Picked and switched on, it is heard, recorded and painted with like a microphone.',
     !link.on && 'The channels show once Link is on: the Link cell in the transport.',
   )
 }
@@ -89,8 +129,12 @@ interface SettingsMenuProps {
   openAt?: { section: SettingsSection } | null
   scheme: Scheme
   onSchemeChange: (scheme: Scheme) => void
+  /** How the effects and the instruments are drawn, Studio or Flat; left out where there is nothing to choose. */
+  plates?: { look: PlateLook; drawn?: PlateLook; onChange: (look: PlateLook) => void }
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
+  /** How the piece is read, by time or by tempo, with its tempo, signature and grid; left out where there is no piece to set it on. */
+  time?: PieceTimeControls
   /** Where the Mac app is downloaded; null or left out in the desktop app, and where the site has none to hand out. */
   desktopApp?: DesktopApp | null
   /** The local bridge an agent outside the app comes in over. */
@@ -120,6 +164,14 @@ interface SettingsMenuProps {
   audio?: AudioSettings
   /** The folder whose recordings are listed under Local by themselves; left out anywhere but the desktop app. */
   watchedFolder?: WatchedFolder
+  /**
+   * What the Mac allows the app, in the Mac app: General has its rows, and a
+   * watched folder the Mac keeps the app out of has the two presses that get
+   * it in. Left out in a browser, and in the app anywhere but on a Mac.
+   */
+  appPrivacy?: AppPrivacy
+  /** Which copy of the app this is and whether there is a newer one; left out in a browser, and in an app with no updater. */
+  appUpdate?: AppUpdate
 }
 
 /** What the info view says of each size. */
@@ -134,13 +186,14 @@ const RESTARTS_INFO =
   'Inside another page the app starts again to be drawn larger. What is painted is kept, and the sound starts again with the next press.'
 
 /** The sections of the settings window, in the order its sidebar lists them. */
-export const SETTINGS_SECTIONS = ['look', 'audio', 'link', 'files', 'agent', 'account', 'general'] as const
+export const SETTINGS_SECTIONS = ['look', 'time', 'audio', 'link', 'files', 'agent', 'account', 'general'] as const
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
 /** What the sidebar calls each section. */
 export const SECTION_NAME: Record<SettingsSection, string> = {
   look: 'Look',
+  time: 'Time',
   audio: 'Audio',
   link: 'Link',
   files: 'Files',
@@ -152,6 +205,7 @@ export const SECTION_NAME: Record<SettingsSection, string> = {
 /** What the info view says each section holds. */
 const SECTION_INFO: Record<SettingsSection, string> = {
   look: 'The colours the whole page is drawn in and, on a touch screen, how large it is drawn.',
+  time: 'How this piece is read: in seconds, or by BPM in bars and beats on a grid, with its tempo, time signature and grid.',
   audio: 'The device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for.',
   link: 'What is shared with the other programs of an Ableton Link session: play and stop, and the master as audio.',
   files: 'The folder on this computer whose recordings are listed under Local by themselves.',
@@ -166,12 +220,14 @@ const WINDOW_HEIGHT = 360
 
 /** Which of the sections there is something to show in, given what the page handed the window. */
 export function settingsSections(has: {
+  time?: boolean
   audio: boolean
   link: boolean
   files: boolean
   account: boolean
 }): SettingsSection[] {
   return SETTINGS_SECTIONS.filter((section) => {
+    if (section === 'time') return has.time ?? false
     if (section === 'audio') return has.audio
     if (section === 'link') return has.link
     if (section === 'files') return has.files
@@ -385,12 +441,12 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
 }
 
 /**
- * The watched folder's rows, in the desktop app: which folder the app keeps
- * listing under Local by itself, picking one in the system's own folder
- * panel, and letting it go. The page is told the folder and what is in it;
- * the app's shell reads the files.
+ * The voice memos folder's rows, in the desktop app: which folder the app
+ * watches and keeps listing first under Local by itself, picking one in the
+ * system's own folder panel, and letting it go. The page is told the folder
+ * and what is in it; the app's shell reads the files.
  */
-function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
+function WatchedFolderRows({ watched, privacy }: { watched: WatchedFolder; privacy?: AppPrivacy }) {
   const { status } = watched
   const folder = status?.folder ?? null
   const trouble = watched.note !== null || (status?.error ?? null) !== null
@@ -399,11 +455,11 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
       <p
         className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
-          'Watched folder',
-          'A folder on this computer whose audio files are listed under Local by themselves: each time the app opens, and a new recording a moment after it is finished. Made for the folder the Mac’s Voice Memos records into. The files are read where they are and never changed.',
+          'Voice memos folder',
+          'The folder on this computer your voice memos are recorded into, such as the one the Mac’s Voice Memos uses. The app watches it and lists its recordings first under Local: each time the app opens, and a new one a moment after it is finished. The files are read where they are and never changed. Any other folder is added under Local, with Add folder.',
         )}
       >
-        Watched folder
+        Voice memos folder
       </p>
       <p
         className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${trouble ? 'text-al-danger' : 'text-al-muted'}`}
@@ -412,7 +468,7 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
         data-testid="watched-folder-status"
         data-watching={folder ? 'true' : 'false'}
         {...infoProps(
-          'Watched folder',
+          'Voice memos folder',
           watched.note ? 'The app did not answer the last press, so nothing was changed.' : watchedFolderInfo(status),
         )}
       >
@@ -453,6 +509,207 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
           Stop watching
         </button>
       )}
+      {privacy && keptOutOfFolder(privacy.status, status?.error ?? null) && <KeptOutRows privacy={privacy} />}
+    </>
+  )
+}
+
+/**
+ * Under a watched folder the Mac keeps the app out of: the press that opens
+ * System Settings where the app is let in, and the one that reopens the app,
+ * which is when the Mac lets it. The line above says the rest.
+ */
+function KeptOutRows({ privacy }: { privacy: AppPrivacy }) {
+  const label = appPermissionDeedLabel('files', 'settings')
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => void privacy.ask('files')}
+        disabled={privacy.busy}
+        className="al-tab w-full"
+        title="Open System Settings where the app is let into the folder"
+        data-testid="watched-folder-allow"
+        {...infoProps(label, KEPT_OUT_ALLOW_INFO)}
+      >
+        {label}
+      </button>
+      <button
+        type="button"
+        onClick={() => void privacy.reopen()}
+        disabled={privacy.busy}
+        className="al-tab w-full"
+        title="Quit the app and start it again, once it is allowed"
+        data-testid="watched-folder-reopen"
+        {...infoProps(APP_PRIVACY_REOPEN, KEPT_OUT_REOPEN_INFO)}
+      >
+        {APP_PRIVACY_REOPEN}
+      </button>
+    </>
+  )
+}
+
+/**
+ * What the Mac allows the app, in the Mac app: how the microphone and Full
+ * Disk Access stand, the press that fits each (the Mac asks, or System
+ * Settings opens where it is switched on) and, while something is not
+ * allowed, the press that reopens the app. The shell asks the Mac and opens
+ * System Settings; the page is told how things stand.
+ */
+function AppPrivacyRows({ privacy }: { privacy: AppPrivacy }) {
+  const { status } = privacy
+  const trouble = privacy.note ?? status?.error ?? null
+  return (
+    <>
+      <p
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps(APP_PRIVACY_HEADING, APP_PRIVACY_GROUP_INFO)}
+      >
+        {APP_PRIVACY_HEADING}
+      </p>
+      {APP_PERMISSIONS.map((permission) => {
+        const line = appPermissionLine(permission, status)
+        const deed = appPermissionDeed(permission, status)
+        if (line === null) return null
+        return (
+          <Fragment key={permission}>
+            <p
+              className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${appPermissionKept(permission, status) ? 'text-al-danger' : 'text-al-muted'}`}
+              role="status"
+              data-testid={`app-privacy-${permission}`}
+              data-state={status?.[permission] ?? ''}
+              {...infoProps(APP_PRIVACY_HEADING, appPermissionInfo(permission, status))}
+            >
+              {line}
+            </p>
+            {deed && (
+              <button
+                type="button"
+                onClick={() => void privacy.ask(permission)}
+                disabled={privacy.busy}
+                className="al-tab w-full"
+                title={deed === 'ask' ? 'Have the Mac ask whether the app may use it' : 'Open System Settings where it is switched on'}
+                data-testid={`app-privacy-${permission}-deed`}
+                data-deed={deed}
+                {...infoProps(appPermissionDeedLabel(permission, deed), appPermissionDeedInfo(permission, deed))}
+              >
+                {appPermissionDeedLabel(permission, deed)}
+              </button>
+            )}
+          </Fragment>
+        )
+      })}
+      {trouble && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+          role="status"
+          data-testid="app-privacy-error"
+          {...infoProps(
+            APP_PRIVACY_HEADING,
+            privacy.note ? 'The app did not answer the last press, so nothing was changed.' : APP_PRIVACY_ERROR_INFO,
+          )}
+        >
+          {trouble}
+        </p>
+      )}
+      {appPrivacyOffersReopen(status) && (
+        <button
+          type="button"
+          onClick={() => void privacy.reopen()}
+          disabled={privacy.busy}
+          className="al-tab w-full"
+          title="Quit the app and start it again, once it is allowed"
+          data-testid="app-privacy-reopen"
+          {...infoProps(APP_PRIVACY_REOPEN, APP_PRIVACY_REOPEN_INFO)}
+        >
+          {APP_PRIVACY_REOPEN}
+        </button>
+      )}
+    </>
+  )
+}
+
+/**
+ * The update's rows, in a desktop app that has an updater: which copy this
+ * is, how the update stands, the one press that fits (look now, open the
+ * page the newer build is downloaded from, restart with the one that is
+ * ready) and whether the app looks by itself. They are the app's counterpart
+ * of the browser's way to the Mac app. The shell asks the site and puts the
+ * newer build in; the page is told how it stands.
+ */
+function AppUpdateRows({ update }: { update: AppUpdate }) {
+  const { status } = update
+  const line = appUpdateLine(status)
+  const trouble = update.note ?? status?.error ?? null
+  const deed = appUpdateDeed(status)
+  // Until the app has answered, the switch reads as the app starts: looking by itself.
+  const automatic = status?.automatic ?? true
+  return (
+    <>
+      <p
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps('Updates', appUpdateGroupInfo(status))}
+      >
+        Updates
+      </p>
+      {status && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+          data-testid="app-update-copy"
+          {...infoProps('This copy', appCopyInfo(status.current))}
+        >
+          {appCopyName(status.current)}
+        </p>
+      )}
+      {line && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+          role="status"
+          data-testid="app-update-status"
+          data-state={status?.state ?? ''}
+          {...infoProps('Updates', appUpdateInfo(status))}
+        >
+          {line}
+        </p>
+      )}
+      {trouble && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+          role="status"
+          data-testid="app-update-error"
+          {...infoProps(
+            'Updates',
+            update.note ? 'The app did not answer the last press, so nothing was changed.' : appUpdateErrorInfo(status),
+          )}
+        >
+          {trouble}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => void update[deed]()}
+        disabled={update.busy || !status || appUpdateUnderWay(status)}
+        className="al-tab w-full"
+        title={APP_UPDATE_DEED_TITLE[deed]}
+        data-testid="app-update-deed"
+        data-deed={deed}
+        {...infoProps(APP_UPDATE_DEED_LABEL[deed], appUpdateDeedInfo(status))}
+      >
+        {APP_UPDATE_DEED_LABEL[deed]}
+      </button>
+      <button
+        type="button"
+        onClick={() => void update.setAutomatic(!automatic)}
+        aria-pressed={automatic}
+        disabled={!status}
+        className="al-tab w-full justify-between"
+        title="Whether the app asks the site for a newer version by itself"
+        data-testid="app-update-automatic"
+        {...infoProps(APP_UPDATE_AUTOMATIC, appUpdateAutomaticInfo(automatic))}
+      >
+        {APP_UPDATE_AUTOMATIC}
+        <span className={automatic ? 'text-al-control-value' : 'text-al-dim'}>{automatic ? 'On' : 'Off'}</span>
+      </button>
     </>
   )
 }
@@ -810,7 +1067,8 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
  * the desktop app, what is shared with a Link session; Files, there too, the
  * watched folder; Agent the outside agent and the agent's key; Account,
  * signed in, the name, the invitations and signing out; General the shortcut
- * sheet, the way to the Mac app and clearing the field. Every section is in
+ * sheet, the way to the Mac app, clearing the field and, in the desktop app,
+ * which copy it is and whether there is a newer one. Every section is in
  * the window from the moment it opens and only the picked one is shown, so
  * what is typed in a field stays there while another section is looked at.
  * The bar the cell sits in clips what hangs out of it, so the window is
@@ -823,7 +1081,9 @@ export default function SettingsMenu({
   openAt,
   scheme,
   onSchemeChange,
+  plates,
   onShortcuts,
+  time,
   desktopApp = null,
   outsideAgent,
   agentKey,
@@ -838,6 +1098,8 @@ export default function SettingsMenu({
   displaySize,
   audio,
   watchedFolder,
+  appPrivacy,
+  appUpdate,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -845,6 +1107,7 @@ export default function SettingsMenu({
   const [picked, setPicked] = useState<SettingsSection>('look')
 
   const sections = settingsSections({
+    time: time !== undefined,
     audio: audio !== undefined,
     link: link !== undefined,
     files: watchedFolder !== undefined,
@@ -945,6 +1208,20 @@ export default function SettingsMenu({
           Colour scheme
         </p>
         <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} className="al-bar" />
+        {plates && (
+          <>
+            <p
+              className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+              {...infoProps(
+                'Effects and instruments',
+                'The row below picks how the effects and the instruments are drawn: as boxes photographed from above, or flat. Nothing on them changes but the look. The choice is kept in this browser.',
+              )}
+            >
+              Effects and instruments
+            </p>
+            <PlateLookSwitch look={plates.look} drawn={plates.drawn} onLookChange={plates.onChange} className="al-bar" />
+          </>
+        )}
         {displaySize && (
           <>
             <p
@@ -979,6 +1256,7 @@ export default function SettingsMenu({
         )}
       </>
     ),
+    time: time && <TimeRows time={time} />,
     audio: audio && <AudioRows audio={audio} />,
     link: link && (
       <>
@@ -988,12 +1266,12 @@ export default function SettingsMenu({
           onClick={() => link.onStartStopSyncChange(!link.startStopSync)}
           aria-pressed={link.startStopSync}
           className="al-tab w-full justify-between"
-          title={`Play and Stop here start and stop Live and other Link apps that have Start Stop Sync on too, and theirs start and stop this.${link.on ? '' : ' It takes effect once Link is on (the Link cell in the transport).'}`}
+          title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${link.on ? '' : ' It takes effect once Link is on (the Link cell in the transport).'}`}
           data-testid="link-start-stop"
           {...infoProps(
             'Start and stop together',
             infoText(
-              'Play and Stop here start and stop Ableton Live and other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+              'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
               !link.on && 'It takes effect once Link is on: the Link cell in the transport.',
             ),
           )}
@@ -1010,14 +1288,14 @@ export default function SettingsMenu({
           className="al-tab w-full justify-between"
           title={
             link.audioError ??
-            `Link Audio: the master goes to the session as a channel named Main, on the beat, for Live to monitor or record.${link.on ? '' : ' It sends once Link is on (the Link cell in the transport).'}`
+            `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${link.on ? '' : ' It sends once Link is on (the Link cell in the transport).'}`
           }
           data-testid="link-audio"
           data-audio={link.audio}
           {...infoProps(
             'Send audio to Link',
             infoText(
-              'Link Audio: the master goes to the Link session as a channel named Main, on the beat, for Ableton Live to monitor or record.',
+              'Link Audio: the master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
               link.audioError !== null && `It is not sending: ${link.audioError}`,
               !link.on && 'It sends once Link is on: the Link cell in the transport.',
             ),
@@ -1039,7 +1317,7 @@ export default function SettingsMenu({
         </p>
       </>
     ),
-    files: watchedFolder && <WatchedFolderRows watched={watchedFolder} />,
+    files: watchedFolder && <WatchedFolderRows watched={watchedFolder} privacy={appPrivacy} />,
     agent: (
       <>
         <OutsideAgentRows agent={outsideAgent} />
@@ -1110,6 +1388,8 @@ export default function SettingsMenu({
         >
           Clear field
         </button>
+        {appUpdate && <AppUpdateRows update={appUpdate} />}
+        {appPrivacy && <AppPrivacyRows privacy={appPrivacy} />}
       </>
     ),
   }
@@ -1172,7 +1452,16 @@ export default function SettingsMenu({
                     className={`al-tab w-full ${id === section ? 'al-tab--on' : ''}`}
                     data-section={id}
                     data-testid={`settings-section-${id}`}
-                    {...infoProps(SECTION_NAME[id], infoText(SECTION_INFO[id], id === section && 'It is the section that shows.'))}
+                    {...infoProps(
+                      SECTION_NAME[id],
+                      infoText(
+                        // In an app with an updater General has no way to the Mac app, and has the update's rows.
+                        id === 'general' && appUpdate ? GENERAL_SECTION_INFO_WITH_UPDATES : SECTION_INFO[id],
+                        // And in the Mac app it has what the Mac allows the app.
+                        id === 'general' && appPrivacy && GENERAL_SECTION_INFO_PERMISSIONS,
+                        id === section && 'It is the section that shows.',
+                      ),
+                    )}
                   >
                     {SECTION_NAME[id]}
                   </button>

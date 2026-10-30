@@ -27,7 +27,7 @@ export const INFO_ABOUT: InfoEntry = {
 }
 
 /**
- * The info view, in the bottom left corner as in Ableton Live: the name of
+ * The info view, in the bottom left corner: the name of
  * the control under the pointer and a sentence or two on what it does. Every
  * control of the page carries its text (`infoProps`); the kit's knobs, faders
  * and devices bring their own.

@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
@@ -84,8 +84,6 @@ interface InstrumentRackProps {
   onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
-  /** Drawn between the instrument and its effects: the strip's audio connector. */
-  between?: ReactNode
   /** The channel as the person knows it, for the pickers' words. */
   channelLabel?: string
   /** Hearing a preset before it is loaded; left out, the picker's preset rows have no play cell. */
@@ -106,7 +104,6 @@ export default function InstrumentRack({
   made = null,
   onInstrumentChange,
   pluginCount = 0,
-  between = null,
   channelLabel = 'Keys',
   preview = null,
   effectPreview = null,
@@ -178,7 +175,6 @@ export default function InstrumentRack({
               data-testid="instrument-panel"
             />
           )}
-          {between}
           <EffectChain
             strip={live.synth}
             live={live}
@@ -201,7 +197,7 @@ export default function InstrumentRack({
             'Made instrument',
             made.missing
               ? 'The piece plays an instrument of your own making that is not here. The piece is whole all the same: the keys play the Zone Sampler\'s own tones until the instrument is back, or another is picked.'
-              : 'The piece plays an instrument of your own making through the Zone Sampler: its name, and how much of the sampler\'s memory its sounds take. The knobs beside it shape it; the instrument itself is at the head of Presets, under Made, where Edit sounds trims and fades its sounds.',
+              : 'The piece plays an instrument of your own making through the Zone Sampler: its name, and how much of the sampler\'s memory its sounds take. The knobs beside it shape it; the instrument itself is at the head of Presets, under Made, where Edit sounds trims and fades its sounds. An edit made there while this piece plays it stays in this piece until it is saved to the instrument, and the line says when the piece keeps edits of its own.',
           )}
         >
           {made.line}

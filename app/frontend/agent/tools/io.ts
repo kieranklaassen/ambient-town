@@ -34,7 +34,19 @@ import { LAYER_FADES_DB, type LayerFadeDb } from '@/pages/live/layer-fade'
 import { LINK_INPUT_REFUSALS } from '@/pages/live/live-input-settings'
 import { SECOND_INPUT_GAIN_MAX, secondInputDevices } from '@/pages/live/second-input'
 import { KEEP_SOURCES, keepLands, type KeepSource } from '@/pages/live/use-keep'
-import { SING_MODES, type SingMode } from '@/pages/live/use-sing'
+import {
+  HIT_GRIDS,
+  SING_FEELS,
+  SING_GRIDS,
+  SING_MODES,
+  SING_PITCHES,
+  type SingFeel,
+  type SingMode,
+  type SingPitch,
+} from '@/pages/live/use-sing'
+import { DYNAMICS_RANGE_DB } from '@/audio/sing-expression'
+import { VOICE_SOURCES, voiceCanMove, type VoiceSource } from '@/audio/voice-map'
+import { VOWEL_IDS, type VowelEnd } from '@/audio/vowel'
 
 import type { AgentHost } from '../host'
 import {
@@ -50,6 +62,7 @@ import {
   type AgentTool,
 } from '../tool'
 import { SOUND_ID, findSound, needEngine } from './shared'
+import { findControl } from './mapping'
 import { describeStroke } from './strokes'
 
 const CONTROL_ID = choice(
@@ -220,10 +233,19 @@ function describeTakes(host: AgentHost) {
     }))
 }
 
+/** What Keep and Record take of a voice that plays the Keys, as a tool says it. */
+const MICROPHONE_SAID = {
+  keys: 'in no take while the voice plays the Keys: keep_played keeps the notes the instrument played, and set_recording records them',
+  first: 'on the second input, which is out of the Mic channel while the voice plays the Keys: the first input is kept and recorded without it',
+  voice: 'kept and recorded as ever, beside the notes',
+} as const
+
 function describeRecording(host: AgentHost) {
   const state = host.state()
   return {
     recording: state.recording.state === 'recording' || state.recording.state === 'finishing',
+    // What a take is of: the live input, or the Keys while a voice plays them and is not kept too.
+    records: state.sing.plays && state.sing.takes === 'keys' ? 'what the voice plays on the Keys' : 'the live input',
     transport: state.transport,
     playheadSec: round(state.playheadSec, 2),
     takes: describeTakes(host),
@@ -249,9 +271,17 @@ function describeKeep(host: AgentHost) {
   }
 }
 
+/** One of the two vowels, as a tool says it: by name, or as the two resonances that were learned from the voice. */
+function describeVowel(end: VowelEnd) {
+  return typeof end === 'string' ? end : { learned: true, f1Hz: Math.round(end.f1), f2Hz: Math.round(end.f2) }
+}
+
 function describeSing(host: AgentHost) {
   const { sing, keep, input } = host.state()
   const hits = sing.mode === 'hits'
+  // The step a kept hit moves to: the hits' own step is a quarter of a beat.
+  const hitStepSec = sing.hitGrid > 0 ? (sing.gridSec * 4) / sing.hitGrid : 0
+  const part = (amount: number, to: string) => (amount < 1 ? `${Math.round(amount * 100)}% of the way ${to}` : to)
   return {
     on: sing.on,
     ...(sing.busy ? { opening: true } : {}),
@@ -259,10 +289,48 @@ function describeSing(host: AgentHost) {
     listensTo: input.second.enabled ? 'second input' : 'live input',
     mode: sing.mode,
     snap: sing.snap,
+    pitch: sing.pitch,
+    pull: round(sing.pull, 2),
+    grid: sing.grid,
+    hitGrid: sing.hitGrid,
+    tight: round(sing.tight, 2),
+    feel: sing.feel,
+    dynamics: round(sing.dynamics, 2),
+    playNotes: sing.notes,
     keepVoice: sing.voice,
+    vowelFrom: describeVowel(sing.vowelFrom),
+    vowelTo: describeVowel(sing.vowelTo),
+    ...(sing.learning ? { learning: sing.learning === 'from' ? 'waiting for the first vowel' : 'waiting for the second vowel' } : {}),
+    // The knobs the voice moves, and over what part of each one's travel.
+    moves: sing.moves.map((move) => ({
+      source: move.source,
+      control: move.key,
+      name: move.label,
+      from: round(move.range.from, 2),
+      to: round(move.range.to, 2),
+      // Its effect or its channel was removed: it moves nothing until the knob is back.
+      ...(move.gone ? { gone: true } : {}),
+    })),
+    ...(sing.picking ? { picking: sing.picking } : {}),
+    // The voice plays the Keys now: what Voice in the Play block of the Keys says, and switches.
+    playsKeys: sing.plays,
+    // What Keep and Record take of the microphone while it does.
+    ...(!hits && sing.notes ? { microphone: MICROPHONE_SAID[sing.takes] } : {}),
     plays: hits
-      ? `slices of the voice, ${sing.snap ? `each moved to the nearest step of ${round(sing.gridSec, 3)} s` : 'where they fell'}`
-      : `the instrument under the keys, ${sing.snap ? "each note taken to the piece's key" : 'each note the nearest key'}`,
+      ? `slices of the voice, ${
+          sing.hitGrid > 0
+            ? `each moved ${part(sing.tight, `to the nearest step of ${round(hitStepSec, 3)} s`)}`
+            : 'where they fell'
+        }`
+      : !sing.notes
+        ? 'no notes: the voice only moves its knobs'
+        : `the instrument under the keys, ${
+            sing.pitch === 'free'
+              ? 'each note where it was sung'
+              : sing.pitch === 'key'
+                ? `each note taken ${part(sing.pull, "to the piece's key")}`
+                : `each note ${sing.pull < 1 ? `taken ${part(sing.pull, 'to the nearest key')}` : 'the nearest key'}`
+          }`,
     keepFrom: keep.source,
     // What it heard in the last seconds, oldest first: how long ago each began.
     heard: {
@@ -271,8 +339,15 @@ function describeSing(host: AgentHost) {
         name: sung.name,
         agoSec: round(sung.agoSec, 2),
         ...(sung.durationSec === null ? { sounding: true } : { durationSec: round(sung.durationSec, 2) }),
+        loud: round(sung.loud, 2),
       })),
       hits: sing.heard.hits.map((hit) => ({ sound: hit.band, agoSec: round(hit.agoSec, 2) })),
+      // The voice now: how loud (0 to 1 of its own range) and where its vowel stands between the two (0 to 1).
+      loudness: round(sing.heard.loudness, 2),
+      vowel: sing.heard.vowel === null ? null : round(sing.heard.vowel, 2),
+      ...(sing.heard.formants
+        ? { formants: { f1Hz: Math.round(sing.heard.formants.f1), f2Hz: Math.round(sing.heard.formants.f2) } }
+        : {}),
     },
     ...(sing.note ? { note: sing.note } : {}),
   }
@@ -319,7 +394,7 @@ export const ioTools: AgentTool[] = [
     name: 'get_live_input',
     title: 'Read the live input',
     description:
-'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run). In the desktop app with Ableton Link on (set_link), the audio channels other Link programs send (Ableton Live 12.4 or later, for one) are listed after the hardware inputs, marked kind "link" with the channel and the program that sends it. One marked announced has just appeared, and the top bar offers it to the person with a press that does what set_input_source and then set_live_input do. While the input is set to one, link says how it stands (playing, opening, waiting and what for, or off) and delayMs how far behind its sender it plays, and its takes are movedEarlierBy "link": placed by the beat Link carries, exactly, with nothing measured. second is a second device playing in beside the first on the same channel (set_second_input): whether it is on, its device, channels and own level, and how it stands.',
+'The live input as its panel shows it: on or off, the device and the devices there are to choose from, which channels are used, monitoring, level and pan, how takes are recorded (with the input\'s effects or not, how far earlier layers fade each pass, how far a take is moved earlier to sit where it was played), and the latency figures (the audio context\'s own, and the measured round trip once measure_latency has run). In the desktop app with Ableton Link on (set_link), the audio channels other Link programs send are listed after the hardware inputs, marked kind "link" with the channel and the program that sends it. One marked announced has just appeared, and the top bar offers it to the person with a press that does what set_input_source and then set_live_input do. While the input is set to one, link says how it stands (playing, opening, waiting and what for, or off) and delayMs how far behind its sender it plays, and its takes are movedEarlierBy "link": placed by the beat Link carries, exactly, with nothing measured. second is a second device playing in beside the first on the same channel (set_second_input): whether it is on, its device, channels and own level, and how it stands.',
     area: 'input',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -437,7 +512,7 @@ export const ioTools: AgentTool[] = [
     name: 'set_recording',
     title: 'Record the live input',
     description:
-      'Starts or stops recording the live input onto the timeline: the record button (F9, as in Ableton Live). Starting opens the input if it is off (the first time, the browser asks the person for the microphone), runs the loop if it is not running, and records from where the playhead is. Each time the loop comes round, what was played lands as a take: a new sound (source "take" in list_sounds) with a stroke of its own on free rows, and the next pass is recorded over it. Both work while the loop plays and neither stops, restarts or moves it. Stopping ends the take where the playhead is and leaves the loop playing; that last take lands a moment later, so read list_sounds again for it. Recording stays on when the playhead is moved, the loop or the tempo changes, or Link pulls the field into step: the layer in hand ends there and the next starts where the playhead is. Only this, the record button or stopping the transport ends it. What was played into the input with nothing recording can still be kept: keep_played. What is recorded is what the person plays into the input: you cannot play into it. A pass with nothing played into it is not kept.',
+      'Starts or stops recording the live input onto the timeline: the record button (F9). Starting opens the input if it is off (the first time, the browser asks the person for the microphone), runs the loop if it is not running, and records from where the playhead is. Each time the loop comes round, what was played lands as a take: a new sound (source "take" in list_sounds) with a stroke of its own on free rows, and the next pass is recorded over it. While a voice plays the Keys and is not kept too (set_sing: playsKeys, with keepVoice off), a take is of what the instrument plays, laid where it was sung, and not of the microphone; records says which it is now. Both work while the loop plays and neither stops, restarts or moves it. Stopping ends the take where the playhead is and leaves the loop playing; that last take lands a moment later, so read list_sounds again for it. Recording stays on when the playhead is moved, the loop or the tempo changes, or Link pulls the field into step: the layer in hand ends there and the next starts where the playhead is. Only this, the record button or stopping the transport ends it. What was played into the input with nothing recording can still be kept: keep_played. What is recorded is what the person plays into the input: you cannot play into it. A pass with nothing played into it is not kept.',
     area: 'input',
     input: object({ recording: boolean('Record (true), or stop recording (false).') }, ['recording']),
     needsAudio: true,
@@ -465,7 +540,7 @@ export const ioTools: AgentTool[] = [
     name: 'keep_played',
     title: 'Keep what was just played',
     description:
-      'Keeps what just sounded as strokes, after the fact: the Keep button (Mod+Shift+C, Capture MIDI in Ableton Live), or a press on a section drawn on the timeline. Nothing has to be armed: what is played always runs into a buffer that holds the last pass of the loop (32 seconds at 120 bpm). By default that is everything played by hand: what the keys play, your note_on and play_notes and the chords included, after the instrument\'s effects, and beside it the live input while it is on, each as takes of its own ("Keys 3", "Input 4"). What is held is drawn on the timeline as it is played, the sound and the notes, cut into sections wherever the playing paused: no key down for 2 seconds on the keys, 2 seconds of silence on the input, where silence is measured against the input\'s own hiss (sections in set_keep_source and here, each with the channel it is from). Without at this keeps everything that is drawn, each section as a take of its own (source "take" in list_sounds); with at (a time on the loop in seconds) only the section drawn there, the input\'s or the keys\' when from names one. While a take is being recorded (set_recording) the input is not held here as well: the take keeps it. While the loop runs a take\'s strokes land where the playhead was as each note sounded, two strokes when the section ran past the end of the loop; with the loop stopped only the newest section is held and it lands at the playhead. Sections whose sound runs into each other overlap by a fifth of a second and fade across, so kept together they play what was played. Sound that is still ringing is waited for, up to 8 seconds, until it dies away or the next note is struck, so call this after the notes have ended. From "strokes" or "mix" (set_keep_source) the last pass becomes one take that is made the brush, and no stroke is laid: it would play over the strokes it was made from. It is audio, so it cannot be re-voiced afterwards; create_sound keeps notes as a recipe instead. Fails when nothing sounded on the channel in the last pass, or no section is drawn at that time.',
+      'Keeps what just sounded as strokes, after the fact: the Keep button (Mod+Shift+C), or a press on a section drawn on the timeline. Nothing has to be armed: what is played always runs into a buffer that holds the last pass of the loop (32 seconds at 120 bpm). By default that is everything played by hand: what the keys play, your note_on and play_notes and the chords included, after the instrument\'s effects, and beside it the live input while it is on, each as takes of its own ("Keys 3", "Input 4"). A voice that plays the Keys (set_sing: playsKeys) is the exception: it is kept as the notes it played and not as the microphone beside them, unless keepVoice is on or Keep is pointed at "input". What is held is drawn on the timeline as it is played, the sound and the notes, cut into sections wherever the playing paused: no key down for 2 seconds on the keys, 2 seconds of silence on the input, where silence is measured against the input\'s own hiss (sections in set_keep_source and here, each with the channel it is from). Without at this keeps everything that is drawn, each section as a take of its own (source "take" in list_sounds); with at (a time on the loop in seconds) only the section drawn there, the input\'s or the keys\' when from names one. While a take is being recorded (set_recording) the input is not held here as well: the take keeps it. While the loop runs a take\'s strokes land where the playhead was as each note sounded, two strokes when the section ran past the end of the loop; with the loop stopped only the newest section is held and it lands at the playhead. Sections whose sound runs into each other overlap by a fifth of a second and fade across, so kept together they play what was played. Sound that is still ringing is waited for, up to 8 seconds, until it dies away or the next note is struck, so call this after the notes have ended. From "strokes" or "mix" (set_keep_source) the last pass becomes one take that is made the brush, and no stroke is laid: it would play over the strokes it was made from. It is audio, so it cannot be re-voiced afterwards; create_sound keeps notes as a recipe instead. Fails when nothing sounded on the channel in the last pass, or no section is drawn at that time.',
     area: 'input',
     input: object({
       at: number('A time on the loop, in seconds: keeps only the section drawn there. Left out, every section.', { minimum: 0 }),
@@ -507,21 +582,154 @@ export const ioTools: AgentTool[] = [
     name: 'set_sing',
     title: 'Sing it in: notes or hits from the voice',
     description:
-      'Sing, in the Record panel beside Input (the chain of the Mic): the person hums, sings or whistles into the live input and it becomes music, or makes mouth sounds and they become percussion. on switches the listening on or off; on opens the live input if it is off, as Record does (the first time, the browser asks the person for the microphone), and fails with the reason when there is none. mode "voice": the pitch of one voice is followed, and where it settles a note plays the instrument under the keys, through its effects; a slide between two notes is nobody\'s note and vibrato is sung through. mode "hits": sounds like "boom", "ka" and "tss" are found as hits and sorted by their sound into low, mid and high. snap, in voice, takes each note to the piece\'s key (set_play_tools sets it; off, the nearest key of the keyboard); in hits it moves each kept hit to the nearest step of the grid, a quarter of a beat. keepVoice, in voice, has keep_sung keep the voice itself too. Without arguments it only reports: how Sing stands and what it heard in the last seconds (heard.notes with each note\'s number and name, heard.hits with each sound). While a second input device plays in (set_second_input) Sing listens to that one alone, as it comes in, a voice over or not: the voice\'s microphone, and not the instrument on the first; listensTo says which. What is sung is the person\'s: you cannot sing into the input. Nothing is on the timeline until it is kept: keep_sung. The choices are kept in the browser, not in the piece. With speakers the microphone hears the instrument too, so headphones are better.',
+      'Sing, in the Record panel beside Input (the chain of the Mic): the person hums, sings or whistles into the live input and it becomes music, or makes mouth sounds and they become percussion. on switches the listening on or off; on opens the live input if it is off, as Record does (the first time, the browser asks the person for the microphone), and fails with the reason when there is none. on true with mode "voice" and playNotes true is the voice playing the Keys: Voice, in the Play block of the Keys chain, is the same switch, and playsKeys says how it stands. While it does, the microphone itself is in no take unless keepVoice is on: keep_played keeps the notes the instrument played, and set_recording records them in place of the input (microphone says which). mode "voice": the pitch of one voice is followed, and where it settles a note plays the instrument under the keys, through its effects; a slide between two notes is nobody\'s note and vibrato is sung through. mode "hits": sounds like "boom", "ka" and "tss" are found as hits and sorted by their sound into low, mid and high. How much is quantized, in voice: pitch says what a note is pulled to ("key": the nearest note of the piece\'s key, which set_play_tools sets; "keys": the nearest key of the keyboard; "free": nothing, it sounds where it was sung, between two keys too), pull how far (1 all the way, 0.5 half way, 0 not at all), grid the step a note sung a little ahead of it waits for while the piece plays (steps in a beat: 1, 2 or 4; 0 for none; a note sung after its step plays at once), and tight how far it goes to that step. In hits, hitGrid is the step each kept hit is moved to (2 or 4 in a beat, 0 for none) and tight how far. snap is the one switch these once were: in voice true is pitch "key" and false "keys"; in hits true is the grid and false none. feel says how readily a turn of the voice is a new note: "quick" finds short ornaments, "steady" holds through a wide vibrato and an unsure pitch, "even" is between. dynamics is how much the loudness of the voice is in how loud a note plays (0: every note the same; 1: the softest ' +
+      DYNAMICS_RANGE_DB +
+      ' dB down), measured against the voice\'s own range. playNotes false has the voice play no notes and only move the knobs it was given (map_voice). keepVoice, in voice, keeps the voice itself too: keep_sung lays it as a take beside the notes, and keep_played and set_recording take the microphone as ever. vowelFrom and vowelTo are the two vowels a knob given to the vowel goes between (oo, oh, ah, eh, ee): two different ones, and one alone set to the vowel the other has turns the two round. learn true takes them from the person\'s own voice instead, as they hold one vowel and then another with Sing listening in voice (give on true with it if Sing is off; learn false stops waiting). Without arguments it only reports: how Sing stands, the knobs the voice moves, and what it heard in the last seconds (heard.notes with each note\'s number, name and how loud it was sung, heard.hits with each sound, heard.loudness and heard.vowel as the voice stands now). While a second input device plays in (set_second_input) Sing listens to that one alone, as it comes in, a voice over or not: the voice\'s microphone, and not the instrument on the first; listensTo says which. While that voice plays the Keys with keepVoice off, the second device is out of the Mic channel, so the first is heard, kept and recorded without it. What is sung is the person\'s: you cannot sing into the input. Nothing is on the timeline until it is kept: keep_sung. The choices are kept in the browser, not in the piece. With speakers the microphone hears the instrument too, so headphones are better.',
     area: 'input',
     input: object({
       on: boolean('Listen to the live input (true), or stop listening (false).'),
       mode: choice('What is listened for: a sung line that plays the instrument, or mouth percussion.', SING_MODES),
-      snap: boolean('Voice: notes go to the key of the piece. Hits: kept hits go onto the grid.'),
-      keepVoice: boolean('Voice: keep_sung keeps the voice itself too, as a take beside the notes.'),
+      pitch: choice('Voice: what each note is pulled to. The piece\'s key, the nearest key of the keyboard, or nothing.', SING_PITCHES),
+      pull: number('Voice: how far each note is pulled, 0 (it stays where it was sung) to 1 (all the way).', { minimum: 0, maximum: 1 }),
+      grid: choice('Voice: the step a note waits for, as steps in a beat; 0 for none.', SING_GRIDS),
+      hitGrid: choice('Hits: the step a kept hit is moved to, as steps in a beat; 0 for none.', HIT_GRIDS),
+      tight: number('How far a note or a hit goes to its step, 0 to 1.', { minimum: 0, maximum: 1 }),
+      snap: boolean('The one switch. Voice: notes go to the key of the piece (true) or the nearest key (false). Hits: kept hits go onto the grid.'),
+      feel: choice('Voice: how readily a turn of the voice is a new note.', SING_FEELS),
+      dynamics: number('Voice: how much the loudness of the voice is in how loud a note plays, 0 to 1.', { minimum: 0, maximum: 1 }),
+      playNotes: boolean('Voice: sung notes play the instrument (true), or the voice only moves its knobs (false).'),
+      keepVoice: boolean('Voice: the voice itself is kept and recorded too, beside the notes (true). False, the microphone is in no take while it plays the Keys.'),
+      vowelFrom: choice('The vowel at which a knob the vowel moves stands at the start of its range.', VOWEL_IDS),
+      vowelTo: choice('The vowel at which it stands at the end of its range.', VOWEL_IDS),
+      learn: boolean('Take the two vowels from the person\'s voice: true waits for them to hold one, then another; false stops waiting.'),
     }),
-    run: async (args: { on?: boolean; mode?: SingMode; snap?: boolean; keepVoice?: boolean }, host) => {
+    run: async (
+      args: {
+        on?: boolean
+        mode?: SingMode
+        pitch?: SingPitch
+        pull?: number
+        grid?: number
+        hitGrid?: number
+        tight?: number
+        snap?: boolean
+        feel?: SingFeel
+        dynamics?: number
+        playNotes?: boolean
+        keepVoice?: boolean
+        vowelFrom?: string
+        vowelTo?: string
+        learn?: boolean
+      },
+      host,
+    ) => {
       if (args.on === true) needEngine(host)
-      const change = { on: args.on, mode: args.mode, snap: args.snap, voice: args.keepVoice }
+      const { learn, playNotes, keepVoice, ...rest } = args
+      // What cannot be done is said before anything is changed.
+      const now = host.state().sing
+      if (args.vowelFrom !== undefined && args.vowelFrom === args.vowelTo) {
+        fail('vowelFrom and vowelTo are the same vowel: a knob goes from one to the other, so give two. One alone, set to the vowel the other has, turns the two round.')
+      }
+      if (learn === true) {
+        if (args.on === false) fail('Learn listens to the voice: it cannot begin as Sing is switched off. Leave on out, or give on true.')
+        if ((args.mode ?? now.mode) !== 'voice') fail('Learn listens to a sung vowel: set mode "voice". Hits have no vowel.')
+        if (args.on !== true && !now.on) fail('Learn listens to the voice: give on true with it, so that Sing is listening.')
+      }
+      const change = { ...rest, notes: playNotes, voice: keepVoice }
       if (Object.values(change).some((value) => value !== undefined)) await host.setSing(change)
       await host.settle()
-      const { sing } = host.state()
-      if (args.on === true && !sing.on) fail(`Sing was not switched on: ${sing.note ?? 'the live input is not on'}`)
+      if (args.on === true && !host.state().sing.on) {
+        fail(`Sing was not switched on: ${host.state().sing.note ?? 'the live input is not on'}`)
+      }
+      if (learn === true) {
+        if (!host.learnVowels()) {
+          await host.settle()
+          fail(`Learn did not begin: ${host.state().sing.note ?? 'Sing is not listening for a voice.'}`)
+        }
+      } else if (learn === false) {
+        host.stopLearningVowels()
+      }
+      await host.settle()
+      return describeSing(host)
+    },
+  },
+  {
+    name: 'map_voice',
+    title: 'Give a knob to the voice',
+    description:
+      'Gives a knob or a fader to the voice, so that singing moves it as a hand on a mod wheel would: Moves, in Sing. source "vowel" follows the vowel the person shapes, from vowelFrom (the knob at the start of its range) to vowelTo (at the end), so singing from O to A opens a filter; source "loudness" follows how loud they sing, from no voice to their loudest. control names the knob by its id from get_map (controls: true lists them): an effect\'s parameter ("device:<id>:<parameter>"), the instrument\'s, a mixer fader or pan ("strip:synth:level"), the master, the reverb, a dial of the performance ("macro:perform.tone"). A button has no position and a switch (mute, solo, the microphone\'s monitor) only two: both are refused. from and to say over what part of its travel the knob is moved, as shares of it (0 to 1; to below from turns it the other way); with neither, from where the knob stands now to the top of its travel. Giving a knob that the source already moves sets its range. filter true (vowel only, no control) is Add a filter: a low-pass is put after the effects of the Keys, closed to a dark sound, and its frequency is the vowel\'s, one undo step for the filter; it is refused while the vowel already moves a filter on the Keys. pick true starts Pick a knob for the person instead: every knob and fader is boxed and the next one they click is the source\'s (pick false leaves it; voice mode only). A source may move several knobs; a knob has one source. A knob the voice moved stays where the voice left it and is saved there with the piece, but where the voice puts it is no undo step: undo goes to the last edit made by hand or by you. The knobs are kept in the browser, not in the piece, and only move while Sing listens in voice (set_sing). A knob that is no longer in the piece (its effect was removed) is listed with gone true: it moves nothing, and is the voice\'s again if an undo brings it back, or if an effect added later is given the same id; unmap_voice takes it off. Without control, filter or pick it only reports.',
+    area: 'input',
+    input: object(
+      {
+        source: choice('What of the voice moves the knob: the vowel it shapes, or how loud it is.', VOICE_SOURCES),
+        control: string('The knob or fader, by the id get_map gives it: "device:<id>:<parameter>", "strip:synth:level", "macro:perform.tone".'),
+        from: number('Where the knob stands at the first vowel, or with no voice, as a share of its travel.', { minimum: 0, maximum: 1 }),
+        to: number('Where the knob stands at the second vowel, or at the loudest, as a share of its travel.', { minimum: 0, maximum: 1 }),
+        filter: boolean('Vowel only: add a low-pass filter to the Keys and give its frequency to the vowel.'),
+        pick: boolean('Start Pick a knob for the person (true): the next knob they click is the source\'s. false leaves it.'),
+      },
+      ['source'],
+    ),
+    run: async (
+      args: { source: VoiceSource; control?: string; from?: number; to?: number; filter?: boolean; pick?: boolean },
+      host,
+    ) => {
+      const asked = [args.control !== undefined, args.filter === true, args.pick !== undefined].filter(Boolean).length
+      if (asked > 1) fail('Give control (a knob by its id), filter: true, or pick, one of the three.')
+      if (args.control === undefined && (args.from !== undefined || args.to !== undefined)) {
+        fail(
+          args.filter === true
+            ? 'from and to are the range of a knob that is named: the filter is added with a range of its own. Give its frequency as the control afterwards to set another.'
+            : 'from and to are the range of a knob: give its control too.',
+        )
+      }
+      if (args.filter === true) {
+        if (args.source !== 'vowel') fail('The filter is for the vowel: source "vowel".')
+        needEngine(host)
+        const why = await host.addVowelFilter()
+        if (why !== null) fail(`${why} add_effect with deviceId "filter" on the instrument, then map_voice with its frequency as the control, does the same by hand; set_sing lists the knobs the vowel moves.`)
+      } else if (args.pick !== undefined) {
+        if (args.pick && host.state().sing.mode !== 'voice') fail('Pick a knob is for Voice: Hits follows no voice. set_sing with mode "voice" first.')
+        host.pickVoiceKnob(args.pick ? args.source : null)
+      } else if (args.control !== undefined) {
+        const target = findControl(host, args.control)
+        if (!voiceCanMove(target.target)) {
+          fail(`"${args.control}" has no position for the voice to move: it is a button or a switch. Give a knob or a fader.`)
+        }
+        const had = host.state().sing.moves.find((move) => move.key === args.control && move.source === args.source)
+        const range =
+          args.from === undefined && args.to === undefined
+            ? undefined
+            : { from: args.from ?? had?.range.from ?? 0, to: args.to ?? had?.range.to ?? 1 }
+        // A knob the source moves already keeps its range unless one is said.
+        if (!had) host.mapVoice(args.source, target, range)
+        else if (range) host.setVoiceRange(target.target, range)
+      }
+      await host.settle()
+      return describeSing(host)
+    },
+  },
+  {
+    name: 'unmap_voice',
+    title: 'Take a knob off the voice',
+    description:
+      'Takes a knob off the voice (map_voice): the × beside it under Moves, in Sing. With control, that knob, also one that is listed as gone; with source and no control, every knob of that source; with neither, every knob the voice moves. The knob stays where the voice left it.',
+    area: 'input',
+    input: object({
+      source: choice('Take every knob off this source of the voice.', VOICE_SOURCES),
+      control: string('The knob to take off, by its id as set_sing lists it under moves.'),
+    }),
+    run: async (args: { source?: VoiceSource; control?: string }, host) => {
+      if (args.control !== undefined) {
+        const move = host
+          .state()
+          .sing.moves.find((one) => one.key === args.control && (args.source === undefined || one.source === args.source))
+        if (!move) fail(`The voice does not move "${args.control}"${args.source ? ` by its ${args.source}` : ''}. set_sing lists the knobs it moves under moves.`)
+        host.unmapVoice(move.target)
+      } else {
+        host.clearVoice(args.source)
+      }
+      await host.settle()
       return describeSing(host)
     },
   },
@@ -529,7 +737,7 @@ export const ioTools: AgentTool[] = [
     name: 'keep_sung',
     title: 'Keep what was sung',
     description:
-      'Keeps what was just sung with Sing (set_sing) as strokes on the timeline: Keep in the Record panel. In voice it keeps what the instrument played from the sung notes, each phrase of the last pass of the loop as a take ("Keys 3") with its stroke where it was sung, moved earlier by the moment the pitch took to settle; with keepVoice on the voice itself lands beside it ("Input 4"). In hits it keeps each phrase of mouth sounds as a take of slices ("Hits 5"): one short slice of the voice for each hit, a thump the longest and a hiss the shortest, cut hard with silence between, on the grid when snap is on. One undo step. Sound that still rings is waited for, up to 8 seconds. It is audio once kept, a take like any other (source "take" in list_sounds). keep_played keeps everything played instead, the voice as it came in. Fails when nothing was sung in the last pass, or when Keep was listening to strokes or the mix (it is pointed at everything played then: sing again).',
+      'Keeps what was just sung with Sing (set_sing) as strokes on the timeline: Keep in the Record panel. In voice it keeps what the instrument played from the sung notes, each phrase of the last pass of the loop as a take ("Keys 3") with its stroke where it was sung, moved earlier by the moment the pitch took to settle; with keepVoice on the voice itself lands beside it ("Input 4"). In hits it keeps each phrase of mouth sounds as a take of slices ("Hits 5"): one short slice of the voice for each hit, a thump the longest and a hiss the shortest, cut hard with silence between, on the grid when snap is on. One undo step. Sound that still rings is waited for, up to 8 seconds. It is audio once kept, a take like any other (source "take" in list_sounds). keep_played keeps everything played instead: in voice the same notes, and the voice as it came in only with keepVoice on. Fails when nothing was sung in the last pass, or when Keep was listening to strokes or the mix (it is pointed at everything played then: sing again).',
     area: 'input',
     input: NO_ARGUMENTS,
     needsAudio: true,
@@ -675,7 +883,7 @@ export const ioTools: AgentTool[] = [
     name: 'export_audio',
     title: 'Export to a file',
     description:
-      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last), loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav) or fade-out (starts on the first pass; after the last the piece plays on into the next while the file is turned down to silence over fadeSec seconds, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}, ${BOUNCE_FADE_SEC} unless set, and ends there: a file with an ending, its passes and the fade long). fadeIn is how a one shot or a fade-out comes in: off (as the piece is), whole (the file comes up from silence on one fade) or layers (the piece builds up: what is painted is cut in three by height, and the back of the field comes in first, then the front, then the middle, each on a slow fade of its own, held notes and chords with the first), over fadeInSec seconds, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}, ${FADE_IN_SEC} unless set and never longer than the passes; it adds no length, and a loop has none. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (one loop of the field each, at its tempo and its length; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all, and get_state().export.maxPasses says how many), always from the piece's first pass. With Realign on (set_realign) the sounds slide apart, and a loop repeats as the piece does only when its passes are a multiple of get_state().export.meetsAfterPasses; at another length it still repeats without a gap, and the piece starts over at its edge. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. With the Master limiter's Auto gain on (a new piece has it on), the file is turned up by one gain from its first sample to its last, the lowest the limiter comes to in one listen of the whole render, so it does not start loud and come down as a first listen would; autoGainDb says how far. A short passage far louder than the rest, after the first seconds, is turned down by the limiter in the file as it is live; a lower Auto gain leaves it alone. A render that writes an mp3 is then held at ${LOSSY_PEAK_CEILING_DB} dB where the limiter's ceiling is higher, since encoding lifts peaks. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips or when a sound that could not be read (a take the browser no longer keeps, a file that is gone) is silent in it: such a sound does not stop an export. The warning also says where an effect's Listen is on (the Tamer's): Listen is kept with the piece, and the file then holds only what that effect takes away there; set listen to 0 with update_effect and export again for the sound itself.`,
+      `Renders the timeline, through the same mixer and effects, and hands the file to the person's browser as a download: the export panel in the header, whose choices this sets; what is left out is as the panel has it. format is wav (24-bit, the render as it is), mp3 (${MP3_BITRATE_KBPS} kbps, a small file to pass on) or both, from one render. shape is one-shot (starts on the first pass, the tail rings out after the last), loop (the piece is played through once first so what rings on lies under the start, and the file ends on the loop's edge: it repeats without a gap, and exactly so as a wav) or fade-out (starts on the first pass; after the last the piece plays on into the next while the file is turned down to silence over fadeSec seconds, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}, ${BOUNCE_FADE_SEC} unless set, and ends there: a file with an ending, its passes and the fade long). fadeIn is how a one shot or a fade-out comes in: off (as the piece is), whole (the file comes up from silence on one fade) or layers (the piece builds up: what is painted is cut in three by height, and the back of the field comes in first, then the front, then the middle, each on a slow fade of its own, held notes and chords with the first), over fadeInSec seconds, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}, ${FADE_IN_SEC} unless set and never longer than the passes; it adds no length, and a loop has none. passes is how many times round the loop the file holds, 1 to ${MAX_EXPORT_PASSES} (one loop of the field each, at its tempo and its length; a long piece has room for fewer, ${MAX_EXPORT_SEC / 60} minutes in all, and get_state().export.maxPasses says how many), always from the piece's first pass. With Repeats set to a time or never (set_realign) the sounds slide apart, and a loop repeats as the piece does only when its passes are a multiple of get_state().export.meetsAfterPasses; at another length it still repeats without a gap, and the piece starts over at its edge. Over several passes the strokes left to chance come and go and drifting chords move on exactly as they do live, the same in every export for one seed (set_seed). Held (latched) notes and playing chords are in the file. With the Master limiter's Auto gain on (a new piece has it on), the file is turned up by one gain from its first sample to its last, the lowest the limiter comes to in one listen of the whole render, so it does not start loud and come down as a first listen would; autoGainDb says how far. A short passage far louder than the rest, after the first seconds, is turned down by the limiter in the file as it is live; a lower Auto gain leaves it alone. A render that writes an mp3 is then held at ${LOSSY_PEAK_CEILING_DB} dB where the limiter's ceiling is higher, since encoding lifts peaks. Returns the file names, the length, the loudness (LUFS) and true peak of what was written, and a warning when it clips or when a sound that could not be read (a take the browser no longer keeps, a file that is gone) is silent in it: such a sound does not stop an export. The warning also says where an effect's Listen is on (the Tamer's): Listen is kept with the piece, and the file then holds only what that effect takes away there; set listen to 0 with update_effect and export again for the sound itself.`,
     area: 'input',
     input: object({
       format: choice('The files to write.', EXPORT_FORMATS.map((format) => format.value)),

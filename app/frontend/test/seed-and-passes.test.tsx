@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The controls of the seed and the counted passes: the Seed field and Reseed in
+// The controls of the seed and the counted passes: the Seed field and New seed in
 // the header, the pass count in the transport, Sounds in the paint toolbar,
 // and a stroke drawn faint on a pass it sits out. The passes of an export
 // are in the export panel (export.test.tsx).
@@ -8,7 +8,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,7 +17,7 @@ import { NO_VIBE } from '@/audio/vibes'
 import PaintToolbar from '@/pages/live/paint-toolbar'
 import { TOOL_HINTS } from '@/pages/live/paint-tools'
 import { SeedControl } from '@/pages/live/seed-control'
-import TimelineClip, { SITS_OUT_OPACITY } from '@/pages/live/timeline-clip'
+import TimelineClip, { SITS_OUT_OPACITY, strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { passTitle } from '@/pages/live/transport'
@@ -57,7 +57,7 @@ describe('SeedControl', () => {
     expect(field('seed-field').value).toBe('7')
   })
 
-  it('asks for another seed on Reseed, and shows the one the piece then has', () => {
+  it('asks for another seed on New seed, and shows the one the piece then has', () => {
     const { onSeedChange, onNewSeed, show } = seedControl(7)
     fireEvent.change(field('seed-field'), { target: { value: '' } })
     fireEvent.click(screen.getByTestId('seed-new'))
@@ -87,7 +87,9 @@ describe('the pass count in the transport', () => {
 
   it('numbers the passes from 1 and steps back and on', () => {
     const onPassChange = transport(4)
-    expect(button('pass-readout').textContent).toBe('Pass5')
+    // The count's word is the name of its group.
+    expect(button('pass-readout').textContent).toBe('5')
+    expect(within(screen.getByRole('group', { name: 'Pass' })).getByTestId('pass-readout')).toBe(button('pass-readout'))
     expect(button('pass-readout').dataset.pass).toBe('5')
     fireEvent.click(button('pass-back'))
     expect(onPassChange).toHaveBeenLastCalledWith(3)
@@ -102,7 +104,7 @@ describe('the pass count in the transport', () => {
 
   it('has no pass before the first', () => {
     const onPassChange = transport(0)
-    expect(button('pass-readout').textContent).toBe('Pass1')
+    expect(button('pass-readout').textContent).toBe('1')
     expect(button('pass-back').disabled).toBe(true)
     fireEvent.click(button('pass-back'))
     expect(onPassChange).not.toHaveBeenCalled()
@@ -125,10 +127,13 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   }
 }
 
+// On a small screen, where the selected stroke has a row of its own. A wide one has it under Randomize, in the
+// stroke's menu and at the head of its sound's chain (randomize.test.tsx, stroke-menu.test.tsx).
 describe('Sounds in the paint toolbar', () => {
-  function toolbar(selected: SampleRegion | null) {
+  function toolbar(selected: SampleRegion | null, compact = true) {
     const onChanceSelected = vi.fn()
     const props: ComponentProps<typeof PaintToolbar> = {
+      compact,
       tool: 'select',
       onToolChange: vi.fn(),
       brushName: 'pad',
@@ -187,10 +192,15 @@ describe('Sounds in the paint toolbar', () => {
     toolbar(null)
     expect(screen.queryByTestId('stroke-chance')).toBeNull()
   })
+
+  it('is not in the one row of a wide screen: the stroke\'s menu and its sound\'s chain have it', () => {
+    toolbar(stroke({ chance: 1 / 3 }), false)
+    expect(screen.queryByTestId('stroke-chance')).toBeNull()
+  })
 })
 
 describe('a stroke left to chance on the field', () => {
-  function clip(region: SampleRegion, sitsOut: boolean): HTMLElement {
+  function clip(region: SampleRegion, sitsOut: boolean, chord?: string): HTMLElement {
     const { container } = render(
       <TimelineClip
         clip={region}
@@ -203,6 +213,7 @@ describe('a stroke left to chance on the field', () => {
         rowPx={ROW_PX}
         selected={false}
         sitsOut={sitsOut}
+        chord={chord}
         cursor="default"
         onPointerDown={() => {}}
         onPointerMove={() => {}}
@@ -234,5 +245,23 @@ describe('a stroke left to chance on the field', () => {
     const every = clip(stroke(), false)
     expect(every.title).not.toContain('sounds')
     expect(every.dataset.sitsOut).toBeUndefined()
+  })
+
+  it('says that it stays, and not how often it sounds, while it is kept on a pass', () => {
+    // The page hands a staying stroke its tag, and never says it sits a pass out (index.tsx).
+    const kept = clip(stroke({ chance: 0.5, stay: 0 }), false, 'stays')
+    expect(kept.style.opacity).toBe('')
+    expect(kept.title).toContain(' · stays')
+    expect(kept.title).not.toContain('sounds 1 in 2')
+    expect(kept.textContent).toContain('stays')
+    expect(kept.textContent).not.toContain('1 in 2')
+    expect(strokeNotes(stroke({ chance: 0.5, stay: 0 }))).toContain('It is left to chance and stays: it sounds on every pass.')
+    // One that takes chords in turn says the chord it stays on.
+    const chords = { steps: [0, 2], every: 4 }
+    expect(clip(stroke({ chords, stay: 5 }), false, 'F stays').title).toContain(' · F stays')
+    expect(strokeNotes(stroke({ chords, stay: 5 }))).toContain('It has 2 chords to take in turn and stays on one of them, on every pass; its tag says which.')
+    // A stay on a stroke that has nothing to move is no stay: it reads as it always did.
+    expect(strokeNotes(stroke({ stay: 0 }))).toBe(strokeNotes(stroke()))
+    expect(strokeNotes(stroke({ chords }))).toContain('It takes 2 chords in turn, a new one every 4 passes')
   })
 })

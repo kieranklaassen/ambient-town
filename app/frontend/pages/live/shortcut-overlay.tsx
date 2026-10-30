@@ -88,7 +88,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
                             With the computer keyboard off ({shortcutKeys('keyboard.toggle')}){asleep ? ': it is on, so this letter plays a note' : ''}
                           </p>
                         )}
-                        {entry.own && <p className="text-[10px] text-al-dim">The app&apos;s own: Live has no key for this</p>}
+                        {entry.own && <p className="text-[10px] text-al-dim">The app&apos;s own key</p>}
                         {entry.deferred && entry.deferredReason ? (
                           <p className="text-[10px] text-al-dim">{entry.deferredReason}</p>
                         ) : null}
@@ -106,7 +106,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
           ))}
         </div>
         <p className="shrink-0 border-t border-al-border px-sg-2 py-sg-1 text-[10px] text-al-dim">
-          The keys are Ableton Live&apos;s. {formatShortcutKeys(shortcutKeys('overlay.shortcuts'), isMac)} opens this list again.
+          The keys are the usual ones of music software wherever there is one. {formatShortcutKeys(shortcutKeys('overlay.shortcuts'), isMac)} opens this list again.
         </p>
       </div>
     </div>

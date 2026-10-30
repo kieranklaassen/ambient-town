@@ -11,6 +11,7 @@ import { generatingTools } from './generating'
 import { handTools } from './hand'
 import { ioTools } from './io'
 import { keptExportTools } from './kept-exports'
+import { listeningTools } from './listening'
 import { recordTools } from './record'
 import { instrumentTools } from './instruments'
 import { walkTools } from './walk'
@@ -19,6 +20,7 @@ import { makingTools } from './making'
 import { mappingTools } from './mapping'
 import { markerTools } from './markers'
 import { mixTools } from './mix'
+import { notesTools } from './notes'
 import { patchTools } from './patches'
 import { performTools } from './perform'
 import { playingTools } from './playing'
@@ -33,12 +35,14 @@ import { soundcloudTools } from './soundcloud'
 import { soundTools } from './sounds'
 import { strokeTools } from './strokes'
 import { transportTools } from './transport'
+import { visualTools } from './visuals'
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
   ...sessionTools,
   ...sharingTools,
   ...stationTools,
   ...findingTools(() => ({ tools: AGENT_TOOLS, areas: TOOL_AREAS })),
+  ...notesTools,
   ...transportTools,
   ...markerTools,
   ...soundTools,
@@ -49,7 +53,9 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...proposalTools,
   ...sketchTools,
   ...handTools,
+  ...visualTools,
   ...mixTools,
+  ...listeningTools,
   ...deviceTools,
   ...instrumentTools,
   ...walkTools,

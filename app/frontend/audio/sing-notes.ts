@@ -39,10 +39,105 @@ export type SingEvent =
   | { type: 'off'; window: number }
 
 export interface NoteSettlerOptions {
-  /** What a settled pitch becomes: a note of the key, or the nearest key of the keyboard. */
+  /** What a settled pitch becomes: a note of the key, the nearest key of the keyboard, or a pitch between two keys. */
   snap: (midi: number) => number
   settleWindows?: number
   releaseWindows?: number
+  /** How far the pitch may wander from a note and still be that note, in semitones. */
+  holdSemitones?: number
+  /** How far a held note may drift from where it settled before it is looked at again, in semitones. */
+  driftSemitones?: number
+  /** How close together the windows of a settling pitch have to be, in semitones, from the lowest to the highest. */
+  spreadSemitones?: number
+}
+
+/**
+ * How readily Sing takes a turn of the voice for a new note. Quick finds a
+ * note sooner and lets go of it sooner, so a short ornament is a note of its
+ * own; Steady waits longer and holds on through a wide vibrato and an unsure
+ * pitch, so a voice that wobbles does not flicker between two notes.
+ */
+export type SingFeel = 'quick' | 'even' | 'steady'
+
+export const SING_FEELS: readonly SingFeel[] = ['quick', 'even', 'steady']
+
+/**
+ * What each feel waits for and holds through: seconds a pitch has to stay
+ * put, seconds of no pitch that end a note, and semitones: how far a held
+ * note may wander, how far it may drift, and how wide a pitch may wobble
+ * while it settles.
+ */
+export interface SingFeelSpec {
+  settleSec: number
+  releaseSec: number
+  holdSemitones: number
+  driftSemitones: number
+  spreadSemitones: number
+}
+
+export const SING_FEEL: Readonly<Record<SingFeel, SingFeelSpec>> = {
+  // A pitch that settles sooner settles at the end of a vibrato sooner too: a little more room keeps one note of it.
+  quick: {
+    settleSec: 0.035,
+    releaseSec: 0.04,
+    holdSemitones: 0.9,
+    driftSemitones: SING_DRIFT_SEMITONES,
+    spreadSemitones: SING_SPREAD_SEMITONES,
+  },
+  even: {
+    settleSec: 0.058,
+    releaseSec: 0.058,
+    holdSemitones: SING_HOLD_SEMITONES,
+    driftSemitones: SING_DRIFT_SEMITONES,
+    spreadSemitones: SING_SPREAD_SEMITONES,
+  },
+  // The drift stays as it is: a note held through a slow slide is looked at again before it is a key out.
+  steady: { settleSec: 0.1, releaseSec: 0.09, holdSemitones: 1.3, driftSemitones: SING_DRIFT_SEMITONES, spreadSemitones: 1 },
+}
+
+/**
+ * A sung pitch pulled towards the note it is taken for: all the way with
+ * `amount` 1, not at all with 0, where it stays exactly where it was sung.
+ * To the cent, so that a pitch is one number however it was reached.
+ */
+export function pulledNote(midi: number, target: number, amount: number): number {
+  const pull = Math.max(0, Math.min(1, amount))
+  if (pull === 1) return target
+  const sung = Math.min(SING_HIGHEST_NOTE, Math.max(SING_LOWEST_NOTE, midi))
+  return Math.round((sung + (target - sung) * pull) * 100) / 100
+}
+
+/**
+ * How long a sung note waits before it sounds, in seconds, so that it lands
+ * on a step of the grid: a note sung ahead of the step nearest to it waits
+ * for that step, all the way with `amount` 1 and less far with less. A note
+ * sung after its step plays at once: what has been sung cannot be moved back.
+ *
+ * `sungSec` is where on the timeline the note was sung and `nowSec` where the
+ * playhead is as it is found; `earlierSec` is how much earlier than it
+ * sounds a kept note lands (the time a pitch takes to settle), so the step is
+ * where it lands, not where it is heard.
+ */
+export function stepWait({
+  sungSec,
+  nowSec,
+  earlierSec,
+  gridSec,
+  amount,
+}: {
+  sungSec: number
+  nowSec: number
+  earlierSec: number
+  gridSec: number
+  amount: number
+}): number {
+  const pull = Math.max(0, Math.min(1, amount))
+  if (!(gridSec > 0) || pull === 0 || !Number.isFinite(sungSec) || !Number.isFinite(nowSec)) return 0
+  const step = Math.round(sungSec / gridSec) * gridSec
+  if (step <= sungSec) return 0
+  const wait = sungSec + (step - sungSec) * pull + Math.max(0, earlierSec) - nowSec
+  // Never longer than the step itself, whatever the clocks say.
+  return Math.max(0, Math.min(gridSec, wait))
 }
 
 /**
@@ -65,6 +160,9 @@ export class NoteSettler {
   private readonly snap: (midi: number) => number
   private readonly settleWindows: number
   private readonly releaseWindows: number
+  private readonly holdSemitones: number
+  private readonly driftSemitones: number
+  private readonly spreadSemitones: number
   /** The note that sounds: what it was snapped to, where the voice is taken to be now, and where it settled. */
   private note: { pitch: number; centre: number; settled: number } | null = null
   /** The last windows of a pitch that may be settling: as many as lie close together. */
@@ -76,6 +174,9 @@ export class NoteSettler {
     this.snap = options.snap
     this.settleWindows = options.settleWindows ?? SING_SETTLE_WINDOWS
     this.releaseWindows = options.releaseWindows ?? SING_RELEASE_WINDOWS
+    this.holdSemitones = options.holdSemitones ?? SING_HOLD_SEMITONES
+    this.driftSemitones = options.driftSemitones ?? SING_DRIFT_SEMITONES
+    this.spreadSemitones = options.spreadSemitones ?? SING_SPREAD_SEMITONES
   }
 
   /** True while a note sounds. */
@@ -99,11 +200,11 @@ export class NoteSettler {
     }
     this.gap = 0
     const note = this.note
-    if (note && Math.abs(midi - note.centre) <= SING_HOLD_SEMITONES) {
+    if (note && Math.abs(midi - note.centre) <= this.holdSemitones) {
       // Vibrato and drift round where it is: still that note, followed slowly.
       this.run = []
       note.centre += (midi - note.centre) / SING_FOLLOW_WINDOWS
-      if (Math.abs(note.centre - note.settled) <= SING_DRIFT_SEMITONES) return []
+      if (Math.abs(note.centre - note.settled) <= this.driftSemitones) return []
       // It has slid a long way without ever leaving: where it is now may be the next note.
       note.settled = note.centre
       const pitch = this.snap(note.centre)
@@ -117,7 +218,7 @@ export class NoteSettler {
     // Somewhere else, or nowhere yet: it has to stay put before it counts. A slide is let go of from its start.
     const run = this.run
     run.push(midi)
-    while (Math.max(...run) - Math.min(...run) > SING_SPREAD_SEMITONES) run.shift()
+    while (Math.max(...run) - Math.min(...run) > this.spreadSemitones) run.shift()
     if (run.length < this.settleWindows) return []
     const centre = median(run)
     const pitch = this.snap(centre)

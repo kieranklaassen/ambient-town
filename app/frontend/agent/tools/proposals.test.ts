@@ -60,6 +60,7 @@ describe('propose_strokes', () => {
       endSec: 12,
       row: 0,
       rows: DEFAULT_STROKE_ROWS,
+      differentPasses: { count: 1 },
       note: 'a swell into the second half',
       proposedBy: 'Claude Code',
     })

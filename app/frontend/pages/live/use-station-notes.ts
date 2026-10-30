@@ -123,6 +123,8 @@ export interface StationNotes {
   cell: boolean
   /** For `SwitchedOffContext`: set on a remote, null on a station that plays. */
   off: SwitchedOffHere | null
+  /** This station is a copy of the app that updates itself: the line that names it the older of two builds says where. */
+  updater?: boolean
   /** On a remote: the main station's session as its status says it, for the session's name cell. Null on a station that plays. */
   session: { main: string | null; session: SessionPart | null } | null
   /**
@@ -159,18 +161,20 @@ export function controlTarget(snapshot: Pick<StationSnapshot, 'main' | 'stations
 }
 
 /** The two that do not pair, where the roster lists the other: this station and the one it would control. */
-function between(snapshot: StationSnapshot): OlderBuild | undefined {
+function between(snapshot: StationSnapshot, updater: boolean): OlderBuild | undefined {
   const other = controlTarget(snapshot)
-  return other && !other.pairs && other.older ? { older: other.older, self: snapshot.self, other } : undefined
+  return other && !other.pairs && other.older ? { older: other.older, self: snapshot.self, other, updater } : undefined
 }
 
 export interface StationNotesOptions {
   station: PageStation
   /** The page's passing line: what a press that was not taken says, here and in the press handlers. */
   passing: PassingLine
+  /** This page is in a copy of the app that updates itself (`useAppUpdate`); left out anywhere else. */
+  updater?: boolean
 }
 
-export function useStationNotes({ station: page, passing }: StationNotesOptions): StationNotes {
+export function useStationNotes({ station: page, passing, updater = false }: StationNotesOptions): StationNotes {
   const { station, snapshot } = page
   const { say } = passing
   const role = snapshot?.role ?? null
@@ -202,7 +206,7 @@ export function useStationNotes({ station: page, passing }: StationNotesOptions)
     if (role === 'signed-out') return SIGNED_OUT_NOTE
     if (lineDown) return inControl ? remoteLineDownNote(main) : PLAYING_LINE_DOWN_NOTE
     const other = otherMain(snapshot)
-    if (other && !other.pairs && other.older) return olderBuildNote({ older: other.older, self: snapshot.self, other })
+    if (other && !other.pairs && other.older) return olderBuildNote({ older: other.older, self: snapshot.self, other, updater })
     // A main station that has only just gone is not said yet: see `MAIN_GONE_WAIT_MS`.
     if (role === 'waiting' && !mainGone) return null
     const ofRole = role ? roleNote(role, main) : null
@@ -224,14 +228,14 @@ export function useStationNotes({ station: page, passing }: StationNotesOptions)
     [passing.line, lasting?.text, lasting?.heading, lasting?.info],
   )
 
-  const latest = useRef({ snapshot, main, follows })
-  latest.current = { snapshot, main, follows }
+  const latest = useRef({ snapshot, main, follows, updater })
+  latest.current = { snapshot, main, follows, updater }
 
   const choose = useCallback(
     (choice: StationChoice) => {
       const result: ChooseResult | undefined = station?.choose(choice, { remember: true })
       const now = latest.current.snapshot
-      if (result && !result.ok) say(controlRefusedLine(result.why, now ? between(now) : undefined))
+      if (result && !result.ok) say(controlRefusedLine(result.why, now ? between(now, latest.current.updater) : undefined))
     },
     [station, say],
   )
@@ -271,6 +275,7 @@ export function useStationNotes({ station: page, passing }: StationNotesOptions)
     audio,
     cell: snapshot !== null && (snapshot.stations.length > 1 || inControl || role === 'alone-unclaimed'),
     off,
+    updater,
     session: sessionCell,
     choose,
     refused,

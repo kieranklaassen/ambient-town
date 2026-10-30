@@ -84,12 +84,26 @@ interface ContextMenuProps {
   onClose: () => void
   children: ReactNode
   testId?: string
+  /**
+   * The menu was opened by a cell of a bar, and is that cell's as a panel is:
+   * a press in it is not a press away from the bar (the top bar's menu on a
+   * small screen stays open under it).
+   */
+  ofCell?: boolean
+  /**
+   * The menu was asked for one part of it (Find's command for a stroke's way): `part` is at the top of what the menu
+   * shows once it opens, and the keyboard is on `control` where there is one, else on the menu as ever. Both are
+   * selectors inside the menu.
+   */
+  start?: { part: string; control?: string }
 }
 
 const CONTROLS = 'button:not(:disabled)'
 
-export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu' }: ContextMenuProps) {
+export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu', ofCell = false, start }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const startRef = useRef(start)
+  startRef.current = start
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const closeRef = useRef(onClose)
@@ -132,7 +146,12 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
       const has = document.activeElement
       if (!menu || menu.contains(has)) return
       if (has instanceof HTMLElement) before = has
-      menu.focus({ preventScroll: true })
+      // A menu asked for one part of it shows that part, with the keyboard on the control named there.
+      const asked = startRef.current
+      const part = asked ? menu.querySelector<HTMLElement>(asked.part) : null
+      const control = asked?.control ? menu.querySelector<HTMLElement>(asked.control) : null
+      if (part) menu.scrollTop = part.offsetTop
+      ;(control ?? menu).focus({ preventScroll: true })
     }
     take()
     const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(take) : null
@@ -263,6 +282,7 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
         onClickCapture={handleClickCapture}
         onClick={keepKeyboard}
         data-testid={testId}
+        data-of-cell={ofCell ? '' : undefined}
       >
         {children}
       </div>
@@ -331,6 +351,8 @@ export function MenuCells({ label, children, testId }: { label?: string; childre
 
 interface MenuCellProps {
   label: string
+  /** What it is called where its label alone does not say (a "+" in each of several rows): read out in place of the label. */
+  name?: string
   /** It is the one that is chosen, or the step that is being set: said for a cell that is a choice, left out for one that does a thing. */
   on?: boolean
   held?: string
@@ -344,13 +366,14 @@ interface MenuCellProps {
 }
 
 /** One cell of a row of cells. */
-export function MenuCell({ label, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
+export function MenuCell({ label, name, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
   const close = useContext(CloseContext)
   return (
     <button
       type="button"
       role={on === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={on}
+      aria-label={name}
       disabled={held !== undefined}
       title={held}
       onClick={() => {

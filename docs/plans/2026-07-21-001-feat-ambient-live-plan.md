@@ -29,7 +29,7 @@ Ambient Live is a personal, browser-based ambient music instrument-DAW: a fluid,
 
 ### Problem Frame
 
-The user makes ambient music in Ableton Live today. General-purpose DAWs are arrangement grids tuned for edit precision; ambient is made gesturally — slow textures, evolving washes, played drones — and the tools fight that pace. The want is an instrument-like environment where the interface itself is fluid, visual, and playback-centric rather than a track-and-clip editor.
+The user makes ambient music in a general-purpose DAW today. General-purpose DAWs are arrangement grids tuned for edit precision; ambient is made gesturally — slow textures, evolving washes, played drones — and the tools fight that pace. The want is an instrument-like environment where the interface itself is fluid, visual, and playback-centric rather than a track-and-clip editor.
 
 The gap is the interaction model, not the device collection: pressed to name plugins that would be genuinely missed, the user named exactly one (a Valhalla reverb). This is a personal tool; it succeeds if the user keeps choosing to open it for real sessions.
 
@@ -143,7 +143,7 @@ flowchart TB
 - **Latency spike passes first.** Before any other feature is built, a spike proves live guitar → granulator → reverb monitoring feels playable on the dev machine in Chrome/Firefox (measured round-trip at or under ~50ms, judged by feel). If it fails, the live-monitoring requirement — not the product — moves behind the native hatch. *(Deferred out of the v0.1 slice by this run's user directive; remains the first criterion for the next slice.)*
 - **Reverb parity.** In the user's own A/B against ValhallaVintageVerb on ambient material, the built-in reverb is not the reason to leave the app.
 - **Iteration speed holds.** UI and device-tuning changes are visible in seconds throughout development; losing this would negate the reason the web stack was chosen.
-- **The instrument gets used.** After v0.1, the user keeps opening it for real sessions instead of defaulting to Ableton for the same material.
+- **The instrument gets used.** After v0.1, the user keeps opening it for real sessions instead of defaulting to a general-purpose DAW for the same material.
 
 ### Scope Boundaries
 

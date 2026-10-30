@@ -460,22 +460,23 @@ export function useGrains(options: UseGrainsOptions) {
   )
 
   /**
-   * A key was played: it is the pitch of the grains from here. While grains
+   * A key was played: it is the pitch of the grains from here, at `tuned`,
+   * where the piece's tuning puts it (the key itself in Equal). While grains
    * sound the key is theirs and does not play the instrument (true); while
    * none do it plays the instrument as ever, and the next press takes its
    * pitch (false).
    */
   const key = useCallback(
-    (noteNumber: number): boolean => {
+    (noteNumber: number, tuned: number = noteNumber): boolean => {
       // While the wave is scrubbed a key is the instrument's, as ever.
       if (soundRef.current === null || scrubbing.current) return false
-      pitchRef.current = noteNumber
+      pitchRef.current = tuned
       setPitchState(noteNumber)
       const held = voiceRef.current
       if (!held || !soundingRef.current) return false
       // The same note again at another pitch: the cloud glides over in its own fades.
       held.voice.device.noteOff(GRAIN_NOTE_ID)
-      held.voice.device.noteOn(GRAIN_NOTE_ID, midiToFrequency(noteNumber), GRAIN_GAIN)
+      held.voice.device.noteOn(GRAIN_NOTE_ID, midiToFrequency(tuned), GRAIN_GAIN)
       return true
     },
     [],

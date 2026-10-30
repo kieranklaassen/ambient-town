@@ -253,6 +253,10 @@ describe('the station cell', () => {
       const row = stationRow(apart, { role: 'alone-unclaimed', self, main: apart })
       expect(row.build).toBe('build engine-9c0')
       expect(row.older?.text).toBe(olderBuildNote({ older: 'this', self, other: apart }).text)
+      // In a copy of the app that updates itself, the row says where.
+      const app = { ...self, kind: 'app' }
+      expect(stationRow(apart, { role: 'alone-unclaimed', self: app, main: apart }).older?.text).toContain('Update the app.')
+      expect(stationRow(apart, { role: 'alone-unclaimed', self: app, main: apart }, true).older?.text).toContain('Update it in Settings, General.')
     })
   })
 
@@ -360,6 +364,16 @@ describe('a note that stays while its condition holds', () => {
       }
     })
 
+    it('says where the app is updated, in a copy that updates itself', () => {
+      const mine = olderBuildNote({ ...between('this', 'app', 'computer', OTHER), updater: true })
+      expect(mine.text).toBe('This app is older than Chrome on Mac. Update it in Settings, General.')
+      expect(mine.info).toContain('Updates, under General in the settings, looks for the newest one and gets it.')
+      expect(mine.info).not.toMatch(/reload/i)
+      // Only this station's own settings are in reach: another app is still to be updated there, and a page reloaded.
+      expect(olderBuildNote({ ...between('that', 'app', 'app'), updater: true })).toEqual(olderBuildNote(between('that', 'app', 'app')))
+      expect(olderBuildNote({ ...between('this', 'phone', 'app'), updater: true })).toEqual(olderBuildNote(between('this', 'phone', 'app')))
+    })
+
     it('shows both builds in the info view', () => {
       const note = olderBuildNote(between('this', 'phone', 'app'))
       expect(note.info).toContain('engine-1f3')
@@ -423,6 +437,7 @@ describe('the sounds of a remote', () => {
     expect(soundRefusedLine('pack', MAIN)).toBe('Mac app does not have that pack yet. Pick a sound from another.')
     expect(soundRefusedLine('library', MAIN)).toBe('Mac app cannot play Library sounds. Pick a factory sound.')
     expect(soundRefusedLine('variant', MAIN)).toBe('No stroke of the piece plays that variant. Pick the sound as it is listed.')
+    expect(soundRefusedLine('pass', MAIN)).toBe("That is one pass of a stroke's way, not a sound. Pick the sound as it is listed.")
     expect(soundRefusedLine('unknown', MAIN)).toBe('This station does not know that sound. Pick one from the lists.')
   })
 
@@ -594,6 +609,7 @@ describe('every sentence', () => {
       for (const older of ['this', 'that'] as const) {
         for (const otherKind of ['computer', 'app']) note(`olderBuildNote ${older} ${kind} ${otherKind}`, olderBuildNote(between(older, kind, otherKind, other)))
       }
+      note(`olderBuildNote this ${kind} updater`, olderBuildNote({ ...between('this', kind, 'computer', other), updater: true }))
     }
     add('pressRefusedLine', pressRefusedLine(main), { bar: true })
     add('keyRefusedLine', keyRefusedLine(main), { bar: true })

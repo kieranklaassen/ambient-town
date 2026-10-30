@@ -135,7 +135,11 @@ Save the piece from the app as a file (File, then Save; Save As in the desktop
 app). The file carries the
 score, the scenes and cues, the recipes of made sounds, the audio of recorded
 takes and the audio files of Local and Library sounds on the field. Factory
-and generated sounds are made again in the player, from their names.
+and generated sounds are made again in the player, from their names, and so
+is what a stroke's paint says of them: the variant it plays, its chords in
+turn, and the different passes of the way it is played
+(`docs/stroke-ways.md`), whose turns the player lays from the stroke's word
+as the app does.
 
 A cue's sound travels with the file as a painted sound's does, whether or not
 it is also on the field. A file saved before that was so carries a cue's made
@@ -199,11 +203,13 @@ makes of them (`app/controllers/concerns/standalone_page.rb`,
 | `/town` | The demo. It asks for its player beside itself, as the static build does |
 | `/player.html` | The player |
 
-Both stand in front of early access, as the landing page does, and are sent
-with no cookie. The landing page holds the town in a frame once a visitor
-presses for it: `/town?frame&play`. `frame` leaves the town and its two bars
-alone on the page, with the player in it and not seen. `play` starts the piece
-as soon as it is open, since the press was made on the page that holds it;
+Both ask for no sign-in and are sent with no cookie. While the site asks for
+an early access code both are behind it, as the landing page is: the code
+leads back to the one that was asked for. The landing page holds the town in
+a frame once a visitor presses for it: `/town?frame&play`. `frame` leaves the
+town and its two bars alone on the page, with the player in it and not seen.
+`play` starts the piece as soon as it is open, since the press was made on
+the page that holds it;
 where a browser wants the press in the frame, Start is left to be pressed.
 
 The site lets its own pages hold these in a frame and no other site's: a game

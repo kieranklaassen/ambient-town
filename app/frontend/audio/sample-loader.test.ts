@@ -1,18 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+import { soundDegree, type KeyTuning } from '@kieranklaassen/live-mix/dsp'
+
+import { isAllowedSampleUrl } from '@/pages/live/sample-drag'
 
 import { UnreadableAudio } from './audio-file'
 import { PRESETS } from './factory'
-import { FACTORY_SAMPLES, factorySample, variantSampleId } from './factory-sounds'
+import { FACTORY_SAMPLES, factorySample, soundChordRoot, variantSampleId } from './factory-sounds'
+import { generatedRecipe } from './generated-sounds'
 import { madeSoundUrl, type MadeSound } from './made-sounds'
-import type { RenderJob } from './render-jobs'
+import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 import { MemoryRenderStore } from './render-store'
 import { Renders } from './renders'
-import { SampleLoader, predictedBudgetBytes, type SampleEngine, type SampleLoaderHost } from './sample-loader'
+import { SampleLoader, factoryTuning, predictedBudgetBytes, type SampleEngine, type SampleLoaderHost } from './sample-loader'
 import { READ_ELSEWHERE_FROM, knownLook, type SoundLook, type SoundReader } from './sound-look'
 import { takeUrl } from './takes'
+import { madeWayTake, wayTakeSampleId, wayTakeUrl, type WayTake } from './way-takes'
 import { Warmer } from './warmer'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -94,11 +99,19 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
   const made = new Map<number, MadeSound>()
   const urls = new Map<number, string>(FACTORY_SAMPLES.map((sample) => [sample.id, sample.url]))
   const inUse = new Set<number>()
-  const state = { engine: engine as SampleEngine | null, spare: () => Promise.resolve(), shift: 0, tempo: 120 }
+  const state = {
+    engine: engine as SampleEngine | null,
+    spare: () => Promise.resolve(),
+    shift: 0,
+    tempo: 120,
+    tuning: { tuning: 'equal', root: 0 } as KeyTuning,
+  }
   /** The shift each factory sound in the engine was rendered at, as the page keeps it. */
   const shifts = new Map<number, number>()
   /** The tempo each was played at, as its job named it. */
   const tempos = new Map<number, number | undefined>()
+  /** The tuning each was rendered in, as its job carried it. */
+  const tunings = new Map<number, KeyTuning | undefined>()
   const host = {
     engine: () => state.engine,
     renders: () => (state.engine ? renders : null),
@@ -113,12 +126,15 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     spare: () => state.spare(),
     factoryShift: () => state.shift,
     factoryShiftOf: (sampleId: number) => shifts.get(sampleId),
-    factoryRendered: vi.fn((sampleId: number, shift: number, bpm?: number) => {
+    factoryRendered: vi.fn((sampleId: number, shift: number, bpm?: number, keyTuning?: KeyTuning) => {
       shifts.set(sampleId, shift)
       tempos.set(sampleId, bpm)
+      tunings.set(sampleId, keyTuning)
     }),
     factoryTempo: () => state.tempo,
     factoryTempoOf: (sampleId: number) => tempos.get(sampleId),
+    tuning: () => state.tuning,
+    factoryTuningOf: (sampleId: number) => tunings.get(sampleId),
   } satisfies SampleLoaderHost
   const loader = new SampleLoader(host, { budgetBytes })
   const recipe = (sampleId: number, source: number | null): MadeSound => {
@@ -140,7 +156,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     urls.set(sampleId, madeSoundUrl(sampleId))
     return sound
   }
-  return { loader, engine, samples, run, read, renders, host, made, urls, inUse, state, recipe, shifts, tempos }
+  return { loader, engine, samples, run, read, renders, host, made, urls, inUse, state, recipe, shifts, tempos, tunings }
 }
 
 describe('predictedBudgetBytes', () => {
@@ -833,6 +849,91 @@ describe('SampleLoader', () => {
     expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(other)
   })
 
+  it('renders a pass of a generated sound played a way from the sound as that pass plays it, and the pass that is the sound once', async () => {
+    const { loader, engine, run, made, urls, host } = setup()
+    // Through the gate the page and the player hand their loaders: it knows a pass's url as it knows the sound's.
+    host.allowed = (url) => isAllowedSampleUrl(url)
+    const madeId = 2_000_000_030
+    const sound = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 0, mode: 'major' })
+    made.set(madeId, sound)
+    urls.set(madeId, madeSoundUrl(madeId))
+    const pass = (take: number): WayTake => ({ way: 'rising', seed: 5, far: 50, take })
+    const at = (take: number) => {
+      const url = wayTakeUrl(madeSoundUrl(madeId), pass(take))
+      const id = wayTakeSampleId(url)!
+      urls.set(id, url)
+      return { id, url, recipe: madeWayTake(sound, pass(take)) }
+    }
+    // Of this way's passes one is the sound's notes as written, and the others are not.
+    const all = [0, 1, 2, 3, 4].map(at)
+    const own = all.find((each) => each.recipe === sound)!
+    const other = all.find((each) => each.recipe !== sound)!
+    expect(await loader.load(other.id, other.url)).toBe(engine.sample(other.id))
+    expect(run).toHaveBeenCalledTimes(1)
+    const job = run.mock.calls[0][0] as Extract<RenderJob, { kind: 'made' }>
+    expect(job.kind).toBe('made')
+    expect(job.recipe).toBe(other.recipe)
+    expect(job.recipe.notes).not.toEqual(sound.notes)
+    expect(loader.audioKey(other.id)).toBe(renderJobKey({ kind: 'made', recipe: other.recipe }))
+    // The sound, then the pass that is the sound: one render, read back under the pass's id.
+    await loader.load(madeId, madeSoundUrl(madeId))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(await loader.load(own.id, own.url)).toBe(engine.sample(own.id))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(loader.audioKey(own.id)).toBe(loader.audioKey(madeId))
+    // The sound's own url under another number is no audio of that number's.
+    expect(loader.audioKey(madeId + 1)).toBeNull()
+  })
+
+  it('renders a pass of a generated sound again where the sound moved key while it rendered, and takes none in of a sound that was deleted', async () => {
+    const { loader, engine, run, host, made, urls } = setup()
+    const madeId = 2_000_000_031
+    const sound = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 0, mode: 'major' })
+    const inE = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 4, mode: 'minor' })
+    made.set(madeId, sound)
+    urls.set(madeId, madeSoundUrl(madeId))
+    const take: WayTake = { way: 'outside-in', seed: 5, far: 50, take: 1 }
+    const url = wayTakeUrl(madeSoundUrl(madeId), take)
+    const id = wayTakeSampleId(url)!
+    urls.set(id, url)
+    const held = () => {
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+          }),
+      )
+      return () => release()
+    }
+    let release = held()
+    const loading = loader.load(id, url)
+    await settle()
+    // The key of the piece moved: the sound is kept with the notes it has there (agent/tools/generating.ts).
+    made.set(madeId, inE)
+    release()
+    expect(await loading).toBe(engine.sample(id))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect((run.mock.calls[0][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(madeWayTake(sound, take))
+    expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(madeWayTake(inE, take))
+    expect(madeWayTake(inE, take).notes).not.toEqual(madeWayTake(sound, take).notes)
+
+    // Another pass, and the sound is deleted while it renders: nothing of it is taken in.
+    const next = wayTakeUrl(madeSoundUrl(madeId), { ...take, take: 2 })
+    const nextId = wayTakeSampleId(next)!
+    urls.set(nextId, next)
+    release = held()
+    const gone = loader.load(nextId, next)
+    await settle()
+    made.delete(madeId)
+    release()
+    expect(await gone).toBeNull()
+    expect(engine.sample(nextId)).toBeUndefined()
+    expect(host.loaded).toHaveBeenCalledTimes(1)
+    // And a pass of a sound that is not here is not loaded at all.
+    expect(await loader.load(nextId, next)).toBeNull()
+  })
+
   it('says nothing of a file that failed at an address it no longer has', async () => {
     const { loader, host, urls } = setup()
     const gone = 'The file could not be read. It may have been moved or deleted since it was listed.'
@@ -1418,6 +1519,182 @@ describe('SampleLoader', () => {
       const made = jobs(run).find((job) => job.kind === 'made') as Extract<RenderJob, { kind: 'made' }>
       expect(made.source?.key).toMatch(/:0:90bpm$/)
       expect(made.source?.key).toBe(loader.audioKey(timed.id))
+    })
+  })
+
+  describe('the tuning of the piece', () => {
+    const JUST_IN_A: KeyTuning = { tuning: 'just', root: 9 }
+    const EQUAL: KeyTuning = { tuning: 'equal', root: 0 }
+    const PITCHED = 2_000_000_030
+    const soundJobs = (run: ReturnType<typeof setup>['run']) =>
+      run.mock.calls.map(([job]) => job).filter((job): job is Extract<RenderJob, { kind: 'sound' }> => job.kind === 'sound')
+    /** A recipe with notes on an instrument: what a tuning changes. */
+    const withNotes = (sound: MadeSound): MadeSound => ({ ...sound, notes: [{ atSec: 0, durSec: 1, note: 64 }] })
+
+    it('asks for every render as it always did under Equal, on any root', async () => {
+      const { loader, run, host, state, recipe, made } = setup()
+      state.tuning = { tuning: 'equal', root: 9 }
+      made.set(PITCHED, withNotes(recipe(PITCHED, null)))
+      await loader.load(pad.id, pad.url)
+      await loader.load(PITCHED, madeSoundUrl(PITCHED))
+      expect(run.mock.calls[0][0]).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 0 })
+      expect(run.mock.calls[1][0]).toEqual({ kind: 'made', recipe: made.get(PITCHED) })
+      expect(host.factoryRendered.mock.calls).toEqual([[pad.id, 0]])
+    })
+
+    it('renders a factory sound in the tuning on the root of the piece, and says which tuning the audio is in', async () => {
+      const { loader, run, host, state } = setup()
+      state.tuning = JUST_IN_A
+      await loader.load(pad.id, pad.url)
+      expect(run.mock.calls[0][0]).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 0, keyTuning: JUST_IN_A })
+      expect(host.factoryRendered).toHaveBeenCalledWith(pad.id, 0, undefined, JUST_IN_A)
+      expect(loader.audioKey(pad.id)).toMatch(/:0:just@9$/)
+    })
+
+    it('renders a made sound that plays notes in the tuning, and one of effects alone as it was', async () => {
+      const { loader, run, state, recipe, made } = setup()
+      state.tuning = JUST_IN_A
+      made.set(PITCHED, withNotes(recipe(PITCHED, null)))
+      const equalKey = renderJobKey({ kind: 'made', recipe: made.get(PITCHED)! })
+      await loader.load(PITCHED, madeSoundUrl(PITCHED))
+      expect(run.mock.calls[0][0]).toMatchObject({ kind: 'made', keyTuning: JUST_IN_A })
+      expect(loader.audioKey(PITCHED)).not.toBe(equalKey)
+      expect(loader.audioKey(PITCHED)).toBe(`${equalKey}:just@9`)
+      // Effects over another sound: its own render has no notes to tune; the sound under it is tuned in its own name.
+      const CHAIN = 2_000_000_031
+      made.set(CHAIN, { ...recipe(CHAIN, pad.id), patch: { ...PRESETS[0], instrument: undefined } })
+      await loader.load(CHAIN, madeSoundUrl(CHAIN))
+      const chain = run.mock.calls.map(([job]) => job).find((job) => job.kind === 'made' && job.recipe.sampleId === CHAIN)!
+      expect(chain).not.toHaveProperty('keyTuning')
+      expect((chain as Extract<RenderJob, { kind: 'made' }>).source?.key).toMatch(/:just@9$/)
+    })
+
+    it('renders it again when the tuning moves while it renders: what is taken in is in the tuning of now', async () => {
+      const { loader, engine, run, host, state } = setup()
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES).fill(0.1)] })
+          }),
+      )
+      const loading = loader.load(pad.id, pad.url)
+      await settle()
+      state.tuning = JUST_IN_A
+      release()
+      await loading
+      expect(soundJobs(run).map((job) => job.keyTuning)).toEqual([undefined, JUST_IN_A])
+      expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+      expect(host.factoryRendered).toHaveBeenCalledWith(pad.id, 0, undefined, JUST_IN_A)
+    })
+
+    it('renders it again when the root moves under a tuning, though the bank is not moved: C major to A minor', async () => {
+      const { loader, run, state } = setup()
+      state.tuning = { tuning: 'just', root: 0 }
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+          }),
+      )
+      const loading = loader.load(pad.id, pad.url)
+      await settle()
+      // A minor has the notes of C major: the shift stays 0, and the root the tuning stands on moves.
+      state.tuning = JUST_IN_A
+      release()
+      await loading
+      expect(soundJobs(run).map((job) => [job.transpose, job.keyTuning])).toEqual([
+        [0, { tuning: 'just', root: 0 }],
+        [0, JUST_IN_A],
+      ])
+    })
+
+    it('does not render it again when the root moves under Equal', async () => {
+      const { loader, run, state } = setup()
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+          }),
+      )
+      const loading = loader.load(pad.id, pad.url)
+      await settle()
+      state.tuning = { tuning: 'equal', root: 9 }
+      release()
+      await loading
+      expect(run).toHaveBeenCalledTimes(1)
+    })
+
+    it('makes predicted factory sounds ready again when the tuning moves, leaves one in use alone, and takes the kept renders back on Equal', async () => {
+      const { loader, run, samples, inUse, state, tunings } = setup()
+      loader.preload(pad.id, pad.url)
+      loader.preload(bell.id, bell.url)
+      await settle()
+      expect(run).toHaveBeenCalledTimes(2)
+      const bellBefore = samples.get(bell.id)
+      inUse.add(bell.id)
+      state.tuning = JUST_IN_A
+      loader.tuningMoved()
+      expect(samples.has(pad.id)).toBe(false)
+      await settle()
+      expect(soundJobs(run).at(-1)).toEqual({ kind: 'sound', soundId: pad.sound.id, transpose: 0, keyTuning: JUST_IN_A })
+      expect(tunings.get(pad.id)).toEqual(JUST_IN_A)
+      expect(samples.get(bell.id)).toBe(bellBefore)
+      expect(tunings.get(bell.id)).toBeUndefined()
+
+      // Back to Equal: the render of then has the name it had, and is read back where renders are kept.
+      state.tuning = EQUAL
+      loader.tuningMoved()
+      await settle()
+      expect(run).toHaveBeenCalledTimes(3)
+      expect(samples.has(pad.id)).toBe(true)
+      expect(tunings.get(pad.id)).toBeUndefined()
+    })
+
+    it('leaves a kit as it is when the tuning moves: its notes are drums', async () => {
+      const kit = FACTORY_SAMPLES.find((sample) => sample.sound.kit)!
+      const { loader, run, state } = setup()
+      state.tuning = JUST_IN_A
+      await loader.load(kit.id, kit.url)
+      expect(run.mock.calls[0][0]).not.toHaveProperty('keyTuning')
+    })
+
+    it('names the audio in the engine by the tuning it was rendered in, not the tuning of now', async () => {
+      const { loader, state } = setup()
+      state.tuning = JUST_IN_A
+      await loader.load(pad.id, pad.url)
+      const before = loader.audioKey(pad.id)
+      state.tuning = EQUAL
+      expect(loader.audioKey(pad.id)).toBe(before)
+      expect(loader.audioKey(bell.id)).toMatch(/:0$/)
+    })
+
+    describe('By ear', () => {
+      // A sound with a chord to it, found by what it is.
+      const chorded = FACTORY_SAMPLES.find((sample) => soundDegree(sample.sound) !== null && !sample.sound.kit)!
+      const up = variantSampleId(chorded.sound, 1, {}, 1)
+      const down = variantSampleId(chorded.sound, 1, {}, -2)
+
+      it('renders two variants of one sound on two chords against each chord\u2019s own root', async () => {
+        const { loader, run, urls, state } = setup()
+        state.shift = 3
+        state.tuning = { tuning: 'by-ear', root: 3 }
+        for (const id of [up, down]) urls.set(id, factorySample(id)!.url)
+        await loader.load(up, factorySample(up)!.url)
+        await loader.load(down, factorySample(down)!.url)
+        const [onUp, onDown] = soundJobs(run).map((job) => job.keyTuning!)
+        expect(onUp).toEqual({ tuning: 'by-ear', root: 3, chordRoot: soundChordRoot(up, 3) })
+        expect(onDown).toEqual({ tuning: 'by-ear', root: 3, chordRoot: soundChordRoot(down, 3) })
+        expect(onUp.chordRoot).not.toBe(onDown.chordRoot)
+        expect(loader.audioKey(up)).toMatch(new RegExp(`:by-ear@3/${onUp.chordRoot}$`))
+        expect(loader.audioKey(up)).not.toBe(loader.audioKey(down))
+      })
+
+      it('says no chord under any other tuning', () => {
+        expect(factoryTuning(factorySample(up)!.url, 0, { tuning: 'just', root: 0, chordRoot: 2 })).toEqual({ tuning: 'just', root: 0 })
+      })
     })
   })
 })

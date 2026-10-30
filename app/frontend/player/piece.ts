@@ -15,7 +15,8 @@
 
 import { createEngine } from '@kieranklaassen/live-mix'
 
-import { factorySample, factorySampleKnown, variantOf, variantUrl } from '@/audio/factory-sounds'
+import { factorySample, factorySampleKnown } from '@/audio/factory-sounds'
+import { strokeAudio } from '@/audio/way-takes'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId, madeSoundUrl } from '@/audio/made-sounds'
@@ -255,7 +256,8 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
         sampleUrl: urlOf,
         takeAudio: (sampleId) => shelf.audio(sampleId),
         fetch: options.fetch ?? fetchBytes,
-        loaded: () => {},
+        // A piece saved before a pan took one channel as it takes two listens for its sounds (audio/one-channel.ts).
+        loaded: (sampleId, sample) => arrangement.heard(sampleId, sample.buffer.numberOfChannels),
         // Everything loaded here is the piece's: none of it is let go.
         inUse: () => true,
         spare: () => Promise.resolve(),
@@ -276,13 +278,13 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
       ...cueSoundIds(arrangement.score),
     ])
     // A stroke may play a variant of its sound (stroke-variants.ts): audio of its own, under the sound's name.
-    // One that takes chords in turn (stroke-chords.ts) plays one for each chord.
+    // One that takes chords in turn (stroke-chords.ts) plays one for each chord, and one played a way
+    // (stroke-ways.ts) one for each pass of the way.
     const variants = new Map<number, { name: string; url: string }>()
     for (const stroke of arrangement.strokes) {
       for (const id of strokeAudioIds(stroke)) {
-        const variant = id === stroke.sampleId ? null : variantOf(id)
-        if (!variant || variants.has(id)) continue
-        variants.set(id, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+        const audio = id === stroke.sampleId || variants.has(id) ? null : strokeAudio(stroke, id)
+        if (audio) variants.set(id, { name: stroke.name, url: audio.url })
       }
     }
     const cueNames = new Map(

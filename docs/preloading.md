@@ -38,6 +38,7 @@ inside the page from the click to the row's play cell saying it sounds.
 | Play on any of the 100, later visits | | 17 to 29 ms held in memory, 27 to 67 ms read back from the store |
 | All 176 rendered and kept, first visit (the bank with its 76 loops that keep time, 2026-10-10, four cores) | | 31.6 s after audio starts; 0.2 s on the next visit |
 | All 244 rendered and kept, first visit (the bank with its 68 bass sounds, 2026-10-10, four cores, a slower machine that hour) | | 86.5 and 92.9 s after audio starts, about 20 s of that the bass; 0.2 s on the next visit |
+| All 325 rendered and kept, first visit (the bank with the 81 sounds of the house pack, 2026-10-11, four cores, a machine shared with other work) | | 67.7 and 68.0 s after audio starts, about 10 s of that the house pack (the 244 before it took 59.9 and 64.1 s in the build without it, the same hour), and 60.0 s in a third run later that day, 8 s of it the house pack; 0.3 to 0.4 s on the next visit |
 
 What still waits: a click on a sound in the first seconds of the very first
 visit, before the background reached it. It then takes what the render takes
@@ -193,7 +194,7 @@ audio thread's time, and stops while a heavy session plays.
 
 Each pack of presets also has a hundred sounds, which are its presets played
 (live-mix, `docs/factory.md`). They are listed in the Factory tab after the
-bank's hundred, with a Pack bar to narrow the list to one pack. What holds
+bank's own sounds, with a Pack bar to narrow the list to one pack. What holds
 for the bank does not scale to them, so they differ in four ways:
 
 - **Their recipes are a script of their own.** `audio/factory-sounds.ts`
@@ -205,7 +206,7 @@ for the bank does not scale to them, so they differ in four ways:
   the packs before it takes a factory name for missing
   (`factorySoundKnown`), and loads nothing for a name that is no sound.
 - **None is rendered at start.** Opening the app renders and keeps the
-  bank's hundred and nothing else, as before.
+  bank's own sounds and nothing else, as before.
 - **Being on screen is not a reason to render one.** The handler for
   `sample:` passes `idle` over for a pack's sound, so scrolling through
   2,600 rows renders nothing. `near` stands: the pointer on a row, the rows
@@ -220,8 +221,11 @@ for the bank does not scale to them, so they differ in four ways:
   recipe. The job and the key of a bank sound are what they were, so no
   render kept before there were packs goes by another name.
 
-The list draws its first 200 rows and the rest as the view nears them
-(`staged-rows.tsx`, the numbers of the preset lists), and a factory row is
+The list draws its first 200 rows, or the first 100 of what a search found
+(a search is one list in place of the kinds, so every row of it is made
+anew, and a letter typed is answered sooner with fewer), and the rest as the
+view nears them (`staged-rows.tsx`, the numbers of the preset lists), and a
+factory row is
 drawn again only when what it shows has changed (`SteadyRow` in
 `sample-browser.tsx`): with every row drawn, one row starting to play would
 otherwise draw 2,600.
@@ -303,8 +307,10 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
-- **Again gives a stroke that is there another one.** The V key, the Again
-  cell beside Vary and on the selected stroke's row, and `vary_strokes`: the
+- **Again gives a stroke that is there another one.** The V key, Again under
+  Randomize (the stroke's right-click menu and the first block of its
+  sound's chain; on a small screen the cell beside Vary and on the selected
+  stroke's row), and `vary_strokes`: the
   selected stroke, or with none selected the strokes the last gesture laid,
   take the next variant of their sound after the one they play
   (`variantAgain`), in one undo step. It looks up to 24 variants on for one
@@ -338,7 +344,12 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   (`docs/stroke-chords.md`) are the stroke's variant, or its sound, put on
   each chord by name: audio of its own for each, rendered before the stroke
   takes the chords, 32 of them in a piece at the most, and none of them
-  written into a saved piece.
+  written into a saved piece. The stroke draws the wave of the one that
+  sounds on the pass its lane is on, and the next that plays other notes as
+  a thin line behind it (`stroke-pass-marks.ts`); until that audio is read it
+  draws the wave of the audio it starts on, and until that its sound's, and
+  no line. A stroke kept on one pass (`docs/stroke-passes.md`) plays the
+  one of them that pass is on, and the piece holds that one alone for it.
 
 Vary opens at chords 40, speed 25, pattern 50 and touch 50 (`DEFAULT_VARY`).
 It opened at 10, 10, 10 and 25 until 2026-10-07, which read on the recipes
@@ -387,6 +398,20 @@ table's last row the 176 sounds around them took about 68 s and the bass
 about 20 s, on a machine that took twice as long over everything as the one
 the row above was measured on.
 
+The 81 sounds of the house pack (401 to 502: grooves, layers and fills on
+the Club Kit of 2 to 8 seconds, single hits and booms of 2 to 7, rises and
+sweeps of 2 to 16, chord riffs and bass lines of 8) are 331 seconds of audio
+and bring the bank to 325 sounds, 2,151 seconds and 724 MB decoded at
+44.1 kHz, which is what the store held after a first visit. They stand at the end of
+the list, so what is held is the same as before: 62 sounds, 237 MB, in the
+runs of the table's last row, with the page's own memory (the heap the
+browser reports) at 299 to 303 MB against 298 and 300 MB without them. On
+the first visit they took 8 to 10 s of the 60 to 68, after the 244 before
+them. A click on the first row of the list as soon as audio ran waited one
+render with them and without: 476, 711 and 779 ms against 678 and 715 ms,
+and on the next visit, read back from the store, 69, 75 and 87 ms against
+89 and 271 ms.
+
 The store keeps up to 1 GB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
 and drops what was used longest ago.
 
@@ -394,8 +419,9 @@ and drops what was used longest ago.
 
 Factory sounds are rendered in the key of the piece, so the key is part of a
 factory sound's render (`transpose` on the job, the last part of its key in
-the store). Every key is its own set of 244 renders, about 610 MB: the store
-holds the key used last whole and about two thirds of the one before it, and
+the store). Every key is its own set of 325 renders, about 724 MB: the store
+holds the key used last whole and about two fifths of the one before it (it
+was two thirds with 244 sounds and 613 MB), and
 going back to that one reads those sounds back and renders the rest again in
 the background (with 176 sounds it held both whole). A loop that keeps time is also one render
 for each tempo it has been played at; at 120 it has the key it would have

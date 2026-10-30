@@ -4,14 +4,16 @@
 // these tools can hear it, so a patch is measured when it is saved, and can
 // be measured before (patch-meter.ts).
 
-import { capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
 import {
   CHAIN_PREVIEW_INPUT_SECONDS,
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
+import { devicesWords, wordsAnswer } from '@/audio/device-words'
 import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
@@ -286,7 +288,7 @@ export const patchTools: AgentTool[] = [
       pack: string(`Only the presets and chains of this pack, by its id from list_packs; "${FACTORY_PACK}" for the factory ones that belong to no pack. With type, only its presets or only its chains.`),
       instrument: string('Only presets of this instrument, by its device id.'),
       made: boolean('Only made ones (true) or only factory ones (false).'),
-      query: string('Only patches whose name, description or devices have every one of these words.'),
+      query: string('Only patches whose name, description or devices (by id, or by what they are asked for by: binaural, brainwave, theta, sleep) have every one of these words.'),
       limit: integer('At most this many (default 80).', { minimum: 1, maximum: 400 }),
       offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
     }),
@@ -322,8 +324,9 @@ export const patchTools: AgentTool[] = [
         .filter((entry) => args.made === undefined || entry.made === args.made)
         .map(describePatch)
         .filter((row) => {
+          const asked = devicesWords([...(row.instrument ? [row.instrument] : []), ...row.effects])
           const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')}`.toLowerCase()
-          return words.every((word) => text.includes(word))
+          return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
       const offset = args.offset ?? 0
       // A pack's presets or chains were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
@@ -419,7 +422,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_chain',
     title: 'Load a chain',
     description:
-      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
+      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master a plate reverb that is first stays first, and the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,
@@ -447,6 +450,37 @@ export const patchTools: AgentTool[] = [
         fail(`The chain loaded without ${missing.join(', ')}: the engine could not make ${missing.length === 1 ? 'it' : 'them'} here. The channel now has ${effects.join(', ') || 'no effects'}.`)
       }
       return { loaded: patch.name, channel: args.channel, effects }
+    },
+  },
+  {
+    name: 'add_chain',
+    title: 'Add a chain',
+    description:
+      'Adds an effect chain\'s effects to a channel after the effects it has, in the chain\'s order, and takes nothing off: the Add chain cell at the end of a chain in the bottom bar, a row on the Chains side of its list, or one of its recent chains. load_chain puts a chain in the place of what is there instead. It is saved with the arrangement, and one undo step takes the whole chain back. On the master, while its limiter is the last thing there, the effects go in front of it and a chain that ends in an Ambient Limiter of its own, the kind the master keeps, is added without it. A limiter of another kind is one of the chain\'s effects and goes in with them.',
+    area: 'patches',
+    input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
+    needsAudio: true,
+    run: async (
+      args: { patchId: string; channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const { patch, type } = findPatch(host, args.patchId)
+      if (type !== 'chain') fail(`"${args.patchId}" is an instrument preset: load it with load_preset.`)
+      const resolved = await resolveChannel(host, args)
+      const sampleId = resolved.sound?.id ?? null
+      const before = describeEffects(engine, resolved.target).length
+      // What the engine refuses (an effect this build cannot make, a limiter alone on the master, a control the person holds) it says in a sentence.
+      const added = await engine
+        .addChain(args.channel, patch, sampleId, AGENT_AUTHOR)
+        .catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)))
+      await host.settle()
+      if (!added) {
+        fail(`"${patch.name}" was undone or taken out while it was being made: none of it is in the chain, and there is nothing of it to undo.`)
+      }
+      const target = engine.effectHost(args.channel, sampleId) ?? resolved.target
+      const effects = describeEffects(engine, target).map((effect) => effect.deviceId)
+      return { added: patch.name, channel: args.channel, count: effects.length - before, effects }
     },
   },
   {
@@ -591,7 +625,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_chain',
     title: 'Save an effect chain',
     description:
-      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now. Give id to replace a made chain. ${MEASURED}`,
+      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now (on the master without a plate reverb that is first, which load_chain leaves standing). Give id to replace a made chain. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -622,8 +656,17 @@ export const patchTools: AgentTool[] = [
       if (!effects) {
         if (!args.channel) fail('Give effects, or a channel to capture the effects from.')
         const { target } = await resolveChannel(host, { channel: args.channel, soundId: args.soundId })
-        effects = target.host.inserts.slice(target.pinned).map(capturePatchDevice)
-        if (effects.length === 0) fail(`The ${args.channel} channel has no effects to capture.`)
+        // On the master a chain is what comes behind the plate while that is the first thing there, as
+        // load_chain leaves it standing: captured with it, a chain loaded back would put a second plate behind the first.
+        const kept = args.channel === 'master' ? masterChainPinned(needEngine(host).arbiter.score) : 0
+        effects = target.host.inserts.slice(target.pinned + kept).map(capturePatchDevice)
+        if (effects.length === 0) {
+          fail(
+            kept > 0
+              ? 'The master channel has no effects behind its plate reverb to capture: the plate stays with the piece, and a chain is what comes after it.'
+              : `The ${args.channel} channel has no effects to capture.`,
+          )
+        }
       }
       const tried = checkedPatch(host, {
         id: saveId(host, 'chain', args.id, args.name),

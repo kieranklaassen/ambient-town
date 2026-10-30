@@ -19,7 +19,7 @@ import { madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, integer, object, type AgentTool } from '../tool'
-import { inTurn, renderAndKeep, renderRecipe } from './making'
+import { inTurn, passesMadeAgain, renderAndKeep, renderRecipe } from './making'
 import { SOUND_ID, findSound } from './shared'
 import { describeSound } from './sounds'
 
@@ -109,15 +109,16 @@ async function generate(host: AgentHost, args: GenerateArguments) {
     chordNumber: how?.pitched ? how.degree + 1 : null,
     followsKey: how?.pitched ?? false,
     url: madeSoundUrl(sampleId),
-    where: 'Browser, Samples, Made tab',
+    where: 'Browser, Samples, From: Made',
   }
 }
 
 /**
  * Brings every generated sound into the key of the piece as it is now: each
  * is made again from its seed there. One whose audio is in use is rendered
- * and swapped under its strokes; the others only have their recipe changed,
- * and are rendered when next needed. Stops early when the key changes again
+ * and swapped under its strokes, and so are the passes strokes play of it a
+ * way; the others only have their recipe changed, and are rendered when
+ * next needed. Stops early when the key changes again
  * meanwhile (whoever changed it calls this again). Returns how many moved.
  */
 export async function followKey(host: AgentHost): Promise<number> {
@@ -146,6 +147,8 @@ export async function followKey(host: AgentHost): Promise<number> {
     host.made.saveSound(recipe)
     host.arrangement.soundRenamed(sampleId, recipe.name)
     if (audio) await host.adoptSample(sampleId, audio, true)
+    // A stroke that plays it a way plays passes of it, which may be loaded where the sound itself is not.
+    await passesMadeAgain(host, sampleId, audio ?? undefined)
     moved += 1
   }
   if (moved > 0) await host.settle()
@@ -157,7 +160,7 @@ export const generatingTools: AgentTool[] = [
     name: 'generate_sound',
     title: 'Generate a sound',
     description:
-      'Makes a new sound from a seed, in the key of the piece, and puts it in the browser\'s Made tab: a drone, a pad, a texture (wind, rain, a grain cloud), a single hit (a bell, a bowl, a piano note) or a short phrase in free time. The seed decides which instrument plays, how it is set and, for a phrase, the line; the key (set_play_tools, root and scale) and the chord of the key decide the notes. The same seed, kind and chord in the same key always give the same sound, so a sound can be made again from what the result says. With soundId the new sound takes the place of a generated one, and its strokes play the new one: leave seed out for another of the same kind on the same chord, or give its seed and a chord to move it to that chord. A generated sound follows the key: when the key changes it is made again there (weather with no pitch stays as it is). The result says what was rendered: detected kind, level, length, the chord by name. Paint it with add_strokes; nothing is on the timeline until you do. For a sound described part by part, use create_sound.',
+      'Makes a new sound from a seed, in the key of the piece, and puts it in the browser under Made: a drone, a pad, a texture (wind, rain, a grain cloud), a single hit (a bell, a bowl, a piano note) or a short phrase in free time. The seed decides which instrument plays, how it is set and, for a phrase, the line; the key (set_play_tools, root and scale) and the chord of the key decide the notes. The same seed, kind and chord in the same key always give the same sound, so a sound can be made again from what the result says. With soundId the new sound takes the place of a generated one, and its strokes play the new one: leave seed out for another of the same kind on the same chord, or give its seed and a chord to move it to that chord. A generated sound follows the key: when the key changes it is made again there (weather with no pitch stays as it is). The result says what was rendered: detected kind, level, length, the chord by name. Paint it with add_strokes; nothing is on the timeline until you do. For a sound described part by part, use create_sound.',
     area: 'making',
     input: object({
       kind: choice(

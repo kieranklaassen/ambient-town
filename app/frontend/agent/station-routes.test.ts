@@ -93,6 +93,7 @@ describe('the routes of a station in control mode', () => {
       'set_seed',
       'set_depth',
       'set_loop',
+      'set_loop_brace',
       'set_length',
       'swap_chord',
       'add_cue',
@@ -106,10 +107,12 @@ describe('the routes of a station in control mode', () => {
       // Reading the piece.
       'get_state',
       'list_strokes',
+      'list_stroke_passes',
       'get_chords',
       'get_guide',
       // This station's own view.
       'set_theme',
+      'set_plate_look',
       'set_layout',
       'set_timeline_view',
       'select_stroke',
@@ -150,6 +153,12 @@ describe('the routes of a station in control mode', () => {
       'get_audio_output',
       // The chords a stroke takes in turn are audio, rendered where it sounds.
       'set_stroke_chords',
+      // So is the pass a stroke is kept on, and a pass that is listened to is heard there.
+      'set_stroke_stay',
+      'play_stroke_pass',
+      // The ways a stroke can be played are read off its sound's notes, and each pass of a way is audio.
+      'list_stroke_ways',
+      'set_stroke_way',
     ]
     expect(main.filter((tool) => where(toolRoute(tool)) !== 'main')).toEqual([])
   })
@@ -169,10 +178,12 @@ describe('the routes of a station in control mode', () => {
       ['set_live_input', 'live-input'],
       ['set_sound_mix', 'mixer'],
       ['set_channel_mix', 'mixer'],
+      ['reset_peaks', 'mixer'],
       ['set_instrument', 'chain'],
       ['add_effect', 'chain'],
       ['load_preset', 'chain'],
       ['load_chain', 'chain'],
+      ['add_chain', 'chain'],
       ['create_sound', 'sounds'],
       ['generate_sound', 'sounds'],
       ['save_sound_to_library', 'sounds'],
@@ -383,8 +394,14 @@ describe('a command of Find on a station in control mode', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      soundInHand: null,
+      onSoundWindow: nothing,
       bpm: 90,
       onTempo: nothing,
+      time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
+      onTimeBase: nothing,
+      onSignature: nothing,
+      onGrid: nothing,
       loopEnabled: true,
       strokeSelected: false,
       agentBusy: false,
@@ -401,7 +418,9 @@ describe('a command of Find on a station in control mode', () => {
     const { result } = renderHook(() => usePaletteCommands(page()))
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
-    expect(commands).toEqual(expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords']))
+    expect(commands).toEqual(
+      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords', 'loop.whole']),
+    )
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
       unrouted,
@@ -419,8 +438,11 @@ describe('a command of Find on a station in control mode', () => {
   it('routes the settings that are only in Find', () => {
     const commands: [string, StationRoute][] = [
       ['tempo.set', 'main'],
+      // Stay for the selected stroke is set_stroke_stay, on the main station.
+      ['stroke.stay', 'main'],
       ['hand.scatter', 'here'],
       ['scheme.dark', 'here'],
+      ['plates.studio', 'here'],
       ['vibe.tape', 'here'],
       ['age.0', 'here'],
       ['realign.bar', 'here'],
@@ -439,6 +461,8 @@ describe('a command of Find on a station in control mode', () => {
       ['panel.publish', 'here'],
       // The menu of a stroke's chords opens on this page; what is set in it is set_stroke_chords, on the main station.
       ['stroke.chords', 'here'],
+      // The loop brace is the piece's, like its loop switch: taking it off is an edit made here (set_loop_brace).
+      ['loop.whole', 'here'],
       ['hand.new', 'refuse'],
       ['panel.export', 'refuse'],
       ['panel.upload', 'refuse'],

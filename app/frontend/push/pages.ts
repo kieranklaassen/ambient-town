@@ -20,6 +20,7 @@ import {
 import { CHAINS, PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import { packChains, packPresets } from '@/audio/factory-packs'
 import { knownDurationSec } from '@/audio/factory-sounds'
+import { soundFamily } from '@/audio/families'
 import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC } from '@/audio/fade-in'
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC } from '@/audio/bounce'
 import { INPUT_MODES } from '@/audio/input-format'
@@ -33,13 +34,16 @@ import {
   BEAT_SEC,
   FIELD_BEATS,
   LOOP_LENGTH_SEC,
-  MAX_BARS,
+  maxBars,
   MAX_BPM,
   MIN_BARS,
   MIN_BPM,
+  SIGNATURE,
   TEMPO_TURN_MS,
+  barPlaceOf,
   barsLabel,
   bpmLabel,
+  unitBeatsOf,
 } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
 import type { ChordTools } from '@/pages/live/chords-panel'
@@ -198,8 +202,10 @@ function clamp(value: number, min: number, max: number): number {
 
 /** A place on the field as bars and beats, both from 1: "3.2". */
 export function placeText(sec: number): string {
-  const beat = Math.max(0, Math.round(sec / BEAT_SEC))
-  return `${Math.floor(beat / BEATS_PER_BAR) + 1}.${(beat % BEATS_PER_BAR) + 1}`
+  // To the nearest count of the piece's signature: a quarter in four four, an eighth in six eight.
+  const unit = unitBeatsOf(SIGNATURE)
+  const place = barPlaceOf(Math.max(0, Math.round(sec / BEAT_SEC / unit)) * unit)
+  return `${place.bar}.${place.beat}`
 }
 
 /** A length on the field in bars where it is whole bars, else in beats. */
@@ -965,7 +971,7 @@ export class PushPages {
     if (edit.marker) this.owner.say(`Marker ${edit.markers.indexOf(edit.marker) + 1} set at ${placeText(edit.marker.sec)}`)
   }
 
-  /** The marker before the playhead, or the next one. Before the first one is the start, as in Live. */
+  /** The marker before the playhead, or the next one. Before the first one is the start. */
   stepMarker(page: AgentHost, by: 1 | -1): void {
     const state = page.state()
     const { markers } = page.arrangement.snapshot
@@ -995,7 +1001,7 @@ export class PushPages {
       countParam(
         'piece:bars',
         'Length',
-        { min: MIN_BARS, max: MAX_BARS },
+        { min: MIN_BARS, max: maxBars() },
         () => arrangement.bars,
         (bars) => barsLabel(bars),
         (bars) => this.setLength(page, bars),
@@ -1102,7 +1108,7 @@ export class PushPages {
       }
     }
     top[3] = {
-      label: 'Reseed',
+      label: 'New seed',
       press: () => {
         const seed = SEED_MIN + Math.floor(Math.random() * (SEED_MAX - SEED_MIN + 1))
         arrangement.setSeed(seed)
@@ -1125,7 +1131,7 @@ export class PushPages {
       does: 'Puts the piece on the plain start: the stock room, nothing on the master',
     }
     top[6] = {
-      label: '× 2',
+      label: 'Double',
       press: () => {
         if (arrangement.duplicateBars()) this.owner.say(`${barsLabel(arrangement.bars)}: the piece twice over`)
         else this.owner.say('The piece is as long as it can be')
@@ -1280,11 +1286,16 @@ export class PushPages {
           const tab = SOUND_TABS.find((entry) => entry.tab === state.browser.tab) ?? SOUND_TABS[0]
           const listed = state.sounds.filter((sound) => sound.source === tab.source)
           // The factory sounds come by kind, as the browser on screen lists them: the kinds in the
-          // order the list first names them. The other lists are flat there, and here.
+          // order the list first names them, with the basses, the drums and the glitches each a
+          // group of their own ahead of their kind. The other lists are flat there, and here.
           const byKind = tab.source === 'factory'
+          const groupOf = (sound: (typeof listed)[number]) => (byKind ? soundFamily(sound.id) : undefined) ?? sound.kind
           const kinds = new Map<string, number>()
-          for (const sound of listed) if (sound.kind && !kinds.has(sound.kind)) kinds.set(sound.kind, kinds.size)
-          const place = (sound: (typeof listed)[number]) => kinds.get(sound.kind ?? '') ?? kinds.size
+          for (const sound of listed) {
+            const group = groupOf(sound)
+            if (group && !kinds.has(group)) kinds.set(group, kinds.size)
+          }
+          const place = (sound: (typeof listed)[number]) => kinds.get(groupOf(sound) ?? '') ?? kinds.size
           const sounds = byKind ? [...listed].sort((a, b) => place(a) - place(b)) : listed
           const cursor = sounds.findIndex((sound) => sound.id === state.brush?.id)
           const picked = cursor >= 0 ? sounds[cursor] : null
@@ -1295,7 +1306,7 @@ export class PushPages {
             cursor,
             cells: (bank) =>
               listCells(sounds, bank, cursor, (sound) => ({
-                label: sound.kind ?? tab.label,
+                label: groupOf(sound) ?? tab.label,
                 name: sound.name,
                 ...(state.brushColours.has(sound.id) ? { color: brushScreenColor(state.brushColours.get(sound.id)) } : {}),
               })),
@@ -1311,7 +1322,7 @@ export class PushPages {
               else this.owner.say('Pick a sound first: the buttons under the display')
             },
             action: { label: 'Lay across', does: 'Lays the picked sound as one stroke across the whole piece' },
-            ...(byKind ? { group: groups(sounds, (sound) => sound.kind ?? '') } : {}),
+            ...(byKind ? { group: groups(sounds, (sound) => groupOf(sound) ?? '') } : {}),
             play: {
               label: playing ? 'Stop' : 'Hear',
               on: playing,

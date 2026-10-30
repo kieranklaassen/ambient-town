@@ -99,7 +99,7 @@ function paramValues(device: Device): Record<string, number> {
 
 /** The id the arrangement's document knows this chain's owner by, or null when the chain is not in it. */
 function scoreOwner(engine: LiveEngine, target: EffectHost): string | null {
-  if (target.host === engine.engine.master) return MASTER_OWNER
+  if (target.host === engine.masterEffects || target.host === engine.engine.master) return MASTER_OWNER
   const name = (target.host as { name?: string }).name
   return name !== undefined && findStripHost(engine.arbiter.score, name) ? name : null
 }
@@ -294,7 +294,7 @@ function reorder(target: EffectHost, from: number, to: number): void {
   for (const device of next.slice(first)) target.host.addInsert(device)
 }
 
-/** How many of the app's pinned inserts the document holds: a sound's trim is in it, the master's plate is not. */
+/** How many of the app's pinned inserts the document holds: a sound's trim is in it. */
 function pinnedInScore(engine: LiveEngine, target: EffectHost): number {
   return target.host.inserts
     .slice(0, target.pinned)

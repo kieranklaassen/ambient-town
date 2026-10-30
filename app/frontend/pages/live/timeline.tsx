@@ -23,7 +23,23 @@ import {
   type InfoEntry,
 } from '@kieranklaassen/live-mix/react'
 
-import { BEATS_PER_BAR, BEAT_SEC, FIELD_BARS, MAX_BARS, MIN_BARS, SNAP_SEC } from '@/audio/tempo'
+import {
+  BEATS_PER_BAR,
+  BEAT_SEC,
+  DEFAULT_SIGNATURE,
+  FIELD_BARS,
+  FIELD_GRID,
+  MIN_BARS,
+  barBeatsOf,
+  barsLabel,
+  gridLabel,
+  maxBars,
+  signatureLabel,
+  type FieldGrid,
+  type TimeBase,
+  type TimeSignature,
+} from '@/audio/tempo'
+import type { LoopBrace } from '@/audio/loop-brace'
 
 import DepthRuler from './depth-ruler'
 import {
@@ -37,7 +53,18 @@ import {
 } from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
-import { dragSketches, formatShortcutKeys, isMacPlatform, shortcutLabel } from './keymap'
+import { carriesVisual, readVisualDragData } from './visual-drag'
+import VisualLane, { VISUAL_ROW_PX, visualLaneRows } from './visual-lane'
+import type { TimelineVisuals } from './visuals-control'
+import {
+  dragCopies,
+  dragCopyLabel,
+  dragMovesFree,
+  dragSketches,
+  formatShortcutKeys,
+  isMacPlatform,
+  shortcutLabel,
+} from './keymap'
 import {
   PAINT_TOOLS,
   automationAt,
@@ -89,11 +116,26 @@ import {
   type SketchTrace,
 } from './sketches'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
+import {
+  carryRoom,
+  heldInRoom,
+  partBoxes,
+  partLength,
+  rangeCovers,
+  rangeOf,
+  strokesInBox,
+  wholeRange,
+  type PartBox,
+  type StrokeRange,
+} from './stroke-range'
+import type { StrokeMenuPlace } from './stroke-split'
+import { LOOP_WHOLE_HOW } from './loop-selection'
 import TimelineClip, { strokeSize } from './timeline-clip'
 import {
   addAutomationPoint,
   crossfadedEdges,
   isClipTrimmable,
+  mostLengthSec,
   moveAutomationPoint,
   removeAutomationPoint,
   setClipGain,
@@ -107,17 +149,27 @@ import {
   ROOM_ROWS,
   dragSnapSec,
   createSampleRegion,
+  gridSec,
   rowPxFor,
+  snapDropSec,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
 import { strokeAudioId } from './stroke-chords'
+import type { StrokePass } from './stroke-pass-marks'
 import {
   ZOOM_MIN,
+  barRulerLabel,
+  barRulerScale,
+  beatMarks,
+  beatMarksAround,
   centredScroll,
   followScroll,
+  gridLineBeats,
+  gridMarks,
   heldInPane,
+  onBarLine,
   pinchZoom,
   rulerLabelPx,
   rulerMarks,
@@ -127,11 +179,12 @@ import {
   wheelZoom,
   zoomAnchor,
   zoomMax,
+  type BarRulerScale,
   type RulerScale,
   type ZoomAnchor,
 } from './timeline-view'
 import { fingerHand, useClipDrag, type ClipDragTarget, type ClipHand } from './use-clip-drag'
-import { barSecAt, clockText, pieceSec, secondsShort, secondsWords } from './time-text'
+import { barSecAt, barWords, clockText, pieceSec, pieceWords, secondsShort, secondsWords } from './time-text'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
 import type { KeepChannel, KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
@@ -156,6 +209,11 @@ const WHEEL_LINE_PX = 16
 const RECORDING_TAGS = ['rec'] as const
 /** A press that moves less than this is a click, not a drag. */
 const CLICK_SLOP_PX = 3
+/**
+ * And a press that selects a part, or carries one, is a click until it has moved this far: twice as far, since a
+ * click that slips would otherwise change what is selected, or move it a step.
+ */
+const PART_SLOP_PX = 6
 /** Two presses of the brush on a stroke are a double-click when the second lands this soon after the first, and this near it. */
 const DOUBLE_CLICK_MS = 500
 const DOUBLE_CLICK_SLOP_PX = 5
@@ -202,15 +260,17 @@ export interface SampleInfo {
  * The wave a stroke shows: its variant's once that is read, its sound's
  * until then. A ghost has its variant from when it is proposed, and shows the
  * wave of the stroke that will be kept from it. A stroke that takes chords
- * in turn shows the wave of the one it starts on.
+ * in turn shows the wave of the one that sounds (`sounding`, the audio of
+ * the pass its lane is on: stroke-pass-marks.ts) once that is read, and until
+ * then, or told of no pass, the wave of the one it starts on.
  */
 export function strokePeaks(
   sampleInfo: ReadonlyMap<number, SampleInfo>,
   stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>,
+  sounding?: number,
 ): WaveformPeaks | null {
-  const played = strokeAudioId(stroke)
-  const varied = played === stroke.sampleId ? null : sampleInfo.get(played)?.peaks
-  return varied ?? sampleInfo.get(stroke.sampleId)?.peaks ?? null
+  const of = (sampleId: number): WaveformPeaks | null => sampleInfo.get(sampleId)?.peaks ?? null
+  return (sounding === undefined ? null : of(sounding)) ?? of(strokeAudioId(stroke)) ?? of(stroke.sampleId)
 }
 
 /** The sample the paint tool lays down. */
@@ -315,6 +375,60 @@ type Gesture =
       originY: number
       moved: boolean
     }
+  /**
+   * The select tool dragging out a part of strokes (`stroke-range.ts`): a box from the open field, which takes
+   * the part of every stroke it crosses, or with Shift along one stroke. Nothing is selected until it is let go.
+   */
+  | {
+      kind: 'range'
+      pointerId: number
+      anchorSec: number
+      anchorRow: number
+      originX: number
+      originY: number
+      /** The stroke it runs along; null for a box. */
+      clipId: string | null
+      /** A part was selected when it was pressed, with Shift: let go where it landed, the part's nearer end goes there. */
+      reaches: boolean
+      /** Pressed with Shift on a stroke, with no part selected: let go where it landed, the stroke joins the selection or leaves it. */
+      toggles: boolean
+      moved: boolean
+    }
+  /**
+   * The select tool holding the selected part by a stroke of it, or one of several selected strokes: a drag
+   * carries all of it, drawn as a ghost where it would land, and the field changes when it is let go.
+   */
+  | {
+      kind: 'carry'
+      pointerId: number
+      clipId: string
+      anchorSec: number
+      anchorY: number
+      originX: number
+      originY: number
+      /** What is carried, where it lay at the press. */
+      boxes: readonly PartBox[]
+      moved: boolean
+    }
+
+/** A part being dragged out: its two seconds so far, the rows of its box, and the strokes it would be on. */
+interface RangeDraft {
+  fromSec: number
+  toSec: number
+  rowA: number
+  rowB: number
+  ids: readonly string[]
+  /** Dragged from the open field: the box itself is drawn. Along a stroke only the part is. */
+  box: boolean
+}
+
+/** What a carry would do if it were let go now: how far it has gone, and whether a copy goes. */
+interface CarryGhost {
+  boxes: readonly PartBox[]
+  deltaSec: number
+  deltaRows: number
+  copy: boolean
+}
 
 /** A finger's hold of a stroke: what was selected before its press, and whether the view ran with the playhead until it. */
 interface HandDrag {
@@ -404,7 +518,8 @@ const sketchClickWords = () => secondsWords(SKETCH_CLICK_BEATS * BEAT_SEC)
 
 /** What a press on the open field does with each tool: what its hint, written for strokes, leaves out. Worked out when it is asked for: a clicked sketch's length follows the tempo. */
 const openFieldInfo = (): Record<PaintTool, string> => ({
-  select: 'A click on the open field lets go of the selection and puts the playhead there.',
+  select:
+    'A click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it: whole strokes where it takes all of them.',
   paint:
     'A click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held.',
   erase:
@@ -482,6 +597,7 @@ const wholeStrokeInfo = (): Record<PaintTool, string> => ({
   select: infoText(
     HANDLE_INFO.move.text,
     'Its ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click opens the effects of its sound; on a knob or the grip it resets that.',
+    'Shift and a drag along it selects a part of it; Shift and a click adds it to the selection, or takes it out.',
   ),
   paint: infoText(
     'The brush paints over what is there: a drag lays a new stroke across this one, and a click lays the whole sound from that point. A stroke that runs on past another on the same rows crossfades with it.',
@@ -498,6 +614,18 @@ const wholeStrokeInfo = (): Record<PaintTool, string> => ({
   sketch: infoText(
     `A sketch is drawn over what is there, as paint is: a drag from here draws where a new sound should be, a click sketches ${sketchClickWords()}, and this stroke stays as it is.`,
     'Alt lets go of the snap. Once a sound fills the sketch it is a stroke like this one, and where the two run past each other on the same rows they crossfade.',
+  ),
+})
+/**
+ * A stroke with a part of it selected, under the select tool: what the keys and a drag do to the part
+ * (`stroke-range.ts`). The tint over the part takes no pointer, so the stroke speaks for it.
+ */
+export const partInfo = (): InfoEntry => ({
+  title: 'Selected part',
+  text: infoText(
+    `The part of this stroke under the tint is selected. Copy, Cut, Delete, Duplicate, Mute and Reverse work on it alone; ${shortcutLabel('stroke.split')} cuts the stroke at both its ends, and ${shortcutLabel('stroke.crop')} keeps the part and takes the rest of the stroke away.`,
+    `A drag from inside it carries it out of its stroke to where it is let go, and ${dragCopyLabel()} carries a copy. Laid on a stroke of its own sound, it takes the place of what was there.`,
+    `Shift and a click moves its nearer end, and ${shortcutLabel('range.shorter')} and ${shortcutLabel('range.longer')} its end by a step; the arrow keys alone nudge it. A click or Escape lets go of it.`,
   ),
 })
 /** Until its sound has decoded, the select tool can only move a stroke. */
@@ -517,12 +645,14 @@ const NO_BRUSH_STROKE_INFO = `No brush is picked, so the Paint tool has nothing 
 export function strokeInfo(
   tool: PaintTool,
   part: StrokeHover | null,
-  { hasBrush, trimmable }: { hasBrush: boolean; trimmable: boolean },
+  { hasBrush, trimmable, inRange = false }: { hasBrush: boolean; trimmable: boolean; inRange?: boolean },
 ): { info: string; infoTitle?: string } {
-  if (tool === 'select' && !trimmable) return { info: LOADING_STROKE_INFO }
+  if (tool === 'select' && !trimmable && !inRange) return { info: LOADING_STROKE_INFO }
   if (tool === 'select') {
     const handle = dragPart(part) ?? 'move'
     if (handle !== 'move') return { info: HANDLE_INFO[handle].text, infoTitle: HANDLE_INFO[handle].title }
+    // A part of it is selected: the keys and a drag from the part are about that.
+    if (inRange) return { info: partInfo().text, infoTitle: partInfo().title }
   }
   if (tool === 'automate' && part === 'point') {
     return { info: LEVEL_POINT_INFO.text, infoTitle: LEVEL_POINT_INFO.title }
@@ -546,15 +676,26 @@ interface TimelineProps {
   pencil?: boolean
   brush: Brush | null
   selectedId: string | null
+  /**
+   * The other strokes selected with `selectedId` (`stroke-selection.ts`): drawn selected, as it is. The handles,
+   * and whatever a press takes hold of, stay the one stroke's.
+   */
+  alsoSelected?: ReadonlySet<string>
   /** The strokes left to chance that sit the playing pass out, by id. */
   sittingOut?: ReadonlySet<string>
   /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id: said on the stroke. */
   chordTags?: ReadonlyMap<string, string>
   /**
-   * A stroke was asked for its menu, at this place in the window: a right-click on it, or a finger that rested on
-   * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold.
+   * What each stroke played from notes shows of its passes in the playing pass, by the stroke's id: how many
+   * different ones it has, which sounds and which comes next (stroke-pass-marks.ts). A stroke of a recording has none.
    */
-  onStrokeMenu?: (clipId: string, at: { x: number; y: number }) => void
+  strokePasses?: ReadonlyMap<string, StrokePass>
+  /**
+   * A stroke was asked for its menu, at this place in the window: a right-click on it, or a finger that rested on
+   * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold. `on` is
+   * the same place on the timeline, which the menu's Split here cuts at (`stroke-split.ts`).
+   */
+  onStrokeMenu?: (clipId: string, at: { x: number; y: number }, on?: StrokeMenuPlace) => void
   /**
    * The finger whose rest asked for this stroke's menu was no finger after all: the system took the touch back,
    * or the pen came down beside it and it was the palm of the hand that holds the pen. The menu it asked for is
@@ -625,11 +766,36 @@ interface TimelineProps {
   onGestureStart: () => void
   onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
+  /**
+   * Shift and a press on a stroke with the select tool: the stroke joins the
+   * selection, or leaves it, and nothing is taken hold of. Left out, Shift changes nothing about a press.
+   */
+  onSelectToggle?: (clipId: string) => void
+  /** The part of strokes that is selected (`stroke-range.ts`): drawn over each of them, from its one second to its other. */
+  range?: StrokeRange | null
+  /**
+   * A part was dragged out with the select tool, from one second to another. From the open field it is on the
+   * strokes its box crossed (none, when it crossed none); with Shift along a stroke, on that stroke. Left out, a
+   * drag from the open field selects nothing and Shift and a drag is Shift and a click.
+   */
+  onRangeSelect?: (fromSec: number, toSec: number, ids: readonly string[]) => void
+  /**
+   * Shift and a click while a part is selected: its nearer end goes to that second, and a stroke
+   * that was clicked joins it. Left out, Shift and a click adds a stroke to the selection as it does with no part.
+   */
+  onRangeReach?: (sec: number, clipId: string | null) => void
+  /**
+   * The selected part was dragged this far and let go; or, with no part selected, the several strokes that are.
+   * With `copy` the copy key was held as it was let go. Left out, a drag from a part moves the stroke under it.
+   */
+  onRangeCarry?: (deltaSec: number, deltaRows: number, copy: boolean) => void
   /** The part of a stroke under the pointer changed; null when it is over none. */
   onHoverChange?: (hover: StrokeHover | null) => void
   /** Painting is playing: the brush sounds while it is held down. */
   onPaintStart: (sampleId: number) => void
   onPaintEnd: () => void
+  /** A click of the brush laid this stroke's whole sound from that point, as far as the loop has room. */
+  onLaidWhole?: (id: string) => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
   /**
@@ -671,8 +837,24 @@ interface TimelineProps {
   sketchBlank?: SketchBlank | null
   /** How many bars the piece is: the ruler, the grid and the brace along the top of the ruler run to its end. */
   bars?: number
+  /**
+   * How the piece is read and the signature of its bars. Read by `bpm` the
+   * ruler counts bars and beats and the field has the lines of the grid; left
+   * out, or by `time`, the ruler counts seconds and the field is open.
+   */
+  time?: { by: TimeBase; signature: TimeSignature }
+  /** The grid of a piece read by tempo: where its lines are drawn. Left out, the field's own. */
+  grid?: FieldGrid
   /** The loop is on: the brace is lit. */
   loopEnabled?: boolean
+  /**
+   * The loop brace, where it is around a part of the piece (`audio/loop-brace.ts`): drawn along the top of the
+   * ruler from its start to its end, and while the loop is on the field outside it is dimmed, since it is not
+   * heard. Null, or left out, the loop is the whole piece.
+   */
+  brace?: LoopBrace | null
+  /** The brace was double-clicked: the loop is to be the whole piece again. Left out, a double-click does nothing. */
+  onLoopWhole?: () => void
   /**
    * The end of the brace was dragged or stepped to this many bars. A drag is
    * one gesture, every length it passes through; left out, the end does not move.
@@ -698,11 +880,14 @@ interface TimelineProps {
   emptyNote?: ReactNode
   /** The markers, in their lane under the ruler; left out, the timeline has no lane. */
   markers?: TimelineMarkers
+  /** The visuals: their section under the ruler while it is shown, and the tag on a stroke that carries one. Left out, the timeline has neither. */
+  visuals?: TimelineVisuals
   className?: string
   style?: CSSProperties
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
+const TIME_BY_SECONDS = { by: 'time', signature: DEFAULT_SIGNATURE } as const
 const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
 /** For this long after a hand takes the view, following leaves it alone: by then it has been rendered as waiting. */
 const HAND_SCROLL_MS = 100
@@ -719,7 +904,7 @@ const NO_SKETCH = () => {}
 const NO_PLAYED: ReadableValue<readonly KeepGhostStroke[]> = createValueStore<readonly KeepGhostStroke[]>([])
 const noneOf = (pieces: readonly unknown[]) => pieces.length === 0
 /** The grid step of a sketch drag: Alt alone leaves the grid, since the other key for that is the one that sketches. */
-const sketchSnapSec = (event: { altKey: boolean }) => (event.altKey ? 0 : SNAP_SEC)
+const sketchSnapSec = (event: { altKey: boolean }) => (event.altKey ? 0 : gridSec())
 const NO_KEEP = () => {}
 
 export default function Timeline({
@@ -731,8 +916,10 @@ export default function Timeline({
   pencil = false,
   brush,
   selectedId,
+  alsoSelected,
   sittingOut,
   chordTags,
+  strokePasses,
   onStrokeMenu,
   onStrokeMenuTakeBack,
   depth,
@@ -761,9 +948,15 @@ export default function Timeline({
   onGestureStart,
   onGestureEnd,
   onSelect,
+  onSelectToggle,
+  range = null,
+  onRangeSelect,
+  onRangeReach,
+  onRangeCarry,
   onHoverChange,
   onPaintStart,
   onPaintEnd,
+  onLaidWhole,
   recording = NO_RECORDING,
   played = NO_PLAYED,
   marks,
@@ -781,7 +974,11 @@ export default function Timeline({
   sketchHeld = null,
   sketchBlank = null,
   bars = FIELD_BARS,
+  time = TIME_BY_SECONDS,
+  grid = FIELD_GRID,
   loopEnabled = true,
+  brace = null,
+  onLoopWhole,
   onBarsChange,
   toolbar,
   focus = false,
@@ -790,6 +987,7 @@ export default function Timeline({
   emptyLine,
   emptyNote,
   markers,
+  visuals,
   className = '',
   style,
 }: TimelineProps) {
@@ -977,6 +1175,11 @@ export default function Timeline({
     /** How many rows it takes paint from: one for the eraser, as many as a scratch covered. */
     rows?: number
   } | null>(null)
+  // A part being dragged out, and what is being carried: drawn while the pointer is down, and nothing more until it lifts.
+  const [rangeDraft, setRangeDraft] = useState<RangeDraft | null>(null)
+  const [carryGhost, setCarryGhost] = useState<CarryGhost | null>(null)
+  const rangeRef = useRef(range)
+  rangeRef.current = range
   const clipDrag = useClipDrag({
     laneRef,
     strokeNow: (id) => regionsRef.current.find((region) => region.id === id),
@@ -1108,7 +1311,7 @@ export default function Timeline({
     handDragRef.current = null
     clipDrag.cancel()
     menuHandRef.current = hand?.pointerId === hold.pointerId ? { ...hand, clipId: hold.clipId } : null
-    onStrokeMenu(hold.clipId, { x: hold.x, y: hold.y })
+    onStrokeMenu(hold.clipId, { x: hold.x, y: hold.y }, menuPlace({ clientX: hold.x, clientY: hold.y }, gridSec()))
   }
 
   // The pointer whose edit on the field made following wait while the view ran with the playhead, as a
@@ -1226,6 +1429,12 @@ export default function Timeline({
     } else if (gesture.kind === 'erase') {
       // The eraser takes its paint on letting go, and this was not let go.
       setEraseSpan(null)
+    } else if (gesture.kind === 'range') {
+      // Nothing was selected yet: a part is on letting go.
+      setRangeDraft(null)
+    } else if (gesture.kind === 'carry') {
+      // Nothing had moved: what is carried lands on letting go.
+      setCarryGhost(null)
     }
   }
 
@@ -1813,6 +2022,11 @@ export default function Timeline({
   const pieceLengthSec = pieceSec(bars)
   const rulerPxPerSec = (loopPx > 0 ? loopPx : UNMEASURED_LOOP_PX) / pieceLengthSec
   const scale = rulerScale(rulerPxPerSec)
+  // Read by tempo the ruler counts bars and beats, and the field has the lines of the grid what is placed lands on.
+  const byTempo = time.by === 'bpm'
+  const pxPerBeat = (loopPx > 0 ? loopPx : UNMEASURED_LOOP_PX) / fieldBeats
+  const barScale = byTempo ? barRulerScale(pxPerBeat, time.signature) : null
+  const lengthWords = pieceWords(bars, byTempo)
   // The pane the loop is seen through; nothing before it is measured, and then every mark is on the page.
   const panePx = lengthView ? (viewRef.current?.clientWidth ?? 0) : size.width / zoom
   // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
@@ -1837,6 +2051,12 @@ export default function Timeline({
       y,
       row: Math.min(ROOM_ROWS - 1, Math.floor(y / rowPx)),
     }
+  }
+
+  /** Where on the timeline a stroke's menu is asked for, and the step a cut there lands on. */
+  function menuPlace(event: { clientX: number; clientY: number }, stepSec: number): StrokeMenuPlace | undefined {
+    const at = locate(event)
+    return at ? { sec: at.sec, stepSec } : undefined
   }
 
   function strokeUnder(target: EventTarget | null): { id: string; element: HTMLElement } | null {
@@ -1867,8 +2087,10 @@ export default function Timeline({
     const pressed = strokeUnder(event.target)
     if (!pressed || !regionsRef.current.some((region) => region.id === pressed.id)) return
     event.preventDefault()
-    onSelect(pressed.id)
-    onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY })
+    // A stroke that is one of several selected keeps them all: its menu is about the selection.
+    if (pressed.id !== selectedIdRef.current && !alsoSelected?.has(pressed.id)) onSelect(pressed.id)
+    // The key that lets a drag go of the grid lets the menu's cut go of it too.
+    onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY }, menuPlace(event, dragSnapSec(event)))
   }
 
   function capture(event: ReactPointerEvent<HTMLElement>) {
@@ -1898,14 +2120,31 @@ export default function Timeline({
     },
   })
 
+  // The stroke a carried visual is over: it is marked on the element itself, so the field is not drawn again as the drag moves.
+  const visualOver = useRef<HTMLElement | null>(null)
+  function markVisualOver(element: HTMLElement | null) {
+    if (visualOver.current === element) return
+    visualOver.current?.removeAttribute('data-visual-over')
+    element?.setAttribute('data-visual-over', '')
+    visualOver.current = element
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault()
+    // A visual let go on a stroke is linked to it; on the open field it is the page's to place.
+    if (visuals && carriesVisual(event)) {
+      markVisualOver(null)
+      const carried = readVisualDragData(event.dataTransfer)
+      if (carried) visuals.onDrop(carried, strokeUnder(event.target)?.id ?? null)
+      return
+    }
     const payload = readSampleDragData(event.dataTransfer)
     const at = locate(event)
     if (!payload || !at) return
     // The stroke shown during the drag is the size the drop makes it.
     const rows = dragged?.sampleId === payload.sampleId ? dragged.rows : (brush?.rows ?? DEFAULT_STROKE_ROWS)
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, rows, rowPx))
+    // On the nearest line, and never on one past the end of the piece.
+    onDropSample(payload, snapDropSec(at.sec), paintRow(at.y, rows, rowPx))
   }
 
   /** The brush comes down and lays its stroke. `sounding` while the pointer is still down: the brush is heard as long as it is held. */
@@ -2031,6 +2270,120 @@ export default function Timeline({
   aloneRef.current = (pointerId) => {
     const gesture = gestureRef.current
     if (gesture?.kind === 'wait' && gesture.pointerId === pointerId) beginWaiting(gesture, true)
+  }
+
+  /** The field takes the pointer of a press that landed on a stroke: its moves and its lifting are the field's to hear. */
+  function captureOnField(pointerId: number) {
+    try {
+      laneRef.current?.setPointerCapture(pointerId)
+    } catch {
+      // No capture for this pointer; the gesture still follows moves over the field.
+    }
+  }
+
+  /**
+   * A press that never heard its pointer lift leaves no part half dragged out and nothing half carried: the next
+   * press on a stroke starts from nothing.
+   */
+  function letGoOfRangeGesture() {
+    const gesture = gestureRef.current
+    if (gesture?.kind !== 'range' && gesture?.kind !== 'carry') return
+    gestureRef.current = null
+    setRangeDraft(null)
+    setCarryGhost(null)
+  }
+
+  /** The select tool begins to drag out a part: along `clipId`, or as a box from the open field. */
+  function beginRange(event: ReactPointerEvent<HTMLElement>, clipId: string | null, reaches: boolean, toggles = false): boolean {
+    const at = locate(event)
+    if (!at) return false
+    gestureRef.current = {
+      kind: 'range',
+      pointerId: event.pointerId,
+      anchorSec: at.sec,
+      anchorRow: at.row,
+      originX: event.clientX,
+      originY: event.clientY,
+      clipId,
+      reaches,
+      toggles,
+      moved: false,
+    }
+    captureOnField(event.pointerId)
+    return true
+  }
+
+  /** Ctrl and a click on a Mac asks for the menu, as a right-click does: it takes hold of nothing. */
+  function asksForMenu(event: { ctrlKey: boolean }): boolean {
+    return event.ctrlKey && isMacPlatform()
+  }
+
+  /** Whether the stroke is one of the selected part's, or one of several strokes that are selected. */
+  function amongSelected(clipId: string): boolean {
+    if (rangeRef.current) return rangeRef.current.ids.includes(clipId)
+    return alsoSelected !== undefined && alsoSelected.size > 0 && (clipId === selectedIdRef.current || alsoSelected.has(clipId))
+  }
+
+  /** The part a drag has reached: both ends on the grid, and from the open field the strokes its box crosses. */
+  function rangeDraftAt(
+    gesture: Extract<Gesture, { kind: 'range' }>,
+    event: { clientX: number; clientY: number; altKey: boolean; metaKey?: boolean },
+  ): RangeDraft | null {
+    const at = locate(event)
+    if (!at) return null
+    const step = dragSnapSec(event)
+    const one = snapSec(gesture.anchorSec, step)
+    const other = snapSec(at.sec, step)
+    const fromSec = Math.min(one, other)
+    const toSec = Math.max(one, other)
+    return {
+      fromSec,
+      toSec,
+      rowA: gesture.anchorRow,
+      rowB: at.row,
+      ids:
+        gesture.clipId !== null
+          ? [gesture.clipId]
+          : strokesInBox(regionsRef.current, fromSec, toSec, gesture.anchorRow, at.row),
+      box: gesture.clipId === null,
+    }
+  }
+
+  /**
+   * What a press on the body of a stroke would carry, when it is more than the stroke: the selected part, pressed
+   * inside it, or with no part selected every selected stroke, pressed on one of several. Null for a press that
+   * takes hold of the one stroke, as any other does.
+   */
+  function carriedBy(event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades): readonly PartBox[] | null {
+    if (clipDrag.targetAt(event, clip, fades, handOn(pointerKind(event), clip.id)) !== 'move') return null
+    const at = locate(event)
+    if (!at) return null
+    const selectedRange = rangeRef.current
+    if (selectedRange) {
+      return rangeCovers(selectedRange, clip, at.sec) ? partBoxes(regionsRef.current, selectedRange) : null
+    }
+    if (!alsoSelected || alsoSelected.size === 0) return null
+    const lead = selectedIdRef.current
+    if (clip.id !== lead && !alsoSelected.has(clip.id)) return null
+    const chosen = regionsRef.current.filter((region) => region.id === lead || alsoSelected.has(region.id))
+    return chosen.length > 1 ? partBoxes(regionsRef.current, wholeRange(chosen)) : null
+  }
+
+  /** Where a carry has got to: on the grid by its first second unless the key that leaves it is held, and no further than the field goes. */
+  function carryGhostAt(
+    gesture: Extract<Gesture, { kind: 'carry' }>,
+    event: { clientX: number; clientY: number; altKey: boolean; metaKey?: boolean; ctrlKey?: boolean },
+  ): CarryGhost | null {
+    const at = locate(event)
+    if (!at || gesture.boxes.length === 0) return null
+    const first = Math.min(...gesture.boxes.map((box) => box.fromSec))
+    const bySec = snapSec(first + at.sec - gesture.anchorSec, dragMovesFree(event) ? 0 : gridSec()) - first
+    const byRows = rowPx > 0 ? (at.y - gesture.anchorY) / rowPx : 0
+    return {
+      boxes: gesture.boxes,
+      ...heldInRoom(carryRoom(gesture.boxes, LOOP_LENGTH_SEC, ROOM_ROWS), bySec, byRows),
+      copy: dragCopies(event),
+    }
   }
 
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -2247,9 +2600,17 @@ export default function Timeline({
       }
     }
 
+    // With Shift a selection is being put together: a press that misses a stroke leaves it as it is. With a part
+    // selected it moves the part's nearer end when it is let go; dragged, it is a new part.
+    if (tool === 'select' && event.shiftKey && (onSelectToggle || onRangeSelect)) {
+      if (onRangeSelect && !asksForMenu(event)) beginRange(event, null, rangeRef.current !== null && onRangeReach !== undefined)
+      return
+    }
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
+    // And a drag from here is a box: the part of every stroke it crosses.
+    if (tool === 'select' && onRangeSelect && !asksForMenu(event)) beginRange(event, null, false)
   }
 
   function handleFieldPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -2331,7 +2692,8 @@ export default function Timeline({
       if (!gesture.moved) return
       const clip = regionsRef.current.find((region) => region.id === gesture.id)
       if (!clip) return
-      const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event))
+      // A sound that keeps time and ends is painted no longer than it is: the stroke stops growing at its end.
+      const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event), LOOP_LENGTH_SEC, mostLengthSec(clip))
       const grown = span.startSec !== clip.startSec || span.durationSec !== clip.durationSec
       // The level the pen's pressure draws comes with every new length, and a few times a second between them.
       const drawn = pen !== null && (grown || now - pen.drawnAt >= PRESSURE_REDRAW_MS)
@@ -2351,6 +2713,22 @@ export default function Timeline({
       // What is marked is what letting go here would take: both ends on the grid, as the cut has them.
       const step = dragSnapSec(event)
       setEraseSpan({ fromSec: snapSec(gesture.fromSec, step), toSec: snapSec(at.sec, step), row: gesture.row })
+      return
+    }
+
+    if (gesture.kind === 'range' || gesture.kind === 'carry') {
+      // A mouse that moves with no button down let go where the field did not hear it (over a menu, another window).
+      if (event.pointerType === 'mouse' && event.buttons === 0) {
+        letGoOfRangeGesture()
+        return
+      }
+      if (Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > PART_SLOP_PX) {
+        gesture.moved = true
+      }
+      if (!gesture.moved) return
+      // What is drawn is what letting go here would select, or where what is carried would land.
+      if (gesture.kind === 'range') setRangeDraft(rangeDraftAt(gesture, event))
+      else setCarryGhost(carryGhostAt(gesture, event))
       return
     }
 
@@ -2481,6 +2859,7 @@ export default function Timeline({
         } else {
           onClipChange({ ...clip, durationSec: Math.min(clip.sourceDurationSec, room) })
         }
+        onLaidWhole?.(clip.id)
       }
       onGestureEnd()
       return
@@ -2511,6 +2890,35 @@ export default function Timeline({
           rowPx,
         ),
       )
+      return
+    }
+
+    if (gesture.kind === 'range') {
+      setRangeDraft(null)
+      const draft = gesture.moved ? rangeDraftAt(gesture, event) : null
+      if (draft && rangeOf(regionsRef.current, draft.fromSec, draft.toSec, draft.ids)) {
+        onRangeSelect?.(draft.fromSec, draft.toSec, draft.ids)
+        return
+      }
+      // A click, or a drag that came to no part of any stroke (no time at all, or less than a stroke can be).
+      // With Shift while a part is selected the part reaches to there; with Shift on a stroke otherwise, the
+      // stroke joins the selection or leaves it.
+      const at = locate(event)
+      if (gesture.reaches) {
+        if (at) onRangeReach?.(snapSec(at.sec, dragSnapSec(event)), gesture.clipId)
+      } else if (gesture.toggles && gesture.clipId !== null) onSelectToggle?.(gesture.clipId)
+      return
+    }
+
+    if (gesture.kind === 'carry') {
+      setCarryGhost(null)
+      if (!gesture.moved) {
+        // A click: the stroke is selected, and a part is let go of, as a click on any stroke does.
+        onSelect(gesture.clipId)
+        return
+      }
+      const ghost = carryGhostAt(gesture, event)
+      if (ghost && (ghost.deltaSec !== 0 || ghost.deltaRows !== 0)) onRangeCarry?.(ghost.deltaSec, ghost.deltaRows, ghost.copy)
       return
     }
 
@@ -2547,7 +2955,47 @@ export default function Timeline({
   ) {
     // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
     if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
+    // Ctrl and a click on a Mac is the right-click. On a stroke of the selected part, or on one of several
+    // selected strokes, it takes hold of nothing and selects nothing, so the menu that follows is about them, as
+    // a right-click's is (`handleFieldContextMenu`). On any other stroke it is a press like another.
+    if (asksForMenu(event) && amongSelected(clip.id)) return
     if (unheard(event)) return
+    letGoOfRangeGesture()
+    const byHand = pointerKind(event) === 'touch'
+    // Shift adds the stroke to the selection or takes it out, and takes hold of nothing. (A finger has no Shift.)
+    if (event.shiftKey && (onSelectToggle || onRangeSelect) && !byHand) {
+      // The browser's own Shift and click stretches a selection of text.
+      event.preventDefault()
+      // With a part selected, Shift and a click moves the part's end. And Shift and a drag along the
+      // stroke selects a part of it: so which of them this press is, is heard when it lifts, and a click then
+      // puts the stroke in the selection or takes it out. Where no part can be selected it is a click at once.
+      const reaches = rangeRef.current !== null && onRangeReach !== undefined
+      if (!onRangeSelect || asksForMenu(event) || !beginRange(event, clip.id, reaches, !reaches)) {
+        if (!reaches) onSelectToggle?.(clip.id)
+      }
+      return
+    }
+    // The selected part pressed inside it, or one of several selected strokes: a drag carries all of it, and the
+    // selection stays as it is until the pointer lifts. (A finger takes hold of the one stroke.)
+    const boxes = !byHand && onRangeCarry ? carriedBy(event, clip, fades) : null
+    const held = boxes && locate(event)
+    if (boxes && held) {
+      onFollowHold('edit')
+      letGoOfHold()
+      gestureRef.current = {
+        kind: 'carry',
+        pointerId: event.pointerId,
+        clipId: clip.id,
+        anchorSec: held.sec,
+        anchorY: held.y,
+        originX: event.clientX,
+        originY: event.clientY,
+        boxes,
+        moved: false,
+      }
+      captureOnField(event.pointerId)
+      return
+    }
     // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
     if (pointerKind(event) === 'touch') {
       // While the view runs with the playhead this press is what makes it wait.
@@ -2641,7 +3089,7 @@ export default function Timeline({
   /**
    * A double-click on a fade handle takes the fade away, and one on the level
    * grip puts the level back at 0 dB. Anywhere else on the stroke it opens
-   * the effects of the stroke's sound, as a double-click on a clip opens it in Live.
+   * the effects of the stroke's sound.
    */
   function handleStrokeDoubleClick(
     event: ReactMouseEvent<HTMLElement>,
@@ -2653,6 +3101,8 @@ export default function Timeline({
     // A double-click does not say what made it: the press before it did.
     // (The brush's double-click is the field's own: it has paint to take back first.)
     if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return
+    // Two quick presses with Shift put the stroke in the selection and took it out again: nothing is opened.
+    if (event.shiftKey && onSelectToggle && lastKindRef.current !== 'touch') return
     const part = clipDrag.targetAt(event, clip, fades, handOn(lastKindRef.current, clip.id))
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
     else if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
@@ -2740,7 +3190,7 @@ export default function Timeline({
       aria-label="Paint field"
       {...infoProps(
         'Paint field',
-        `The loop as a field to paint on: ${secondsWords(pieceLengthSec)} from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
+        `The loop as a field to paint on: ${lengthWords} from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
       )}
     >
       {toolbar}
@@ -2752,12 +3202,29 @@ export default function Timeline({
             rowPx={rowPx}
             marked={regions.find((region) => region.id === selectedId) ?? null}
             corner={
-              markers && (
-                <MarkerCorner
-                  atPlayhead={markers.atPlayhead}
-                  onToggleAtPlayhead={markers.onToggleAtPlayhead}
-                />
-              )
+              <>
+                {markers && (
+                  <MarkerCorner
+                    atPlayhead={markers.atPlayhead}
+                    onToggleAtPlayhead={markers.onToggleAtPlayhead}
+                  />
+                )}
+                {visuals?.control.sectionShown && (
+                  <div
+                    // As high as the section beside it, so the marks under it stay level with the field's rows.
+                    className="shrink-0 overflow-hidden border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+                    style={{ height: visualLaneRows(visuals.control.set) * VISUAL_ROW_PX }}
+                    aria-hidden="true"
+                    data-testid="visual-corner"
+                    {...infoProps(
+                      'Visuals',
+                      'Heads the Visuals section beside it: what is shown over a stretch of the piece. A visual linked to a stroke is not here, it shows with its stroke.',
+                    )}
+                  >
+                    Visual
+                  </div>
+                )}
+              </>
             }
           />
         )}
@@ -2792,10 +3259,13 @@ export default function Timeline({
                 data-testid="timeline-ruler"
                 aria-hidden="true"
                 {...infoProps(
-                  'Time ruler',
+                  byTempo ? 'Bar ruler' : 'Time ruler',
                   infoText(
-                    `The time along the loop, from 0:00 to its end at ${clockText(pieceLengthSec)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    byTempo
+                      ? `The bars along the loop, ${barsLabel(bars)} of ${signatureLabel(time.signature)}: a bar's number stands at its line, and zoomed in the beats are counted after it, as 3.2. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`
+                      : `The time along the loop, from 0:00 to its end at ${clockText(pieceLengthSec)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
                     'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
+                    `${shortcutLabel('loop.toggle')} with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.`,
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
                     'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
                     'Two fingers tapped on the field undo, and three redo.',
@@ -2803,7 +3273,11 @@ export default function Timeline({
                   ),
                 )}
               >
-                <RulerMarks scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                {barScale ? (
+                  <BarRulerMarks scroll={scroll} scale={barScale} signature={time.signature} fieldBeats={fieldBeats} pxPerBeat={pxPerBeat} panePx={panePx} />
+                ) : (
+                  <RulerMarks scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                )}
                 {startMarked && (
                   <div
                     className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-muted"
@@ -2814,14 +3288,41 @@ export default function Timeline({
                 )}
                 <RulerPlayheads playhead={playhead} lanePlayheads={lanePlayheads} pxPerSec={pxPerSec} />
                 <div
-                  // The loop brace: the whole piece, lit while the loop is on.
+                  // The loop brace: the whole piece, lit while the loop is on and comes round on all of it.
                   className={`pointer-events-none absolute inset-x-0 top-0 h-1.5 border-x-2 border-t-2 ${
-                    loopEnabled ? 'border-al-accent' : 'border-al-muted/40'
+                    loopEnabled && !brace ? 'border-al-accent' : 'border-al-muted/40'
                   }`}
                   data-testid="loop-brace"
-                  data-lit={loopEnabled}
+                  data-lit={loopEnabled && !brace}
                   data-bars={bars}
                 />
+                {brace && pxPerSec > 0 && (
+                  <div
+                    // The brace around a part of the piece: the stretch the loop comes round on, lit while the loop is on.
+                    className={`absolute top-0 h-2 border-x-2 border-t-2 ${
+                      loopEnabled ? 'border-al-accent bg-al-accent/30' : 'border-al-muted/60 bg-al-muted/10'
+                    }`}
+                    style={{ left: brace.startSec * pxPerSec, width: (brace.endSec - brace.startSec) * pxPerSec }}
+                    onDoubleClick={onLoopWhole}
+                    data-testid="loop-brace-part"
+                    data-lit={loopEnabled}
+                    data-from={Math.round(brace.startSec * 1000) / 1000}
+                    data-to={Math.round(brace.endSec * 1000) / 1000}
+                    {...infoProps(
+                      'Loop brace',
+                      infoText(
+                        `The loop is around a part of the piece, ${partLength(brace.startSec, brace.endSec)} of it: ${
+                          loopEnabled
+                            ? 'the timeline comes round on this stretch alone, and what lies outside it stays where it is and is not heard.'
+                            : 'the loop is off, so the timeline plays through from end to end, and the brace waits for the loop to be switched on again.'
+                        }`,
+                        `${shortcutLabel('loop.toggle')} with a stroke, several, or a part of one selected puts the brace around it. Pressed again on the same selection, or with nothing selected, it switches the loop off and on.`,
+                        `${LOOP_WHOLE_HOW}. One undo takes a brace back to where it was.`,
+                        'Export, Publish and Save take the whole piece, whatever the brace is around.',
+                      ),
+                    )}
+                  />
+                )}
               </div>
               {braceEnd && (
                 <div
@@ -2830,27 +3331,32 @@ export default function Timeline({
                   aria-label="Length of the piece"
                   aria-orientation="horizontal"
                   aria-valuemin={MIN_BARS}
-                  aria-valuemax={MAX_BARS}
+                  aria-valuemax={maxBars()}
                   aria-valuenow={bars}
-                  aria-valuetext={secondsWords(pieceLengthSec)}
+                  aria-valuetext={lengthWords}
                   // The post at the end of the brace: always drawn, so there is something to take hold of.
                   className={`absolute top-0 right-0 z-10 h-5 w-2.5 cursor-ew-resize touch-none border-r-4 ${
                     loopEnabled ? 'border-al-accent' : 'border-al-muted/60'
                   } ${lengthDragging ? 'bg-al-accent/40' : 'hover:bg-al-accent/30 focus-visible:bg-al-accent/30'}`}
-                  title={`The piece is ${secondsWords(pieceLengthSec)} long: drag to make it longer or shorter`}
+                  title={`The piece is ${lengthWords} long: drag to make it longer or shorter`}
                   data-testid="loop-brace-end"
                   {...lengthDrag.handleProps}
                   {...infoProps(
                     'Loop brace',
                     infoText(
-                      `The brace along the top of the ruler is the loop: the whole piece, ${secondsWords(pieceLengthSec)}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
-                      `Drag its end to make the piece longer or shorter, in steps of ${secondsShort(barSecAt())}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
-                      `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and ×2 there duplicates the loop.`,
+                      brace
+                        ? `The grey brace along the top of the ruler is the whole piece, ${lengthWords}, and the lit one inside it is the part the loop comes round on (${shortcutLabel('loop.toggle')} with something selected puts it there, and a double-click on it loops the whole piece again).`
+                        : `The brace along the top of the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}). With a stroke or a part selected, ${shortcutLabel('loop.toggle')} puts a brace around that alone.`,
+                      `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
+                      byTempo
+                        ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Bars above the ruler types the count, and Double there duplicates the loop.`
+                        : `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and Double there duplicates the loop.`,
                     ),
                   )}
                 />
               )}
               {markers && !focus && <MarkerLane {...markers} />}
+              {visuals?.control.sectionShown && !focus && <VisualLane control={visuals.control} snapBeat={visuals.snapBeat} />}
               <div
                 ref={roomRef}
                 // What the rows do not fill (under a row's worth each) stays empty under the back of the room.
@@ -2878,6 +3384,12 @@ export default function Timeline({
                     if (carriesEffect(event)) return
                     event.preventDefault()
                     event.dataTransfer.dropEffect = 'copy'
+                    // A visual says which stroke it would be linked to.
+                    if (visuals && carriesVisual(event)) markVisualOver(strokeUnder(event.target)?.element ?? null)
+                  }}
+                  onDragLeave={(event) => {
+                    const to = event.relatedTarget
+                    if (!(to instanceof Node) || !event.currentTarget.contains(to)) markVisualOver(null)
                   }}
                   onDrop={handleDrop}
                   onPointerDown={handleFieldPointerDown}
@@ -2894,7 +3406,11 @@ export default function Timeline({
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  <FieldTimeLines scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                  {byTempo ? (
+                    <FieldGridLines scroll={scroll} grid={grid} signature={time.signature} fieldBeats={fieldBeats} pxPerBeat={pxPerBeat} panePx={panePx} />
+                  ) : (
+                    <FieldTimeLines scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                  )}
                   {regions.length === 0 &&
                     recording.length === 0 &&
                     proposals.length === 0 &&
@@ -2929,20 +3445,26 @@ export default function Timeline({
                         leftPx < startToPx ||
                         (leftPx < drawnToPx && leftPx + strokeSize(region, pxPerSec, rowPx).width > drawnFromPx)
                       if (!drawn) return <StrokePlace key={region.id} clip={region} pxPerSec={pxPerSec} rowPx={rowPx} />
+                      // Its passes, where it is played from notes: the wave is the sounding one's, and the next waits behind it.
+                      const shown = strokePasses?.get(region.id)
                       return (
                         <TimelineClip
                           key={region.id}
                           clip={region}
                           fades={clipFades.get(region.id) ?? region}
                           crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                          peaks={strokePeaks(sampleInfo, region)}
+                          peaks={strokePeaks(sampleInfo, region, shown?.audio)}
+                          passes={shown?.count}
+                          passOn={shown?.on}
+                          nextPeaks={shown?.nextAudio == null ? null : (sampleInfo.get(shown.nextAudio)?.peaks ?? null)}
                           analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}
                           rowPx={rowPx}
-                          selected={region.id === selectedId}
+                          selected={region.id === selectedId || (alsoSelected?.has(region.id) ?? false)}
                           sitsOut={sittingOut?.has(region.id) ?? false}
                           chord={chordTags?.get(region.id)}
+                          visual={visuals?.linked.get(region.id)}
                           cursor={
                             // The stroke a copy is carried from holds the pointer, and the copy is under it.
                             clipDrag.copyOf !== null && (region.id === clipDrag.copyOf || region.id === selectedId)
@@ -2959,6 +3481,7 @@ export default function Timeline({
                             : strokeInfo(tool, hoverPart(region.id), {
                                 hasBrush: brush !== null,
                                 trimmable: isClipTrimmable(region),
+                                inRange: range?.ids.includes(region.id) ?? false,
                               }))}
                         />
                       )
@@ -3084,6 +3607,91 @@ export default function Timeline({
                       rowPx={rowPx}
                     />
                   )}
+                  {pxPerSec > 0 && rangeDraft?.box && (
+                    // The box as it is dragged: what it crosses is tinted inside it.
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute z-10 border border-al-accent/60 bg-al-accent/10"
+                      style={{
+                        left: rangeDraft.fromSec * pxPerSec,
+                        width: (rangeDraft.toSec - rangeDraft.fromSec) * pxPerSec,
+                        top: Math.min(rangeDraft.rowA, rangeDraft.rowB) * rowPx,
+                        height: (Math.abs(rangeDraft.rowA - rangeDraft.rowB) + 1) * rowPx,
+                      }}
+                      data-testid="range-box"
+                      {...infoProps(
+                        'Selecting a part',
+                        'What the drag selects when it is let go: the part of every stroke the box crosses, between its two sides.',
+                      )}
+                    />
+                  )}
+                  {pxPerSec > 0 &&
+                    // The part that is selected, or the one being dragged out: a band over each stroke it is on, in
+                    // the colour of the text, so that it shows on a stroke of any colour (the accent is one of them).
+                    partBoxes(regions, rangeDraft ?? range).map((box) => (
+                      <div
+                        key={box.id}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute z-10 border-x border-al-text bg-al-text/30"
+                        style={{
+                          left: box.fromSec * pxPerSec,
+                          width: (box.toSec - box.fromSec) * pxPerSec,
+                          top: box.row * rowPx,
+                          height: box.rows * rowPx,
+                        }}
+                        data-testid="range-part"
+                        data-of={box.id}
+                        data-draft={rangeDraft ? '' : undefined}
+                        {...infoProps(partInfo().title, partInfo().text)}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    carryGhost?.boxes.map((box) => (
+                      // What is carried, where it would land: the field changes when it is let go.
+                      <div
+                        key={box.id}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute z-10 border border-dashed border-al-text bg-al-text/15"
+                        style={{
+                          left: (box.fromSec + carryGhost.deltaSec) * pxPerSec,
+                          width: (box.toSec - box.fromSec) * pxPerSec,
+                          top: (box.row + carryGhost.deltaRows) * rowPx,
+                          height: box.rows * rowPx,
+                        }}
+                        data-testid="range-ghost"
+                        data-copy={carryGhost.copy ? '' : undefined}
+                        {...infoProps(
+                          'Carrying',
+                          `Where what is carried lands when it is let go. ${dragCopyLabel()} carries a copy and leaves what was there where it is.`,
+                        )}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    brace &&
+                    loopEnabled &&
+                    // What the loop does not come round on, either side of the brace: there, and not heard.
+                    [
+                      { side: 'before', left: 0, width: brace.startSec * pxPerSec },
+                      { side: 'after', left: brace.endSec * pxPerSec, width: Math.max(0, pieceLengthSec - brace.endSec) * pxPerSec },
+                    ]
+                      .filter((shade) => shade.width > 0)
+                      .map((shade) => (
+                        <div
+                          key={shade.side}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 z-10 bg-al-panel/60"
+                          style={{ left: shade.left, width: shade.width }}
+                          data-testid="loop-outside"
+                          data-side={shade.side}
+                          {...infoProps(
+                            'Outside the loop',
+                            infoText(
+                              'The loop is on around a part of the piece, and this is outside it: the strokes here stay where they are and are not heard until the loop is the whole piece again, or is switched off.',
+                              `${LOOP_WHOLE_HOW}. Strokes here can still be selected, moved and edited.`,
+                            ),
+                          )}
+                        />
+                      ))}
                   {eraseSpan && (
                     <div
                       aria-hidden="true"
@@ -3382,6 +3990,104 @@ function FieldTimeLines(props: TimeMarksProps) {
           data-sec={sec}
         />
       ))}
+    </div>
+  )
+}
+
+interface BeatMarksProps {
+  /** How far the pane is scrolled: the marks listen for the page of it, not for every pixel. */
+  scroll: ValueStore<number>
+  signature: TimeSignature
+  /** How long the piece is, in beats. */
+  fieldBeats: number
+  pxPerBeat: number
+  /** How wide the pane is; 0 before it is measured, and then every mark is made. */
+  panePx: number
+}
+
+/** The beats marked every `stepBeats` for the part of the loop in and beside the pane, as `useTimeMarks` has the times. */
+function useBeatMarks(stepBeats: number, { scroll, fieldBeats, pxPerBeat, panePx }: BeatMarksProps, barBeats?: number): number[] {
+  const page = useValueSelectorAtOnce(scroll, (scrollPx) => (panePx > 0 ? Math.floor(scrollPx / panePx) : 0))
+  if (!(panePx > 0) || !(pxPerBeat > 0)) {
+    return barBeats === undefined ? beatMarks(stepBeats, fieldBeats) : gridMarks(stepBeats, barBeats, fieldBeats)
+  }
+  return beatMarksAround(stepBeats, fieldBeats, page, panePx / pxPerBeat, barBeats)
+}
+
+/**
+ * The ruler of a piece read by tempo: a label at each bar the zoom has room
+ * for ("1", "5"), and zoomed in at each beat ("5.2") and each sixteenth
+ * ("5.2.3"), with shorter marks between them. They stand at bars and beats,
+ * whatever those come to in seconds.
+ */
+function BarRulerMarks(props: BeatMarksProps & { scale: BarRulerScale }) {
+  const { scale, signature, fieldBeats, pxPerBeat } = props
+  const marks = useBeatMarks(scale.stepBeats, props)
+  const stepPx = scale.stepBeats * pxPerBeat
+  return (
+    // Nothing of a mark reaches past the end of the piece, where it would give the pane a pixel to scroll.
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" data-testid="bar-ruler-marks">
+      {marks.map((beat) => {
+        // The last mark's room runs to the end of the piece.
+        const room = Math.min(scale.stepBeats, fieldBeats - beat)
+        const label = barRulerLabel(scale, beat, signature)
+        return (
+          <span
+            key={beat}
+            className={`absolute inset-y-0 overflow-hidden border-l pl-1 font-mono text-[9px] leading-5 tabular-nums ${
+              onBarLine(beat, signature) ? 'border-al-muted text-al-muted' : 'border-al-rule text-al-dim'
+            }`}
+            style={{
+              left: `${(beat / fieldBeats) * 100}%`,
+              width: `${(room / fieldBeats) * 100}%`,
+              // The shorter marks, along the foot: drawn by each label for its own stretch, so they stay under it.
+              backgroundImage: 'linear-gradient(to right, var(--color-al-rule) 1px, transparent 1px)',
+              backgroundSize: `${(scale.minorBeats / scale.stepBeats) * stepPx}px ${RULER_TICK_PX}px`,
+              backgroundPosition: '-1px 100%',
+              backgroundRepeat: 'repeat-x',
+            }}
+            data-beat={beat}
+          >
+            {room * pxPerBeat >= label.length * 6 + 4 && label}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * The lines of the grid, down the field of a piece read by tempo: what is
+ * placed lands on them, and the bar lines among them are drawn stronger. A
+ * grid too fine for the zoom is drawn at the next step that has room
+ * (`gridLineBeats`); a piece read by time has none of these, and its field
+ * is open (`FieldTimeLines`).
+ */
+function FieldGridLines(props: BeatMarksProps & { grid: FieldGrid }) {
+  const { grid, signature, fieldBeats, pxPerBeat } = props
+  const stepBeats = gridLineBeats(grid, pxPerBeat, signature)
+  // The lines start over at each bar where the step does not fit it, as what is placed lands.
+  const marks = useBeatMarks(stepBeats, props, barBeatsOf(signature))
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+      aria-hidden="true"
+      data-testid="field-grid-lines"
+      data-grid={gridLabel(grid)}
+      data-step-beats={stepBeats}
+    >
+      {marks.map((beat) => {
+        const bar = onBarLine(beat, signature)
+        return (
+          <i
+            key={beat}
+            className="absolute inset-y-0 w-px"
+            style={{ left: `${(beat / fieldBeats) * 100}%`, background: bar ? 'var(--lm-grid-line-strong)' : 'var(--lm-grid-line)' }}
+            data-beat={beat}
+            data-bar={bar ? '' : undefined}
+          />
+        )
+      })}
     </div>
   )
 }

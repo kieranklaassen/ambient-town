@@ -32,8 +32,8 @@ afterEach(() => {
 const RATE = 48000
 const MASTER_SEC = 77 / RATE
 
-const MAIN: LinkChannel = { id: 'ch-1', name: 'Main', peerName: 'Live' }
-const AUDIO: LinkChannel = { id: 'ch-2', name: '1-Audio', peerName: 'Live' }
+const MAIN: LinkChannel = { id: 'ch-1', name: 'Main', peerName: 'Studio' }
+const AUDIO: LinkChannel = { id: 'ch-2', name: '1-Audio', peerName: 'Studio' }
 const MAIN_ID = linkInputId(MAIN)
 
 const info = (element: Element) => findInfo(element, document.body)?.entry.text ?? ''
@@ -160,14 +160,14 @@ function openHook({
 }
 
 describe('a Link channel as the live input', () => {
-  it('is listed after the hardware inputs, as Link: Main (Live)', async () => {
+  it('is listed after the hardware inputs, as Link: Main (Studio)', async () => {
     browserWithMicrophone()
     const { input, hook, source } = openHook({ link: { channels: [MAIN, AUDIO] } })
     await act(async () => {})
     expect(input().devices).toEqual([
       { id: 'mic', label: 'Built-in Microphone' },
-      { id: 'link:Live/Main', label: 'Link: Main (Live)', link: { name: 'Main', peerName: 'Live' } },
-      { id: 'link:Live/1-Audio', label: 'Link: 1-Audio (Live)', link: { name: '1-Audio', peerName: 'Live' } },
+      { id: 'link:Studio/Main', label: 'Link: Main (Studio)', link: { name: 'Main', peerName: 'Studio' } },
+      { id: 'link:Studio/1-Audio', label: 'Link: 1-Audio (Studio)', link: { name: '1-Audio', peerName: 'Studio' } },
     ])
     // Link went off, or the host cannot receive: the hardware inputs alone, as in a browser tab.
     hook.rerender({ link: source({ channels: [] }) })
@@ -183,7 +183,7 @@ describe('a Link channel as the live input', () => {
     })
     // Link is asked for the channel by the two names it is known by.
     expect(link.listeners).toHaveLength(1)
-    expect(link.listeners[0].wanted).toEqual({ name: 'Main', peerName: 'Live' })
+    expect(link.listeners[0].wanted).toEqual({ name: 'Main', peerName: 'Studio' })
     expect(input().capture).toMatchObject({ kind: 'link', busy: true, enabled: false, waiting: true })
 
     const output = node()
@@ -196,8 +196,8 @@ describe('a Link channel as the live input', () => {
       enabled: true,
       busy: false,
       error: null,
-      deviceLabel: 'Main from Live',
-      deviceId: 'link:Live/Main',
+      deviceLabel: 'Main from Studio',
+      deviceId: 'link:Studio/Main',
       channelCount: 2,
       trackLatencySec: null,
       kind: 'link',
@@ -241,8 +241,8 @@ describe('a Link channel as the live input', () => {
       waiting: true,
       error: null,
       kind: 'link',
-      deviceLabel: 'Main from Live',
-      notice: 'Waiting for Main from Live on Link.',
+      deviceLabel: 'Main from Studio',
+      notice: 'Waiting for Main from Studio on Link.',
     })
     expect(engine.enableLiveInputNode).not.toHaveBeenCalled()
 
@@ -259,7 +259,7 @@ describe('a Link channel as the live input', () => {
     const { input, link, engine } = openHook({ stored: { deviceId: MAIN_ID } })
     act(() => void input().enable())
     await link.says({ status: 'link-off' })
-    expect(input().capture.notice).toBe('Link is off. Main from Live plays in once it is on.')
+    expect(input().capture.notice).toBe('Link is off. Main from Studio plays in once it is on.')
 
     const output = node()
     await link.says({ status: 'playing', output, delaySec: 0.05 })
@@ -267,10 +267,10 @@ describe('a Link channel as the live input', () => {
     // The sound is off the input, and the input goes on waiting.
     expect(engine.liveInputNode).toBeNull()
     expect(input().capture).toMatchObject({ enabled: false, waiting: true, error: null })
-    expect(input().capture.notice).toBe('Main from Live stopped on Link. It plays in again when the channel comes back.')
+    expect(input().capture.notice).toBe('Main from Studio stopped on Link. It plays in again when the channel comes back.')
     expect(input().capture.notice).not.toContain('ECONNRESET')
     // The detail is for whoever reads the console.
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Main from Live'), 'ECONNRESET: socket hang up')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Main from Studio'), 'ECONNRESET: socket hang up')
   })
 
   it('moves to the channel\'s new sound when its sender has been away', async () => {
@@ -294,7 +294,7 @@ describe('a Link channel as the live input', () => {
     expect(link.listeners).toHaveLength(0)
     expect(input().capture).toMatchObject({
       waiting: true,
-      notice: 'The plug-in host is not running. Main from Live plays in once it is back.',
+      notice: 'The plug-in host is not running. Main from Studio plays in once it is back.',
     })
     hook.rerender({ link: source() })
     expect(link.listeners).toHaveLength(1)
@@ -406,11 +406,11 @@ describe('a Link channel as the live input', () => {
     act(() => input().setDevice(linkInputId(AUDIO)))
     expect(link.listeners).toHaveLength(2)
     expect(link.listeners[0].stopped).toBe(true)
-    expect(link.listeners[1].wanted).toEqual({ name: '1-Audio', peerName: 'Live' })
+    expect(link.listeners[1].wanted).toEqual({ name: '1-Audio', peerName: 'Studio' })
     const output = node()
     await link.says({ status: 'playing', output, delaySec: null })
     expect(engine.liveInputNode).toBe(output)
-    expect(input().capture.deviceLabel).toBe('1-Audio from Live')
+    expect(input().capture.deviceLabel).toBe('1-Audio from Studio')
   })
 
   it('takes a channel in one go: picked, kept for the next visit and switched on', async () => {
@@ -423,7 +423,7 @@ describe('a Link channel as the live input', () => {
     expect(remembered().deviceId).toBe(MAIN_ID)
     expect(link.listeners).toHaveLength(1)
     await link.says({ status: 'playing', output: node(), delaySec: null })
-    expect(input().capture).toMatchObject({ enabled: true, kind: 'link', deviceLabel: 'Main from Live' })
+    expect(input().capture).toMatchObject({ enabled: true, kind: 'link', deviceLabel: 'Main from Studio' })
     expect(getUserMedia).not.toHaveBeenCalled()
   })
 
@@ -433,11 +433,11 @@ describe('a Link channel as the live input', () => {
     await link.says({ status: 'waiting' })
     expect(link.sync.listen).toHaveBeenCalledTimes(1)
 
-    await expect(input().ensure()).rejects.toThrow('Nothing to record yet. Waiting for Main from Live on Link.')
+    await expect(input().ensure()).rejects.toThrow('Nothing to record yet. Waiting for Main from Studio on Link.')
     // Still the same listening: the channel attaches by itself when it appears.
     expect(link.sync.listen).toHaveBeenCalledTimes(1)
     expect(link.listeners[0]?.stopped).toBe(false)
-    expect(input().capture).toMatchObject({ waiting: true, notice: 'Waiting for Main from Live on Link.' })
+    expect(input().capture).toMatchObject({ waiting: true, notice: 'Waiting for Main from Studio on Link.' })
 
     await link.says({ status: 'playing', output: node(), delaySec: 0.05 })
     expect(await input().ensure()).toBe(true)
@@ -448,10 +448,10 @@ describe('a Link channel as the live input', () => {
     const { input, link } = openHook({ stored: { deviceId: MAIN_ID } })
     act(() => void input().enable())
     await link.says({ status: 'link-off' })
-    await expect(input().ensure()).rejects.toThrow('Nothing to record yet. Link is off. Main from Live plays in once it is on.')
+    await expect(input().ensure()).rejects.toThrow('Nothing to record yet. Link is off. Main from Studio plays in once it is on.')
     await link.says({ status: 'failed', during: 'playing', detail: 'socket closed' })
     await expect(input().ensure()).rejects.toThrow(
-      'Nothing to record yet. Main from Live stopped on Link. It plays in again when the channel comes back.',
+      'Nothing to record yet. Main from Studio stopped on Link. It plays in again when the channel comes back.',
     )
     expect(link.sync.listen).toHaveBeenCalledTimes(1)
   })
@@ -477,7 +477,7 @@ describe('a Link channel as the live input', () => {
       void ready.catch(() => {})
     })
     await link.says({ status: 'waiting' })
-    await expect(ready).rejects.toThrow('Nothing to record yet. Waiting for Main from Live on Link.')
+    await expect(ready).rejects.toThrow('Nothing to record yet. Waiting for Main from Studio on Link.')
     // The input stays on, as its power switch would have left it.
     expect(link.listeners[0]?.stopped).toBe(false)
     expect(input().capture).toMatchObject({ waiting: true, kind: 'link' })
@@ -520,7 +520,7 @@ const PLAYING: LiveInputState = {
   monitor: true,
   level: 1,
   pan: 0,
-  deviceLabel: 'Main from Live',
+  deviceLabel: 'Main from Studio',
   trackLatencySec: null,
   kind: 'link',
   waiting: false,
@@ -532,7 +532,7 @@ const WAITING: LiveInputState = {
   ...PLAYING,
   enabled: false,
   waiting: true,
-  notice: 'Waiting for Main from Live on Link.',
+  notice: 'Waiting for Main from Studio on Link.',
   linkDelaySec: null,
 }
 
@@ -582,19 +582,19 @@ describe('the Input panel with a Link channel', () => {
     expect([...select.options].map((option) => option.textContent)).toEqual([
       'Default input',
       'Built-in Microphone',
-      'Link: Main (Live)',
-      'Link: 1-Audio (Live)',
+      'Link: Main (Studio)',
+      'Link: 1-Audio (Studio)',
     ])
-    expect(select.value).toBe('link:Live/Main')
+    expect(select.value).toBe('link:Studio/Main')
     expect(info(select.options[2])).toBe(
-      'The channel Main, which Live sends over Ableton Link. Picked, it plays in where a microphone would, on the beat the two programs share, and no microphone is asked for.',
+      'The channel Main, which Studio sends over Ableton Link. Picked, it plays in where a microphone would, on the beat the two programs share, and no microphone is asked for.',
     )
-    expect(info(select.options[3])).toContain('The channel 1-Audio, which Live sends')
+    expect(info(select.options[3])).toContain('The channel 1-Audio, which Studio sends')
     // A microphone's entry says what the picker says.
     expect(info(select.options[1])).toBe(info(select))
-    expect(info(select)).toContain('The input is set to a Link channel: Main from Live')
-    fireEvent.change(select, { target: { value: 'link:Live/1-Audio' } })
-    expect(onDeviceChange).toHaveBeenCalledWith('link:Live/1-Audio')
+    expect(info(select)).toContain('The input is set to a Link channel: Main from Studio')
+    fireEvent.change(select, { target: { value: 'link:Studio/1-Audio' } })
+    expect(onDeviceChange).toHaveBeenCalledWith('link:Studio/1-Audio')
     expect(undescribedControls(container)).toEqual([])
   })
 
@@ -606,7 +606,7 @@ describe('the Input panel with a Link channel', () => {
 
   it('shows the channel\'s delay and how far its takes are moved, and has nothing to measure', () => {
     const { onMeasure, container } = renderPanel(PLAYING)
-    expect(screen.getByTestId('live-input-device').textContent).toBe('Main from Live')
+    expect(screen.getByTestId('live-input-device').textContent).toBe('Main from Studio')
     expect(screen.getByTestId('latency-link').textContent).toBe('65.0 ms')
     expect(screen.queryByTestId('latency-input')).toBeNull()
     expect(screen.getByTestId('latency-round-trip').textContent).toBe('not used')
@@ -637,7 +637,7 @@ describe('the Input panel with a Link channel', () => {
   it('says what it waits for, and stays switched on while it waits', () => {
     const { onInputEnabledChange, container } = renderPanel(WAITING)
     const notice = screen.getByTestId('live-input-notice')
-    expect(notice.textContent).toBe('Waiting for Main from Live on Link.')
+    expect(notice.textContent).toBe('Waiting for Main from Studio on Link.')
     expect(notice.getAttribute('role')).toBe('status')
     expect(info(notice)).toContain('the channel attaches by itself')
     expect(screen.getByTestId('device-live-input').getAttribute('data-powered')).toBe('true')
@@ -668,11 +668,11 @@ describe('the Input panel with a Link channel', () => {
     const select = screen.getByTestId<HTMLSelectElement>('live-input-device-select')
     expect([...select.options].map((option) => option.textContent)).toEqual([
       'Default input',
-      'Link: Main (Live)',
+      'Link: Main (Studio)',
       'Built-in Microphone',
     ])
-    expect(select.value).toBe('link:Live/Main')
-    expect(info(select.options[1])).toContain('The channel Main, which Live sends')
+    expect(select.value).toBe('link:Studio/Main')
+    expect(info(select.options[1])).toContain('The channel Main, which Studio sends')
     expect(undescribedControls(container)).toEqual([])
   })
 
@@ -807,12 +807,12 @@ describe('audio from Link in the settings panel', () => {
     expect([...select.options].map((option) => option.textContent)).toEqual([
       'Default input',
       'MacBook Pro Microphone (Built-in)',
-      'Link: Main (Live)',
+      'Link: Main (Studio)',
     ])
-    expect(info(select.options[2])).toContain('The channel Main, which Live sends over Ableton Link.')
+    expect(info(select.options[2])).toContain('The channel Main, which Studio sends over Ableton Link.')
     expect(info(select)).toContain('Link')
     fireEvent.change(select, { target: { value: MAIN_ID } })
-    expect(settings.input.onDeviceChange).toHaveBeenCalledWith('link:Live/Main')
+    expect(settings.input.onDeviceChange).toHaveBeenCalledWith('link:Studio/Main')
     expect(undescribedControls(container)).toEqual([])
   })
 
@@ -821,9 +821,9 @@ describe('audio from Link in the settings panel', () => {
       <AudioRows audio={audio({ devices: [{ id: 'mic', label: 'MacBook Pro Microphone (Built-in)' }], deviceId: MAIN_ID })} />,
     )
     const select = screen.getByTestId<HTMLSelectElement>('audio-input-select')
-    expect(select.value).toBe('link:Live/Main')
-    expect(select.selectedOptions[0].textContent).toBe('Link: Main (Live)')
-    expect(info(select)).toContain('Main from Live')
+    expect(select.value).toBe('link:Studio/Main')
+    expect(select.selectedOptions[0].textContent).toBe('Link: Main (Studio)')
+    expect(info(select)).toContain('Main from Studio')
     expect(undescribedControls(container)).toEqual([])
   })
 })
@@ -842,13 +842,13 @@ describe('the note that a channel is on Link', () => {
     const { container } = render(<LinkOfferNote showing={[AUDIO]} onUse={onUse} onDismiss={onDismiss} />)
     const note = screen.getByTestId('link-offer')
     expect(note.getAttribute('role')).toBe('status')
-    expect(note.textContent).toBe('Live: 1-Audio is on LinkUse as input×')
-    expect(info(note)).toContain('Live sends the channel 1-Audio over Ableton Link.')
+    expect(note.textContent).toBe('Studio: 1-Audio is on LinkUse as input×')
+    expect(info(note)).toContain('Studio sends the channel 1-Audio over Ableton Link.')
     const use = screen.getByTestId('link-offer-use')
     expect(use.textContent).toBe('Use as input')
-    expect(info(use)).toContain('Makes Live: 1-Audio the live input and switches the input on.')
+    expect(info(use)).toContain('Makes Studio: 1-Audio the live input and switches the input on.')
     fireEvent.click(use)
-    expect(onUse).toHaveBeenCalledWith('link:Live/1-Audio')
+    expect(onUse).toHaveBeenCalledWith('link:Studio/1-Audio')
     const away = screen.getByTestId('link-offer-dismiss')
     expect(away.getAttribute('aria-label')).toBe('Not now')
     expect(info(away)).toContain('Puts this note away.')
@@ -860,9 +860,9 @@ describe('the note that a channel is on Link', () => {
   it('says how many more there are, and takes the one it names', () => {
     const onUse = vi.fn()
     render(<LinkOfferNote showing={[AUDIO, MAIN]} onUse={onUse} onDismiss={vi.fn()} />)
-    expect(screen.getByTestId('link-offer').textContent).toContain('Live: 1-Audio is on Link, and 1 more')
+    expect(screen.getByTestId('link-offer').textContent).toContain('Studio: 1-Audio is on Link, and 1 more')
     fireEvent.click(screen.getByTestId('link-offer-use'))
-    expect(onUse).toHaveBeenCalledWith('link:Live/1-Audio')
+    expect(onUse).toHaveBeenCalledWith('link:Studio/1-Audio')
   })
 
   it('follows the session: one note for each channel that appears, none for a list sent again', () => {
@@ -873,7 +873,7 @@ describe('the note that a channel is on Link', () => {
     )
     expect(hook.result.current.showing).toEqual([])
     hook.rerender({ channels: [AUDIO], listening: null })
-    expect(hook.result.current.showing).toEqual([{ name: '1-Audio', peerName: 'Live' }])
+    expect(hook.result.current.showing).toEqual([{ name: '1-Audio', peerName: 'Studio' }])
     const shown = hook.result.current.showing
     // The same channels in a new list.
     hook.rerender({ channels: [{ ...AUDIO }], listening: null })
@@ -882,13 +882,13 @@ describe('the note that a channel is on Link', () => {
     act(() => hook.result.current.dismiss())
     expect(hook.result.current.showing).toEqual([])
     hook.rerender({ channels: [AUDIO, MAIN], listening: null })
-    expect(hook.result.current.showing).toEqual([{ name: 'Main', peerName: 'Live' }])
+    expect(hook.result.current.showing).toEqual([{ name: 'Main', peerName: 'Studio' }])
     // Taken as the input: its note goes.
     hook.rerender({ channels: [AUDIO, MAIN], listening: MAIN_ID })
     expect(hook.result.current.showing).toEqual([])
     // Link goes off and comes back: a new session, said again, but not for the one that is the input.
     hook.rerender({ channels: [], listening: MAIN_ID })
     hook.rerender({ channels: [AUDIO, MAIN], listening: MAIN_ID })
-    expect(hook.result.current.showing).toEqual([{ name: '1-Audio', peerName: 'Live' }])
+    expect(hook.result.current.showing).toEqual([{ name: '1-Audio', peerName: 'Studio' }])
   })
 })

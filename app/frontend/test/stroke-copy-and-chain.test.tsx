@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Two things a stroke on the paint field does as a clip does in Ableton Live.
+// Two things a stroke on the paint field does.
 // Dragged with the copy key held (Option on a Mac, Ctrl elsewhere) the stroke
 // stays where it stood and the drag carries a copy, which lands on the beat
 // and is one undo step. Double-clicked, it asks for the effects of its sound,
@@ -42,6 +42,8 @@ import { undescribedControls } from './info-coverage'
 // second, and 24 rows of 20 px.
 const FIELD = { width: 800, height: 24 * ROW_PX }
 const PX_PER_SEC = 25
+/** Where on the timeline a menu was asked for (`StrokeMenuPlace`): what Split here goes by, pinned in stroke-copy-and-chain.test.tsx. */
+const SOMEWHERE = expect.objectContaining({ sec: expect.any(Number), stepSec: expect.any(Number) })
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15'
 
 /** The clock the field reads: a double-click is a matter of when. */
@@ -99,7 +101,7 @@ interface Spies {
   onSeek: ReturnType<typeof vi.fn>
   onErase: ReturnType<typeof vi.fn>
   onPerformPress: ReturnType<typeof vi.fn<(clip: SampleRegion) => void>>
-  onStrokeMenu: ReturnType<typeof vi.fn<(clipId: string, at: { x: number; y: number }) => void>>
+  onStrokeMenu: ReturnType<typeof vi.fn<(clipId: string, at: { x: number; y: number }, on?: { sec: number; stepSec: number }) => void>>
 }
 
 /** The field on an arrangement, with the page's own wiring between them. */
@@ -964,7 +966,7 @@ describe('A stroke right-clicked', () => {
       const before = arrangement.undoSteps
       expect(selected(), tool).toBe('')
       expect(rightClick(drawn('a'), BODY), tool).toBe(false)
-      expect(spies.onStrokeMenu, tool).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+      expect(spies.onStrokeMenu, tool).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
       expect(selected(), tool).toBe('a')
       // The tool does nothing to it: not moved, not painted over, not rubbed out, and no step for undo.
       expect(arrangement.strokes, tool).toEqual([stroke()])
@@ -984,12 +986,26 @@ describe('A stroke right-clicked', () => {
     expect(selected()).toBe('a')
     // `b` runs from 400 px to 600 px along, 200 px to 240 px down.
     expect(rightClick(drawn('b'), { clientX: 480, clientY: 225 })).toBe(false)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('b', { x: 480, y: 225 })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('b', { x: 480, y: 225 }, SOMEWHERE)
     expect(selected()).toBe('b')
     // Asked again somewhere else on it, it is asked for there.
     rightClick(drawn('b'), { clientX: 520, clientY: 210 })
-    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('b', { x: 520, y: 210 })
+    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('b', { x: 520, y: 210 }, SOMEWHERE)
     expect(spies.onStrokeMenu).toHaveBeenCalledTimes(2)
+  })
+
+  // What Split here goes by (`stroke-split.ts`): the second under the pointer, and the step a cut lands on.
+  it('says where on the timeline it was asked for, and the step of the grid, which Alt or Cmd lets go of as for a drag', () => {
+    const { spies } = field({ strokes: [stroke(), stroke({ id: 'b', startSec: 16, row: 10 })] })
+    // 480 px along is 19.2 s, at 25 px a second.
+    const at = { clientX: 480, clientY: 225 }
+    rightClick(drawn('b'), at)
+    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('b', { x: 480, y: 225 }, { sec: expect.closeTo(19.2, 9), stepSec: SNAP_SEC })
+    for (const free of [{ altKey: true }, { metaKey: true }]) {
+      const held = { ...at, ...free }
+      rightClick(drawn('b'), held)
+      expect(spies.onStrokeMenu, Object.keys(free)[0]).toHaveBeenLastCalledWith('b', { x: 480, y: 225 }, { sec: expect.closeTo(19.2, 9), stepSec: 0 })
+    }
   })
 
   it('is the stroke\'s from whatever is drawn on it: its name, its wave', () => {
@@ -997,7 +1013,7 @@ describe('A stroke right-clicked', () => {
     const inside = drawn('a').querySelector('.lm-stroke__name')
     expect(inside).not.toBeNull()
     expect(rightClick(inside!, BODY)).toBe(false)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
     expect(selected()).toBe('a')
   })
 
@@ -1005,14 +1021,14 @@ describe('A stroke right-clicked', () => {
     const { spies } = field()
     // A plain mouse event, as some browsers still send.
     expect(fireEvent.contextMenu(drawn('a'), BODY)).toBe(false)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
     expect(selected()).toBe('a')
   })
 
   it('opens under a pen as under the mouse', () => {
     const { spies } = field()
     expect(rightClick(drawn('a'), BODY, 'pen')).toBe(false)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
   })
 
   it('opens under a Ctrl-click on a Mac, which is the right-click there, and leaves the stroke where it stood', () => {
@@ -1028,7 +1044,7 @@ describe('A stroke right-clicked', () => {
       ),
     ).toBe(false)
     letGo(0, 0, CTRL)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
     expect(selected()).toBe('a')
     expect(arrangement.strokes).toEqual([stroke()])
     expect(arrangement.undoSteps).toEqual(before)
@@ -1119,7 +1135,7 @@ describe('A finger that rests on a stroke', () => {
     wait(STROKE_HOLD_MS - 1)
     expect(spies.onStrokeMenu).not.toHaveBeenCalled()
     wait(1)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
     // Selected, as a right-click selects; as it stood, and nothing for undo.
     expect(selected()).toBe('a')
     expect(arrangement.strokes).toEqual([stroke()])
@@ -1154,7 +1170,7 @@ describe('A finger that rests on a stroke', () => {
     expect(arrangement.strokes).toEqual([stroke()])
     slide(-8, -6)
     wait(STROKE_HOLD_MS)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
     expect(arrangement.strokes).toEqual([stroke()])
     expect(arrangement.undoSteps).toEqual(before)
   })
@@ -1214,7 +1230,15 @@ describe('A finger that rests on a stroke', () => {
     wait(300)
     expect(spies.onStrokeMenu).not.toHaveBeenCalled()
     wait(200)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 200, y: 90 })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 200, y: 90 }, SOMEWHERE)
+  })
+
+  it('says where on the timeline the finger rests, with the grid as it stands: a finger holds no key', () => {
+    const { spies } = field()
+    // 200 px along is 8 s.
+    land({ clientX: 200, clientY: 90 })
+    wait(STROKE_HOLD_MS)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 200, y: 90 }, { sec: expect.closeTo(8, 9), stepSec: SNAP_SEC })
   })
 
   // A selected stroke shows its handles, and under a finger they reach far: on a phone they leave a short stroke
@@ -1243,7 +1267,7 @@ describe('A finger that rests on a stroke', () => {
       wait(STROKE_HOLD_MS - 1)
       expect(spies.onStrokeMenu, part).toHaveBeenCalledTimes(1)
       wait(1)
-      expect(spies.onStrokeMenu, part).toHaveBeenLastCalledWith('a', { x: at.clientX, y: at.clientY })
+      expect(spies.onStrokeMenu, part).toHaveBeenLastCalledWith('a', { x: at.clientX, y: at.clientY }, SOMEWHERE)
       expect(spies.onStrokeMenu, part).toHaveBeenCalledTimes(2)
       // Nothing was trimmed or faded, and nothing is there for undo; sliding on with the menu open does nothing.
       fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: at.clientX - 60, clientY: at.clientY })
@@ -1307,7 +1331,7 @@ describe('A finger that rests on a stroke', () => {
     lift()
     land()
     wait(STROKE_HOLD_MS)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
   })
 
   it('is the tool\'s with any tool but Select in hand: a finger there paints, rubs out or draws, and asks for no menu', () => {
@@ -1356,7 +1380,7 @@ describe('A finger that rests on a stroke', () => {
     wait(400)
     // False: the browser's own long press is kept off the stroke.
     expect(longPress()).toBe(false)
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY }, SOMEWHERE)
     expect(selected()).toBe('a')
     wait(STROKE_HOLD_MS * 4)
     lift()
@@ -1454,6 +1478,6 @@ describe('A stroke that takes chords in turn', () => {
     expect(metas('b')).toContain('G')
     expect(drawn('b').title).toMatch(/ · on G$/)
     fireEvent.contextMenu(drawn('b'), { clientX: 480, clientY: 225 })
-    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('b', { x: 480, y: 225 })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('b', { x: 480, y: 225 }, SOMEWHERE)
   })
 })

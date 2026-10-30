@@ -42,7 +42,7 @@ made. Uploaded samples and takes are never dealt.
 | A slot | A press makes that sound the brush and plays it once. Dragged onto the field, it lands as a stroke where it is let go, at its own length |
 | Hold | The small cell beside a slot (on a phone: press and hold the slot). Deal leaves a held sound where it is. Also Alt+click and a right click |
 | **Deal** | Every slot that is not held gets the next sound of its kind. A kind goes through every sound it has before one comes round again, so dealing on is a walk through the whole library; a sound made meanwhile takes a place of its own in that round and moves none of the others. Nothing on the field changes, and it is no undo step |
-| **Scatter** | Throws the hand onto the field: each sound lands as a few strokes, placed by lot. The drone lies long at the back, the pad and the texture across a stretch of the middle, the hit and the phrase near the front, more than once and not on every pass. Nothing lands on a stroke that is there. The loop starts if it was stopped. Pressed again straight away, the throw is taken back and thrown another way; after anything else (a stroke, an undo, a pick, a deal) it adds. One undo takes a throw back |
+| **Scatter** | Throws the hand onto the field: each sound lands as a few strokes, placed by lot. The drone lies long at the back, the pad and the texture across a stretch of the middle, the hit and the phrase near the front, more than once and not on every pass. A factory rise or sweep, which keeps time and ends, lands whole from a bar line whatever its slot, and is not faded where it ends. Nothing lands on a stroke that is there. The loop starts if it was stopped. Pressed again straight away, the throw is taken back and thrown another way; after anything else (a stroke, an undo, a pick, a deal) it adds. One undo takes a throw back |
 | **New** | Makes a new sound from a fresh seed, of the kind of the slot that is the brush, and puts it in that slot. It is kept with the made sounds |
 | Select, Paint, Erase, Sketch | The tools, as in the tool row (1, 2, 3 and 5). Automate has no cell here |
 | Undo, Redo | As everywhere. On a touch screen two fingers tapped together on the field undo and three redo, and the line over the bar says what was taken back (`docs/pencil.md`) |
@@ -94,8 +94,7 @@ Full screen and focus mode share one key, as asked: once and twice.
 
 - **Shift+F** always.
 - **F** alone only while the computer keyboard is off (**N**). While it is
-  on, F is a note (F3), as in Live, and Shift+F is the key. Live's own F
-  (fade handles) has nothing behind it here.
+  on, F is a note (F3) and Shift+F is the key.
 - Once: full screen, and once more the window again. Twice within 350 ms:
   focus mode on the whole screen, and twice again out of both. Going in is
   at once; going out waits the 350 ms to see whether a second press follows.

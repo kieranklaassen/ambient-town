@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type RefObject } from 'react'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
-import { ROWS_AT_A_TIME, ROWS_A_STEP } from './patch-browser'
+import { ROWS_AT_A_TIME, ROWS_A_STEP, ROWS_FOUND_AT_FIRST } from './patch-browser'
 
 /** How far below the view the end of what is drawn is when more rows are drawn: sixty rows ahead. */
 const DRAW_AHEAD_PX = 1200
@@ -16,13 +16,14 @@ const DRAW_AHEAD_PX = 1200
  * How many rows of a list are drawn now, and how to draw more. `of` is what
  * the list shows (its rows, the search, the chip, the kind), always as many
  * things in the same order: when any of it changes the list starts from its
- * first rows again. `drawMore` stays the same one until `of` or the count
+ * first rows again; a list that is the answer to a search (`searching`)
+ * starts with fewer. `drawMore` stays the same one until `of` or the count
  * changes, so a new one says the rows under the rest row are other rows.
  */
-export function useDrawnRows(of: readonly unknown[]): { drawn: number; drawMore: (by: number) => void } {
+export function useDrawnRows(of: readonly unknown[], searching = false): { drawn: number; drawMore: (by: number) => void } {
   const [more, setMore] = useState<{ of: readonly unknown[]; count: number } | null>(null)
   const same = more !== null && more.of.length === of.length && more.of.every((each, at) => Object.is(each, of[at]))
-  const drawn = same ? more.count : ROWS_AT_A_TIME
+  const drawn = same ? more.count : searching ? ROWS_FOUND_AT_FIRST : ROWS_AT_A_TIME
   const drawMore = useCallback((by: number) => setMore({ of, count: drawn + by }), [...of, drawn])
   return { drawn, drawMore }
 }
@@ -87,7 +88,7 @@ export function RestRow({ waiting, plural, onDrawMore, testId, ref }: RestRowPro
       data-testid={testId}
       {...infoProps(
         'More rows',
-        `The list draws its first ${ROWS_AT_A_TIME} rows and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
+        `The list draws its first rows at once and the rest as you scroll toward them; ${waiting} are still waiting below. A press draws the next ${ROWS_AT_A_TIME} at once. The search and the counts always go by every one of the ${plural}.`,
       )}
     >
       <span className="min-w-0 truncate">{waiting} more below</span>

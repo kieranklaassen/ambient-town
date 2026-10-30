@@ -11,7 +11,7 @@ import type { PlayedAgain } from '@/audio/instrument-zones'
 import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type { InstrumentFormat } from '@/audio/instrument-files'
-import type { SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
+import type { EditScope, SaveOutcome, Seen, SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
 import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
 import type { WalkPart } from '@/audio/walk-catch'
 import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
@@ -24,6 +24,7 @@ import type {
   PlanarAudio,
   SoundKind,
 } from '@kieranklaassen/live-mix'
+import type { KeyTuning, KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import type { ChordSetup } from '@/audio/chords'
 import type { ChainPatch, FactoryRenderContext, PresetPatch } from '@/audio/factory'
@@ -38,6 +39,7 @@ import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
 import type { StartPlugin } from '@/audio/piece-start'
+import type { FieldGrid } from '@/audio/tempo'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { AgentKeyStatus } from './desktop'
@@ -55,7 +57,9 @@ import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
 import type { MapKind, MapTarget } from '@/pages/live/map-targets'
 import type { PaintTool } from '@/pages/live/paint-tools'
+import type { StrokeRange } from '@/pages/live/stroke-range'
 import type { PickPrefs } from '@/pages/live/pick-prefs'
+import type { LoopOffers } from '@/pages/live/loop-offer'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { Sketches } from '@/pages/live/sketches'
 import type { SampleRegion } from '@/pages/live/timeline-model'
@@ -66,12 +70,17 @@ import type { RecentFile } from '@/pages/live/session-files'
 import type { AccountName } from '@/pages/live/use-account-name'
 import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
+import type { TagsById } from '@/pages/live/file-tags'
+import type { LocalFolderView, LocalFoldersWay } from '@/pages/live/local-folders'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
+import type { AppPermission, AppPrivacyStatus } from '@/pages/live/app-privacy'
+import type { AppUpdateStatus } from '@/pages/live/app-update'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { LibraryState } from '@/pages/live/account-library'
 import type { KeptExports } from '@/pages/live/kept-exports/use-kept-exports'
 import type { Publish } from '@/pages/live/publish/use-publish'
 import type { Scheme } from '@/pages/live/scheme-switch'
+import type { PlateLook } from '@kieranklaassen/live-mix/react'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SampleFaults } from '@/pages/live/sample-faults'
 import type { SampleInfo } from '@/pages/live/timeline'
@@ -83,13 +92,18 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { StrokeMergeOutcome } from '@/pages/live/use-stroke-merge'
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { ModeSource } from '@/audio/live-engine'
 import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
-import type { SingHeard, SingMode } from '@/pages/live/use-sing'
+import type { SyncReport } from '@/pages/live/visual-sync'
+import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch, VoiceTakes } from '@/pages/live/use-sing'
+import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
+import type { VoiceRange, VoiceSource } from '@/audio/voice-map'
+import type { VowelEnd } from '@/audio/vowel'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
@@ -168,13 +182,17 @@ export interface AgentPageState {
    */
   audio: { started: boolean; status: AudioStatus; error: string | null }
   scheme: Scheme
+  /** How the effects and the instruments are drawn: `studio`, boxes photographed from above, or `flat`. */
+  plateLook: PlateLook
+  /** The look they are really drawn in: `flat` where `studio` is picked and this browser cannot draw it (no WebGL). */
+  plateLookDrawn: PlateLook
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
   /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
   previewVolumeDb: number
-  /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
+  /** Whether the computer's letter keys play notes (true) or are shortcuts. */
   computerKeys: boolean
-  /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
+  /** `deviceRows` is the height of the bottom bar's view that shows; the chain and the mix share one, the perform deck keeps its own. */
   panes: { browserCols: number; deviceRows: number }
   /** What the bottom bar shows: one channel as a signal chain, or the mixer. */
   stripView: StripView
@@ -195,6 +213,8 @@ export interface AgentPageState {
   browserShown: boolean
   /** Whether the bottom bar is open; folded, it is one row. */
   barOpen: boolean
+  /** Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine at the head of the chain. */
+  randomizeOpen: boolean
   /**
    * Focus mode: the field alone, with the hand under it. And the whole
    * screen: whether the page has it, and whether it can here at all (not
@@ -226,6 +246,10 @@ export interface AgentPageState {
   tapeSpeed: number
   /** How far the timeline is zoomed in: 1 shows the whole loop. */
   zoom: number
+  /** The field's grid, drawn and landed on while the piece is read by tempo: this browser's, like the zoom. */
+  grid: FieldGrid
+  /** Whether the click is on: a tick on every count of the bar while a piece read by tempo plays. This browser's own. */
+  click: boolean
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
   follow: FollowState
   /** Ableton Link: the header's Link cell, and what the settings show under it. */
@@ -273,8 +297,27 @@ export interface AgentPageState {
   /** How far a new stroke of a factory sound is from the sound as listed, kind by kind in whole per cent; at 0 in all it is the sound itself (`pages/live/stroke-variants.ts`). */
   vary: VaryAmounts
   selectedId: string | null
+  /**
+   * Every selected stroke that is on the field, in the order picked: Shift and a click adds one
+   * (`pages/live/stroke-selection.ts`). `selectedId` is the last of them, the one the toolbar shows.
+   */
+  selectedIds: readonly string[]
+  /**
+   * The part of strokes that is selected (`pages/live/stroke-range.ts`): from one second to another, on these
+   * strokes, which are the selection. Null with no part selected, which is nearly always.
+   */
+  selectedPart: StrokeRange | null
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
+  /**
+   * What the page shows of the visuals (live-mix's `./visuals`; the piece's own are `arrangement.snapshot.visuals`):
+   * the Visuals section of the timeline, the picture filling the window, the picture in a window of its own
+   * (`pages/live/visual-screen.ts`), the visual that is picked, by id, the pedal on the picture that is picked, by
+   * the id the piece knows its effect by (`pages/live/visual-pedals.ts`), and whether this browser can draw the
+   * picture at all (it needs WebGL 2). `perform` is whether the picture follows the performance
+   * (`pages/live/perform-picture.ts`): the Follow cell.
+   */
+  visuals: { section: boolean; full: boolean; screen: boolean; sync: boolean; perform: boolean; selectedId: string | null; pedal: string | null; drawn: boolean }
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
   map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
@@ -407,15 +450,41 @@ export interface AgentPageState {
   /**
    * Sing, in the Record panel beside Input: whether it listens, to what
    * (`voice`: sung notes that play the instrument; `hits`: mouth percussion),
-   * the snap, whether Keep takes the voice too, the step of the grid a hit
-   * snaps to, why it last did nothing, and what it has heard lately.
+   * what a sung note is pulled to and how far, the step a note waits for and
+   * a kept hit is moved to (steps in a beat, 0 for none) and how far, how
+   * readily a turn of the voice is a new note, how much its loudness counts,
+   * whether notes play at all, whether Keep takes the voice too, the two
+   * vowels the voice is placed between and whether they are being learned,
+   * the knobs the voice moves and the source that is being given one, the
+   * step of the grid a hit snaps to as it comes, why it last did nothing,
+   * and what it has heard lately. `snap` is the one switch the snap once was.
+   * `plays` says the voice plays the Keys (it listens for a voice, with its
+   * notes on: Voice, in the Play block of the Keys), and `takes` what Keep
+   * and Record take while it does: the Keys alone, the first input without
+   * the voice on a second device, or with the voice asked for too the
+   * microphone as ever.
    */
   sing: {
     on: boolean
     busy: boolean
+    plays: boolean
+    takes: VoiceTakes
     mode: SingMode
     snap: boolean
+    pitch: SingPitch
+    pull: number
+    grid: number
+    hitGrid: number
+    tight: number
+    feel: SingFeel
+    dynamics: number
+    notes: boolean
     voice: boolean
+    vowelFrom: VowelEnd
+    vowelTo: VowelEnd
+    learning: SingLearning
+    moves: readonly VoiceMoveShown[]
+    picking: VoiceSource | null
     gridSec: number
     note: string | null
     heard: SingHeard
@@ -613,6 +682,11 @@ export interface AgentPageState {
   measureError: string | null
   /** The sample sounding from the browser's Play, if one is. */
   playingSampleId: number | null
+  /**
+   * Where the play stands in that sample: how far into it, and how long it is, in seconds. Null with
+   * none sounding, and where this station does not play it or it is the brush heard while painting.
+   */
+  auditionAt: { sec: number; lengthSec: number } | null
   /** The preset or chain sounding from its Play, if one is. */
   previewingId: string | null
   exporting: boolean
@@ -641,14 +715,32 @@ export interface AgentPageState {
   sounds: readonly SoundEntry[]
   /** Whether the account's library can be added to: it can, nobody is signed in, or the page has no server to ask. */
   library: LibraryState
-  /** The folder opened under Local by hand, by its name; null while none is. */
-  localFolderName: string | null
+  /**
+   * The folders under Local, as its tree has them: in the desktop app the one
+   * for voice memos first, then the ones the person added. `way` is how one is
+   * added here, and `kept` whether one added is listed again on the next visit.
+   * `tags` are the colour tags the Mac keeps on their files, by sound: none
+   * anywhere but in the desktop app on a Mac.
+   */
+  localFolders: { folders: readonly LocalFolderView[]; way: LocalFoldersWay; kept: boolean; tags?: TagsById }
   /**
    * The folder the desktop app watches, whose audio files are among the local
    * sounds by themselves: which it is, what it lists and what stands in the
    * way. `asking` until the app has answered; null anywhere but the desktop app.
    */
   watchedFolder: WatchedFolderStatus | 'asking' | null
+  /**
+   * How the desktop app's update stands: which copy this is, whether the site
+   * has a newer build and where that is in being put in. `asking` until the
+   * app has answered; null in a browser, and in an app that has no updater.
+   */
+  appUpdate: AppUpdateStatus | 'asking' | null
+  /**
+   * What the Mac allows the desktop app: the microphone, and the folders a
+   * Mac keeps apps out of, which is Full Disk Access. `asking` until the app
+   * has answered; null in a browser, and in the app anywhere but on a Mac.
+   */
+  appPermissions: AppPrivacyStatus | 'asking' | null
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
   /** Why each sound that could not be read has no audio, as its row in the browser says. */
@@ -745,6 +837,8 @@ export interface AgentHost {
   readonly made: MadeLibrary
   /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
   readonly proposals: Proposals
+  /** The stroke the page offers to extend the loop for: a sound dropped on a loop it is longer than (`pages/live/loop-offer.ts`). */
+  readonly loopOffers: LoopOffers
   /** Sounds drawn on the field before they exist: each waits for a sound to fill it. */
   readonly sketches: Sketches
   /** The hand: the five sounds focus mode draws with. Read after `settle()`, it knows the sounds as the page lists them. */
@@ -825,6 +919,8 @@ export interface AgentHost {
   /** Audio starts with the page; this tries again after a start that failed. */
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
+  /** Picks how the effects and the instruments are drawn; kept in the browser, like the scheme. */
+  setPlateLook(look: PlateLook): void
   setPreviewMode(on: boolean): void
   /** Moves the browser's preview volume, in dB; it is kept across visits, and not saved with a piece. */
   setPreviewVolume(db: number): void
@@ -844,6 +940,8 @@ export interface AgentHost {
   setInfoView(shown: boolean): void
   setBrowserShown(shown: boolean): void
   setBarOpen(open: boolean): void
+  /** Opens Randomize at the head of a painted sound's chain, or folds it to its spine: what its fold cell and its spine do. */
+  setRandomizeOpen(open: boolean): void
   /**
    * Focus mode on or off: what the Focus cell (status bar, or the tool row on a small screen) and Leave
    * do. Leaving a mode the key entered gives the window back too, and the
@@ -917,6 +1015,10 @@ export interface AgentHost {
    */
   holdTape(speed: number): boolean
   setZoom(zoom: number): void
+  /** The field's grid: its step, triplets and the snap. No undo step, as the zoom is none. */
+  setGrid(grid: FieldGrid): void
+  /** The click on or off. No undo step. */
+  setClick(on: boolean): void
   setFollow(follow: boolean): void
   /**
    * The field's tempo: strokes keep their beats. An undo step of its own. A
@@ -927,7 +1029,7 @@ export interface AgentHost {
   setTempo(bpm: number, runMs?: number): number
   /**
    * Resolves once the tempo the piece has now has been followed by the sounds
-   * that keep time (drum loops, pulses, bass lines): each one in use has been rendered at
+   * that keep time (drum loops, pulses, bass lines, fills, rises): each one in use has been rendered at
    * it and is under its strokes. At once where nothing had to follow.
    */
   tempoFollowed(): Promise<void>
@@ -937,18 +1039,43 @@ export interface AgentHost {
   // Sounds ------------------------------------------------------------------------
   /** Decodes (or renders) a sound and keeps it; null before audio has started. */
   loadSample(sampleId: number, url: string): Promise<LoadedSample | null>
+  /**
+   * The passes of these strokes' ways (pages/live/stroke-ways.ts) are being made, until what it returns is called:
+   * the page keeps their audio meanwhile, and then lets go of every pass no stroke names. Left out where no audio is kept.
+   */
+  makingPasses?(strokes: readonly (Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'way'> & { url?: string })[]): () => void
   /** Takes audio rendered here as a sound's audio; `replacing` swaps what its strokes play. Null before audio has started. */
   adoptSample(sampleId: number, audio: PlanarAudio, replacing: boolean): Promise<LoadedSample | null>
   /** Takes a made sound out of the Made tab and drops its audio. */
   removeMadeSound(sampleId: number): void
-  playSample(sample: SampleItem): Promise<void>
+  /** Plays a sound once as its row in the browser does, from `fromSec` into it: its start when left out. */
+  playSample(sample: SampleItem, fromSec?: number): Promise<void>
   stopSample(): void
-  /** Forgets the files of the folder opened under Local by hand. The watched folder's stay. */
-  clearLocalSamples(): void
+  /** Takes every folder the person added off the Local list. Nothing in them is touched; the voice memos folder stays. */
+  clearLocalSamples(): Promise<void>
+  /** Takes one added folder off the Local list, by its id. Nothing in it is touched. */
+  removeLocalFolder(id: string): Promise<void>
+  /** Reads the added folders again now, or the one of an id. In the desktop app they are watched, so this is seldom needed there. */
+  lookAtLocalFolders(id?: string): Promise<void>
   /** Has the desktop app read the folder it watches again. Resolves once it has; nothing happens outside the desktop app. */
   lookAtWatchedFolder(): Promise<void>
   /** Has the desktop app stop watching its folder. Nothing in the folder is touched; nothing happens outside the desktop app. */
   stopWatchingFolder(): Promise<void>
+  /**
+   * Has the desktop app ask the site now whether it has a newer build. Resolves once the site has answered; nothing
+   * happens where there is no updater. Restarting with a newer build is not here: that press is the person's alone.
+   */
+  checkForAppUpdate(): Promise<void>
+  /** Whether the desktop app looks for a newer build by itself. Nothing happens where there is no updater. */
+  setAppUpdateAutomatic(on: boolean): Promise<void>
+  /** Has the Mac app read again what the Mac allows it. Resolves once the app has answered; nothing happens anywhere else. */
+  lookAtAppPermissions(): Promise<void>
+  /**
+   * Does what the press in Settings does for one of them: the Mac asks the person for a microphone it has not asked for
+   * yet, in its own dialog, and System Settings opens where anything else is switched on. Resolves once the app has
+   * answered. Reopening the app is not here: that press is the person's alone.
+   */
+  askAppPermission(permission: AppPermission): Promise<void>
   /** Sends audio to the account's library; rejects with the server's sentence when it is refused (nobody is signed in), and where there is no server. */
   uploadSample(name: string, wav: ArrayBuffer): Promise<void>
   deleteLibrarySample(sampleId: number): Promise<void>
@@ -959,9 +1086,39 @@ export interface AgentHost {
   /** Sets how far a new stroke varies from its sound, 0 to 100 for each kind given, the others as they are; kept in the browser, not in the piece. */
   setVary(amounts: Partial<VaryAmounts>): void
   setTool(tool: PaintTool): void
-  select(strokeId: string | null): void
+  /** Selects a stroke by itself, or with null nothing. With `add` it joins what is selected, as Shift and a click does, and is the one picked last. */
+  select(strokeId: string | null, add?: boolean): void
+  /**
+   * Selects the part of these strokes between two seconds, as a drag from the open field across them does: the
+   * strokes are then the selection. Over whole strokes only it is those strokes that are selected, and no part.
+   * What was asked for, as the field has it, or null when none of the strokes lies there.
+   */
+  selectPart(fromSec: number, toSec: number, strokeIds: readonly string[]): StrokeRange | null
+  /**
+   * Merge: the strokes with these ids become one stroke of one new take, rendered to audio
+   * (`pages/live/stroke-merge.ts`), which is then the one selected. One undo step.
+   */
+  mergeStrokes(strokeIds: readonly string[]): Promise<StrokeMergeOutcome>
   /** Picks a marker in its lane, or none. */
   selectMarker(markerId: string | null): void
+  /** Picks a visual, by its id, or none: the Visuals tab of the browser then shows its knobs. */
+  selectVisual(visualId: string | null): void
+  /** Picks a pedal on the picture, by the id the piece knows its effect by, or none: the Pedals part of the Visuals tab then shows its knobs. */
+  selectPedal(device: string | null): void
+  /**
+   * Shows or puts away what the page shows of the visuals: the Visuals section of the timeline, the picture
+   * filling the window, the Sync view that measures the picture against the sound, and whether the picture
+   * follows the performance. What is left out stays as it is. None is part of the piece, and none is an undo step.
+   */
+  showVisuals(show: { section?: boolean; full?: boolean; sync?: boolean; perform?: boolean }): void
+  /** How far the picture is behind the sound, as the Sync view measures it now (`pages/live/visual-sync.ts`). */
+  visualSync(): SyncReport
+  /**
+   * Opens the picture in a window of its own, or brings the one that is open forward (true); closes the one this
+   * page opened (false). Answers false where the browser did not let a window open: it does that only on a press
+   * of the person's own, which the Screen cell is.
+   */
+  showVisualScreen(shown: boolean): boolean
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
   ensureSound(sampleId: number, name: string, url: string): void
   /** Makes proposed strokes strokes, in one undo step: what painting over the ghosts does. */
@@ -1014,15 +1171,28 @@ export interface AgentHost {
   deleteMadeInstrument(id: string): string | null
   /** Plays a made instrument's sampled keys beside the piece without loading it: the play cell on its row. Answers why it could not be heard, or null. */
   previewMadeInstrument(id: string): Promise<string | null>
-  /** A made instrument's sounds as they are edited now, with the rate of the recording that holds them. */
-  instrumentSounds(id: string): Promise<SoundsOutcome>
+  /**
+   * A made instrument's sounds as they are edited now, with the rate of the recording that holds them: as
+   * the open piece plays them where it plays the instrument, else as the library has them. `where` asks for
+   * one of the two.
+   */
+  instrumentSounds(id: string, where?: EditScope): Promise<SoundsOutcome>
   /**
    * Edit sounds: where a sound of a made instrument starts and stops, its fades and its level, in seconds
    * from the start of the sound as it was made. `sound` null is every sound; `change` null puts back as made.
+   * The edit stays in the open piece where it plays the instrument (in the agent's name, one undo step), and
+   * goes to the library's instrument otherwise; `where` asks for one of the two.
    */
-  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null): Promise<SoundsOutcome>
+  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null, where?: EditScope): Promise<SoundsOutcome>
   /** Plays one sound of a made instrument as it is edited now, beside the piece. Answers why it could not be heard, or null. */
-  hearInstrumentSound(id: string, sound: string): Promise<string | null>
+  hearInstrumentSound(id: string, sound: string, where?: EditScope): Promise<string | null>
+  /**
+   * Saves the open piece's own edits of an instrument's sounds: to the instrument in the library, or as a
+   * new instrument of the library under `name`, which the piece then plays.
+   */
+  saveInstrumentSounds(id: string, to: 'instrument' | 'new', name?: string): SaveOutcome
+  /** Lets go of the open piece's own edits of an instrument's sounds: it plays it as the library has it again. */
+  revertInstrumentSounds(id: string): Seen
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
@@ -1050,6 +1220,28 @@ export interface AgentHost {
   setScaleOn(on: boolean): void
   /** The key of the scale bar and of the chords: an undo step. */
   setScale(scale: ScaleLock): void
+  /**
+   * The tuning the keys play in (`arrangement.snapshot.tuning`), as the
+   * picker beside the key sets it: an undo step. Slendro, Pelog, Rast and
+   * Bayati set the key's scale in the same step; a key given beside it is
+   * set in that step instead.
+   */
+  setTuning(tuning: KeyTuningId, key?: ScaleLock): void
+  /**
+   * What a key is tuned against now, as the note router has it: the piece's
+   * tuning on its root, against the root of the chord the loop plays; Equal
+   * while a kit is under the keys. What listening to the keys judges pitch by.
+   */
+  keyTuning(): KeyTuning
+  /**
+   * What the rest of what sounds is judged by. With no sound, the piece's
+   * tuning on its root against the chord the loop plays, whatever is under
+   * the keys. For one sound, the tuning its audio was rendered in: a factory
+   * sound under By ear against its own chord, a generated one against the
+   * chord it was generated on, one never rendered (an upload, a take, a
+   * factory sound still in Equal) as it is.
+   */
+  soundTuning(sampleId?: number): KeyTuning
   /**
    * The chord loop, as an undo step named `label`. `state().chords` is the
    * loop as it sounds: with Drift on, where it has drifted to. An edit is
@@ -1220,8 +1412,26 @@ export interface AgentHost {
   }): Promise<boolean>
   /** Keep in the Clean window: the cleaned copy as a take of its own. The window shuts once it is kept. */
   keepCleaned(): Promise<KeepOutcome>
-  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
-  setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
+  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for and how. */
+  setSing(change: SingChange & { on?: boolean }): Promise<void>
+  /** Learn in Sing: takes the two vowels from the voice as each is held. False when Sing is not listening for a voice. */
+  learnVowels(): boolean
+  stopLearningVowels(): void
+  /**
+   * Gives a knob or a fader to the voice: how loud it is, or the vowel it
+   * shapes, moves it over `range` of its travel; with none said, from where
+   * it stands to the top. A button is not taken.
+   */
+  mapVoice(source: VoiceSource, target: MapTarget, range?: VoiceRange): void
+  /** The part of its travel a knob the voice moves is moved over. */
+  setVoiceRange(target: ControlTarget, range: VoiceRange): void
+  unmapVoice(target: ControlTarget): void
+  /** Takes every knob off a source of the voice, or off both. */
+  clearVoice(source?: VoiceSource): void
+  /** Pick a knob, in Sing: the next knob or fader the person clicks is the source's. Null leaves the picking. */
+  pickVoiceKnob(source: VoiceSource | null): void
+  /** Add a filter, in Sing: a low-pass on the Keys with its frequency given to the vowel. Answers why it was not added, or null when it was. */
+  addVowelFilter(): Promise<string | null>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */
   keepSung(): Promise<KeepOutcome>
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */

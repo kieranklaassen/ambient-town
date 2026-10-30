@@ -24,8 +24,8 @@ export function startInfo(start: PieceStart | null): { title: string; text: stri
   return {
     title: 'This start',
     text: start
-      ? `This piece started in ${describeStart(start)}, with the Master's EQ and compressor on. A new piece starts somewhere else every time. All of it is the piece's own: change it at Key, Seed, the Reverb panel and the Master's chain.`
-      : 'This piece is on a plain start: the plate reverb as it always was, and only the limiter on the Master.',
+      ? `This piece started in ${describeStart(start)}, with the Master's EQ and compressor on. A new piece starts somewhere else every time. All of it is the piece's own: change it at Key, Seed and the Master's chain, where the reverb is.`
+      : 'This piece is on a plain start: the plate reverb first on the Master, as it always was, and only the limiter after it.',
   }
 }
 

@@ -60,6 +60,22 @@ const UNDO = { key: 'z', code: 'KeyZ', metaKey: true }
 const UNDO_CTRL = { key: 'z', code: 'KeyZ', ctrlKey: true }
 const REDO = { key: 'Z', code: 'KeyZ', metaKey: true, shiftKey: true }
 
+describe('a key that comes up', () => {
+  it('is told to the mapping, wherever the keys are by then, and is nobody\'s to keep', () => {
+    const lifted: string[] = []
+    listen({ liftKey: (event) => void lifted.push(event.code) })
+    const field = add('input')
+    const up = (target: Element, code: string) => {
+      const event = new KeyboardEvent('keyup', { code, bubbles: true, cancelable: true })
+      target.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    expect(up(document.body, 'KeyF')).toBe(false)
+    expect(up(field, 'KeyF')).toBe(false)
+    expect(lifted).toEqual(['KeyF', 'KeyF'])
+  })
+})
+
 describe('undo and redo on the keys', () => {
   it('undo on Cmd+Z and on Ctrl+Z, redo on the shifted key and on Ctrl+Y, and the browser gets none of them', () => {
     const actions = listen()

@@ -61,12 +61,12 @@ describe('PAINT_TOOLS', () => {
     }
   })
 
-  it('names the letter Ableton Live has for the two modes it shares', () => {
-    const liveKey = (tool: string) => PAINT_TOOLS.find((entry) => entry.tool === tool)?.liveKey
-    expect(liveKey('paint')).toBe('B')
-    expect(liveKey('automate')).toContain('A')
-    expect(liveKey('select')).toBeUndefined()
-    expect(liveKey('erase')).toBeUndefined()
+  it('names the usual letter for the two modes that have one', () => {
+    const usualKey = (tool: string) => PAINT_TOOLS.find((entry) => entry.tool === tool)?.usualKey
+    expect(usualKey('paint')).toBe('B')
+    expect(usualKey('automate')).toContain('A')
+    expect(usualKey('select')).toBeUndefined()
+    expect(usualKey('erase')).toBeUndefined()
     const pressed = {
       metaKey: false,
       ctrlKey: false,
@@ -157,6 +157,22 @@ describe('paintedSpan', () => {
   it('follows another grid step and loop length', () => {
     expect(paintedSpan(3.2, 5.1, 1)).toEqual({ startSec: 3, durationSec: 3 })
     expect(paintedSpan(7.2, 20, 0.5, 8)).toEqual({ startSec: 7, durationSec: 1 })
+  })
+
+  it('stops growing at the longest the brush’s sound lets a stroke be, against the cell of the press', () => {
+    // A fill two seconds long: forward the stroke ends with it, however far the pointer goes on.
+    expect(paintedSpan(4.2, 5.1, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 4, durationSec: 1.5 })
+    expect(paintedSpan(4.2, 5.9, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 4, durationSec: 2 })
+    expect(paintedSpan(4.2, 6.3, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 4, durationSec: 2 })
+    expect(paintedSpan(4.2, 30, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 4, durationSec: 2 })
+    // Backward it starts no earlier than its length before the end of the pressed cell.
+    expect(paintedSpan(4.2, 3.1, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 3, durationSec: 1.5 })
+    expect(paintedSpan(4.2, 2.6, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 2.5, durationSec: 2 })
+    expect(paintedSpan(4.2, 0.3, 0.5, LOOP_LENGTH_SEC, 2)).toEqual({ startSec: 2.5, durationSec: 2 })
+    // A sound with no such end (any other: no limit is given) is painted as far as the pointer goes.
+    expect(paintedSpan(4.2, 30, 0.5, LOOP_LENGTH_SEC, Infinity)).toEqual(paintedSpan(4.2, 30, 0.5))
+    // Float dust under a beat in seconds is no reason to cut: the span as painted.
+    expect(paintedSpan(4.2, 5.9, 0.5, LOOP_LENGTH_SEC, 2 - 1e-9)).toEqual({ startSec: 4, durationSec: 2 })
   })
 
   it('paints freely with a step of 0, never shorter than a grabbable stroke', () => {

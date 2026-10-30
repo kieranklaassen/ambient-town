@@ -9,7 +9,9 @@
 // most of them: the agent window's model is handed a few tools outright and
 // reads the rest when it needs one (`window-tools.ts`, `find_tools`). What is
 // written by hand here has a length it must keep to (`guide.test.ts`); the
-// lists of tools and devices grow with the app, a line or less for each.
+// lists of tools and devices grow with the app, a line or less for each, and
+// so does the list of what the agent has notes on (`notes.ts`): a line for
+// each topic, with the page itself left to `get_notes`.
 
 import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import {
@@ -19,12 +21,13 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { CHORD_FEELS } from '@/audio/chords'
-import { DEFAULT_BARS, DEFAULT_BPM, loopLengthAt } from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BAR_BEATS, DEFAULT_BPM, loopLengthAt } from '@/audio/tempo'
 import { MADE_SOUND_MAX_SEC } from '@/audio/made-sounds'
 import { SCALES } from '@/audio/play-tools'
 import { MAX_STROKE_ROWS, ROOM_ROWS } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from './host'
+import { AGENT_NOTES } from './notes'
 import { AGENT_TOOLS, TOOL_AREAS } from './tools'
 import { describeState } from './tools/session'
 import { DEVICES } from './tools/shared'
@@ -34,13 +37,13 @@ const WORDS = `Ambient Town is a workstation for ambient music. The person paint
 Words the app uses, and you should use with the person:
 - Sound: a piece of audio to paint with. Factory sounds ship with the app; made sounds are rendered here from a recipe (yours, or generate_sound's from a seed in the key); the library holds uploads; the local folder holds files from the person's disk; takes are what the person recorded from the live input. Every sound has a numeric id (soundId).
 - Stroke: one painted piece of a sound on the timeline, from a start time for a length, on some rows. Longer than its sound, it repeats it. A stroke has fades, a mute, a reverse switch and a level automation line.
-- Field: the timeline, a loop of ${DEFAULT_BARS} bars, ${loopLengthAt(DEFAULT_BPM, DEFAULT_BARS)} s at ${DEFAULT_BPM} bpm (set_tempo, set_length). Time runs left to right and snaps to beats. Rows run top to bottom and are the depth of the field, a room of ${ROOM_ROWS} rows whatever the size of the window: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back at the last row. set_depth scales that, and 0 makes every row sound the same. A piece can age its strokes (set_age): while the loop plays, each time it comes round the strokes nobody painted or changed since sink a step down the field, and at the last row they fade and are gone, so a field left alone thins itself out and what is painted last is in front. The piece has a vibe (set_vibe): one choice sets the room the back of the field is in and the medium the whole mix is put on (tape, cassette, a record, a radio, a sampler, a valve), with an amount; clean is none of it. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
+- Field: the timeline, a loop of ${DEFAULT_BARS} bars, ${loopLengthAt(DEFAULT_BPM, DEFAULT_BARS, DEFAULT_BAR_BEATS)} s at ${DEFAULT_BPM} bpm (set_tempo, set_length). Time runs left to right, on beats or set_time's grid. Rows run top to bottom and are the depth of the field, a room of ${ROOM_ROWS} rows whatever the size of the window: a stroke on the top row is in front, and each row down plays it further away (quieter, duller, off to a side, deeper in a room), fully back at the last row. set_depth scales that, and 0 makes every row sound the same. A piece can age its strokes (set_age): while the loop plays, each time it comes round the strokes nobody painted or changed since sink a step down the field, and at the last row they fade and are gone, so a field left alone thins itself out and what is painted last is in front. The piece has a vibe (set_vibe): one choice sets the room the back of the field is in and the medium the whole mix is put on (tape, cassette, a record, a radio, a sampler, a valve), with an amount; clean is none of it. A stroke 1 to ${MAX_STROKE_ROWS} rows thick plays louder the thicker it is. Strokes may overlap; two strokes of one sound on shared rows crossfade.
 - Proposal: a stroke you suggest instead of painting (propose_strokes). It shows on the field as a ghost stroke with your note on it; it does not sound, is not saved and is no undo step. The person keeps it by painting over it and drops it with the eraser; kept, it is a stroke under the same id.
 - Sketch: a sound the person drew on the field before it exists (list_sketches): a dashed box that says where the sound starts and how long it is, a line for its level along the way, and their words for what it should sound like. Make that sound (create_sound, as long as the sketch, at one level) and put it there with fill_sketch: the sketch is then a stroke with the line as its level.
 - Brush: the sound the person's pointer paints with, and the sound a sample instrument plays.
 - Focus mode and the hand: the field alone, with one bar under it (set_layout, focus). The bar is the hand (get_hand): five sounds to draw with, one of each kind, dealt by lot from the factory and the made sounds. The person draws and each stroke is a sound of the hand; Deal brings five others (deal_hand), Scatter throws the hand onto the field as a first sketch (scatter_hand), and a sketch left without words is filled by the hand. A phone and an iPad start in it. It is for finding sounds by chance and drawing, so there offer what fits that: a dealt hand, a throw, a sound made for a slot (generate_sound, then set_hand), before long explanations.
 - Performing: the piece played as an instrument (get_perform): scenes to go to, sounds to take out and bring in, and the Energy, Space and Tone dials, none of which changes the piece.
-- Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument, or in the desktop app a channel another program sends over Ableton Link (get_live_input lists them). "master" is everything, and ends in a plate reverb.
+- Channel: where devices sit. "instrument" is what the keys, MIDI and the chords play. "sound" is every stroke of one sound. "input" is the live microphone or instrument, or in the desktop app a channel another program sends over Ableton Link (get_live_input lists them). "master" is everything, with a reverb first.
 - Instrument: the device under the keys. Effect: a device in a channel's chain, in signal order.
 - Preset: an instrument with its settings and effects, loaded onto the instrument channel. Chain: effects only, loaded onto any channel.
 - Pack: a hundred presets, factory sounds and chains in one idea of sound (list_packs). Thousands in all: read presets and chains by pack, instrument or category (list_patches), sounds by pack (list_sounds).
@@ -50,22 +53,22 @@ Words the app uses, and you should use with the person:
 - Chance (a stroke's, chord drift) repeats by seed (set_seed) and pass of the loop (set_pass).
 
 How it behaves:
-- Audio starts by itself when the page opens; start_audio waits for it. Reading, making sounds and painting work before it is there; hearing, loading devices and exporting need it. A browser keeps the page silent until the person has clicked or pressed a key on it once (audio is "held" in get_state): only they can do that, so ask them.
+- Audio starts by itself when the page opens; start_audio waits for it. Reading, making sounds and painting work before it is there; listening, loading devices and exporting need it. A browser keeps the page silent until the person has clicked or pressed a key on it once (audio is "held" in get_state): only they can, so ask them.
 - What you do is what the person would do by hand, and they see it happen. The timeline, the tempo, every mixer strip, the master reverb, the instrument with its settings, the effects on every channel, the key and the chord loop are saved by themselves and are on one undo history shared with the person. The lists of made things are not on that history.
 - Ask on the field. When the person has not told you outright to paint (they want ideas, or you are unsure, or you work from outside the app where there is no window to ask in), propose strokes instead of adding them, then list_proposals with waitSec to hear which they kept. Paint outright (add_strokes) when they say to. Sounds, presets and chains you make are only rows in a list until used, so make those freely.
 - A session is all of the field with its instrument, effects, key and chords. It is kept as a file on disk, takes included (save_session_file, open_session_file: the person picks the place), and, signed in, in their account (save_session, open_session). new_session and the two that open replace the session on the field and no undo brings it back, so ask the person first unless get_state shows session.unsavedChanges false.
-- You cannot hear. Check your work by measurement: create_sound and get_sound report kind, hits, tempo, level and length; get_mix reports the output peak and how many dB each strip's EQ, compressor and limiter is taking off.
+- You hear by measuring: listen plays the piece, a sound or a channel and reports level, spectrum, tones, stereo and what each effect reads. Loop: listen, change one thing, listen again, read what changed, keep or undo. Say what you measured; never refuse because no sound reaches you.
 - In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
-- Markers are places on the timeline to send the playhead to (set_marker, go_to_marker). Any button, marker or mappable knob can be given a key of the computer keyboard or a MIDI controller (get_map, map_control): a mapped key is then no longer a shortcut or a note.
-- An agent outside the app (Claude Code, Codex) comes in over a bridge on the person's machine and gets these same tools (set_outside_agent). What it does shows in the header and in the agent pane, like any other call.
-- Things only the person can do: sign in or out, connect SoundCloud or upload there publicly, answer the browser's microphone and MIDI permission prompts, and pick files or a folder from their disk.`
+- Markers are places on the timeline to send the playhead to (set_marker, go_to_marker). Any button, marker or mappable knob can be given a computer key or a MIDI controller (get_map, map_control): a mapped key is then no longer a shortcut or a note.
+- An agent outside the app (Claude Code, Codex) comes in over a bridge on the person's machine and gets these same tools (set_outside_agent). What it does shows in the header and the agent pane.
+- Things only the person can do: sign in or out, connect SoundCloud or upload there publicly, answer the browser's microphone and MIDI prompts, and pick files or a folder from their disk.`
 
 const MAKING = `Making a sound (create_sound) is the creative core. A recipe is a patch plus what drives it:
 - An instrument (or an instrument preset) playing notes through effects. Notes are MIDI numbers (60 = middle C) with a start, a length and a velocity. Ambient material is usually few, long, overlapping notes: a pad is 3 to 5 notes held for most of the length; a drone is 1 or 2 low notes; a bell line is short notes far apart with a long reverb after them.
 - Or effects alone over an existing sound (sourceSoundId), to make a new sound out of one: wash it out, shimmer it, degrade it, freeze it.
 - A sample instrument (${[...SAMPLE_DEVICE_IDS].join(', ')}) plays sourceSoundId instead of oscillators.
 - Up to ${MADE_SOUND_MAX_SEC} s long. For anything sustained set loop: true (seamless repeat) and a skipSec of a few seconds (starts with the attack over and the reverb full). For one-shots leave loop off and give a fadeOutSec.
-- Look at a factory preset or chain (get_patch) for settings that are known to sound good, and at get_device before setting parameters of a device you have not used.
+- Look at a factory preset or chain (get_patch) for settings known to sound good, and at get_device before setting parameters of a device you have not used.
 - After making: add_strokes to put it on the timeline, set_sound_mix and add_effect (channel "sound") to place it in the mix.
 - An instrument preset (save_preset) or an effect chain, which the person may call an effect preset (save_chain), is made from the same devices and kept under Made in its list. A save comes back measured on a known phrase (level, attack, ring, brightness, width) with where it is outside what the factory patches keep to; measure_patch measures one without saving, a factory one included.`
 
@@ -90,6 +93,14 @@ function deviceLines(): string {
     .join('\n')
 }
 
+/**
+ * The topics of the agent's notes, a line each with when to read it. The
+ * pages are not here: `get_notes` hands one over when it is asked for.
+ */
+function noteLines(): string {
+  return AGENT_NOTES.map((note) => `- ${note.id}: ${note.when}`).join('\n')
+}
+
 function toolLines(): string {
   return TOOL_AREAS.map(({ id, label }) => {
     const tools = AGENT_TOOLS.filter((tool) => tool.area === id)
@@ -110,7 +121,8 @@ export function agentGuide(): string {
     MAKING,
     `Devices (id: what it is, in short; list_devices says the rest and finds one by a word). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
     `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
-    `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
+    `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Tunings (set_play_tools tuning): equal suits anything; just and by-ear suit drones and held chords; pythagorean suits open fifths and melody; meantone suits moving chords; slendro, pelog, rast and bayati suit their own scales, which picking one sets. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
+    `Notes on a kind of sound, a page for each topic, read with get_notes and the topic. Read the page before you act when its line fits what the person asks, and a page it sends you to before you add anything to the piece:\n${noteLines()}`,
     `${TOOLS}\n${toolLines()}`,
   ].join('\n\n')
 }

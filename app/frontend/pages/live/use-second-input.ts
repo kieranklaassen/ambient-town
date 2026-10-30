@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
+import { closeMicrophone, openMicrophone } from '@/audio/audio-session'
 import type { InputMode } from '@/audio/input-format'
 import { liveInputConstraints, secondInputGain, type LiveEngine } from '@/audio/live-engine'
 import { MICROPHONE_NONE, microphoneRefusal, speakerBesideMicrophone } from './live-input-settings'
@@ -112,10 +113,10 @@ export function useSecondInput({ engineRef, storage, first, devices, refreshDevi
     setOpened({ ...IDLE_SECOND_CAPTURE, busy: true })
     void (async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(target, speakerBesideMicrophone()))
+        const stream = await openMicrophone(liveInputConstraints(target, speakerBesideMicrophone()))
         // Switched off, or pointed at another device, while the browser was asking.
         if (over) {
-          for (const track of stream.getTracks()) track.stop()
+          closeMicrophone(stream)
           return
         }
         try {
@@ -127,7 +128,7 @@ export function useSecondInput({ engineRef, storage, first, devices, refreshDevi
           )
         } catch (error) {
           // The engine could not take it: the device is let go of, so that none stays open with nothing listening to it.
-          for (const track of stream.getTracks()) track.stop()
+          closeMicrophone(stream)
           throw error
         }
         playing = stream

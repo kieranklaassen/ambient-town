@@ -19,6 +19,14 @@ describe('the plate colours a strip shows on its Chain row', () => {
     ])
   })
 
+  it('gives the master\'s plate reverb its own, in front of the limiter\'s: it is an effect of the chain like the rest', () => {
+    expect(platesOf([device('plate-reverb'), device('ambient-limiter')])).toEqual([
+      DEVICE_SKINS['plate-reverb'].plate,
+      DEVICE_SKINS['ambient-limiter'].plate,
+    ])
+    expect(DEVICE_SKINS['plate-reverb'].plate).toMatch(/^#[0-9a-f]{6}$/)
+  })
+
   it('gives none to an effect on the quiet plate, or to one drawn as a plain panel', () => {
     expect(platesOf([device('a-plug-in'), device('shimmer', { notice: 'Not loaded' }), device('tape-echo')])).toEqual([
       null,

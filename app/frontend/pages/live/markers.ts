@@ -1,5 +1,5 @@
-// Markers: places on the timeline to jump the playhead to, as Ableton Live's
-// locators are. They are kept in the arrangement's document (`meta.markers`),
+// Markers: places on the timeline to jump the playhead to.
+// They are kept in the arrangement's document (`meta.markers`),
 // so they are saved, undone and carried by a saved session with the strokes.
 //
 // A marker has no number of its own: markers are counted from the left, so
@@ -11,7 +11,9 @@
 
 import type { JsonObject, JsonValue } from '@kieranklaassen/live-mix'
 
-import { LOOP_LENGTH_SEC, SNAP_SEC, snapSec } from './timeline-model'
+import { BEATS_PER_BAR, BEAT_SEC } from '@/audio/tempo'
+
+import { LOOP_LENGTH_SEC, gridSec, snapSec } from './timeline-model'
 
 export interface Marker {
   id: string
@@ -124,7 +126,10 @@ export function markerByNumber(markers: readonly Marker[], number: number): Mark
  * press never lands on the moment that was meant.
  */
 export function markerPlaceFor(sec: number, playing: boolean): number {
-  return clampMarkerSec(playing ? snapSec(sec, SNAP_SEC) : sec)
+  if (!playing) return clampMarkerSec(sec)
+  // A bar at the widest: a grid of several bars would put it far from the moment.
+  const stepSec = Math.min(gridSec(), BEATS_PER_BAR * BEAT_SEC)
+  return clampMarkerSec(snapSec(sec, stepSec))
 }
 
 export interface MarkerEdit {
@@ -178,7 +183,7 @@ export function renameMarker(markers: readonly Marker[], id: string, name: strin
   return markers.map((item) => (item.id === id ? { ...item, name: cleaned } : item))
 }
 
-/** The first marker after a place; none at the last one, as in Live. */
+/** The first marker after a place; none at the last one. */
 export function nextMarker(markers: readonly Marker[], sec: number): Marker | null {
   return markers.find((marker) => marker.sec > sec + MARKER_SAME_SEC) ?? null
 }

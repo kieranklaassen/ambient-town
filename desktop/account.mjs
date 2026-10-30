@@ -30,6 +30,14 @@
 // list. The key goes in that one request and is kept nowhere here, and the
 // server never hands it back: it says whether it keeps one and how it ends.
 //
+// The shell asks that server one more thing by itself, and this one whether
+// anyone is signed in or not: whether there is a newer build of the app than
+// this copy (`desktopUpdate`, the feed at `/desktop_update`). It says what
+// this copy is (the machine, when the copy was built and from which commit)
+// and nothing of the person. Signed in, the token goes with it as with any
+// request, since a site in early access offers a build to those it knows.
+// Not on the page's list either: `updater.mjs` asks, and tells the page.
+//
 // And one request to that server is the page's own: the socket of the line
 // between the account's stations (`app/frontend/station/cable.ts`), which the
 // page opens as a browser's page does. The page is told where the cable is
@@ -41,19 +49,23 @@
 // in a test against a server of the test's own.
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { writeWholeSync } from './whole-file.mjs'
 
 /** Where the account is, unless the shell is told otherwise (`AMBIENT_LIVE_SERVER`). */
 export const DEFAULT_SERVER = 'https://ambient.town'
 export const ACCOUNT_FILE = 'account.json'
-/** How long the server gets to answer a question about who is signed in, or about the key the account keeps. */
+/** How long the server gets to answer a question about who is signed in, about the key the account keeps, or about a newer build. */
 const LOOK_TIMEOUT_MS = 8000
 
 const NOT_SIGNED_IN = 'Sign in to save sessions and open them again.'
 const NOT_SIGNED_IN_FOR_KEY = 'Sign in to keep an API key with the account.'
 /** Where the account keeps an API key of its own. The shell asks there; the page cannot. */
 const AGENT_KEY_PATH = '/agent/key'
+/** The feed of newer builds of the app. The shell asks there; the page cannot. */
+const UPDATE_PATH = '/desktop_update'
 
 /** The id of a published piece or of an upload, as the page makes one and the server takes it. */
 const UID = '[A-Za-z0-9_-]{8,64}'
@@ -276,17 +288,14 @@ export class Account {
     this.#kept = next
     if (this.#standing() !== before) this.#onChange?.(this.status())
     // The token is a password: the file is the owner's alone, and never half written.
-    const temp = `${this.#file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     try {
       mkdirSync(this.#dir, { recursive: true })
       const { account, token, seen } = next
       const who = token ? { email: account.email, name: account.name, id: account.id, invites: account.invites, token } : {}
       const kept = { version: 1, server: this.#server, seen, ...who }
-      writeFileSync(temp, `${JSON.stringify(kept, null, 1)}\n`, { mode: 0o600 })
-      renameSync(temp, this.#file)
+      writeWholeSync(this.#file, `${JSON.stringify(kept, null, 1)}\n`)
     } catch {
       // Not written down: the sign-in holds until the app closes.
-      rmSync(temp, { force: true })
     }
   }
 
@@ -558,5 +567,29 @@ export class Account {
   /** Has the account forget the API key it keeps. For the shell, not the page. */
   forgetAgentKey() {
     return this.#askAboutAgentKey('DELETE')
+  }
+
+  /**
+   * Asks the feed whether there is a newer build of the app than the copy
+   * `query` describes (its fields, as `updater.mjs` gives them). Sent with
+   * the token while someone is signed in and without one while nobody is: the
+   * feed answers either. Answers `{ status, answer }`: the status the server
+   * answered and what it said as JSON, null where it said none (a 204 says
+   * nothing: there is nothing newer), and `status` 0 when the server could
+   * not be reached. Nothing is made of the answer here, and nothing of it is
+   * about the sign-in: whether a token still holds is `look`'s to find out.
+   * For the shell, not the page.
+   */
+  async desktopUpdate(query) {
+    const asked = new URLSearchParams(query ?? {}).toString()
+    try {
+      const response = await this.#send('GET', `${UPDATE_PATH}${asked === '' ? '' : `?${asked}`}`, {
+        headers: this.#kept.token ? this.#bearer() : {},
+        timeoutMs: LOOK_TIMEOUT_MS,
+      })
+      return { status: response.status, answer: await response.json().catch(() => null) }
+    } catch {
+      return { status: 0, answer: null }
+    }
   }
 }

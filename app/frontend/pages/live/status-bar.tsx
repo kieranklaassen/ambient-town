@@ -29,12 +29,14 @@ interface StatusBarProps {
   onPerformShownChange: (shown: boolean) => void
   /** What else switches what shows round the field (the way into focus mode): it starts the group Perform and Mix close. */
   view?: ReactNode
+  /** The cells hold the way to the Mac app (a browser tab, where the site has it to download): the bar's own text names it. */
+  macApp?: boolean
   /** The cells that act on the piece as a whole or open a panel, between the hint and that group. */
   children: ReactNode
 }
 
 /**
- * The row at the foot of the shell, as in Ableton Live: what the page has to
+ * The row at the foot of the shell: what the page has to
  * say (the hint for the tool in hand), undo and redo, and the switches for
  * what shows around the field. The bars over the field keep to playing and
  * to what is in hand. Its panels open upward (`data-panels="up"`).
@@ -54,6 +56,7 @@ export default function StatusBar({
   performing,
   onPerformShownChange,
   view,
+  macApp = false,
   children,
 }: StatusBarProps) {
   return (
@@ -65,7 +68,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: undo and redo, the settings, focus mode, and the Perform and Mix switches.',
+        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
       )}
     >
       <div className="al-bar al-statusbar">
@@ -80,7 +83,7 @@ export default function StatusBar({
             infoText(
               infoView
                 ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
-                : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
+                : 'Shows a box in the bottom left corner that says what the control under the pointer does.',
               keyLine('view.info'),
             ),
           )}

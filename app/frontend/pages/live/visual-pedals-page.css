@@ -1,0 +1,23 @@
+/*
+  What the window on a second screen needs to show pedals (`standalone/screen.ts`): the kit's own stylesheet, which
+  draws a plate, the two typefaces a plate is lettered in, and the layer's rules. The window has none of the app's
+  stylesheet, and the plates are rendered into it from the page with the piece (`visual-pedal-layer.tsx`).
+*/
+@import '@kieranklaassen/live-mix/react/styles.css';
+@import './visual-pedals.css';
+
+@font-face {
+  font-family: 'Jost';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/jost/files/jost-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations');
+}

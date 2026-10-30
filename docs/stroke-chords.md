@@ -20,8 +20,8 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
 - **Which chords a sound can take** is the library's to say
   (`chordMoves`): never the chord on the seventh of the key, and none that
   takes the sound out of its range. A sound made of another sound's audio has
-  none, a loop played on a kit (Drum Kit, Glitch Kit) has none, since its
-  keys are drums, and neither has anything that is not a factory sound: a
+  none, a sound played on a kit (Drum Kit, Glitch Kit, Club Kit) has none,
+  since its keys are drums, and neither has anything that is not a factory sound: a
   made sound, a file and a take are audio with no notes to move. The menu
   and the agent say which of these it is (`chordsRefusal`). A pulse on a
   pitched instrument keeps time and takes chords like any sound of notes:
@@ -57,7 +57,7 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
 ## When it changes
 
 A chord lasts whole passes. A pass is one time round the stroke's lane: the
-piece's loop, or the sound's own length where Realign gave it one. Passes are
+piece's loop, or the sound's own length where Repeats gave it one. Passes are
 counted from Stop. Which chord sounds is read from the counted pass and
 nothing else (`steps[floor(pass / every) % steps.length]`), so pass 9 plays
 the same chord every time, a jump to a pass lands on its chord, and an export
@@ -68,16 +68,41 @@ The chord does not change inside one pass. For a progression inside the
 loop, lay several strokes and hold each on its chord.
 
 The stroke shows where it is: a tag with the chord of the pass that is
-playing and its turn ("F 2/4").
+playing and its turn ("F 2/4"), and its passes themselves
+(`stroke-pass-marks.ts`). The wave it draws is the wave of the pass that sounds,
+the next pass that plays something else stands behind it as a thin line, and
+on its lower edge is a pip for each different pass, the lit one the pass that
+sounds. A chord that comes twice in the turns is one pip, and so are two
+chords the sound plays the same notes on: the pips count what differs, never
+what is set. Past eight different passes there are eight pips, and the lit
+one says how far round it is. A stroke of a factory sound that takes no
+chords has one pip, for it plays the same every pass; a stroke of a file, a
+take or a made sound has none, for a recording has nothing to play another
+way. A stroke played a way (`docs/stroke-ways.md`) has a pip for each
+different pass its order names, a generated sound's stroke too while it has
+the way. A stroke that stays on a pass (`docs/stroke-passes.md`) has one pip
+while it stays, and the wave of that pass: it plays the same every pass. In
+the sound list, a sound whose strokes can be played a way has a pip beside
+its kind (`soundCanMove`): the pip promises that the Way part of Randomize
+has a way to pick for a stroke of it.
+
+What the coming passes play is in the stroke's menu, under Chords, each to
+be heard at a press, and **Stay** there keeps the stroke on the chord of one
+pass until it is pressed again (`docs/stroke-passes.md`). The tag of a
+stroke that stays reads the chord and "stays".
 
 ## Setting them
 
-- **A right-click on a stroke** opens its menu (`stroke-menu.tsx`): Again,
-  Reverse, Mute, Delete, and Chords. On a touch screen a finger that rests
-  on the stroke for half a second opens it too, wherever a finger takes hold
-  of strokes: with the Select tool, or with any tool once a pen has been seen
-  and Pencil is lit (`docs/pencil.md`). The row of turns says the chords in
-  order; a press on one picks it, and a press on a chord of the key puts that
+- **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
+  Reverse, Mute, Delete, Sound (Clean audio and Pull instrument for the
+  stroke's whole sound; `sound-rows.tsx`), Randomize (Again, Vary and how
+  often the stroke sounds; `randomize.tsx`), Chords, Way
+  (`docs/stroke-ways.md`), and Passes
+  (`docs/stroke-passes.md`). On a touch screen a
+  finger that rests on the stroke for half a second opens it too, wherever a
+  finger takes hold of strokes: with the Select tool, or with any tool once a
+  pen has been seen and Pencil is lit (`docs/pencil.md`). The row of turns
+  says the chords in order; a press on one picks it, and a press on a chord of the key puts that
   turn there. `+` adds a turn, `−` takes the picked one away, Every sets how
   many passes each lasts (1, 2, 4 or 8; four until somebody says otherwise),
   Random draws four chords nobody chose, starting on the sound's own, and
@@ -88,9 +113,22 @@ playing and its turn ("F 2/4").
   for it.
 - **An agent** uses `set_stroke_chords` (`strokeIds`, `steps`, `every`,
   `random`), and `list_strokes` says each stroke's chords, their names and
-  the one of the pass that is playing.
+  the one of the pass that is playing. It says the pips too, as
+  `differentPasses`: how many different passes the stroke has (`count`) and,
+  where there is more than one, which sounds and which is next (`sounding`
+  and `next`, counted from 1 as the pips stand). A stroke of a recording has
+  no `differentPasses`; a stroke played a way has them for its way's passes. `list_sounds` marks a sound whose strokes can take
+  chords in turn with `passesCanDiffer`, and one whose strokes can be played
+  a way, which is the pip on its row, with `takesWay`.
 - **Again** (the V key, `vary_strokes`) gives the stroke another variant and
   keeps its chords: the new variant is played on each of them.
+- **A stroke that is played a way** (`docs/stroke-ways.md`) has a way or
+  chords in turn, never both: a clip has one list of turns. Its `+` and
+  Random are held with a sentence that names the way, and
+  `set_stroke_chords` answers with it. It can still be put on one chord: the
+  way then plays the notes of that chord, with its different passes counted
+  anew there, and is taken off in the same undo step where fewer than two
+  are left.
 
 The audio of every chord is rendered before the stroke takes the chords, so
 a stroke that is sounding plays what it had until then.
@@ -114,6 +152,9 @@ and save: it ignores the word and plays the stroke on the one chord its
 sound, or its variant, is on, pass after pass. A piece that build saves
 again comes back without chords: it writes each stroke's paint anew, with
 the words it knows. A piece with no chords is written as it always was.
+
+A stroke kept on one pass says so beside its chords (`stay`), and is saved
+with its chords all the same (`docs/stroke-passes.md`).
 
 ## What nobody has heard
 

@@ -17,11 +17,18 @@ const library = vi.hoisted(() => ({ asked: 0, offline: false }))
  * What stands in for the loader of sounds where a whole piece is opened: it
  * lists what it was asked for, by sample id and address, and makes no audio.
  */
-const loader = vi.hoisted(() => ({ asked: [] as [number, string][] }))
+const loader = vi.hoisted(() => ({
+  asked: [] as [number, string][],
+  /** What the piece told the loader to do when a sound's audio is in the engine. */
+  loaded: null as ((sampleId: number, sample: { buffer: { numberOfChannels: number } }, asked: boolean) => void) | null,
+}))
 
 vi.mock('@/audio/sample-loader', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/audio/sample-loader')>()),
   SampleLoader: class {
+    constructor(host: { loaded: NonNullable<typeof loader.loaded> }) {
+      loader.loaded = host.loaded
+    }
     load(sampleId: number, url: string) {
       loader.asked.push([sampleId, url])
       return Promise.resolve({ durationSec: 8 })
@@ -110,6 +117,8 @@ describe('the audio a piece loads for its strokes', () => {
     const { packSession } = await import('@/pages/live/saved-sessions')
     const { packSessionFile } = await import('@/pages/live/session-file')
     const chords = await import('@/pages/live/stroke-chords')
+    const ways = await import('@/pages/live/stroke-ways')
+    const passes = await import('@/audio/way-takes')
     const { createSampleRegion } = await import('@/pages/live/timeline-model')
     const { asAudioContext, createMockContext } = await import('@kieranklaassen/live-mix/testing')
     const { openPiece } = await import('./piece')
@@ -145,14 +154,24 @@ describe('the audio a piece loads for its strokes', () => {
       ...createSampleRegion({ id, sampleId: 7, name: 'Rain', url: '/rain.wav', startSec, sourceDurationSec: 4 }),
       ...says,
     })
-    /** Saves a piece of these strokes to a file as the app does, and opens the file. */
-    const open = async (strokes: ReturnType<typeof stroke>[]) => {
+    /**
+     * Saves a piece of these strokes to a file as the app does, and opens the file. With `flatBefore` it is a
+     * piece saved with its Depth at 0 by a build from before a piece said which pan its levels are written for.
+     */
+    const save = async (strokes: ReturnType<typeof stroke>[], flatBefore = false) => {
       const arrangement = new Arrangement()
       arrangement.commit(strokes, 'Paint')
-      const bytes = await packSessionFile(
-        { name: 'Evening', ...packSession(arrangement.serialize(), new MadeLibrary(null)) },
-        new Map(),
-      )
+      if (flatBefore) arrangement.setDepth(0)
+      let saved = arrangement.serialize()
+      if (flatBefore) {
+        const score = JSON.parse(saved) as { meta: Record<string, unknown> }
+        delete score.meta.oneChannel
+        saved = JSON.stringify(score)
+      }
+      return packSessionFile({ name: 'Evening', ...packSession(saved, new MadeLibrary(null)) }, new Map())
+    }
+    /** Opens a file of a piece, as it was saved here or by another player. */
+    const openFile = async (bytes: Uint8Array) => {
       const told: [number, number][] = []
       const piece = await openPiece(bytes, {
         context: asAudioContext(createMockContext({ sampleRate: 48_000 })) as AudioContext,
@@ -162,6 +181,7 @@ describe('the audio a piece loads for its strokes', () => {
       const asked = [...loader.asked].sort(([a], [b]) => a - b)
       return { piece, asked, told }
     }
+    const open = async (strokes: ReturnType<typeof stroke>[], flatBefore = false) => openFile(await save(strokes, flatBefore))
     /** What loading a variant of the bank's sound asks for: the variant's own id, at the address that says how it is played. */
     const variantLoad = (sampleId: number): [number, string] => {
       const variant = sounds.variantOf(sampleId)
@@ -169,8 +189,25 @@ describe('the audio a piece loads for its strokes', () => {
       return [sampleId, sounds.variantUrl(bank.url, variant)]
     }
     const inOrder = (loads: [number, string][]) => [...loads].sort(([a], [b]) => a - b)
-    return { sounds, chords, bank, second, third, stroke, rain, open, variantLoad, inOrder }
+    return { sounds, chords, ways, passes, bank, second, third, stroke, rain, createSampleRegion, save, openFile, open, variantLoad, inOrder }
   }
+
+  it('turns down a sound in one channel of a piece saved with its Depth at 0 before a pan took one channel as it takes two', async () => {
+    const { rain, open } = await player()
+    const { piece } = await open([rain('a', 0)], true)
+    expect(piece.arrangement.score.meta?.oneChannel).toEqual({ pan: 2, unheard: ['brush-7'] })
+    // The loader says the sound's audio is in the engine, in one channel (`audio/one-channel.ts`).
+    loader.loaded?.(7, { buffer: { numberOfChannels: 1 } }, true)
+    expect(piece.arrangement.soundLevel(7)).toBe(0.707107)
+    expect(piece.arrangement.score.meta?.oneChannel).toEqual({ pan: 2 })
+    await piece.close()
+
+    // A piece of today is left where it is.
+    const today = await open([rain('a', 0)])
+    loader.loaded?.(7, { buffer: { numberOfChannels: 1 } }, true)
+    expect(today.piece.arrangement.soundLevel(7)).toBe(1)
+    await today.piece.close()
+  })
 
   it('loads the audio of every chord a stroke takes in turn, not only the one it starts on', async () => {
     const { sounds, chords, bank, second, third, stroke, open, variantLoad, inOrder } = await player()
@@ -220,6 +257,41 @@ describe('the audio a piece loads for its strokes', () => {
     expect(asked.map(([sampleId]) => sampleId)).not.toContain(variant)
     expect(piece.silent).toEqual([])
     await piece.close()
+  })
+
+  it('loads the audio of every pass of the way a stroke is played, each at the address that says how it is played', async () => {
+    const first = await player()
+    const { sounds, ways } = first
+    const laid = (sample: (typeof sounds.FACTORY_SAMPLES)[number]) =>
+      first.createSampleRegion({ id: 'way', sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0, sourceDurationSec: 4 })
+    const listed = (sample: (typeof sounds.FACTORY_SAMPLES)[number]) =>
+      ways.waysOffered(laid(sample), { seed: 7 }).families.flatMap((family) => family.ways)
+    const sample = sounds.FACTORY_SAMPLES.find((each) => listed(each).length > 0)
+    if (!sample) throw new Error('no sound of the bank has a way to be played')
+    const { given } = ways.strokesGivenWay([laid(sample)], ['way'], { way: listed(sample)[0].id, holds: 2 }, { seed: 7 })
+    const [stroke] = given
+    const way = stroke.way!
+    // The pass of each place of the way's order, by the address it is rendered from: an id is that address's.
+    const places = ways.wayPlaces(way)!.map((take) => first.passes.wayTakeUrl(sample.url, { way: way.id, seed: way.seed, far: way.far, take }))
+    const loads = new Map(places.map((url): [number, string] => [first.passes.wayTakeSampleId(url), url]))
+    expect(loads.size).toBeGreaterThan(1)
+    expect(first.chords.strokeAudioIds(stroke)).toEqual(places.map((url) => first.passes.wayTakeSampleId(url)))
+    const expected = first.inOrder([[sample.id, sample.url], ...loads])
+    const bytes = await first.save([stroke])
+    const here = await first.openFile(bytes)
+    expect(here.asked).toEqual(expected)
+    expect(here.piece.silent).toEqual([])
+    expect(here.told[here.told.length - 1]).toEqual([expected.length, expected.length])
+    await here.piece.close()
+
+    // A player that has met no pass of any way: the file says the way in the stroke's paint, and that is enough.
+    const fresh = await player()
+    for (const [id] of loads) expect(fresh.passes.wayTakeUrlOf(id)).toBeUndefined()
+    const there = await fresh.openFile(bytes)
+    expect(there.piece.arrangement.strokes.map((each) => [each.id, each.way])).toEqual([['way', way]])
+    expect(there.asked).toEqual(expected)
+    expect(there.piece.silent).toEqual([])
+    await there.piece.close()
   })
 
   it('loads for a piece with no chords exactly what it did before there were any', async () => {

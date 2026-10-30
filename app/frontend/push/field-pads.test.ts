@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { DEFAULT_SIGNATURE, defaultGrid, setFieldGrid, setFieldTime } from '@/audio/tempo'
 import { isClipLooping } from '@/pages/live/timeline-clips'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
@@ -32,6 +33,9 @@ afterEach(async () => {
     await made.device.close()
     await made.engine.close()
   }
+  // The grid is the page's and how the field is read is the piece's: neither is left for the next test.
+  setFieldGrid(defaultGrid())
+  setFieldTime('time', DEFAULT_SIGNATURE)
 })
 
 function stroke(sample: typeof RAIN, startSec: number, durationSec: number, row = 0) {
@@ -392,6 +396,34 @@ describe('the field on the pads', () => {
     push.tap('quantize')
     push.release('shift')
     expect(host.arrangement.strokes[0]).toMatchObject({ startSec: 2, durationSec: 2 })
+  })
+
+  it('puts the selected stroke on the grid with Quantize in a piece read by BPM, and on the bar with Shift', async () => {
+    const made = await rig()
+    const { push, host } = made
+    host.arrangement.setTimeBase('bpm')
+    setFieldGrid({ step: '1/8', triplet: false, snap: true })
+    const loose = stroke(RAIN, 2.7, 1.9)
+    paint(made, loose)
+    push.tap('quantize')
+    expect(said(made)).toBe('Select a stroke to put on the grid')
+    host.select(loose.id)
+    push.tap('quantize')
+    // An eighth note is a quarter of a second at 120: the nearest lines to 2.7 s and 4.6 s.
+    expect(host.arrangement.strokes[0]).toMatchObject({ startSec: 2.75, durationSec: 1.75 })
+    expect(said(made)).toBe('On the grid')
+    push.tap('quantize')
+    expect(said(made)).toBe('Already on the grid')
+    // The lines stay the step of Quantize with the grid's snap off.
+    setFieldGrid({ step: '1/4', triplet: false, snap: false })
+    push.tap('quantize')
+    expect(host.arrangement.strokes[0]).toMatchObject({ startSec: 3, durationSec: 1.5 })
+    push.press('shift')
+    push.tap('quantize')
+    push.release('shift')
+    // Halfway between two bar lines goes on to the next, and the stroke is a bar from there.
+    expect(host.arrangement.strokes[0]).toMatchObject({ startSec: 4, durationSec: 2 })
+    expect(said(made)).toBe('On the bar')
   })
 
   it('does not stretch a take to the beat with Quantize: it would start over for the sliver past its end', async () => {

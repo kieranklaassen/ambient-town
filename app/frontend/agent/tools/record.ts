@@ -2,6 +2,7 @@
 // back. Sing's tools are with the live input's (`io.ts`); the panel's list
 // of its ways and the ways that came after Sing are here.
 
+import { pieceSecOf } from '@/audio/loop-brace'
 import { PROMPT_KINDS, PROMPT_SHAPES, type PromptKind } from '@/audio/prompts'
 import { RECORD_MODES, RECORD_MODE_IDS, recordMode, type RecordModeId } from '@/pages/live/record-modes'
 
@@ -79,7 +80,7 @@ function describePrompt(host: AgentHost) {
     lengthSec: round(prompt.lengthSec, 2),
     notes: prompt.notes.map((one) => ({ note: one.note, atSec: round(one.atSec, 3), durSec: round(one.durationSec, 3) })),
     // Where on the loop its ghost notes begin.
-    onFieldAtSec: round(prompt.atSec, 2),
+    onFieldAtSec: round(pieceSecOf(prompt.atSec), 2),
     shapes: PROMPT_SHAPES[prompt.kind].map((shape) => shape.name),
   }
 }

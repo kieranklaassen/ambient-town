@@ -5,11 +5,6 @@ import type { SampleItem } from './sample-library'
 export { isAudioFileName }
 
 export type LocalFolderMode = 'directory-picker' | 'file-input'
-export type PickLocalFolderResult =
-  | { status: 'picked'; samples: SampleItem[]; folderName: string }
-  | { status: 'cancelled' }
-  | { status: 'unavailable' }
-
 /** Chromium aborts a picker that never appeared in well under this; a real cancel takes longer. */
 export const DIRECTORY_PICKER_INSTANT_ABORT_MS = 250
 
@@ -52,48 +47,43 @@ export function isAudioFile(file: File): boolean {
   return file.type.startsWith('audio/') && !file.type.includes('midi')
 }
 
-/** Names in the order a person reads them: `Pad 2` before `Pad 10`, capitals beside their small letters. */
-const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-
-export function nextLocalSampleId(existing: readonly Pick<SampleItem, 'id'>[]): number {
-  let min = 0
-  for (const sample of existing) {
-    if (sample.id < min) min = sample.id
-  }
-  return min - 1
+/**
+ * A local sound the arrangement already uses: a listed file of the same name
+ * takes its id, and its strokes with it. `folder` is the name of the folder
+ * added under Local that the piece says its file is in, where it says.
+ */
+export interface KnownLocalSound extends Pick<SampleItem, 'id' | 'name'> {
+  folder?: string | null
 }
 
-/** A local sound the arrangement already uses: a picked file of the same name takes its id, and its strokes with it. */
-export type KnownLocalSound = Pick<SampleItem, 'id' | 'name'>
-
-export function filesToLocalSamples(
-  files: readonly File[],
-  existing: readonly Pick<SampleItem, 'id'>[] = [],
-  known: readonly KnownLocalSound[] = [],
-): SampleItem[] {
-  const knownIds = new Map<string, number>()
-  for (const sound of known) if (!knownIds.has(sound.name)) knownIds.set(sound.name, sound.id)
-  // Fresh ids start below every id in use, so a new file never lands on a known sound's strokes.
-  let nextId = nextLocalSampleId([...existing, ...known])
-  const samples: SampleItem[] = []
-  // A folder hands its files over in no order worth keeping.
-  for (const file of [...files].sort((a, b) => byName.compare(a.name, b.name))) {
-    if (!isAudioFile(file)) continue
-    const knownId = knownIds.get(file.name)
-    knownIds.delete(file.name)
-    samples.push({ id: knownId ?? nextId, name: file.name, url: URL.createObjectURL(file) })
-    if (knownId === undefined) nextId -= 1
-  }
-  return samples
+/** A file of a folder added under Local, by the id it has and the names it answers to. */
+export interface LocalFileName extends KnownLocalSound {
+  /** The names it went by before: the bare name a file input once gave a file that is listed beneath its folder now. */
+  former?: readonly string[]
 }
 
-export function revokeLocalSampleUrls(samples: readonly Pick<SampleItem, 'url'>[]): void {
-  for (const sample of samples) {
-    if (sample.url.startsWith('blob:')) URL.revokeObjectURL(sample.url)
-  }
+/**
+ * True when the file listed under a Local sound's number is that sound.
+ *
+ * A file of the watched folder is: it has a sound's number by that folder's
+ * own rule, which knows the names a recording went by before it was given a
+ * title (`watchedIds`), so its name by now need not be the sound's. A file
+ * of a folder added under Local is when it has the sound's name: such a
+ * folder is listed whatever piece is open, so its files have numbers the
+ * piece may have given to others, and a number alone says nothing of which
+ * file it is.
+ */
+export function isLocalFileOf(
+  sound: KnownLocalSound,
+  opened: readonly LocalFileName[],
+  watched: readonly Pick<SampleItem, 'id'>[] = [],
+): boolean {
+  if (watched.some((file) => file.id === sound.id)) return true
+  return opened.some((file) => file.id === sound.id && (file.name === sound.name || (file.former?.includes(sound.name) ?? false)))
 }
 
-async function collectAudioFilesFromDirectory(
+/** The audio files of a folder and of the folders in it, each named by its path beneath the folder: `Drums/Kick.wav`. */
+export async function collectAudioFilesFromDirectory(
   handle: FileSystemDirectoryHandle,
   prefix = '',
   files: File[] = [],
@@ -112,25 +102,4 @@ async function collectAudioFilesFromDirectory(
     }
   }
   return files
-}
-
-export async function pickLocalFolderSamples(
-  existing: readonly Pick<SampleItem, 'id'>[] = [],
-  known: readonly KnownLocalSound[] = [],
-): Promise<PickLocalFolderResult> {
-  if (typeof window.showDirectoryPicker !== 'function') return { status: 'unavailable' }
-  const started = performance.now()
-  try {
-    const handle = await window.showDirectoryPicker({ mode: 'read' })
-    const files = await collectAudioFilesFromDirectory(handle)
-    return { status: 'picked', folderName: handle.name, samples: filesToLocalSamples(files, existing, known) }
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      return { status: directoryPickerAbortReason(performance.now() - started) }
-    }
-    if (error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotAllowedError')) {
-      return { status: 'unavailable' }
-    }
-    throw error
-  }
 }

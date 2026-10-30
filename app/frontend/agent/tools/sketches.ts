@@ -5,6 +5,7 @@
 // person does with the pointer an agent does with these tools: draw a sketch,
 // read the ones that wait, fill one, let one go.
 
+import { endsInTime, keepsTime } from '@/audio/factory-sounds'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
 import {
   MAX_SKETCHES,
@@ -21,8 +22,9 @@ import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
-  SNAP_SEC,
-  snapSec,
+  gridSec,
+  snapDropSec,
+  snapLengthSec,
   type AutomationPoint,
   type SampleRegion,
 } from '@/pages/live/timeline-model'
@@ -96,10 +98,12 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
   // Called off while the sound was measured (Stop on the sketch's question): nothing is put on the field.
   if (stopped?.()) return null
   stillThere(host, sound, 'nothing was put on the field')
-  // A made sound says whether it comes round; of the others, a single hit ends.
+  // A made sound says whether it comes round; of the others, a single hit ends, and so does a factory sound
+  // that keeps time and ends (a fill, a rise), whatever its kind. A factory sound that keeps time says it
+  // by its recipe: a bar of hats that comes round is a loop, though read alone it is taken for a hit.
   const made = host.made.sound(sound.id)
   const kind = host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind
-  const ends = made ? made.loopCrossfadeSec === 0 : kind === 'oneshot'
+  const ends = made ? made.loopCrossfadeSec === 0 : keepsTime(sound.id) ? endsInTime(sound.id) : kind === 'oneshot'
   // The sketch may have been let go while the sound was measured, or the tempo or the length of the piece
   // changed: it is read again, as it stands now. Gone because another call filled it first, it is a stroke
   // under its id, and the answer says that and not that it was let go.
@@ -186,10 +190,12 @@ export const sketchTools: AgentTool[] = [
         fail(`The field holds ${MAX_SKETCHES} sketches at once and it is full. Fill one (fill_sketch) or let one go (drop_sketches).`)
       }
       const snap = args.snap !== false
-      const startSec = snap ? snapSec(args.startSec) : args.startSec
+      const stepSec = snap ? gridSec() : 0
+      // Read by time a start on the end of the piece is refused, below; on a grid it takes the last line inside the piece.
+      const startSec = snapDropSec(args.startSec, stepSec)
       // Room for the shortest sound is the least a sketch needs: a start off the grid a hair before the end has none either.
       if (startSec > LOOP_LENGTH_SEC - MIN_CLIP_SEC) fail(`startSec ${args.startSec} is at the end of the loop, which is ${round(LOOP_LENGTH_SEC, 2)} seconds long.`)
-      const wanted = snap ? Math.max(SNAP_SEC, snapSec(args.durationSec)) : args.durationSec
+      const wanted = snapLengthSec(startSec, args.durationSec, stepSec)
       const durationSec = Math.min(wanted, LOOP_LENGTH_SEC - startSec)
       const levels = args.levels ?? []
       for (let index = 1; index < levels.length; index += 1) {

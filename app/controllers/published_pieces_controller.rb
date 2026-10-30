@@ -23,8 +23,7 @@ class PublishedPiecesController < ApplicationController
   AUDIO_ALONE = "This piece was announced as audio, and has no file but its audio. Publish the piece again."
 
   wrap_parameters false
-  # The public place is open to anyone, and each of its pages asks whose pieces it shows.
-  allow_without_early_access only: :mine
+  # The public place asks for no sign-in, and each of its pages asks whose pieces it shows.
   allow_unauthenticated_access only: :mine
   rate_limit to: 30, within: 1.minute, only: :create, with: -> { render_error TOO_MANY, :too_many_requests }
   before_action :set_piece, only: %i[ audio piece destroy ]

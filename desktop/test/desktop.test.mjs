@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -49,6 +50,8 @@ import {
   pluginHostTestPluginsDir,
   pluginHostTroublePluginDir,
 } from '@kieranklaassen/live-mix/native/shell'
+
+import { standInXattr } from './tags-stand-in.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const hostBuild = resolve(process.env.AMBIENT_LIVE_PLUGIN_HOST ?? join(desktop, 'build', 'host'))
@@ -1703,9 +1706,20 @@ describe(
     let app
     let page
     let problems
+    let dialogs
 
     const call = (tool, args = {}) =>
       page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const open = async () => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    }
+    /** The folders under Local as their heads show them: what each is called and how many files it counts. */
+    const heads = () =>
+      page.getByTestId('local-folder').evaluateAll((sections) =>
+        sections.map((section) => [section.getAttribute('aria-label'), section.querySelector('[data-testid=group-count]').textContent]),
+      )
 
     before(async () => {
       home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
@@ -1718,8 +1732,7 @@ describe(
       // What a Mac leaves beside a file on a drive that is not its own.
       writeFileSync(join(folder, '._tone.mp3'), 'Mac OS X        ')
       writeFileSync(join(folder, 'cover.jpg'), 'not listed')
-      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
-      await page.getByTestId('audio-started').waitFor()
+      await open()
     })
 
     after(async () => {
@@ -1727,13 +1740,19 @@ describe(
       if (home) rmSync(home, { recursive: true, force: true })
     })
 
-    it('lists the audio files of a folder, in the order of their names', async () => {
+    it('adds a folder under Local and lists its audio files, in the order of their names', async () => {
       await page.getByTestId('browser-tab-local').click()
-      // Driven as this test drives it, the page takes its files from a file input; a person gets the system's folder dialog.
-      const chooser = page.waitForEvent('filechooser')
-      await page.getByTestId('open-local-folder').click()
-      await (await chooser).setFiles(folder)
-      await page.getByTestId('clear-local-folder').waitFor()
+      // The folder that is always there, for voice memos, with none picked yet; nothing is added.
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+      assert.equal(await page.getByTestId('add-local-folder').textContent(), 'Add folder')
+      // The shell shows the system's folder panel, which the test answers; a person picks the folder there.
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.getByTestId('local-folder-remove').waitFor()
+      assert.deepEqual((await dialogs.shown()).at(-1), ['open', home])
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '8']])
+      const head = page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-fold')
+      assert.equal(await head.getAttribute('title'), folder)
       const listed = await call('list_sounds', { source: 'local' })
       assert.deepEqual(
         listed.result.sounds.map((sound) => sound.name),
@@ -1775,6 +1794,462 @@ describe(
         Object.entries(reasons),
       )
       assert.equal(after.length, 8)
+    })
+
+    it('shows the folders inside a folder as rows that open, and what is in them a step in', async () => {
+      mkdirSync(join(folder, 'Drums', 'Deep'), { recursive: true })
+      copyFileSync(join(folder, 'tone.flac'), join(folder, 'Drums', 'kick.flac'))
+      copyFileSync(join(folder, 'tone.flac'), join(folder, 'Drums', 'Deep', 'sub.flac'))
+      // The shell watches the folder: what turns up in it is listed by itself.
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-subfolder]').length === 1)
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '10']])
+      assert.equal(await page.getByTestId('local-subfolder').textContent(), 'Drums2')
+      // Shut until it is pressed: its files are not rows yet, and the agent names each by its place under the folder.
+      assert.equal(await page.getByTestId('sample-row').count(), 8)
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      assert.deepEqual(sounds.slice(0, 3).map((sound) => sound.name), ['Drums/Deep/sub.flac', 'Drums/kick.flac', 'lossless.m4a'])
+
+      await page.getByTestId('local-subfolder-fold').click()
+      assert.deepEqual(await page.getByTestId('local-subfolder').allTextContents(), ['Drums2', 'Deep1'])
+      assert.equal(await page.getByTestId('sample-row').count(), 9)
+      const kick = page.getByTestId('sample-row').filter({ hasText: 'kick.flac' })
+      assert.equal(await kick.locator('[data-depth]').getAttribute('data-depth'), '1')
+      assert.equal(await kick.locator('[data-depth]').textContent(), 'kick.flac')
+      const heard = await call('get_sound', { soundId: sounds[1].soundId, analyze: true })
+      assert.equal(heard.ok, true, heard.error)
+    })
+
+    it('tells the agent which folders are listed, and where each is', async () => {
+      const { folders, kept } = (await call('list_local_folders')).result
+      assert.equal(kept, true)
+      assert.equal(folders.length, 2)
+      assert.deepEqual({ ...folders[0] }, { folderId: 'memos', kind: 'voice memos', name: null, files: 0, note: folders[0].note })
+      assert.match(folders[1].folderId, /^[0-9a-f]{12}$/)
+      assert.deepEqual({ ...folders[1], folderId: '' }, { folderId: '', kind: 'added', name: 'Sounds', path: folder, files: 10 })
+    })
+
+    it('has the folder again on the next launch, with nothing picked again, and a stroke painted with one of its files', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const tone = sounds.find((sound) => sound.name === 'tone.flac')
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: tone.soundId, startSec: 0 }] })).ok, true)
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+      const keptIn = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'local-folders.json')
+      await app.close()
+
+      await open()
+      await page.getByTestId('browser-tab-local').click()
+      await page.getByTestId('local-folder-remove').waitFor()
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '10']])
+      // The folder a person opened inside it is open as they left it.
+      assert.deepEqual(await page.getByTestId('local-subfolder').allTextContents(), ['Drums2', 'Deep1'])
+      // No panel was shown for it this time.
+      assert.deepEqual(await dialogs.shown(), [])
+      // What is kept of it is where it is, for the person alone to read.
+      const kept = JSON.parse(readFileSync(keptIn, 'utf8'))
+      assert.deepEqual(kept.folders.map((entry) => entry.folder), [folder])
+      if (process.platform !== 'win32') assert.equal(statSync(keptIn).mode & 0o777, 0o600)
+      // The stroke painted before is still the file's: its sound is listed under the name the piece knows.
+      const { strokes } = (await call('list_strokes')).result
+      assert.equal(strokes.length, 1)
+      const again = (await call('list_sounds', { source: 'local' })).result.sounds.find((sound) => sound.name === 'tone.flac')
+      assert.equal(strokes[0].soundId, again.soundId)
+      assert.equal(again.strokes, 1)
+    })
+
+    it('takes the folder off the list on its ×, touches nothing in it, and stays without it', async () => {
+      const before = readdirSync(folder, { recursive: true }).sort()
+      await page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-head').hover()
+      await page.getByTestId('local-folder-remove').click()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder]').length === 1)
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+      assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), before)
+      const keptIn = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'local-folders.json')
+      assert.deepEqual(JSON.parse(readFileSync(keptIn, 'utf8')), { folders: [] })
+      // The stroke stays, silent until the folder is added again.
+      assert.equal((await call('list_strokes')).result.strokes.length, 1)
+      await app.close()
+      await open()
+      await page.getByTestId('browser-tab-local').click()
+      await page.getByTestId('local-folder-head').waitFor()
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the colours a Mac tags files with',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let folder
+    let stand
+    let app
+    let page
+    let problems
+    let dialogs
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    /** Each file's row as it shows its tags: its name, the colours of its dots, and what the dots say. */
+    const rows = () =>
+      page.getByTestId('sample-row').evaluateAll((listed) =>
+        listed.map((row) => {
+          const tags = row.querySelector('[data-testid=sample-tags]')
+          return [
+            // In the tree a name is its last part, marked with how deep it stands; in one list it is the whole name.
+            (row.querySelector('[data-depth]') ?? row.querySelector('.truncate')).textContent,
+            tags ? [...tags.querySelectorAll('.al-filetag')].map((dot) => dot.getAttribute('data-colour')) : [],
+            tags ? tags.getAttribute('aria-label') : null,
+          ]
+        }),
+      )
+    /** The colour chips over the list: each colour and how many files have it. */
+    const chips = () =>
+      page.locator('[data-testid=local-tags] [data-testid^=local-tag-]').evaluateAll((listed) =>
+        listed.map((chip) => [chip.getAttribute('data-testid').slice('local-tag-'.length), chip.getAttribute('aria-pressed')]),
+      )
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      folder = join(home, 'Music', 'Sounds')
+      mkdirSync(join(folder, 'Takes'), { recursive: true })
+      const tone = join(desktop, 'test', 'sounds', 'tone.flac')
+      for (const name of ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes/Creek.flac']) copyFileSync(tone, join(folder, name))
+      // No Mac here: what stands in for its `xattr` answers from files of its own, outside the folder of sounds.
+      mkdirSync(join(home, 'tags'))
+      stand = standInXattr(join(home, 'tags'))
+      stand.tag('Kick.flac', ['Red\n6'])
+      stand.tag('Pad.flac', ['Keepers\n4', 'Green\n2', 'Work'])
+      stand.tag('Creek.flac', ['Red\n6', 'Orange\n7', 'Yellow\n5', 'Purple\n3'])
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_FILE_TAGS: stand.xattr,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('shows a dot on a file\'s row for each colour it is tagged with, and says the tags by name', async () => {
+      await page.getByTestId('browser-tab-local').click()
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.getByTestId('local-subfolder-fold').click()
+      // The files are listed first and their tags read behind the list.
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-tags]').length === 3)
+      assert.deepEqual(await rows(), [
+        // A file with more colours than a row has room for shows the ones given last; its title names them all.
+        ['Creek.flac', ['orange', 'yellow', 'purple'], 'Tagged Red, Orange, Yellow, Purple'],
+        ['Bell.flac', [], null],
+        ['Kick.flac', ['red'], 'Tagged Red'],
+        // A tag a person named is said by that name, and one with no colour has no dot.
+        ['Pad.flac', ['blue', 'green'], 'Tagged Keepers, Green, Work'],
+      ])
+      assert.equal(await page.getByTestId('sample-tags').nth(2).getAttribute('title'), 'Tagged on this Mac: Keepers, Green, Work')
+    })
+
+    it('narrows the list to one colour on its chip, across the folders, and back on a second press', async () => {
+      // The colours the listed files have, in the order the Mac lists them; none pressed.
+      assert.deepEqual(await chips(), [
+        ['red', 'false'],
+        ['orange', 'false'],
+        ['yellow', 'false'],
+        ['green', 'false'],
+        ['blue', 'false'],
+        ['purple', 'false'],
+      ])
+      await page.getByTestId('local-tag-red').click()
+      assert.equal(await page.getByTestId('local-tag-red').getAttribute('aria-pressed'), 'true')
+      // One list of the files with that colour, each under the name the piece knows it by: the folders are not drawn.
+      assert.equal(await page.getByTestId('local-subfolder').count(), 0)
+      assert.deepEqual((await rows()).map(([name]) => name), ['Takes/Creek.flac', 'Kick.flac'])
+      await page.getByTestId('local-tag-red').click()
+      assert.equal(await page.getByTestId('local-subfolder').count(), 1)
+      assert.equal(await page.getByTestId('sample-row').count(), 4)
+    })
+
+    it('gives the agent each file\'s tags, and the files of one tag by its colour or its name', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      assert.deepEqual(
+        sounds.map((sound) => [sound.name, sound.tags ?? null]),
+        [
+          ['Takes/Creek.flac', [{ name: 'Red', colour: 'red' }, { name: 'Orange', colour: 'orange' }, { name: 'Yellow', colour: 'yellow' }, { name: 'Purple', colour: 'purple' }]],
+          ['Bell.flac', null],
+          ['Kick.flac', [{ name: 'Red', colour: 'red' }]],
+          ['Pad.flac', [{ name: 'Keepers', colour: 'blue' }, { name: 'Green', colour: 'green' }, { name: 'Work', colour: null }]],
+        ],
+      )
+      const named = async (tag) => (await call('list_sounds', { source: 'local', tag })).result.sounds.map((sound) => sound.name)
+      assert.deepEqual(await named('red'), ['Takes/Creek.flac', 'Kick.flac'])
+      assert.deepEqual(await named('blue'), ['Pad.flac'])
+      assert.deepEqual(await named('keepers'), ['Pad.flac'])
+      assert.deepEqual(await named('work'), ['Pad.flac'])
+      assert.deepEqual(await named('gray'), [])
+    })
+
+    it('shows a tag given while the app is open, and one taken off, when the folder is read again', async () => {
+      stand.tag('Bell.flac', ['Gray\n1'])
+      stand.tag('Kick.flac')
+      // A Mac marks a file as changed when its tags are: the stand-in does that here.
+      for (const name of ['Bell.flac', 'Kick.flac']) chmodSync(join(folder, name), 0o644)
+      assert.equal((await call('list_local_folders', { lookAgain: true })).ok, true)
+      await page.waitForFunction(() => {
+        const tagged = [...document.querySelectorAll('[data-testid=sample-row]')].filter((row) => row.querySelector('[data-testid=sample-tags]'))
+        return tagged.length === 3 && tagged.some((row) => row.textContent.includes('Bell.flac'))
+      })
+      assert.deepEqual((await rows()).map(([name, dots]) => [name, dots]), [
+        ['Creek.flac', ['orange', 'yellow', 'purple']],
+        ['Bell.flac', ['gray']],
+        ['Kick.flac', []],
+        ['Pad.flac', ['blue', 'green']],
+      ])
+      assert.deepEqual((await chips()).map(([colour]) => colour), ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'])
+    })
+
+    it('only ever read a tag, and left every file as it was', () => {
+      // Every asking of the stand-in was to print the one attribute tags are kept in.
+      const asked = readFileSync(stand.asked, 'utf8').trim().split('\n')
+      assert.ok(asked.length >= 4, asked.join('\n'))
+      for (const line of asked) assert.match(line, /^-px com\.apple\.metadata:_kMDItemUserTags \//, line)
+      const tone = readFileSync(join(desktop, 'test', 'sounds', 'tone.flac'))
+      for (const name of ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes/Creek.flac']) assert.ok(readFileSync(join(folder, name)).equals(tone), name)
+      assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes', 'Takes/Creek.flac'])
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and two files of one name',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+    let dialogs
+    /** The two folders, each with a `Kick.aif`: the first's is 0.4 s long and the second's 0.8 s. A third, added late, has one of 1.2 s. */
+    let one
+    let two
+    let three
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const open = async () => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+      await page.getByTestId('browser-tab-local').click()
+    }
+    const add = async (folder, count) => {
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.waitForFunction((wanted) => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === wanted, count)
+    }
+    /** How long the audio a sound plays is, as the agent hears it; null for a sound with no file listed. */
+    const lengthOf = async (soundId) => {
+      const heard = await call('get_sound', { soundId, analyze: true })
+      return heard.ok && heard.result.durationSec ? Math.round(heard.result.durationSec * 10) / 10 : null
+    }
+    /** The length of the sound each stroke plays, by where the stroke starts, once it is what is wanted. */
+    const strokesPlay = async (wanted) => {
+      let found
+      for (let tries = 0; tries < 60; tries += 1) {
+        const { strokes } = (await call('list_strokes')).result
+        found = {}
+        for (const stroke of strokes) found[stroke.startSec] = await lengthOf(stroke.soundId)
+        if (JSON.stringify(found) === JSON.stringify(wanted)) break
+        await page.waitForTimeout(250)
+      }
+      assert.deepEqual(found, wanted)
+    }
+    const localKicks = async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const kicks = []
+      for (const sound of sounds) kicks.push({ soundId: sound.soundId, name: sound.name, strokes: sound.strokes, length: await lengthOf(sound.soundId) })
+      return kicks
+    }
+    /** The local sounds the piece is painted with: each one's name, its strokes, and the folder the piece says it is from. */
+    const piecesKicks = async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      return sounds
+        .filter((sound) => sound.strokes > 0)
+        .map((sound) => [sound.name, sound.strokes, sound.folder ?? null])
+        .sort((a, b) => String(a[2]).localeCompare(String(b[2])))
+    }
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      one = join(home, 'Music', 'Pack one')
+      two = join(home, 'Music', 'Pack two')
+      mkdirSync(one, { recursive: true })
+      mkdirSync(two, { recursive: true })
+      three = join(home, 'Music', 'Pack three')
+      mkdirSync(three, { recursive: true })
+      writeFileSync(join(one, 'Kick.aif'), aiffTone(0.4))
+      writeFileSync(join(two, 'Kick.aif'), aiffTone(0.8))
+      writeFileSync(join(three, 'Kick.aif'), aiffTone(1.2))
+      await open()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('lists the two as two sounds of one name', async () => {
+      await add(one, 1)
+      await add(two, 2)
+      const kicks = await localKicks()
+      assert.deepEqual(
+        kicks.map(({ name, length }) => [name, length]),
+        [
+          ['Kick.aif', 0.4],
+          ['Kick.aif', 0.8],
+        ],
+      )
+      assert.notEqual(kicks[0].soundId, kicks[1].soundId)
+    })
+
+    it('has a piece painted with the second folder\'s file play that file on the next launch, not the first folder\'s of the same name', async () => {
+      const long = (await localKicks()).find((kick) => kick.length === 0.8)
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: long.soundId, startSec: 0 }] })).ok, true)
+      await strokesPlay({ 0: 0.8 })
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      // The piece knows the sound as Kick.aif of Pack two: by the name alone it would be the first folder's file, which is listed first.
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8 })
+      const kicks = await localKicks()
+      assert.deepEqual(
+        kicks.map(({ strokes, length }) => [strokes, length]),
+        [
+          [0, 0.4],
+          [1, 0.8],
+        ],
+      )
+      assert.deepEqual(await piecesKicks(), [['Kick.aif', 1, 'Pack two']])
+    })
+
+    it('has each of two sounds of one name play its own file again, and the piece say which folder each is from', async () => {
+      const short = (await localKicks()).find((kick) => kick.length === 0.4)
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: short.soundId, startSec: 2 }] })).ok, true)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+    })
+
+    it('has each play its own file still when the folders stand in another order than they were painted in', async () => {
+      // The first folder is taken off the list. The one file of the name left is the second folder's, which is its own sound:
+      // the first folder's sound has no file to stand in for it.
+      assert.equal((await call('remove_local_folder', { folder: 'Pack one' })).ok, true)
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 1)
+      const { strokes } = (await call('list_strokes')).result
+      assert.equal(await lengthOf(strokes.find((stroke) => stroke.startSec === 0).soundId), 0.8)
+      // The second folder's file is its own sound still; the first folder's sound has no file, and is not that one.
+      assert.deepEqual(
+        (await localKicks()).map(({ strokes: painted, length }) => [painted, length]),
+        [
+          [1, 0.8],
+          [1, null],
+        ],
+      )
+      // Added again, it stands under the second: by the name alone, and by the order the sounds were given their ids in,
+      // each sound would now be the other folder's file.
+      await add(one, 2)
+      assert.deepEqual(
+        (await call('list_local_folders')).result.folders.filter((folder) => folder.kind === 'added').map((folder) => folder.name),
+        ['Pack two', 'Pack one'],
+      )
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+    })
+
+    it('lets a file of its name stand in while a sound’s folder is off the list, and gives the sound back to its own when that is added again', async () => {
+      assert.equal((await call('remove_local_folder', { folder: 'Pack two' })).ok, true)
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 1)
+      // A third folder has a file of the name, which is no sound of the piece: it is the second folder's sound for now.
+      await add(three, 2)
+      await strokesPlay({ 0: 1.2, 2: 0.4 })
+      // The piece goes on saying where the sound was painted from: what stands in is not taken for its own.
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+      await add(two, 3)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      // The file that stood in is a sound of its own again, with no strokes.
+      assert.deepEqual(
+        (await localKicks()).map(({ strokes, length }) => [strokes, length]).sort((a, b) => a[1] - b[1]),
+        [
+          [1, 0.4],
+          [1, 0.8],
+          [0, 1.2],
+        ],
+      )
+      // And so on the next launch, with three folders that each hold a file of the name.
+      await page.waitForTimeout(1000)
+      await app.close()
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 3)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+    })
+
+    it('lets a file of its name stand in while a sound’s folder cannot be read, and gives the sound back when the folder is there again', async () => {
+      const aside = join(home, 'Elsewhere')
+      cpSync(two, aside, { recursive: true, preserveTimestamps: true })
+      rmSync(two, { recursive: true })
+      const folders = async () => {
+        const answer = await call('list_local_folders', { lookAgain: true })
+        assert.equal(answer.ok, true, answer.error)
+        return answer.result.folders.filter((folder) => folder.kind === 'added')
+      }
+      // The second folder stays on the list, with nothing under it and why.
+      const gone = (await folders()).find((folder) => folder.name === 'Pack two')
+      assert.equal(gone.files, 0)
+      assert.match(gone.error, /^The folder is not there now\./)
+      // The third folder's file, no sound of the piece, is the second folder's sound for now: it does not fall silent.
+      await strokesPlay({ 0: 1.2, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+
+      cpSync(aside, two, { recursive: true, preserveTimestamps: true })
+      assert.equal((await folders()).find((folder) => folder.name === 'Pack two').error ?? null, null)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
     })
 
     it('raised no errors in the page', () => {
@@ -1823,9 +2298,11 @@ describe(
       await page.getByTestId('browser-tab-local').click()
       await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-row]').length === 0)
     }
+    /** The folder that is always there under Local, for voice memos. */
+    const memos = () => page.locator('[data-testid=local-folder][data-folder=memos]')
     const settings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
-      // The settings are a window of sections: the watched folder is under Files.
+      // The settings are a window of sections: the voice memos folder is under Files.
       await page.getByTestId('settings-section-files').click()
       await page.getByTestId('watched-folder-status').waitFor()
     }
@@ -1865,7 +2342,7 @@ describe(
       assert.deepEqual((await call('set_watched_folder')).result, {
         desktop: true,
         watching: false,
-        note: 'No folder is watched. The person picks one in Settings, Watched folder, Choose folder: the system shows its folder panel only to them.',
+        note: 'No folder is watched. The person picks one with Choose on Voice memos under Local, or in Settings, Voice memos folder, Choose folder: the system shows its folder panel only to them.',
       })
       assert.equal(existsSync(join(home, '.config', 'ambient-live-desktop', 'watched-folder.json')), false)
     })
@@ -1889,14 +2366,17 @@ describe(
       assert.equal(await line.getAttribute('title'), folder)
       await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
 
-      // The Local tab has them as rows, and says under its own row where they come from.
+      // The Local tab has them as rows under Voice memos, the folder that is always there, which says beside its name which folder it is.
       await page.keyboard.press('Escape')
       await page.getByTestId('browser-tab-local').click()
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 3 audio files')
+      assert.equal(await memos().getByTestId('local-folder-fold').textContent(), 'Voice memosRecordings')
+      assert.equal(await memos().getByTestId('local-folder-fold').getAttribute('title'), folder)
+      assert.equal(await memos().getByTestId('group-count').textContent(), '3')
       assert.equal(await page.getByTestId('sample-row').count(), 3)
       assert.match(await page.getByTestId('sample-row').first().textContent(), /20261003 070455-9C31A6E0\.m4a/)
-      // No folder was opened by hand, so there is none to close.
-      assert.equal(await page.getByTestId('clear-local-folder').count(), 0)
+      // No folder was added, and the one that is always there is not one to take off the list.
+      assert.equal(await page.getByTestId('local-folder').count(), 1)
+      assert.equal(await page.getByTestId('local-folder-remove').count(), 0)
     })
 
     it('reads a recording where it is, and decodes it', async () => {
@@ -1934,7 +2414,7 @@ describe(
       copyFileSync(join(desktop, 'test', 'recordings', RAIN), join(folder, NEW))
       // Its title is the one it was copied with: the later of two with one title says which file it is, and the earlier keeps its name.
       await listed([`Rain on the roof (${NEW.slice(0, -4)}).m4a`, BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 4 audio files')
+      assert.equal(await memos().getByTestId('group-count').textContent(), '4')
       assert.equal(await page.getByTestId('sample-row').count(), 4)
     })
 
@@ -1984,7 +2464,7 @@ describe(
       cpSync(folder, aside, { recursive: true, preserveTimestamps: true })
       rmSync(folder, { recursive: true })
       await noRows()
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
+      assert.equal(await memos().getByTestId('local-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
       await settings()
       const line = page.getByTestId('watched-folder-status')
       await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent?.startsWith('The folder is not there now.'))
@@ -2033,7 +2513,9 @@ describe(
       await page.getByTestId('watched-folder-stop').click()
       await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent === 'No folder is watched.')
       await noRows()
-      assert.equal(await page.getByTestId('watched-folder-line').count(), 0)
+      // Voice memos is still there under Local, with a folder to be chosen for it.
+      assert.equal(await memos().getByTestId('local-folder-choose').count(), 1)
+      assert.equal(await memos().getByTestId('local-folder-name').count(), 0)
       assert.equal(await page.getByTestId('watched-folder-stop').count(), 0)
       assert.deepEqual(readdirSync(folder).sort(), [`._${HUM}`, HUM, RAIN, BARE, 'CloudRecordings.db'].sort())
       assert.equal((await call('list_strokes')).result.strokes.length, 1)
@@ -3568,3 +4050,413 @@ describe(
     })
   },
 )
+
+/**
+ * A stand-in for the site as a copy of the app that looks for a newer build
+ * meets it: it is there (`/up`), nobody is signed in, and the feed answers
+ * what the test says (`answer`: nothing for 204). `asked` holds each look's
+ * query.
+ */
+async function standInUpdates() {
+  const site = { answer: null, asked: [] }
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://stand-in')
+    if (url.pathname === '/up') return response.writeHead(200).end()
+    if (request.method === 'GET' && url.pathname === '/desktop_update') {
+      site.asked.push({ ...Object.fromEntries(url.searchParams), signedIn: request.headers.authorization !== undefined })
+      if (site.answer === null) return response.writeHead(204).end()
+      return response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(site.answer))
+    }
+    response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Sign in.' }))
+  })
+  await new Promise((listening) => server.listen(0, '127.0.0.1', listening))
+  site.host = `127.0.0.1:${server.address().port}`
+  site.url = `http://${site.host}`
+  site.close = () => server.close()
+  return site
+}
+
+describe(
+  'Ambient Town desktop and a newer build of itself',
+  { skip: packaged ? 'the packaged app reads its own stamp' : existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    // What package.mjs stamps a build with (publish.mjs, writeBuildStamp). Ad-hoc, and this is
+    // no Mac's packaged app: the copy can say where a newer build is and cannot put one in.
+    const STAMP = {
+      version: '0.1.0',
+      commit: '975fef54f0165015c1358705dab446e733e3f907',
+      arch: 'universal',
+      platform: 'darwin',
+      signed: 'ad-hoc',
+      compat: 4,
+      built_at: '2026-10-12T19:30:00.000Z',
+    }
+    let home
+    let updates
+    let app
+    let page
+    let problems
+
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** The update's rows: Settings, under General. */
+    const rows = async () => {
+      if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      await page.getByTestId('settings-section-general').click()
+      await page.getByTestId('app-update-deed').waitFor()
+    }
+    const stands = (state) => page.locator(`[data-testid=app-update-status][data-state=${state}]`).waitFor()
+    /** The item about a newer build, wherever the menu bar has it on this system, pressed as a person does. */
+    const updateItem = (press = false) =>
+      app.evaluate(({ Menu, BrowserWindow }, pressed) => {
+        const items = Menu.getApplicationMenu().items.flatMap((menu) => menu.submenu?.items ?? [])
+        const item = items.find((entry) => /Update/.test(entry.label))
+        if (item && pressed) item.click(undefined, BrowserWindow.getAllWindows()[0])
+        return item?.label ?? null
+      }, press)
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      writeFileSync(join(home, 'build.json'), JSON.stringify(STAMP))
+      updates = await standInUpdates()
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: updates.url,
+        AMBIENT_LIVE_BUILD: join(home, 'build.json'),
+      }))
+      // What Get it opens is the system's browser: the test hears of it instead.
+      await app.evaluate(({ shell }) => {
+        globalThis.openedOutside = []
+        shell.openExternal = (address) => {
+          globalThis.openedOutside.push(address)
+          return Promise.resolve()
+        }
+      })
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      updates?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('says which copy it is under Updates in the settings, and has the look in the menu bar', async () => {
+      await rows()
+      assert.equal(await page.getByTestId('app-update-copy').textContent(), 'Ambient Town 0.1.0 (975fef5)')
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Check for updates')
+      assert.equal(await page.getByTestId('app-update-automatic').getAttribute('aria-pressed'), 'true')
+      assert.equal(await updateItem(), 'Check for Updates…')
+      // The app is its own way to itself: the browser's link to the Mac app is not here.
+      assert.equal(await page.getByTestId('settings-mac-app').count(), 0)
+      assert.equal(await page.getByTestId('mac-app-cell').count(), 0)
+    })
+
+    it('asks the site what its stamp says when Check for updates is pressed, and says it is the newest', async () => {
+      await page.getByTestId('app-update-deed').click()
+      await stands('current')
+      assert.equal(await page.getByTestId('app-update-status').textContent(), 'This is the newest version.')
+      const [look] = updates.asked
+      assert.deepEqual(look, {
+        platform: process.platform,
+        arch: process.arch,
+        built_at: STAMP.built_at,
+        compat: '4',
+        commit: STAMP.commit,
+        signedIn: false,
+      })
+      assert.equal(await page.getByTestId('app-update-note').count(), 0)
+    })
+
+    it('opens the settings and looks again from the menu bar, and says where a newer build is', async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('settings-panel').waitFor({ state: 'detached' })
+      updates.answer = {
+        version: '0.1.0',
+        commit: 'c9efffd4f0165015c1358705dab446e733e3f907',
+        built_at: '2026-10-13T08:00:00.000Z',
+        published_at: '2026-10-13T08:05:00Z',
+        notarized: false,
+        compat: 4,
+        page: `${updates.url}/download`,
+        needed: false,
+        // A file this copy could fetch: it is not one that puts a build in, so it is told of the page alone.
+        feed: `${updates.url}/desktop_update?pass=a-pass`,
+        url: `${updates.url}/desktop_builds/2?pass=a-pass`,
+      }
+      const before = updates.asked.length
+      assert.equal(await updateItem(true), 'Check for Updates…')
+      await page.getByTestId('settings-panel').waitFor()
+      await stands('available')
+      assert.equal(await page.getByTestId('settings-section-general').getAttribute('aria-selected'), 'true')
+      assert.equal(await page.getByTestId('app-update-status').textContent(), `A newer version is on ${updates.host}.`)
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Get it')
+      assert.ok(updates.asked.length > before)
+      // Nothing was fetched but the answer: the file is the installer's to fetch, and this copy has none.
+      assert.equal(await updateItem(), 'Check for Updates…')
+    })
+
+    it('says the newer build once in the top bar, and opens its page in the browser with Get it', async () => {
+      await page.getByTestId('app-update-note').waitFor()
+      assert.equal(await page.getByTestId('app-update-note-show').textContent(), 'Update')
+      await page.getByTestId('app-update-note-dismiss').click()
+      await page.getByTestId('app-update-note').waitFor({ state: 'detached' })
+
+      // A press in the bar shut the settings, as a press outside them does.
+      await rows()
+      await page.getByTestId('app-update-deed').click()
+      const opened = async () => app.evaluate(() => globalThis.openedOutside)
+      for (let tries = 0; tries < 100 && (await opened()).length === 0; tries += 1) await page.waitForTimeout(50)
+      assert.deepEqual(await opened(), [`${updates.url}/download`])
+      // The app is where it was: nothing quit, and the page went nowhere.
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Get it')
+    })
+
+    it('tells the agent how the update stands, and keeps the switch it sets', async () => {
+      const state = await call('get_state')
+      assert.equal(state.appUpdate.state, 'available')
+      assert.equal(state.appUpdate.canInstall, false)
+      assert.equal(state.appUpdate.thisCopy.name, 'Ambient Town 0.1.0 (975fef5)')
+      assert.equal(state.appUpdate.newer.page, `${updates.url}/download`)
+
+      const set = await call('set_app_update', { automatic: false })
+      assert.equal(set.automatic, false)
+      await page.locator('[data-testid=app-update-automatic][aria-pressed=false]').waitFor()
+      const kept = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'updates.json')
+      assert.equal(JSON.parse(readFileSync(kept, 'utf8')).automatic, false)
+    })
+
+    it('has no updater, no rows and no menu item in a copy with no stamp', async () => {
+      const other = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      const plain = await launch(other, { AMBIENT_LIVE_PLUGIN_HOST: join(other, 'no-such-build'), AMBIENT_LIVE_SERVER: updates.url })
+      try {
+        await plain.page.getByTestId('save-state').waitFor()
+        assert.equal(await plain.page.evaluate(() => globalThis.ambientLiveDesktop.update === undefined), true)
+        await plain.page.getByTestId('settings-toggle').click()
+        await plain.page.getByTestId('settings-section-general').click()
+        assert.equal(await plain.page.getByTestId('app-update-deed').count(), 0)
+        const labels = await plain.app.evaluate(({ Menu }) =>
+          Menu.getApplicationMenu().items.flatMap((menu) => (menu.submenu?.items ?? []).map((item) => item.label)),
+        )
+        assert.equal(labels.some((label) => /Update/.test(label)), false)
+        assert.deepEqual(plain.problems, [])
+      } finally {
+        await plain.app.close()
+        rmSync(other, { recursive: true, force: true })
+      }
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the picture in a window of its own',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+
+    const call = async (tool, args = {}) => {
+      const answer = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.ok(answer.ok, `${tool}: ${JSON.stringify(answer.error)}`)
+      return answer.result
+    }
+    /** The window that `opening` brings: the picture's. */
+    const screenFrom = async (opening) => {
+      const [screen] = await Promise.all([app.waitForEvent('window'), opening()])
+      screen.on('pageerror', (error) => problems.push(`screen: ${error.message}`))
+      await screen.waitForLoadState('domcontentloaded')
+      return screen
+    }
+    /** How the screen stands, once it hears the piece: the picture comes, or this machine cannot draw one. */
+    const standing = async (screen) => {
+      await screen.waitForFunction(() => ['live', 'undrawn'].includes(globalThis.ambientTownScreen?.standing()))
+      return screen.evaluate(() => globalThis.ambientTownScreen.standing())
+    }
+    const cell = () => page.getByTestId('visual-screen')
+    const pressed = (wanted) =>
+      page.waitForFunction(
+        (on) => document.querySelector('[data-testid=visual-screen]')?.getAttribute('aria-pressed') === on,
+        String(wanted),
+      )
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      await page.getByTestId('audio-started').waitFor()
+      await call('show_visuals', { tab: true })
+      await call('add_visual', { kind: 'meadow' })
+    })
+
+    after(async () => {
+      await app?.close().catch(() => {})
+      rmSync(home, { recursive: true, force: true })
+    })
+
+    it('opens beside the instrument on a press of Screen, and hears the piece', async () => {
+      assert.equal(await cell().getAttribute('aria-pressed'), 'false')
+      const screen = await screenFrom(() => cell().click())
+      assert.match(screen.url(), /^app:\/\/ambient-live\/screen\.html#[a-z0-9]{12}$/)
+      assert.equal(await screen.title(), 'Ambient Town visuals')
+      await standing(screen)
+      await pressed(true)
+      assert.equal((await call('get_state')).visuals.screen, true)
+      // A second press brings it forward, and opens no other.
+      await cell().click()
+      await page.waitForTimeout(500)
+      assert.equal(app.windows().length, 2)
+
+      // The person closes it as any window is closed, and the cell says so.
+      await screen.close()
+      await pressed(false)
+      assert.equal(app.windows().length, 1)
+    })
+
+    it('opens for the agent with nothing in its way, and closes for it', async () => {
+      let shown
+      const screen = await screenFrom(async () => {
+        shown = await call('show_visuals', { screen: true })
+      })
+      assert.equal(shown.shown.screen, true)
+      // Nothing is said of a press being needed: here a window opens whoever asks.
+      assert.doesNotMatch(shown.note ?? '', /press Screen/)
+      await standing(screen)
+      const gone = screen.waitForEvent('close')
+      assert.equal((await call('show_visuals', { screen: false })).shown.screen, false)
+      await gone
+      await pressed(false)
+    })
+
+    it('leaves the File menu to the window with the piece while it is in front', async () => {
+      const dialogs = await standInDialogs(app)
+      const screen = await screenFrom(() => cell().click())
+      await standing(screen)
+      await screen.bringToFront()
+      // Save As…, picked with the picture's window in front, as Electron hands a click its window.
+      await app.evaluate(({ BrowserWindow, Menu }) => {
+        const front = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('/screen.html'))
+        const file = Menu.getApplicationMenu().items.find((item) => item.label === 'File')
+        file.submenu.items.find((item) => item.label === 'Save As…').click(undefined, front, undefined)
+      })
+      // The page with the piece heard it: it asks where to save, and the person closes that dialog.
+      let shown = []
+      for (let tries = 0; tries < 40 && shown.length === 0; tries += 1) {
+        await page.waitForTimeout(250)
+        shown = await dialogs.shown()
+      }
+      assert.deepEqual(
+        shown.map(([kind]) => kind),
+        ['save'],
+      )
+      await screen.close()
+      await pressed(false)
+    })
+
+    it('draws the pedals that lie on the picture into that window: the effects\' own plates', async () => {
+      await call('add_effect', { channel: 'master', deviceId: 'tape-echo' })
+      const { effects } = await call('get_channel', { channel: 'master' })
+      const index = effects.findIndex((effect) => effect.deviceId === 'tape-echo')
+      const laid = await call('lay_pedal', { channel: 'master', index, size: 0.5 })
+      assert.equal(laid.pedals.length, 1)
+      const screen = await screenFrom(() => cell().click())
+      const stands = await standing(screen)
+      // The window with the piece draws into this one: the layer is there whatever this machine can paint.
+      await screen.waitForSelector('#pedals [data-testid=visual-screen-pedals]', { state: 'attached' })
+      if (stands === 'live') {
+        await screen.waitForSelector('#pedals [data-testid=visual-pedal]')
+        const seen = await screen.evaluate(() => {
+          const plate = document.querySelector('#pedals [data-testid=visual-pedal]')
+          return { tall: plate.getBoundingClientRect().height / innerHeight, knobs: plate.querySelectorAll('[role=slider]').length, text: plate.textContent }
+        })
+        // Half the picture's height, as the piece says; turned a little, so a little more than that on the screen.
+        assert.ok(seen.tall > 0.49 && seen.tall < 0.56, `the plate is ${seen.tall} of the window`)
+        assert.ok(seen.knobs > 0)
+        assert.match(seen.text, /Tape Echo/i)
+        // A knob turned on the instrument moves on the screen: it is the same effect.
+        const before = await screen.evaluate(() => document.querySelector('#pedals [data-pedal]').innerHTML)
+        await call('update_effect', { channel: 'master', index, params: { feedback: 0.9 } })
+        await screen.waitForFunction((was) => document.querySelector('#pedals [data-pedal]')?.innerHTML !== was, before)
+      } else {
+        // No picture can be painted here, and the pedals lie on the picture: none is shown.
+        assert.equal(await screen.locator('#pedals [data-testid=visual-pedal]').count(), 0)
+      }
+      await call('lift_pedal', { all: true })
+      await screen.waitForFunction(() => !document.querySelector('#pedals [data-pedal]'))
+      await screen.close()
+      await pressed(false)
+      // The window is gone: the page draws into it no more, and nothing failed on the way.
+      assert.deepEqual(problems, [])
+    })
+
+    it('ends with the window that has the piece: the app does not stay open for a picture alone', async () => {
+      const screen = await screenFrom(() => cell().click())
+      await standing(screen)
+      assert.equal(app.windows().length, 2)
+      const ended = app.waitForEvent('close')
+      await app.evaluate(({ BrowserWindow }) => {
+        const own = BrowserWindow.getAllWindows().find((window) => !window.webContents.getURL().includes('/screen.html'))
+        own.close()
+      })
+      await ended
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe('Ambient Town desktop when its page’s process dies', { skip }, () => {
+  let home
+  let app
+  let page
+
+  before(async () => {
+    home = makeHome()
+    ;({ app, page } = await launch(home))
+  })
+
+  after(async () => {
+    await app?.close()
+    if (home) rmSync(home, { recursive: true, force: true })
+  })
+
+  it('loads the page again in the same window, with the piece as it had kept it', async () => {
+    await page.waitForFunction(() => typeof globalThis.ambientLive?.call === 'function')
+    assert.equal((await page.evaluate(() => globalThis.ambientLive.call('set_tempo', { bpm: 97 }))).ok, true)
+    // The page keeps the piece a moment after a change: wait until what it kept has the tempo.
+    await page.waitForFunction(() => /"bpm":97\b/.test(globalThis.localStorage.getItem('ambient-live.arrangement') ?? ''))
+
+    // What the driver last asked of the page is given a moment to be answered: an answer that comes
+    // for a page whose process has gone is an error of the driver's own, outside any test.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
+    })
+
+    // The page this test held went with its process, so the shell is asked what its window shows now.
+    const now = () =>
+      app.evaluate(async ({ BrowserWindow }) => {
+        const windows = BrowserWindow.getAllWindows()
+        const contents = windows[0]?.webContents
+        if (windows.length !== 1 || !contents || contents.isCrashed() || contents.isLoading()) return null
+        return contents.executeJavaScript(
+          `globalThis.ambientLive?.state?.()
+            ? { url: location.href, bpm: globalThis.ambientLive.state().transport.bpm, desktop: typeof globalThis.ambientLiveDesktop }
+            : null`,
+        )
+      })
+    const deadline = Date.now() + 30000
+    let seen = null
+    while (seen === null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      seen = await now().catch(() => null)
+    }
+    assert.deepEqual(seen, { url: 'app://ambient-live/', bpm: 97, desktop: 'object' })
+  })
+})

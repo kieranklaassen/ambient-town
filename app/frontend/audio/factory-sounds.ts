@@ -19,14 +19,22 @@
 // which seed and how much of each kind, so everything that loads, renders,
 // keeps and follows the key for a factory sound does the same for a variant
 // without knowing there are such things. It is in no list.
+//
+// A stroke may also play its sound, or its variant, a way: a few passes with
+// other notes, taken in turn. Each pass is a sample of its own as well, but
+// its id and its url are not written here (way-takes.ts). That module says
+// how they are read (`readWayTakesWith`), and from then on a pass is found
+// by its id and by its url wherever a variant is.
 
 import {
   FACTORY_PACKS,
   FACTORY_SOUNDS,
   VARIATION_KINDS,
   describeVariant,
+  keyChord,
   loadFactoryPackSounds,
   soundAtTempo,
+  soundDegree,
   varySound,
   type FactoryPack,
   type FactorySound,
@@ -60,7 +68,7 @@ export interface FactorySample {
   sound: FactorySound
 }
 
-export function factorySampleId(sound: FactorySound): number {
+export function factorySampleId(sound: Pick<FactorySound, 'number'>): number {
   return FACTORY_SAMPLE_ID_BASE + sound.number
 }
 
@@ -183,7 +191,7 @@ export function clampVariantSeed(seed: number): number {
  * every kind that is the sound itself moved there (its own chord is the sound
  * itself), under one seed, since no seed has anything left to draw.
  */
-export function variantSampleId(sound: FactorySound, seed: number, amounts: Partial<Record<VariationKind, number>>, chord?: number): number {
+export function variantSampleId(sound: Pick<FactorySound, 'number'>, seed: number, amounts: Partial<Record<VariationKind, number>>, chord?: number): number {
   const kept = clampVaryAmounts(amounts)
   const said = chord === undefined ? undefined : clampChordStep(chord)
   if (!variesAtAll(kept) && !said) return factorySampleId(sound)
@@ -264,6 +272,35 @@ export function variantOnChord(sampleId: number, variant: number | undefined, st
   return variant + level
 }
 
+/**
+ * How the passes of ways are read (way-takes.ts): they are samples of
+ * factory sounds too, under ids and urls of their own. A pass of a made
+ * sound is known there as well and is no factory sample: it has no sample
+ * and no recipe here, and what is listed for it is the made sound.
+ */
+export interface WayTakeReader {
+  /** Whether a sample id is a pass of a factory sound. */
+  has(sampleId: number): boolean
+  /** A pass as a sample, by its id: undefined for any other id, and while the sound it plays is not known. */
+  sample(sampleId: number): FactorySample | undefined
+  /** The sample id of the listed sound a pass plays, or null for any other id. */
+  listed(sampleId: number): number | null
+  /** The recipe a pass's url names, undefined while its sound is not known; null for a url that is no pass of a factory sound. */
+  sound(url: string): FactorySound | undefined | null
+}
+
+let wayTakes: WayTakeReader | null = null
+
+/** Says how the passes of ways are read. Called once, by the module that writes them. */
+export function readWayTakesWith(reader: WayTakeReader): void {
+  wayTakes = reader
+}
+
+/** The sample id of the listed sound an audio is of: a variant's sound, a pass's sound, or the id itself. */
+export function listedSampleId(sampleId: number): number {
+  return variantSoundSampleId(sampleId) ?? wayTakes?.listed(sampleId) ?? sampleId
+}
+
 const VARIANT_MARK = '~'
 const AMOUNT_MARK = '-'
 
@@ -340,6 +377,30 @@ export function variantChanges(sampleId: number): VariantChanges | null {
 }
 
 /**
+ * The root of the chord a factory sound or a variant of one stands on in the
+ * piece, as a pitch class: the chord the sound is written on (`soundDegree`),
+ * moved along the key as far as the variant moves it, in the key the bank is
+ * moved into by `shift`, as `chordNameOf` (pages/live/stroke-chords.ts) names
+ * it. What By ear tunes its notes against. Null for a sound with no chord (a
+ * kit, one made of another sound's audio, one with no notes), and for one
+ * that is not known.
+ */
+export function soundChordRoot(sampleId: number, shift: number): number | null {
+  const variant = variantOf(sampleId)
+  const of = samplesById.get(variant ? FACTORY_SAMPLE_ID_BASE + variant.number : sampleId)
+  const degree = of ? soundDegree(of.sound) : null
+  if (degree === null) return null
+  const steps = variant ? (variantChanges(sampleId)?.chordSteps ?? 0) : 0
+  const root = ((Math.round(shift) % 12) + 12) % 12
+  return keyChord({ root, mode: 'major' }, degree + steps).root
+}
+
+/** The notes a sound plays and when, as one string: two sounds with the same one play the same notes. */
+export function soundNotesKey(sound: Pick<FactorySound, 'phrase'>): string {
+  return JSON.stringify(sound.phrase.notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
+}
+
+/**
  * Which notes a factory sound or a variant of one plays and when, the touch
  * left out, as one string: two variants with the same one differ by their
  * touch alone, which is the least there is to hear. Null for a sample that is
@@ -350,14 +411,50 @@ export function variantNotes(sampleId: number): string | null {
   const of = samplesById.get(variant ? FACTORY_SAMPLE_ID_BASE + variant.number : sampleId)
   if (!of) return null
   const played = variant ? varySound(of.sound, { ...variation(variant.seed, variant.amounts, variant.chord), touch: 0 }) : of.sound
-  return JSON.stringify(played.phrase.notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
+  return soundNotesKey(played)
+}
+
+/**
+ * A `factory:` url as the audio it names: the listed sound as a sample, the
+ * sample id of the audio, and the variation where it names a variant. For
+ * whoever plays those notes another way (way-takes.ts). Undefined for a url
+ * that names no sound that is known, and for a pass's.
+ */
+export function factoryAudioFromUrl(url: string): { of: FactorySample; sampleId: number; variation?: SoundVariation } | undefined {
+  const named = readFactoryUrl(url)
+  const sound = named ? soundsById.get(named.soundId) : undefined
+  const of = sound ? samplesById.get(factorySampleId(sound)) : undefined
+  if (!named || !of) return undefined
+  if (named.seed === undefined || named.amounts === undefined) return { of, sampleId: of.id }
+  return {
+    of,
+    sampleId: variantSampleId(of.sound, named.seed, named.amounts, named.chord),
+    variation: variation(named.seed, named.amounts, named.chord),
+  }
+}
+
+/**
+ * The sample id of the audio a `factory:` url names, from the url and the
+ * sample id of its listed sound alone: nothing of the sound is read, so a
+ * piece can say which audio of a pack's sound a url is before the pack has
+ * arrived. Null for a url that names no factory sound or variant, and for a
+ * sample that is no factory sound.
+ */
+export function factoryAudioIdFromUrl(sampleId: number, url: string): number | null {
+  const named = isFactorySampleId(sampleId) ? readFactoryUrl(url) : null
+  if (!named) return null
+  if (named.seed === undefined || named.amounts === undefined) return sampleId
+  return variantSampleId({ number: sampleId - FACTORY_SAMPLE_ID_BASE }, named.seed, named.amounts, named.chord)
 }
 
 /**
  * The sound a `factory:` url names, if the bank has it or a pack that has
- * arrived does. For a variant's url that is the sound as the variant plays it.
+ * arrived does. For a variant's url that is the sound as the variant plays
+ * it, and for a pass's the sound as that pass plays it.
  */
 export function factorySoundFromUrl(url: string): FactorySound | undefined {
+  const pass = wayTakes ? wayTakes.sound(url) : null
+  if (pass !== null) return pass
   const named = readFactoryUrl(url)
   if (!named) return undefined
   const sound = soundsById.get(named.soundId)
@@ -367,14 +464,49 @@ export function factorySoundFromUrl(url: string): FactorySound | undefined {
 }
 
 /**
- * True for a factory sound that keeps time (a drum loop, a pulse: one with a
- * `bpm` of its own), by its sample id or by a variant's. Such a sound is
- * rendered at the tempo of the piece, so its length goes with the tempo, and
- * a stroke of it is as many beats long at any tempo (arrangement.ts).
+ * True for a factory sound that keeps time (a drum loop, a pulse, a fill, a
+ * rise: one with a `bpm` of its own), by its sample id or by a variant's.
+ * Such a sound is rendered at the tempo of the piece, so its length goes with
+ * the tempo, and a stroke of it is as many beats long at any tempo
+ * (arrangement.ts). Most of them come round; `endsInTime` tells the ones
+ * that do not.
  */
 export function keepsTime(sampleId: number): boolean {
-  const of = variantSoundSampleId(sampleId) ?? sampleId
+  const of = listedSampleId(sampleId)
   return samplesById.get(of)?.sound.bpm !== undefined
+}
+
+/**
+ * True for a factory sound that keeps time and ends (a fill, a rise, a sweep:
+ * a `bpm` of its own and no `loopCrossfadeSec`), by its sample id or by a
+ * variant's. It is whole bars played once from a bar line, with nothing
+ * folded over its start: played again from its end it would start over where
+ * it was written to stop. So a stroke of it ends with the sound
+ * (`mostLengthSec` in pages/live/timeline-clips.ts), where a stroke of any
+ * other sound that is longer than the sound repeats it.
+ */
+export function endsInTime(sampleId: number): boolean {
+  const of = listedSampleId(sampleId)
+  const sound = samplesById.get(of)?.sound
+  return sound !== undefined && sound.bpm !== undefined && sound.loopCrossfadeSec === undefined
+}
+
+/**
+ * What is shown of a factory sound that keeps time, with the kind its recipe
+ * names in place of the one read from its render. The bank's word is the
+ * right one there: read alone, swung hats, a roll in thirty-seconds or one
+ * crash in four bars are taken for a texture or a single hit, and a loop
+ * that reads as a beat at 120 can read as something else at another tempo
+ * (live-mix, `docs/factory.md`). So a row, a strip, a stroke and the agent's
+ * list call it what the Samples list files it as, at every tempo. Any other
+ * sound, and a look with nothing read, is given back as it is.
+ */
+export function lookAsListed<Look extends { analysis: { kind: FactorySound['kind'] } | null }>(sampleId: number, look: Look): Look {
+  if (look.analysis === null) return look
+  const of = listedSampleId(sampleId)
+  const sound = samplesById.get(of)?.sound
+  if (sound === undefined || sound.bpm === undefined || sound.kind === look.analysis.kind) return look
+  return { ...look, analysis: { ...look.analysis, kind: sound.kind } }
 }
 
 /** The highest note of a sound that is all bass: E3, 165 Hz in the key the bank is written in. */
@@ -391,7 +523,7 @@ const BASS_REACH_NOTE = 48
  * of another sound's audio, whose notes say how far that audio is moved.
  */
 export function isBassSound(sampleId: number): boolean {
-  const sound = samplesById.get(variantSoundSampleId(sampleId) ?? sampleId)?.sound
+  const sound = samplesById.get(listedSampleId(sampleId))?.sound
   if (!sound || sound.kit || sound.source !== undefined || sound.phrase.notes.length === 0) return false
   const { notes } = sound.phrase
   return notes.every((note) => note.note <= BASS_TOP_NOTE) && notes.some((note) => note.note < BASS_REACH_NOTE)
@@ -416,7 +548,7 @@ export function shownBpm(sampleId: number, tempo: { bpm: number } | null | undef
  * render of the tempo before, and its length is not the sound's any more.
  */
 export function timedDurationSec(sampleId: number, bpm: number): number | undefined {
-  const of = variantSoundSampleId(sampleId) ?? sampleId
+  const of = listedSampleId(sampleId)
   const sound = samplesById.get(of)?.sound
   if (!sound || sound.bpm === undefined || !Number.isFinite(bpm) || bpm <= 0) return undefined
   return soundAtTempo(sound, bpm).durationSec
@@ -466,13 +598,13 @@ export function laidDurationSec(
   return listedSec ?? loadedSec ?? null
 }
 
-/** A factory sound as a sample, by its sample id; for a variant's id, the variant. */
+/** A factory sound as a sample, by its sample id; for a variant's id, the variant, and for a pass's, the pass. */
 export function factorySample(sampleId: number): FactorySample | undefined {
   const sample = samplesById.get(sampleId)
   if (sample) return sample
   const variant = variantOf(sampleId)
   const of = variant ? samplesById.get(FACTORY_SAMPLE_ID_BASE + variant.number) : undefined
-  return variant && of ? variantSample(of, variant.seed, variant.amounts, variant.chord) : undefined
+  return variant && of ? variantSample(of, variant.seed, variant.amounts, variant.chord) : wayTakes?.sample(sampleId)
 }
 
 /** The packs that have sounds, in the library's order: known before any of their sounds are. */
@@ -558,13 +690,13 @@ export async function factorySoundKnown(url: string): Promise<FactorySound | und
  * A factory sound as a sample, by its sample id, once that can be said: for
  * whoever names a sound by its id alone (the recipe of a sound made from it,
  * a cue), where a pack's sound has no url until the packs' sounds have
- * arrived. They are asked for here, for a variant of a pack's sound as well
- * as for the sound itself. Undefined when no factory sound has that id, or
+ * arrived. They are asked for here, for a variant of a pack's sound and for
+ * a pass of one as well as for the sound itself. Undefined when no factory sound has that id, or
  * the packs could not be fetched now (the next ask tries again).
  */
 export async function factorySampleKnown(sampleId: number): Promise<FactorySample | undefined> {
   const known = factorySample(sampleId)
-  if (known || arrived || !isFactoryOrVariantSampleId(sampleId)) return known
+  if (known || arrived || !(isFactoryOrVariantSampleId(sampleId) || wayTakes?.has(sampleId))) return known
   try {
     await loadSoundPacks()
   } catch {

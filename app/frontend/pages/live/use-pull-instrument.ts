@@ -46,7 +46,7 @@ export const PULL_WAVE_COLUMNS = 900
 /** The lowest and highest key hits can start from. */
 export const PULL_HITS_FROM = { min: 0, max: 108 }
 
-export const PULL_NO_SOUND = 'No sound is open: press Pull instrument on a sound\'s row.'
+export const PULL_NO_SOUND = 'No sound is open: Pull instrument is in a sound\'s menu, a right-click on its row.'
 export const PULL_NOTHING_KEPT = 'Nothing is kept yet: press a moment to hear it and again to keep it, or Keep all notes.'
 export const PULL_NO_MOMENT = 'There is no such moment in the open sound.'
 const NO_AUDIO = 'Audio has not started yet: click anywhere on the page once, then try again.'

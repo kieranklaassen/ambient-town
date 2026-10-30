@@ -5,8 +5,10 @@
 // the outside agent, in the desktop app the agent window's key, on the site
 // the key the signed-in account keeps, the account's name, for the site's
 // owner the invitations accounts are made by, clearing the field and, signed
-// in, signing out; and in the desktop app the folder it watches. With them,
-// the page's note that shows the address of an invitation just made.
+// in, signing out; and in the desktop app the folder it watches, and which
+// copy of the app it is with whether there is a newer one, and in the Mac
+// app what the Mac allows it. With them, the page's note that shows the
+// address of an invitation just made.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -22,13 +24,18 @@ import { shortcutLabel } from '@/pages/live/keymap'
 import { MAC_APP_INFO, macAppDownload, type DesktopApp } from '@/pages/live/mac-app-link'
 import type { Account } from '@/pages/live/saved-sessions'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
+import type { PieceTimeControls } from '@/pages/live/time-controls'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import { accountKeyLine } from '@/pages/live/account-key-field'
+import type { AppPrivacyStatus } from '@/pages/live/app-privacy'
+import type { AppUpdateStatus } from '@/pages/live/app-update'
 import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
 import type { AccountKey, AccountKeyStatus } from '@/pages/live/use-account-key'
 import { railsAccountNameServer, useAccountName, type AccountName } from '@/pages/live/use-account-name'
 import { railsInvitationServer, useInvitations, type Invitation, type Invitations } from '@/pages/live/use-invitations'
 import type { AgentKey } from '@/pages/live/use-agent-key'
+import type { AppPrivacy } from '@/pages/live/use-app-privacy'
+import type { AppUpdate } from '@/pages/live/use-app-update'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 import type { WatchedFolder } from '@/pages/live/use-watched-folder'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
@@ -83,6 +90,39 @@ const RECORDINGS: WatchedFolderStatus = {
 const SHUT_OUT =
   'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
 
+/** The desktop app's update: a copy that has not looked yet, on a Mac that can put a newer build in; then each place it can stand. */
+const NOT_LOOKED: AppUpdateStatus = {
+  current: { version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+  canInstall: true,
+  automatic: true,
+  state: 'idle',
+  update: null,
+  error: null,
+  checkedAt: null,
+}
+const NEWER_BUILD = {
+  version: '0.1.0',
+  commit: 'a1b2c3d',
+  publishedAt: '2026-10-14T12:00:00.000Z',
+  page: 'https://ambient.town/download',
+  needed: false,
+}
+const LOOKING: AppUpdateStatus = { ...NOT_LOOKED, state: 'checking' }
+const NEWEST: AppUpdateStatus = { ...NOT_LOOKED, state: 'current', checkedAt: '2026-10-14T12:30:00.000Z' }
+const TO_GET: AppUpdateStatus = { ...NEWEST, canInstall: false, state: 'available', update: NEWER_BUILD }
+const ON_ITS_WAY: AppUpdateStatus = { ...NEWEST, state: 'downloading', update: NEWER_BUILD }
+const READY: AppUpdateStatus = { ...NEWEST, state: 'ready', update: NEWER_BUILD }
+const UNREACHED = 'The site could not be reached. Check the network and try again.'
+
+/** The Mac app: a Mac that allows it everything it has asked for; then each way the two can stand. */
+const ALL_ALLOWED: AppPrivacyStatus = { microphone: 'allowed', files: 'unknown', error: null }
+const NOT_ASKED: AppPrivacyStatus = { ...ALL_ALLOWED, microphone: 'unasked' }
+const NO_MICROPHONE: AppPrivacyStatus = { ...ALL_ALLOWED, microphone: 'refused' }
+const MANAGED: AppPrivacyStatus = { ...ALL_ALLOWED, microphone: 'managed' }
+const NO_FOLDERS: AppPrivacyStatus = { ...ALL_ALLOWED, files: 'refused' }
+const NOTHING_ALLOWED: AppPrivacyStatus = { microphone: 'refused', files: 'refused', error: null }
+const NOT_OPENED = 'System Settings did not open. It is under the Apple menu: Privacy & Security.'
+
 /** The site's invitations as its owner is shown them: one that waits, one that made an account, one that ran out. */
 const INVITED: Invitation[] = [
   { id: 3, email: 'robin@example.com', state: 'waiting', expiresAt: '2026-10-12T09:00:00.000Z', name: null },
@@ -112,13 +152,22 @@ function setup({
   kept = true,
   desktopApp,
   watchedFolder,
+  appUpdate,
+  appPrivacy,
+  time,
 }: {
+  /** The page has a piece: the panel has the Time section, with how it is read. Left out, a page with none. */
+  time?: PieceTimeControls
   /** The site's owner, signed in: the panel has the invitations' rows. Left out, anyone else. */
   invitations?: Partial<Pick<Invitations, 'rows' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the row for the account's name. Left out, anywhere else. */
   accountName?: Partial<Pick<AccountName, 'name' | 'busy' | 'note'>>
   /** The desktop app: the panel has the watched folder's rows. Left out, a browser. */
   watchedFolder?: Partial<Pick<WatchedFolder, 'status' | 'busy' | 'note'>>
+  /** A desktop app that has an updater: General has the update's rows. Left out, a browser, or an app with none. */
+  appUpdate?: Partial<Pick<AppUpdate, 'status' | 'busy' | 'note'>>
+  /** The Mac app: General has the rows of what the Mac allows it. Left out, a browser, or the app anywhere else. */
+  appPrivacy?: Partial<Pick<AppPrivacy, 'status' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the rows for the key the account keeps. Left out, anywhere else. */
   accountKey?: Partial<Pick<AccountKey, 'status' | 'busy' | 'note'>>
   /** Whether the server keeps what is pasted. */
@@ -166,6 +215,17 @@ function setup({
     forget: vi.fn(() => Promise.resolve()),
     look: vi.fn(() => Promise.resolve()),
   }
+  const update = {
+    check: vi.fn(() => Promise.resolve()),
+    restart: vi.fn(() => Promise.resolve()),
+    page: vi.fn(() => Promise.resolve()),
+    setAutomatic: vi.fn((_on: boolean) => Promise.resolve()),
+  }
+  const privacy = {
+    look: vi.fn(() => Promise.resolve()),
+    ask: vi.fn((_permission: 'microphone' | 'files') => Promise.resolve()),
+    reopen: vi.fn(() => Promise.resolve()),
+  }
 
   function Shell() {
     const [size, setSize] = useState<DisplaySize>(125)
@@ -187,6 +247,7 @@ function setup({
               onSchemeChange(next)
             }}
             onShortcuts={onShortcuts}
+            time={time}
             desktopApp={desktopApp}
             outsideAgent={{
               ...NO_BRIDGE,
@@ -202,6 +263,8 @@ function setup({
             accountName={accountName && { name: null, busy: false, note: null, save: () => Promise.resolve(null), ...accountName }}
             invitations={invitations && { rows: null, busy: false, note: null, made: null, ...invitations, ...invite }}
             watchedFolder={watchedFolder && { status: NOT_WATCHING, busy: false, note: null, ...watchedFolder, ...watched }}
+            appUpdate={appUpdate && { status: NOT_LOOKED, busy: false, note: null, ...appUpdate, ...update }}
+            appPrivacy={appPrivacy && { status: ALL_ALLOWED, busy: false, note: null, ...appPrivacy, ...privacy }}
             canClear={canClear}
             onClear={onClear}
             account={account}
@@ -229,7 +292,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched, update, privacy }
 }
 
 describe('SettingsMenu', () => {
@@ -563,6 +626,32 @@ describe('SettingsMenu', () => {
       { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, more: 12 } } },
       { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } } },
       { initiallyOpen: true, watchedFolder: { status: NOT_WATCHING, note: 'The app did not answer. Try again.' } },
+      // The update's rows in each place the desktop app's update can stand.
+      { initiallyOpen: true, appUpdate: { status: null } },
+      { initiallyOpen: true, appUpdate: { status: NOT_LOOKED } },
+      { initiallyOpen: true, appUpdate: { status: { ...NOT_LOOKED, automatic: false, error: UNREACHED } } },
+      { initiallyOpen: true, appUpdate: { status: LOOKING, busy: true } },
+      { initiallyOpen: true, appUpdate: { status: NEWEST } },
+      { initiallyOpen: true, appUpdate: { status: TO_GET } },
+      { initiallyOpen: true, appUpdate: { status: { ...TO_GET, canInstall: true, error: 'The download broke off.' } } },
+      { initiallyOpen: true, appUpdate: { status: { ...TO_GET, update: { ...NEWER_BUILD, needed: true } } } },
+      { initiallyOpen: true, appUpdate: { status: ON_ITS_WAY } },
+      { initiallyOpen: true, appUpdate: { status: READY } },
+      { initiallyOpen: true, appUpdate: { status: NEWEST, note: 'The app did not answer. Try again.' } },
+      // What the Mac allows the app, each way it can stand, and under a watched folder the Mac keeps the app out of.
+      { initiallyOpen: true, appPrivacy: { status: null } },
+      { initiallyOpen: true, appPrivacy: { status: ALL_ALLOWED } },
+      { initiallyOpen: true, appPrivacy: { status: NOT_ASKED } },
+      { initiallyOpen: true, appPrivacy: { status: NO_MICROPHONE, busy: true } },
+      { initiallyOpen: true, appPrivacy: { status: MANAGED } },
+      { initiallyOpen: true, appPrivacy: { status: NO_FOLDERS } },
+      { initiallyOpen: true, appPrivacy: { status: { ...NOTHING_ALLOWED, error: NOT_OPENED } } },
+      { initiallyOpen: true, appPrivacy: { status: NO_FOLDERS, note: 'The app did not answer. Try again.' } },
+      {
+        initiallyOpen: true,
+        appPrivacy: { status: NO_FOLDERS },
+        watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } },
+      },
       // The row for the account's name in each state the name can be in.
       { initiallyOpen: true, accountName: { name: null } },
       { initiallyOpen: true, accountName: { name: 'Sam' } },
@@ -590,6 +679,31 @@ describe('SettingsMenu', () => {
       if ('watchedFolder' in state) {
         expect(screen.getByTestId('watched-folder-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
       }
+      if ('appUpdate' in state) {
+        // The lines are no controls, and each says at more length what it reports.
+        for (const id of ['app-update-copy', 'app-update-status', 'app-update-error']) {
+          for (const line of screen.queryAllByTestId(id)) {
+            expect(line.getAttribute('data-lm-info'), `${id} ${JSON.stringify(state)}`).toBeTruthy()
+            expect(line.getAttribute('data-lm-info')!.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+          }
+        }
+        for (const id of ['app-update-deed', 'app-update-automatic']) {
+          const info = screen.getByTestId(id).getAttribute('data-lm-info') ?? ''
+          expect(info.length, `${id} ${JSON.stringify(state)}`).toBeGreaterThan(0)
+          expect(info.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+        }
+      }
+      if ('appPrivacy' in state) {
+        // Every line and every press says at more length what it is, in what fits the info view's box.
+        const ids = ['app-privacy-microphone', 'app-privacy-files', 'app-privacy-error', 'app-privacy-microphone-deed', 'app-privacy-files-deed', 'app-privacy-reopen', 'watched-folder-allow', 'watched-folder-reopen']
+        for (const id of ids) {
+          for (const row of screen.queryAllByTestId(id)) {
+            const info = row.getAttribute('data-lm-info') ?? ''
+            expect(info.length, `${id} ${JSON.stringify(state)}`).toBeGreaterThan(0)
+            expect(info.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+          }
+        }
+      }
       if ('accountName' in state) {
         expect(screen.getByTestId('account-name').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
       }
@@ -602,6 +716,89 @@ describe('SettingsMenu', () => {
       }
       cleanup()
     }
+  })
+})
+
+describe('SettingsMenu, the piece\'s time', () => {
+  /** A piece and what its Time rows call: read by time until a test says otherwise. */
+  function piece(over: Partial<PieceTimeControls> = {}): PieceTimeControls {
+    return {
+      by: 'time',
+      onByChange: vi.fn(),
+      bpm: 120,
+      onTempoChange: vi.fn(),
+      signature: { beats: 4, unit: 4 },
+      onSignatureChange: vi.fn(),
+      grid: { step: '1/4', triplet: false, snap: true },
+      onGridChange: vi.fn(),
+      click: false,
+      onClickChange: vi.fn(),
+      onTap: vi.fn(),
+      ...over,
+    }
+  }
+
+  it('has no Time section where the page has no piece to set it on', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('settings-section-time')).toBeNull()
+    expect(screen.queryByTestId('settings-pane-time')).toBeNull()
+  })
+
+  it('lists Time second in the sidebar, and shows its rows when it is picked', () => {
+    const time = piece()
+    const { toggle } = setup({ time })
+    fireEvent.click(toggle)
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Look', 'Time', 'Agent', 'Account', 'General'])
+    // The window still opens on Look: the Time rows are there and not shown.
+    expect(screen.getByRole('tabpanel').getAttribute('data-testid')).toBe('settings-pane-look')
+    expect(screen.getByTestId('settings-pane-time').hidden).toBe(true)
+
+    const tab = screen.getByTestId('settings-section-time')
+    expect(tab.getAttribute('data-lm-info')).toContain('How this piece is read')
+    fireEvent.click(tab)
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+    expect(tab.getAttribute('data-lm-info')).toContain('It is the section that shows.')
+    const pane = screen.getByRole('tabpanel')
+    expect(pane.getAttribute('data-testid')).toBe('settings-pane-time')
+    expect(within(pane).getByRole('radiogroup', { name: 'How the piece is read' })).toBeTruthy()
+    expect(within(pane).getByTestId('time-base-time').getAttribute('aria-checked')).toBe('true')
+    expect(within(pane).getByTestId('time-note').textContent).toContain('The tempo underneath is 120 bpm')
+    expect(within(pane).queryByTestId('settings-tempo')).toBeNull()
+
+    fireEvent.click(within(pane).getByTestId('time-base-bpm'))
+    expect(time.onByChange).toHaveBeenCalledWith('bpm')
+    // The window stays open while the piece is set.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('has the tempo, the signature and the grid on rows of the section once the piece is read by BPM', () => {
+    const time = piece({ by: 'bpm', bpm: 96, signature: { beats: 3, unit: 4 }, grid: { step: '1/8', triplet: false, snap: true } })
+    const { toggle } = setup({ time })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('settings-section-time'))
+    const pane = screen.getByRole('tabpanel')
+    expect(within(pane).getByTestId('time-base-bpm').getAttribute('aria-checked')).toBe('true')
+    expect(within(pane).getByTestId<HTMLInputElement>('settings-tempo').value).toBe('96')
+    expect(within(pane).getByTestId<HTMLSelectElement>('settings-signature').value).toBe('3/4')
+    expect(within(pane).getByTestId<HTMLSelectElement>('settings-grid').value).toBe('1/8')
+
+    fireEvent.change(within(pane).getByTestId('settings-signature'), { target: { value: '6/8' } })
+    expect(time.onSignatureChange).toHaveBeenCalledWith({ beats: 6, unit: 8 })
+    fireEvent.click(within(pane).getByTestId('settings-grid-snap'))
+    expect(time.onGridChange).toHaveBeenCalledWith({ step: '1/8', triplet: false, snap: false })
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('walks the rows of the section with Tab, from its row in the sidebar', () => {
+    const { toggle } = setup({ time: piece({ by: 'bpm' }) })
+    fireEvent.click(toggle)
+    const tab = screen.getByTestId('settings-section-time')
+    fireEvent.click(tab)
+    tab.focus()
+    fireEvent.keyDown(tab, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByTestId('time-base-time'))
   })
 })
 
@@ -622,7 +819,7 @@ describe('SettingsMenu, the Mac app', () => {
     fireEvent.click(toggle)
     const link = row()!
     expect(link.tagName).toBe('A')
-    expect(link.textContent).toBe('Get the Mac app')
+    expect(link.textContent).toBe('Download the Mac app')
     expect(link.getAttribute('href')).toBe('/download')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener')
@@ -658,7 +855,7 @@ describe('SettingsMenu, the Mac app', () => {
   it('says in the info view where it goes and what the Mac app adds, in what the box holds', () => {
     const { toggle } = setup({ desktopApp: DOWNLOAD })
     fireEvent.click(toggle)
-    expect(row()!.getAttribute('data-lm-info-title')).toBe('Get the Mac app')
+    expect(row()!.getAttribute('data-lm-info-title')).toBe('Download the Mac app')
     expect(row()!.getAttribute('data-lm-info')).toBe(MAC_APP_INFO)
     expect(MAC_APP_INFO).toContain('in a new tab')
     expect(MAC_APP_INFO).toContain('What is playing here carries on.')
@@ -744,6 +941,411 @@ describe('SettingsMenu, the watched folder', () => {
     const line = screen.getByTestId('watched-folder-status')
     expect(line.textContent).toBe('The app did not answer. Try again.')
     expect(line.className).toContain('text-al-danger')
+  })
+})
+
+describe('SettingsMenu, what the Mac allows the app', () => {
+  const line = (permission: 'microphone' | 'files') => screen.queryByTestId(`app-privacy-${permission}`)
+  const deed = (permission: 'microphone' | 'files') => screen.queryByTestId(`app-privacy-${permission}-deed`) as HTMLButtonElement | null
+  const reopen = () => screen.queryByTestId('app-privacy-reopen') as HTMLButtonElement | null
+  const trouble = () => screen.queryByTestId('app-privacy-error')
+  /** The window open on General, where the rows are. */
+  function open(appPrivacy?: Partial<Pick<AppPrivacy, 'status' | 'busy' | 'note'>>, more: Parameters<typeof setup>[0] = {}) {
+    const made = setup({ initiallyOpen: true, appPrivacy, ...more })
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    return made
+  }
+
+  it('has no rows for it in a browser, nor in the app anywhere but on a Mac', () => {
+    open()
+    for (const id of ['app-privacy-microphone', 'app-privacy-files', 'app-privacy-microphone-deed', 'app-privacy-files-deed', 'app-privacy-reopen', 'app-privacy-error']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    expect(screen.getByTestId('settings-pane-general').textContent).not.toContain('Permissions')
+    expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).not.toContain('what the Mac allows')
+  })
+
+  it('is one group at the foot of General, under its heading, after the update’s rows', () => {
+    open({ status: NO_MICROPHONE }, { appUpdate: { status: NEWEST } })
+    const pane = screen.getByTestId('settings-pane-general')
+    const heading = screen.getByTestId('app-update-automatic').nextElementSibling!
+    expect(heading.textContent).toBe('Permissions')
+    expect(heading.className).toContain('al-heading')
+    expect(heading.getAttribute('data-lm-info')).toContain('What this Mac lets the app use')
+    expect([...pane.children].slice(-4)).toEqual([heading, line('microphone'), deed('microphone'), reopen()])
+    expect(deed('microphone')!.className).toContain('al-tab w-full')
+    // General says that it holds them, after what it said before.
+    const info = screen.getByTestId('settings-section-general').getAttribute('data-lm-info')!
+    expect(info).toContain('which copy of the app this is')
+    expect(info).toContain('On a Mac, also what the Mac allows the app.')
+  })
+
+  it('says only the heading until the app has answered', () => {
+    open({ status: null })
+    expect(screen.getByTestId('settings-pane-general').textContent).toContain('Permissions')
+    for (const permission of ['microphone', 'files'] as const) {
+      expect(line(permission)).toBeNull()
+      expect(deed(permission)).toBeNull()
+    }
+    expect(reopen()).toBeNull()
+  })
+
+  it('says a microphone that is allowed, with nothing to press, and no row for folders the app has not looked into', () => {
+    open({ status: ALL_ALLOWED })
+    expect(line('microphone')!.textContent).toBe('Microphone: allowed.')
+    expect(line('microphone')!.getAttribute('data-state')).toBe('allowed')
+    expect(line('microphone')!.className).toContain('text-al-muted')
+    expect(deed('microphone')).toBeNull()
+    expect(line('files')).toBeNull()
+    expect(deed('files')).toBeNull()
+    expect(reopen()).toBeNull()
+    expect(trouble()).toBeNull()
+  })
+
+  it('has the Mac ask for a microphone it has not asked for yet', () => {
+    const { privacy } = open({ status: NOT_ASKED })
+    expect(line('microphone')!.textContent).toBe('Microphone: the Mac has not asked yet.')
+    expect(line('microphone')!.className).toContain('text-al-muted')
+    expect(deed('microphone')!.textContent).toBe('Ask for the microphone')
+    expect(deed('microphone')!.getAttribute('data-deed')).toBe('ask')
+    expect(deed('microphone')!.getAttribute('data-lm-info')).toContain('in its own dialog')
+    fireEvent.click(deed('microphone')!)
+    expect(privacy.ask.mock.calls).toEqual([['microphone']])
+    // Nothing is refused, so there is nothing to reopen for.
+    expect(reopen()).toBeNull()
+  })
+
+  it('opens System Settings for a microphone that was refused, and offers to reopen', () => {
+    const { privacy } = open({ status: NO_MICROPHONE })
+    expect(line('microphone')!.textContent).toBe('Microphone: not allowed.')
+    expect(line('microphone')!.className).toContain('text-al-danger')
+    expect(deed('microphone')!.textContent).toBe('Allow the microphone…')
+    expect(deed('microphone')!.getAttribute('data-deed')).toBe('settings')
+    fireEvent.click(deed('microphone')!)
+    expect(privacy.ask.mock.calls).toEqual([['microphone']])
+    expect(reopen()!.textContent).toBe('Reopen the app')
+    fireEvent.click(reopen()!)
+    expect(privacy.reopen).toHaveBeenCalledTimes(1)
+    // The window stays as it was: the app is what ends.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('says who keeps a microphone off when it is whoever manages the Mac, with nothing to press for it', () => {
+    open({ status: MANAGED })
+    expect(line('microphone')!.textContent).toBe('Microphone: kept off by whoever manages this Mac.')
+    expect(line('microphone')!.className).toContain('text-al-danger')
+    expect(line('microphone')!.getAttribute('data-lm-info')).toContain('only they can switch it on')
+    // No switch of the person's changes it, so no press promises one.
+    expect(deed('microphone')).toBeNull()
+    expect(reopen()).toBeNull()
+  })
+
+  it('has a row for Full Disk Access once the Mac keeps the app out of a folder, and opens System Settings for it', () => {
+    const { privacy } = open({ status: NO_FOLDERS })
+    expect(line('files')!.textContent).toBe('Full Disk Access: not allowed.')
+    expect(line('files')!.className).toContain('text-al-danger')
+    expect(deed('files')!.textContent).toBe('Allow Full Disk Access…')
+    expect(deed('files')!.getAttribute('data-lm-info')).toContain('Then reopen the app')
+    fireEvent.click(deed('files')!)
+    expect(privacy.ask.mock.calls).toEqual([['files']])
+    expect(reopen()).not.toBeNull()
+    // The rows in the order they are read: each line with its press under it, then reopening.
+    const pane = screen.getByTestId('settings-pane-general')
+    expect([...pane.children].slice(-5)).toEqual([line('microphone'), line('files'), deed('files'), reopen()].flatMap((row, at) => (at === 0 ? [row!.previousElementSibling, row] : [row])))
+  })
+
+  it('says it once Full Disk Access is allowed', () => {
+    open({ status: { ...ALL_ALLOWED, files: 'allowed' } })
+    expect(line('files')!.textContent).toBe('Full Disk Access: allowed.')
+    expect(deed('files')).toBeNull()
+    expect(reopen()).toBeNull()
+  })
+
+  it('says why a press did nothing, in the words the app gives, and when the app did not answer', () => {
+    open({ status: { ...NOTHING_ALLOWED, error: NOT_OPENED } })
+    expect(trouble()!.textContent).toBe(NOT_OPENED)
+    expect(trouble()!.className).toContain('text-al-danger')
+    expect(trouble()!.getAttribute('data-lm-info')).toBe('Why the last press here did not do what it says. Nothing was changed.')
+    cleanup()
+    open({ status: NO_FOLDERS, note: 'The app did not answer. Try again.' })
+    expect(trouble()!.textContent).toBe('The app did not answer. Try again.')
+    expect(trouble()!.getAttribute('data-lm-info')).toBe('The app did not answer the last press, so nothing was changed.')
+  })
+
+  it('takes no second press while one is with the app: the Mac’s own dialog may be up', () => {
+    const { privacy } = open({ status: NOTHING_ALLOWED, busy: true })
+    for (const press of [deed('microphone')!, deed('files')!, reopen()!]) {
+      expect(press.disabled).toBe(true)
+      fireEvent.click(press)
+    }
+    expect(privacy.ask).not.toHaveBeenCalled()
+    expect(privacy.reopen).not.toHaveBeenCalled()
+  })
+
+  describe('under a watched folder the Mac keeps the app out of', () => {
+    const allow = () => screen.queryByTestId('watched-folder-allow') as HTMLButtonElement | null
+    const again = () => screen.queryByTestId('watched-folder-reopen') as HTMLButtonElement | null
+    const KEPT_OUT = { status: { ...RECORDINGS, files: [], error: SHUT_OUT } }
+
+    it('has the press that opens System Settings and the one that reopens, under the folder’s own', () => {
+      const { privacy } = setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: KEPT_OUT })
+      const pane = screen.getByTestId('settings-pane-files')
+      expect([...pane.children].slice(-3)).toEqual([screen.getByTestId('watched-folder-stop'), allow(), again()])
+      expect(allow()!.textContent).toBe('Allow Full Disk Access…')
+      expect(again()!.textContent).toBe('Reopen the app')
+      expect(allow()!.className).toContain('al-tab w-full')
+      fireEvent.click(allow()!)
+      expect(privacy.ask.mock.calls).toEqual([['files']])
+      fireEvent.click(again()!)
+      expect(privacy.reopen).toHaveBeenCalledTimes(1)
+      // The line above still says what the app said.
+      expect(screen.getByTestId('watched-folder-status').textContent).toBe(SHUT_OUT)
+    })
+
+    it('has them before the app has looked into what the Mac allows: the folder’s line is cause enough', () => {
+      setup({ initiallyOpen: true, appPrivacy: { status: ALL_ALLOWED }, watchedFolder: KEPT_OUT })
+      expect(allow()).not.toBeNull()
+      expect(again()).not.toBeNull()
+    })
+
+    it('has neither for a folder that reads, nor for one that cannot be read for another reason', () => {
+      setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: { status: RECORDINGS } })
+      expect([allow(), again()]).toEqual([null, null])
+      cleanup()
+      // Kept out once, and on a drive that was unplugged since: the Mac's switch would not bring the folder back.
+      const gone = 'The folder is not there now. It is looked for again by itself.'
+      setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: { status: { ...RECORDINGS, files: [], error: gone } } })
+      expect(screen.getByTestId('watched-folder-status').textContent).toBe(gone)
+      expect([allow(), again()]).toEqual([null, null])
+    })
+
+    it('has neither once the Mac is known to let the app in, nor outside the Mac app', () => {
+      setup({ initiallyOpen: true, appPrivacy: { status: { ...ALL_ALLOWED, files: 'allowed' } }, watchedFolder: KEPT_OUT })
+      expect([allow(), again()]).toEqual([null, null])
+      cleanup()
+      setup({ initiallyOpen: true, watchedFolder: KEPT_OUT })
+      expect([allow(), again()]).toEqual([null, null])
+    })
+
+    it('takes no press while one is with the app', () => {
+      const { privacy } = setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS, busy: true }, watchedFolder: KEPT_OUT })
+      for (const press of [allow()!, again()!]) {
+        expect(press.disabled).toBe(true)
+        fireEvent.click(press)
+      }
+      expect(privacy.ask).not.toHaveBeenCalled()
+      expect(privacy.reopen).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('SettingsMenu, the app’s update', () => {
+  const copy = () => screen.queryByTestId('app-update-copy')
+  const line = () => screen.queryByTestId('app-update-status')
+  const trouble = () => screen.queryByTestId('app-update-error')
+  const deed = () => screen.getByTestId('app-update-deed') as HTMLButtonElement
+  const automatic = () => screen.getByTestId('app-update-automatic') as HTMLButtonElement
+  /** The window open on General, where the update's rows are. */
+  function open(appUpdate?: Partial<Pick<AppUpdate, 'status' | 'busy' | 'note'>>) {
+    const made = setup({ initiallyOpen: true, appUpdate })
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    return made
+  }
+
+  it('has no rows for it in a browser, nor in an app with no updater', () => {
+    open()
+    for (const id of ['app-update-copy', 'app-update-status', 'app-update-error', 'app-update-deed', 'app-update-automatic']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    // General says what it holds there as it always did.
+    expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).toContain('where the Mac app is downloaded')
+  })
+
+  it('is one group at the foot of General, under a heading, in the rows the others are made of', () => {
+    open({ status: NEWEST })
+    const pane = screen.getByTestId('settings-pane-general')
+    const rows = [copy()!, line()!, deed(), automatic()]
+    for (const row of rows) expect(pane.contains(row)).toBe(true)
+    // Under Clear field, in the order they are read: the copy, how it stands, the press, the switch.
+    const heading = screen.getByTestId('clear-field').nextElementSibling!
+    expect(heading.textContent).toBe('Updates')
+    expect(heading.className).toContain('al-heading')
+    expect([...pane.children].slice(-4)).toEqual(rows)
+    expect(deed().className).toContain('al-tab w-full')
+    expect(automatic().className).toContain('al-tab w-full justify-between')
+    expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).toContain('which copy of the app this is')
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('waits for the app before it says which copy this is, and offers nothing to press', () => {
+    open({ status: null })
+    expect(copy()).toBeNull()
+    expect(line()!.textContent).toBe('Asking the app…')
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().disabled).toBe(true)
+    expect(automatic().disabled).toBe(true)
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says which copy this is, and nothing more before the app has looked', () => {
+    const { update } = open({ status: NOT_LOOKED })
+    expect(copy()!.textContent).toBe('Ambient Town 0.1.0 (975fef5)')
+    expect(copy()!.getAttribute('data-lm-info')).toContain('It was built on 12 Oct 2026.')
+    expect(line()).toBeNull()
+    expect(trouble()).toBeNull()
+
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().dataset.deed).toBe('check')
+    expect(deed().disabled).toBe(false)
+    fireEvent.click(deed())
+    expect(update.check).toHaveBeenCalledTimes(1)
+    expect(update.page).not.toHaveBeenCalled()
+    expect(update.restart).not.toHaveBeenCalled()
+    // The panel stays, so the answer is read where it was asked for.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says it is looking, and takes no press until the site has answered', () => {
+    const { update } = open({ status: LOOKING })
+    expect(line()!.textContent).toBe('Looking for a newer version.')
+    expect(line()!.dataset.state).toBe('checking')
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().disabled).toBe(true)
+    expect(deed().getAttribute('data-lm-info')).toContain('nothing to press')
+    fireEvent.click(deed())
+    expect(update.check).not.toHaveBeenCalled()
+    // Whether it looks by itself can still be said meanwhile.
+    expect(automatic().disabled).toBe(false)
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says this is the newest version, and looks again when asked', () => {
+    const { update } = open({ status: NEWEST })
+    expect(line()!.textContent).toBe('This is the newest version.')
+    expect(line()!.className).not.toContain('text-al-danger')
+    expect(deed().textContent).toBe('Check for updates')
+    fireEvent.click(deed())
+    expect(update.check).toHaveBeenCalledTimes(1)
+  })
+
+  it('says where a newer version is, by the site’s own name, and Get it opens its page', () => {
+    const { update } = open({ status: TO_GET })
+    expect(line()!.textContent).toBe('A newer version is on ambient.town.')
+    expect(line()!.getAttribute('data-lm-info')).toContain('Ambient Town 0.1.0 (a1b2c3d)')
+    expect(deed().textContent).toBe('Get it')
+    expect(deed().dataset.deed).toBe('page')
+    expect(deed().getAttribute('data-lm-info-title')).toBe('Get it')
+    expect(deed().getAttribute('data-lm-info')).toContain('Opens ambient.town/download in your browser')
+    fireEvent.click(deed())
+    expect(update.page).toHaveBeenCalledTimes(1)
+    expect(update.check).not.toHaveBeenCalled()
+    expect(update.restart).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+    cleanup()
+
+    // Another server says its own name.
+    open({ status: { ...TO_GET, update: { ...NEWER_BUILD, page: 'https://studio.example/download' } } })
+    expect(line()!.textContent).toBe('A newer version is on studio.example.')
+  })
+
+  it('says of a copy the site has left behind that it is too old for the stations there', () => {
+    open({ status: { ...TO_GET, update: { ...NEWER_BUILD, needed: true } } })
+    expect(line()!.textContent).toBe('A newer version is on ambient.town. This copy is too old to work with stations on the site.')
+    expect(deed().textContent).toBe('Get it')
+  })
+
+  it('says a newer version is being downloaded, and takes no press until it is here', () => {
+    const { update } = open({ status: ON_ITS_WAY })
+    expect(line()!.textContent).toBe('A newer version is being downloaded.')
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().disabled).toBe(true)
+    expect(deed().getAttribute('data-lm-info')).toContain('this row is Restart now')
+    fireEvent.click(deed())
+    expect(update.check).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says a newer version is ready, and Restart now says what it costs before it is pressed', () => {
+    const { update } = open({ status: READY })
+    expect(line()!.textContent).toBe('A newer version is ready. It goes in when you quit.')
+    expect(deed().textContent).toBe('Restart now')
+    expect(deed().dataset.deed).toBe('restart')
+    expect(deed().disabled).toBe(false)
+    const info = deed().getAttribute('data-lm-info')!
+    expect(info).toContain('What is playing stops, so save the session first.')
+    expect(info.length).toBeLessThanOrEqual(300)
+    expect(update.restart).not.toHaveBeenCalled()
+    fireEvent.click(deed())
+    expect(update.restart).toHaveBeenCalledTimes(1)
+    expect(update.check).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('gives the reason a look or a download did not go through on a line of its own, as the settings show a refusal', () => {
+    open({ status: { ...NOT_LOOKED, error: UNREACHED } })
+    expect(trouble()!.textContent).toBe(UNREACHED)
+    expect(trouble()!.className).toContain('text-al-danger')
+    expect(trouble()!.getAttribute('data-lm-info')).toContain('Check for updates asks again.')
+    // The look left the update where it stood: before any, there is still nothing more to say of it.
+    expect(line()).toBeNull()
+    expect(deed().disabled).toBe(false)
+    cleanup()
+
+    // A download that broke off: the newer version is still said, and where to get it.
+    open({ status: { ...TO_GET, canInstall: true, error: 'The download broke off.' } })
+    expect(line()!.textContent).toBe('A newer version is on ambient.town.')
+    expect(line()!.className).not.toContain('text-al-danger')
+    expect(trouble()!.textContent).toBe('The download broke off.')
+    expect(trouble()!.getAttribute('data-lm-info')).toContain('Get it opens the page')
+    expect(deed().textContent).toBe('Get it')
+  })
+
+  it('says when the app did not answer, ahead of a reason of the update’s own', () => {
+    open({ status: { ...NEWEST, error: UNREACHED }, note: 'The app did not answer. Try again.' })
+    expect(trouble()!.textContent).toBe('The app did not answer. Try again.')
+    expect(trouble()!.getAttribute('data-lm-info')).toContain('nothing was changed')
+  })
+
+  it('takes no second press of the same kind while the app is busy with one', () => {
+    const { update } = open({ status: READY, busy: true })
+    expect(deed().disabled).toBe(true)
+    fireEvent.click(deed())
+    expect(update.restart).not.toHaveBeenCalled()
+  })
+
+  it('switches looking by itself off and on, built as the Link switches are', () => {
+    const { update } = open({ status: NEWEST })
+    expect(automatic().textContent).toBe('Look for updates by itselfOn')
+    expect(automatic().getAttribute('aria-pressed')).toBe('true')
+    expect(automatic().getAttribute('data-lm-info-title')).toBe('Look for updates by itself')
+    expect(automatic().getAttribute('data-lm-info')).toContain('A press switches this off')
+    fireEvent.click(automatic())
+    expect(update.setAutomatic).toHaveBeenLastCalledWith(false)
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    cleanup()
+
+    const off = open({ status: { ...NEWEST, automatic: false } })
+    expect(automatic().textContent).toBe('Look for updates by itselfOff')
+    expect(automatic().getAttribute('aria-pressed')).toBe('false')
+    expect(automatic().getAttribute('data-lm-info')).toContain('A press switches this on')
+    fireEvent.click(automatic())
+    expect(off.update.setAutomatic).toHaveBeenLastCalledWith(true)
+  })
+
+  it('is rows Tab and the arrows stop on, the press skipped while it takes none', () => {
+    open({ status: NEWEST })
+    screen.getByTestId('clear-field').focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+    expect(document.activeElement).toBe(deed())
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(automatic())
+    cleanup()
+
+    open({ status: ON_ITS_WAY })
+    screen.getByTestId('clear-field').focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+    expect(document.activeElement).toBe(automatic())
   })
 })
 

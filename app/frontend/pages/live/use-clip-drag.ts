@@ -10,6 +10,7 @@ import {
 import { dragCopies, dragMovesFree } from './keymap'
 import {
   clipEndSec,
+  fromTheTop,
   isClipTrimmable,
   moveClip,
   moveClipRows,
@@ -24,9 +25,9 @@ import {
   LOOP_LENGTH_SEC,
   ROOM_ROWS,
   ROW_PX,
-  SNAP_SEC,
   createRegionId,
   dragSnapSec,
+  gridSec,
   STROKE_GAIN_MIN_DB,
   snapSec,
   type SampleRegion,
@@ -336,7 +337,7 @@ export function applyClipDrag(
 }
 
 /**
- * The grid step of a drag on a stroke. A move reads the keys Live has for it:
+ * The grid step of a drag on a stroke. A move reads the usual keys for it:
  * the one that carries a copy does not also let go of the grid. Every other
  * part is dragged as anything else on the field is.
  */
@@ -346,7 +347,7 @@ export function clipDragSnapSec(
   isMac?: boolean,
 ): number {
   if (target !== 'move') return dragSnapSec(event)
-  return dragMovesFree(event, isMac) ? 0 : SNAP_SEC
+  return dragMovesFree(event, isMac) ? 0 : gridSec()
 }
 
 /**
@@ -376,13 +377,20 @@ export function carriesCopy(
  */
 export function heldStroke(now: SampleRegion, origin: SampleRegion, target: ClipDragTarget): SampleRegion {
   const { startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec, row, gainDb } = origin
+  // How far into its first repeat it began, where it did (`phaseSec`).
+  const phase = origin.phaseSec === undefined ? {} : { phaseSec: origin.phaseSec }
   switch (target) {
     case 'move':
       return { ...now, startSec, row }
     case 'trim-start':
-      return { ...now, startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec }
+      return { ...fromTheTop(now), startSec, durationSec, offsetSec, ...phase, reversed, fadeInSec, fadeOutSec }
     case 'trim-end':
-      return { ...now, durationSec, fadeInSec, fadeOutSec }
+      // A stroke that began partway into a repeat and was dragged shorter than the rest of it enters its
+      // sound at another offset (`settledPhase`): where it began at the press comes back with its length,
+      // and the way round with it, as for a trim of the start.
+      return origin.phaseSec === undefined
+        ? { ...now, durationSec, fadeInSec, fadeOutSec }
+        : { ...now, durationSec, offsetSec, ...phase, reversed, fadeInSec, fadeOutSec }
     case 'fade-in':
       return { ...now, fadeInSec }
     case 'fade-out':
@@ -449,7 +457,7 @@ interface UseClipDragOptions {
  * is the paint field: its width is the loop and its height the rows.
  *
  * A move with the copy key held carries a copy and leaves the stroke where it
- * stood, as in Live. The key is read at every move and once more on letting
+ * stood. The key is read at every move and once more on letting
  * go, so it can be pressed or let go mid-drag: what is held at the end decides.
  */
 export function useClipDrag({

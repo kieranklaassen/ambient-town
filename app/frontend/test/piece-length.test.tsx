@@ -3,10 +3,10 @@
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { MAX_BARS } from '@/audio/tempo'
-import LengthField, { doubleTitle, lengthFigure, lengthTitle } from '@/pages/live/length-field'
+import { DEFAULT_SIGNATURE, MAX_BARS, barPlaceLabel, maxBars, setFieldTime } from '@/audio/tempo'
+import LengthField, { doubleTitle, lengthFigure, lengthTitle, typedBars } from '@/pages/live/length-field'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import {
   barSecAt,
@@ -28,6 +28,8 @@ import { undescribedControls } from './info-coverage'
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  // How the field is read and its signature are the module's own: the next test starts from a new piece's.
+  setFieldTime('time', DEFAULT_SIGNATURE)
 })
 
 function infoOf(testId: string) {
@@ -46,8 +48,8 @@ describe('Length, above the ruler', () => {
     const { input, view } = field()
     expect(input.value).toBe('32')
     // The unit stands after the number.
-    expect(input.closest('label')?.textContent).toBe('Lengths')
-    expect(input.closest('label')?.getAttribute('title')).toBe(lengthTitle(16, 120))
+    expect(screen.getByRole('group', { name: 'Length' }).textContent).toBe('LengthsDouble')
+    expect(input.closest('[title]')?.getAttribute('title')).toBe(lengthTitle(16, 120))
     expect(lengthTitle(16, 120)).toContain('32 seconds long, 2 to 512')
     expect(infoOf('length-field')).toMatchObject({ title: 'Length', text: expect.stringContaining('32 seconds now, 2 to 512') })
     expect(infoOf('length-field')?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
@@ -70,9 +72,10 @@ describe('Length, above the ruler', () => {
     cleanup()
     // The field is as wide as its figures, and makes room for no more than five: the row has none to give.
     const typing = field(16, 120).input
-    expect(typing.style.width).toBe('calc(2ch + 8px)')
+    const figures = () => typing.parentElement?.style.getPropertyValue('--lm-figure-chars')
+    expect(figures()).toBe('2')
     fireEvent.change(typing, { target: { value: '25:36.5' } })
-    expect(typing.style.width).toBe('calc(5ch + 8px)')
+    expect(figures()).toBe('5')
     cleanup()
     expect(field(1, 98).input.value).toBe('2.4')
     cleanup()
@@ -81,7 +84,7 @@ describe('Length, above the ruler', () => {
     // The longest piece at the slowest tempo still fits its field.
     const longest = field(MAX_BARS, 40)
     expect(longest.input.value).toBe('1536')
-    expect(longest.input.style.width).toBe('calc(4ch + 8px)')
+    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('4')
   })
 
   it('sets a length only when it is finished: on Return, or when the field is left', () => {
@@ -210,9 +213,10 @@ describe('Length, above the ruler', () => {
     expect(input.getAttribute('data-drag-px')).toBe('6')
   })
 
-  it('duplicates the loop on ×2, and holds it where twice the length is past the longest piece', () => {
+  it('duplicates the loop on Double, and holds it where twice the length is past the longest piece', () => {
     const { onDuplicate } = field(16)
     const double = screen.getByTestId('length-double') as HTMLButtonElement
+    expect(double.textContent).toBe('Double')
     expect(double.title).toBe(doubleTitle(16, 120))
     expect(double.title).toContain('64 seconds')
     expect(double.title).not.toMatch(/\bbars?\b/)
@@ -226,6 +230,178 @@ describe('Length, above the ruler', () => {
     expect(held.disabled).toBe(true)
     expect(held.title).toContain('twice 258 seconds is past the 512')
     expect(infoOf('length-double')?.text).toContain('Held now: a piece can be 512 seconds at most')
+    expect(undescribedControls(long.view.container)).toEqual([])
+    cleanup()
+    field(128)
+    expect((screen.getByTestId('length-double') as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('Length, in a piece read by BPM', () => {
+  function field(bars = 16, bpm = 120) {
+    const onChange = vi.fn()
+    const onDuplicate = vi.fn()
+    const view = render(<LengthField bars={bars} bpm={bpm} byTempo onChange={onChange} onDuplicate={onDuplicate} />)
+    return { onChange, onDuplicate, view, input: screen.getByTestId('length-field') as HTMLInputElement }
+  }
+
+  it('is called Bars, shows the count of bars and says what it is', () => {
+    const { input, view } = field()
+    expect(input.value).toBe('16')
+    // No unit stands after the number: the name before it says what it counts, and the row has no room for both.
+    expect(screen.getByRole('group', { name: 'Bars' })).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Length' })).toBeNull()
+    expect(input.parentElement?.textContent).toBe('')
+    expect(input.getAttribute('aria-label')).toBe('Length in bars')
+    expect(input.parentElement?.getAttribute('title')).toBe(lengthTitle(16, 120, true))
+    expect(lengthTitle(16, 120, true)).toContain('16 bars long, 1 to 256')
+    expect(lengthTitle(16, 120, true)).toContain('Type a count of bars and press Return')
+    expect(lengthTitle(16, 120, true)).not.toMatch(/\bseconds?\b/)
+    expect(infoOf('length-field')).toMatchObject({ title: 'Length', text: expect.stringContaining('16 bars now, 1 to 256') })
+    expect(infoOf('length-field')?.text).toContain('Type a count of bars and press Return')
+    expect(infoOf('length-field')?.text).not.toMatch(/\bseconds?\b/)
+    expect(undescribedControls(view.container)).toEqual([])
+  })
+
+  it('says the same bars whatever the tempo is', () => {
+    expect(field(20, 98).input.value).toBe('20')
+    cleanup()
+    expect(field(1, 98).input.value).toBe('1')
+    expect(lengthTitle(1, 98, true)).toContain('1 bar long')
+    cleanup()
+    // The longest piece fits its field.
+    const longest = field(MAX_BARS, 40)
+    expect(longest.input.value).toBe('256')
+    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('3')
+  })
+
+  it('sets a count of bars only when it is finished: on Return, or when the field is left', () => {
+    const { input, onChange } = field()
+    fireEvent.change(input, { target: { value: '2' } })
+    fireEvent.change(input, { target: { value: '24' } })
+    // "2" on the way to "24" cut nothing off.
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input.value).toBe('24')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith(24)
+
+    fireEvent.change(input, { target: { value: '8' } })
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(8)
+  })
+
+  it('takes whole figures only, keeps a count inside one bar to the most there can be, and leaves the piece alone when nothing changed', () => {
+    const { input, onChange } = field()
+    fireEvent.change(input, { target: { value: '2x4 bars' } })
+    expect(input.value).toBe('24')
+    // No point and no colon: half a bar is no length, and neither is a clock.
+    fireEvent.change(input, { target: { value: '1:30.5' } })
+    expect(input.value).toBe('1305')
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(maxBars())
+    expect(maxBars()).toBe(MAX_BARS)
+    fireEvent.change(input, { target: { value: '9999' } })
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(MAX_BARS)
+    fireEvent.change(input, { target: { value: '0' } })
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(1)
+
+    onChange.mockClear()
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.blur(input)
+    fireEvent.change(input, { target: { value: '16' } })
+    fireEvent.blur(input)
+    fireEvent.change(input, { target: { value: '016' } })
+    fireEvent.blur(input)
+    fireEvent.focus(input)
+    fireEvent.blur(input)
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input.value).toBe('16')
+  })
+
+  it('reads what is typed as a whole count of bars, and nothing else', () => {
+    expect(typedBars('24')).toBe(24)
+    expect(typedBars(' 8 ')).toBe(8)
+    for (const text of ['', ' ', '2.5', '2,5', '1:30', 'x', '-4', '4 bars']) expect(typedBars(text), text).toBeNaN()
+  })
+
+  it('takes as many bars as a piece in three four can be, which is more than in four four', () => {
+    // The field's signature is the module's own, as the piece sets it: put back after each test.
+    setFieldTime('bpm', { beats: 3, unit: 4 })
+    expect(maxBars()).toBe(341)
+    const { input, onChange } = field()
+    expect(Number(input.getAttribute('max'))).toBe(341)
+    expect(lengthTitle(16, 120, true)).toContain('16 bars long, 1 to 341')
+    fireEvent.change(input, { target: { value: '300' } })
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(300)
+    fireEvent.change(input, { target: { value: '9999' } })
+    fireEvent.blur(input)
+    expect(onChange).toHaveBeenLastCalledWith(341)
+    // Twice 170 bars still fits; twice 171 does not.
+    expect(doubleTitle(170, 120, true)).toContain('Duplicate the loop: 340 bars')
+    expect(doubleTitle(171, 120, true)).toContain('twice 171 bars is past the 341 a piece can be')
+  })
+
+  it('drops what was typed on Escape', async () => {
+    const { input, onChange } = field()
+    input.focus()
+    fireEvent.change(input, { target: { value: '4' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await act(async () => {})
+    expect(input.value).toBe('16')
+    expect(document.activeElement).not.toBe(input)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('steps with the arrow keys, at once: a bar, or four with Shift', () => {
+    const { input, onChange } = field()
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(onChange).toHaveBeenLastCalledWith(17)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(onChange).toHaveBeenLastCalledWith(15)
+    fireEvent.keyDown(input, { key: 'ArrowDown', shiftKey: true })
+    expect(onChange).toHaveBeenLastCalledWith(16 - LENGTH_SHIFT_STEP)
+    expect(infoOf('length-field')?.text).toContain(`The arrow keys step it by a bar (Shift for ${LENGTH_SHIFT_STEP})`)
+    cleanup()
+    const top = field(MAX_BARS)
+    fireEvent.keyDown(top.input, { key: 'ArrowUp' })
+    expect(top.onChange).not.toHaveBeenCalled()
+    cleanup()
+    const foot = field(1)
+    fireEvent.keyDown(foot.input, { key: 'ArrowDown' })
+    expect(foot.onChange).not.toHaveBeenCalled()
+  })
+
+  it('asks to be dragged by a bar, written whole', () => {
+    const { input } = field(20, 98)
+    expect(input.hasAttribute('data-number-drag')).toBe(true)
+    expect(input.getAttribute('data-drag-step')).toBe('1')
+    expect(input.getAttribute('min')).toBe('1')
+    expect(input.getAttribute('max')).toBe(String(MAX_BARS))
+    expect(input.getAttribute('data-drag-decimals')).toBe('0')
+    expect(input.getAttribute('data-drag-px')).toBe('6')
+  })
+
+  it('duplicates the loop on Double, and says in bars what that comes to and why it is held', () => {
+    const { onDuplicate } = field(16)
+    const double = screen.getByTestId('length-double') as HTMLButtonElement
+    expect(double.title).toBe(doubleTitle(16, 120, true))
+    expect(double.title).toContain('Duplicate the loop: 32 bars,')
+    expect(double.title).not.toMatch(/\bseconds\b/)
+    fireEvent.click(double)
+    expect(onDuplicate).toHaveBeenCalledTimes(1)
+    expect(infoOf('length-double')).toMatchObject({ title: 'Duplicate the loop', text: expect.stringContaining('twice as long, 32 bars,') })
+    cleanup()
+
+    const long = field(129)
+    const held = screen.getByTestId('length-double') as HTMLButtonElement
+    expect(held.disabled).toBe(true)
+    expect(held.title).toContain('twice 129 bars is past the 256 a piece can be')
+    expect(infoOf('length-double')?.text).toContain('Held now: a piece can be 256 bars at most')
     expect(undescribedControls(long.view.container)).toEqual([])
     cleanup()
     field(128)
@@ -286,6 +462,7 @@ describe('The loop brace on the ruler', () => {
       zoom: 1,
       onZoomChange: vi.fn(),
       follow: false,
+      playing: false,
       onFollowHold: vi.fn(),
       onDropSample: vi.fn(),
       onClipAdd: vi.fn(),
@@ -314,6 +491,92 @@ describe('The loop brace on the ruler', () => {
     expect(screen.getByTestId('loop-brace').className).not.toContain('border-al-accent')
   })
 
+  describe('around a part of the piece', () => {
+    // jsdom lays nothing out, and a brace around a part is drawn to scale: the pane is 800 px for the 32 s of
+    // sixteen bars, 25 px a second.
+    let width: { mockRestore: () => void }
+    beforeEach(() => {
+      width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    })
+    afterEach(() => width.mockRestore())
+
+    const BRACE = { startSec: 8, endSec: 12 }
+    const part = () => screen.getByTestId('loop-brace-part')
+    const shades = () => screen.queryAllByTestId('loop-outside')
+
+    it('is not drawn while the loop is the whole piece: the one brace is lit, and nothing is shaded', () => {
+      const { props, view } = timeline()
+      expect(screen.getByTestId('loop-brace').dataset.lit).toBe('true')
+      expect(screen.queryByTestId('loop-brace-part')).toBeNull()
+      expect(shades()).toEqual([])
+      // Said outright, no brace is the same as none handed in.
+      view.rerender(<Timeline {...props} brace={null} />)
+      expect(screen.queryByTestId('loop-brace-part')).toBeNull()
+      expect(shades()).toEqual([])
+    })
+
+    it('is lit in place of the whole piece\'s brace while the loop is on, from its start to its end, with the field outside it shaded', () => {
+      const { view } = timeline({ brace: BRACE })
+      expect(part().dataset.lit).toBe('true')
+      expect(part().dataset.from).toBe('8')
+      expect(part().dataset.to).toBe('12')
+      expect(part().className).toContain('border-al-accent')
+      expect([part().style.left, part().style.width]).toEqual(['200px', '100px'])
+      // The whole piece's brace is still there, grey: the loop does not come round on it.
+      const whole = screen.getByTestId('loop-brace')
+      expect(whole.dataset.lit).toBe('false')
+      expect(whole.className).not.toContain('border-al-accent')
+      expect(shades().map((shade) => [shade.dataset.side, shade.style.left, shade.style.width])).toEqual([
+        ['before', '0px', '200px'],
+        ['after', '300px', '500px'],
+      ])
+      expect(infoOf('loop-brace-part')).toMatchObject({ title: 'Loop brace', text: expect.stringContaining('4 s of it: the timeline comes round on this stretch alone') })
+      expect(infoOf('loop-brace-part')?.text).toContain('A double-click on the brace loops the whole piece again')
+      // The end of the piece says which of the two braces is which.
+      expect(infoOf('loop-brace-end')?.text).toContain('The grey brace along the top of the ruler is the whole piece, 32 seconds')
+      expect(resolveInfo(shades()[0], document.body)).toMatchObject({ title: 'Outside the loop', text: expect.stringContaining('not heard') })
+      expect(undescribedControls(view.container)).toEqual([])
+    })
+
+    it('says its ends to the millisecond, and shades one side only where it starts or ends with the piece', () => {
+      const { props, view } = timeline({ brace: { startSec: 0, endSec: 2.0004 } })
+      expect([part().dataset.from, part().dataset.to]).toEqual(['0', '2'])
+      expect(shades().map((shade) => shade.dataset.side)).toEqual(['after'])
+      view.rerender(<Timeline {...props} brace={{ startSec: 30.5, endSec: 32 }} />)
+      expect([part().dataset.from, part().dataset.to]).toEqual(['30.5', '32'])
+      expect(shades().map((shade) => shade.dataset.side)).toEqual(['before'])
+    })
+
+    it('waits unlit with the loop off, and shades nothing: the timeline plays through from end to end', () => {
+      const { props, view } = timeline({ brace: BRACE, loopEnabled: false })
+      expect(part().dataset.lit).toBe('false')
+      expect(part().className).not.toContain('border-al-accent')
+      expect([part().dataset.from, part().dataset.to]).toEqual(['8', '12'])
+      expect(screen.getByTestId('loop-brace').dataset.lit).toBe('false')
+      expect(shades()).toEqual([])
+      expect(infoOf('loop-brace-part')?.text).toContain('the loop is off')
+      expect(undescribedControls(view.container)).toEqual([])
+      // Switched on again, it is the loop.
+      view.rerender(<Timeline {...props} loopEnabled />)
+      expect(part().dataset.lit).toBe('true')
+      expect(shades()).toHaveLength(2)
+    })
+
+    it('asks for the whole piece again on a double-click, and on nothing less', () => {
+      const onLoopWhole = vi.fn()
+      timeline({ brace: BRACE, onLoopWhole })
+      fireEvent.click(part())
+      expect(onLoopWhole).not.toHaveBeenCalled()
+      fireEvent.doubleClick(part())
+      expect(onLoopWhole).toHaveBeenCalledTimes(1)
+      cleanup()
+      // Where the page gives it nothing to ask, a double-click does nothing.
+      timeline({ brace: BRACE })
+      expect(() => fireEvent.doubleClick(part())).not.toThrow()
+      expect(part().dataset.lit).toBe('true')
+    })
+  })
+
   it('counts the ruler in time, at round seconds, to the end of a piece that is not sixteen bars', () => {
     timeline({ bars: 8 })
     const ruler = screen.getByTestId('timeline-ruler')
@@ -336,6 +599,59 @@ describe('The loop brace on the ruler', () => {
     expect(lines.map((line) => line.style.left)).toEqual(labels.map((mark) => mark.style.left))
     // The field draws no columns of its own: no beat lines and no bar lines.
     expect(screen.getByTestId('timeline-surface').className).not.toContain('lm-field--major-cols')
+  })
+
+  it('has no bar ruler and no grid while the piece is read by time, said or left unsaid', () => {
+    const { props, view } = timeline({ bars: 16 })
+    expect(screen.queryByTestId('bar-ruler-marks')).toBeNull()
+    expect(screen.queryByTestId('field-grid-lines')).toBeNull()
+    view.rerender(<Timeline {...props} time={{ by: 'time', signature: { beats: 3, unit: 4 } }} grid={{ step: '1/8', triplet: false, snap: true }} />)
+    expect(screen.queryByTestId('bar-ruler-marks')).toBeNull()
+    expect(screen.queryByTestId('field-grid-lines')).toBeNull()
+    expect(screen.getByTestId('field-time-lines')).toBeTruthy()
+    expect(infoOf('timeline-ruler')?.title).toBe('Time ruler')
+  })
+
+  it('counts the ruler in bars and draws the lines of the grid, in the clock\'s place, once the piece is read by BPM', () => {
+    setFieldTime('bpm', DEFAULT_SIGNATURE)
+    timeline({ bars: 16, time: { by: 'bpm', signature: DEFAULT_SIGNATURE }, grid: { step: '1/4', triplet: false, snap: true } })
+    const ruler = screen.getByTestId('timeline-ruler')
+    // No clock on the ruler, and no time lines down the field.
+    expect(ruler.querySelectorAll('[data-sec]')).toHaveLength(0)
+    expect(screen.queryByTestId('field-time-lines')).toBeNull()
+    const marks = [...screen.getByTestId('bar-ruler-marks').querySelectorAll<HTMLElement>('[data-beat]')]
+    // Sixteen bars of four: a mark at each bar line, named by its bar, and none on the end.
+    expect(marks.map((mark) => mark.dataset.beat)).toEqual(Array.from({ length: 16 }, (_, bar) => String(bar * 4)))
+    expect(marks.map((mark) => mark.textContent)).toEqual(Array.from({ length: 16 }, (_, bar) => String(bar + 1)))
+    expect(marks[4].style.left).toBe('25%')
+    expect(infoOf('timeline-ruler')).toMatchObject({ title: 'Bar ruler', text: expect.stringContaining('16 bars of 4/4') })
+
+    const grid = screen.getByTestId('field-grid-lines')
+    expect(grid.dataset.grid).toBe('1/4')
+    expect(grid.dataset.stepBeats).toBe('1')
+    const lines = [...grid.querySelectorAll<HTMLElement>('[data-beat]')]
+    // A line on every beat, the first of each four a bar line.
+    expect(lines).toHaveLength(64)
+    expect(lines.filter((line) => line.hasAttribute('data-bar')).map((line) => line.dataset.beat)).toEqual(
+      marks.map((mark) => mark.dataset.beat),
+    )
+    // The end of the brace says the length in bars.
+    expect(screen.getByTestId('loop-brace-end').getAttribute('aria-valuetext')).toBe('16 bars')
+  })
+
+  it('draws every third line of a quarter-note grid as a bar line in three four', () => {
+    const waltz = { beats: 3, unit: 4 }
+    setFieldTime('bpm', waltz)
+    timeline({ bars: 16, time: { by: 'bpm', signature: waltz }, grid: { step: '1/4', triplet: false, snap: true } })
+    const lines = [...screen.getByTestId('field-grid-lines').querySelectorAll<HTMLElement>('[data-beat]')]
+    // Sixteen bars of three are forty eight beats.
+    expect(lines.map((line) => line.dataset.beat)).toEqual(Array.from({ length: 48 }, (_, beat) => String(beat)))
+    expect(lines.map((line) => line.hasAttribute('data-bar'))).toEqual(Array.from({ length: 48 }, (_, beat) => beat % 3 === 0))
+    // The ruler's bars are the same lines.
+    const marks = [...screen.getByTestId('bar-ruler-marks').querySelectorAll<HTMLElement>('[data-beat]')]
+    expect(marks.map((mark) => mark.dataset.beat)).toEqual(Array.from({ length: 16 }, (_, bar) => String(bar * 3)))
+    expect(marks[marks.length - 1].textContent).toBe('16')
+    expect(infoOf('timeline-ruler')?.text).toContain('16 bars of 3/4')
   })
 
   it('has an end that says its length and steps with the arrow keys', () => {
@@ -540,6 +856,124 @@ describe('The zoom buttons in a piece of another length', () => {
       'zoom-in',
     ])
     expect(group.className).toContain('shrink-0')
+  })
+})
+
+describe('The playhead readout of a piece read by BPM', () => {
+  function bar(overrides: Partial<ComponentProps<typeof Transport>> = {}) {
+    const playhead = createPlayheadStore(0)
+    render(
+      <Transport
+        transport="playing"
+        playhead={playhead}
+        loopEnabled
+        onTransportChange={vi.fn()}
+        onLoopEnabledChange={vi.fn()}
+        bpm={120}
+        bars={16}
+        signature={{ beats: 4, unit: 4 }}
+        {...overrides}
+      />,
+    )
+    return { playhead, readout: screen.getByTestId('playhead-readout') }
+  }
+
+  it('says where the playhead is as bar, beat and sixteenth, and the loop as a count of bars', () => {
+    const { playhead, readout } = bar()
+    const place = screen.getByTestId('playhead-bars')
+    expect(readout.firstElementChild).toBe(place)
+    expect(place.textContent).toBe('1.1.1')
+    // A cell as wide as the last place of the piece is written (`al-ticking`), written to as the playhead moves: no render, so no `act`.
+    expect(place.dataset.figures).toBe('00.0.0')
+    expect(readout.textContent).toBe('1.1.1of16')
+    // At 120 a beat is half a second: 2.25 s is four and a half beats, the third sixteenth of the first beat of bar two.
+    playhead.set(2.25)
+    expect(place.textContent).toBe('2.1.3')
+    expect(place.textContent).toBe(barPlaceLabel(4.5, { beats: 4, unit: 4 }))
+    playhead.set(2.5)
+    expect(place.textContent).toBe('2.2.1')
+    // The last sixteenth of the piece, to its very end: there is no bar after the last.
+    playhead.set(31.9)
+    expect(place.textContent).toBe('16.4.4')
+    playhead.set(31.996)
+    expect(place.textContent).toBe('16.4.4')
+    playhead.set(32)
+    expect(place.textContent).toBe('16.4.4')
+    expect(infoOf('playhead-readout')).toMatchObject({ title: 'Playhead', text: expect.stringContaining('as bar, beat and sixteenth') })
+    expect(infoOf('playhead-readout')?.text).not.toMatch(/\bseconds\b/)
+  })
+
+  it('reads a playhead put on a beat as on it, at a tempo where a beat is no whole number of hundredths', () => {
+    // At 90 a beat is two thirds of a second, and the playhead is kept to a hundredth: beat three is at 1.33.
+    const { playhead } = bar({ bpm: 90 })
+    const place = screen.getByTestId('playhead-bars')
+    const beatSec = 60 / 90
+    for (let beat = 0; beat < 32; beat++) {
+      playhead.set(Math.round(beat * beatSec * 100) / 100)
+      expect(place.textContent, `beat ${beat}`).toBe(barPlaceLabel(beat, { beats: 4, unit: 4 }))
+    }
+    // And a sixteenth, a sixth of a second there.
+    for (let part = 0; part < 64; part++) {
+      playhead.set(Math.round(part * (beatSec / 4) * 100) / 100)
+      expect(place.textContent, `sixteenth ${part}`).toBe(barPlaceLabel(part / 4, { beats: 4, unit: 4 }))
+    }
+  })
+
+  it('counts the same place in the bars of the signature it is handed', () => {
+    const { playhead } = bar({ signature: { beats: 3, unit: 4 } })
+    const place = screen.getByTestId('playhead-bars')
+    expect(place.textContent).toBe('1.1.1')
+    // Four and a half beats into bars of three: the second beat of bar two.
+    playhead.set(2.25)
+    expect(place.textContent).toBe('2.2.3')
+    expect(place.dataset.figures).toBe('00.0.0')
+    cleanup()
+    // In six eight a count is an eighth, a quarter of a second at 120: 2.25 s is the fourth count of bar two.
+    const compound = bar({ signature: { beats: 6, unit: 8 } })
+    compound.playhead.set(2.25)
+    expect(screen.getByTestId('playhead-bars').textContent).toBe('2.4.1')
+  })
+
+  it('counts by the tempo it is handed', () => {
+    const { playhead } = bar({ bpm: 60 })
+    // A beat is a second at 60: 2.25 s is the second sixteenth of the third beat.
+    playhead.set(2.25)
+    expect(screen.getByTestId('playhead-bars').textContent).toBe('1.3.2')
+  })
+
+  it('says the count alone in every room of the bar, and keeps the tape its room', () => {
+    for (const room of ['wide', 'mid', 'tight'] as const) {
+      expect(bar({ room }).readout.textContent, room).toBe('1.1.1of16')
+      cleanup()
+    }
+    // With the tape in the bar the count has the room the drift takes in its place ("+6.0%"): nothing moves when
+    // a hand takes it, and the readout is as wide as the one in seconds (five figures and six), not wider.
+    const tape = { speed: 1, held: false, locked: false, onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), answered: () => false }
+    const { readout } = bar({ tape })
+    expect((readout.lastElementChild as HTMLElement).style.width).toBe('5ch')
+    expect(readout.lastElementChild?.textContent).toBe('16')
+    cleanup()
+    bar({ tape: { ...tape, held: true, speed: 1.06 } })
+    expect(screen.getByTestId('tape-speed').style.width).toBe('5ch')
+    expect(screen.getByTestId('tape-speed').textContent).toBe('+6.0%')
+    cleanup()
+    // The longest piece keeps the room too: three figures are fewer than the drift's five.
+    expect((bar({ bars: 256, tape }).readout.lastElementChild as HTMLElement).style.width).toBe('5ch')
+  })
+
+  it('says one bar as one', () => {
+    const { readout } = bar({ bars: 1 })
+    expect(readout.textContent).toBe('1.1.1of1')
+    expect(screen.getByTestId('playhead-bars').dataset.figures).toBe('0.0.0')
+  })
+
+  it('says seconds, as it always did, with no signature handed to it', () => {
+    const { playhead, readout } = bar({ signature: undefined })
+    expect(screen.queryByTestId('playhead-bars')).toBeNull()
+    expect(readout.textContent).toBe('00.00of32s')
+    playhead.set(2.25)
+    expect(readout.textContent).toBe('02.25of32s')
+    expect(infoOf('playhead-readout')?.text).toContain('in seconds from the start of the piece')
   })
 })
 

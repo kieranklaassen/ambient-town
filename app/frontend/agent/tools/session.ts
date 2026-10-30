@@ -12,12 +12,15 @@ import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
+import { APP_PERMISSIONS, appPermissionDeed, appPrivacyOffersReopen, type AppPermission, type AppPrivacyStatus } from '@/pages/live/app-privacy'
+import { appCopyName, appUpdateUnderWay, type AppUpdateStatus } from '@/pages/live/app-update'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { presetKey } from '@/pages/live/pick-prefs'
 import { PREVIEW_VOLUME_MAX_DB, PREVIEW_VOLUME_MIN_DB } from '@/pages/live/preview-volume'
 import { SESSION_NAME_LENGTH, type SavedBy, type SavedSummary } from '@/pages/live/saved-sessions'
 import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { NewerSave, SessionFile } from '@/pages/live/use-saved-sessions'
+import { PLATE_LOOKS } from '@/pages/live/plate-look'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
@@ -25,6 +28,7 @@ import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
+import { describeVisualsBriefly } from './visuals'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost } from '../host'
 import { mainStationNamed } from '../station-routes'
@@ -45,6 +49,7 @@ import { describePublishedBriefly, publishHint } from './publish'
 import {
   AUDIO_HELD,
   AUDIO_OFF,
+  LOOP_OFFER_HINT,
   absoluteUrl,
   describeDevice,
   describePieceStart,
@@ -53,13 +58,15 @@ import {
   findPatch,
   findSound,
   listDevices,
+  loopBraceOf,
+  loopOfferOf,
   remoteOf,
   requireAccount,
 } from './shared'
 import { asked, shareEnded, sharedWithCount, sharingHint, whoseSession } from './sharing'
 import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
 import { describeStation, onRemote, stationHints } from './stations'
-import { realignOf } from './transport'
+import { pieceTimeOf, realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
 const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
@@ -215,6 +222,104 @@ export function describeAgentModel(host: AgentHost) {
   return { desktop: true, model: key.model, modelFrom: key.modelFrom, from: MODEL_FROM[key.modelFrom], models: key.models }
 }
 
+const NO_MAC_HERE =
+  'Only the Mac app is allowed things by a Mac, and this is not it: a page in a browser asks the browser for the microphone and reads the folders the person picks, and the desktop app on another system has no such switches.'
+
+/** What an agent is to make of how one of the two stands, and what of it is the person's to do. */
+const APP_PERMISSION_NOTE: Record<AppPermission, Partial<Record<AppPrivacyStatus['microphone'], string>>> = {
+  microphone: {
+    unasked:
+      'The Mac has not asked the person yet whether the app may use the microphone. ask_app_permission with permission "microphone" has it ask now, in its own dialog, which is theirs to answer; it also asks the first time the live input is opened.',
+    refused:
+      'The microphone is switched off for this app. The Mac does not ask twice: ask_app_permission with permission "microphone" opens System Settings at Privacy & Security, Microphone, where switching the app on is the person\'s.',
+    managed: 'Whoever manages this Mac keeps the microphone off. Only they can switch it on.',
+  },
+  files: {
+    refused:
+      'The Mac keeps the app out of the folders it keeps apps out of, which the voice memos folder or a folder added under Local may be in. ask_app_permission with permission "files" opens System Settings at Privacy & Security, Full Disk Access, where switching the app on is the person\'s. The Mac lets the app in from its next start: Reopen the app, in Settings, is the person\'s press.',
+    unknown: 'The app has had no cause to look: no folder of its own is kept from it.',
+  },
+}
+
+/**
+ * What the Mac allows the desktop app, as the settings show it: how the
+ * microphone and Full Disk Access stand, and what each press would do.
+ */
+export function describeAppPermissions(host: AgentHost) {
+  const allowed = host.state().appPermissions
+  if (allowed === null) return { mac: false, note: NO_MAC_HERE }
+  if (allowed === 'asking') return { mac: true, asking: true }
+  const about = (permission: AppPermission) => {
+    const deed = appPermissionDeed(permission, allowed)
+    const note = APP_PERMISSION_NOTE[permission][allowed[permission]]
+    return {
+      state: allowed[permission],
+      // What giving this permission to the tool would do: the Mac asks, or System Settings opens.
+      ...(deed ? { press: deed === 'ask' ? 'the Mac asks the person' : 'opens System Settings' } : {}),
+      ...(note ? { note } : {}),
+    }
+  }
+  return {
+    mac: true,
+    ...Object.fromEntries(APP_PERMISSIONS.map((permission) => [permission === 'files' ? 'fullDiskAccess' : permission, about(permission)])),
+    ...(allowed.error ? { error: allowed.error } : {}),
+    ...(appPrivacyOffersReopen(allowed)
+      ? { reopen: 'Reopen the app, under Permissions in Settings, General, quits the app and starts it again. It is the person\'s alone: it stops what is playing, so no tool does it.' }
+      : {}),
+  }
+}
+
+const NO_UPDATER_HERE =
+  'Only the desktop app updates itself, and this is not one that does: a page in a browser is the newest there is each time it is loaded, and a copy of the app that carries no build stamp, or has no site to ask, has no updater.'
+
+/** What an agent is to make of how the update stands, and what of it is the person's to do. */
+const APP_UPDATE_NOTE: Record<AppUpdateStatus['state'], string> = {
+  idle: 'The app has not asked the site for a newer version yet. check asks now.',
+  checking: 'The site is being asked now. Read again in a moment for its answer.',
+  current: 'The site has no newer version than this copy.',
+  available:
+    'The site has a newer version, and it is not put in from here. Tell the person: Get it, under Updates in Settings, General, opens the page it is downloaded from (newer.page). Downloading and installing it are theirs.',
+  downloading: 'The newer version is being downloaded in the background, and nothing is interrupted. Read again in a moment: it is ready once it is here.',
+  ready:
+    'The newer version is downloaded and goes in when the person quits the app. Restart now, under Updates in Settings, General, does that at once. Restarting is the person\'s alone: it stops what is playing, so no tool does it. Tell them it is ready, and to save the session first.',
+}
+
+/**
+ * The desktop app's update as the settings show it: which copy this is, how
+ * the update stands, the newer build and the page it is downloaded from, and
+ * whether it can be put in from here.
+ */
+export function describeAppUpdate(host: AgentHost) {
+  const update = host.state().appUpdate
+  if (update === null) return { updater: false, note: NO_UPDATER_HERE }
+  if (update === 'asking') return { updater: true, asking: true }
+  const { current, update: newer } = update
+  return {
+    updater: true,
+    state: update.state,
+    thisCopy: { name: appCopyName(current), version: current.version, commit: current.commit, builtAt: current.builtAt },
+    ...(newer
+      ? {
+          newer: {
+            name: appCopyName(newer),
+            version: newer.version,
+            commit: newer.commit,
+            publishedAt: newer.publishedAt,
+            page: newer.page,
+            // This copy is too old to work together with stations on the site until it is updated.
+            ...(newer.needed ? { needed: true } : {}),
+          },
+        }
+      : {}),
+    // A newer version is downloaded and put in from here; false, the person gets it from its page.
+    canInstall: update.canInstall,
+    automatic: update.automatic,
+    ...(update.checkedAt ? { checkedAt: update.checkedAt } : {}),
+    ...(update.error ? { error: update.error } : {}),
+    note: APP_UPDATE_NOTE[update.state],
+  }
+}
+
 function describeSaved(saved: SavedSummary) {
   return { sessionId: saved.id, name: saved.name, savedAt: saved.updatedAt }
 }
@@ -328,11 +433,15 @@ export function describeState(host: AgentHost) {
     )
   }
   const performed = describePerformBriefly(host)
+  const visuals = describeVisualsBriefly(host)
   if (performed.performing) {
     hints.push(
       'The piece is being performed: a scene, sounds brought in or taken out, or a dial ride on top of it, so what is heard is not the mix alone. get_perform says where it stands; reset_performance gives the piece back as it was composed.',
     )
   }
+  // A sound dropped on a loop it is longer than: a window in the middle of the page asks the person whether to extend the loop.
+  const loopOffer = loopOfferOf(host)
+  if (loopOffer) hints.push(LOOP_OFFER_HINT)
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
   const publishing = publishHint(host)
@@ -353,6 +462,8 @@ export function describeState(host: AgentHost) {
       placedSec: round(state.startSec, 2),
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
+      // The part of the piece the loop comes round on while it is on (set_loop_brace); null for the whole piece.
+      loopBrace: loopBraceOf(host.arrangement.brace),
       bpm: host.arrangement.bpm,
       bars: host.arrangement.bars,
       loopLengthSec: round(LOOP_LENGTH_SEC, 4),
@@ -360,6 +471,8 @@ export function describeState(host: AgentHost) {
       pass: state.pass + 1,
       seed,
       snapSec: round(SNAP_SEC, 4),
+      // Read by time or by bpm, the time signature and the field's grid (set_time).
+      time: pieceTimeOf(host),
       follow: state.follow,
       zoom: round(state.zoom, 2),
       // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
@@ -371,6 +484,8 @@ export function describeState(host: AgentHost) {
       strokesLeftToChance: strokes.filter((stroke) => stroke.chance < 1).length,
       proposals: proposed,
       sketches: sketched,
+      // The stroke the page offers to extend the loop for, while it asks (answer_loop_offer).
+      ...(loopOffer ? { loopOffer } : {}),
       fieldRows: ROOM_ROWS,
       depth,
       ageRows: age,
@@ -429,9 +544,15 @@ export function describeState(host: AgentHost) {
       pencil: state.pencil,
       brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
       brushRows: state.brushRows,
-      // How far a new stroke of a factory sound is from its sound, kind by kind: the Vary fields beside the brush size.
+      // How far a new stroke of a factory sound is from its sound, kind by kind: Vary, under Randomize.
       vary: state.vary,
       selectedStrokeId: state.selectedId,
+      // Only where there are several: the strokes selected together (Shift and a click), the one above picked last.
+      ...(state.selectedIds.length > 1 ? { selectedStrokeIds: state.selectedIds } : {}),
+      // Only while a part of strokes is selected (select_span): the time between two places, on those strokes.
+      ...(state.selectedPart
+        ? { selectedPart: { fromSec: round(state.selectedPart.fromSec), toSec: round(state.selectedPart.toSec), strokeIds: state.selectedPart.ids } }
+        : {}),
     },
     devices: {
       channelShown: state.deviceChannel,
@@ -464,6 +585,7 @@ export function describeState(host: AgentHost) {
         root: state.scale.root,
         rootName: NOTE_NAMES[state.scale.root],
         scale: state.scale.scale,
+        tuning: host.arrangement.snapshot.tuning,
       },
       computerKeys: state.computerKeys,
       chords: {
@@ -482,7 +604,12 @@ export function describeState(host: AgentHost) {
       // Channels that have appeared on Link and are said in the top bar: set_input_source takes one.
       ...(state.input.linkOffers.length > 0 ? { appearedOnLink: state.input.linkOffers.map(linkOffer) } : {}),
     },
-    auditioning: { soundId: state.playingSampleId, patchId: state.previewingId },
+    auditioning: {
+      soundId: state.playingSampleId,
+      patchId: state.previewingId,
+      // Where the play stands in the sound, and how long the sound is: audition_sound with fromSec moves it.
+      ...(state.auditionAt ? { atSec: round(state.auditionAt.sec, 2), lengthSec: round(state.auditionAt.lengthSec, 2) } : {}),
+    },
     // What export_audio is set to, whether one is rendering, and what the last one wrote and measured.
     export: {
       format: state.exportFormat,
@@ -505,6 +632,8 @@ export function describeState(host: AgentHost) {
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
     perform: performed,
+    // The pictures that follow the music, only where the piece has any, the page shows their section or the picture whole, or the picture does not follow the performance: how many, the palette and grain over them, and what is shown (get_visuals has the rest).
+    ...(visuals ? { visuals } : {}),
     // The Publish page of the Export panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
     // The page's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
@@ -515,6 +644,10 @@ export function describeState(host: AgentHost) {
     library: { state: state.library },
     view: {
       theme: state.scheme,
+      // How the effects and the instruments are drawn: studio (boxes photographed from above) or flat.
+      plates: state.plateLook,
+      // Only where they are not drawn as picked: flat, because this browser has no WebGL to draw studio with.
+      ...(state.plateLookDrawn !== state.plateLook ? { platesDrawn: state.plateLookDrawn } : {}),
       browser: state.browser,
       previewMode: state.previewMode,
       // How loud the browser's previews are, in dB: the fader at the foot of its pane (0 is as they were made, -60 silent).
@@ -528,6 +661,8 @@ export function describeState(host: AgentHost) {
       infoView: state.infoView,
       browserShown: state.browserShown,
       barOpen: state.barOpen,
+      // Randomize at the head of a painted sound's chain: open, or folded to its spine.
+      randomizeOpen: state.randomizeOpen,
       // The field alone, with the hand under it (get_hand); and whether the page has the whole screen.
       focus: state.focus.on,
       // The bar focus mode has under the field: the hand to draw with, or the perform bar.
@@ -541,6 +676,11 @@ export function describeState(host: AgentHost) {
     outsideAgent: describeOutsideAgent(host),
     // Only where the site has a Mac app to download: the page it is downloaded from. Getting it is the person's.
     ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
+    // Only in a desktop app that updates itself: which copy this is and whether the site has a newer one. Restarting is the person's.
+    ...(state.appUpdate ? { appUpdate: describeAppUpdate(host) } : {}),
+    // Only in the Mac app: what the Mac allows it. Reopening the app is the person's. The notes in it name the
+    // tool that asks, so get_state's own words, which go out with every turn, need none for it.
+    ...(state.appPermissions ? { appPermissions: describeAppPermissions(host) } : {}),
     server: host.server,
     // What the piece holds that this build does not have, each where it is; left out for a piece this build has all of.
     ...(unknown.length > 0
@@ -605,7 +745,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the strokes selected and the part of them that is where one is (painting.selectedPart; select_span), the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs), and, in a desktop app that updates itself, how its update stands (appUpdate: this copy, the newer version and its page, whether it can be put in from here; set_app_update looks now, and restarting to put one in is the person\'s). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -678,16 +818,35 @@ export const sessionTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_plate_look',
+    title: 'Change how effects and instruments are drawn',
+    description:
+      'Switches the look of every effect and instrument: studio draws each as a box photographed from above, with real knobs, a screen under glass and a lamp; flat draws each in its own three colours. Only the look changes: every knob, screen and preset is the same in both. Kept in the browser, like the colour scheme. Where the browser cannot draw studio (no WebGL) the plates stay flat whatever is picked.',
+    area: 'session',
+    input: object(
+      { look: choice('The look.', PLATE_LOOKS.map((entry) => entry.look)) },
+      ['look'],
+    ),
+    run: async (args: { look: (typeof PLATE_LOOKS)[number]['look'] }, host) => {
+      host.setPlateLook(args.look)
+      await host.settle()
+      const { plateLook: look, plateLookDrawn: drawn } = host.state()
+      return drawn === look
+        ? { look }
+        : { look, drawn, note: 'This browser has no WebGL, so studio cannot be drawn here: the effects and instruments are flat. Studio stays picked.' }
+    },
+  },
+  {
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row) and its preview volume (previewVolumeDb: how loud a row is heard, a sound, a preset, a chain or an effect, from the pane or from audition_sound and audition_patch; never the piece), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back; "perform": the perform deck, with the scenes, the sounds that are in, the three dials and the cues, see get_perform; it opens the bar when it is folded, and the performance goes on as it is when the deck is put away again), the mixer on one switch (mixer, what the M key and the Mix cell of the status bar do: true jumps to the mixer along the bottom, opening the bar on the mix, and in focus mode bringing it up under the field so the piece can be mixed there; false puts the bar back as it was before, on its chain, on the perform deck or folded, folds away a mixer that was there all along, and in focus mode leaves the field alone again), that bar\'s height in 20px cells (what dragging the dividers does; Chain, Mix and Perform each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), which bar focus mode has under the field (focusBar "hand": the hand, to draw with; "perform": the perform bar, where the piece is played: its scenes, the hand\'s sounds as cues and the dials, and a press on a stroke brings its sound in or takes it out), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Play on click switch (previewMode: whether a click on one of its rows also plays that row) and its preview volume (previewVolumeDb: how loud a row is heard, a sound, a preset, a chain or an effect, from the pane or from audition_sound and audition_patch; never the piece), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back; "perform": the perform deck, with the scenes, the sounds that are in, the three dials and the cues, see get_perform; it opens the bar when it is folded, and the performance goes on as it is when the deck is put away again), the mixer on one switch (mixer, what the M key and the Mix cell of the status bar do: true jumps to the mixer along the bottom, opening the bar on the mix, and in focus mode bringing it up under the field so the piece can be mixed there; false puts the bar back as it was before, on its chain, on the perform deck or folded, folds away a mixer that was there all along, and in focus mode leaves the field alone again), that bar\'s height in 20px cells (what dragging the dividers does; the chain and the mix share one height, Perform keeps its own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), which bar focus mode has under the field (focusBar "hand": the hand, to draw with; "perform": the perform bar, where the piece is played: its scenes, the hand\'s sounds as cues and the dials, and a press on a stroke brings its sound in or takes it out), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
-      browserMode: choice('What the browser lists: the sounds to paint with, the instrument presets, the effect chains, or every effect with its own presets under it.', ['samples', 'presets', 'chains', 'effects']),
+      browserMode: choice('What the browser lists: the sounds to paint with, the instrument presets, the effect chains, every effect with its own presets under it, or the visuals of the piece and the styles to add.', ['samples', 'presets', 'chains', 'effects', 'visuals']),
       browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local', 'takes']),
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
-      previewMode: boolean('The browser\'s Preview cell: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
+      previewMode: boolean('The browser\'s Play on click switch, beside the search: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
       previewVolumeDb: number('The preview volume, in dB: the fader at the foot of the browser. 0 is a preview as loud as it was made, lower is quieter, and at the bottom (-60) previews are silent. It turns previews up and down, never the piece. The person\'s own setting, kept across visits and not saved with a piece.', { minimum: PREVIEW_VOLUME_MIN_DB, maximum: PREVIEW_VOLUME_MAX_DB }),
       deviceRows: integer('Height in cells of the view the bottom bar shows (after stripView, when both are given).', { minimum: 2, maximum: 40 }),
       stripView: choice('What the bottom bar shows: one channel\'s chain, the mix, or the perform deck.', STRIP_VIEWS),
@@ -697,6 +856,7 @@ export const sessionTools: AgentTool[] = [
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
+      randomizeOpen: boolean('Open Randomize, the first block of a painted sound\'s chain in the bottom bar, or fold it to a spine so the effects have its room. Its settings stay as they are. The person\'s own setting, kept across visits and not saved with a piece.'),
       focus: boolean('Focus mode: the field alone, with the hand under it. Off, the panes come back as they were. The person\'s own setting, kept across visits.'),
       focusBar: choice('The bar focus mode has under the field: the hand to draw with (Draw), or the perform bar (Perform). Kept for when the mode is next on.', ['hand', 'perform']),
       fullScreen: boolean('The page on the whole screen (true), or back in its window (false). Refused where the page is inside another page or in a phone\'s browser, and where the browser wants a press of the person\'s own for it.'),
@@ -705,7 +865,7 @@ export const sessionTools: AgentTool[] = [
     }),
     run: async (
       args: {
-        browserMode?: 'samples' | 'presets' | 'chains' | 'effects'
+        browserMode?: 'samples' | 'presets' | 'chains' | 'effects' | 'visuals'
         browserTab?: 'factory' | 'made' | 'library' | 'local' | 'takes'
         browserCols?: number
         previewMode?: boolean
@@ -718,6 +878,7 @@ export const sessionTools: AgentTool[] = [
         infoView?: boolean
         browserShown?: boolean
         barOpen?: boolean
+        randomizeOpen?: boolean
         focus?: boolean
         focusBar?: 'hand' | 'perform'
         fullScreen?: boolean
@@ -760,6 +921,7 @@ export const sessionTools: AgentTool[] = [
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
       // As the Perform cell of the status bar does: a folded bar opens on the deck.
       else if (args.stripView === 'perform') host.setBarOpen(true)
+      if (args.randomizeOpen !== undefined) host.setRandomizeOpen(args.randomizeOpen)
       if (args.focusBar !== undefined) host.setFocusBar(args.focusBar)
       if (args.focus !== undefined && args.focus !== host.state().focus.on) {
         // Leaving a mode the key entered gives the window back: what is read and asked below is the screen after that.
@@ -855,6 +1017,48 @@ export const sessionTools: AgentTool[] = [
       }
       await host.settle()
       return describeAgentKey(host)
+    },
+  },
+  {
+    name: 'set_app_update',
+    title: 'Look for a newer version of the app',
+    description:
+      'How the desktop app\'s update stands: Updates in the settings, under General. The app asks its site for a newer version by itself, a little after it starts and then every few hours, and a copy that can (canInstall: signed for it, on a Mac) downloads one in the background. With nothing given the answer only reports: this copy (thisCopy), where the update stands (state: "idle" not looked yet, "checking", "current" nothing newer, "available" a newer version the person gets from its page, "downloading", "ready" downloaded and waiting for the app to quit), the newer version and the page it is downloaded from (newer, with needed where this copy is too old to work with stations on the site), why the last look or download did not go through (error), and whether the app looks by itself (automatic). check asks the site now, as Check for updates does, and answers once the site has; a download that starts with it goes on in the background, so read again. automatic switches looking by itself on or off, as Look for updates by itself does. Restarting to put a downloaded version in is the person\'s alone: Restart now quits the app and stops what is playing, so no tool does it. Tell the person that it is ready and to save the session first; left alone it goes in the next time they quit. Getting a version that is only available is theirs too: give them the page. In a browser, and in an app with no updater, nothing is changed and the answer says so.',
+    area: 'session',
+    input: object({
+      check: boolean('Ask the site now whether it has a newer version.'),
+      automatic: boolean('Have the app look for a newer version by itself (true), or only when asked (false).'),
+    }),
+    run: async (args: { check?: boolean; automatic?: boolean }, host) => {
+      if (args.check || args.automatic !== undefined) {
+        const update = host.state().appUpdate
+        if (update === null) fail(`${NO_UPDATER_HERE} Nothing was changed.`)
+        if (args.automatic !== undefined) await host.setAppUpdateAutomatic(args.automatic)
+        // While the site is being asked, or a newer version is on its way, there is nothing more to ask.
+        if (args.check && (update === 'asking' || !appUpdateUnderWay(update))) await host.checkForAppUpdate()
+      }
+      await host.settle()
+      return describeAppUpdate(host)
+    },
+  },
+  {
+    name: 'ask_app_permission',
+    title: 'Ask the Mac to allow the app something',
+    description:
+      'What this Mac lets the Mac app use: Permissions in the settings, under General. A Mac keeps an app from the microphone, and from some folders, until its owner allows it, and remembers that for one copy of the app, so a copy it has not seen before has to be allowed again. With nothing given the app looks again and the answer only reports: the microphone (state: "allowed", "refused", "unasked" while the Mac has not asked the person yet, "managed" when whoever manages the Mac keeps it off) and fullDiskAccess, which a folder in a place the Mac keeps apps out of needs, such as the one voice memos are recorded into ("allowed", "refused", or "unknown" while no folder of the app\'s is kept from it). permission does what the press in Settings does for one of them, "microphone" or "files". For a microphone that is unasked the Mac asks the person now, in its own dialog, and the answer here comes once they have answered it. For anything else that is not allowed System Settings opens where it is switched on: switching it on there is the person\'s, so tell them what to switch. What is allowed already is left alone, and so is a microphone that is managed. Full Disk Access is the app\'s only from its next start: Reopen the app, beside it in Settings, is the person\'s alone, since it quits the app and stops what is playing, so no tool does it. Anywhere but the Mac app nothing is asked and the answer says so.',
+    area: 'session',
+    input: object({
+      permission: choice('What to ask for: "microphone", or "files" for Full Disk Access. Left out, nothing is asked.', ['microphone', 'files']),
+    }),
+    run: async (args: { permission?: AppPermission }, host) => {
+      if (host.state().appPermissions === null) {
+        if (args.permission !== undefined) fail(`${NO_MAC_HERE} Nothing was asked.`)
+        return describeAppPermissions(host)
+      }
+      if (args.permission !== undefined) await host.askAppPermission(args.permission)
+      else await host.lookAtAppPermissions()
+      await host.settle()
+      return describeAppPermissions(host)
     },
   },
   {

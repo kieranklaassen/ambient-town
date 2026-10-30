@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
+import { type KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { midiToFrequency } from './midi'
 import {
   DEFAULT_SCALE_LOCK,
   NoteRouter,
   SCALES,
+  TUNED_NOTE_BASE,
   inScale,
   scaleLockFrom,
   snapToScale,
@@ -250,6 +252,62 @@ describe('NoteRouter', () => {
     expect(events).toHaveLength(5)
   })
 
+  it('lets two players of one note each hold it: neither ends the other\'s', () => {
+    const { events, router } = recorder()
+    // A chord holds its C and a voice sings the same C: the sung note ends, the chord's rings on.
+    router.start(60, 0.3)
+    router.start(60, 0.8, 60, 'sing')
+    expect(events).toEqual(['on 60 key*0.3'])
+    router.stop(60, 'sing')
+    expect(events).toEqual(['on 60 key*0.3'])
+    router.stop(60)
+    expect(events).toEqual(['on 60 key*0.3', 'off 60'])
+    // The other way round: the chord moves on under a note the voice still holds.
+    events.length = 0
+    router.start(62, 0.8, 62, 'sing')
+    router.start(62, 0.3)
+    router.stop(62)
+    expect(events).toEqual(['on 62 key*0.8'])
+    // Ended twice by the one who ended it already: the other's is left alone.
+    router.stop(62)
+    expect(events).toEqual(['on 62 key*0.8'])
+    router.stop(62, 'sing')
+    expect(events).toEqual(['on 62 key*0.8', 'off 62'])
+    // Both are handed to a new instrument and both still have to end.
+    events.length = 0
+    router.start(64, 0.3)
+    router.start(64, 0.8, 64, 'sing')
+    events.length = 0
+    router.handOver()
+    expect(events).toEqual(['on 64 key*0.3'])
+    router.stop(64)
+    expect(events).toEqual(['on 64 key*0.3'])
+    router.stop(64, 'sing')
+    expect(events).toEqual(['on 64 key*0.3', 'off 64'])
+  })
+
+  it('plays a note between two keys at its own pitch, under a name no key has', () => {
+    const heard: string[] = []
+    const router = new NoteRouter({
+      noteOn: (noteId, frequency) => heard.push(`on ${noteId} ${frequency.toFixed(1)}`),
+      noteOff: (noteId) => heard.push(`off ${noteId}`),
+    })
+    // A quarter tone over the A of 440: beside the key itself, each on a voice of its own.
+    router.press('keys', 69, null)
+    router.start(TUNED_NOTE_BASE, 1, 69.5)
+    expect(heard).toEqual(['on 69 440.0', `on ${TUNED_NOTE_BASE} ${(440 * 2 ** (0.5 / 12)).toFixed(1)}`])
+    // A new instrument is given it where it was.
+    router.handOver()
+    router.stop(TUNED_NOTE_BASE)
+    expect(heard.at(-1)).toBe(`off ${TUNED_NOTE_BASE}`)
+    // The name is free again, for another pitch.
+    router.start(TUNED_NOTE_BASE, 1, 61.25)
+    expect(heard.at(-1)).toBe(`on ${TUNED_NOTE_BASE} ${(440 * 2 ** ((61.25 - 69) / 12)).toFixed(1)}`)
+    // With no pitch given a note is its own, as it always was.
+    router.start(64, 1)
+    expect(heard.at(-1)).toBe(`on 64 ${(440 * 2 ** ((64 - 69) / 12)).toFixed(1)}`)
+  })
+
   it('hands the app\'s own notes to a new instrument, once each, at their share of its level', () => {
     const { events, router } = recorder()
     router.latch = true
@@ -476,5 +534,120 @@ describe('scaleLockFrom', () => {
     ]) {
       expect(scaleLockFrom(broken)).toBe(DEFAULT_SCALE_LOCK)
     }
+  })
+})
+
+describe('NoteRouter in a tuning', () => {
+  const hertz = (cents: number, from = midiToFrequency(60)) => from * 2 ** (cents / 1200)
+  const ratio = (r: number) => 1200 * Math.log2(r)
+
+  function tuned(tuning: () => KeyTuning) {
+    const on = new Map<number, number>()
+    const sounding = new Map<number, number>()
+    const sink: NoteSink = {
+      noteOn: (noteId, frequency) => {
+        on.set(noteId, frequency)
+        sounding.set(noteId, (sounding.get(noteId) ?? 0) + 1)
+      },
+      noteOff: (noteId) => sounding.set(noteId, (sounding.get(noteId) ?? 0) - 1),
+    }
+    const router = new NoteRouter(sink)
+    router.tuning = tuning
+    return { router, on, sounding }
+  }
+
+  it('sends the hertz it always sent in Equal', () => {
+    const { router, on } = tuned(() => ({ tuning: 'equal', root: 3 }))
+    for (let note = 0; note <= 127; note += 1) {
+      router.press('keys', note, null)
+      expect(on.get(note)).toBe(midiToFrequency(note))
+      router.release('keys', note)
+    }
+  })
+
+  it('sends a pure third over the root in Just', () => {
+    const { router, on } = tuned(() => ({ tuning: 'just', root: 0 }))
+    router.press('keys', 64, null)
+    expect(on.get(64)).toBeCloseTo(hertz(ratio(5 / 4)), 6)
+  })
+
+  it('in By ear, keeps a held note where it is when the chord changes, and tunes it to the new chord when struck again', () => {
+    let chordRoot = 0
+    const { router, on } = tuned(() => ({ tuning: 'by-ear', root: 0, chordRoot }))
+    router.press('keys', 69, null)
+    const overC = on.get(69)!
+    expect(overC).toBeCloseTo(hertz(ratio(5 / 3)), 6)
+    chordRoot = 2
+    router.press('midi', 69, null)
+    expect(on.get(69)).toBe(overC)
+    router.release('keys', 69)
+    router.release('midi', 69)
+    router.press('keys', 69, null)
+    expect(on.get(69)).toBeCloseTo(hertz(ratio(27 / 16)), 6)
+  })
+
+  it('in By ear, plays the root at its own pitch over any chord, and with no chord as Just does', () => {
+    let chordRoot: number | undefined = 2
+    const { router, on } = tuned(() => ({ tuning: 'by-ear', root: 0, chordRoot }))
+    router.press('keys', 60, null)
+    expect(on.get(60)).toBe(midiToFrequency(60))
+    chordRoot = undefined
+    router.press('keys', 64, null)
+    expect(on.get(64)).toBeCloseTo(hertz(ratio(5 / 4)), 6)
+  })
+
+  it('in By ear, keeps the pitch of a note the chords end and strike again at the next chord', () => {
+    let chordRoot = 5
+    const { router, on } = tuned(() => ({ tuning: 'by-ear', root: 0, chordRoot }))
+    // IV: F A C. A is a major third over F.
+    for (const note of [65, 69, 72]) router.start(note, 0.5)
+    const a = on.get(69)!
+    chordRoot = 2
+    for (const note of [65, 69, 72]) router.stop(note)
+    // ii: D F A. F and A were sounding a moment ago.
+    router.start(62, 0.5)
+    router.start(65, 0.5, 65, 'app', true)
+    router.start(69, 0.5, 69, 'app', true)
+    expect(on.get(69)).toBe(a)
+    // Struck fresh on ii, A is a pure fifth over D.
+    router.stop(69)
+    router.start(69, 0.5)
+    expect(on.get(69)).toBeCloseTo(hertz(ratio(27 / 16)), 6)
+  })
+
+  it('tunes a note struck again afresh once the tuning or its root has changed since it last sounded', () => {
+    let tuning: KeyTuning = { tuning: 'by-ear', root: 0, chordRoot: 5 }
+    const { router, on } = tuned(() => tuning)
+    router.start(69, 0.5)
+    router.stop(69)
+    tuning = { tuning: 'equal', root: 0 }
+    router.start(69, 0.5, 69, 'app', true)
+    expect(on.get(69)).toBe(midiToFrequency(69))
+    router.stop(69)
+    tuning = { tuning: 'just', root: 2 }
+    router.start(69, 0.5, 69, 'app', true)
+    // A pure fifth over D, the new root.
+    expect(on.get(69)).toBeCloseTo(midiToFrequency(62) * 1.5, 6)
+  })
+
+  it('passes a sung pitch between the keys through as it is', () => {
+    const { router, on } = tuned(() => ({ tuning: 'just', root: 0 }))
+    router.start(TUNED_NOTE_BASE, 1, 64.3, 'sing')
+    expect(on.get(TUNED_NOTE_BASE)).toBe(midiToFrequency(64.3))
+  })
+
+  it('leaves no voice sounding after a key is struck at one pitch, another and the first again', () => {
+    let chordRoot = 0
+    const { router, on, sounding } = tuned(() => ({ tuning: 'by-ear', root: 0, chordRoot }))
+    const pitches: number[] = []
+    for (const root of [0, 2, 0]) {
+      chordRoot = root
+      router.press('keys', 69, null)
+      pitches.push(on.get(69)!)
+      router.release('keys', 69)
+    }
+    expect(pitches[1]).not.toBe(pitches[0])
+    expect(pitches[2]).toBe(pitches[0])
+    expect(sounding.get(69)).toBe(0)
   })
 })

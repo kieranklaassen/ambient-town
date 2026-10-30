@@ -8,9 +8,13 @@ import { TOUCH_SLACK_SEC } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
-  SNAP_SEC,
   clampRow,
   clampRows,
+  gridSec,
+  lastLineSec,
+  snapDownSec,
+  snapUpSec,
+  stepAfterSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
@@ -19,24 +23,24 @@ import type { ClipDragTarget } from './use-clip-drag'
 export type PaintTool = 'select' | 'paint' | 'erase' | 'automate' | 'sketch'
 
 /**
- * `key` is the app's own digit for the tool; `liveKey` is the letter Ableton
- * Live has for the same mode, which takes the tool and gives it back.
+ * `key` is the app's own digit for the tool; `usualKey` is the usual letter
+ * for the same mode, which takes the tool and gives it back.
  */
 export const PAINT_TOOLS: readonly {
   tool: PaintTool
   label: string
   key: string
-  liveKey?: string
+  usualKey?: string
   hint: string
 }[] = [
   { tool: 'select', label: 'Select', key: '1', hint: 'Move, trim and fade strokes, and set their level' },
-  { tool: 'paint', label: 'Paint', key: '2', liveKey: 'B', hint: 'Drag on the field to paint the brush' },
+  { tool: 'paint', label: 'Paint', key: '2', usualKey: 'B', hint: 'Drag on the field to paint the brush' },
   { tool: 'erase', label: 'Erase', key: '3', hint: 'Drag across a stroke to take paint away' },
   {
     tool: 'automate',
     label: 'Automate',
     key: '4',
-    liveKey: 'A with the computer keyboard off',
+    usualKey: 'A with the computer keyboard off',
     hint: 'Click a stroke to draw its level',
   },
   { tool: 'sketch', label: 'Sketch', key: '5', hint: 'Draw where a sound should be, then say what it is' },
@@ -170,21 +174,30 @@ export interface PaintedSpan {
 /**
  * The span a paint drag covers, from the cell the press landed in to the
  * pointer, in either direction, at least one grid step long and inside the loop.
+ * `mostSec` is the longest the brush's sound lets a stroke be (`mostLengthSec`):
+ * past it the span stops growing, and stays against the cell of the press.
  */
 export function paintedSpan(
   anchorSec: number,
   pointerSec: number,
-  stepSec: number = SNAP_SEC,
+  stepSec: number = gridSec(),
   loopLengthSec: number = LOOP_LENGTH_SEC,
+  mostSec = Infinity,
 ): PaintedSpan {
   const min = stepSec > 0 ? stepSec : 0.05
-  const floor = (sec: number) => (stepSec > 0 ? Math.floor(sec / stepSec) * stepSec : sec)
-  const ceil = (sec: number) => (stepSec > 0 ? Math.ceil(sec / stepSec) * stepSec : sec)
-  const anchor = Math.min(Math.max(0, floor(anchorSec)), loopLengthSec - min)
+  const floor = (sec: number) => snapDownSec(sec, stepSec)
+  const ceil = (sec: number) => snapUpSec(sec, stepSec)
+  // The last line a stroke can start on: a step before the end, or nearer it where the piece is no whole number of steps.
+  const last = stepSec > 0 ? lastLineSec(stepSec, loopLengthSec) : loopLengthSec - min
+  const anchor = Math.min(Math.max(0, floor(anchorSec)), last)
+  // The cell the press landed in: a step, or what is left of the bar or of the piece where the grid stops short of one.
+  const cell = stepSec > 0 ? Math.min(stepAfterSec(anchor, stepSec), loopLengthSec - anchor) : min
   const forward = pointerSec >= anchor
   const from = forward ? anchor : Math.max(0, floor(pointerSec))
-  const to = forward ? Math.min(loopLengthSec, Math.max(anchor + min, ceil(pointerSec))) : anchor + min
-  return { startSec: from, durationSec: to - from }
+  const to = forward ? Math.min(loopLengthSec, Math.max(anchor + cell, ceil(pointerSec))) : anchor + cell
+  if (to - from <= mostSec + TOUCH_SLACK_SEC) return { startSec: from, durationSec: to - from }
+  // A sound that ends is not painted past its end: forward the span stops there, backward it starts that far before the press.
+  return forward ? { startSec: from, durationSec: mostSec } : { startSec: to - mostSec, durationSec: mostSec }
 }
 
 /** The automation value a point inside a stroke stands for; the inverse of how the stroke draws it. */

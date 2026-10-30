@@ -31,10 +31,10 @@ import FocusStrip, { type HandSlot } from '@/pages/live/focus-strip'
 import InstrumentBlock from '@/pages/live/instrument-picker'
 import type { ShortcutAction } from '@/pages/live/keymap'
 import { MadeLibrary } from '@/pages/live/made-library'
+import MasterControls, { DEFAULT_MASTER_SETTINGS } from '@/pages/live/master-controls'
 import MixView from '@/pages/live/mixer'
 import { palettePlaces, searchPalette, type PaletteCommand } from '@/pages/live/palette'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import ReverbControls, { DEFAULT_REVERB_SETTINGS, MasterControls } from '@/pages/live/reverb-controls'
 import { ServerError, type SavedSession, type SessionDraft, type SessionServer } from '@/pages/live/saved-sessions'
 import type { SoundFileHost } from '@/pages/live/session-audio-files'
 import SessionControls from '@/pages/live/session-controls'
@@ -308,6 +308,10 @@ function paletteActions(did: (what: string) => void): Omit<PaletteActions, 'onSh
     onNewInHand: () => did('new-in-hand'),
     bpm: 120,
     onTempo: () => did('tempo'),
+    time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
+    onTimeBase: () => did('time'),
+    onSignature: () => did('time'),
+    onGrid: () => did('time'),
     loopEnabled: true,
     strokeSelected: false,
     agentBusy: false,
@@ -1399,8 +1403,7 @@ describe('the panes of a remote', () => {
           onKeepSourceChange={() => {}}
         />
         <SwitchedOffLine what="chain" />
-        <ReverbControls enabled={false} settings={DEFAULT_REVERB_SETTINGS} onChange={() => {}} />
-        <MasterControls enabled={false} settings={DEFAULT_REVERB_SETTINGS} onChange={() => {}} />
+        <MasterControls enabled={false} settings={DEFAULT_MASTER_SETTINGS} onChange={() => {}} />
         <InstrumentBlock device={null} registry={null} choices={[]} name="Felt piano" loadingId={null} onInstrumentChange={() => {}} />
         <AudioRows audio={AUDIO} />
       </>
@@ -1421,7 +1424,6 @@ describe('the panes of a remote', () => {
 
     expect(screen.getByTestId('switched-off-chain').textContent).toBe(switchedOffLine('chain', MAIN))
     expect(infoOf('switched-off-chain')).toEqual({ title: 'Switched off', text: switchedOffInfo('chain', MAIN) })
-    expect(infoText('reverb-mix')).toContain(switchedOffInfo('chain', MAIN))
     expect(infoText('master-gain')).toContain(switchedOffInfo('mixer', MAIN))
     expect(infoText('preset-next')).toBe(switchedOffInfo('chain', MAIN))
 
@@ -1432,7 +1434,7 @@ describe('the panes of a remote', () => {
     expect((screen.getByTestId('audio-input-select') as HTMLSelectElement).disabled).toBe(true)
     expect((screen.getByTestId('audio-buffer-min') as HTMLButtonElement).disabled).toBe(true)
 
-    for (const id of ['transport-record', 'reverb-mix', 'master-gain', 'preset-next']) {
+    for (const id of ['transport-record', 'master-gain', 'preset-next']) {
       expect(infoText(id), id).not.toContain('once audio has started')
       expect(infoText(id), id).not.toContain('Sound is off')
     }
@@ -1445,7 +1447,6 @@ describe('the panes of a remote', () => {
     expect(infoText('transport-record')).toContain('Waits for the audio engine')
     expect(infoText('transport-keep')).toContain('It listens once the sound is on')
     expect(screen.queryByTestId('switched-off-chain')).toBeNull()
-    expect(infoText('reverb-mix')).toContain('Works once audio has started.')
     expect(infoText('master-gain')).toContain('Works once audio has started.')
     expect(infoText('preset-next')).toContain('Sound is off')
     expect(screen.getByTestId('audio-status').textContent).toBe('Audio has not started.')

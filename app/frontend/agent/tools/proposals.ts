@@ -46,6 +46,8 @@ function describeProposal(host: AgentHost) {
     return {
       proposalId: strokeId,
       ...stroke,
+      // A ghost is on no pass: it says how many different passes the stroke kept from it has, and not which sounds.
+      ...(stroke.differentPasses ? { differentPasses: { count: stroke.differentPasses.count } } : {}),
       ...(proposal.note ? { note: proposal.note } : {}),
       proposedBy: proposal.by,
       ...(proposalOnField(proposal, LOOP_LENGTH_SEC)

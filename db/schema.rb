@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_08_213000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_12_200000) do
   create_table "account_invitations", force: :cascade do |t|
     t.datetime "accepted_at"
     t.datetime "created_at", null: false
@@ -79,14 +79,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_08_213000) do
 
   create_table "desktop_builds", force: :cascade do |t|
     t.string "arch", null: false
+    t.datetime "built_at"
     t.bigint "byte_size", null: false
     t.bigint "bytes_received", default: 0, null: false
     t.string "commit"
+    t.integer "compat"
     t.datetime "created_at", null: false
     t.string "filename", null: false
+    t.string "kind", default: "image", null: false
     t.boolean "notarized", default: false, null: false
     t.datetime "published_at"
     t.string "sha256", null: false
+    t.string "signed"
     t.datetime "updated_at", null: false
     t.string "version", null: false
     t.index ["sha256"], name: "index_desktop_builds_on_sha256", unique: true

@@ -14,6 +14,11 @@ panel is laid out).
   finger, or by Space or Enter with the cell in focus. Pressed in silence it
   waits, and holds the next sound that comes. Let go, the sound dies away in
   about a second.
+- **Under a foot.** A sustain pedal, a pad or a key given to the cell in
+  MIDI Map or Key Map (`docs/markers-and-mapping.md`) holds it as the
+  pointer does: down holds, up lets go, and with Latch a press holds until
+  the next. It works whatever the page shows, so the foot freezes while the
+  hands play. A sustain pedal given to Freeze no longer sustains the keys.
 - **Latch** makes a press hold until the next press, so the hands are free to
   play over it. Switching it off lets go of what is held.
 - **Keep** lays the last moment held on the field: a take, `Freeze 1`, with
@@ -44,6 +49,17 @@ into the master, and it has a capture of its own that holds the last moment
 for Keep. Keep hands that to `use-keep.ts`, which makes the take and the
 stroke as it does for anything played (`docs/keep.md`).
 
+The voice is made by the first press that asks for it, and Sustain catches a
+moment from the last tenth of a second it heard (its frame and half a hop:
+96 to 105 ms at the usual rates). Told to hold before it has heard that
+much, it catches a sliver of the sound: near silent and at no pitch, while
+the pad says Holding. So a hold first lets the voice hear `FREEZE_LISTEN_SEC`
+(0.15 s) of what feeds it (`RecordVoice.heardSec`, counted on the audio
+clock from when its newest source was connected). Only the first hold of a
+visit waits, and the first one after the live input is switched on, which
+is when the voice is given the input; every other one finds the voice
+listening and holds at once.
+
 ## What is and is not saved
 
 A kept moment is a take and a stroke like any other. The piece carries
@@ -51,7 +67,8 @@ nothing new: not the device, not what it holds, not the latch. The latch is
 remembered in the browser (`ambient-live.freeze`).
 
 An agent has `freeze_moment` (`hold` true holds until `hold` false) and
-`keep_frozen`.
+`keep_frozen`, and gives the cell a pedal, a pad or a key with `map_control`
+(`action:freeze.hold`; a sustain pedal is `kind: "cc", number: 64`).
 
 ## What was checked
 
@@ -63,6 +80,17 @@ died away; kept, the stroke lay where the hold began and played the held
 sound; a moment of a stand-in microphone was held after the microphone had
 gone quiet; the stored piece was the same before and during a hold.
 
-Not checked: nobody has listened to it. What was frozen was a sine and a
+The pedal was checked the same way (`pedal-check.mjs` with the project's
+files): a stand-in MIDI keyboard sent controller 64, given to the cell in
+MIDI Map by a click and a press, and the moment was held while it was down,
+with the Record panel showing and with it put away.
+
+The first hold of a visit was measured by itself (`first-hold-probe.mjs`
+beside the pedal check): 24 visits on a busy machine, a note, the agent's
+hold 0.4 s into it, the level three seconds on. Before the wait 6 of the 24
+first holds were near silent (rms 0.0005 against 0.26); with it none was.
+
+Not checked: nobody has listened to it, and no real pedal has been plugged
+in. What was frozen was a sine and a
 plain harmonic tone: what Sustain makes of a piano, a voice or a noisy room
 is not known from this. No touch screen, no real microphone.

@@ -48,7 +48,7 @@ The first row:
 | Go on | The line a move waits for: **Now**, the next **Beat**, the next **Bar**, or the next fourth bar. Kept with the piece |
 | Morph over | How many bars a scene takes to come in: 0 (a cut), 1, 2, 4 or 8. A scene can have its own. Kept with the piece |
 | Follow rules | Scenes hand over to each other by their own rules while this is on |
-| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed |
+| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed. While Freeze holds a moment (`docs/freeze.md`) it says **Holding** after that, since the deck has no Mic place to say it |
 | Capture | Keeps what is sounding now as a new scene, at the end of the row |
 | Edit | Shows a scene's settings under the pads in place of going to it |
 | Reset | Everything back as composed, over half a second |
@@ -194,6 +194,8 @@ On a phone the bar is two rows and has one slider, with a cell beside it
 that turns to the next dial. Under a finger on a phone it is three: the five
 cues have the middle row to themselves, each 40px tall and a fifth of the
 row wide (62px on a phone at 125%; they were 24px beside the slider).
+The line over the bar says where the performance stands, and **Holding**
+after it while Freeze holds a moment, as the deck's line does.
 
 With the perform bar up, **a press on a stroke takes its sound out**, and a
 press on it again brings it back. Nothing is selected, moved or erased while
@@ -201,6 +203,16 @@ the bar is up, a double press is two presses, and a press on the open field
 does nothing: the field is the instrument.
 
 Under a finger the Draw and Perform tab is two cells tall.
+
+## In the picture
+
+The piece's visuals follow the performance as a whole, with nothing to set
+up: with fewer sounds in, the picture thins out; Tone lies over it as the
+same filter; Space lets its light ring on; and it takes as long as the
+sound does. **Follow** in the browser's Visuals tab switches it off, and
+carries a dot while the performance moves the picture. The deck has no
+control for it. [visuals.md](visuals.md#following-a-performance) has what
+moves what, and what has been measured of it.
 
 ## What is kept, and what is not
 
@@ -227,7 +239,7 @@ dial takes a controller's knob or fader. The mappings work whatever the
 bottom bar shows.
 
 **On a Push.** An Ableton Push 2 or 3 has the performance laid out as a
-session: **Session** pressed twice puts the scenes down the pads and the
+grid: **Session** pressed twice puts the scenes down the pads and the
 sounds across, and shows this deck in the bottom bar. A pad is lit in its
 sound's colour where its scene brings the sound in and dim where it takes
 it out, and a press brings that one sound to where the scene has it. The
@@ -246,7 +258,8 @@ None of it has run on a real Push.
 one undo step. `set_layout` shows the deck (`stripView: "perform"`) and, in
 focus mode, picks the bar (`focusBar`). `get_state` carries a short line on
 the performance, so an agent that hears something other than the mix knows
-why.
+why. `get_visuals` says what the performance is doing to the picture
+(`performed`), and `show_visuals` with `perform` switches that link.
 
 `map_control` gives a key or a pad to a scene or a cue by its place in the
 row (`action:perform.scene.<n>`, `action:perform.cue.<n>`, places 1 to 16)

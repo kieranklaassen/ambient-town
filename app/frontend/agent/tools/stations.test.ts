@@ -142,11 +142,13 @@ const SENT_ON: Record<string, unknown> = {
   audition_patch: { patchId: PRESETS[0].id },
   get_mix: {},
   get_channel: { channel: 'master' },
+  lay_pedal: { channel: 'master', index: 0 },
   audition_instrument_preset: { deviceId: 'sine', preset: 'none' },
   audition_instrument: { instrument: 'none' },
   audition_effect_preset: { deviceId: 'tape-echo', preset: 'none' },
   note_on: { notes: [60] },
   play_notes: { notes: [{ note: 60, atSec: 0, durSec: 0.1 }] },
+  play_stroke_pass: { strokeId: 'none' },
 }
 
 describe('the stations as an agent reads them', () => {
@@ -417,6 +419,25 @@ describe('a tool on a remote', () => {
     expect(said.note).toContain('control mode')
     expect(said.note).toContain('main station')
     // The app's own, as its theme is: nothing was sent on as a call.
+    expect(stations.line.relayed.filter(({ message }) => message.body.kind === 'call')).toHaveLength(0)
+  })
+
+  it('answers for this copy of the app, its own on a remote as anywhere, and has its site asked from here', async () => {
+    const { remote } = await pair()
+    remote.host.page.appUpdate = {
+      current: { version: '0.1.0', commit: '975fef5', builtAt: null },
+      canInstall: true,
+      automatic: true,
+      state: 'idle',
+      update: null,
+      error: null,
+      checkedAt: null,
+    }
+    const said = result(await call(remote, 'set_app_update', { check: true }))
+    expect(said).toMatchObject({ updater: true, state: 'current', thisCopy: { name: 'Ambient Town 0.1.0 (975fef5)' } })
+    expect(remote.host.log).toContain('check for app update')
+    // A remote's state says it too: the update is this copy's, not the main station's.
+    expect(result(await call(remote, 'get_state')).appUpdate).toMatchObject({ updater: true, state: 'current' })
     expect(stations.line.relayed.filter(({ message }) => message.body.kind === 'call')).toHaveLength(0)
   })
 

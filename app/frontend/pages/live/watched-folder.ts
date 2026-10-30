@@ -3,7 +3,8 @@
 // The person picks a folder once, in Settings, in the system's own folder
 // panel; the app's shell remembers it, keeps reading it and tells the page
 // what audio files are in it (`desktop/watched-folder.mjs`). Here they become
-// Local sounds beside those of a folder opened by hand: listed by themselves,
+// Local sounds beside those of the folders added there (local-folders.ts),
+// under the folder that is always first, Voice memos: listed by themselves,
 // on the next launch too, and a recording made while the app is open is
 // listed a moment after it is finished. Made for the folder the Mac's Voice
 // Memos records into; it is any folder.
@@ -28,6 +29,25 @@ export interface WatchedFile {
   size: number
   /** When it was last written, in milliseconds. */
   modified: number
+  /**
+   * Set for a file that goes by its file name alone, as one of a folder added
+   * under Local does (local-folders.ts): it is a sound of the piece only under
+   * a name of its own. A recording may be given a title any day, so it is one
+   * whatever it is called.
+   */
+  byName?: boolean
+  /**
+   * The name of the folder added under Local that it is in: what a piece
+   * keeps of a sound painted with it, beside its name. None for a recording
+   * of the watched folder.
+   */
+  folder?: string
+  /**
+   * The colour tags the Mac keeps on the file, where the shell reads them
+   * (file-tags.ts): left out anywhere but in the desktop app on a Mac, and
+   * empty until they have been read.
+   */
+  tags?: readonly { name: string; colour: string | null }[]
 }
 
 /** What the shell says of the watched folder. */
@@ -89,8 +109,37 @@ export const LONG_RECORDING_BYTES = 2 * 1024 * 1024
  * the piece's sound of its name, or of a name it went by before, so strokes
  * painted with it on an earlier launch sound again; so does a file whose own
  * id the piece does not use, when a piece that knows it is opened. Any other
- * gets an id below every one in use. `taken` are the sounds of the folder
- * opened by hand, which keep theirs.
+ * gets an id below every one in use. `taken` are sounds listed by some other
+ * rule, which keep theirs.
+ *
+ * A file that goes by its name alone (`byName`) keeps a piece's id only while
+ * the piece knows that sound by a name of the file's. Its folder is listed on
+ * every visit, whatever piece is open, so the id it was given under one piece
+ * may be another sound's in the piece opened next: it then takes an id of its
+ * own, and that sound waits for the file it names. A recording, which may be
+ * given a title any day, keeps such an id whatever it is called, unless
+ * another file listed is that sound by its name: the sound is then that
+ * file's, and the recording takes an id of its own.
+ *
+ * A piece that says which folder a sound's file is in (`folder`, kept when
+ * the sound is first painted with) has that sound be the file of its name in
+ * a folder of that name, where one is listed: two folders may each hold a
+ * `Kick.wav`, and the name alone does not say which was painted with.
+ * `waiting` are the names of the folders on the list that nothing is known of
+ * yet (at launch the folders are known before what is in them, and a browser
+ * may have to be allowed first): a sound waits for such a folder of its own,
+ * and is not given to a file of its name in a folder read sooner. Once its
+ * folder is read and holds no file of its name, cannot be read, or no folder
+ * of that name is on the list (the file was moved, the folder is gone, taken
+ * off the list or called something else by now), the sound is any file of
+ * its name, as a sound is that the piece knows no folder of; it is its own
+ * folder's file again when that is back.
+ *
+ * A name the piece has more than one sound under goes to as many files. A
+ * file takes a sound of its own folder first; of the others the one first
+ * given an id, the one nearest zero, goes to the file listed first, since
+ * ids are given in the order files are listed. A file whose name is a
+ * sound's comes before a file that only went by that name once.
  *
  * The answer also keeps the id of each file `held` has that is not listed
  * now (one deleted, or written again and left out while it settles), unless
@@ -102,42 +151,86 @@ export function watchedIds(
   held: ReadonlyMap<string, number>,
   taken: readonly Pick<SampleItem, 'id'>[],
   known: readonly KnownLocalSound[],
+  waiting: readonly string[] = [],
 ): Map<string, number> {
   const used = new Set(taken.map((sample) => sample.id))
   const pieceIds = new Set(known.map((sound) => sound.id))
-  const byName = new Map<string, number>()
-  for (const sound of known) if (!byName.has(sound.name)) byName.set(sound.name, sound.id)
+  /** The folders not read yet, by name. */
+  const unread = new Set(waiting)
+  /** What is listed of each folder: the folder's name and a name a file of it has or had. No name holds the mark between them. */
+  const inFolder = (folder: string, name: string) => `${folder}\u0000${name}`
+  const heldByFolder = new Set<string>()
+  for (const file of files) {
+    if (file.folder === undefined) continue
+    for (const name of [file.name, ...file.former]) heldByFolder.add(inFolder(file.folder, name))
+  }
+  /** The piece's sounds of each name, the one first given an id first: local ids go down from -1. */
+  const byName = new Map<string, KnownLocalSound[]>()
+  for (const sound of [...known].sort((a, b) => b.id - a.id)) byName.set(sound.name, [...(byName.get(sound.name) ?? []), sound])
+  const goesBy = (file: WatchedFile, name: string) => file.name === name || file.former.includes(name)
+  /**
+   * True when the sound may be this file as far as folders go: the piece
+   * names no folder for it, or the file's own; or its folder is neither
+   * waiting to be read nor has a file of the sound's name listed.
+   */
+  const mayBe = (file: WatchedFile, sound: KnownLocalSound) =>
+    sound.folder == null ||
+    sound.folder === file.folder ||
+    !(unread.has(sound.folder) || heldByFolder.has(inFolder(sound.folder, sound.name)))
+  /** True when the piece knows the sound of this id by a name the file has or had, and not as a file of another folder that has it or may. */
+  const answers = (file: WatchedFile, id: number) =>
+    known.some((sound) => sound.id === id && goesBy(file, sound.name) && mayBe(file, sound))
+  /** True when a file listed beside this one has or had the name the piece knows the sound of this id by. */
+  const isAnothers = (file: WatchedFile, id: number) =>
+    known.some((sound) => sound.id === id && files.some((other) => other !== file && goesBy(other, sound.name)))
+  /**
+   * The id a file has had, unless that id is a sound of the piece that is
+   * not this file's (under a name that is not the file's, or of another
+   * folder that has its file or may) and the file goes by its name alone,
+   * or another file listed goes by that name.
+   */
+  const ownId = (file: WatchedFile) => {
+    const own = held.get(file.key)
+    if (own === undefined || !pieceIds.has(own) || answers(file, own)) return own
+    return file.byName || isAnothers(file, own) ? undefined : own
+  }
 
   const ids = new Map<string, number>()
+  const give = (file: WatchedFile, id: number) => {
+    ids.set(file.key, id)
+    used.add(id)
+  }
   // First the files that already are a sound of the piece: each stays it, whatever else answers to its name by now.
   for (const file of files) {
-    const own = held.get(file.key)
-    if (own === undefined || !pieceIds.has(own) || used.has(own)) continue
-    ids.set(file.key, own)
-    used.add(own)
+    const own = ownId(file)
+    if (own !== undefined && pieceIds.has(own) && !used.has(own)) give(file, own)
   }
+  // Then the piece's sounds by name: to the file that has a sound's name, and after those to one that went by it.
+  // Of the sounds a file may be, one the piece says is of its folder comes first.
+  const pieces = (file: WatchedFile, names: readonly string[]) => {
+    const free = names.flatMap((name) => byName.get(name) ?? []).filter((sound) => !used.has(sound.id) && mayBe(file, sound))
+    return (free.find((sound) => sound.folder != null && sound.folder === file.folder) ?? free[0])?.id
+  }
+  for (const names of [(file: WatchedFile) => [file.name], (file: WatchedFile) => file.former]) {
+    for (const file of files) {
+      if (ids.has(file.key)) continue
+      const id = pieces(file, names(file))
+      if (id !== undefined) give(file, id)
+    }
+  }
+  // Any other keeps the id it has, which is no sound of the piece, or is new.
   const fresh: WatchedFile[] = []
   for (const file of files) {
     if (ids.has(file.key)) continue
-    const own = held.get(file.key)
-    const pieces = [file.name, ...file.former]
-      .map((name) => byName.get(name))
-      .find((id): id is number => id !== undefined && !used.has(id))
-    // The piece's sound of this name, unless the file already is a sound the piece uses.
-    const id = pieces !== undefined && (own === undefined || !pieceIds.has(own)) ? pieces : own
-    if (id === undefined || used.has(id)) {
-      fresh.push(file)
-      continue
-    }
-    ids.set(file.key, id)
-    used.add(id)
+    const own = ownId(file)
+    if (own === undefined || used.has(own)) fresh.push(file)
+    else give(file, own)
   }
   // Below every id in use, the ones this folder's files have had included: an id is never another file's later.
   let next = -1
   for (const id of [...used, ...pieceIds, ...held.values()]) if (id <= next) next = id - 1
   for (const file of fresh) {
-    ids.set(file.key, next)
-    used.add(next)
+    give(file, next)
     next -= 1
   }
   for (const [key, id] of held) if (!ids.has(key) && !used.has(id)) ids.set(key, id)

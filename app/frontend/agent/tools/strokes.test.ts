@@ -1,24 +1,44 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { FACTORY_SAMPLES, NO_VARY, variantOf, variantOnChord } from '@/audio/factory-sounds'
+import type { Score } from '@kieranklaassen/live-mix'
+import { WAYS } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, NO_VARY, variantOf, variantOnChord, variantUrl } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
 import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
 import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
+import { Arrangement } from '@/pages/live/arrangement'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds, withChords } from '@/pages/live/stroke-chords'
+import { marksOnPass } from '@/pages/live/stroke-pass-marks'
+import { stayOf, withStay } from '@/pages/live/stroke-passes'
+import {
+  MAX_WAY_PASSES,
+  WAY_HOLD_CHOICES,
+  WAY_ORDERS,
+  strokesGivenWay,
+  wayPassWord,
+  wayPassesInUse,
+  wayPlaces,
+  wayRecounted,
+  waysOffered,
+  type StrokeWay,
+} from '@/pages/live/stroke-ways'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
   MAX_STROKE_ROWS,
   ROOM_ROWS,
   SNAP_SEC,
+  type SampleRegion,
 } from '@/pages/live/timeline-model'
 
 import { runTool } from '../run'
 import { AGENT_TOOLS } from '.'
 import { createTestHost, type TestHost, type TestHostOptions } from '../testing'
+import { AUDIO_OFF, NOTHING_SOUNDS } from './shared'
 
 // The chords the library stops offering in a test while it still plays them: what a change to how it names the
 // chord a sound is on leaves a stroke saved before it. Empty outside the tests that say so.
@@ -101,6 +121,8 @@ describe('add_strokes', () => {
       endSec: 4 + long.durationSec,
       row: 0,
       rows: DEFAULT_STROKE_ROWS,
+      // A factory sound with no chords plays the same every pass: the one pip the field draws on it.
+      differentPasses: { count: 1 },
     })
     expect(stored(host, stroke.strokeId)).toMatchObject({
       sampleId: long.soundId,
@@ -150,6 +172,34 @@ describe('add_strokes', () => {
     const [once] = await paint(host, [{ soundId: short.soundId, startSec: 16 }])
     expect(once.durationSec).toBe(short.durationSec)
     expect(once.repeats).toBeUndefined()
+  })
+
+  it('ends a stroke of a sound that keeps time and ends with the sound, however long it was asked for', async () => {
+    const { host } = await setup()
+    const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    // A fill of one bar, a rise of eight, and a groove of two bars that comes round.
+    const [fill, rise, groove] = [437, 474, 401].map(banked)
+    const [filled, risen, round] = await paint(host, [
+      { soundId: fill.id, startSec: 0, durationSec: 16 },
+      { soundId: rise.id, startSec: 0, durationSec: 32 },
+      { soundId: groove.id, startSec: 0, durationSec: 16 },
+    ])
+    // The fill and the rise come back as long as their sounds and say nothing of repeating; the groove goes round four times.
+    expect(filled).toMatchObject({ startSec: 0, durationSec: 2, endSec: 2 })
+    expect(risen).toMatchObject({ startSec: 0, durationSec: 16, endSec: 16 })
+    expect(filled.repeats ?? risen.repeats).toBeUndefined()
+    expect(round).toMatchObject({ durationSec: 16, repeats: true })
+    expect(stored(host, filled.strokeId)).toMatchObject({ durationSec: 2, sourceDurationSec: 2 })
+    // Made longer afterwards, it ends where the sound does; made shorter, it is cut as any stroke is.
+    const longer = await update(host, filled.strokeId, { durationSec: 8 })
+    expect(longer.durationSec).toBe(2)
+    expect(longer.repeats).toBeUndefined()
+    expect(stored(host, filled.strokeId).durationSec).toBe(2)
+    expect((await update(host, filled.strokeId, { durationSec: 1 })).durationSec).toBe(1)
+    // Entered half a second in, what is left of the sound is a second and a half.
+    const [late] = await paint(host, [{ soundId: fill.id, startSec: 8, offsetSec: 0.5, durationSec: 6 }])
+    expect(late).toMatchObject({ startSec: 8, durationSec: 1.5 })
+    expect(late.repeats).toBeUndefined()
   })
 
   it('puts a stroke on the row it names, at the brush size it names', async () => {
@@ -674,9 +724,11 @@ describe('list_strokes', () => {
   it('leaves out of a description what a stroke does not have', async () => {
     const { host, long } = await setup()
     const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0 }])
+    // A factory sound is played from notes, so it says how many different passes it has: the one, as laid.
     expect(Object.keys(stroke).sort()).toEqual(
-      ['durationSec', 'endSec', 'name', 'row', 'rows', 'soundId', 'startSec', 'strokeId'].sort(),
+      ['differentPasses', 'durationSec', 'endSec', 'name', 'row', 'rows', 'soundId', 'startSec', 'strokeId'].sort(),
     )
+    expect(stroke.differentPasses).toEqual({ count: 1 })
   })
 
   it('filters by sound', async () => {
@@ -1414,6 +1466,510 @@ describe('erase_span', () => {
   })
 })
 
+describe('split_strokes', () => {
+  /** Two strokes of the long sound over each other, 4 to 16 s and 8 to 20 s, and one of another sound from 24 s. */
+  async function field() {
+    const context = await setup()
+    const [a, b, c] = await paint(context.host, [
+      { soundId: context.long.soundId, startSec: 4, durationSec: 12, row: 2 },
+      { soundId: context.long.soundId, startSec: 8, durationSec: 12, row: 8 },
+      { soundId: context.other.soundId, startSec: 24, durationSec: 4, row: 14 },
+    ])
+    return { ...context, a: a.strokeId as string, b: b.strokeId as string, c: c.strokeId as string }
+  }
+
+  it('cuts a stroke in two that lie end to end and play what it played, the first under its id', async () => {
+    const { host, a, b, c } = await field()
+    const result = await call(host, 'split_strokes', { atSec: 6.3, strokeIds: [a] })
+    expect(result.total).toBe(4)
+    expect(result.split).toHaveLength(1)
+    expect(result.split[0]).toMatchObject({ strokeId: a, splitAtSec: 6.3 })
+    const [left, right] = result.split[0].pieces
+    expect(left).toMatchObject({ strokeId: a, startSec: 4, durationSec: 2.3, endSec: 6.3 })
+    expect(right).toMatchObject({ startSec: 6.3, durationSec: 9.7, endSec: 16, offsetSec: 2.3 })
+    expect(right.strokeId).not.toBe(a)
+    expect(stored(host, a).offsetSec).toBe(0)
+    expect(result.unchanged).toEqual([])
+    expect(result.heard).toBeUndefined()
+    expect(storedIds(host)).toEqual([a, b, c, right.strokeId].sort())
+    // Everything else about the piece is the stroke's.
+    expect(stored(host, right.strokeId)).toMatchObject({ row: 2, sampleId: stored(host, a).sampleId, gainDb: stored(host, a).gainDb })
+    // The agent's cut leaves what the person has selected as it is.
+    expect(host.page.selectedId).toBeNull()
+  })
+
+  it('is one undo step, and redo cuts again under the same ids', async () => {
+    const { host, a } = await field()
+    const before = host.arrangement.snapshot.strokes
+    const result = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    const after = host.arrangement.snapshot.strokes
+    expect(after).toHaveLength(4)
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.strokes).toEqual(before)
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.strokes).toEqual(after)
+    expect(storedIds(host)).toContain(result.split[0].pieces[1].strokeId)
+  })
+
+  it('cuts every stroke that sounds across the place when none is named, whatever its row', async () => {
+    const { host, a, b, c } = await field()
+    const result = await call(host, 'split_strokes', { atSec: 12 })
+    expect(result.split.map((each: Row) => each.strokeId).sort()).toEqual([a, b].sort())
+    expect(result.total).toBe(5)
+    // With none named, a stroke the place does not lie on was not asked about.
+    expect(result).not.toHaveProperty('unchanged')
+    expect(stored(host, c)).toMatchObject({ startSec: 24, durationSec: 4 })
+  })
+
+  it('cuts only the strokes of one sound, where one is named', async () => {
+    const { host, other } = await field()
+    const [d] = await paint(host, [{ soundId: other.soundId, startSec: 10, durationSec: 4, row: 20 }])
+    const result = await call(host, 'split_strokes', { atSec: 12, soundId: other.soundId })
+    expect(result.split.map((each: Row) => each.strokeId)).toEqual([d.strokeId])
+    expect(result.total).toBe(5)
+  })
+
+  it('lists a named stroke the place does not lie on as unchanged, with why, and cuts the others', async () => {
+    const { host, a, b, c } = await field()
+    // 5 s is on `a` alone.
+    const result = await call(host, 'split_strokes', { atSec: 5, strokeIds: [a, b, c] })
+    expect(result.split.map((each: Row) => each.strokeId)).toEqual([a])
+    expect(result.unchanged.map((each: Row) => each.strokeId)).toEqual([b, c])
+    expect(result.unchanged[0].why).toBe('It does not sound across 5 s: it runs from 8 to 20 s.')
+    expect(stored(host, b)).toMatchObject({ startSec: 8, durationSec: 12 })
+  })
+
+  it('refuses a cut that would change nothing, and says why: no stroke there, or the very end of one', async () => {
+    const { host, a } = await field()
+    const before = host.arrangement.snapshot.strokes
+    expect(await refusal(host, 'split_strokes', { atSec: 22 })).toMatch(/Nothing was split: none of the strokes on the field sounds across 22 s/)
+    expect(await refusal(host, 'split_strokes', { atSec: 22, strokeIds: [a] })).toMatch(/none of those strokes sounds across 22 s/)
+    expect(await refusal(host, 'split_strokes', { atSec: 4.02, strokeIds: [a] })).toMatch(/4\.02 s is within 50 ms of one of its ends \(4 to 16 s\)/)
+    expect(await refusal(host, 'split_strokes', { atSec: 4, strokeIds: [a] })).toMatch(/none of those strokes sounds across 4 s/)
+    expect(await refusal(host, 'split_strokes', { atSec: 6, strokeIds: ['nobody'] })).toMatch(/nobody/)
+    expect(await refusal(host, 'split_strokes', { atSec: LOOP_LENGTH_SEC + 1 })).toMatch(/atSec/)
+    // Nothing on the field moved, and undo has nothing of it to take back.
+    expect(host.arrangement.snapshot.strokes).toEqual(before)
+  })
+
+  it('cuts a stroke that repeats its sound once, inside a repeat as on one: the second piece begins partway into the repeat', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 3 }])
+    expect(stroke.repeats).toBe(true)
+    // Halfway through the second time round.
+    const inside = await call(host, 'split_strokes', { atSec: length * 1.5, strokeIds: [stroke.strokeId] })
+    const pieces = inside.split[0].pieces as Row[]
+    const places = (rows: Row[]) =>
+      rows.map((piece) => stored(host, piece.strokeId)).map((piece) => [piece.startSec, piece.durationSec, piece.offsetSec, piece.phaseSec ?? 0])
+    expect(inside.split[0].splitAtSec).toBe(length * 1.5)
+    expect(places(pieces)).toEqual([
+      [0, length * 1.5, 0, 0],
+      [length * 1.5, length * 1.5, 0, length * 0.5],
+    ])
+    // Both still come round, and the second says how far into its first repeat it begins.
+    expect(pieces.map((piece) => piece.repeats === true)).toEqual([true, true])
+    expect(pieces.map((piece) => piece.phaseSec)).toEqual([undefined, length * 0.5])
+    expect(inside.total).toBe(2)
+    // list_strokes says the same.
+    const listed = (await call(host, 'list_strokes')).strokes as Row[]
+    expect(listed.find((row) => row.strokeId === pieces[1].strokeId)).toMatchObject({ phaseSec: length * 0.5, repeats: true })
+    // On the repeat: two again, and both go on from the top of the sound.
+    const on = await call(host, 'split_strokes', { atSec: length, strokeIds: [stroke.strokeId] })
+    expect(places(on.split[0].pieces)).toEqual([
+      [0, length, 0, 0],
+      [length, length * 0.5, 0, 0],
+    ])
+    expect(on.total).toBe(3)
+    // The piece that begins partway, cut before its sound comes round: its first plays the sound once from there.
+    const again = await call(host, 'split_strokes', { atSec: length * 1.75, strokeIds: [pieces[1].strokeId] })
+    expect(places(again.split[0].pieces)).toEqual([
+      [length * 1.5, length * 0.25, length * 0.5, 0],
+      [length * 1.75, length * 1.25, 0, length * 0.75],
+    ])
+    // One undo for each cut puts the stroke back whole.
+    for (let cuts = 0; cuts < 3; cuts += 1) await call(host, 'undo')
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(stored(host, stroke.strokeId)).toMatchObject({ startSec: 0, durationSec: length * 3, offsetSec: 0 })
+    expect('phaseSec' in stored(host, stroke.strokeId)).toBe(false)
+  })
+
+  it('makes a cut a hair before a repeat where it was asked for', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2 }])
+    const atSec = length - MIN_CLIP_SEC / 2
+    const result = await call(host, 'split_strokes', { atSec, strokeIds: [stroke.strokeId] })
+    expect(result.split[0].splitAtSec).toBeCloseTo(atSec, 3)
+    expect(result.split[0].pieces).toHaveLength(2)
+    expect(stored(host, result.split[0].pieces[1].strokeId)).toMatchObject({ startSec: atSec, offsetSec: 0 })
+    expect(stored(host, result.split[0].pieces[1].strokeId).phaseSec).toBeCloseTo(length - MIN_CLIP_SEC / 2, 9)
+  })
+
+  it('takes a phase on a stroke that repeats, and folds or refuses one that cannot be', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2 }])
+    const id = stroke.strokeId
+    await update(host, id, { phaseSec: length * 0.25 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: 0, phaseSec: length * 0.25, durationSec: length * 2 })
+    // Back to the top.
+    await update(host, id, { phaseSec: 0 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+    // Not inside the part it repeats.
+    expect(await refusal(host, 'update_strokes', { updates: [{ strokeId: id, phaseSec: length }] })).toMatch(/phaseSec .* is not inside the part of/)
+    // An offset set by itself is where the stroke begins: the phase goes.
+    await update(host, id, { phaseSec: length * 0.25 })
+    await update(host, id, { offsetSec: length * 0.5 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: length * 0.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+    // On a stroke that ends before its sound comes round it is where the sound is entered.
+    await update(host, id, { offsetSec: 0, durationSec: length * 0.5, phaseSec: length * 0.25 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: length * 0.25, durationSec: length * 0.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+  })
+
+  it('takes a new length and a new phase in one call as it takes them in two: the phase it had is not folded in on the way', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 3 }])
+    const id = stroke.strokeId
+    await update(host, id, { phaseSec: length * 0.25 })
+    // Shorter than what was left of its first repeat, with a phase from which it still comes round.
+    await update(host, id, { durationSec: length * 0.5, phaseSec: length * 0.625 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: 0, durationSec: length * 0.5, phaseSec: length * 0.625 })
+    // And a phase near the end of the sound is inside the part it repeats: the whole sound, as before.
+    await update(host, id, { durationSec: length * 0.5, phaseSec: length * 0.875 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: 0, durationSec: length * 0.5, phaseSec: length * 0.875 })
+    // An offset and a way round in one call: it begins at that offset, with no phase of its own making.
+    await update(host, id, { durationSec: length * 2.5, phaseSec: 0 })
+    await update(host, id, { reversed: true, offsetSec: 0 })
+    expect(stored(host, id)).toMatchObject({ reversed: true, offsetSec: 0, durationSec: length * 2.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+  })
+
+  it('turns a stroke that repeats round to play what it played the other way, and back', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2.5 }])
+    const id = stroke.strokeId
+    // It ended halfway through its sound: backwards it begins halfway.
+    const turned = await update(host, id, { reversed: true })
+    expect(turned).toMatchObject({ reversed: true, phaseSec: length * 0.5, repeats: true })
+    expect(stored(host, id)).toMatchObject({ reversed: true, offsetSec: 0, phaseSec: length * 0.5 })
+    await update(host, id, { reversed: false })
+    expect(stored(host, id)).toMatchObject({ reversed: false, offsetSec: 0, durationSec: length * 2.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+  })
+
+  it('leaves the fade in on the first piece and the fade out on the last, and says so of a fade the cut fell inside', async () => {
+    const { host, a } = await field()
+    await update(host, a, { fadeInSec: 3, fadeOutSec: 2 })
+    // 10 s is clear of both fades.
+    const clear = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    const [left, right] = clear.split[0].pieces
+    expect(stored(host, left.strokeId)).toMatchObject({ fadeInSec: 3, fadeOutSec: 0 })
+    expect(stored(host, right.strokeId)).toMatchObject({ fadeInSec: 0, fadeOutSec: 2 })
+    expect(clear.heard).toBeUndefined()
+    // 5 s is 1 s into the 3 s fade in.
+    const inside = await call(host, 'split_strokes', { atSec: 5, strokeIds: [a] })
+    expect(stored(host, a)).toMatchObject({ durationSec: 1, fadeInSec: 1, fadeOutSec: 0 })
+    expect(inside.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+  })
+
+  it('says that each piece of a stroke left to chance is drawn by itself', async () => {
+    const { host, a } = await field()
+    await update(host, a, { chance: 0.5 })
+    const result = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    expect(result.heard).toEqual(['Each piece is left to chance by itself.'])
+    for (const piece of result.split[0].pieces as Row[]) expect(stored(host, piece.strokeId).chance).toBe(0.5)
+  })
+
+  it('says that strokes on a row cross-fade with the pieces otherwise, for a cut inside a cross-fade', async () => {
+    const { host, a, b } = await field()
+    // On one row the two cross-fade from 8 to 16 s.
+    await update(host, b, { row: 2 })
+    const clear = await call(host, 'split_strokes', { atSec: 6, strokeIds: [a] })
+    expect(clear.heard).toBeUndefined()
+    const inside = await call(host, 'split_strokes', { atSec: 12 })
+    expect(inside.split).toHaveLength(2)
+    expect(inside.heard).toEqual(['The pieces cross-fade with the strokes on their rows otherwise than the stroke did.'])
+  })
+
+  it('cuts level automation at the level that played at the cut, over the line as it is drawn', async () => {
+    const { host, a } = await field()
+    await update(host, a, { automation: [[0, 0.3], [1, 0.9]] })
+    const result = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    const [left, right] = result.split[0].pieces as Row[]
+    // Halfway from −28 dB to −4 dB plays at −9.5 dB (a straight line in gain), where the picture has −16 dB (0.6).
+    const atCut = stored(host, left.strokeId).automation[1][1]
+    expect((atCut - 1) * 40).toBeCloseTo(-9.49, 2)
+    expect(stored(host, left.strokeId).automation).toEqual([[0, 0.3], [1, atCut]])
+    expect(stored(host, right.strokeId).automation).toEqual([[0, atCut], [1, 0.9]])
+    expect(result.heard).toBeUndefined()
+  })
+
+  it('keeps the pieces as the piece is saved and read again', async () => {
+    const { host, a } = await field()
+    await call(host, 'split_strokes', { atSec: 9.1, strokeIds: [a] })
+    const held = host.arrangement.snapshot.strokes
+    const read = new Arrangement()
+    read.adopt(JSON.parse(host.arrangement.serialize()) as Score)
+    const kept = (strokes: readonly SampleRegion[]) =>
+      strokes.map(({ id, startSec, durationSec, offsetSec, fadeInSec, fadeOutSec, fixedLength, row }) => ({ id, startSec, durationSec, offsetSec, fadeInSec, fadeOutSec, fixedLength, row }))
+    expect(kept(read.strokes)).toEqual(kept(held))
+    expect(read.strokes).toHaveLength(4)
+  })
+})
+
+describe('select_span and edit_span', () => {
+  /** Two strokes of the long sound over each other, 4 to 16 s and 8 to 20 s, and one of another sound from 24 s. */
+  async function field() {
+    const context = await setup()
+    const [a, b, c] = await paint(context.host, [
+      { soundId: context.long.soundId, startSec: 4, durationSec: 12, row: 2 },
+      { soundId: context.long.soundId, startSec: 8, durationSec: 12, row: 8 },
+      { soundId: context.other.soundId, startSec: 24, durationSec: 4, row: 14 },
+    ])
+    return { ...context, a: a.strokeId as string, b: b.strokeId as string, c: c.strokeId as string }
+  }
+  /** Every stroke as where it starts, how long it is and where in its sound it starts, in the order they play. */
+  const places = (host: TestHost) =>
+    [...host.arrangement.snapshot.strokes]
+      .sort((one, other) => one.startSec - other.startSec || one.row - other.row)
+      .map((stroke) => [stroke.startSec, stroke.durationSec, stroke.offsetSec, stroke.row])
+
+  it('selects the part between two times on the strokes that lie there, and says where it is on each', async () => {
+    const { host, a, b } = await field()
+    const result = await call(host, 'select_span', { fromSec: 6, toSec: 10 })
+    expect(result.selectedPart).toEqual({
+      fromSec: 6,
+      toSec: 10,
+      parts: [
+        { strokeId: a, fromSec: 6, toSec: 10 },
+        { strokeId: b, fromSec: 8, toSec: 10 },
+      ],
+    })
+    expect([...result.selectedStrokeIds].sort()).toEqual([a, b].sort())
+    expect(host.state().selectedPart).toMatchObject({ fromSec: 6, toSec: 10 })
+    // get_state and list_strokes name the part while it is selected.
+    const told = { fromSec: 6, toSec: 10, strokeIds: [a, b] }
+    expect((await call(host, 'get_state')).painting.selectedPart).toEqual(told)
+    expect((await call(host, 'list_strokes')).selectedPart).toEqual(told)
+    // Nothing on the field changed: selecting cuts nothing.
+    expect(host.arrangement.snapshot.strokes).toHaveLength(3)
+    // A stroke of it that is moved lets go of the part: it would lie over other audio.
+    await update(host, a, { startSec: 5 })
+    expect(host.state().selectedPart).toBeNull()
+    expect((await call(host, 'get_state')).painting).not.toHaveProperty('selectedPart')
+    // For good, as on the page: undone, the stroke is where it was and no part is selected.
+    await call(host, 'undo')
+    expect(host.state().selectedPart).toBeNull()
+    // Selecting anything else lets go of a part.
+    await call(host, 'select_span', { fromSec: 6, toSec: 10 })
+    expect(host.state().selectedPart).toMatchObject({ fromSec: 6, toSec: 10 })
+    await call(host, 'select_stroke', { strokeId: a })
+    expect(host.state().selectedPart).toBeNull()
+    expect((await call(host, 'get_state')).painting).not.toHaveProperty('selectedPart')
+    expect(await call(host, 'list_strokes')).not.toHaveProperty('selectedPart')
+  })
+
+  it('selects by stroke or by sound, the strokes themselves where the times take in all of each, and refuses a part no stroke has', async () => {
+    const { host, a, b, c, other } = await field()
+    const one = await call(host, 'select_span', { fromSec: 9, toSec: 12, strokeIds: [b] })
+    expect(one.selectedPart.parts).toEqual([{ strokeId: b, fromSec: 9, toSec: 12 }])
+    expect(one.selectedStrokeIds).toEqual([b])
+    const bySound = await call(host, 'select_span', { fromSec: 0, toSec: 26, soundId: other.soundId })
+    expect(bySound.selectedPart.parts).toEqual([{ strokeId: c, fromSec: 24, toSec: 26 }])
+    // All of `a`: the stroke is selected, and there is no part.
+    const whole = await call(host, 'select_span', { fromSec: 2, toSec: 17, strokeIds: [a] })
+    expect(whole.selectedPart).toBeUndefined()
+    expect(whole.whole).toMatch(/no part/)
+    expect(whole.selectedStrokeIds).toEqual([a])
+    expect(host.state().selectedPart).toBeNull()
+    expect(await refusal(host, 'select_span', { fromSec: 21, toSec: 23 })).toMatch(/None of the strokes on the field has 50 ms or more between 21 and 23 s/)
+    expect(await refusal(host, 'select_span', { fromSec: 21, toSec: 23, strokeIds: [a] })).toMatch(/None of those strokes/)
+    expect(await refusal(host, 'select_span', { fromSec: 10, toSec: 10 })).toMatch(/toSec has to be after fromSec/)
+    expect(await refusal(host, 'select_span', { fromSec: 6, toSec: 8, strokeIds: ['nobody'] })).toMatch(/nobody/)
+  })
+
+  it('deletes a part and leaves a gap: what is left of a stroke plays what it played, and the stroke keeps its id', async () => {
+    const { host, a, b } = await field()
+    const result = await call(host, 'edit_span', { action: 'delete', fromSec: 6, toSec: 10, strokeIds: [a] })
+    expect(result).toMatchObject({ action: 'delete', part: '6 to 10 s', of: [a], removed: 1, strokes: [], total: 4 })
+    expect(places(host)).toEqual([
+      [4, 2, 0, 2],
+      [8, 12, 0, 8],
+      [10, 6, 6, 2],
+      [24, 4, 0, 14],
+    ])
+    expect(stored(host, a)).toMatchObject({ startSec: 4, durationSec: 2 })
+    expect(stored(host, b)).toMatchObject({ startSec: 8, durationSec: 12 })
+    // One undo step.
+    await call(host, 'undo')
+    expect(places(host)).toEqual([
+      [4, 12, 0, 2],
+      [8, 12, 0, 8],
+      [24, 4, 0, 14],
+    ])
+  })
+
+  it('crops strokes to the part under their own ids, and splits at both ends without taking anything off', async () => {
+    const { host, a, b } = await field()
+    const cropped = await call(host, 'edit_span', { action: 'crop', fromSec: 9, toSec: 12, strokeIds: [a, b] })
+    expect(cropped.strokes.map((each: Row) => [each.strokeId, each.startSec, each.durationSec, each.offsetSec])).toEqual([
+      [a, 9, 3, 5],
+      [b, 9, 3, 1],
+    ])
+    expect(cropped.total).toBe(3)
+    expect(await refusal(host, 'edit_span', { action: 'crop', fromSec: 9, toSec: 12, strokeIds: [a] })).toMatch(/Nothing was cropped/)
+    await call(host, 'undo')
+
+    const split = await call(host, 'edit_span', { action: 'split', fromSec: 6, toSec: 10, strokeIds: [a] })
+    expect(split.strokes).toHaveLength(1)
+    expect(split.strokes[0]).toMatchObject({ startSec: 6, durationSec: 4, offsetSec: 2 })
+    expect(split.total).toBe(5)
+    expect(stored(host, a)).toMatchObject({ startSec: 4, durationSec: 2 })
+    expect(await refusal(host, 'edit_span', { action: 'split', fromSec: 6, toSec: 10, strokeIds: [split.strokes[0].strokeId] })).toMatch(/Nothing was split/)
+  })
+
+  it('mutes, unmutes and reverses the part alone', async () => {
+    const { host, a } = await field()
+    const muted = await call(host, 'edit_span', { action: 'mute', fromSec: 6, toSec: 10, strokeIds: [a] })
+    expect(muted.strokes).toHaveLength(1)
+    const piece = muted.strokes[0].strokeId as string
+    expect(stored(host, piece)).toMatchObject({ startSec: 6, durationSec: 4, muted: true })
+    expect(host.arrangement.snapshot.strokes.filter((stroke) => stroke.muted)).toHaveLength(1)
+    // The piece is all of the part now: no cut is made, and it sounds again.
+    const unmuted = await call(host, 'edit_span', { action: 'unmute', fromSec: 6, toSec: 10, strokeIds: [piece] })
+    expect(unmuted.total).toBe(muted.total)
+    expect(stored(host, piece).muted).toBe(false)
+
+    const reversed = await call(host, 'edit_span', { action: 'reverse', fromSec: 6, toSec: 10, strokeIds: [piece] })
+    expect(reversed.strokes[0]).toMatchObject({ strokeId: piece, reversed: true })
+    expect(host.arrangement.snapshot.strokes.filter((stroke) => stroke.reversed)).toHaveLength(1)
+  })
+
+  it('duplicates the part right after itself, in place of what its sound had there on the rows it shares', async () => {
+    const { host, a, b } = await field()
+    const result = await call(host, 'edit_span', { action: 'duplicate', fromSec: 6, toSec: 10, strokeIds: [a] })
+    expect(result).toMatchObject({ action: 'duplicate', laidFromSec: 10, laidToSec: 14 })
+    // What the copy took the place of: those four seconds of `a` itself, and nothing of `b` on its other rows.
+    expect(result.tookThePlaceOf).toEqual([{ soundId: stored(host, a).sampleId, name: stored(host, a).name, row: 2, fromSec: 10, toSec: 14 }])
+    expect(result.strokes).toHaveLength(1)
+    expect(result.strokes[0]).toMatchObject({ startSec: 10, durationSec: 4, offsetSec: 2, row: 2 })
+    // `a` up to the end of the part, the part again, and what `a` had after that; `b`, on other rows, is whole.
+    expect(places(host)).toEqual([
+      [4, 6, 0, 2],
+      [8, 12, 0, 8],
+      [10, 4, 2, 2],
+      [14, 2, 10, 2],
+      [24, 4, 0, 14],
+    ])
+    expect(stored(host, b)).toMatchObject({ startSec: 8, durationSec: 12 })
+    // At the end of the piece there is no room for another.
+    const [last] = await paint(host, [{ soundId: stored(host, a).sampleId, startSec: LOOP_LENGTH_SEC - 4, durationSec: 4, row: 20 }])
+    expect(await refusal(host, 'edit_span', { action: 'duplicate', fromSec: LOOP_LENGTH_SEC - 2, toSec: LOOP_LENGTH_SEC, strokeIds: [last.strokeId] })).toMatch(
+      /the part ends where the piece does/,
+    )
+  })
+
+  it('moves the part out of its stroke, and copies it with the stroke left whole, no further than the field goes', async () => {
+    const { host, a } = await field()
+    const moved = await call(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 10, strokeIds: [a], shiftSec: 14, shiftRows: 4 })
+    expect(moved).toMatchObject({ action: 'move', wentSec: 14, wentRows: 4 })
+    expect(moved.strokes[0]).toMatchObject({ startSec: 20, durationSec: 4, offsetSec: 2, row: 6 })
+    // Rows 6 to 7 from 20 s had nothing of its sound.
+    expect(moved).not.toHaveProperty('tookThePlaceOf')
+    expect(places(host)).toEqual([
+      [4, 2, 0, 2],
+      [8, 12, 0, 8],
+      [10, 6, 6, 2],
+      [20, 4, 2, 6],
+      [24, 4, 0, 14],
+    ])
+    await call(host, 'undo')
+
+    const copied = await call(host, 'edit_span', { action: 'copy', fromSec: 6, toSec: 10, strokeIds: [a], shiftSec: LOOP_LENGTH_SEC })
+    // Asked to go the length of the piece on, it goes as far as keeps all of it inside.
+    expect(copied.wentSec).toBe(LOOP_LENGTH_SEC - 10)
+    expect(copied.strokes[0]).toMatchObject({ startSec: LOOP_LENGTH_SEC - 4, durationSec: 4, offsetSec: 2 })
+    expect(copied.heard).toBeUndefined()
+    // The stroke it came from is whole.
+    expect(stored(host, a)).toMatchObject({ startSec: 4, durationSec: 12 })
+    expect(copied.total).toBe(4)
+
+    expect(await refusal(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 10, strokeIds: [a] })).toMatch(/Give shiftSec, shiftRows or both/)
+    expect(await refusal(host, 'edit_span', { action: 'delete', fromSec: 6, toSec: 10, strokeIds: [a], shiftSec: 2 })).toMatch(/shiftSec and shiftRows are for move and copy/)
+    // Asked to go further up than the field goes, it goes to the top row; from there it has nowhere further to go.
+    const up = await call(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 10, strokeIds: [a], shiftRows: -ROOM_ROWS })
+    expect(up.wentRows).toBe(-2)
+    expect(up.strokes[0]).toMatchObject({ startSec: 6, durationSec: 4, row: 0 })
+    expect(await refusal(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 10, strokeIds: [up.strokes[0].strokeId], shiftRows: -1 })).toMatch(
+      /Nothing was moved: the part has no room to go that way/,
+    )
+  })
+
+  it('says what a part that was laid took the place of, and what the cuts made for it change, of a copy too', async () => {
+    const { host, long } = await setup()
+    // One stroke, 4 to 16 s, fading out over its last 4 s.
+    const [{ strokeId: a }] = await paint(host, [{ soundId: long.soundId, startSec: 4, durationSec: 12, row: 2, fadeOutSec: 4 }])
+    const gone = (fromSec: number, toSec: number) => [{ soundId: long.soundId, name: stored(host, a).name, row: 2, fromSec, toSec }]
+    // A copy of 6 to 8 s laid 7 s on, inside the fade: the stroke gives 13 to 15 s up, and its fade ends at the cut.
+    const copied = await call(host, 'edit_span', { action: 'copy', fromSec: 6, toSec: 8, strokeIds: [a], shiftSec: 7 })
+    expect(copied.tookThePlaceOf).toEqual(gone(13, 15))
+    expect(copied.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+    expect(places(host)).toEqual([
+      [4, 9, 0, 2],
+      [13, 2, 2, 2],
+      [15, 1, 11, 2],
+    ])
+    await call(host, 'undo')
+    // Laid before the fade, the copy still takes the place of what was there, and nothing else changes.
+    const early = await call(host, 'edit_span', { action: 'copy', fromSec: 6, toSec: 8, strokeIds: [a], shiftSec: 3 })
+    expect(early.tookThePlaceOf).toEqual(gone(9, 11))
+    expect(early).not.toHaveProperty('heard')
+    await call(host, 'undo')
+    // Moved along its own stroke it says the same, and duplicated into the fade too.
+    const moved = await call(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 8, strokeIds: [a], shiftSec: 7 })
+    expect(moved.tookThePlaceOf).toEqual(gone(13, 15))
+    expect(moved.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+    await call(host, 'undo')
+    const again = await call(host, 'edit_span', { action: 'duplicate', fromSec: 11, toSec: 13, strokeIds: [a] })
+    expect(again.tookThePlaceOf).toEqual(gone(13, 15))
+    expect(again.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+  })
+
+  it('edits a part across a repeat of the sound as one piece, however little of it lies either side', async () => {
+    const { host, short } = await setup()
+    // A short sound three times over: its first repeat starts where the sound is once through.
+    const [{ strokeId: id }] = await paint(host, [{ soundId: short.soundId, startSec: 4, durationSec: short.durationSec * 3, row: 2 }])
+    const seam = 4 + short.durationSec
+    const muted = await call(host, 'edit_span', { action: 'mute', fromSec: seam - 0.04, toSec: seam + 0.04, strokeIds: [id] })
+    expect(muted.of).toEqual([id])
+    expect(muted.strokes).toHaveLength(1)
+    expect(muted.leftOut).toBeUndefined()
+    const part = stored(host, muted.strokes[0].strokeId)
+    expect(part).toMatchObject({ muted: true, offsetSec: 0 })
+    expect(part.startSec).toBeCloseTo(seam - 0.04, 9)
+    expect(part.durationSec).toBeCloseTo(0.08, 9)
+    // It begins 40 ms before the end of the sound and comes round to its top.
+    expect(part.phaseSec).toBeCloseTo(short.durationSec - 0.04, 9)
+    expect(host.arrangement.snapshot.strokes).toHaveLength(3)
+  })
+
+  it('leaves what the person has selected as it is, unless the stroke selected went', async () => {
+    const { host, a, c } = await field()
+    await call(host, 'select_stroke', { strokeId: c })
+    await call(host, 'edit_span', { action: 'delete', fromSec: 6, toSec: 10, strokeIds: [a] })
+    expect(host.page.selectedId).toBe(c)
+    // All of `c` deleted as a part: the stroke is gone, and nothing is selected.
+    await call(host, 'edit_span', { action: 'delete', fromSec: 24, toSec: 28, strokeIds: [c] })
+    expect(storedIds(host)).not.toContain(c)
+    expect(host.page.selectedId).toBeNull()
+  })
+})
+
 describe('clear_strokes', () => {
   it('takes every stroke off and keeps the sounds their mixer rows', async () => {
     const { host, long, other } = await setup()
@@ -1637,6 +2193,134 @@ describe('select_stroke', () => {
     const before = host.arrangement.snapshot
     await call(host, 'select_stroke', { strokeId: stroke.strokeId })
     expect(host.arrangement.snapshot).toBe(before)
+  })
+
+  it('adds a stroke to what is selected with add, and names them all in the order picked', async () => {
+    const { host, long } = await setup()
+    const [a, b, c] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 2 },
+      { soundId: long.soundId, startSec: 4, durationSec: 2 },
+      { soundId: long.soundId, startSec: 8, durationSec: 2 },
+    ])
+    await call(host, 'select_stroke', { strokeId: a.strokeId })
+    expect(await call(host, 'select_stroke', { strokeId: c.strokeId, add: true })).toEqual({
+      selectedStrokeId: c.strokeId,
+      selectedStrokeIds: [a.strokeId, c.strokeId],
+    })
+    expect(await call(host, 'select_stroke', { strokeId: b.strokeId, add: true })).toEqual({
+      selectedStrokeId: b.strokeId,
+      selectedStrokeIds: [a.strokeId, c.strokeId, b.strokeId],
+    })
+    // One that is selected already is then the one picked last, and is there once.
+    expect(await call(host, 'select_stroke', { strokeId: a.strokeId, add: true })).toEqual({
+      selectedStrokeId: a.strokeId,
+      selectedStrokeIds: [c.strokeId, b.strokeId, a.strokeId],
+    })
+    expect((await call(host, 'list_strokes')).selectedStrokeIds).toEqual([c.strokeId, b.strokeId, a.strokeId])
+    expect((await call(host, 'get_state')).painting).toMatchObject({
+      selectedStrokeId: a.strokeId,
+      selectedStrokeIds: [c.strokeId, b.strokeId, a.strokeId],
+    })
+  })
+
+  it('lets the others go when a stroke is selected by itself', async () => {
+    const { host, long } = await setup()
+    const [a, b] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 2 },
+      { soundId: long.soundId, startSec: 4, durationSec: 2 },
+    ])
+    await call(host, 'select_stroke', { strokeId: a.strokeId })
+    await call(host, 'select_stroke', { strokeId: b.strokeId, add: true })
+    expect(await call(host, 'select_stroke', { strokeId: a.strokeId })).toEqual({ selectedStrokeId: a.strokeId })
+    expect((await call(host, 'list_strokes')).selectedStrokeIds).toBeUndefined()
+    // Added to nothing, a stroke is selected by itself.
+    await call(host, 'select_stroke', { strokeId: null })
+    expect(await call(host, 'select_stroke', { strokeId: b.strokeId, add: true })).toEqual({ selectedStrokeId: b.strokeId })
+  })
+})
+
+describe('merge_strokes', () => {
+  async function three(audio = true) {
+    const set = await setup()
+    const strokes = await paint(set.host, [
+      { soundId: set.long.soundId, startSec: 2, durationSec: 4, row: 6 },
+      { soundId: set.long.soundId, startSec: 8, durationSec: 4, row: 6 },
+      { soundId: set.other.soundId, startSec: 20, durationSec: 2, row: 12 },
+    ])
+    // Audio has started. The host's merge renders nothing, so the engine is asked nothing.
+    if (audio) set.host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    return { ...set, strokes }
+  }
+
+  it('makes one stroke of a take where the strokes were, and selects it', async () => {
+    const { host, strokes } = await three()
+    const [a, b, c] = strokes
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId] })
+    expect(outcome).toMatchObject({ merged: 2, place: 'kept', channel: 'joined', total: 2 })
+    expect(outcome.stroke).toMatchObject({ startSec: 2, durationSec: 10, row: 6, rows: 2 })
+    expect(storedIds(host)).toEqual([c.strokeId, outcome.stroke.strokeId].sort())
+    expect(host.page.selectedId).toBe(outcome.stroke.strokeId)
+    expect(host.log).toContain(`merge ${a.strokeId} ${b.strokeId}`)
+    // The take is a sound of its own, listed with the takes.
+    const { sounds } = await call(host, 'list_sounds', { source: 'take' })
+    expect((sounds as Row[]).map((sound) => [sound.soundId, sound.name])).toEqual([[outcome.stroke.soundId, 'Merged 1']])
+  })
+
+  it('says what of the strokes is in the audio', async () => {
+    const { host, strokes } = await three()
+    const [a, , c] = strokes
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, c.strokeId] })
+    // Two sounds on two lines: each place and each channel is printed, and the merged stroke sits in front.
+    expect(outcome).toMatchObject({ merged: 2, place: 'printed', channel: 'printed' })
+    expect(outcome.stroke).toMatchObject({ startSec: 2, row: 0, rows: 2 })
+    expect(outcome.setBack).toBeUndefined()
+    expect(outcome.liesOver).toBeUndefined()
+  })
+
+  it('is one undo step', async () => {
+    const { host, strokes } = await three()
+    const before = storedIds(host)
+    await call(host, 'merge_strokes', { strokeIds: strokes.map((stroke) => stroke.strokeId) })
+    expect(storedIds(host)).toHaveLength(1)
+    await call(host, 'undo')
+    expect(storedIds(host)).toEqual(before)
+  })
+
+  it('leaves a muted stroke where it is, and says how many stayed', async () => {
+    const { host, strokes } = await three()
+    const [a, b, c] = strokes
+    await update(host, c.strokeId, { muted: true })
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId, c.strokeId] })
+    expect(outcome).toMatchObject({ merged: 2, leftMuted: 1, total: 2 })
+    expect(storedIds(host)).toContain(c.strokeId)
+  })
+
+  it('names each stroke once', async () => {
+    const { host, strokes } = await three()
+    const [a, b] = strokes
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId, a.strokeId] })
+    expect(outcome.merged).toBe(2)
+  })
+
+  it('refuses fewer than two strokes that sound, and a stroke that is not there', async () => {
+    const { host, strokes } = await three()
+    const [a, b] = strokes
+    const before = host.arrangement.snapshot
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId] })).toContain('strokeIds')
+    expect(await refusal(host, 'merge_strokes', {})).toContain('strokeIds is required')
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId, 'region-none'] })).toContain('There is no stroke "region-none"')
+    // The same stroke twice is one stroke.
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId, a.strokeId] })).toContain('Merge takes two strokes or more')
+    expect(host.arrangement.snapshot).toBe(before)
+    await update(host, b.strokeId, { muted: true })
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId] })).toContain('a muted stroke is not merged')
+    expect(storedIds(host)).toHaveLength(3)
+  })
+
+  it('needs audio: before it has started nothing is merged', async () => {
+    const { host, strokes } = await three(false)
+    expect(await refusal(host, 'merge_strokes', { strokeIds: strokes.map((stroke) => stroke.strokeId) })).toContain('start_audio')
+    expect(storedIds(host)).toHaveLength(3)
   })
 })
 
@@ -2458,6 +3142,61 @@ describe('strokes that take chords in turn', () => {
     expect(apart.length).toBeGreaterThan(0)
   })
 
+  it('every stroke tool says what the field draws of a stroke’s passes: none for a recording, one for a sound that stays, and which sounds where they differ', async () => {
+    const { host, pad } = await chordSetup()
+    const [stroke, plain, rain] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+      { soundId: 7, startSec: 16, durationSec: 4 },
+    ])
+    // A file is a recording and says nothing of passes; a factory sound as laid has the one.
+    expect(rain).not.toHaveProperty('differentPasses')
+    expect(plain.differentPasses).toEqual({ count: 1 })
+    // Four turns and three different passes: the sound's own chord comes twice. The answer of the tool that set them says so.
+    const set = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [0, 2, 0, 3], every: 2 })
+    expect(set.strokes[0].differentPasses).toEqual({ count: 3, sounding: 1, next: 2 })
+    const listed = async () => (await call(host, 'list_strokes')).strokes as Row[]
+    const of = async (strokeId: string) => (await listed()).find((each) => each.strokeId === strokeId) as Row
+    // Counted from 1 as the pips stand: the fifth pass is on the third turn, the first chord again, with the third next.
+    for (const [pass, sounding, next] of [[1, 1, 2], [2, 1, 2], [3, 2, 1], [5, 1, 3], [7, 3, 1], [9, 1, 2]]) {
+      await call(host, 'set_pass', { pass })
+      const told = await of(stroke.strokeId)
+      expect(told.differentPasses, `pass ${pass}`).toEqual({ count: 3, sounding, next })
+      // The chord its tag names is the one that sounds.
+      expect(told.chords.onThisPass, `pass ${pass}`).toBe(told.chords.names[[0, 0, 1, 1, 2, 2, 3, 3][(pass - 1) % 8]])
+      // What the field draws is asked of the same function, for every stroke there is.
+      for (const each of host.arrangement.snapshot.strokes) {
+        const shown = marksOnPass(each, pass - 1)
+        expect((await of(each.id)).differentPasses?.count, each.name).toBe(shown?.count)
+      }
+    }
+    // An edit answers with the same words, and held on one chord the stroke plays the same every pass.
+    expect((await update(host, stroke.strokeId, { startSec: 2 })).differentPasses).toEqual({ count: 3, sounding: 1, next: 2 })
+    await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [3] })
+    expect((await of(stroke.strokeId)).differentPasses).toEqual({ count: 1 })
+  })
+
+  it('list_strokes counts a stroke’s different passes on its sound’s own lane where Realign gave it one', async () => {
+    const { host, pad, other } = await chordSetup()
+    const [, stroke] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: other.soundId, startSec: 8, durationSec: 4 },
+    ])
+    await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [0, 2], every: 1 })
+    await call(host, 'set_realign', { every: 'never' })
+    const apart: number[] = []
+    for (let pass = 1; pass <= 12; pass += 1) {
+      await call(host, 'set_pass', { pass })
+      const lanes = (await call(host, 'get_state')).realign.lanes as Row[]
+      const lane = lanes.find((each) => each.soundId === other.soundId) as Row
+      const [, listed] = (await call(host, 'list_strokes')).strokes
+      const sounding = ((lane.pass - 1) % 2) + 1
+      expect(listed.differentPasses, `pass ${pass}, its lane's pass ${lane.pass}`).toEqual({ count: 2, sounding, next: 3 - sounding })
+      if ((pass - lane.pass) % 2 !== 0) apart.push(pass)
+    }
+    expect(apart.length).toBeGreaterThan(0)
+  })
+
   it('vary_strokes keeps the chords of a stroke, and renders each of them on its new variant', async () => {
     const { host, pad, id } = await one()
     await set(host, id, { steps: [0, 2, 3], every: 2 })
@@ -2583,5 +3322,998 @@ describe('strokes that take chords in turn', () => {
     expect(stored(host, id).variant).toBe(before)
     expect(stored(host, id).chords).toEqual({ steps: [0, 2], every: 2 })
     expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+})
+
+describe('strokes played a way', () => {
+  /** The ways the model lists for a stroke of the piece, in the order it lists them. */
+  function listed(host: TestHost, strokeId: string) {
+    return waysOffered(stored(host, strokeId), { seed: host.arrangement.snapshot.seed }).families.flatMap((family) => family.ways)
+  }
+
+  /**
+   * A page for ways. `phrase` is a factory sound of many notes, with ten
+   * ways or more to be played, so that a variant that rests a note or two
+   * still has ways; sound 7 is a file, Rain, which is audio and has none.
+   */
+  async function waySetup() {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
+    const seed = host.arrangement.snapshot.seed
+    const bank = FACTORY_SAMPLES.find((each) => {
+      const stroke = { sampleId: each.id, name: each.name, url: each.url }
+      return waysOffered(stroke, { seed }).families.flatMap((family) => family.ways).length >= 10 && chordChoices(each.id).length >= 3
+    })
+    if (!bank) throw new Error('no sound of the bank has ten ways to be played and three chords to stand on')
+    const phrase = { soundId: bank.id, name: bank.name }
+    return { host, phrase, bank }
+  }
+
+  /** One stroke of the phrase, 0 to 4 s, and the first way listed for it. */
+  async function one() {
+    const context = await waySetup()
+    const [stroke] = await paint(context.host, [{ soundId: context.phrase.soundId, startSec: 0, durationSec: 4 }])
+    const id = stroke.strokeId as string
+    const [first, second] = listed(context.host, id)
+    return { ...context, id, first, second }
+  }
+
+  /** A word that says a way has `takes` passes, whatever the way has: what a stroke of a saved piece may carry. */
+  const word = (id: string, seed: number, takes = 8): StrokeWay => ({ id, seed, far: 50, order: 'in-turn', holds: 1, takes, round: Array.from({ length: takes }, (_, take) => take) })
+
+  /** Strokes of the phrase put on the field as a piece holds them, with whatever each says. */
+  function lay(host: TestHost, phrase: Row, strokes: Partial<SampleRegion>[]) {
+    const model = stored(host, host.arrangement.strokes[0].id)
+    host.arrangement.commit(
+      [...host.arrangement.strokes, ...strokes.map((says, n) => ({ ...model, id: `laid-${n}`, startSec: 8 + n, ...says }))],
+      'Paint',
+    )
+    expect(phrase.soundId).toBe(model.sampleId)
+  }
+
+  it('list_stroke_ways lists the ways with two different passes or more, family by family, and the orders', async () => {
+    const { host, id } = await one()
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'list_stroke_ways', { strokeId: id })
+    const ways = (result.families as Row[]).flatMap((family) => family.ways as Row[])
+    const model = listed(host, id)
+    expect(ways.map((way) => way.way)).toEqual(model.map((way) => way.id))
+    expect(ways.length).toBeGreaterThanOrEqual(3)
+    for (const [n, way] of ways.entries()) {
+      // How many different passes it has here, and where its round does not lead back into its first pass.
+      expect(way).toEqual({
+        way: model[n].id,
+        name: model[n].name,
+        words: model[n].words,
+        farWords: model[n].farWords,
+        far: model[n].far / 100,
+        passes: model[n].passes,
+        ...(model[n].cut ? { comesRound: false } : {}),
+      })
+      expect(way.passes).toBeGreaterThanOrEqual(2)
+      expect(way.passes).toBeLessThanOrEqual(8)
+    }
+    for (const family of result.families as Row[]) {
+      expect(family.name).toEqual(expect.any(String))
+      expect((family.ways as Row[]).length).toBeGreaterThan(0)
+    }
+    expect(result.why).toBeUndefined()
+    expect(result.way).toBeUndefined()
+    // The ways with nothing to play on these notes are named too, each with what it needs and why: with the listed ones, the whole table.
+    const held = (result.held ?? []) as Row[]
+    expect(new Set([...ways.map((way) => way.way), ...held.map((way) => way.way)])).toEqual(new Set(WAYS.map((way) => way.id)))
+    expect(ways.length + held.length).toBe(WAYS.length)
+    for (const way of held) {
+      const row = WAYS.find((each) => each.id === way.way)!
+      expect(way).toEqual({ way: row.id, name: row.name, family: row.family, words: row.words, needs: row.needs, why: expect.any(String) })
+      expect(way.why as string).not.toMatch(/\btakes?\b/i)
+    }
+    expect((result.orders as Row[]).map((order) => order.order)).toEqual(WAY_ORDERS.map((order) => order.id))
+    expect(result.holds).toEqual([...WAY_HOLD_CHOICES])
+    // Nothing changed.
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('list_stroke_ways lists the ways of a held chord for a drone of one held note, and says how many notes it is lent', async () => {
+    const host = createTestHost()
+    const drone = FACTORY_SAMPLES.find((each) => each.sound.loopCrossfadeSec && each.sound.phrase.notes.length === 1 && !each.sound.kit && each.sound.source === undefined)!
+    const [stroke] = await paint(host, [{ soundId: drone.id, startSec: 0, durationSec: 4 }])
+    const result = await call(host, 'list_stroke_ways', { strokeId: stroke.strokeId })
+    expect((result.families as Row[]).flatMap((family) => (family.ways as Row[]).map((way) => way.way))).toEqual(['rising', 'there-and-back', 'outside-in', 'staggered-entries', 'voices-come-and-go', 'unequal-rounds'])
+    expect(result.lent).toBe(3)
+    expect(result.why).toBeUndefined()
+    // A sound with notes of its own to deal is lent none, and the answer leaves the word out.
+    const { host: other, id } = await one()
+    expect((await call(other, 'list_stroke_ways', { strokeId: id })).lent).toBeUndefined()
+  })
+
+  it('list_stroke_ways answers no families and why for a stroke of audio and for one that takes chords in turn', async () => {
+    const { host, id, phrase } = await one()
+    const [rain] = await paint(host, [{ soundId: 7, startSec: 8, durationSec: 4 }])
+    const ofRain = await call(host, 'list_stroke_ways', { strokeId: rain.strokeId })
+    expect(ofRain.families).toEqual([])
+    expect(ofRain.why).toBe('"Rain" is audio: only a sound with notes of its own can be played a way.')
+    // One reason for them all is said once.
+    expect(ofRain.held).toBeUndefined()
+    const [second, third] = chordChoices(phrase.soundId).filter((step) => step !== 0)
+    await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, second, third] })
+    const ofChords = await call(host, 'list_stroke_ways', { strokeId: id })
+    expect(ofChords.families).toEqual([])
+    expect(ofChords.why).toBe(`"${phrase.name}" has chords in turn: a stroke has chords in turn or a way. Put it on one chord first.`)
+    expect(ofChords.held).toBeUndefined()
+    expect(await refusal(host, 'list_stroke_ways', { strokeId: 'nope' })).toContain('There is no stroke "nope"')
+  })
+
+  it('set_stroke_way gives strokes a way in one undo step, renders nothing twice, and says the way of each', async () => {
+    const { host, phrase, id, first } = await one()
+    const [beside, rain] = await paint(host, [
+      { soundId: phrase.soundId, startSec: 8, durationSec: 4 },
+      { soundId: 7, startSec: 16, durationSec: 4 },
+    ])
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_way', { strokeIds: [beside.strokeId, id, rain.strokeId, id], way: first.id })
+    // In the order they were named, each once.
+    expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([beside.strokeId, id])
+    const seed = host.arrangement.snapshot.seed
+    for (const stroke of result.strokes as Row[]) {
+      expect(stroke.way).toEqual({ way: first.id, name: first.name, seed, far: first.far / 100, order: 'in-turn', holdsPasses: 1, passes: first.passes })
+    }
+    expect(result.unchanged).toEqual([{ strokeId: rain.strokeId, name: 'Rain', why: '"Rain" is audio: only a sound with notes of its own can be played a way.' }])
+    // With no audio engine the way is taken, and the answer says nothing sounds.
+    expect(result.note).toBe(NOTHING_SOUNDS)
+    // The stroke keeps the word, and plays a pass for each place of the order.
+    const kept = stored(host, id)
+    expect(kept.way).toMatchObject({ id: first.id, seed, far: first.far, order: 'in-turn', holds: 1, takes: first.passes })
+    expect(strokeAudioIds(kept).length).toBeGreaterThan(1)
+    expect(strokeAudioIds(kept)).not.toContain(phrase.soundId)
+    // One step, however many strokes: undo takes the way off every one.
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Set way')
+    await call(host, 'undo')
+    expect([id, beside.strokeId].map((each) => stored(host, each).way)).toEqual([undefined, undefined])
+    await call(host, 'redo')
+    expect(stored(host, id).way).toEqual(kept.way)
+    // list_strokes says the same of it, and nothing of a way for a stroke with none.
+    const { strokes } = await call(host, 'list_strokes')
+    expect((strokes as Row[]).map((stroke) => stroke.way?.way)).toEqual([first.id, first.id, undefined])
+    // And list_stroke_ways says how many different passes that way has on the notes the stroke plays now.
+    const now = await call(host, 'list_stroke_ways', { strokeId: id })
+    expect(now.way).toEqual((result.strokes as Row[])[1].way)
+    expect(now.nowPasses).toBe(first.passes)
+  })
+
+  it('set_stroke_way changes how far, the order and the length of a place of the way a stroke has, and the seed', async () => {
+    const { host, id, first } = await one()
+    const set = await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    // The answer says the stroke's pips: one for each different pass, the first sounding and the second next.
+    expect(set.strokes[0].differentPasses).toEqual({ count: first.passes, sounding: 1, next: 2 })
+    const laidOut = await call(host, 'set_stroke_way', { strokeIds: [id], order: 'dealt', holds: 4 })
+    expect(laidOut.unchanged).toEqual([])
+    // Dealt out, each pass has the number of the pip that is lit on it: the cells of its passes and the pips say one number.
+    const dealt = stored(host, id)
+    expect(laidOut.strokes[0].differentPasses).toMatchObject({ count: marksOnPass(dealt, 0)?.count, sounding: 1 })
+    for (const cell of (await call(host, 'list_stroke_passes', { strokeId: id })).cells as Row[]) {
+      expect(cell.differentPass, `pass ${cell.fromPass}`).toBe(marksOnPass(dealt, cell.fromPass - 1)!.on + 1)
+    }
+    expect(laidOut.strokes[0].way).toMatchObject({ way: first.id, order: 'dealt', holdsPasses: 4, passes: first.passes })
+    expect(stored(host, id).way).toMatchObject({ order: 'dealt', holds: 4 })
+    // Another seed is another drawing of the same way: the passes are counted anew.
+    const seeded = await call(host, 'set_stroke_way', { strokeIds: [id], seed: 4242 })
+    const drawn = [...seeded.strokes, ...seeded.unchanged][0] as Row
+    if (seeded.strokes.length > 0) expect(drawn.way).toMatchObject({ way: first.id, seed: 4242, order: 'dealt', holdsPasses: 4 })
+    else expect(drawn.why).toContain('nothing different to play')
+    // How far is kept to hundredths, and one that is the stroke's own already changes nothing.
+    const far = stored(host, id).way!.far
+    const same = await call(host, 'set_stroke_way', { strokeIds: [id], far: far / 100 + 0.004 })
+    expect(same.strokes).toEqual([])
+    expect(same.unchanged[0].why).toBe(`"${stored(host, id).name}" is played that way already.`)
+  })
+
+  it('set_stroke_way with "another" gives the next of the listed ways, never the one a stroke has', async () => {
+    const { host, id } = await one()
+    const ids = listed(host, id).map((way) => way.id)
+    const seen: string[] = []
+    for (let press = 0; press < ids.length; press += 1) {
+      const result = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'another' })
+      expect(result.unchanged).toEqual([])
+      seen.push(result.strokes[0].way.way)
+    }
+    // Asked as many times as there are ways, it has been through every one.
+    expect([...seen].sort()).toEqual([...ids].sort())
+  })
+
+  it('set_stroke_way leaves a stroke with no way as it is for far, order, holds, seed and "none", and makes no undo step', async () => {
+    const { host, id, phrase } = await one()
+    const steps = host.arrangement.undoSteps.length
+    for (const args of [{ far: 0.5 }, { order: 'grows' }, { holds: 2 }, { seed: 9 }]) {
+      const result = await call(host, 'set_stroke_way', { strokeIds: [id], ...args })
+      expect(result.strokes).toEqual([])
+      expect(result.unchanged).toEqual([{ strokeId: id, name: phrase.name, why: `"${phrase.name}" has no way yet: say which way first.` }])
+    }
+    const off = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'none' })
+    expect(off.strokes).toEqual([])
+    expect(off.unchanged).toEqual([{ strokeId: id, name: phrase.name, why: `"${phrase.name}" has no way on it.` }])
+    const unknown = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'no-such-way' })
+    expect(unknown.unchanged[0].why).toBe('There is no way "no-such-way".')
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    expect(stored(host, id).way).toBeUndefined()
+  })
+
+  it('set_stroke_way takes the way off with "none", in one undo step', async () => {
+    const { host, id, first } = await one()
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    const steps = host.arrangement.undoSteps.length
+    const off = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'none' })
+    expect(off.unchanged).toEqual([])
+    expect(off.strokes[0].way).toBeUndefined()
+    expect(stored(host, id).way).toBeUndefined()
+    expect(strokeAudioIds(stored(host, id))).toEqual([stored(host, id).sampleId])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Take way off')
+    await call(host, 'undo')
+    expect(stored(host, id).way?.id).toBe(first.id)
+  })
+
+  it('set_stroke_way refuses what it cannot set, and sets nothing', async () => {
+    const { host, id, first } = await one()
+    const steps = host.arrangement.undoSteps.length
+    expect(await refusal(host, 'set_stroke_way', { strokeIds: [id] })).toContain('Say a way, or far, order, holds or seed')
+    expect(await refusal(host, 'set_stroke_way', { strokeIds: [id], way: 'none', holds: 2 })).toContain('Give "none" alone')
+    expect(await refusal(host, 'set_stroke_way', { strokeIds: ['nope'], way: first.id })).toContain('There is no stroke "nope"')
+    for (const bad of [{ far: 1.5 }, { holds: 0 }, { holds: 65 }, { order: 'backwards' }, { seed: -1 }, { way: '' }]) {
+      expect(await refusal(host, 'set_stroke_way', { strokeIds: [id], way: first.id, ...bad })).toContain('do not fit set_stroke_way')
+    }
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('set_stroke_way gives the strokes asked first theirs where the piece would hold more passes of ways than it may', async () => {
+    const { host, phrase, id, first, second } = await one()
+    // Strokes that say they hold passes of ways until the piece has room for the first way's and no more.
+    const full = Math.floor((MAX_WAY_PASSES - first.passes) / 8)
+    const rest = MAX_WAY_PASSES - first.passes - full * 8
+    lay(host, phrase, [
+      ...Array.from({ length: full }, (_, n) => ({ way: word(second.id, 3000 + n) })),
+      ...(rest >= 2 ? [{ way: word(second.id, 3900, rest) }] : []),
+      {},
+    ])
+    const room = MAX_WAY_PASSES - wayPassesInUse(host.arrangement.strokes)
+    expect(room).toBeGreaterThanOrEqual(first.passes)
+    expect(room).toBeLessThan(first.passes + 2)
+    const beside = host.arrangement.strokes[host.arrangement.strokes.length - 1].id
+    const steps = host.arrangement.undoSteps.length
+    // The second stroke asks for the same way at another seed: passes of its own, which the piece has no room for.
+    const given = await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    expect(given.unchanged).toEqual([])
+    const over = await call(host, 'set_stroke_way', { strokeIds: [beside], way: first.id, seed: 77 })
+    expect(over.strokes).toEqual([])
+    expect(over.unchanged).toEqual([
+      { strokeId: beside, name: phrase.name, why: `The piece holds as many passes of ways as it may (${MAX_WAY_PASSES}): remove a way from another stroke first.` },
+    ])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    // The same way at the same seed shares the first stroke's passes, and costs nothing more.
+    const shared = await call(host, 'set_stroke_way', { strokeIds: [beside], way: first.id })
+    expect(shared.unchanged).toEqual([])
+  })
+
+  it('set_stroke_way renders the audio of each pass before the stroke takes the way, and leaves a stroke changed meanwhile as it is', async () => {
+    const { host, phrase, id, first } = await one()
+    const [second] = await paint(host, [{ soundId: phrase.soundId, startSec: 8, durationSec: 4 }])
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    const asked: number[] = []
+    host.loadSample = async (sampleId) => {
+      asked.push(sampleId)
+      await rendering
+      return null
+    }
+    const setting = runTool(host, 'set_stroke_way', { strokeIds: [id, second.strokeId], way: first.id }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Still as written: the audio is not there yet.
+    expect(stored(host, id).way).toBeUndefined()
+    // Each different pass once, though two strokes play them: what the model says the stroke will play.
+    const { given } = strokesGivenWay(host.arrangement.strokes, [id], { way: first.id }, { seed: host.arrangement.snapshot.seed })
+    expect(asked).toEqual([...new Set(strokeAudioIds(given[0]))])
+    expect(asked.length).toBeGreaterThan(1)
+    // Meanwhile the person holds the second stroke on another chord: other notes than the passes were counted on.
+    const [chord] = chordChoices(phrase.soundId).filter((step) => step !== 0)
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === second.strokeId ? withChords(each, { steps: [chord], every: 1 }) : each)),
+      'Set chords',
+    )
+    rendered()
+    const outcome = await setting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect((result.strokes as Row[]).map((each) => each.strokeId)).toEqual([id])
+    expect(result.note).toBeUndefined()
+    // What was rendered is what the stroke now plays.
+    expect([...new Set(strokeAudioIds(stored(host, id)))]).toEqual(asked)
+    expect(result.unchanged).toEqual([
+      { strokeId: second.strokeId, name: phrase.name, why: 'It was changed or taken off the field while the audio of its passes was rendered.' },
+    ])
+    expect(stored(host, second.strokeId).way).toBeUndefined()
+  })
+
+  it('set_stroke_way sets none on a piece that took the field while the passes were rendered', async () => {
+    const { host, id, first } = await one()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    host.loadSample = async () => {
+      await rendering
+      return null
+    }
+    const setting = runTool(host, 'set_stroke_way', { strokeIds: [id], way: first.id }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    host.newSession()
+    rendered()
+    expect(await setting).toEqual({ ok: false, error: 'Another piece took the field while this was read, so no way was set.' })
+    expect(host.arrangement.snapshot.strokes).toEqual([])
+  })
+
+  /** The variant Again gives a stroke as it is, with the stroke left as it was. */
+  async function againGives(host: TestHost, id: string): Promise<number> {
+    const was = stored(host, id).variant
+    await call(host, 'vary_strokes', { strokeIds: [id] })
+    const variant = stored(host, id).variant
+    await call(host, 'undo')
+    expect(stored(host, id).variant).toBe(was)
+    if (variant === undefined) throw new Error('Again gave the stroke no variant')
+    return variant
+  }
+
+  /** A way listed for the stroke that still has two different passes or more on the notes of `variant`. */
+  function waySurviving(host: TestHost, id: string, variant: number) {
+    const seed = host.arrangement.snapshot.seed
+    const way = listed(host, id).find((each) => {
+      const { given } = strokesGivenWay(host.arrangement.strokes, [id], { way: each.id }, { seed })
+      return given.length === 1 && wayRecounted({ ...given[0], variant }).stroke.way !== undefined
+    })
+    if (!way) throw new Error('no listed way has two different passes on that variant')
+    return way
+  }
+
+  it('vary_strokes keeps a stroke’s way and counts its passes anew on the new variant', async () => {
+    const { host, id } = await one()
+    const variant = await againGives(host, id)
+    const way = waySurviving(host, id, variant)
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: way.id, order: 'dealt', holds: 2 })
+    const before = stored(host, id)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'vary_strokes', { strokeIds: [id] })
+    expect(result.unchanged).toEqual([])
+    const after = stored(host, id)
+    expect(after.variant).toBe(variant)
+    // What the model counts on the notes of that variant: the same way, seed, How far, order and length of a place.
+    expect(after.way).toEqual(wayRecounted({ ...before, variant }).stroke.way)
+    expect(after.way).toMatchObject({ id: way.id, seed: before.way!.seed, far: before.way!.far, order: 'dealt', holds: 2 })
+    expect(result.varied[0].way.passes).toBe(after.way!.takes)
+    expect(result.varied[0].wayTakenOff).toBeUndefined()
+    // The passes are of the new variant, not of the sound as it was played.
+    expect(strokeAudioIds(after).some((audio) => strokeAudioIds(before).includes(audio))).toBe(false)
+    // One step: undo puts the variant and the way back together.
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    await call(host, 'undo')
+    expect(stored(host, id).variant).toBe(before.variant)
+    expect(stored(host, id).way).toEqual(before.way)
+  })
+
+  it('vary_strokes takes the way off, and says so, where the new variant leaves it fewer than two different passes', async () => {
+    const { host, id } = await one()
+    // The variant Again gives this stroke, and a way that has nothing to play on its notes.
+    const variant = await againGives(host, id)
+    const seed = host.arrangement.snapshot.seed
+    const nothing = WAYS.find((way) => wayRecounted({ ...stored(host, id), variant, way: word(way.id, seed, 2) }).off !== null)
+    if (!nothing) throw new Error('every way has two different passes on that variant')
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === id ? { ...each, way: word(nothing.id, seed, 2) } : each)),
+      'Set way',
+    )
+    expect(stored(host, id).way?.id).toBe(nothing.id)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'vary_strokes', { strokeIds: [id] })
+    expect(result.unchanged).toEqual([])
+    expect(stored(host, id).variant).toBe(variant)
+    expect(stored(host, id).way).toBeUndefined()
+    expect(result.varied[0].way).toBeUndefined()
+    expect(result.varied[0].wayTakenOff).toBe(`"${stored(host, id).name}" is no longer played ${nothing.name}: on its new notes the way has fewer than two different passes.`)
+    // The variant and the way taken off are one step.
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    await call(host, 'undo')
+    expect(stored(host, id).way?.id).toBe(nothing.id)
+    expect(stored(host, id).variant).toBeUndefined()
+  })
+
+  it('vary_strokes leaves a stroke with a way as it is where the piece has no room for the passes of its new variant', async () => {
+    const { host, phrase, id } = await one()
+    const surviving = waySurviving(host, id, await againGives(host, id))
+    const other = listed(host, id).find((each) => each.id !== surviving.id)!
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: surviving.id })
+    const way = stored(host, id).way!
+    // A stroke that shares the passes, so that a change frees none, and strokes that say they hold the rest of the room.
+    const full = Math.ceil((MAX_WAY_PASSES - way.takes) / 8)
+    lay(host, phrase, [{ way }, ...Array.from({ length: full }, (_, n) => ({ way: word(other.id, 5000 + n) }))])
+    expect(wayPassesInUse(host.arrangement.strokes)).toBeGreaterThanOrEqual(MAX_WAY_PASSES)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'vary_strokes', { strokeIds: [id] })
+    expect(result.varied).toEqual([])
+    expect(result.unchanged).toEqual([
+      { strokeId: id, name: phrase.name, why: `The piece holds as many passes of ways as it may (${MAX_WAY_PASSES}): remove a way from another stroke first.` },
+    ])
+    expect(stored(host, id).variant).toBeUndefined()
+    expect(stored(host, id).way).toEqual(way)
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('set_stroke_chords leaves a stroke with a way off chords in turn and off random, and says why', async () => {
+    const { host, phrase, id, first } = await one()
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    const [second] = chordChoices(phrase.soundId).filter((step) => step !== 0)
+    const steps = host.arrangement.undoSteps.length
+    const why = `"${phrase.name}" is played ${first.name}: a stroke has a way or chords in turn. It can be put on one chord.`
+    for (const args of [{ steps: [0, second] }, { random: true }]) {
+      const result = await call(host, 'set_stroke_chords', { strokeIds: [id], ...args })
+      expect(result.strokes).toEqual([])
+      expect(result.unchanged).toEqual([{ strokeId: id, name: phrase.name, why }])
+    }
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    expect(stored(host, id).chords).toBeUndefined()
+    expect(stored(host, id).way?.id).toBe(first.id)
+  })
+
+  it('set_stroke_chords holds a stroke with a way on one chord, and counts the way anew on those notes', async () => {
+    const { host, phrase, id, first } = await one()
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    const before = stored(host, id)
+    const [chord] = chordChoices(phrase.soundId).filter((step) => step !== 0)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [chord] })
+    expect(result.unchanged).toEqual([])
+    const after = stored(host, id)
+    expect(after.chords).toEqual({ steps: [chord], every: 1 })
+    const counted = wayRecounted(withChords(before, { steps: [chord], every: 1 }))
+    expect(after.way).toEqual(counted.stroke.way)
+    if (after.way) {
+      expect(result.strokes[0].way.passes).toBe(after.way.takes)
+      // The passes are of the sound on that chord.
+      expect(strokeAudioIds(after).some((audio) => strokeAudioIds(before).includes(audio))).toBe(false)
+    } else {
+      expect(result.strokes[0].wayTakenOff).toBe(counted.off)
+    }
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    await call(host, 'undo')
+    expect(stored(host, id).way).toEqual(before.way)
+    expect(stored(host, id).chords).toBeUndefined()
+  })
+
+  it('list_stroke_passes and set_stroke_stay read the passes of a way, and another order keeps the pass a stroke stays on', async () => {
+    const { host, id, first } = await one()
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    const moving = stored(host, id)
+    const places = wayPlaces(moving.way!)!
+    expect(places[1]).not.toBe(places[0])
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes.moves).toBe(true)
+    const cells = passes.cells as Row[]
+    expect(cells[0]).toMatchObject({ fromPass: 1, toPass: 1, sounds: true, plays: wayPassWord(places[0]), differentPass: places[0] + 1 })
+    expect(cells[1]).toMatchObject({ fromPass: 2, plays: wayPassWord(places[1]), differentPass: places[1] + 1 })
+    expect(cells[0].says).toBe(`On pass 1 the stroke plays the ${wayPassWord(places[0])} of the different passes its way gives it.`)
+    expect(cells[0].chordSteps).toBeUndefined()
+
+    // Kept on the second pass of its lane: the one audio of that place, in one step.
+    const steps = host.arrangement.undoSteps.length
+    const kept = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 2 })
+    expect(kept.unchanged).toEqual([])
+    expect(kept.strokes[0].stays).toEqual({ pass: 2, plays: wayPassWord(places[1]), says: STAYS })
+    expect(kept.strokes[0].way.way).toBe(first.id)
+    expect(strokeAudioIds(stored(host, id))).toEqual([strokeAudioIds(moving)[1]])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    const while_ = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(while_.moves).toBe(false)
+    expect((while_.cells as Row[]).filter((cell) => cell.kept).every((cell) => cell.differentPass === places[1] + 1)).toBe(true)
+    expect((while_.cells as Row[]).some((cell) => cell.kept)).toBe(true)
+
+    // Another order: the same one of its different passes sounds.
+    const dealt = await call(host, 'set_stroke_way', { strokeIds: [id], order: 'dealt' })
+    expect(dealt.unchanged).toEqual([])
+    expect(strokeAudioIds(stored(host, id))).toEqual([strokeAudioIds(moving)[1]])
+    // It says the pass by the number its pip has under the new order: where the dealt list first comes to it.
+    const dealtAs = [...new Set(wayPlaces(stored(host, id).way!)!)].indexOf(places[1])
+    expect(dealt.strokes[0].stays.plays).toBe(wayPassWord(dealtAs))
+
+    // The way taken off: nothing moves the stroke, and it no longer stays.
+    const off = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'none' })
+    expect(off.strokes[0].stays).toBeUndefined()
+    expect(stayOf(stored(host, id))).toBeUndefined()
+    const still = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(still.moves).toBe(false)
+    expect(still.stays).toBeUndefined()
+    expect((still.cells as Row[]).map((cell) => cell.plays)).toEqual(['every pass'])
+  })
+})
+
+/** What a stroke that stays says of itself, and what one left to chance adds of the chance it still tells. */
+const STAYS = 'It plays this on every pass and sits none out.'
+const STAYS_OF_CHANCE = 'chance and soundsOnPasses are what it does once it moves again (set_stroke_stay with stay false).'
+
+describe('the passes of a stroke, and Stay', () => {
+  /**
+   * A page for passes. `pad` is a factory sound that can be put a third up
+   * (2), a fourth up (3) and a fourth down (-3), and sound 7 is a file, Rain,
+   * which has no chords.
+   */
+  async function passSetup() {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
+    const sounds = (await call(host, 'list_sounds', { source: 'factory' })).sounds as Row[]
+    const pad = sounds.find((sound) => [-3, 2, 3].every((step) => chordChoices(sound.soundId).includes(step)))
+    if (!pad) throw new Error('the factory bank has no sound of the chords these tests set')
+    return { host, pad }
+  }
+
+  /** One stroke of the pad, 0 to 4 s, on these chords in turn. */
+  async function turning(steps: number[] = [0, 2, 3], every = 4) {
+    const { host, pad } = await passSetup()
+    const [stroke] = await paint(host, [{ soundId: pad.soundId, startSec: 0, durationSec: 4 }])
+    const id = stroke.strokeId as string
+    await call(host, 'set_stroke_chords', { strokeIds: [id], steps, every })
+    const names = steps.map((step) => chordNameOf(pad.soundId, step, factoryShift(host.state().scale)) as string)
+    return { host, pad, id, names }
+  }
+
+  /** How many passes a stroke left to chance is looked at for one it sounds on and one it sits out. */
+  const LOOKED = 16
+
+  /**
+   * One stroke of Rain, 0 to 4 s, left to chance: it sounds on about one pass
+   * in two. Its id and the seed are said, so that which passes those are is
+   * the same on every run: `sounds` is the first pass it sounds on and `sits`
+   * the first it sits out, as the screen numbers them.
+   */
+  async function chancy() {
+    const { host, pad } = await passSetup()
+    const [stroke] = await paint(host, [{ soundId: 7, startSec: 0, durationSec: 4, chance: 0.5 }])
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === stroke.strokeId ? { ...each, id: 'rain' } : each)),
+      'Paint stroke',
+    )
+    await call(host, 'set_seed', { seed: 7 })
+    const on = soundingPasses({ id: 'rain', chance: 0.5 }, 7, LOOKED)
+    const sounds = on[0]
+    const sits = Array.from({ length: LOOKED }, (_, index) => index + 1).find((pass) => !on.includes(pass))
+    if (sounds === undefined || sits === undefined) throw new Error('with this seed the stroke sounds on every pass looked at, or on none')
+    return { host, pad, id: 'rain', on, sounds, sits }
+  }
+
+  /** The stroke as list_strokes says it. */
+  async function listed(host: TestHost, strokeId: string): Promise<Row> {
+    return ((await call(host, 'list_strokes')).strokes as Row[]).find((each) => each.strokeId === strokeId) as Row
+  }
+
+  /** Audio starts, and nothing is rendered until `rendered` is called: `asked` is the audio that was asked for. */
+  function stalled(host: TestHost) {
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    const asked: number[] = []
+    host.loadSample = async (sampleId) => {
+      asked.push(sampleId)
+      await rendering
+      return null
+    }
+    return { asked, rendered: () => rendered() }
+  }
+
+  it('list_stroke_passes says what a stroke that takes chords in turn plays on the passes it is coming to, a cell for each turn', async () => {
+    const { host, pad, id, names } = await turning([0, 2, 3])
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes).toMatchObject({ strokeId: id, name: pad.name, pass: 1, moves: true })
+    expect(passes).not.toHaveProperty('stays')
+    // Four passes on each chord: three cells, each with its passes as the screen numbers them, its chord by name and as steps.
+    expect(passes.cells).toEqual([
+      { fromPass: 1, toPass: 4, sounds: true, plays: names[0], chordSteps: 0, says: `On passes 1 to 4 the stroke plays ${names[0]}, the chord its sound is written on.` },
+      { fromPass: 5, toPass: 8, sounds: true, plays: names[1], chordSteps: 2, says: `On passes 5 to 8 the stroke plays ${names[1]}, a third up from the chord its sound is written on.` },
+      { fromPass: 9, toPass: 12, sounds: true, plays: names[2], chordSteps: 3, says: `On passes 9 to 12 the stroke plays ${names[2]}, a fourth up from the chord its sound is written on.` },
+    ])
+    // Four chords are four cells.
+    await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 2, 3, -3], every: 4 })
+    const four = (await call(host, 'list_stroke_passes', { strokeId: id })).cells as Row[]
+    expect(four.map((cell) => [cell.fromPass, cell.toPass, cell.chordSteps])).toEqual([
+      [1, 4, 0],
+      [5, 8, 2],
+      [9, 12, 3],
+      [13, 16, -3],
+    ])
+    // A chord that lasts one pass is a cell of one pass.
+    await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 2], every: 1 })
+    const single = (await call(host, 'list_stroke_passes', { strokeId: id })).cells as Row[]
+    expect(single.map((cell) => [cell.fromPass, cell.toPass, cell.says])).toEqual([
+      [1, 1, `On pass 1 the stroke plays ${names[0]}, the chord its sound is written on.`],
+      [2, 2, `On pass 2 the stroke plays ${names[1]}, a third up from the chord its sound is written on.`],
+    ])
+  })
+
+  it('list_stroke_passes starts at the pass the stroke’s lane is on: the turn it is in from where it is, then the others', async () => {
+    const { host, id, names } = await turning([0, 2, 3, -3])
+    await call(host, 'set_pass', { pass: 7 })
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes.pass).toBe(7)
+    expect((passes.cells as Row[]).map((cell) => [cell.fromPass, cell.toPass, cell.plays])).toEqual([
+      [7, 8, names[1]],
+      [9, 12, names[2]],
+      [13, 16, names[3]],
+      [17, 20, names[0]],
+    ])
+  })
+
+  it('list_stroke_passes has one cell for a stroke that plays the same on every pass, and the passes a stroke left to chance sits out', async () => {
+    const { host, pad, id, on } = await chancy()
+    const [plain] = await paint(host, [{ soundId: pad.soundId, startSec: 8, durationSec: 4 }])
+    expect(await call(host, 'list_stroke_passes', { strokeId: plain.strokeId })).toEqual({
+      strokeId: plain.strokeId,
+      name: pad.name,
+      pass: 1,
+      moves: false,
+      cells: [{ fromPass: 1, toPass: 1, sounds: true, plays: 'every pass', says: 'On every pass the stroke plays the same.' }],
+    })
+    // Left to chance: passes in a row that sound, or that sit out, are one cell, eight cells at the most, from pass 1 on.
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes).toMatchObject({ strokeId: id, name: 'Rain', pass: 1, moves: true })
+    const cells = passes.cells as Row[]
+    expect(cells.length).toBeGreaterThan(1)
+    expect(cells.length).toBeLessThanOrEqual(8)
+    let next = 1
+    for (const [index, cell] of cells.entries()) {
+      expect(cell.fromPass).toBe(next)
+      next = cell.toPass + 1
+      // A cell ends where the next pass plays otherwise.
+      if (index > 0) expect(cell.sounds).toBe(!cells[index - 1].sounds)
+      expect(cell.plays).toBe(cell.sounds ? 'plays' : 'sits out')
+      expect(cell).not.toHaveProperty('chordSteps')
+      for (let pass = cell.fromPass; pass <= Math.min(cell.toPass, LOOKED); pass += 1) expect(on.includes(pass), `pass ${pass}`).toBe(cell.sounds)
+    }
+    const out = cells.find((cell) => !cell.sounds) as Row
+    const these = out.fromPass === out.toPass ? `On pass ${out.fromPass}` : `On passes ${out.fromPass} to ${out.toPass}`
+    expect(out.says).toBe(`${these} the stroke sits out: it is left to chance, and the seed leaves it silent there.`)
+    // It reads, and changes nothing.
+    expect(await refusal(host, 'list_stroke_passes', { strokeId: 'nothing' })).toContain('There is no stroke "nothing"')
+    expect(await refusal(host, 'list_stroke_passes', {})).toContain('strokeId')
+  })
+
+  it('set_stroke_stay keeps a stroke on a pass in one undo step, and says on which pass and what it plays', async () => {
+    const { host, id, names } = await turning([0, 2, 3])
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 })
+    expect(result.unchanged).toEqual([])
+    // Pass 6 is on the second chord: the stroke is on it on every pass, the first one too.
+    expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([id])
+    expect(result.strokes[0].stays).toEqual({ pass: 6, plays: names[1], says: STAYS })
+    expect(result.strokes[0].chords).toMatchObject({ steps: [0, 2, 3], everyPasses: 4, onThisPass: names[1] })
+    // No engine here, so the answer says that nothing sounds yet.
+    expect(result.note).toBe(NOTHING_SOUNDS)
+    // The stroke keeps the pass as a number, counted from 0, beside the chords it had.
+    expect(stored(host, id).stay).toBe(5)
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2, 3], every: 4 })
+    expect(strokeAudioIds(stored(host, id))).toEqual([variantOnChord(stored(host, id).sampleId, undefined, 2)])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Stay')
+    // list_strokes says so, on whichever pass the piece is.
+    for (const pass of [1, 9]) {
+      await call(host, 'set_pass', { pass })
+      const stroke = await listed(host, id)
+      expect(stroke.stays).toEqual({ pass: 6, plays: names[1], says: STAYS })
+      expect(stroke.chords.onThisPass).toBe(names[1])
+    }
+    // Its passes are still the ones it would play if it moved, and the cell it stays on is marked.
+    await call(host, 'set_pass', { pass: 1 })
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes).toMatchObject({ moves: false, stays: { pass: 6, plays: names[1] } })
+    expect((passes.cells as Row[]).map((cell) => [cell.fromPass, cell.plays, cell.kept])).toEqual([
+      [1, names[0], undefined],
+      [5, names[1], true],
+      [9, names[2], undefined],
+    ])
+    // A pass is kept inside one round of the chords: pass 22 is the same turn as pass 10.
+    expect((await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 22 })).strokes[0].stays).toEqual({ pass: 10, plays: names[2], says: STAYS })
+    expect(stored(host, id).stay).toBe(9)
+    // Undo lets it move as it did.
+    await call(host, 'undo')
+    expect(stored(host, id).stay).toBe(5)
+    await call(host, 'undo')
+    expect(stored(host, id).stay).toBeUndefined()
+    expect(await listed(host, id)).not.toHaveProperty('stays')
+    expect((await listed(host, id)).chords.onThisPass).toBe(names[0])
+  })
+
+  it('set_stroke_stay keeps the pass that sounds now where none is said, and lets a stroke move again with stay false', async () => {
+    const { host, pad, id, names } = await turning([0, 2, 3])
+    const [second] = await paint(host, [{ soundId: pad.soundId, startSec: 8, durationSec: 4 }])
+    await call(host, 'set_stroke_chords', { strokeIds: [second.strokeId], steps: [0, 3], every: 1 })
+    await call(host, 'set_pass', { pass: 10 })
+    const steps = host.arrangement.undoSteps.length
+    // In the order they were named, each once, in one step: each on the pass its own lane is on.
+    const kept = await call(host, 'set_stroke_stay', { strokeIds: [second.strokeId, id, second.strokeId] })
+    expect((kept.strokes as Row[]).map((stroke) => [stroke.strokeId, stroke.stays])).toEqual([
+      [second.strokeId, { pass: 2, plays: names[2], says: STAYS }],
+      [id, { pass: 10, plays: names[2], says: STAYS }],
+    ])
+    expect(stored(host, id).stay).toBe(9)
+    expect(stored(host, second.strokeId).stay).toBe(1)
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Stay')
+    // On what the pass plays already there is nothing to keep: no step is taken.
+    const again = await call(host, 'set_stroke_stay', { strokeIds: [id], stay: true })
+    expect(again.strokes).toEqual([])
+    expect(again.unchanged).toEqual([{ strokeId: id, name: pad.name, why: `"${pad.name}" stays on what that pass plays already.` }])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    // stay false lets them move again: each takes its chords in turn as before.
+    const moved = await call(host, 'set_stroke_stay', { strokeIds: [id, second.strokeId], stay: false })
+    expect(moved.unchanged).toEqual([])
+    expect((moved.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([id, second.strokeId])
+    for (const stroke of moved.strokes as Row[]) expect(stroke).not.toHaveProperty('stays')
+    expect(stored(host, id).stay).toBeUndefined()
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2, 3], every: 4 })
+    expect(strokeAudioIds(stored(host, id))).toHaveLength(3)
+    expect(host.arrangement.undoSteps.length).toBe(steps + 2)
+    expect(host.arrangement.undoLabel).toBe('Let it move')
+    // A stroke that moves has nothing to be let go of.
+    const free = await call(host, 'set_stroke_stay', { strokeIds: [id], stay: false })
+    expect(free.strokes).toEqual([])
+    expect(free.unchanged).toEqual([{ strokeId: id, name: pad.name, why: `"${pad.name}" does not stay on a pass: it moves as it is.` }])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 2)
+    // Undo puts both back on their passes.
+    await call(host, 'undo')
+    expect([stored(host, id).stay, stored(host, second.strokeId).stay]).toEqual([9, 1])
+  })
+
+  it('set_stroke_stay keeps Stay through Again and other chords, and a stroke that stops moving no longer stays', async () => {
+    const { host, id, names } = await turning([0, 2, 3])
+    await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 })
+    // Again: another variant of the sound, on the pass it stays on.
+    const { varied } = await call(host, 'vary_strokes', { strokeIds: [id] })
+    expect(varied[0].stays).toEqual({ pass: 6, plays: names[1], says: STAYS })
+    expect(stored(host, id).stay).toBe(5)
+    // Other chords: it stays on the same pass, which now plays another chord.
+    const set = await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 3], every: 4 })
+    expect(set.strokes[0].stays).toEqual({ pass: 6, plays: names[2], says: STAYS })
+    expect(stored(host, id).stay).toBe(5)
+    // Each chord for eight passes: it is still on the chord it was on, counted in the longer round.
+    const longer = await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 3], every: 8 })
+    expect(longer.strokes[0].stays).toEqual({ pass: 10, plays: names[2], says: STAYS })
+    expect(stored(host, id).stay).toBe(9)
+    // With the chords off nothing about the stroke moves, and it says nothing of staying.
+    const off = await call(host, 'set_stroke_chords', { strokeIds: [id] })
+    expect(off.strokes[0]).not.toHaveProperty('stays')
+    expect(stored(host, id).stay).toBeUndefined()
+  })
+
+  it('set_stroke_stay leaves a stroke where nothing moves, and one asked to stay on a pass it sits out, as they are, and says why', async () => {
+    const { host, pad, id, sits } = await chancy()
+    const [plain] = await paint(host, [{ soundId: pad.soundId, startSec: 8, durationSec: 4 }])
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_stay', { strokeIds: [plain.strokeId, id], pass: sits })
+    expect(result.strokes).toEqual([])
+    expect(result.unchanged).toEqual([
+      { strokeId: plain.strokeId, name: pad.name, why: `"${pad.name}" plays the same on every pass: it has no pass to stay on.` },
+      { strokeId: id, name: 'Rain', why: `"Rain" sits pass ${sits} out: Stay keeps a pass it sounds on.` },
+    ])
+    // Nothing is written, and no step is taken.
+    expect(stored(host, plain.strokeId).stay).toBeUndefined()
+    expect(stored(host, id).stay).toBeUndefined()
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    // The pass that sounds now is the one meant where none is said: on a pass the stroke sits out it is refused the same.
+    await call(host, 'set_pass', { pass: sits })
+    const now = await call(host, 'set_stroke_stay', { strokeIds: [id] })
+    expect(now.unchanged).toEqual([{ strokeId: id, name: 'Rain', why: `"Rain" sits pass ${sits} out: Stay keeps a pass it sounds on.` }])
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('set_stroke_stay refuses what it cannot set, and sets nothing', async () => {
+    const { host, id } = await turning([0, 2, 3])
+    const steps = host.arrangement.undoSteps.length
+    const refused = (args: Row) => refusal(host, 'set_stroke_stay', args)
+    // A pass is kept, or the strokes are let move.
+    expect(await refused({ strokeIds: [id], pass: 6, stay: false })).toBe('Give pass to keep the strokes on it, or stay false to let them move, not both.')
+    expect(await refused({ strokeIds: ['nothing'], pass: 6 })).toContain('There is no stroke "nothing"')
+    // One stroke that is not there refuses the call for the ones that are.
+    expect(await refused({ strokeIds: [id, 'nothing'] })).toContain('There is no stroke "nothing"')
+    expect(await refused({ strokeIds: [] })).toContain('strokeIds')
+    expect(await refused({ pass: 6 })).toContain('strokeIds')
+    // A pass is a whole number from 1, as the screen numbers it.
+    for (const pass of [0, -1, 2.5, 10000, 'next']) {
+      const error = await refused({ strokeIds: [id], pass })
+      expect(error).toContain('do not fit set_stroke_stay')
+      expect(error).toContain('pass')
+    }
+    expect(stored(host, id).stay).toBeUndefined()
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('a stroke left to chance that stays sounds on every pass, and sits out its passes again once it moves', async () => {
+    const { host, id, on, sounds, sits } = await chancy()
+    // As it moves it sits the pass out, and the transport says so.
+    const before = await call(host, 'set_pass', { pass: sits })
+    expect(before.strokesLeftToChance).toBe(1)
+    expect((before.sittingOutThisPass as Row[]).map((stroke) => stroke.strokeId)).toEqual([id])
+    expect(await listed(host, id)).toMatchObject({ chance: 0.5, soundsThisPass: false, soundsOnPasses: on })
+    // Kept on a pass it sounds on. It has no chords, so it stays on what it plays and has no pass to name.
+    const kept = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: sounds })
+    expect(kept.unchanged).toEqual([])
+    expect(kept.strokes[0].stays).toEqual({ plays: 'plays', says: `${STAYS} ${STAYS_OF_CHANCE}` })
+    expect(host.arrangement.undoLabel).toBe('Stay')
+    expect(stored(host, id).stay).toBe(0)
+    // It keeps its chance, and the passes it would sound on if it moved, and sounds on the pass its seed would have it sit out.
+    expect(stored(host, id).chance).toBe(0.5)
+    expect(await listed(host, id)).toMatchObject({ chance: 0.5, soundsThisPass: true, soundsOnPasses: on, stays: { plays: 'plays' } })
+    for (const answer of [await call(host, 'set_pass', { pass: sits }), await call(host, 'set_seed')]) {
+      expect(answer.strokesLeftToChance).toBe(1)
+      expect(answer.sittingOutThisPass).toEqual([])
+    }
+    // Its cells are the passes it would play, and the ones that sound are what it stays on.
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes).toMatchObject({ pass: sits, moves: false, stays: { plays: 'plays' } })
+    for (const cell of passes.cells as Row[]) expect(cell.kept).toBe(cell.sounds ? true : undefined)
+    // Any pass it sounds on plays the same, so there is no other to keep; one it sits out is still not kept.
+    const other = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: sounds })
+    expect(other.unchanged).toEqual([{ strokeId: id, name: 'Rain', why: '"Rain" stays on what that pass plays already.' }])
+    const out = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: sits })
+    expect(out.unchanged).toEqual([{ strokeId: id, name: 'Rain', why: `"Rain" sits pass ${sits} out: Stay keeps a pass it sounds on.` }])
+    // Let move, it sits the same passes out as before.
+    const moved = await call(host, 'set_stroke_stay', { strokeIds: [id], stay: false })
+    expect(moved.strokes[0]).toMatchObject({ chance: 0.5, soundsThisPass: false, soundsOnPasses: on })
+    expect(moved.strokes[0]).not.toHaveProperty('stays')
+    expect(host.arrangement.undoLabel).toBe('Let it move')
+    expect(((await call(host, 'set_pass', { pass: sits })).sittingOutThisPass as Row[]).map((stroke) => stroke.strokeId)).toEqual([id])
+  })
+
+  it('play_stroke_pass plays the audio of the pass asked for once, beside the piece, and changes nothing', async () => {
+    const { host, pad, id, names } = await turning([0, 2, 3])
+    // Until audio has started there is nothing to hear it with.
+    expect(await refusal(host, 'play_stroke_pass', { strokeId: id, pass: 6 })).toBe(AUDIO_OFF)
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    const played: Row[] = []
+    const play = host.playSample
+    host.playSample = async (sample, fromSec) => {
+      played.push({ ...sample, fromSec })
+      await play(sample, fromSec)
+    }
+    const before = host.arrangement.serialize()
+    const steps = host.arrangement.undoSteps.length
+    const url = stored(host, id).url
+    // Pass 6 is on the second chord: its audio is the sound put a third up, under the stroke's name.
+    const third = variantOnChord(pad.soundId, undefined, 2) as number
+    expect(await call(host, 'play_stroke_pass', { strokeId: id, pass: 6 })).toEqual({
+      playing: pad.name,
+      strokeId: id,
+      pass: 6,
+      plays: names[1],
+      says: `On pass 6 the stroke plays ${names[1]}, a third up from the chord its sound is written on.`,
+    })
+    expect(played).toEqual([{ id: third, name: pad.name, url: variantUrl(url, variantOf(third)!), fromSec: 0 }])
+    expect(host.page.playingSampleId).toBe(third)
+    // The sound's own chord is the sound itself.
+    expect((await call(host, 'play_stroke_pass', { strokeId: id, pass: 1 })).plays).toBe(names[0])
+    expect(played[1]).toEqual({ id: pad.soundId, name: pad.name, url, fromSec: 0 })
+    // With no pass said it is the pass the stroke's lane is on now.
+    await call(host, 'set_pass', { pass: 10 })
+    const fourth = variantOnChord(pad.soundId, undefined, 3) as number
+    expect(await call(host, 'play_stroke_pass', { strokeId: id })).toMatchObject({ pass: 10, plays: names[2] })
+    expect(played[2].id).toBe(fourth)
+    expect(host.page.playingSampleId).toBe(fourth)
+    // Nothing in the piece changed, and the transport stands where it stood.
+    expect(host.arrangement.serialize()).toBe(before)
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    expect(host.page.transport).toBe('stopped')
+    expect(host.page.pass).toBe(9)
+    // A stroke that stays is still heard on the passes it would move to.
+    await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 })
+    expect((await call(host, 'play_stroke_pass', { strokeId: id, pass: 10 })).plays).toBe(names[2])
+    expect(played[3].id).toBe(fourth)
+    // It is heard from where the stroke enters its sound; a stroke that plays backwards, from the top.
+    await update(host, id, { offsetSec: 0.5 })
+    expect((await call(host, 'play_stroke_pass', { strokeId: id, pass: 1 })).fromSec).toBe(0.5)
+    expect(played[4]).toMatchObject({ id: pad.soundId, fromSec: 0.5 })
+    await update(host, id, { reversed: true })
+    expect(await call(host, 'play_stroke_pass', { strokeId: id, pass: 1 })).not.toHaveProperty('fromSec')
+    expect(played[5]).toMatchObject({ id: pad.soundId, fromSec: 0 })
+  })
+
+  it('play_stroke_pass refuses a pass the stroke sits out, a pass that is none, and audio that did not start', async () => {
+    const { host, id, sounds, sits } = await chancy()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    expect(await refusal(host, 'play_stroke_pass', { strokeId: id, pass: sits })).toBe(
+      `"Rain" sits pass ${sits} out: it is left to chance, and the seed leaves it silent there. list_stroke_passes says which passes it sounds on.`,
+    )
+    expect(host.page.playingSampleId).toBeNull()
+    // A pass it sounds on plays: a file has one audio, its own.
+    expect(await call(host, 'play_stroke_pass', { strokeId: id, pass: sounds })).toEqual({
+      playing: 'Rain',
+      strokeId: id,
+      pass: sounds,
+      plays: 'plays',
+      says: `On pass ${sounds} the stroke plays.`,
+    })
+    expect(host.page.playingSampleId).toBe(7)
+    expect(await refusal(host, 'play_stroke_pass', { strokeId: 'nothing' })).toContain('There is no stroke "nothing"')
+    for (const pass of [0, 2.5, 10000]) {
+      expect(await refusal(host, 'play_stroke_pass', { strokeId: id, pass })).toContain('do not fit play_stroke_pass')
+    }
+    host.stopSample()
+    host.playSample = async () => {}
+    expect(await refusal(host, 'play_stroke_pass', { strokeId: id, pass: sounds })).toBe(`Pass ${sounds} of "Rain" could not be loaded to play.`)
+  })
+
+  it('set_stroke_stay renders the audio of the pass before the stroke takes it, and of every chord before a stroke moves again', async () => {
+    const { host, pad, id, names } = await turning([0, 2, 3])
+    await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 })
+    const third = variantOnChord(pad.soundId, undefined, 2) as number
+    const fourth = variantOnChord(pad.soundId, undefined, 3) as number
+    const keeping = stalled(host)
+    const setting = runTool(host, 'set_stroke_stay', { strokeIds: [id], pass: 10 }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Still on the pass it had: the audio of the other is not there yet.
+    expect(stored(host, id).stay).toBe(5)
+    expect(strokeAudioIds(stored(host, id))).toEqual([third])
+    expect(keeping.asked).toEqual([fourth])
+    keeping.rendered()
+    const outcome = await setting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect(result.unchanged).toEqual([])
+    expect(result.strokes[0].stays).toEqual({ pass: 10, plays: names[2], says: STAYS })
+    // With an engine there the answer has no note that nothing sounds.
+    expect(result).not.toHaveProperty('note')
+    expect(stored(host, id).stay).toBe(9)
+    // What was rendered is what the stroke now plays.
+    expect(strokeAudioIds(stored(host, id))).toEqual([fourth])
+    // Let move, it plays every chord again: each is rendered first. The sound's own chord is the sound, which is there.
+    const moving = stalled(host)
+    const letting = runTool(host, 'set_stroke_stay', { strokeIds: [id], stay: false }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(stored(host, id).stay).toBe(9)
+    expect(moving.asked).toEqual([third, fourth])
+    moving.rendered()
+    expect((await letting).ok).toBe(true)
+    expect(stored(host, id).stay).toBeUndefined()
+    expect(strokeAudioIds(stored(host, id))).toEqual([pad.soundId, third, fourth])
+  })
+
+  it('set_stroke_stay leaves a stroke changed while its audio was rendered as it is, and writes nothing on another piece', async () => {
+    const { host, pad, id } = await turning([0, 2, 3])
+    await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 })
+    const keeping = stalled(host)
+    const setting = runTool(host, 'set_stroke_stay', { strokeIds: [id], pass: 10 }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Meanwhile the person lets the stroke move again.
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === id ? withStay(each, undefined) : each)),
+      'Let it move',
+    )
+    const steps = host.arrangement.undoSteps.length
+    keeping.rendered()
+    const outcome = await setting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect(result.strokes).toEqual([])
+    expect(result.unchanged).toEqual([
+      { strokeId: id, name: pad.name, why: 'It was changed or taken off the field while the audio of its pass was rendered.' },
+    ])
+    // What the person did stands: nothing was written over it, and no step was added.
+    expect(stored(host, id).stay).toBeUndefined()
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    // A piece that took the field meanwhile is not written on.
+    const again = stalled(host)
+    const late = runTool(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    host.newSession()
+    again.rendered()
+    expect(await late).toEqual({ ok: false, error: 'Another piece took the field while this was read, so no stroke was kept on a pass.' })
+    expect(host.arrangement.snapshot.strokes).toEqual([])
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
   })
 })

@@ -1,8 +1,11 @@
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
+import { Dropdown, Group, infoProps, infoText, Pill, PlainAction, Tick } from '@kieranklaassen/live-mix/react'
 
-import { Dropdown, Group, Pill, PlainAction, Tick } from '@/kit'
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
+
+import { tuningInfo } from './tuning-info'
+import type { VoiceTakes } from './use-sing'
 
 /** The playing tools' state, as the page holds it and the strip's Play block shows it. */
 export interface PlayTools {
@@ -15,12 +18,56 @@ export interface PlayTools {
   /** Kept while the lock is off: the generated chords are in this key either way. */
   scale: ScaleLock
   onScaleChange: (scale: ScaleLock) => void
+  /** The piece's tuning: where each key of the scale sounds. */
+  tuning: KeyTuningId
+  onTuningChange: (tuning: KeyTuningId) => void
   /** The notes the latch is holding. */
   latched: readonly number[]
-  /** The computer's keys play notes; off, its letters are shortcuts, as in Live. Its switch is in the top bar. */
+  /** The computer's keys play notes; off, its letters are shortcuts. Its switch is in the top bar. */
   computerKeys: boolean
   /** The notes Play this suggests, while it is shown: each one's key is marked on the keyboard. */
   shown?: readonly number[]
+  /** The voice as a thing that plays the Keys; left out where the page has no Sing to offer. */
+  voice?: PlayVoice
+}
+
+/**
+ * The voice among what plays the Keys: Sing, in the Record panel of the Mic,
+ * listening for a voice whose notes play the instrument. It is Sing's own
+ * switch, shown here too, and not a second one.
+ */
+export interface PlayVoice {
+  /** The voice plays the Keys now. */
+  on: boolean
+  /** The live input is being opened for it. */
+  busy: boolean
+  /** Audio has not started, or this station has none: there is nothing to listen with. */
+  disabled?: boolean
+  /** What Keep and Record take while the voice plays. */
+  takes: VoiceTakes
+  onChange: (on: boolean) => void
+  /** Shows Sing in the Record panel of the Mic, where the voice is set up. */
+  onSetUp: () => void
+}
+
+/** What Keep and Record take while the voice plays the Keys, as the info view and the sheet say it. */
+export const VOICE_TAKES: Record<VoiceTakes, string> = {
+  keys: 'The microphone itself is not recorded while your voice plays the Keys: Keep and Record take what the instrument played. Keep my voice too, in Sing, keeps the voice as well.',
+  first:
+    'Your voice is sung into the second input, which stays out of the Mic channel while it plays the Keys: Keep and Record take the first input without it.',
+  voice: 'Keep my voice too is on in Sing, so the microphone is kept and recorded as well as the notes.',
+}
+
+/** What the info view says of Voice, in the Play block and in the sheet of what plays the Keys. */
+export function voiceInfo({ on, disabled, takes }: Pick<PlayVoice, 'on' | 'disabled' | 'takes'>): string {
+  if (disabled) return 'Waits for the audio engine: until it runs there is no microphone to listen to. After that your voice plays the Keys: hum, sing or whistle, and each note plays the instrument.'
+  return infoText(
+    on
+      ? 'On: your voice plays the Keys. Hum, sing or whistle into the microphone and each note you settle on plays the instrument, in the key above. A press stops the listening.'
+      : 'Lets your voice play the Keys: hum, sing or whistle into the microphone and each note you settle on plays the instrument, in the key above. It opens the live input if it is off, and the first time the browser asks for the microphone. Headphones keep the instrument out of the microphone.',
+    'This is Sing, in the Record panel of the Mic: the same switch, shown here too. How notes are pulled to the key, their timing and what your vowel moves are set up there.',
+    VOICE_TAKES[takes],
+  )
 }
 
 /** What plays the Keys now, as the Play block names it, and the way to the sheet where each is set up. */
@@ -42,10 +89,11 @@ const GEAR = (
 )
 
 /**
- * The step between the note sources and the instrument, in three named groups: the key and scale,
+ * The step between the note sources and the instrument, in three named groups: the key, scale and tuning,
  * the latch and the scale lock, and what plays the Keys now, with the way to the sheet where the
- * computer's keys, MIDI and a Push are set up. The Scale tick locks the keys and MIDI to the key;
- * the generated chords are always in it.
+ * computer's keys, MIDI and a Push are set up. The voice is the one of them that is switched here:
+ * a tick after the pills. The Scale tick locks the keys and MIDI to the key; the generated chords
+ * are always in it.
  */
 export default function PlayToolsBar({
   latch,
@@ -55,7 +103,10 @@ export default function PlayToolsBar({
   unlocked,
   scale,
   onScaleChange,
+  tuning,
+  onTuningChange,
   computerKeys,
+  voice,
   from,
 }: PlayTools & { from?: PlayedFrom }) {
   return (
@@ -96,6 +147,21 @@ export default function PlayToolsBar({
             {SCALES.map(({ id, label }) => (
               <option key={id} value={id}>
                 {label}
+              </option>
+            ))}
+          </Dropdown>
+          <Dropdown
+            label="Tuning"
+            title="Tuning of the keys and of the chords"
+            value={tuning}
+            onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
+            className="al-play__tuning"
+            data-testid="scale-tuning"
+            {...infoProps('Tuning', tuningInfo(tuning))}
+          >
+            {KEY_TUNINGS.map((id) => (
+              <option key={id} value={id}>
+                {KEY_TUNING_LABELS[id]}
               </option>
             ))}
           </Dropdown>
@@ -178,6 +244,20 @@ export default function PlayToolsBar({
               >
                 Push
               </Pill>
+            )}
+            {voice && (
+              // The one of the four that is switched here: the others are lit by what is plugged in.
+              <Tick
+                on={voice.on}
+                onChange={voice.onChange}
+                disabled={voice.disabled || voice.busy}
+                aria-busy={voice.busy || undefined}
+                title={voice.on ? 'Stop your voice playing the Keys' : 'Play the Keys with your voice: sing into the microphone'}
+                data-testid="played-from-voice"
+                {...infoProps('Voice', voiceInfo(voice))}
+              >
+                Voice
+              </Tick>
             )}
           </div>
           <PlainAction

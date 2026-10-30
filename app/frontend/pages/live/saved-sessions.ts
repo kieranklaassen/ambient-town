@@ -36,6 +36,7 @@ import {
   isArrangementScore,
   madeInstrumentOf,
   sampleSourceId,
+  withoutFolders,
 } from '@/audio/arrangement-score'
 import { isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
@@ -946,7 +947,8 @@ export function packSession(
 ): Pick<SessionDraft, 'score' | 'made' | 'takes'> {
   const score = parseScore(serialized)
   return {
-    score: JSON.parse(serialized) as unknown,
+    // Without the folder a local sound was painted from: that name stays on this computer.
+    score: withoutFolders(JSON.parse(serialized) as unknown),
     made: [...madeSoundsIn(score, made), ...madeInstrumentsIn(score, made)],
     takes,
   }

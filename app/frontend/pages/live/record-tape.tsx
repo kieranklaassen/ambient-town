@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, Dropdown, Hint, infoProps, infoText, MainAction, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { Choice, Dropdown, Hint, MainAction, Says, Tick, Well } from '@/kit'
 
 import type { ModeSource } from '@/audio/live-engine'
 import { REEL_MAX_SEC, REEL_SPEED_MAX, speedSemitones } from '@/audio/reel'

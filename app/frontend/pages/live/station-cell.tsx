@@ -103,7 +103,7 @@ function StationList({ station, walk }: { station: StationNotes; walk?: Walk }) 
       </p>
       <ul data-testid="station-list">
         {listed(snapshot).map((entry) => {
-          const words = stationRow(entry, snapshot)
+          const words = stationRow(entry, snapshot, station.updater)
           return (
             <li
               key={entry.id}

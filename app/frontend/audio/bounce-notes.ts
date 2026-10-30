@@ -5,10 +5,12 @@
 // they do live, so a chord note and a latched note of one pitch share a
 // voice, and each note takes the level the page would give it. Pure.
 
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
+
 import { createChordEngine, roundOf } from './chord-player'
 import type { ChordParameters } from './chord-engine'
 import { CHORD_BEAT_SEC, chordShare } from './chords'
-import { NoteRouter, type LatchedNote } from './play-tools'
+import { EQUAL_TUNING, NoteRouter, type LatchedNote } from './play-tools'
 
 /**
  * The generated chords, round by round of the four from the piece's start
@@ -26,6 +28,11 @@ export interface BounceNotes {
    * round, or a plan that gives each round its own. Null when they do not play.
    */
   chords: ChordParameters | ChordPlan | null
+  /**
+   * The piece's tuning on its root, as the keys play in it: under By ear each
+   * chord note is tuned against the chord it starts in. Left out, Equal.
+   */
+  tuning?: KeyTuning
 }
 
 export const NO_NOTES: BounceNotes = { held: [], chords: null }
@@ -69,6 +76,10 @@ export function planNotes(
       events.push({ timeSec: clock, on: true, noteId, frequency, gain: gain ?? keyGain * share }),
     noteOff: (noteId) => events.push({ timeSec: clock, on: false, noteId, frequency: 0, gain: 0 }),
   })
+  const tuning = notes.tuning ?? EQUAL_TUNING
+  // The chord the generated chords play while a note starts, for By ear; none for the latched notes.
+  let chordRoot: number | null = null
+  router.tuning = () => ({ ...tuning, chordRoot: chordRoot ?? undefined })
   router.latch = true
   for (const { note, gain } of notes.held) router.press('latch', note, gain)
 
@@ -78,9 +89,10 @@ export function planNotes(
     const engine = createChordEngine()
     // Where the piece's time zero is on the render's clock.
     let pieceAt = 0
-    const emit = (beat: number, note: number, velocity: number, on: boolean): void => {
+    const emit = (beat: number, note: number, velocity: number, on: boolean, again = false): void => {
       clock = Math.max(0, pieceAt + beat * CHORD_BEAT_SEC)
-      if (on) router.start(note, chordShare(velocity))
+      chordRoot = engine.chordRoot
+      if (on) router.start(note, chordShare(velocity), note, 'app', again)
       else router.stop(note)
     }
     const chords = notes.chords

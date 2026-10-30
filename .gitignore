@@ -40,3 +40,5 @@ node_modules/
 /standalone/dist
 desktop/node_modules/
 desktop/build/
+# What `npm run desktop:signing` writes on the Mac that builds: the names of that Mac's certificate and notary profile.
+desktop/signing.json

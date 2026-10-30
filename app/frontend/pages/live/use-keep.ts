@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { KeepBuffer, KeepGhost, KeptNote, KeptPhrase } from '@/audio/keep-buffer'
+import { loopFromSec, loopToSec, pieceSecOf, playedLoop } from '@/audio/loop-brace'
 import { KEEP_CROSS_SEC } from '@/audio/keep-plan'
 import {
   KEEP_SOURCES,
@@ -16,7 +17,7 @@ import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
 import type { SampleItem } from './sample-library'
 import { TAKE_ROWS, phraseRow } from './take-rows'
-import { LOOP_LENGTH_SEC, ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
+import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 import { worthKeeping } from './use-live-recording'
 import { createValueStore, type ReadableValue } from './value-store'
 
@@ -36,7 +37,7 @@ export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
 
 /** What each channel is, for the picker's hint. */
 export const KEEP_SOURCE_HINTS: Record<KeepSource, string> = {
-  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own.',
+  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own. A voice that plays the Keys is kept as the notes it played, and not as the microphone beside them, unless Sing is told to keep the voice too.',
   keys: 'What the keys, a MIDI keyboard and the chords play, after the instrument\'s effects. It shows on the field as it is played, notes and sound, and lands where it shows.',
   input: 'The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows.',
   strokes: 'All painted sound, with every stroke\'s effects and room: the last pass becomes one new brush under Takes.',
@@ -297,6 +298,17 @@ export function sectionAt(
   return null
 }
 
+/**
+ * What a keep buffer or a record mode says, put on the piece's timeline. They
+ * count with the transport, from the start of the loop that plays; under a
+ * loop brace that is the brace's start (`audio/loop-brace.ts`), and where it
+ * comes onto the field each start is a time of the timeline. With no brace on
+ * these are the same seconds, and the list is handed back as it came.
+ */
+function onTimeline<T extends { startSec: number }>(placed: readonly T[]): T[] {
+  return playedLoop() ? placed.map((each) => ({ ...each, startSec: pieceSecOf(each.startSec) })) : (placed as T[])
+}
+
 /** The strokes a kept section lands as: one per pass of the loop it crossed, on one line of the field. */
 export function keptStrokes(
   phrase: KeptPhrase,
@@ -309,9 +321,9 @@ export function keptStrokes(
       sampleId: sound.sampleId,
       name: sound.name,
       url: sound.url,
-      // Moved earlier where it sounded late, as far as the start of the field.
-      startSec: Math.max(0, layer.startSec - Math.max(0, earlierSec)),
-      durationSec: Math.min(layer.durationSec, LOOP_LENGTH_SEC - layer.startSec),
+      // Moved earlier where it sounded late, as far as the start of the loop that plays: of the field, unless a loop brace is on.
+      startSec: Math.max(loopFromSec(), layer.startSec - Math.max(0, earlierSec)),
+      durationSec: Math.min(layer.durationSec, loopToSec() - layer.startSec),
       sourceDurationSec: sound.sourceDurationSec,
       row,
       rows: TAKE_ROWS,
@@ -432,7 +444,7 @@ export function useKeep(options: UseKeepOptions) {
     const made = await engine.keepBuffer({
       inputLatencySec: () => optionsRef.current.inputLatencySec(),
       onGhost: (ghosts, keeping) => {
-        heardRef.current.first = { ghosts, keeping }
+        heardRef.current.first = { ghosts: onTimeline(ghosts), keeping }
         say()
       },
     })
@@ -450,7 +462,7 @@ export function useKeep(options: UseKeepOptions) {
     const made = await engine.keepInputBuffer({
       inputLatencySec: () => optionsRef.current.inputLatencySec(),
       onGhost: (ghosts, keeping) => {
-        heardRef.current.input = { ghosts, keeping }
+        heardRef.current.input = { ghosts: onTimeline(ghosts), keeping }
         say()
       },
     })
@@ -587,7 +599,8 @@ export function useKeep(options: UseKeepOptions) {
         )
         .flatMap((one) => {
           const shaped: BroughtPhrase | null = how?.shape ? how.shape(one.phrase, one.from) : one.phrase
-          return shaped ? [{ phrase: shaped, from: one.from }] : []
+          // Cut and shaped where the transport counts; laid where that is on the piece's timeline.
+          return shaped ? [{ phrase: { ...shaped, layers: onTimeline(shaped.layers) }, from: one.from }] : []
         })
       if (phrases.length === 0) {
         const window = Math.round(rolling.windowSec)

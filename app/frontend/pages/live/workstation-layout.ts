@@ -199,7 +199,11 @@ export function statusRowsFor(form: WorkstationForm): number {
 export const MAX_HEADER_ROWS = 4
 /** Six columns of the module: room for a sample's swatch, icon, name and length. */
 export const DEFAULT_BROWSER_COLS = 12
-/** Fifteen rows: an effect standing upright, as a pedal on a board, is 300 px high (`upright-plates.ts`). */
+/**
+ * Fifteen rows: the least a chain's effects stand upright in, as pedals on a board, each 300 px high as the kit
+ * draws it (`upright-plates.ts`). It is the least a taller view gives way to in a low window, not what a chain
+ * starts with: a chain is as tall as the mix (`DEFAULT_VIEW_ROWS`), and its plates grow to that.
+ */
 export const DEFAULT_DEVICE_ROWS = 15
 
 /**
@@ -217,20 +221,29 @@ export const DEFAULT_STRIP_VIEW: BarView = 'mix'
 export const DEFAULT_MIX_ROWS = 18
 /** A head row, a row of labels, and eighteen for the blocks: four rows of scene pads four cells tall, six of sounds and cues (`perform-size.ts`). */
 export const DEFAULT_PERFORM_ROWS = 20
-/** The bar's height in rows for each view, until its divider is dragged. */
+/**
+ * The bar's height in rows for each view, until its divider is dragged. A chain has the mix's: going from the mix
+ * to a sound's chain or the Keys' and back, the bar stays as it is.
+ */
 export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
-  chain: DEFAULT_DEVICE_ROWS,
+  chain: DEFAULT_MIX_ROWS,
   mix: DEFAULT_MIX_ROWS,
   perform: DEFAULT_PERFORM_ROWS,
 }
 /**
- * A view taller than a chain gives way in a low window: until its divider is
- * dragged it has at most 44% of the shell's rows (all twenty of the perform
- * deck from a window 900 px high, eighteen at 800, seventeen at 768), and
- * never fewer than a chain's fifteen, so the field and the browser's lists
+ * A view gives way in a low window: until its divider is dragged it has at
+ * most 44% of the shell's rows (all twenty of the perform deck from a window
+ * 900 px high, eighteen at 800, seventeen at 768; the chain and the mix their
+ * eighteen from 800), and never fewer than the fifteen a chain's effects
+ * stand upright in, so the field and the browser's lists
  * keep the rest. A shell not measured yet (no rows) gives the view its own.
  */
 export const DEFAULT_BAR_SHARE = 0.44
+/** Whose height a view has: the chain and the mix share the bar's, the perform deck keeps its own. */
+export type BarHeight = 'bar' | 'perform'
+export function barHeightOf(view: StripView): BarHeight {
+  return view === 'perform' ? 'perform' : 'bar'
+}
 export function defaultViewRows(view: StripView, rowCount: number): number {
   const own = DEFAULT_VIEW_ROWS[view]
   if (rowCount <= 0) return own
@@ -238,6 +251,13 @@ export function defaultViewRows(view: StripView, rowCount: number): number {
 }
 /** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
 export const LOW_BROWSER_ROWS = 24
+/**
+ * A browser of fewer rows than this folds the head of its lists (`al-browser--folds`): the groups stand closer, the
+ * kinds are one line that scrolls, and Make a new sound gives up its sentence and, under Factory, waits behind a
+ * press. It is every pane but a very tall one: unfolded, the head leaves a pane of 52 rows the thirty rows of
+ * sounds a window 1080 high has with it folded.
+ */
+export const FOLDED_HEAD_ROWS = 52
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 
 export function isStripView(value: unknown): value is StripView {
@@ -322,6 +342,8 @@ export const BROWSER_STORAGE_KEY = 'ambient-live.browser'
 /** Whether the bottom bar is open: on a screen with the room for it, and on a small one (narrow or short), where it starts folded and the field has the rows. */
 export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
 export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
+/** Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine and the effects have its room. */
+export const RANDOMIZE_STORAGE_KEY = 'ambient-live.randomize'
 /** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
 export const NARROW_INFO_STORAGE_KEY = 'ambient-live.info-view.narrow'
 /**

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 //
-// The landing page: what a stranger is shown at the front door.
+// The landing page: what the instrument is, for whoever early access has let in.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,12 +16,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const inertia = vi.hoisted(() => ({
   page: { props: { errors: {} }, flash: {} } as { props: { errors: Record<string, string> }; flash: { notice?: string } },
   posted: [] as { url: string; data: Record<string, string> }[],
+  /** What was sent past the form, as the code of an invite link is: `refuse` is the server having sent the page back with what was wrong. */
+  sent: [] as { url: string; data: Record<string, unknown>; keepsScroll: boolean; refuse: () => void }[],
+  /** What waits for the browser to ask the server for another page. */
+  onStart: [] as (() => void)[],
 }))
 
 vi.mock('@inertiajs/react', async () => {
   const { useState } = await import('react')
   return {
     usePage: () => inertia.page,
+    router: {
+      on: (_event: 'start', heard: (event: unknown) => void) => {
+        inertia.onStart.push(() => heard({ detail: { visit: {} } }))
+        return () => {}
+      },
+      post: (url: string, data: Record<string, unknown>, options: { preserveScroll?: boolean; onError?: () => void; onFinish?: () => void }) =>
+        inertia.sent.push({
+          url,
+          data,
+          keepsScroll: options.preserveScroll === true,
+          refuse: () => {
+            options.onError?.()
+            options.onFinish?.()
+          },
+        }),
+    },
     useForm: (initial: Record<string, string>) => {
       const [data, setAll] = useState(initial)
       return {
@@ -72,8 +93,9 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
+import { takeCodeFromAddress } from '@/lib/invite-link'
 import { PLACE } from '@/lib/place'
-import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
+import { FIGURES, HEAR, HERO, INVITE, MAC_APP, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
 import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
@@ -82,6 +104,7 @@ import Welcome from '@/pages/welcome/show'
 beforeEach(() => {
   inertia.page = { props: { errors: {} }, flash: {} }
   inertia.posted = []
+  inertia.sent = []
   sound.asked = []
   sound.hushed = 0
   sound.turns = []
@@ -94,7 +117,7 @@ afterEach(() => {
 
 describe('the landing page', () => {
   it('says what the instrument is, with every section and every figure on it', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Paint sound onto a slow loop.')
     for (const section of SECTIONS) {
@@ -112,7 +135,7 @@ describe('the landing page', () => {
   })
 
   it('says each part in a few lines first, and keeps every feature folded under them', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     for (const section of SECTIONS) {
       const tiles = [...document.getElementById(section.id)!.querySelectorAll('.tile')]
@@ -125,7 +148,7 @@ describe('the landing page', () => {
   })
 
   it('is signed by who made it, at the head and at the foot, with where he works linked and counted', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     expect(screen.getByText(HERO.said)).toBeTruthy()
     const links = screen.getAllByRole('link', { name: MAKER.company }) as HTMLAnchorElement[]
@@ -140,7 +163,7 @@ describe('the landing page', () => {
   })
 
   it('leads to each section from the bar', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const links = within(screen.getByRole('navigation', { name: 'On this page' })).getAllByRole('link')
     expect(links.map((link) => link.getAttribute('href'))).toEqual(SECTIONS.map((section) => `#${section.id}`))
@@ -149,54 +172,32 @@ describe('the landing page', () => {
   // The list of the page's parts is pushed sideways on a narrow screen, so the way to the
   // public place stands outside it, in the row the name and the door are in.
   it('leads to the public place for published pieces from the bar, outside the list of its own parts', () => {
-    for (const inside of [false, true]) {
-      render(<Welcome inside={inside} />)
+    render(<Welcome />)
 
-      const bar = document.querySelector('.bar') as HTMLElement
-      const link = within(bar).getByRole('link', { name: PLACE.label })
-      expect(link.getAttribute('href')).toBe(PLACE.path)
-      expect(screen.getByRole('navigation', { name: 'On this page' }).contains(link)).toBe(false)
-      // The door is still there beside it, and still leads where it led.
-      expect(within(bar).getByRole('link', { name: inside ? INVITE.open : 'Enter code' }).getAttribute('href')).toBe(inside ? '/' : '#code')
-      cleanup()
-    }
+    const bar = document.querySelector('.bar') as HTMLElement
+    const link = within(bar).getByRole('link', { name: PLACE.label })
+    expect(link.getAttribute('href')).toBe(PLACE.path)
+    expect(screen.getByRole('navigation', { name: 'On this page' }).contains(link)).toBe(false)
+    // The door is still there beside it, and still leads where it led.
+    expect(within(bar).getByRole('link', { name: INVITE.open }).getAttribute('href')).toBe('/')
   })
 
-  it('offers a stranger the way to give a code, and one already let in the open door', () => {
-    render(<Welcome inside={false} />)
-    const field = screen.getByLabelText(INVITE.code)
-    for (const name of ['Enter code', 'Enter your code', INVITE.enter]) {
-      const link = screen.getByRole('link', { name })
-      expect(link.getAttribute('href')).toBe('#code')
-      expect(document.getElementById('code')?.contains(field)).toBe(true)
-    }
-    expect(screen.queryByRole('link', { name: INVITE.open })).toBeNull()
+  // The page is behind early access: whoever reads it has been let in, or the site asks for
+  // no code. So it asks for none itself, and has no way to sign in on it.
+  it('offers the open door, in the bar, under each invite form and at the foot, and asks for no code', () => {
+    render(<Welcome />)
 
-    cleanup()
-    render(<Welcome inside />)
-    expect(screen.getAllByRole('link', { name: INVITE.open }).every((link) => link.getAttribute('href') === '/')).toBe(true)
-    expect(screen.queryByRole('link', { name: 'Enter code' })).toBeNull()
-    expect(screen.queryByLabelText(INVITE.code)).toBeNull()
+    const doors = screen.getAllByRole('link', { name: INVITE.open })
+    expect(doors).toHaveLength(4)
+    expect(doors.every((door) => door.getAttribute('href') === '/')).toBe(true)
+    expect(document.querySelector('input[type="password"]')).toBeNull()
     expect(document.getElementById('code')).toBeNull()
-  })
-
-  it('offers a person with an account the way to sign in, beside the way to give a code', () => {
-    render(<Welcome inside={false} />)
-    const ways = screen.getAllByRole('link', { name: 'Sign in' })
-    expect(ways).toHaveLength(2)
-    for (const way of ways) {
-      expect(way.getAttribute('href')).toBe('/session/new')
-      // At the head the code is asked for in a field under the line, lower down by a link in it.
-      expect(way.closest('.invite')?.textContent).toContain('Have a code?')
-    }
-
-    cleanup()
-    render(<Welcome inside />)
-    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull()
+    expect(document.querySelector('a[href="#code"]')).toBeNull()
+    expect(document.querySelector('a[href="/session/new"]')).toBeNull()
   })
 
   it('does not say that nobody has an account, now that some people do', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const early = document.getElementById('early')!.textContent
     expect(early).not.toContain('Accounts are not open.')
@@ -204,7 +205,7 @@ describe('the landing page', () => {
   })
 
   it('explains every mark it puts on a feature, where the mark leads', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const explained = within(document.getElementById('early')!)
     for (const mark of MARKS_IN_USE) {
@@ -219,13 +220,65 @@ describe('the landing page', () => {
       expect(explained.queryByText(MARKS[mark].means)).toBeNull()
     }
   })
+
+  it('says the Mac app has no public download where the site has none, and links to none', () => {
+    for (const props of [{}, { macApp: null }]) {
+      render(<Welcome {...props} />)
+
+      const explained = within(document.getElementById('early')!)
+      expect(explained.getByText(MARKS.mac.means)).toBeTruthy()
+      expect(explained.queryByRole('link', { name: MAC_APP.download })).toBeNull()
+      expect(document.querySelector('a[href="/download"]')).toBeNull()
+      const tags = screen.getAllByRole('link', { name: MARKS.mac.label })
+      expect(tags.length).toBeGreaterThan(0)
+      for (const tag of tags) expect(tag.getAttribute('title')).toBe(MARKS.mac.means)
+      cleanup()
+    }
+  })
+
+  it('says where the Mac app is downloaded once the site has one, where the mark is explained', () => {
+    render(<Welcome macApp={{ url: '/download' }} />)
+
+    const link = within(document.getElementById('early')!).getByRole('link', { name: MAC_APP.download })
+    expect(link.getAttribute('href')).toBe('/download')
+    expect(link.parentElement!.textContent).toBe('In the Mac app. Download it.')
+    expect(link.parentElement!.tagName).toBe('DD')
+    // It is the page's one way to the download, and nothing on the page still says there is none.
+    expect(document.querySelectorAll('a[href="/download"]')).toHaveLength(1)
+    expect(document.body.innerHTML).not.toContain('no public download')
+    // A mark on a feature still leads to where it is explained, and says what it means in plain words.
+    const tags = screen.getAllByRole('link', { name: MARKS.mac.label })
+    expect(tags.length).toBeGreaterThan(0)
+    for (const tag of tags) {
+      expect(tag.getAttribute('href')).toBe('#early')
+      expect(tag.getAttribute('title')).toBe(MAC_APP.means)
+    }
+    // Every other mark means what it meant.
+    for (const mark of MARKS_IN_USE) {
+      if (mark !== 'mac') expect(within(document.getElementById('early')!).getByText(MARKS[mark].means)).toBeTruthy()
+    }
+  })
+
+  // The server keeps a rendering for each thing it hands the page, the Mac app among them
+  // (WelcomesController): the two are not the same page, and each comes out the same every time.
+  it('is rendered on the server with the way to the Mac app, or without it, by what the server said', () => {
+    const offered = renderToString(<Welcome piece={1} macApp={{ url: '/download' }} />)
+    const withheld = renderToString(<Welcome piece={1} macApp={null} />)
+
+    expect(offered).toContain('href="/download"')
+    expect(offered).not.toContain('no public download')
+    expect(withheld).not.toContain('href="/download"')
+    expect(withheld).toContain(MARKS.mac.means)
+    expect(renderToString(<Welcome piece={1} macApp={{ url: '/download' }} />)).toBe(offered)
+    expect(renderToString(<Welcome piece={1} />)).toBe(withheld)
+  })
 })
 
 describe('the town', () => {
   const town = () => within(document.getElementById('town')!)
 
   it('is a picture and a way to its own page until it is asked for: nothing of the game is fetched', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     expect(document.getElementById('perform')?.contains(document.getElementById('town'))).toBe(true)
     expect(document.querySelector('iframe')).toBeNull()
@@ -239,7 +292,7 @@ describe('the town', () => {
   })
 
   it('holds the town in a frame once it is asked for, with the town alone in it and starting by itself', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
 
@@ -253,7 +306,7 @@ describe('the town', () => {
   })
 
   it('leaves a press that asks for a tab of its own to the link', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const link = town().getByRole('link', { name: TOWN.walk })
     const taken = fireEvent.click(link, { metaKey: true })
@@ -265,7 +318,7 @@ describe('the town', () => {
   })
 
   it('is closed by its own button, which gives its turn to sound back', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
 
     fireEvent.click(town().getByRole('button', { name: TOWN.close }))
@@ -276,7 +329,7 @@ describe('the town', () => {
   })
 
   it('is closed when another of the page’s sounds starts: one thing sounds at a time', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
 
     act(() => sound.turns[0]!.end())
@@ -287,7 +340,7 @@ describe('the town', () => {
   })
 
   it('makes the frame as tall as the town in it says it is', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     fireEvent.click(town().getByRole('link', { name: TOWN.walk }))
     const frame = document.querySelector('iframe')!
     // The town's page, as much of it as the frame is fitted to: its body, and the ground the keys go to.
@@ -319,64 +372,49 @@ describe('the town', () => {
   })
 })
 
-describe('giving a code', () => {
-  it('is asked for once, as a plain form the browser can send without the page’s script', () => {
-    render(<Welcome inside={false} />)
+describe('an invite link', () => {
+  /** The page as its entry starts it: the code is read off the address first (entrypoints/welcome.tsx). */
+  function openedAt(address: string) {
+    window.history.replaceState(null, '', address)
+    takeCodeFromAddress()
+  }
 
-    const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
-    expect(field.type).toBe('password')
-    expect(field.name).toBe('password')
-    expect(field.required).toBe(true)
-    expect(field.form?.method).toBe('post')
-    expect(field.form?.getAttribute('action')).toBe('/early-access')
-    // What tells the server to send a wrong code back here, and not to the page that asks for it alone.
-    expect(new FormData(field.form!).get('from')).toBe('welcome')
-    expect(within(field.form!).getByRole('button', { name: INVITE.open })).toBeTruthy()
+  // The browser goes on to another page: a code that no page took is dropped there.
+  afterEach(() => {
+    for (const heard of inertia.onStart.splice(0)) heard()
+    window.history.replaceState(null, '', '/')
   })
 
-  it('sends the code without leaving the page', () => {
-    render(<Welcome inside={false} />)
+  // A browser that has not been let in never gets this far: it is sent to the page that asks
+  // for the code, which gives the link's (invite-link.test.tsx). This page asks for none.
+  it('leaves the address of a browser already let in, and is sent nowhere', () => {
+    openedAt('/welcome#code=a-code')
+    render(
+      <StrictMode>
+        <Welcome />
+      </StrictMode>,
+    )
 
-    const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
-    fireEvent.change(field, { target: { value: 'a code of the test’s own' } })
-    fireEvent.submit(field.form!)
-
-    expect(inertia.posted).toEqual([{ url: '/early-access', data: { password: 'a code of the test’s own', from: 'welcome' } }])
+    expect(window.location.pathname + window.location.hash).toBe('/welcome')
+    expect(inertia.sent).toEqual([])
+    expect(inertia.posted).toEqual([])
   })
 
-  it('says what was wrong with a code, on the field it was typed in, and leaves the invite alone', () => {
-    inertia.page = { props: { errors: { password: 'That is not the password.' } }, flash: {} }
-    render(<Welcome inside={false} />)
+  it('is not a part of the page: an address that names one is left as it is', () => {
+    for (const address of ['/welcome#code', '/welcome#code=', '/welcome#early']) {
+      openedAt(address)
+      render(<Welcome />)
 
-    const field = screen.getByLabelText(INVITE.code)
-    expect(field.getAttribute('aria-invalid')).toBe('true')
-    expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toBe('That is not the password.')
-    expect(screen.getAllByRole('alert')).toHaveLength(1)
-    for (const address of screen.getAllByLabelText(INVITE.label)) expect(address.getAttribute('aria-invalid')).toBeNull()
-  })
-
-  it('takes up a code typed before the script arrived', async () => {
-    const container = document.createElement('div')
-    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
-    document.body.append(container)
-    const field = container.querySelector('#code input[name="password"]') as HTMLInputElement
-    field.value = 'typed early'
-
-    let root: ReturnType<typeof hydrateRoot> | undefined
-    await act(async () => {
-      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
-    })
-    fireEvent.submit(field.form!)
-    expect(inertia.posted).toEqual([{ url: '/early-access', data: { password: 'typed early', from: 'welcome' } }])
-
-    await act(async () => root?.unmount())
-    container.remove()
+      expect(window.location.pathname + window.location.hash).toBe(address)
+      cleanup()
+    }
+    expect(inertia.sent).toEqual([])
   })
 })
 
 describe('asking for an invite', () => {
   it('is a plain form the browser can send without the page’s script', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     for (const field of screen.getAllByLabelText(INVITE.label) as HTMLInputElement[]) {
       expect(field.type).toBe('email')
@@ -389,7 +427,7 @@ describe('asking for an invite', () => {
   })
 
   it('sends the address without leaving the page', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const field = screen.getAllByLabelText(INVITE.label)[0] as HTMLInputElement
     fireEvent.change(field, { target: { value: 'someone@example.com' } })
@@ -400,7 +438,7 @@ describe('asking for an invite', () => {
 
   it('says thanks in place of the form once the server has the address', () => {
     inertia.page = { props: { errors: {} }, flash: { notice: 'You are on the list.' } }
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     expect(screen.getAllByRole('status').map((said) => said.textContent)).toEqual(['You are on the list.', 'You are on the list.'])
     expect(screen.queryByLabelText(INVITE.label)).toBeNull()
@@ -408,7 +446,7 @@ describe('asking for an invite', () => {
 
   it('says what was wrong with an address, on the field it was typed in', () => {
     inertia.page = { props: { errors: { email_address: 'That does not look like an email address.' } }, flash: {} }
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const field = screen.getAllByLabelText(INVITE.label)[0]
     expect(field.getAttribute('aria-invalid')).toBe('true')
@@ -421,21 +459,21 @@ describe('the piece on the field', () => {
   const play = () => screen.getByRole('button', { name: new RegExp(`^(${PLAYER.play}|${PLAYER.stop}|${PLAYER.loading})$`) })
 
   it('is the one the server drew, whatever whole number it sends', () => {
-    render(<Welcome inside={false} piece={1} />)
+    render(<Welcome piece={1} />)
     expect(photo().getAttribute('src')).toBe(shot(PIECES[1], 'graphite').src)
     expect(screen.getByText(pieceLine(PIECES[1]))).toBeTruthy()
 
     cleanup()
-    render(<Welcome inside={false} piece={PIECES.length + 1} />)
+    render(<Welcome piece={PIECES.length + 1} />)
     expect(photo().getAttribute('src')).toBe(shot(PIECES[1], 'graphite').src)
 
     cleanup()
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     expect(photo().getAttribute('src')).toBe(shot(PIECES[0], 'graphite').src)
   })
 
   it('asks for no sound until Play is pressed, then plays that piece round, and Stop ends it', async () => {
-    render(<Welcome inside={false} piece={1} />)
+    render(<Welcome piece={1} />)
     expect(sound.asked).toEqual([])
     expect(play().textContent).toBe(PLAYER.play)
     expect(play().getAttribute('aria-pressed')).toBe('false')
@@ -458,7 +496,7 @@ describe('the piece on the field', () => {
   })
 
   it('puts another piece on the field with Another, and plays it if one was playing', async () => {
-    render(<Welcome inside={false} piece={0} />)
+    render(<Welcome piece={0} />)
     const another = screen.getByRole('button', { name: PLAYER.another })
 
     fireEvent.click(another)
@@ -481,7 +519,7 @@ describe('the piece on the field', () => {
   })
 
   it('shows itself stopped when something else on the page takes the sound', async () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     fireEvent.click(play())
     await act(async () => sound.asked[0].arrive())
 
@@ -491,7 +529,7 @@ describe('the piece on the field', () => {
   })
 
   it('says so when the sound cannot be loaded', async () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     fireEvent.click(play())
     expect(screen.queryByText(PLAYER.failed)).toBeNull()
 
@@ -506,7 +544,7 @@ describe('the effects to hear', () => {
   const plateOf = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) })
 
   it('plays the phrase through an effect once when its plate is pressed, and lets go of it when it ends', async () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
     const effect = HEARD[0]
 
     fireEvent.click(plateOf(effect.name))
@@ -519,7 +557,7 @@ describe('the effects to hear', () => {
   })
 
   it('plays it dry, and a second press on a plate that sounds stops it', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     fireEvent.click(plateOf(HEAR.dry))
     expect(sound.asked[0].url).toBe(DRY.sound)
@@ -535,7 +573,7 @@ describe('the effects to hear', () => {
 
 describe('the themes', () => {
   it('shows the instrument in the theme that is picked, and puts the page in it', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const picker = within(screen.getByRole('group', { name: 'Theme' }))
     expect(picker.getAllByRole('button').map((button) => button.textContent)).toEqual(THEMES.map((theme) => theme.label))
@@ -562,8 +600,8 @@ describe('the themes', () => {
 
 describe('rendered on the server', () => {
   it('is the same markup each time, so a kept rendering fits every visit', () => {
-    expect(renderToString(<Welcome inside={false} piece={1} />)).toBe(renderToString(<Welcome inside={false} piece={1} />))
-    expect(renderToString(<Welcome inside={false} piece={1} />)).not.toBe(renderToString(<Welcome inside={false} piece={0} />))
+    expect(renderToString(<Welcome piece={1} />)).toBe(renderToString(<Welcome piece={1} />))
+    expect(renderToString(<Welcome piece={1} />)).not.toBe(renderToString(<Welcome piece={0} />))
     expect(waveform(11, 0.05)).toBe(waveform(11, 0.05))
     expect(waveform(11, 0.05)).not.toBe(waveform(23, 0.05))
   })
@@ -571,12 +609,12 @@ describe('rendered on the server', () => {
   it('is taken over in the browser without a word of complaint', async () => {
     const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
     const container = document.createElement('div')
-    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
+    container.innerHTML = renderToString(<Welcome piece={1} />)
     document.body.append(container)
 
     let root: ReturnType<typeof hydrateRoot> | undefined
     await act(async () => {
-      root = hydrateRoot(container, <Welcome inside={false} piece={1} />, { onRecoverableError: (error) => console.error(error) })
+      root = hydrateRoot(container, <Welcome piece={1} />, { onRecoverableError: (error) => console.error(error) })
     })
 
     expect(complaints.mock.calls).toEqual([])
@@ -587,7 +625,7 @@ describe('rendered on the server', () => {
 
   it('keeps an address typed before the script arrived, and sends that', async () => {
     const container = document.createElement('div')
-    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
+    container.innerHTML = renderToString(<Welcome piece={1} />)
     document.body.append(container)
     // The form is in the page as the server sent it, and is typed in before anything is taken over.
     const field = container.querySelector('input[name="email_address"]') as HTMLInputElement
@@ -595,7 +633,7 @@ describe('rendered on the server', () => {
 
     let root: ReturnType<typeof hydrateRoot> | undefined
     await act(async () => {
-      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
+      root = hydrateRoot(container, <Welcome piece={1} />)
     })
     // Whatever draws the page again leaves the address in the field.
     fireEvent.click(within(container).getByRole('button', { name: 'Paper' }))
@@ -609,7 +647,7 @@ describe('rendered on the server', () => {
   })
 
   it('asks for the first picture at once and the rest only as they come near', () => {
-    render(<Welcome inside={false} />)
+    render(<Welcome />)
 
     const [first, ...rest] = [...document.querySelectorAll('img')]
     expect(first.getAttribute('loading')).toBe('eager')

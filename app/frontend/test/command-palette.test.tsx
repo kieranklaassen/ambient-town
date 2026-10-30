@@ -441,9 +441,9 @@ describe('CommandPalette', () => {
     expect(resolveInfo(screen.getByTestId('command-palette-backdrop'), document.body)?.text).toContain(
       `Key: ${shortcutLabel('overlay.dismiss')}.`,
     )
-    const loop = rows().find((row) => titleOf(row) === 'Loop on or off')!
+    const loop = rows().find((row) => titleOf(row) === 'Loop the selection, or the loop on or off')!
     expect(resolveInfo(loop, document.body)).toEqual({
-      title: 'Loop on or off',
+      title: 'Loop the selection, or the loop on or off',
       text: `Enter or a press does this, and the list closes.\nKey: ${shortcutLabel('loop.toggle')}.`,
     })
     expect(undescribedControls(container)).toEqual([])
@@ -611,11 +611,23 @@ describe('usePaletteCommands', () => {
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
       onStrokeChords: vi.fn(),
+      onStrokeWay: vi.fn(),
+      onStrokeStay: vi.fn(),
+      soundInHand: 'Low drone',
+      onSoundWindow: vi.fn(),
       onStripView: vi.fn(),
       bpm: 120,
       onTempo: vi.fn(),
+      time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
+      onTimeBase: vi.fn(),
+      onSignature: vi.fn(),
+      onGrid: vi.fn(),
       loopEnabled: true,
+      braced: true,
+      onLoopWhole: vi.fn(),
       strokeSelected: true,
+      oneStrokeSelected: true,
+      partSelected: true,
       agentBusy: true,
       ...over,
     }
@@ -638,7 +650,14 @@ describe('usePaletteCommands', () => {
       'Theme: groovebox',
       'Theme: chalk',
       'Theme: mist',
+      'Effects and instruments: studio',
+      'Effects and instruments: flat',
       'Tempo: 120 bpm',
+      'Time based: read the piece in seconds',
+      'BPM based: read the piece in bars and beats, on a grid',
+      'Time signature: 4/4',
+      'Grid: the piece is read by time, and has none',
+      'Click: for a piece read by BPM',
       'Vibe: clean',
       'Vibe: tape',
       'Vibe: cassette',
@@ -648,16 +667,17 @@ describe('usePaletteCommands', () => {
       'Vibe: grit',
       'Vibe: fog',
       'Vibe: glass',
-      'Age: keep the strokes',
+      'Age: never',
       'Age: 1 row a pass',
       'Age: 2 rows a pass',
       'Age: 4 rows a pass',
-      'Realign: every pass',
-      'Realign: 10 minutes',
-      'Realign: 1 hour',
-      'Realign: 8 hours',
-      'Realign: never',
-      'Reseed',
+      'Repeats: every pass',
+      'Repeats: 10 minutes',
+      'Repeats: 1 hour',
+      'Repeats: 8 hours',
+      'Repeats: never',
+      'Loop the whole piece',
+      'New seed',
       'Brush size 1',
       'Brush size 2',
       'Brush size 3',
@@ -672,6 +692,10 @@ describe('usePaletteCommands', () => {
       'Scatter the hand onto the field',
       'New sound in the hand',
       'Chords of the selected stroke',
+      'Way the selected stroke is played',
+      'Stay: keep the selected stroke on the pass that sounds, or let it move',
+      'Clean audio: cut the sudden loud parts out of the sound in hand',
+      'Pull instrument: make an instrument of the notes in the sound in hand',
       'Show the mix in the bottom bar',
       'Show the chain in the bottom bar',
     ])
@@ -683,12 +707,13 @@ describe('usePaletteCommands', () => {
     const page = actions()
     const { result } = renderHook(() => usePaletteCommands(page))
     const list = result.current
-    byTitle(list, 'Loop on or off').run()
+    byTitle(list, 'Loop the selection, or the loop on or off').run()
     byTitle(list, 'Theme: dusk').run()
     byTitle(list, 'Vibe: cassette').run()
     byTitle(list, 'Age: 2 rows a pass').run()
-    byTitle(list, 'Realign: 1 hour').run()
-    byTitle(list, 'Reseed').run()
+    byTitle(list, 'Repeats: 1 hour').run()
+    byTitle(list, 'Loop the whole piece').run()
+    byTitle(list, 'New seed').run()
     byTitle(list, 'Brush size 3').run()
     byTitle(list, 'Show or hide the export panel').run()
     byTitle(list, 'Show or hide Publish in the export panel, where a piece is uploaded').run()
@@ -700,6 +725,8 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Scatter the hand onto the field').run()
     byTitle(list, 'New sound in the hand').run()
     byTitle(list, 'Chords of the selected stroke').run()
+    byTitle(list, 'Way the selected stroke is played').run()
+    byTitle(list, 'Stay: keep the selected stroke on the pass that sounds, or let it move').run()
     byTitle(list, 'Show the mix in the bottom bar').run()
     byTitle(list, 'Show the chain in the bottom bar').run()
     expect(page.onShortcut).toHaveBeenCalledWith('loop.toggle')
@@ -707,6 +734,8 @@ describe('usePaletteCommands', () => {
     expect(page.onVibe).toHaveBeenCalledWith('cassette')
     expect(page.onAge).toHaveBeenCalledWith(2)
     expect(page.onRealign).toHaveBeenCalledWith('1h')
+    // The way back from a loop brace: a row of its own, with no key.
+    expect(page.onLoopWhole).toHaveBeenCalledTimes(1)
     expect(page.onReseed).toHaveBeenCalledTimes(1)
     expect(page.onBrushRows).toHaveBeenCalledWith(3)
     // The panel, its Publish page, and that page turned to the public place: one handler each.
@@ -717,6 +746,10 @@ describe('usePaletteCommands', () => {
     expect(page.onStopAgent).toHaveBeenCalledTimes(1)
     // The stroke's menu, where its chords are set: it has no key, so Find is how the keyboard gets there.
     expect(page.onStrokeChords).toHaveBeenCalledTimes(1)
+    // The same menu on its Way part: no key either.
+    expect(page.onStrokeWay).toHaveBeenCalledTimes(1)
+    // Stay on the pass that sounds, for the selected stroke: no key either.
+    expect(page.onStrokeStay).toHaveBeenCalledTimes(1)
     expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
   })
 
@@ -735,12 +768,58 @@ describe('usePaletteCommands', () => {
     expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
   })
 
+  it('opens the sound in hand in Clean and in Pull instrument, found by what a person calls them, and waits for a sound', () => {
+    const page = actions()
+    const { result, rerender } = renderHook((handed: PaletteActions) => usePaletteCommands(handed), { initialProps: page })
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    expect(found('clean audio')[0]).toBe('sound.clean')
+    for (const typed of ['cleaner', 'cough', 'scissors']) expect(found(typed), typed).toContain('sound.clean')
+    expect(found('pull instrument')[0]).toBe('sound.pull')
+    for (const typed of ['create instrument', 'make instrument', 'sampler']) expect(found(typed), typed).toContain('sound.pull')
+    const clean = result.current.find((entry) => entry.id === 'sound.clean')!
+    const pull = result.current.find((entry) => entry.id === 'sound.pull')!
+    expect([clean.group, pull.group, clean.disabled, pull.disabled]).toEqual(['Sounds', 'Sounds', false, false])
+    clean.run()
+    pull.run()
+    expect(vi.mocked(page.onSoundWindow).mock.calls).toEqual([['clean'], ['pull']])
+    // With no stroke selected and no brush there is no sound in hand to open.
+    rerender(actions({ soundInHand: null }))
+    expect(result.current.filter((entry) => entry.id.startsWith('sound.')).map((entry) => entry.disabled)).toEqual([true, true])
+  })
+
   it('finds the stroke\'s chords by what they are called and by what they do', () => {
     const { result } = renderHook(() => usePaletteCommands(actions()))
     const found = (typed: string) =>
       searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
     for (const typed of ['chords', 'progression', 'harmony', 'right click']) expect(found(typed), typed).toContain('stroke.chords')
     expect(found('chords of the selected stroke')).toEqual(['stroke.chords'])
+  })
+
+  it('finds the way a stroke is played by what it is called and by what it does, and has no key for it', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const row = result.current.find((entry) => entry.id === 'stroke.way')!
+    expect(row).toMatchObject({ title: 'Way the selected stroke is played', group: 'Editing' })
+    expect(row.keys).toBeUndefined()
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    for (const typed of ['way', 'ways of playing', 'arpeggio', 'another way', 'how far', 'generator']) expect(found(typed), typed).toContain('stroke.way')
+    expect(found('way the selected stroke is played')).toEqual(['stroke.way'])
+  })
+
+  it('finds the way back from a loop brace by what a person would call it: a row of its own, with no key', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const row = result.current.find((entry) => entry.id === 'loop.whole')!
+    expect(row).toMatchObject({ title: 'Loop the whole piece', group: 'Transport' })
+    // It has no key of its own: Find and a double-click on the brace are the ways to it.
+    expect(row.keys).toBeUndefined()
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    for (const typed of ['loop the whole piece', 'whole piece', 'reset loop', 'entire piece']) expect(found(typed), typed).toEqual(['loop.whole'])
+    // "brace" and "loop" are the key's row first, which puts the brace somewhere, and then the way back.
+    expect(found('brace')).toEqual(['loop.toggle', 'loop.whole'])
+    expect(found('loop').slice(0, 2)).toEqual(['loop.toggle', 'loop.whole'])
+    expect(found('loop selection')[0]).toBe('loop.toggle')
   })
 
   it('leads "upload" and "publish" to the Publish page first, among every place the page lists', () => {
@@ -766,35 +845,74 @@ describe('usePaletteCommands', () => {
     const second = actions()
     rerender(second)
     expect(result.current).toBe(list)
-    byTitle(list, 'Reseed').run()
+    byTitle(list, 'New seed').run()
     expect(first.onReseed).not.toHaveBeenCalled()
     expect(second.onReseed).toHaveBeenCalledTimes(1)
   })
 
-  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off, Stop with the agent at rest', () => {
+  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off, the whole piece with no brace, Stop with the agent at rest', () => {
+    // Read by BPM, so the grid's rows have a grid to set: read by time they are dimmed too, which the next test is about.
+    const time: PaletteActions['time'] = { by: 'bpm', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } }
     const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
-      initialProps: actions(),
+      initialProps: actions({ time }),
     })
     const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
     expect(off(result.current)).toEqual([])
-    rerender(actions({ strokeSelected: false }))
+    rerender(actions({ time, strokeSelected: false, oneStrokeSelected: false }))
     expect(off(result.current)).toEqual([
       'Mute or unmute the selected stroke',
       'Reverse the selected stroke',
-      'Copy the selected stroke',
-      'Cut the selected stroke',
+      'Quantize the selected stroke to the grid',
+      'Copy the selected strokes, or the selected part',
+      'Cut the selected strokes, or the selected part',
+      'Merge the selected strokes into one',
       'Chords of the selected stroke',
+      'Way the selected stroke is played',
+      'Stay: keep the selected stroke on the pass that sounds, or let it move',
     ])
-    rerender(actions({ loopEnabled: false }))
+    // The way a stroke is played is one stroke's: with two selected the rest is there, and the way is not.
+    rerender(actions({ time, strokeSelected: true, oneStrokeSelected: false }))
+    expect(off(result.current)).toEqual(['Way the selected stroke is played'])
+    // Crop is about a part of strokes: with strokes selected and no part there is nothing for it.
+    rerender(actions({ time, partSelected: false }))
+    expect(off(result.current)).toEqual(['Crop to the selected part'])
+    rerender(actions({ time, loopEnabled: false }))
     expect(off(result.current)).toEqual([
-      'Realign: every pass',
-      'Realign: 10 minutes',
-      'Realign: 1 hour',
-      'Realign: 8 hours',
-      'Realign: never',
+      'Repeats: every pass',
+      'Repeats: 10 minutes',
+      'Repeats: 1 hour',
+      'Repeats: 8 hours',
+      'Repeats: never',
     ])
-    rerender(actions({ agentBusy: false }))
+    // The whole piece is somewhere to go back to only from a loop brace: with none, and on a page that says nothing of one.
+    rerender(actions({ time, braced: false }))
+    expect(off(result.current)).toEqual(['Loop the whole piece'])
+    rerender(actions({ time, braced: undefined, onLoopWhole: undefined }))
+    expect(off(result.current)).toEqual(['Loop the whole piece'])
+    // A page with no way back takes the row as nothing, where it is run all the same.
+    expect(() => byTitle(result.current, 'Loop the whole piece').run()).not.toThrow()
+    rerender(actions({ time, agentBusy: false }))
     expect(off(result.current)).toEqual(['Stop the agent'])
+  })
+
+  it('dims the grid\'s rows while the piece is read by time, which has no grid', () => {
+    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), { initialProps: actions() })
+    const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
+    expect(off(result.current)).toEqual([
+      'Quantize the selected stroke to the grid',
+      'Narrower grid',
+      'Wider grid',
+      'Triplet grid on or off',
+      'Snap to grid on or off',
+      'Grid: the piece is read by time, and has none',
+      'Click: for a piece read by BPM',
+    ])
+    rerender(actions({ time: { by: 'bpm', signature: { beats: 3, unit: 4 }, grid: { step: '1/8', triplet: true, snap: false } } }))
+    expect(off(result.current)).toEqual([])
+    const titles = result.current.map((entry) => entry.title)
+    expect(titles).toContain('Time signature: 3/4')
+    expect(titles).toContain('Grid: 1/8T, snap off')
+    expect(titles).toContain('Click on: a tick on every count while it plays')
   })
 })
 
@@ -818,11 +936,21 @@ describe('the tempo, set in Find', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      onStrokeWay: nothing,
+      onStrokeStay: nothing,
+      soundInHand: null,
+      onSoundWindow: nothing,
       onStripView: nothing,
       bpm: 120,
       onTempo: vi.fn(),
+      time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
+      onTimeBase: vi.fn(),
+      onSignature: vi.fn(),
+      onGrid: vi.fn(),
       loopEnabled: true,
       strokeSelected: false,
+      oneStrokeSelected: false,
+      partSelected: false,
       ...over,
     }
   }

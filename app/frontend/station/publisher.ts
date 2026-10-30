@@ -14,6 +14,9 @@
 // entries are not sent, and each entry says which one it follows, so a remote
 // can tell a number it was never to get from one it missed.
 //
+// The folder a local sound was painted from stays here too: its entries go
+// out without that name, and so does the piece.
+//
 // The line promises a remote nothing it did not hear, so a remote asks: with
 // the epoch and the number it holds it is sent the entries since from the
 // log, and the piece whole when that is too many or the epoch is another.
@@ -27,11 +30,10 @@
 // With no remote following, nothing is sent at all: a station on its own
 // would otherwise put every move of a fader on the relay for nobody.
 
-import { isOperation, type LogEntry, type Operation } from '@kieranklaassen/live-mix'
+import { isOperation, type LogEntry } from '@kieranklaassen/live-mix'
 
 import { stationAuthorId, type Arrangement, type BeatsDelta, type StationEditResult } from '@/pages/live/arrangement'
-import { withoutPluginStates } from '@/pages/live/arrangement-storage'
-import { pieceDigest, pieceForLine } from './digest'
+import { digestForLine, opForLine, pieceForLine } from './digest'
 import { pack, type Arrival, type Back, type Entry, type Need, type NoWhy, type Op, type Unnumbered, type Wire } from './wire'
 
 /** A remote this many entries behind, or more, is sent the piece whole. */
@@ -142,7 +144,7 @@ export class Publisher {
   stands(): Standing {
     const { current: epoch, published: seq } = this
     if (!this.digest || this.digest.epoch !== epoch || this.digest.seq !== seq) {
-      this.digest = { epoch, seq, digest: pieceDigest(this.arrangement.score) }
+      this.digest = { epoch, seq, digest: digestForLine(this.arrangement.score) }
     }
     return { ...this.digest }
   }
@@ -201,9 +203,8 @@ export class Publisher {
       epoch: this.current,
       seq: entry.seq,
       after,
-      // A chain made again on another strip (a merge, a split) declares its devices with what their plug-ins
-      // hold: megabytes at times, which the line drops and no remote uses. The piece that goes whole leaves it out too.
-      op: withoutPluginStates(entry.op) as Operation,
+      // Without what a plug-in holds and without a folder's name, as the piece that goes whole is.
+      op: opForLine(entry.op),
       entryKind: entry.kind,
       label: entry.label ?? null,
       echo: this.echoes.get(entry.seq) ?? null,

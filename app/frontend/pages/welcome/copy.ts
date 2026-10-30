@@ -25,6 +25,17 @@ export const MARKS: Record<Mark, { label: string; means: string }> = {
 
 export const MARK_ORDER: Mark[] = ['mac', 'account', 'key', 'untried', 'soon', 'next']
 
+/**
+ * What the Mac app's mark means to a visitor who can have the app: the server says where it
+ * is downloaded (`macApp`), and where the marks are explained the words lead there.
+ */
+export const MAC_APP = { means: 'In the Mac app.', download: 'Download it' }
+
+/** What a mark means, as plain words: for the Mac app's, by whether this visitor can download it. */
+export function meaning(mark: Mark, macApp: boolean): string {
+  return mark === 'mac' && macApp ? MAC_APP.means : MARKS[mark].means
+}
+
 export interface Feature {
   name: string
   text: string
@@ -111,11 +122,6 @@ export const INVITE = {
   button: 'Ask for an invite',
   sending: 'Asking',
   note: 'Your address is kept to send you an invite, and for nothing else.',
-  code: 'Have a code?',
-  codePlaceholder: 'Your code',
-  enter: 'Enter it',
-  account: 'Have an account?',
-  signIn: 'Sign in',
   open: 'Open Ambient Town',
 }
 
@@ -192,11 +198,15 @@ export const INSTRUMENTS = [
   'Atmosphere',
   'Aurora',
   'Bells',
+  'Binaural',
   'Bow',
+  'Breath Pacer',
   'Chamber Strings',
   'Choir',
   'Chord Harp',
   'Clarinet',
+  'Club Kit',
+  'Coloured Noise',
   'Drone',
   'Droplets',
   'Drum Kit',
@@ -216,6 +226,7 @@ export const INSTRUMENTS = [
   'Harp',
   'Horns',
   'Ice',
+  'Isochronic',
   'Ladder Bass',
   'Magnet Piano',
   'Mallets',
@@ -228,6 +239,7 @@ export const INSTRUMENTS = [
   'Sampler',
   'Shortwave',
   'Staircase',
+  'Still Point',
   'String Bass',
   'String Machine',
   'Sub Bass',
@@ -235,6 +247,7 @@ export const INSTRUMENTS = [
   'Tape Orchestra',
   'Thesis',
   'Tine',
+  'Twin Bars',
   'Wavetable',
   'West Coast',
   'Wind Harp',
@@ -246,22 +259,23 @@ export const INSTRUMENTS = [
 export const EFFECTS: NameList[] = [
   {
     title: 'Reverb',
-    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Fog', 'Convolver reverb'],
+    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Bowls', 'Fog', 'Haze', 'Spiral', 'Convolver reverb'],
   },
   {
     title: 'Delay',
-    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Skipping Stone'],
+    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Prism', 'Skipping Stone'],
   },
   {
     title: 'Texture',
-    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Falling', 'Generations', 'Glints', 'Melt'],
+    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Common Tones', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Sift', 'Sine Shadow', 'Stretch', 'Underwater', 'Vessel', 'Weather'],
   },
-  { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter'] },
-  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo'] },
-  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer'] },
-  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell'] },
-  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator'] },
-  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Distance'] },
+  { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter', 'Size', 'Stops', 'Warp'] },
+  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Band Pulse', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring', 'Winding Down'] },
+  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Imprint', 'Overtone Singer', 'Scale Filter'] },
+  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell', 'Lift', 'Reveal', 'Gate'] },
+  { title: 'Voice repair', names: ['De-hum', 'De-click', 'De-plosive', 'De-noise', 'De-reverb', 'De-ess'] },
+  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator', 'Howl'] },
+  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Around', 'Distance', 'Ear Shift', 'Spread'] },
 ]
 
 export const SCALES = ['Major', 'Minor', 'Dorian', 'Lydian', 'Mixolydian', 'Major pentatonic', 'Minor pentatonic', 'Hirajoshi', 'In sen', 'Whole tone']
@@ -274,22 +288,22 @@ export const VIBES = ['Clean', 'Tape', 'Cassette', 'Dust', 'Radio', 'Crunch', 'G
  */
 export const COUNTS = {
   /** Sounds in the bank, before any pack. */
-  bankSounds: 244,
+  bankSounds: 325,
   /** What a pack holds of each kind: sounds, presets and effect chains. */
   inAPack: 100,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1108,
+  bankPresets: 1308,
   /** Effect chains in the bank. */
-  bankChains: 243,
+  bankChains: 364,
   /** The presets the effects have between them. */
-  effectPresets: 1025,
+  effectPresets: 1595,
   /** The effects whose display has points to drag. */
-  dragged: 72,
+  dragged: 105,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 200,
+  toolsOver: 230,
 }
 
 const packs = PACKS.length
@@ -382,8 +396,8 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Vibe', text: 'One choice for the sound of the whole piece, faded in from clean: Tape, Cassette, Dust, Radio, Crunch, Grit, Fog or Glass. It sets the room behind the strokes and the medium the mix is put on.' },
           { name: 'Age', text: 'Let strokes drift back a row or more with every pass and fade at the back wall. A piece left alone thins itself out, like a tape loop wearing down.' },
-          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. Reseed draws another.' },
-          { name: 'Realign', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
+          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. New seed draws another.' },
+          { name: 'Repeats', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
           { name: 'Passes', text: 'The transport counts the passes of the loop, and steps back and forward through them to hear what a given pass does.' },
           { name: 'Markers', keys: 'Shift+M', text: 'Up to 64 named places on the ruler. Click to jump, double click to play from there, and give the first nine the digits.' },
           { name: 'Tempo, by asking', text: 'A piece runs at 120 bpm unless you type "tempo 96" into Find. There is no tempo box, on purpose.' },
@@ -419,9 +433,9 @@ export const SECTIONS: Section[] = [
       {
         title: 'The factory',
         features: [
-          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop.` },
+          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop, with the basses, the drums and the glitches in groups of their own.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
-          { name: 'Loops that keep time', text: 'Drum loops, glitches, pulses and bass lines are played at the tempo of the piece. Change the tempo and they follow it, and what you painted with them still fits.' },
+          { name: 'Sounds that keep time', text: 'Drum loops, glitches, pulses, chord riffs and bass lines are played at the tempo of the piece, and so are the fills and rises that end on a bar line. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
           { name: 'Packs', text: `A pack is one idea of sound carried through three lists: ${COUNTS.inAPack} sounds to paint with, ${COUNTS.inAPack} presets to play and ${COUNTS.inAPack} effect chains.` },
         ],
@@ -461,7 +475,7 @@ export const SECTIONS: Section[] = [
     lead: `The keys play one of ${instruments} instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.`,
     pictures: [{ name: 'chords', caption: 'Chords: a loop of four, picked from the seven chords of the key.' }],
     highlights: [
-      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, basses, drum kits and thirteen invented ones, all synthesised in the page.' },
+      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, basses, drum kits, beats, noise and breath, and thirteen invented ones.' },
       { icon: 'star', name: `${n(presets)} presets`, text: 'An instrument with its settings and effects in one press. Hear eight seconds first.' },
       { icon: 'chords', name: 'Chords', text: 'A loop of four chords plays the instrument for you, picked from the seven of the key.' },
       { icon: 'scale', name: 'One key', text: 'Twelve notes and ten scales. The chords are in it and what you play snaps to it.' },
@@ -470,7 +484,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, two kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static.' },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static. Six more are beats, pulses, noise and breath: a pair of tones a few hertz apart, one to each ear, a tone switched on and off, noise from white to brown, a swell to breathe with.' },
           { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in twelve groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },
@@ -481,6 +495,7 @@ export const SECTIONS: Section[] = [
         title: 'Key and chords',
         features: [
           { name: 'Key', text: 'One key for the piece: twelve notes and ten scales. The chords are in it, the scale lock snaps what you play to it, and the sounds follow it.' },
+          { name: 'Tuning', text: 'Nine tunings beside the key. Equal is the usual one. By ear tunes each new note pure against the chord that sounds, as a singer does; Just, Pythagorean and Meantone tune all twelve keys; Slendro, Pelog, Rast and Bayati bring a scale of their own.' },
           { name: 'Chords', text: 'A loop of four chords plays the instrument by itself. A grid has the seven chords of the key in a ring of thirds, where neighbours share two of three notes.' },
           { name: 'Hold and Drift', text: 'Hold stays on one chord while you move by hand. Drift lets one chord wander each time the loop comes round, and the first stays home.' },
           { name: 'Feel, rhythm, notes', text: 'Three feels, five rhythms from sustained to offbeats, and six colours of chord from a triad to a ninth, for all four chords or for one.' },
@@ -489,7 +504,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Hands',
         features: [
-          { name: 'The computer keyboard', keys: 'N', text: 'The home row plays the instrument, laid out as in Ableton Live. Z and X shift the octave.' },
+          { name: 'The computer keyboard', keys: 'N', text: 'The home row plays the instrument, with the black keys on the row above. Z and X shift the octave.' },
           { name: 'On-screen keys', text: 'A row of keys to click. Under a finger it is a small piano where every finger down is its own note. Latch holds what is played.' },
           { name: 'MIDI keyboards', marks: ['untried'], text: 'Connect once and every keyboard plugged in plays the instrument. How hard a key is hit is how loud it is, and the sustain pedal holds.' },
         ],
@@ -598,7 +613,7 @@ export const SECTIONS: Section[] = [
     id: 'gear',
     nav: 'Gear',
     title: 'It plays with what is on your desk',
-    lead: 'A Push, a keyboard, an audio interface, the plug-ins you own, and Live on the same network. The instrument is in the middle, and everything else plugs into it.',
+    lead: 'A Push, a keyboard, an audio interface, the plug-ins you own, and every Link app on the same network. The instrument is in the middle, and everything else plugs into it.',
     highlights: [
       { icon: 'pads', name: 'Ableton Push 2 and 3', marks: ['untried'], text: 'The pads play in key, show the field or lay out a performance. The encoders turn what the display shows.' },
       { icon: 'midi', name: 'MIDI keyboard', marks: ['untried'], text: 'Every keyboard plugged in plays the instrument. How hard a key is hit is how loud, and the pedal holds.' },
@@ -787,7 +802,7 @@ export const SECTIONS: Section[] = [
       { icon: 'phone', name: 'Phone and pad', text: 'On a small screen the instrument folds itself. A pen paints while the hand selects.' },
       { icon: 'focus', name: 'Focus mode', text: 'The field and a hand of five sounds. Deal brings five others, Scatter throws them on.' },
       { icon: 'themes', name: 'Nine themes', text: 'Four dark and five light, each with six brush colours of its own.' },
-      { icon: 'find', name: 'The keys you know', text: 'Wherever Ableton Live has a key for it, the app uses the same one. Find does the rest by name.' },
+      { icon: 'find', name: 'The keys you know', text: 'The usual keys of music software, wherever there is one for what the app does. Find does the rest by name.' },
     ],
     groups: [
       {
@@ -820,7 +835,7 @@ export const SECTIONS: Section[] = [
           { name: 'A strict grid', text: 'Everything sits on a grid of 20 pixels, in one typeface at one weight, with panes you drag to size.' },
           { name: 'Find', keys: 'Cmd K', text: 'One box finds anything by name and does it: a command, a theme, a vibe, a setting, a place in the app.' },
           { name: 'Info', keys: '?', text: 'Point at anything and a panel says what it is and which key does it.' },
-          { name: 'The keys are Ableton Live’s', keys: 'Cmd /', text: 'Wherever Live has a key for what the app does, the app uses the same one. All of them are on one sheet.' },
+          { name: 'Familiar keys', keys: 'Cmd /', text: 'The usual keys of music software, wherever there is one for what the app does. All of them are on one sheet.' },
           { name: 'Numbers', text: 'Every number can be dragged, typed or stepped. Shift is five times finer, and Esc puts it back.' },
           { name: 'Full screen', keys: 'Shift+F', text: 'One key gives the instrument the whole screen and gives the window back.' },
         ],
@@ -859,4 +874,4 @@ export const NEXT = {
 }
 
 export const SMALL_PRINT =
-  'Ableton, Live, Link and Push are trademarks of Ableton AG. VST is a trademark of Steinberg Media Technologies GmbH. Audio Units, Mac, iPad and Apple Pencil are trademarks of Apple Inc. SoundCloud, Claude Code and Codex belong to their owners. Ambient Town is not affiliated with any of them.'
+  'Ableton, Link and Push are trademarks of Ableton AG. VST is a trademark of Steinberg Media Technologies GmbH. Audio Units, Mac, iPad and Apple Pencil are trademarks of Apple Inc. SoundCloud, Claude Code and Codex belong to their owners. Ambient Town is not affiliated with any of them.'

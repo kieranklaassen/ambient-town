@@ -1,16 +1,16 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceFrame, infoProps, infoText, type MeterSource } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
-import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
+import { useChainFit, useChainReach } from './chain-fit'
 import { useRevealAdded } from './chain-reveal'
-import { KeptSheet, SheetPart } from '@/kit'
 
-import BarPlaces, { type BarPlace } from './bar-places'
+import BarPlaces, { inputPlaceNote, type BarPlace } from './bar-places'
 import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
@@ -23,14 +23,18 @@ import SecondInputControls from './second-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
-import PlayToolsBar, { type PlayTools } from './play-tools-bar'
+import { PeakWatch } from './peak-holds'
+import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
+import type { RandomizeTools } from './randomize'
+import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
-import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
+import MasterControls, { type MasterSettings } from './master-controls'
 import { BarFoldCell } from './shell-cells'
-import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
-import { UprightPlates, standsUpright } from './upright-plates'
+import { Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
+import SoundPick, { type SoundPickSamples } from './sound-pick'
+import { UprightPlates, plateZoom, standsUpright } from './upright-plates'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
 import { SwitchedOffLine } from './station-offer'
@@ -117,8 +121,8 @@ interface DeviceStripProps {
   playable?: boolean
   /** Null until audio has started. */
   live: LiveEngine | null
-  settings: ReverbSettings
-  onChange: (field: keyof ReverbSettings, value: number) => void
+  settings: MasterSettings
+  onChange: (field: keyof MasterSettings, value: number) => void
   onNoteOn: (noteId: number, frequency: number) => void
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
@@ -160,6 +164,11 @@ interface DeviceStripProps {
    */
   onSoundNeeded?: (sound: ActiveSound) => void
   /**
+   * What is left to chance about a stroke: the first block of a painted sound's chain, left of its
+   * effects. Left out, the chain starts at its effects.
+   */
+  randomize?: RandomizeTools
+  /**
    * The channel whose devices show, when the page keeps it (the browser's
    * chains load onto it); left out, the strip keeps its own.
    */
@@ -180,6 +189,11 @@ interface DeviceStripProps {
   onViewChange?: (view: StripView) => void
   /** The painted sounds and the keys' level and pan, for the Mix view. */
   mix: MixProps
+  /**
+   * The browser's Samples list, which the Sound place points to while no sound is in hand; left out
+   * where there is no browser to show, the place only says where sounds come from.
+   */
+  samples?: SoundPickSamples
   /** The desktop app's plug-in host; with it the strip gains a Plug-ins tab. */
   plugins?: PluginsProps | null
   /** The strip's height in cells of the shell's module, title row included. */
@@ -197,6 +211,12 @@ interface DeviceStripProps {
    */
   foldsAway?: boolean
   /**
+   * Whether the Mix is on screen, where the page knows better than the strip: the bar is put away
+   * under the perform deck and in focus mode, on the view it showed last. Left out, it is on screen
+   * whenever the bar is open on it.
+   */
+  mixShown?: boolean
+  /**
    * A narrow shell: what stands at the left of the bar (where you are, the
    * way back, the mix's counts) lies across its first row, and the strips or
    * the chain have the whole width under it. A chain's own strip is left to the Mix.
@@ -212,8 +232,6 @@ interface DeviceStripProps {
 /** A connected Push plays through its own script: its ports leave the MIDI picker. */
 const isPushPort = (name: string): boolean => parsePushPortName(name) !== null
 
-/** Rows of the module the legend under the channel list wants free; with one, it lies on a single row. */
-const LEGEND_ROWS = 2
 /** The first row of the left column: the bar's title in the Mix, the channel the chain belongs to in a chain. */
 const SWITCH_ROWS = 1
 /** A strip on its side: pan, mute and solo, its tools, the level and the meter (the Master: two readings). */
@@ -222,8 +240,28 @@ const SIDE_ROWS = 5
 const SOUND_NOTE_ROWS = 3
 /** From this many rows the strip at a chain's left stands its fader up, as in the Mix: the Master's, with the most rows over it, keeps four for the well. */
 const UPRIGHT_SIDE_ROWS = 13
-/** From this many rows of chain the Live input block stands in its tall form, two columns that fit a phone's width. */
-const TALL_INPUT_ROWS = 13
+/**
+ * From this many rows of chain the Live input block stands in its tall form, two columns that fit a phone's width.
+ * Under it the block lies low in three: the tall form is not whole in fewer rows. The CSS turns at the same height
+ * (`@container input (max-height: 269px)`).
+ */
+export const TALL_INPUT_ROWS = 15
+/** How wide the Live input block is standing tall, as on a phone, and lying low, where its three columns need the room. */
+const TALL_INPUT_PX = 380
+const LOW_INPUT_PX = 480
+/**
+ * The page width under which Record gives way to its narrow form, so that the chain of the live input fits the bar
+ * with the browser open: the places, the strip, the input, Record, the Add effect place and Out, at 1440 wide and
+ * up. Lying low the input is wider, and Record gives way sooner.
+ */
+const RECORD_TIGHT_UNDER = { tall: 1480, low: 1576 } as const
+
+/**
+ * From this many rows of chain Randomize stands its knobs two by two, with Again and Sounds each on a line under
+ * them, and is about half as wide. Under it the block has its four across: in thirteen rows the square form has
+ * nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
+ */
+export const SQUARE_RANDOMIZE_ROWS = 14
 
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
@@ -241,6 +279,8 @@ function SoundChain({
   live,
   sound,
   onSoundNeeded,
+  randomize,
+  squareRandomize,
   channelLabel,
   preview,
   out,
@@ -248,6 +288,10 @@ function SoundChain({
   live: LiveEngine
   sound: ActiveSound
   onSoundNeeded?: (sound: ActiveSound) => void
+  /** What is left to chance about the sound's strokes: the block the chain starts with. */
+  randomize?: RandomizeTools
+  /** The bar has the rows for that block's square form. */
+  squareRandomize: boolean
   /** The channel as the person knows it. */
   channelLabel: string
   /** Hearing an effect on one of its presets before it is loaded. */
@@ -270,22 +314,20 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
+      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
       {track && (
-        <>
-          <EffectChain
-            key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
-            strip={bus ?? track}
-            live={live}
-            preview={preview}
-            channel="sound"
-            channelLabel={channelLabel}
-            pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
-            panelProps={CHAIN_PANEL}
-            inert={behind}
-            data-testid="sound-chain"
-          />
-          <Flow kind="audio" />
-        </>
+        <EffectChain
+          key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
+          strip={bus ?? track}
+          live={live}
+          preview={preview}
+          channel="sound"
+          channelLabel={channelLabel}
+          pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
+          panelProps={CHAIN_PANEL}
+          inert={behind}
+          data-testid="sound-chain"
+        />
       )}
       {out}
     </>
@@ -309,6 +351,20 @@ export function bringIntoBar(bar: HTMLElement, control: HTMLElement): void {
   const box = control.getBoundingClientRect()
   if (box.width === 0 || (box.left >= edge.left && box.right <= edge.right)) return
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+/**
+ * The kit's context with the master as its effects alone (`master-stages.ts`), its plate one of them:
+ * the kit tells the master's chain by the engine's own master, so the chain is handed that one. The
+ * rest of the context around it (its frames, its versions) goes on as it was.
+ */
+function MasterEffectsContext({ live, children }: { live: LiveEngine; children: ReactNode }) {
+  const around = useContext(LiveMixContext)
+  return (
+    <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter} frame={around?.frame} versions={around?.versions}>
+      {children}
+    </LiveMixProvider>
+  )
 }
 
 export default function DeviceStrip({
@@ -340,17 +396,20 @@ export default function DeviceStrip({
   effectPreview = null,
   sound,
   onSoundNeeded,
+  randomize,
   channel: shownChannel,
   onChannelChange,
   chainAsked = 0,
   view: shownView,
   onViewChange,
   mix,
+  samples,
   plugins = null,
   rows,
   open: barOpen = true,
   onOpenChange,
   foldsAway = false,
+  mixShown,
   narrow = false,
   className = '',
   style,
@@ -382,6 +441,8 @@ export default function DeviceStrip({
   useEdgeScroll(chainBar)
   // An effect that joins the chain, or is moved along it, is brought into the bar.
   useRevealAdded(chainBar, live?.document ?? null)
+  // The chain the bar's sideways scroll belongs to: another one coming up starts from its left.
+  const scrolledChain = useRef<string | null>(null)
   const view = shownView ?? ownView
   const setView = (next: StripView) => {
     setOwnView(next)
@@ -389,11 +450,15 @@ export default function DeviceStrip({
   }
   // Across the top the side takes a row from what is under it.
   const bodyRows = narrow ? rows - SWITCH_ROWS : rows
+  // Upright plates are drawn no wider than lets the whole chain stand in the bar.
+  useChainFit(chainBar, view === 'chain' && standsUpright(bodyRows))
+  // No scroll bar is drawn in a chain: the wheel moves one wider than its bar, and its cut end fades.
+  useChainReach(chainBar)
   const foldClass = `border-b border-l border-r-0 border-al-border ${narrow ? 'order-last' : ''}`
-  // The rows left under the channel's name and its strip, for the legend.
-  // Where the strip's fader stands the room under the strip is the fader's: the legend takes one row and the sound's note none.
+  // The rows left under the channel's name and its strip, for the sound's note.
+  // Where the strip's fader stands the room under the strip is the fader's: the note has none.
   const sideUpright = !narrow && rows >= UPRIGHT_SIDE_ROWS && shown !== PLUGINS_TAB.id
-  const legendRows = sideUpright ? 1 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
+  const spareRows = sideUpright ? 0 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
   // What the chain draws; nothing while the mix shows in its place.
   const open = view === 'chain' ? shown : null
   const keys = open === 'instrument'
@@ -426,6 +491,22 @@ export default function DeviceStrip({
     input: useStripLevel(live?.input.strip ?? null),
     master: live?.engine.master ?? null,
   }
+  // The Mic strip's switch was pressed for on, and what came of it is not known yet.
+  const micAsked = useRef(false)
+  // The input could not be opened from the mix: its chain says why (the microphone refused, none found)
+  // and what to do about it, so the bar turns to it. Not where the person has gone elsewhere meanwhile:
+  // to a chain, to the perform deck, or with the bar folded or put away.
+  const showRefusal = useEffectEvent(() => {
+    if (!(mixShown ?? (view === 'mix' && barOpen))) return
+    show('input')
+    setView('chain')
+  })
+  useEffect(() => {
+    const { enabled: on, busy, waiting, error } = liveInput.input
+    if (!micAsked.current || busy) return
+    micAsked.current = false
+    if (!on && !waiting && error) showRefusal()
+  }, [liveInput.input])
   // What the mix draws its strips from; the chain draws one of them on its side.
   const mixView = {
     live,
@@ -433,6 +514,14 @@ export default function DeviceStrip({
     instrument: instrumentName,
     mic: {
       on: liveInput.input.enabled,
+      busy: liveInput.input.busy,
+      waiting: liveInput.input.waiting === true,
+      link: liveInput.input.kind === 'link',
+      error: liveInput.input.error,
+      onOnChange: (on: boolean) => {
+        micAsked.current = on
+        liveInput.onInputEnabledChange(on)
+      },
       monitor: liveInput.input.monitor,
       level: liveInput.input.level,
       pan: liveInput.input.pan,
@@ -459,16 +548,16 @@ export default function DeviceStrip({
       here={place}
       notes={{
         mix: sounds === 0 ? 'No sounds yet' : sounds === 1 ? '1 sound' : `${sounds} sounds`,
-        // With none in hand a press opens the first sound of the piece: its name stands here already.
-        // In the place itself with none in hand (a tool can show it so), nothing is named that is not shown.
-        sound: sound?.name ?? (place === 'sound' ? 'None picked' : (mix.channels[0]?.name ?? 'None yet')),
+        // With none in hand a press shows the sounds of the piece to pick from, so none is named here.
+        sound: sound?.name ?? (mix.channels.length > 0 ? 'None picked' : 'None yet'),
         instrument: instrumentName,
-        input: liveInput.input.enabled ? 'On' : 'Off',
+        input: inputPlaceNote(liveInput.input.enabled, record?.running ?? []),
       }}
+      atWork={(record?.running.length ?? 0) > 0}
       levels={{ sound: levels.sound, instrument: levels.instrument, input: levels.input }}
+      sound={sound?.name}
       onShow={(next) => {
         if (next === 'mix') return setView('mix')
-        if (next === 'sound' && !sound && mix.channels[0]) mix.onSelect(mix.channels[0].sampleId)
         show(next)
         setView('chain')
       }}
@@ -483,6 +572,15 @@ export default function DeviceStrip({
       show('sound')
     } else show(value as (typeof tabs)[number]['id'])
   }
+  // A place pressed, a tool showing a channel, another sound picked: that chain starts from its left, where its
+  // sound starts. The same chain back from under the Mix stays where it was, and so does one an effect joins.
+  useLayoutEffect(() => {
+    if (view !== 'chain' || scrolledChain.current === here) return
+    if (scrolledChain.current !== null && chainBar.current) chainBar.current.scrollLeft = 0
+    scrolledChain.current = here
+  }, [view, here])
+  const tallInput = bodyRows >= TALL_INPUT_ROWS
+  const squareRandomize = bodyRows >= SQUARE_RANDOMIZE_ROWS
   const out = (id: DeviceChannel) => {
     const { label } = DEVICE_CHANNELS.find((entry) => entry.id === id)!
     return (
@@ -531,6 +629,8 @@ export default function DeviceStrip({
           {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="border-l border-r-0" />}
         </div>
       )}
+      {/* The peak each channel has reached is kept whether the Mix shows or not. */}
+      <PeakWatch sounds={mix.channels} keys={levels.instrument} mic={levels.input} master={levels.master} />
       {/* Folded, the body stays mounted under the row: the note sources and the chain go on playing. */}
       <div
         id="device-body"
@@ -541,7 +641,7 @@ export default function DeviceStrip({
         <div
           className={
             narrow
-              ? 'al-bar flex h-5 shrink-0 items-stretch'
+              ? 'al-bar al-bar-side flex h-5 shrink-0 items-stretch'
               : 'al-mix-side flex w-[120px] shrink-0 flex-col border-r border-al-border'
           }
           data-testid="strip-side"
@@ -593,10 +693,13 @@ export default function DeviceStrip({
                 {narrow && places}
                 <label
                   className={narrow ? 'al-here flex-[1_1_0]' : 'al-here min-w-0 flex-1'}
+                  // A long name is cut by the cell: the whole of it is here.
+                  title={`${shownLabel}: the channel whose chain shows`}
                   {...infoProps(
                     HERE_INFO[shown].title,
-                    // The strip has no room here: it is in the Mix.
-                    narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix\./, '') : HERE_INFO[shown].text,
+                    // A sound is named whole first: the cell cuts a long name. The strip has no room on a phone: it is in the Mix.
+                    (shown === 'sound' && sound ? `${sound.name}. ` : '') +
+                      (narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix\./, '') : HERE_INFO[shown].text),
                   )}
                 >
                   {shown === 'sound' && sound?.colour ? (
@@ -637,7 +740,7 @@ export default function DeviceStrip({
                   {shown !== PLUGINS_TAB.id && (
                     <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null, upright: sideUpright }} />
                   )}
-                  {shown === 'sound' && sound && legendRows >= LEGEND_ROWS + SOUND_NOTE_ROWS && (
+                  {shown === 'sound' && sound && spareRows >= SOUND_NOTE_ROWS && (
                     // The chain starts at the strip's own edge: what it is the chain of is said here, in room nothing else had.
                     <p
                       className="al-side-note"
@@ -650,7 +753,6 @@ export default function DeviceStrip({
                       Effects on every stroke of <b>{sound.name}</b>.
                     </p>
                   )}
-                  {legendRows >= 1 && <FlowLegend inline={legendRows < LEGEND_ROWS} />}
                 </div>
               )}
             </>
@@ -667,7 +769,8 @@ export default function DeviceStrip({
           ref={chainBar}
           hidden={view !== 'chain'}
           className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
-          style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}
+          // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger.
+          style={{ '--lm-rack-rows': knobRows(bodyRows), '--al-plate-zoom': plateZoom(bodyRows) } as CSSProperties}
           data-testid="device-chain"
           // The effects stand upright where the bar has the rows for them.
           data-upright={standsUpright(bodyRows) || undefined}
@@ -681,7 +784,7 @@ export default function DeviceStrip({
             shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`,
             shown === PLUGINS_TAB.id
               ? 'What the plug-in host of the desktop app found: the plug-ins the instrument list and every Add effect list offer.'
-              : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. The arrows between the blocks say whether notes or audio travel there.`,
+              : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. Notes run as far as the instrument, audio from there on.`,
           )}
         >
           <UprightPlates value={standsUpright(bodyRows)}>
@@ -691,7 +794,7 @@ export default function DeviceStrip({
             <>
               <DeviceFrame
                 title="Play"
-                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
+                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
                 className="w-[212px] shrink-0"
                 data-testid="device-play"
               >
@@ -705,9 +808,7 @@ export default function DeviceStrip({
                   }}
                 />
               </DeviceFrame>
-              <Flow kind="notes" />
               <ChordsPanel enabled={playable} {...chords} />
-              <Flow kind="notes" />
               <InstrumentRack
                 live={live}
                 instrumentId={instrumentId}
@@ -717,71 +818,77 @@ export default function DeviceStrip({
                 onInstrumentChange={onInstrumentChange}
                 // A scan changes what the registry offers; the list is read again.
                 pluginCount={pluginCount}
-                between={<Flow kind="audio" />}
                 channelLabel={CHANNEL_LABELS.instrument}
                 preview={presetPreview}
                 effectPreview={effectPreview}
               />
-              <Flow kind="audio" />
               {out('instrument')}
             </>
           )}
+          {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
+          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
           {open === 'sound' &&
             (live && sound ? (
               <SoundChain
                 live={live}
                 sound={sound}
                 onSoundNeeded={onSoundNeeded}
+                randomize={randomize}
+                squareRandomize={squareRandomize}
                 channelLabel={CHANNEL_LABELS.sound}
                 preview={effectPreview}
                 out={out('sound')}
               />
+            ) : live ? (
+              // No sound in hand: the sounds of the piece to pick from. A card opens a chain as Chain at the foot of a strip in the Mix does.
+              <SoundPick
+                live={live}
+                channels={mix.channels}
+                onOpen={(sampleId) => {
+                  mix.onSelect(sampleId)
+                  mixView.onOpenChain('sound')
+                }}
+                samples={samples}
+              />
             ) : (
               <Hint
                 infoTitle="No sound picked"
-                info={
-                  live
-                    ? 'The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. Once a sound is picked its effects can be set up here, before or after it is painted.'
-                    : 'The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs.'
-                }
+                info="The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
               >
-                {live
-                  ? 'Pick a sound in the browser or the mix to give it its own effects.'
-                  : 'Pick a sound to give it its own effects.'}
+                Pick a sound to give it its own effects.
               </Hint>
             ))}
           {open === 'input' && (
             <>
-              {/* On a phone the block is the screen's width while it stands tall in two columns; lying low it needs its three, and the chain scrolls. */}
-              <div className={`w-[480px] shrink-0 [&>*]:h-full ${bodyRows >= TALL_INPUT_ROWS ? 'max-w-full' : ''}`}>
+              {/* Standing tall the block is two columns, as wide as a phone; lying low it needs its three. Where the screen is narrower than the block (a phone at its larger size) the chain scrolls: pressed into less, its groups lay over each other. */}
+              <div className="shrink-0 [&>*]:h-full" style={{ width: tallInput ? TALL_INPUT_PX : LOW_INPUT_PX }}>
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               {liveInput.second?.on && (
-                // Beside the first, with no arrow between them: the two play in side by side and meet before the effects.
+                // Beside the first: the two play in side by side and meet before the effects.
                 <div className="w-[300px] max-w-full shrink-0 [&>*]:h-full">
                   <SecondInputControls enabled={enabled} second={liveInput.second} />
                 </div>
               )}
-              <Flow kind="audio" />
               {record && (
-                <>
-                  <RecordPanel enabled={enabled} instrument={instrumentName} narrow={narrow} record={record} />
-                  <Flow kind="audio" />
-                </>
+                <RecordPanel
+                  enabled={enabled}
+                  instrument={instrumentName}
+                  narrow={narrow}
+                  tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
+                  record={record}
+                />
               )}
               {live && (
-                <>
-                  <EffectChain
-                    strip={live.input}
-                    live={live}
-                    preview={effectPreview}
-                    channel="input"
-                    channelLabel={CHANNEL_LABELS.input}
-                    panelProps={CHAIN_PANEL}
-                    data-testid="input-chain"
-                  />
-                  <Flow kind="audio" />
-                </>
+                <EffectChain
+                  strip={live.input}
+                  live={live}
+                  preview={effectPreview}
+                  channel="input"
+                  channelLabel={CHANNEL_LABELS.input}
+                  panelProps={CHAIN_PANEL}
+                  data-testid="input-chain"
+                />
               )}
               {out('input')}
             </>
@@ -789,31 +896,21 @@ export default function DeviceStrip({
           {open === 'master' && (
             <>
               <InBlock sources={MASTER_SOURCES} onShow={show} />
-              <Flow kind="audio" />
               <div className="w-40 shrink-0 [&>*]:h-full">
                 <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
-              <Flow kind="audio" />
-              <div className="w-40 shrink-0 [&>*]:h-full">
-                <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
-              </div>
-              <Flow kind="audio" />
               {live && (
-                <>
+                <MasterEffectsContext live={live}>
                   <EffectChain
-                    strip={live.engine.master}
+                    strip={live.masterEffects}
                     live={live}
                     preview={effectPreview}
                     channel="master"
                     channelLabel={CHANNEL_LABELS.master}
-                    // The plate has a panel of its own in front of the chain.
-                    after="Reverb"
-                    pinned={MASTER_PINNED_INSERTS}
                     panelProps={CHAIN_PANEL}
                     data-testid="master-chain"
                   />
-                  <Flow kind="audio" />
-                </>
+                </MasterEffectsContext>
               )}
               {out('master')}
             </>
@@ -879,7 +976,7 @@ export default function DeviceStrip({
             data-testid="device-midi"
             {...infoProps(
               'MIDI',
-              'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders and pads drive controls of the page.',
+              'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders, pads and pedals drive controls of the page: a sustain pedal given to Freeze holds the moment under the foot.',
             )}
           >
             <div className="al-inputs__list">
@@ -921,6 +1018,43 @@ export default function DeviceStrip({
             >
               <div className="al-inputs__list">
                 <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
+              </div>
+            </SheetPart>
+          )}
+          {play.voice && (
+            <SheetPart
+              name="Voice"
+              state={play.voice.on ? 'Playing the Keys' : 'Off'}
+              on={play.voice.on}
+              line={`Hum, sing or whistle into the microphone and each note plays the instrument. ${VOICE_TAKES[play.voice.takes]}`}
+              data-testid="device-voice"
+              {...infoProps('Voice', voiceInfo(play.voice))}
+            >
+              <div className="al-inputs__row">
+                <Tick
+                  on={play.voice.on}
+                  onChange={play.voice.onChange}
+                  disabled={play.voice.disabled || play.voice.busy}
+                  aria-busy={play.voice.busy || undefined}
+                  data-testid="device-voice-on"
+                  {...infoProps('Voice', voiceInfo(play.voice))}
+                >
+                  Play with my voice
+                </Tick>
+                {/* Sing's panel is under this sheet: the sheet gets out of its way. */}
+                <PlainAction
+                  onClick={() => {
+                    play.voice?.onSetUp()
+                    setInputsOpen(false)
+                  }}
+                  data-testid="device-voice-set-up"
+                  {...infoProps(
+                    'Set up Sing',
+                    'Closes this sheet and shows Sing in the Record panel of the Mic: how sung notes are pulled to the key, their timing and loudness, what your vowel moves, and whether your voice is kept too.',
+                  )}
+                >
+                  Set up Sing
+                </PlainAction>
               </div>
             </SheetPart>
           )}

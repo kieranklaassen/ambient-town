@@ -12,9 +12,16 @@
 // by the language of the device, which puts `B` before or after `a` as the
 // language has it. Here every order is by the code units of the text, the
 // same wherever it runs.
+//
+// The folder a local sound was painted from (`SoundMeta.folder`) is no part
+// of what a remote follows: the piece, every entry and the digest the main
+// station gives are without it. A remote takes the digest of what it holds,
+// which is what it was sent. (A tool the main station answers for a remote
+// does say it: `get_sound`.)
 
-import { normaliseScore, type Clip, type Score } from '@kieranklaassen/live-mix'
+import { normaliseScore, type Clip, type Operation, type Score } from '@kieranklaassen/live-mix'
 
+import { opWithoutFolders, withoutFolders } from '@/audio/arrangement-score'
 import { withoutPluginStates } from '@/pages/live/arrangement-storage'
 
 /** By the code units of the two texts, whatever the language of the device. */
@@ -33,11 +40,21 @@ function isDevice(value: Record<string, unknown>): boolean {
 }
 
 /**
- * The piece as it goes to a remote: every field in the document's own order
- * and nothing a plug-in holds. A remote opens it with `parseScore`.
+ * The piece as it goes to a remote: every field in the document's own order,
+ * nothing a plug-in holds and no folder's name. A remote opens it with
+ * `parseScore`.
  */
 export function pieceForLine(score: Score): unknown {
-  return withoutPluginStates(normaliseScore(score))
+  return withoutPluginStates(withoutFolders(normaliseScore(score)))
+}
+
+/**
+ * An operation as it goes to a remote, as the piece does. A chain made again
+ * on another strip (a merge, a split) declares its devices with what their
+ * plug-ins hold: megabytes at times, which the line drops and no remote uses.
+ */
+export function opForLine(op: Operation): Operation {
+  return withoutPluginStates(opWithoutFolders(op)) as Operation
 }
 
 /** JSON with every object's keys in code-unit order, and no plug-in's state. */
@@ -92,4 +109,12 @@ function hash53(text: string): number {
  */
 export function pieceDigest(score: Score): string {
   return hash53(canonicalPiece(score)).toString(36)
+}
+
+/**
+ * The digest the main station gives of its piece: of the piece as it goes on
+ * the line, which is what a remote that has all of it holds.
+ */
+export function digestForLine(score: Score): string {
+  return pieceDigest(withoutFolders(score) as Score)
 }

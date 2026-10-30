@@ -84,6 +84,7 @@ describe('list_devices', () => {
       deviceId: 'sine',
       name: 'Sine',
       category: 'instrument',
+      family: 'pad',
       description: 'Pure tones: the built-in sine voices.',
       parameters: 1,
       presets: [],
@@ -91,6 +92,20 @@ describe('list_devices', () => {
     const ids = devices.map((device: Result) => device.deviceId)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids.slice(1)).toEqual(STOCK_WASM_DEVICES.map((device) => device.id))
+
+    // Every instrument says its family, the group the picker lists it under; an effect has none.
+    for (const device of devices) expect('family' in device, device.deviceId).toBe(device.category === 'instrument')
+    const kits = await ok(host, 'list_devices', { family: 'drum' })
+    expect(kits.devices.map((device: Result) => [device.deviceId, device.family])).toEqual([
+      ['club-kit', 'drum'],
+      ['drum-kit', 'drum'],
+      ['glitch-kit', 'drum'],
+    ])
+    expect((await ok(host, 'list_devices', { family: 'drum', category: 'delay' })).total).toBe(0)
+    // The family is taken by its group's name as well: "drums" is the same three kits, and their rows still say the id.
+    expect((await ok(host, 'list_devices', { family: 'drums' })).devices).toEqual(kits.devices)
+    expect((await ok(host, 'list_devices', { family: 'pads' })).devices).toEqual((await ok(host, 'list_devices', { family: 'pad' })).devices)
+    expect(await refused(host, 'list_devices', { family: 'beat' })).toContain('family')
 
     const echo = devices.find((device: Result) => device.deviceId === 'tape-echo')
     expect(echo).toMatchObject({ name: 'Tape Echo', category: 'delay', parameters: 10 })
@@ -304,7 +319,7 @@ describe('create_sound before audio has started', () => {
       level: { peakDb: -6, averageDb: -14.9 },
       loops: false,
       url: `made:${FIRST}`,
-      where: 'Browser, Samples, Made tab',
+      where: 'Browser, Samples, From: Made',
     })
     // The browser turns to where the sound is; nothing is painted or picked.
     expect(host.page.browser).toEqual({ mode: 'samples', tab: 'made' })
@@ -637,6 +652,26 @@ describe('create_sound with audio running', () => {
     const read = await ok(host, 'get_sound', { soundId: made.soundId, analyze: true })
     expect(read.durationSec).toBe(2)
     expect(read.level).toEqual(made.level)
+  })
+
+  it('reads the spectrum of a sound by itself: the pitch it is tuned to, in the piece\'s key or out of it', async () => {
+    const { host } = await audioHost()
+    const rain = await ok(host, 'get_sound', { soundId: RAIN.id, analyze: true })
+    expect(rain.level).toEqual({ peakDb: -6, averageDb: -9 })
+    expect(rain.spectrum).toMatchObject({ mostIn: 'lowMid', lowMid: -9, tones: [{ note: 'A4', cents: 0, inKey: true }] })
+    expect(rain.spectrum.tones).toHaveLength(1)
+    // Nearly all of it is in the tone: the rest is where it begins and ends at once.
+    expect(rain.spectrum.tones[0].db).toBeCloseTo(-9, 0)
+    expect(rain.spectrum.tones[0].hz).toBeCloseTo(440, 0)
+    expect(rain.stereo).toEqual({ widthDb: null, correlation: 1, balanceDb: 0 })
+    expect(rain.spectrumOfSec).toBeUndefined()
+
+    // A third of a semitone sharp of F sharp, which C major has no place for.
+    const other = await createAudioTestHost({ library: [RAIN] })
+    engines.push(other.engine)
+    await other.engine.adoptSample(RAIN.id, tone(1, 377))
+    const sharp = await ok(other.host, 'get_sound', { soundId: RAIN.id, analyze: true })
+    expect(sharp.spectrum.tones[0]).toMatchObject({ note: 'F♯4', cents: 32, inKey: false })
   })
 
   it('runs an existing sound through an effect chain', async () => {

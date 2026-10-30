@@ -170,7 +170,9 @@ const NOT_STARTED = new Set(['NotReadableError', 'AbortError', 'TrackStartError'
 /**
  * Why a microphone could not be opened, in the app's own words: a browser's
  * own text ("Requested device not found") is not written for the person
- * playing. A message the app wrote itself passes through.
+ * playing. A message the app wrote itself passes through. A refusal the app
+ * has no words for keeps the browser's name for it: a picture of the line
+ * then says what it was.
  */
 export function microphoneRefusal(failure: unknown): string {
   const name = failure instanceof Error || failure instanceof DOMException ? failure.name : ''
@@ -178,7 +180,7 @@ export function microphoneRefusal(failure: unknown): string {
   if (NOT_FOUND.has(name)) return MICROPHONE_NOT_FOUND
   if (NOT_STARTED.has(name)) return MICROPHONE_NOT_STARTED
   if (name === 'Error' && failure instanceof Error && failure.message) return failure.message
-  return 'The microphone could not be opened.'
+  return name && name !== 'Error' ? `The microphone could not be opened (${name}).` : 'The microphone could not be opened.'
 }
 
 /**
@@ -229,7 +231,7 @@ function inputAdvice(reason: string | null, place: MicrophonePlace, again = 'pre
       return 'It is shown inside another page, which does not pass a microphone on: open the app in a tab of its own, or in the desktop app.'
     }
     if (place === 'desktop') {
-      return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}.`
+      return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}. In the Mac app, Permissions in Settings, General opens it there.`
     }
     if (place === 'touch') {
       return `Load the page again and allow it when asked, or allow this browser the microphone in the device's settings, then ${again}.`

@@ -24,7 +24,7 @@ import type { SoundEntry } from '@/agent/host'
 import type { RoutedTool } from '@/agent/station-routes'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import type { SoundLook } from '@/audio/sound-look'
-import { PRESS_LIFE_MS } from '@/station/commands'
+import { PRESS_LIFE_MS, type CallOutcome } from '@/station/commands'
 import { otherMain, type RosterStation } from '@/station/roster'
 import type { Station, StationRemote, StationSnapshot } from '@/station/station'
 
@@ -114,12 +114,26 @@ export interface RemotePresses {
   here: () => () => void
   /** Sends a press to the main station as the call of a tool. False where this station plays: the caller does it here. */
   send: (tool: RoutedTool, args: Record<string, unknown>, options?: PressOptions) => boolean
+  /**
+   * Sends a press as `send` does and waits for the main station's answer: what the tool answered there, or
+   * undefined where it did not happen (a line said so in passing). For a press whose answer says something the
+   * piece does not (which strokes were left as they were, and why). One of a run (`latest`) is sent once the one on
+   * its way is answered, and resolves undefined when a newer one took its place while it waited. Null where this
+   * station plays.
+   */
+  answer: (tool: RoutedTool, args: Record<string, unknown>, options?: PressOptions) => Promise<unknown> | null
   /** A key goes down, for the note router's sink. `gain` null is the instrument's own key level. False where this station plays. */
   noteOn: (note: number, gain: number | null) => boolean
   /** The key comes up. True for a key that went to the main station, whatever this station is by now. */
   noteOff: (note: number) => boolean
   /** A sound is auditioned on the main station: resolves whether that station took it, which it says once the sound plays. Null where this station plays. */
   audition: (soundId: number) => Promise<boolean> | null
+  /**
+   * What a stroke plays on a pass is heard on the main station, as an audition
+   * is, and `stopAudition` stops it. `pass` is as the screen numbers it. False
+   * where this station plays.
+   */
+  auditionPass: (strokeId: string, pass: number) => boolean
   /** Stops the audition this station started on the main station. False when it started none. */
   stopAudition: () => boolean
   /**
@@ -137,6 +151,8 @@ interface Press {
   tool: RoutedTool
   args: Record<string, unknown>
   options: PressOptions
+  /** Told what the main station answered; null where nothing was sent, also for a press a newer one of its run took the place of. */
+  answered?: (outcome: CallOutcome | null) => void
 }
 
 /** The presses of one page, outside React: read where something is pressed, not where it is drawn. */
@@ -179,6 +195,15 @@ class Presses {
     return true
   }
 
+  readonly answer = (tool: RoutedTool, args: Record<string, unknown>, options: PressOptions = {}): Promise<unknown> | null => {
+    if (!this.remotely()) return null
+    const result = (outcome: CallOutcome | null): unknown => (outcome?.ok ? outcome.result : undefined)
+    const { latest } = options
+    if (latest === undefined) return this.sent(tool, args, options).then(result)
+    // One of a run: it waits for the answer to the one on its way, so the main station does them one after the other.
+    return new Promise((resolve) => this.inTurn(latest, { tool, args, options, answered: (outcome) => resolve(result(outcome)) }))
+  }
+
   readonly noteOn = (note: number, gain: number | null): boolean => {
     if (!this.remotely()) return false
     this.notes.add(note)
@@ -197,6 +222,13 @@ class Presses {
     if (!this.remotely()) return null
     this.auditioning = true
     return this.fire('audition_sound', { soundId }, { heard: true })
+  }
+
+  readonly auditionPass = (strokeId: string, pass: number): boolean => {
+    if (!this.remotely()) return false
+    this.auditioning = true
+    void this.fire('play_stroke_pass', { strokeId, pass }, { heard: true })
+    return true
   }
 
   readonly stopAudition = (): boolean => {
@@ -243,13 +275,18 @@ class Presses {
    * the main station did it.
    */
   private fire(tool: RoutedTool, args: Record<string, unknown>, options: PressOptions): Promise<boolean> {
+    return this.sent(tool, args, options).then((outcome) => outcome?.ok === true)
+  }
+
+  /** The same press, resolved with what the main station answered: null where there was nothing to send with. */
+  private sent(tool: RoutedTool, args: Record<string, unknown>, options: PressOptions): Promise<CallOutcome | null> {
     const snapshot = this.station?.snapshot ?? null
     const remote = snapshot?.remote ?? null
     const name = otherMain(snapshot)?.name ?? null
     if (!snapshot || !remote) {
       // The field holds the main station's piece and there is nothing to send with: the station is on its way in, or out.
       if (!options.letGo) this.say(pressRefusedLine(name))
-      return Promise.resolve(false)
+      return Promise.resolve(null)
     }
     const why = this.standing(snapshot)
     const audio = remote.status.audio.get()
@@ -258,7 +295,7 @@ class Presses {
     if (waits) this.say(mainAudioNote(audio.status, name, audio.error).text)
     return remote.commands.call(tool, args).then((outcome) => {
       if (!outcome.ok && !options.letGo && !waits) this.say(why ?? (options.key ? keyRefusedLine(name) : pressRefusedLine(name)))
-      return outcome.ok
+      return outcome
     })
   }
 
@@ -266,13 +303,16 @@ class Presses {
   private inTurn(run: string, press: Press): void {
     const waiting = this.runs.get(run)
     if (waiting) {
+      // The one that waited is never sent: whoever waits for its answer hears there is none.
+      waiting.next?.answered?.(null)
       waiting.next = press
       return
     }
     const mine: { next: Press | null } = { next: null }
     this.runs.set(run, mine)
-    const go = ({ tool, args, options }: Press): void => {
-      void this.fire(tool, args, options).then(() => {
+    const go = ({ tool, args, options, answered }: Press): void => {
+      void this.sent(tool, args, options).then((outcome) => {
+        answered?.(outcome)
         const next = mine.next
         mine.next = null
         if (next) go(next)
@@ -350,9 +390,11 @@ export function useRemotePresses(options: RemotePressesOptions): RemotePresses {
     remotely: presses.remotely,
     here: presses.here,
     send,
+    answer: presses.answer,
     noteOn: presses.noteOn,
     noteOff: presses.noteOff,
     audition: presses.audition,
+    auditionPass: presses.auditionPass,
     stopAudition: presses.stopAudition,
     takeBack: presses.takeBack,
   }

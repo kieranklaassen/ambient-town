@@ -120,6 +120,51 @@ describe('the made instrument a piece plays', () => {
     expect(thinnedLine(null)).toBeNull()
   })
 
+  it('plays the piece\'s own edits of its sounds in place of the library\'s, and says so', async () => {
+    const { engine, setZoneInstrument } = fakeEngine()
+    // The library's sound fades in; the piece's own is cut to its second half and has no fade.
+    const library: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { fadeIn: 100 } }] }
+    const named = { id: 'felt', name: 'Felt', edits: [{ sound: 'C3', start: 500 }] }
+    const { result, rerender, props, takeAudio } = mount(engine, { instruments: [library], named })
+    await waitFor(() => expect(result.current.usedBytes).toBe(4000))
+    const handed = setZoneInstrument.mock.calls.at(-1)![0]!
+    expect(handed.load!.samples.C3!.channels[0]).toHaveLength(500)
+    expect(result.current.instrument?.sounds[0]!.edit).toEqual({ start: 500 })
+    expect(result.current).toMatchObject({ own: true, differs: 1 })
+    expect(madeInstrumentLine(result.current)).toBe('Felt: 0.0 of 61.0 MB of sample memory. This piece keeps its own edits of its sounds: 1 plays otherwise here than in your library.')
+    // The library's instrument changes: the piece, which keeps its own, plays on as it did, and its
+    // sounds are not read or handed over again (a load fades what is sounding).
+    const louder: MadeInstrument = { ...library, sounds: [{ ...FELT.sounds[0]!, edit: { fadeIn: 100, gainDb: 3 } }], editedAt: 9 }
+    rerender({ ...props, instruments: [louder], named })
+    expect(setZoneInstrument.mock.calls.at(-1)![0]).toBe(handed)
+    expect(result.current.instrument?.sounds[0]!.edit).toEqual({ start: 500 })
+    // Saved to the instrument, the library's is the same as the piece's.
+    const same: MadeInstrument = { ...library, sounds: [{ ...FELT.sounds[0]!, edit: { start: 500 } }], editedAt: 12 }
+    rerender({ ...props, instruments: [same], named })
+    await waitFor(() => expect(result.current.differs).toBe(0))
+    expect(setZoneInstrument.mock.calls.at(-1)![0]).toBe(handed)
+    expect(takeAudio).toHaveBeenCalledTimes(1)
+    expect(madeInstrumentLine(result.current)).toBe('Felt: 0.0 of 61.0 MB of sample memory. This piece keeps its own edits of its sounds; they are the same as the instrument\'s in your library.')
+  })
+
+  it('follows the library\'s instrument while the piece keeps no edits of its own', async () => {
+    const { engine, setZoneInstrument } = fakeEngine()
+    const { result, rerender, props } = mount(engine)
+    await waitFor(() => expect(result.current.usedBytes).toBe(4000))
+    expect(result.current).toMatchObject({ own: false, differs: 0, instrument: FELT })
+    const cut: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { end: 250 } }] }
+    rerender({ ...props, instruments: [cut] })
+    await waitFor(() => expect(setZoneInstrument.mock.calls.at(-1)![0]!.load!.samples.C3!.channels[0]).toHaveLength(250))
+    expect(result.current).toMatchObject({ own: false, differs: 0, instrument: cut })
+    // Reverted from edits of its own, it is the library's again.
+    rerender({ ...props, instruments: [cut], named: { id: 'felt', name: 'Felt', edits: [] } })
+    await waitFor(() => expect(result.current.own).toBe(true))
+    expect(setZoneInstrument.mock.calls.at(-1)![0]!.load!.samples.C3!.channels[0]).toHaveLength(1000)
+    rerender({ ...props, instruments: [cut], named: { id: 'felt', name: 'Felt' } })
+    await waitFor(() => expect(result.current.own).toBe(false))
+    expect(setZoneInstrument.mock.calls.at(-1)![0]!.load!.samples.C3!.channels[0]).toHaveLength(250)
+  })
+
   it('lets go of the instrument when the piece names none, or another device is under the keys', async () => {
     const { engine, setZoneInstrument } = fakeEngine()
     const { result, rerender, props } = mount(engine)

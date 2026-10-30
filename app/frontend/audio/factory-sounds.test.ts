@@ -480,6 +480,67 @@ describe('a factory sound that keeps time', () => {
     expect(sounds.keepsTime(unknown)).toBe(false)
   })
 
+  it('and ends is told from a loop: a tempo of its own and nothing folded over its start', async () => {
+    const { sounds } = await opened()
+    // A fill and a rise, which keep time and end; a groove, which keeps time and comes round; a single hit and a pad, which keep none.
+    const byNumber = (number: number) => sounds.FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    const [fill, rise, groove, hit] = [437, 471, 401, 451].map(byNumber)
+    const pad = sounds.FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined && sample.sound.loopCrossfadeSec !== undefined)!
+    for (const sample of [fill, rise]) {
+      expect(sounds.keepsTime(sample.id), sample.name).toBe(true)
+      expect(sounds.endsInTime(sample.id), sample.name).toBe(true)
+      // A variant of one ends as it does.
+      expect(sounds.endsInTime(sounds.variantSampleId(sample.sound, 7, { touch: 25 })), sample.name).toBe(true)
+    }
+    for (const sample of [groove, hit, pad]) {
+      expect(sounds.endsInTime(sample.id), sample.name).toBe(false)
+      expect(sounds.endsInTime(sounds.variantSampleId(sample.sound, 7, { touch: 25 })), sample.name).toBe(false)
+    }
+    // Every sound of the bank is one or the other by its recipe, and by nothing else.
+    const ending = sounds.FACTORY_SAMPLES.filter((sample) => sounds.endsInTime(sample.id))
+    for (const sample of sounds.FACTORY_SAMPLES) {
+      expect(sounds.endsInTime(sample.id), sample.sound.id).toBe(sample.sound.bpm !== undefined && sample.sound.loopCrossfadeSec === undefined)
+    }
+    // Each is whole bars at the tempo it is written at, so it can end on a bar line: the bank has some, and no loop among them.
+    expect(ending.length).toBeGreaterThan(0)
+    for (const { sound } of ending) {
+      const bars = sound.durationSec / ((60 / sound.bpm!) * 4)
+      expect(bars, sound.id).toBeCloseTo(Math.round(bars), 9)
+      expect(bars, sound.id).toBeGreaterThanOrEqual(1)
+    }
+    // Nor is it an id that is no factory sound's.
+    for (const other of [41, -3, 0, 2_000_000_000, 3_000_000_001, 1_000_099_999, Number.NaN]) expect(sounds.endsInTime(other), String(other)).toBe(false)
+  })
+
+  it('shows a sound that keeps time as the kind its recipe names, whatever was read from its render', async () => {
+    const { sounds } = await opened()
+    const byNumber = (number: number) => sounds.FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    const read = (kind: FactorySound['kind']) => ({ peaks: null, durationSec: 2, analysis: { kind, onsetsSec: [0], tempo: null, loop: false } })
+    // Swung hats that come round, read alone as a single hit, and a fill that ends in a roll, read as a texture: both are beats.
+    const [hats, fill] = [423, 438].map(byNumber)
+    expect(hats.sound.kind).toBe('beat')
+    expect(sounds.lookAsListed(hats.id, read('oneshot'))).toEqual(read('beat'))
+    expect(sounds.lookAsListed(fill.id, read('texture'))).toEqual(read('beat'))
+    // A variant of one is the sound played once more: the same kind.
+    expect(sounds.lookAsListed(sounds.variantSampleId(hats.sound, 7, { touch: 25 }), read('oneshot')).analysis.kind).toBe('beat')
+    // What was read is left as it was: the look given in is not changed, and the rest of it is kept.
+    const given = read('oneshot')
+    const shown = sounds.lookAsListed(hats.id, given)
+    expect(given.analysis.kind).toBe('oneshot')
+    expect(shown).not.toBe(given)
+    expect(shown.analysis.onsetsSec).toBe(given.analysis.onsetsSec)
+    // One that was read as its recipe has it, one with nothing read, and a sound that keeps no time come back as they are.
+    const same = read('beat')
+    expect(sounds.lookAsListed(hats.id, same)).toBe(same)
+    const unread = { peaks: null, durationSec: 2, analysis: null }
+    expect(sounds.lookAsListed(hats.id, unread)).toBe(unread)
+    const pad = sounds.FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined && sample.sound.kind === 'pad')!
+    const heard = read('texture')
+    expect(sounds.lookAsListed(pad.id, heard)).toBe(heard)
+    // Nor is anything changed for an id that is no factory sound's: a take, a file.
+    expect(sounds.lookAsListed(41, heard)).toBe(heard)
+  })
+
   it('lays a stroke by its listed length, and any other sound by its loaded audio or not at all', async () => {
     const { sounds } = await opened()
     const { timed, plain } = pair(sounds)
@@ -528,6 +589,22 @@ describe('a factory sound that keeps time', () => {
     expect(sounds.keepsTime(sampleId)).toBe(true)
     expect(sounds.keepsTime(variant)).toBe(true)
     expect(sounds.keepsTime(sounds.factorySampleId(fake[0]))).toBe(fake[0].bpm !== undefined)
+  })
+
+  it('and ends is told for a pack\u2019s sound by its recipe too: one with no tempo of its own is never one', async () => {
+    const { sounds, fake } = await opened()
+    const fill = sounds.FACTORY_SAMPLES.find((sample) => sample.sound.number === 437)!
+    // A pack's fill: the bank's recipe under an id and a number of the pack's.
+    const packed: FactorySound = { ...fill.sound, id: `${fake[0].pack}-test-9`, number: 1009, pack: fake[0].pack }
+    library.fetch = () => Promise.resolve([...fake, packed])
+    expect(sounds.endsInTime(sounds.factorySampleId(packed))).toBe(false)
+    await sounds.loadSoundPacks()
+    expect(sounds.endsInTime(sounds.factorySampleId(packed))).toBe(true)
+    // Every other sound of the packs is told by the same two words of its recipe, and none here has a tempo.
+    for (const sound of fake) {
+      expect(sounds.endsInTime(sounds.factorySampleId(sound)), sound.id).toBe(sound.bpm !== undefined && sound.loopCrossfadeSec === undefined)
+    }
+    expect(fake.some((sound) => sound.bpm === undefined)).toBe(true)
   })
 
   describe('and how long one pass of it is known to be', () => {

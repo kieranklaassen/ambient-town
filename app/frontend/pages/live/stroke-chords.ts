@@ -20,6 +20,13 @@
 // sound's own length where Realign gave it one. Only factory sounds have
 // chords: a made sound, a file or a take is audio and has no notes to move.
 //
+// A stroke can be kept on one of its passes (`stay`, `stroke-passes.ts`): it
+// then plays the chord of that pass on every pass, and has that one audio.
+//
+// A stroke held on one chord may be played a way (`stroke-ways.ts`): the
+// way reads the notes on that chord, and its different passes are the audio
+// the stroke then takes in turn. Chords in turn and a way do not go together.
+//
 // Pure: `index.tsx` renders the audio and writes the strokes.
 
 import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
@@ -34,7 +41,10 @@ import {
   variantOnChord,
 } from '@/audio/factory-sounds'
 
-import type { SampleRegion, StrokeChords } from './timeline-model'
+import { wayAudioIds, wayBaseAudio, wayTurnOnPass } from './stroke-ways'
+import { takesTurns, type SampleRegion, type StrokeChords } from './timeline-model'
+
+export { takesTurns }
 
 export type { StrokeChords }
 
@@ -85,12 +95,25 @@ export function ownChordStep(stroke: Pick<SampleRegion, 'variant'>): number {
   return Math.abs(drawn) <= CHORD_STEP_REACH ? drawn : 0
 }
 
-/** The stroke with these chords, or with none: held on the chord it is on anyway is none. */
-export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords'>>(stroke: Stroke, chords: StrokeChords | undefined): Stroke {
-  const { chords: _was, ...rest } = stroke
+/**
+ * The stroke with these chords, or with none: held on the chord it is on
+ * anyway is none. A stroke that stays (`stroke-passes.ts`) stays on the same
+ * turn of the new list, however long each of its chords now lasts. One that
+ * is played a way stays on a place of the way's list, which a change of the
+ * one chord it is held on does not move (`withWay` in `stroke-ways.ts`).
+ */
+export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords' | 'stay' | 'way'>>(stroke: Stroke, chords: StrokeChords | undefined): Stroke {
+  const { chords: was, ...rest } = stroke
   const kept = chords && cleanChords(chords)
-  if (!kept || (kept.steps.length === 1 && kept.steps[0] === ownChordStep(stroke))) return rest as Stroke
-  return { ...rest, chords: kept } as Stroke
+  const plain = !kept || (kept.steps.length === 1 && kept.steps[0] === ownChordStep(stroke))
+  const next = (plain ? rest : { ...rest, chords: kept }) as Stroke
+  if (stroke.stay === undefined || (stroke.way && !takesTurns({ chords: kept }))) return next
+  if (!kept || plain) return { ...next, stay: 0 }
+  // The turn it stays on, counted in the new list: the same turn, or the last where the list is shorter, and as far
+  // into it as the turn's new length has room for.
+  const turn = Math.min(was ? chordTurnOnPass(was, stroke.stay) : 0, kept.steps.length - 1)
+  const into = Math.min(was ? stroke.stay % was.every : 0, kept.every - 1)
+  return { ...next, stay: turn * kept.every + into }
 }
 
 /** The chords a stroke shows: its own, or the one chord it is on anyway. */
@@ -115,19 +138,32 @@ export function chordTurnOnPass(chords: StrokeChords, pass: number): number {
   return turn % chords.steps.length
 }
 
-/** The chord a stroke is on at a counted pass of its lane, as steps from its sound's own: 0 for a stroke with no chords. */
-export function chordStepOnPass(stroke: Pick<SampleRegion, 'chords'>, pass: number): number {
-  return stroke.chords ? stroke.chords.steps[chordTurnOnPass(stroke.chords, pass)] : 0
+/**
+ * The chord a stroke is on at a counted pass of its lane, as steps from its
+ * sound's own: 0 for a stroke with no chords. A stroke that stays
+ * (`stroke-passes.ts`) is on the chord of the pass it stays on, whatever the
+ * pass.
+ */
+export function chordStepOnPass(stroke: Pick<SampleRegion, 'chords' | 'stay'>, pass: number): number {
+  return stroke.chords ? stroke.chords.steps[chordTurnOnPass(stroke.chords, stroke.stay ?? pass)] : 0
 }
 
-type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>
+/** What of a stroke says which audio it plays: `url` is its sound's address, which a way's passes are named from. */
+export type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'way'> & { url?: string }
 
 /**
  * The audio a stroke plays, as sample ids, one for each chord in turn. A
  * stroke with no chords plays one: its variant, or its sound. A stroke of
  * anything but a factory sound plays its sound whatever it says of chords.
+ * A stroke that stays on a pass (`stroke-passes.ts`) plays one too: the
+ * audio of the chord that pass is on. A stroke played a way
+ * (`stroke-ways.ts`) plays the way's passes, one for each place of its
+ * order, and the one of the pass it stays on where it stays.
  */
 export function strokeAudioIds(stroke: Sounding): number[] {
+  if (stroke.stay !== undefined) return [strokeAudioOnPass(stroke, stroke.stay)]
+  const turns = wayAudioIds(stroke)
+  if (turns) return turns
   const plain = stroke.variant ?? stroke.sampleId
   if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return [plain]
   return stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
@@ -140,21 +176,37 @@ export function strokeAudioId(stroke: Sounding): number {
 
 /** The audio a stroke plays on a counted pass of its lane. */
 export function strokeAudioOnPass(stroke: Sounding, pass: number): number {
-  const ids = strokeAudioIds(stroke)
-  return stroke.chords && ids.length > 1 ? ids[chordTurnOnPass(stroke.chords, pass)] : ids[0]
+  const plain = stroke.variant ?? stroke.sampleId
+  const turns = wayAudioIds(stroke)
+  if (turns && stroke.way) return turns[wayTurnOnPass(stroke.way, stroke.stay ?? pass, turns.length)]
+  if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return plain
+  return variantOnChord(stroke.sampleId, stroke.variant, chordStepOnPass(stroke, pass)) ?? plain
 }
 
 /**
  * The chords of sounds the strokes play between them: every audio that is a
- * sound put on a said chord, each once.
+ * sound put on a said chord, each once. Under a way that is the chord the
+ * way reads its notes on; the way's passes are counted by themselves
+ * (`wayPassesInUse`).
  */
 export function chordSoundsInUse(strokes: readonly Sounding[]): number[] {
   const seen = new Set<number>()
   for (const stroke of strokes) {
     if (!stroke.chords) continue
-    for (const id of strokeAudioIds(stroke)) seen.add(id)
+    for (const id of stroke.way ? [wayBaseAudio(stroke)] : strokeAudioIds(stroke)) seen.add(id)
   }
   return [...seen]
+}
+
+/**
+ * Why a change to the strokes cannot be made for the chords of sounds it
+ * asks for, in a line, or null where it can: the piece holds
+ * `MAX_CHORD_SOUNDS` of them, and a change may not take it further past that
+ * than it is.
+ */
+export function chordSoundsRefusal(before: readonly Sounding[], after: readonly Sounding[]): string | null {
+  if (chordSoundsInUse(after).length <= Math.max(MAX_CHORD_SOUNDS, chordSoundsInUse(before).length)) return null
+  return `The piece holds as many chords of sounds as it may (${MAX_CHORD_SOUNDS}): take chords off another stroke first.`
 }
 
 /**
@@ -198,7 +250,7 @@ export function chordsRefusal(stroke: Pick<SampleRegion, 'sampleId' | 'name'>): 
   if (!isFactorySampleId(stroke.sampleId)) return `"${stroke.name}" is audio: only factory sounds have chords to change.`
   const sound = factorySample(stroke.sampleId)?.sound
   if (!sound) return `"${stroke.name}" is still arriving: its chords can be changed once it is here.`
-  // A loop played on a kit (Drum Kit, Glitch Kit): its notes say which drum, so there is no chord under it.
+  // A sound played on a kit (Drum Kit, Glitch Kit, Club Kit): its notes say which drum, so there is no chord under it.
   if (sound.kit) return `"${stroke.name}" is played on a kit: its keys are drums, so it has no chord to change.`
   return `"${stroke.name}" is made of another sound's audio and has no chord to move.`
 }
@@ -329,9 +381,9 @@ export function strokesGivenChords(
     }
     const next = withChords(stroke, kept)
     const after = now.map((each) => (each.id === id ? next : each))
-    const before = chordSoundsInUse(now).length
-    if (chordSoundsInUse(after).length > Math.max(MAX_CHORD_SOUNDS, before)) {
-      refuse(`The piece holds as many chords of sounds as it may (${MAX_CHORD_SOUNDS}): take chords off another stroke first.`)
+    const full = chordSoundsRefusal(now, after)
+    if (full) {
+      refuse(full)
       continue
     }
     now = after

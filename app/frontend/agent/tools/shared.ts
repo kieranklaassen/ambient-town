@@ -19,14 +19,17 @@ import {
 } from '@/audio/factory'
 import { packChains, packPresets } from '@/audio/factory-packs'
 import { factorySample, isVariantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
+import { isWayTakeSampleId } from '@/audio/way-takes'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
+import { braceLengthSec, type LoopBrace } from '@/audio/loop-brace'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
 import { isTakeSampleId } from '@/audio/takes'
 import { isUnknownDevice } from '@/audio/unknown-devices'
-import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
+import { BEATS_PER_BAR, LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
 import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
+import type { LoopOffer } from '@/pages/live/loop-offer'
 import type { RemoteRefusal } from '@/pages/live/remote-sounds'
 import { variantToLay } from '@/pages/live/stroke-variants'
 import type { SampleRegion } from '@/pages/live/timeline-model'
@@ -46,6 +49,45 @@ export function absoluteUrl(url: string): string {
   } catch {
     return url
   }
+}
+
+/**
+ * The offer to extend the loop as a tool tells it: the stroke and its sound,
+ * how long the sound is, and the piece as it is and as it would be, in bars
+ * and in seconds.
+ */
+export function describeLoopOffer(offer: LoopOffer) {
+  return {
+    strokeId: offer.strokeId,
+    soundId: offer.soundId,
+    name: offer.name,
+    soundSec: round(offer.soundSec),
+    bars: offer.bars,
+    loopLengthSec: round(loopLengthAt(TEMPO_BPM, offer.bars, BEATS_PER_BAR), 4),
+    extendedBars: offer.toBars,
+    extendedLoopLengthSec: round(loopLengthAt(TEMPO_BPM, offer.toBars, BEATS_PER_BAR), 4),
+    // The sound is longer than the longest piece: extended, its stroke is still cut at the end.
+    ...(offer.cut ? { stillCutAtEnd: true } : {}),
+  }
+}
+
+/** The offer that is up now, as a tool tells it; null while the page asks nothing. */
+export function loopOfferOf(host: AgentHost) {
+  const offer = host.loopOffers.standing(host.arrangement.strokes)
+  return offer ? describeLoopOffer(offer) : null
+}
+
+/** What a tool says beside an offer that is up: who is asked, and what gives their answer. */
+export const LOOP_OFFER_HINT =
+  'A sound dropped on the field is longer than the loop, so its stroke is cut at the loop\'s end (loopOffer): a window in the middle of the page asks the person whether to extend the loop, and the page takes no other press until it is answered. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it.'
+
+/**
+ * The loop brace as a tool tells it: where on the timeline the loop comes
+ * round while it is on, where that is a part of the piece (`audio/loop-brace.ts`).
+ * Null where the loop is the whole piece.
+ */
+export function loopBraceOf(brace: LoopBrace | null) {
+  return brace && { fromSec: round(brace.startSec, 4), toSec: round(brace.endSec, 4), lengthSec: round(braceLengthSec(brace), 4) }
 }
 
 /**
@@ -69,6 +111,9 @@ export const AUDIO_HELD =
 export function needEngine(host: AgentHost): LiveEngine {
   return host.engine() ?? fail(AUDIO_OFF)
 }
+
+/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s at 120 bpm). */
+export const PASS_MAX = 9999
 
 /** What a tool that laid something adds while there is no engine to sound it. */
 export const NOTHING_SOUNDS = 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.'
@@ -175,7 +220,7 @@ export function variantToLayHere(
   return remoteOf(host) ? undefined : variantToLay(among(), soundId, seed, vary)
 }
 
-/** What an agent that sets Vary on a remote is told, as the toolbar tells the person in the place of Vary. */
+/** What an agent that sets Vary on a remote is told, as the app tells the person in the place of Vary. */
 export const VARY_OFF_ON_REMOTE =
   'Vary is off on a station in control mode: a stroke laid here takes its sound as it is listed, whatever these amounts are. They are kept in this browser, and vary the strokes laid once this station plays here again.'
 
@@ -196,6 +241,7 @@ const NOT_PAINTED: Readonly<Record<RemoteRefusal, (name: string, main: string) =
   local: (name, main) =>
     `"${name}" is a file of this station's local folder, and the piece on the field is that of ${main}, which cannot read it.`,
   variant: (name, main) => `"${name}" is a variant no stroke of the piece plays: which variant a new stroke takes is for ${main} to say.`,
+  pass: (name) => `"${name}" is one pass of the way a stroke is played, not a sound to paint with: paint with the sound, then set its way.`,
   pack: (name, main) => `"${name}" is from a pack that ${main} has not said it can play.`,
   library: (name, main) => `"${name}" is in the account's Library, which ${main} cannot play.`,
   unknown: (name, main) => `"${name}" is not a sound this station knows ${main} can play.`,
@@ -258,8 +304,8 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   const listed = host.state().sounds.find((sound) => sound.id === soundId)
   if (listed) return listed
   // A pack's sound that arrived this moment, before the page has listed it: it is a factory sound all the same, whether or not the piece already names it.
-  // (A variant a stroke plays is not a sound of its own: it is laid by add_strokes, never asked for by id.)
-  const packed = isVariantSampleId(soundId) ? undefined : factorySample(soundId)
+  // (A variant a stroke plays is not a sound of its own: it is laid by add_strokes, never asked for by id. Nor is a pass of a way.)
+  const packed = isVariantSampleId(soundId) || isWayTakeSampleId(soundId) ? undefined : factorySample(soundId)
   if (packed) {
     const { name, url, sound } = packed
     return { id: soundId, name, url, source: 'factory', kind: sound.kind, durationSec: sound.durationSec, description: sound.description, pack: sound.pack }

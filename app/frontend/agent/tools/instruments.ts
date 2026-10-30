@@ -7,11 +7,16 @@ import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, PLAYED_AGAIN, ROUND_ROBIN_MAX
 import { INSTRUMENT_NAME_MAX, SOUND_GAIN_MAX_DB, SOUND_GAIN_MIN_DB, instrumentBytes, instrumentName, isSoundEdited, keyName, megabytes, type MadeInstrument } from '@/audio/made-instruments'
 
 import type { AgentHost } from '../host'
-import { soundTimes, type SoundEditSec } from '@/pages/live/use-instrument-editor'
+import { soundTimes, type EditScope, type SoundEditSec, type SoundsStanding } from '@/pages/live/use-instrument-editor'
 import { PULL_HITS_FROM, PULL_MAX_SEC, momentName } from '@/pages/live/use-pull-instrument'
 
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
 import { findSound, needEngine } from './shared'
+
+/** Whose edits of an instrument's sounds a tool reads or changes. */
+const EDIT_SCOPES = ['piece', 'library'] as const satisfies readonly EditScope[]
+/** Where a piece's own edits are saved to. */
+const SAVE_TO = ['instrument', 'new'] as const
 
 /** One instrument of the library as an agent is told of it. */
 export function describeInstrument(instrument: MadeInstrument) {
@@ -36,11 +41,16 @@ export function describeInstrument(instrument: MadeInstrument) {
  * An instrument's sounds as an agent is told of them: times in seconds from
  * the start of each sound as it was made, at the rate of its recording.
  */
-export function describeSounds(host: AgentHost, instrument: MadeInstrument, sampleRate: number) {
+export function describeSounds(instrument: MadeInstrument, sampleRate: number, standing: SoundsStanding) {
   return {
     instrument: { id: instrument.id, name: instrument.name },
-    // True where the open piece plays it: an edit is under the keys as soon as it is made.
-    playing: host.state().madeInstrument.named?.id === instrument.id,
+    // Whose edits these are: "piece" is the open piece's own, which stay in the piece; "library" is the instrument's in the library.
+    in: standing.where,
+    // True where the open piece plays it: an edit in the piece is under the keys as soon as it is made.
+    playing: standing.playing,
+    // Where it plays it: whether the piece keeps edits of its own (false: it plays the instrument as the library has it,
+    // and follows the library's), and how many sounds play otherwise in the piece than in the library.
+    ...(standing.playing ? { pieceKeepsItsOwnEdits: standing.own, soundsThatDifferFromLibrary: standing.differs } : {}),
     // In the order they lie in the instrument's recording. madeSec is how long a sound was made; playsSec is what its trim leaves.
     sounds: instrument.sounds.map((sound) => {
       const times = soundTimes(sound, sampleRate)
@@ -74,6 +84,9 @@ export function describeInstruments(host: AgentHost) {
           ...(madeInstrument.missing ? { missing: madeInstrument.missing } : {}),
           memoryUsed: megabytes(madeInstrument.usedBytes),
           memoryBudget: megabytes(madeInstrument.budgetBytes),
+          // The piece keeps edits of its own for the instrument's sounds, in place of the library's (edit_instrument_sounds), and how many sounds play otherwise here than in the library.
+          keepsItsOwnEdits: madeInstrument.own,
+          soundsThatDifferFromLibrary: madeInstrument.differs,
           ...(madeInstrument.thinned ? { thinned: madeInstrument.thinned } : {}),
         }
       : null,
@@ -207,7 +220,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'pull_instrument',
     title: 'Pull an instrument out of a recording',
     description:
-      `Pull instrument, the ♪ cell on a sound's row under Made, Local and Takes: a recording is opened in a window as a wave with every note and every hit in it found, marked and named, a note by its key and a sound without a steady pitch as a hit. soundId opens a sound (any sound list_sounds lists, up to ${PULL_MAX_SEC} s) and finds them; close true shuts the window, making nothing. keep and letGo take moments' ids: a kept note lands on its key, tuned to it, and a kept hit on a key of its own, the first on hitsFrom (a MIDI note, C1 = 24 to begin with) and the next on the keys above, at its own pitch whatever the key. keepAllNotes true keeps every note; keepNone true lets all go. Two kept notes of one key take turns (round robin), or are a soft and a loud velocity layer when more than ${LAYER_GAP_DB} dB apart. hear plays a moment by its id beside the piece (0 stops): by hand a press hears a moment and the next press keeps it. name is what the instrument will be called (else the sound's name and "instrument"). make true makes an instrument of what is kept: it goes into the library (list_instruments) and under the keys, its sounds become one take, each note reaches halfway to its neighbours, and the window shuts; the answer waits until it plays and names it as playing (loading true there: its sounds were still being read from the take, and list_instruments says when it plays). Without arguments it reports the window. The recording itself is never changed. You cannot hear the moments; the person does. Fails when a moment named is not there, when what is kept would not fit the Zone Sampler, or when make is asked with nothing kept.`,
+      `Pull instrument, a row of a sound's menu (a right-click on its row in the browser or on a stroke of it; under a finger the ⋯ cell on the row, or a long press on the stroke), and Find's Pull instrument for the sound in hand: a recording is opened in a window as a wave with every note and every hit in it found, marked and named, a note by its key and a sound without a steady pitch as a hit. soundId opens a sound (any sound list_sounds lists, up to ${PULL_MAX_SEC} s) and finds them; close true shuts the window, making nothing. keep and letGo take moments' ids: a kept note lands on its key, tuned to it, and a kept hit on a key of its own, the first on hitsFrom (a MIDI note, C1 = 24 to begin with) and the next on the keys above, at its own pitch whatever the key. keepAllNotes true keeps every note; keepNone true lets all go. Two kept notes of one key take turns (round robin), or are a soft and a loud velocity layer when more than ${LAYER_GAP_DB} dB apart. hear plays a moment by its id beside the piece (0 stops): by hand a press hears a moment and the next press keeps it. name is what the instrument will be called (else the sound's name and "instrument"). make true makes an instrument of what is kept: it goes into the library (list_instruments) and under the keys, its sounds become one take, each note reaches halfway to its neighbours, and the window shuts; the answer waits until it plays and names it as playing (loading true there: its sounds were still being read from the take, and list_instruments says when it plays). Without arguments it reports the window. The recording itself is never changed. You cannot hear the moments; the person does. Fails when a moment named is not there, when what is kept would not fit the Zone Sampler, or when make is asked with nothing kept.`,
     area: 'devices',
     input: object({
       soundId: integer('Open this sound in the window.'),
@@ -304,7 +317,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'list_instruments',
     title: 'List the made instruments',
     description:
-      'The instruments of the person\'s own making, as the browser lists them at the head of Presets, under Made, ahead of the made presets: each with its id, name, where it came from (played into the live input, pulled out of a recording, or imported from a file), how many zones it has, the keys that were sampled, the sample memory it takes, the take that holds its sounds, and how many of its sounds are edited (edit_instrument_sounds). playing is the one this piece plays through the Zone Sampler, or null; here false means the piece names an instrument that is not in this library, with why: the piece is whole all the same, and the keys play the Zone Sampler\'s own tones.',
+      'The instruments of the person\'s own making, as the browser lists them at the head of Presets, under Made, ahead of the made presets: each with its id, name, where it came from (played into the live input, pulled out of a recording, or imported from a file), how many zones it has, the keys that were sampled, the sample memory it takes, the take that holds its sounds, and how many of its sounds are edited (edit_instrument_sounds). playing is the one this piece plays through the Zone Sampler, or null, with whether the piece keeps edits of its own for its sounds in place of the library\'s (keepsItsOwnEdits) and how many sounds then play otherwise in the piece than in the library; here false means the piece names an instrument that is not in this library, with why: the piece is whole all the same, and the keys play the Zone Sampler\'s own tones.',
     area: 'devices',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -331,7 +344,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'edit_instrument_sounds',
     title: 'Edit the sounds of a made instrument',
     description:
-      `Edit sounds, at the foot of Presets once an instrument of the person's own is picked: where each sound of the instrument starts and stops, how it fades in and out, and its level beside the others. Times are seconds from the start of the sound as it was made. startSec and endSec trim it (endSec 0 is its end as it was made); fadeInSec and fadeOutSec are straight fades inside what the trim leaves, from where it starts and to where it stops, and never overlap: one given alone is held to where the other begins, and the answer says what it came to; gainDb is its level, ${SOUND_GAIN_MIN_DB} to ${SOUND_GAIN_MAX_DB}, 0 as it was made. sound names one sound (the answer lists them, with the keys each plays on); left out, the change goes to every sound, which is how one fade is given to all of them. reset true puts the sound, or every sound, back as it was made. hear true plays the named sound once as it is edited now, at the pitch it was recorded at, beside the piece (stop_audition stops it). With only the instrument it reports its sounds. The recording that holds the sounds is never changed, so every edit can be put back. An edit is the instrument's from then on, not one piece's: the open piece plays it so at once if it plays that instrument, an exported or published piece made afterwards carries it, and a saved piece that plays the instrument plays it as edited when it is next opened here. It is not on the undo history; reset undoes it. You cannot hear the sounds; the person does. Fails when there is no such instrument or sound, or when the recording that holds its sounds is not in this browser.`,
+      `Edit sounds, at the foot of Presets once an instrument of the person's own is picked: where each sound of the instrument starts and stops, how it fades in and out, and its level beside the others. Times are seconds from the start of the sound as it was made. startSec and endSec trim it (endSec 0 is its end as it was made); fadeInSec and fadeOutSec are straight fades inside what the trim leaves, from where it starts and to where it stops, and never overlap: one given alone is held to where the other begins, and the answer says what it came to; gainDb is its level, ${SOUND_GAIN_MIN_DB} to ${SOUND_GAIN_MAX_DB}, 0 as it was made. sound names one sound (the answer lists them, with the keys each plays on); left out, the change goes to every sound, which is how one fade is given to all of them. reset true puts the sound, or every sound, back as it was made. hear true plays the named sound once as it is edited now, at the pitch it was recorded at, beside the piece (stop_audition stops it). With only the instrument it reports its sounds. The recording that holds the sounds is never changed, so every edit can be put back. An edit goes to one of two places. While the open piece plays the instrument, an edit stays in the piece: it is saved with the piece, it is one undo step, it is under the keys at once, and the instrument in the library is left as it is for every other piece. The answer's "in" says which it was: "piece" or "library". save "instrument" writes the piece's edits over the ones the library's instrument has, so every piece that plays it as the library has it plays it so (the piece keeps its own); save "new" saves the instrument as the piece plays it as a new instrument of the library, under name or else the name it has with a number, and has the piece play that one, as one undo step. revert true lets go of the piece's own edits, so it plays the instrument as the library has it again and follows it: one undo step. A piece that has never had an edit of its own plays the instrument as the library has it, so save "instrument" and revert are refused for it: there is nothing of its own to save or let go of. An instrument the open piece does not play is edited in the library, and that edit is not on the undo history; reset undoes it. in "library" reads or edits the library's instrument even while the piece plays it; in "piece" fails where the piece does not play it. save and revert are each given alone. You cannot hear the sounds; the person does. Fails when there is no such instrument or sound, or when the recording that holds its sounds is not in this browser.`,
     area: 'devices',
     input: object(
       {
@@ -344,10 +357,31 @@ export const instrumentTools: AgentTool[] = [
         gainDb: number('Its level beside the other sounds, in dB; 0 as it was made.', { minimum: SOUND_GAIN_MIN_DB, maximum: SOUND_GAIN_MAX_DB }),
         reset: boolean('Put the sound, or every sound, back as it was made.'),
         hear: boolean('Play the named sound once as it is edited now.'),
+        in: choice('Whose edits to read or change: the open piece\'s own, or the instrument\'s in the library. Left out: the piece\'s where it plays the instrument, else the library\'s.', EDIT_SCOPES),
+        save: choice('Save the open piece\'s own edits: "instrument" writes them over the ones the library\'s instrument has, "new" saves them as a new instrument of the library that the piece then plays.', SAVE_TO),
+        name: string(`With save "new": the name of the new instrument, at most ${INSTRUMENT_NAME_MAX} characters. Left out, the name it has, with a number.`),
+        revert: boolean('Let go of the open piece\'s own edits: it plays the instrument as the library has it again.'),
       },
       ['instrument'],
     ),
-    run: async (args: { instrument: string; sound?: string; startSec?: number; endSec?: number; fadeInSec?: number; fadeOutSec?: number; gainDb?: number; reset?: boolean; hear?: boolean }, host) => {
+    run: async (
+      args: {
+        instrument: string
+        sound?: string
+        startSec?: number
+        endSec?: number
+        fadeInSec?: number
+        fadeOutSec?: number
+        gainDb?: number
+        reset?: boolean
+        hear?: boolean
+        in?: EditScope
+        save?: (typeof SAVE_TO)[number]
+        name?: string
+        revert?: boolean
+      },
+      host,
+    ) => {
       const instrument = findInstrument(host, args.instrument)
       const change: SoundEditSec = {}
       if (args.startSec !== undefined) change.startSec = args.startSec
@@ -361,19 +395,38 @@ export const instrumentTools: AgentTool[] = [
       if (args.sound === undefined && (args.startSec !== undefined || args.endSec !== undefined) && instrument.sounds.length > 1) {
         fail('startSec and endSec are one sound\'s own: name it with sound. Fades and a level can go to every sound at once.')
       }
+      if (args.save !== undefined || args.revert) {
+        if (args.save !== undefined && args.revert) fail('save keeps the piece\'s edits and revert lets go of them: give one of the two.')
+        if (args.reset || changes || args.hear || args.sound !== undefined) fail(`${args.save !== undefined ? 'save' : 'revert'} is given alone, with the instrument: make the edits first, then ask for it.`)
+        if (args.in === 'library') fail(`${args.save !== undefined ? 'save' : 'revert'} is of the open piece's own edits: leave in out.`)
+        if (args.name !== undefined && args.save !== 'new') fail('name is the name of a new instrument: give it with save "new".')
+        const done = args.save !== undefined ? host.saveInstrumentSounds(instrument.id, args.save, args.name) : host.revertInstrumentSounds(instrument.id)
+        await host.settle()
+        if (done.refused !== undefined) fail(done.refused)
+        // As the piece plays it now: after save "new" that is the new instrument.
+        const now = await host.instrumentSounds(done.instrument.id, 'piece')
+        if (now.refused !== undefined) fail(now.refused)
+        return {
+          ...(args.save === 'instrument' && 'saved' in done ? { savedTo: done.instrument.name, soundsChangedInLibrary: done.saved } : {}),
+          ...(args.save === 'new' ? { savedAs: done.instrument.name } : {}),
+          ...(args.revert ? { reverted: done.instrument.name } : {}),
+          ...describeSounds(now.instrument, now.sampleRate, now),
+        }
+      }
+      if (args.name !== undefined) fail('name is the name of a new instrument: give it with save "new".')
       if (args.hear) needEngine(host)
-      const outcome = args.reset || changes ? await host.editInstrumentSounds(instrument.id, args.sound ?? null, args.reset ? null : change) : await host.instrumentSounds(instrument.id)
+      const outcome = args.reset || changes ? await host.editInstrumentSounds(instrument.id, args.sound ?? null, args.reset ? null : change, args.in) : await host.instrumentSounds(instrument.id, args.in)
       await host.settle()
       if (outcome.refused !== undefined) fail(outcome.refused)
       if (args.sound !== undefined && !outcome.instrument.sounds.some((sound) => sound.name === args.sound)) {
         fail(`"${instrument.name}" has no sound called "${args.sound}": it has ${instrument.sounds.map((sound) => `"${sound.name}"`).join(', ')}.`)
       }
       if (args.hear && args.sound !== undefined) {
-        const silent = await host.hearInstrumentSound(instrument.id, args.sound)
+        const silent = await host.hearInstrumentSound(instrument.id, args.sound, args.in)
         await host.settle()
         if (silent) fail(silent)
       }
-      return { ...describeSounds(host, outcome.instrument, outcome.sampleRate), ...(args.hear ? { hearing: args.sound } : {}) }
+      return { ...describeSounds(outcome.instrument, outcome.sampleRate, outcome), ...(args.hear ? { hearing: args.sound } : {}) }
     },
   },
   {

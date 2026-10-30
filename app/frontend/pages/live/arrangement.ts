@@ -23,6 +23,16 @@
 //               but still in the document until the next edit takes it out
 //   chords      the chords it takes in turn and how many passes each lasts
 //               (`stroke-chords.ts`); the clip's `turns` name their audio
+//   way         the way its sound is played (`stroke-ways.ts`): the way, its
+//               seed, how far, the order, how long a place lasts, and the
+//               count and round the way gave; the clip's `turns` name the
+//               audio of its passes
+//   stay        the counted pass it stays on (`stroke-passes.ts`): the clip
+//               then names the audio of that pass alone, with no turns, and
+//               says no chance, so the engine plays it on every pass
+//   chance      beside `stay` only: the stroke's own chance, which its clip
+//               does not say while it stays (a saved piece has it back on
+//               the clip, `saved-variants.ts`)
 //
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
@@ -107,12 +117,23 @@ import {
   type ScoreChange,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
+import {
+  carryVisualLinks,
+  isEmptyVisualSet,
+  sameVisualSet,
+  VISUALS_META,
+  type VisualSet,
+  visualsFromJson,
+  visualsToJson,
+} from '@kieranklaassen/live-mix/visuals'
+import { KEY_TUNING_SCALES, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import {
   AGE_META,
   BEATS_META,
   CHORDS_META,
   DEPTH_META,
+  INSTRUMENT_META,
   KEY_META,
   REALIGN_META,
   MARKERS_META,
@@ -121,6 +142,7 @@ import {
   brushTracksOf,
   channelOf,
   createArrangementScore,
+  madeInstrumentEntry,
   madeInstrumentOf,
   mergedInto,
   mixUpgradeOps,
@@ -130,15 +152,24 @@ import {
   soundOps,
   tempoOf,
   barsOf,
+  barBeatsIn,
   lengthOps,
+  timeOf,
+  timeOps,
+  TUNING_META,
+  tuningEntry,
+  tuningFrom,
+  type PieceTime,
   tempoOps,
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
-import { isFactorySampleId, keepsTime, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
+import { isFactorySampleId, keepsTime, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
+import { isWayTakeSampleId, knowWayTake, strokeAudio, wayTakeBaseOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { withCurrentIds } from '@/audio/device-ids'
 import { withCurrentSettings } from '@/audio/device-versions'
+import { heardOps, unheardSounds, withPanOfToday } from '@/audio/one-channel'
 import {
   LIVE_CONTROLS,
   liveControl,
@@ -148,6 +179,7 @@ import {
   type LiveControlId,
   type LiveControlValues,
 } from '@/audio/live-controls'
+import { BRACE_META, braceOf, braceToJson, fitBrace, playedBraceOf, sameBrace, setPlayedLoop, type LoopBrace } from '@/audio/loop-brace'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import {
   START_META,
@@ -166,14 +198,20 @@ import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan
 import { isTakeSampleId } from '@/audio/takes'
 import {
   DEFAULT_BPM,
-  MAX_BARS,
+  barBeatsOf,
   beatSecAt,
   clampBars,
   clampBpm,
+  isSignature,
   loopLengthAt,
+  maxBars,
   roundBeat,
+  sameSignature,
   setFieldBars,
   setFieldTempo,
+  setFieldTime,
+  type TimeBase,
+  type TimeSignature,
 } from '@/audio/tempo'
 import {
   VIBE_META,
@@ -184,15 +222,20 @@ import {
   type VibeSetting,
 } from '@/audio/vibes'
 import type { PressedBy } from '@/station/wire'
+import { loopOfferFor, strokeToSound } from './loop-offer'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './stroke-chords'
+import { cleanStay, stayOf } from './stroke-passes'
+import { cleanWay, sameWay, soundMayHaveWay, strokeWayToJson } from './stroke-ways'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
+  clipPhaseSec,
+  heldToSound,
   cropStrokes,
   effectiveFades,
   repeatStrokes,
@@ -206,6 +249,7 @@ import {
   type AutomationPoint,
   type SampleRegion,
   type StrokeChords,
+  type StrokeWay,
 } from './timeline-model'
 
 // Strokes out of the document ---------------------------------------------------
@@ -221,8 +265,10 @@ interface Paint {
   automation: readonly AutomationPoint[]
   fixedLength: boolean
   pending: boolean
-  /** A reversed stroke's own offset; null on a clip that carries none. */
+  /** The stroke's own offset, on a reversed stroke and on one with a phase; null on a clip that carries none. */
   offsetSec: number | null
+  /** How far into its first repeat the stroke begins; 0 on a clip that says none. */
+  phaseSec: number
   /**
    * The tempo the clip's lengths are in seconds of, on a stroke of a sound
    * that keeps time; null on every other clip, whose lengths are seconds at
@@ -235,6 +281,12 @@ interface Paint {
   gone: boolean
   /** The chords it takes in turn (`stroke-chords.ts`), where it says any. */
   chords: StrokeChords | undefined
+  /** The counted pass it stays on (`stroke-passes.ts`), where it says one. */
+  stay: number | undefined
+  /** The way its sound is played (`stroke-ways.ts`), where it says one and takes no chords in turn. */
+  way: StrokeWay | undefined
+  /** The stroke's own chance, where the paint says one: only beside `stay`, while the clip says none. */
+  chance: number | null
 }
 
 /**
@@ -265,6 +317,7 @@ function paintOf(clip: Clip): Paint {
     typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}
   const painted = raw !== undefined
   const rows = clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS))
+  const chords = cleanChords(paint.chords)
   return {
     // Inside the room: a stroke saved on a row under it, when the field had as
     // many rows as the window was tall, is brought up to the back wall.
@@ -278,10 +331,14 @@ function paintOf(clip: Clip): Paint {
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
+    phaseSec: typeof paint.phase === 'number' && paint.phase > 0 ? paint.phase : 0,
     bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
-    chords: cleanChords(paint.chords),
+    chords,
+    stay: cleanStay(paint.stay),
+    way: cleanWay(paint.way, chords),
+    chance: typeof paint.chance === 'number' ? clampChance(paint.chance) : null,
   }
 }
 
@@ -335,12 +392,14 @@ function stretched(stroke: SampleRegion, by: number): SampleRegion {
     ...stroke,
     durationSec: stroke.durationSec * by,
     offsetSec: stroke.offsetSec * by,
+    ...(stroke.phaseSec !== undefined ? { phaseSec: stroke.phaseSec * by } : {}),
     fadeInSec: stroke.fadeInSec * by,
     fadeOutSec: stroke.fadeOutSec * by,
   }
 }
 
 function strokeOf(
+  score: Score,
   clip: Clip,
   sampleId: number,
   source: ScoreSource | undefined,
@@ -350,6 +409,13 @@ function strokeOf(
   const paint = paintOf(clip)
   const reversed = clip.reversed === true
   const stretch = stretchOf(paint, bpm)
+  // Only a factory sound has chords to take: what a clip of anything else says of them is not read.
+  const chords = paint.chords && isFactorySampleId(sampleId) ? paint.chords : undefined
+  // A stroke that stays has its chance in its paint: its clip says none, so that it sounds on every pass.
+  const chance = clampChance(paint.stay === undefined ? (clip.chance ?? 1) : (paint.chance ?? clip.chance ?? 1))
+  // Only a sound with notes of its own is played a way: a factory sound, or a made sound (a generated one, stroke-ways.ts).
+  const way = paint.way && soundMayHaveWay(sampleId) ? paint.way : undefined
+  const stay = stayOf({ chance, chords, stay: paint.stay, way })
   return {
     id: clip.id,
     sampleId,
@@ -357,7 +423,10 @@ function strokeOf(
     url: source?.url ?? '',
     startSec: startOf(clip, beat, bpm),
     durationSec: clip.durationSec * stretch,
-    offsetSec: (reversed ? (paint.offsetSec ?? 0) : clip.offsetSec) * stretch,
+    // A clip that begins partway into its repeat enters its source further in than the stroke's offset,
+    // which is the top of what it repeats: such a stroke's offset is the field's own word, as a reversed one's is.
+    offsetSec: (reversed ? (paint.offsetSec ?? 0) : paint.phaseSec > 0 ? (paint.offsetSec ?? clip.loopStartSec ?? clip.offsetSec) : clip.offsetSec) * stretch,
+    ...(paint.phaseSec > 0 ? { phaseSec: paint.phaseSec * stretch } : {}),
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
     fadeInSec: paint.fadeInSec * stretch,
     fadeOutSec: paint.fadeOutSec * stretch,
@@ -367,24 +436,43 @@ function strokeOf(
     // The field's own word for it: the clip is also muted once its stroke has aged away.
     muted: paint.muted,
     reversed,
-    chance: clampChance(clip.chance ?? 1),
+    chance,
     automation: paint.automation,
     fixedLength: paint.fixedLength,
-    ...variantOfClip(clip, sampleId),
-    // Only a factory sound has chords to take: what a clip of anything else says of them is not read.
-    ...(paint.chords && isFactorySampleId(sampleId) ? { chords: paint.chords } : {}),
+    ...variantOfClip(score, clip, sampleId),
+    ...(chords ? { chords } : {}),
+    ...(stay === undefined ? {} : { stay }),
+    ...(way ? { way } : {}),
   }
+}
+
+/**
+ * The audio a clip names that its stroke would play with no way: the audio
+ * itself, or under a pass of a way (`stroke-ways.ts`) the audio that pass
+ * plays another way, which the pass's source says in its url. NaN where a
+ * pass has no source to say it.
+ */
+function audioNamed(score: Score, clip: Clip, sampleId: number): number {
+  const named = Number(clip.sourceId)
+  if (!isWayTakeSampleId(named)) return named
+  const url = score.sources.find((source) => source.id === clip.sourceId)?.url
+  // A piece that came from elsewhere says which pass a number is: it is kept, so the pass is found by its number.
+  if (url !== undefined) knowWayTake(named, url)
+  const said = url ?? wayTakeUrlOf(named)
+  return (said === undefined ? null : wayTakeBaseOf(sampleId, said)) ?? NaN
 }
 
 /**
  * The variant a clip varies by: its source, where that is a variant of its
  * sound and not the sound's own. A clip with chords names the audio of its
  * first chord, which is that variant put on the chord: the variant is the one
- * under it, or none where the sound as listed was put there.
+ * under it, or none where the sound as listed was put there. A clip played a
+ * way names a pass of the way: the variant is the one that pass is played
+ * from.
  */
-function variantOfClip(clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
+function variantOfClip(score: Score, clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
   if (clip.sourceId === sampleSourceId(sampleId)) return {}
-  const named = Number(clip.sourceId)
+  const named = audioNamed(score, clip, sampleId)
   if (variantSoundSampleId(named) !== sampleId) return {}
   const variant = variantWithoutChord(named)
   return variant == null ? {} : { variant }
@@ -398,6 +486,7 @@ const strokeCache = new WeakMap<
 >()
 
 function cachedStroke(
+  score: Score,
   clip: Clip,
   sampleId: number,
   source: ScoreSource | undefined,
@@ -408,7 +497,7 @@ function cachedStroke(
   if (cached && cached.source === source && cached.bpm === bpm && cached.beat === beat) {
     return cached.stroke
   }
-  const stroke = strokeOf(clip, sampleId, source, bpm, beat)
+  const stroke = strokeOf(score, clip, sampleId, source, bpm, beat)
   strokeCache.set(clip, { source, bpm, beat, stroke })
   return stroke
 }
@@ -433,7 +522,7 @@ export function strokesOf(score: Score): SampleRegion[] {
       if (paint.gone) continue
       stacked.push({
         z: paint.z,
-        stroke: cachedStroke(clip, sampleId, source, bpm, beatOf(beats, clip)),
+        stroke: cachedStroke(score, clip, sampleId, source, bpm, beatOf(beats, clip)),
       })
     }
   }
@@ -451,6 +540,14 @@ export interface ArrangementSound {
   colour: number | null
   /** It came from the local folder, so only opening that folder again brings its audio back. */
   local: boolean
+  /**
+   * The name of the folder added under Local that a local sound's file was
+   * in when it was first painted with: which of two files of one name it
+   * is. Left out for any other sound, for a recording of the watched folder
+   * or a file picked by itself, and for a local sound painted before pieces
+   * kept this.
+   */
+  folder?: string
   durationSec: number | null
   strokes: number
   /**
@@ -490,6 +587,7 @@ export function soundsOf(score: Score): ArrangementSound[] {
       url: source?.url ?? '',
       colour: meta.colour ?? null,
       local: meta.local === true,
+      ...(meta.folder !== undefined ? { folder: meta.folder } : {}),
       durationSec: source?.durationSec ?? null,
       strokes: strokes.get(sampleId) ?? 0,
       channel,
@@ -542,7 +640,15 @@ function lanePlan(
 
 /** The field's loop as the document has it: its bars at its tempo. */
 function fieldSecOf(score: Score): number {
-  return loopLengthAt(tempoOf(score), barsOf(score))
+  return loopLengthAt(tempoOf(score), barsOf(score), barBeatsIn(score))
+}
+
+/** Has the field read as the document's piece is: by time or by tempo, in bars of its signature, and that many of them. */
+function setFieldTo(score: Score): void {
+  const time = timeOf(score)
+  // The signature first: the bars are counted in bars of it.
+  setFieldTime(time.by, time.signature)
+  setFieldBars(barsOf(score))
 }
 
 /**
@@ -607,11 +713,21 @@ function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
     paint.auto = stroke.automation.map(([t, value]): JsonValue => [t, value])
   }
   if (stroke.fixedLength) paint.fixed = true
-  if (stroke.reversed) paint.off = stroke.offsetSec
+  const phase = clipPhaseSec(stroke)
+  if (stroke.reversed || phase > 0) paint.off = stroke.offsetSec
+  if (phase > 0) paint.phase = phase
   if (stroke.sourceDurationSec == null) paint.pending = true
   if (stroke.muted) paint.mute = true
   // The chords are the stroke's own word; the clip's turns only say them again for the engine.
   if (stroke.chords) paint.chords = strokeChordsToJson(stroke.chords)
+  // The pass it stays on, and with it the chance its clip does not say meanwhile (`strokeClip`).
+  const stay = stayOf(stroke)
+  if (stay !== undefined) {
+    paint.stay = stay
+    if (stroke.chance < 1) paint.chance = clampChance(stroke.chance)
+  }
+  // The way is the stroke's own word too; the clip's turns say its passes again for the engine.
+  if (stroke.way) paint.way = strokeWayToJson(stroke.way)
   return paint
 }
 
@@ -629,7 +745,8 @@ export function strokeClip(
 ): Clip {
   const clip = regionToClip(stroke, fades, depth)
   if (stroke.muted) clip.muted = true
-  if (stroke.chance < 1) clip.chance = clampChance(stroke.chance)
+  // A stroke that stays sounds on every pass (`stroke-passes.ts`): its chance waits in its paint.
+  if (stroke.chance < 1 && stayOf(stroke) === undefined) clip.chance = clampChance(stroke.chance)
   clip.meta = { paint: paintMeta(stroke, z, bpm) }
   return clip
 }
@@ -896,11 +1013,13 @@ function timedSourceOps(score: Score, by: number): Operation[] {
 /**
  * The strokes with everything that can be worked out, worked out: one laid
  * down before its sound was decoded takes the sound's length now that the
- * document knows it.
+ * document knows it, and one of a sound that ends in time is no longer than
+ * its sound, wherever the piece was written (`heldToSound`): a piece that is
+ * opened never went through `commit`.
  */
 export function settledStrokes(score: Score): SampleRegion[] {
   return strokesOf(score).map((stroke) => {
-    if (stroke.sourceDurationSec != null) return stroke
+    if (stroke.sourceDurationSec != null) return heldToSound(stroke)
     const durationSec = sourceOf(score, stroke.sampleId)?.durationSec
     return durationSec == null ? stroke : applySourceDuration(stroke, durationSec)
   })
@@ -946,7 +1065,7 @@ export type StationEditHow = Omit<StationEdit, 'op'> & {
 export interface StationEditResult {
   /** The entry of the edit as it was applied; null when nothing of it was left to apply. */
   entry: LogEntry | null
-  /** The entries written after it to bring the derived parts back in line, in order: none unless the edit was behind. */
+  /** The entries written after it to bring the derived parts back in line, in order: none unless the edit was behind, or left a stroke to be held to its sound. */
   settled: readonly LogEntry[]
 }
 
@@ -1035,6 +1154,8 @@ export interface ArrangementSnapshot {
   strokes: readonly SampleRegion[]
   sounds: readonly ArrangementSound[]
   loopEnabled: boolean
+  /** The loop brace, where it is around a part of the piece (`audio/loop-brace.ts`); null while the loop is the whole piece. */
+  brace: LoopBrace | null
   /** The key of the scale bar: the chords are in it, and the scale lock snaps to it. */
   key: ScaleLock
   /** The chord loop. */
@@ -1055,12 +1176,18 @@ export interface ArrangementSnapshot {
   bars: number
   /** The field's tempo, in beats a minute: the loop is `bars` bars of it. */
   bpm: number
+  /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
+  time: PieceTime
+  /** The tuning the piece's keys play in, set above the root of `key` (live-mix's `tuneKey`). */
+  tuning: KeyTuningId
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
   /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
   start: PieceStart | null
   /** What there is to perform the piece with: its scenes and cues, and how they are played (`perform.ts`). */
   perform: PerformSet
+  /** The piece's visuals: pictures that follow the music, drawn on the timeline or linked to strokes (live-mix's `./visuals`). */
+  visuals: VisualSet
   /** The made instrument the keys play, as the piece names it; null where it plays none. */
   instrument: MadeInstrumentRef | null
   /** Where the workstation's own knobs and faders stand: the master reverb, the Master, the keys, all painted sound, the live input. */
@@ -1147,6 +1274,7 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
         sound.url === other.url &&
         sound.colour === other.colour &&
         sound.local === other.local &&
+        sound.folder === other.folder &&
         sound.durationSec === other.durationSec &&
         sound.strokes === other.strokes &&
         sound.channel === other.channel &&
@@ -1265,9 +1393,12 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
     a.sampleId === b.sampleId &&
     a.variant === b.variant &&
     sameChords(a.chords, b.chords) &&
+    a.stay === b.stay &&
+    sameWay(a.way, b.way) &&
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
+    clipPhaseSec(a) === clipPhaseSec(b) &&
     a.fadeInSec === b.fadeInSec &&
     a.fadeOutSec === b.fadeOutSec &&
     a.row === b.row &&
@@ -1398,19 +1529,36 @@ export class Arrangement {
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
+  private readonly tuningEntry = new MetaEntry(TUNING_META, tuningFrom)
   private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
   private readonly startEntry = new MetaEntry(START_META, readStart)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
+  private readonly visualsEntry = new MetaEntry(VISUALS_META, visualsFromJson)
   private readonly instrumentEntry = new ScoreEntry(madeInstrumentOf)
+  private readonly timeEntry = new ScoreEntry(timeOf)
+  private readonly braceEntry = new ScoreEntry(braceOf)
+  /** Whether the transport runs over the loop brace (`audio/loop-brace.ts`), or the piece is heard whole whatever its brace. */
+  readonly bracePlays: boolean
+  /** How many channels a sound's audio has, where the page has it (`listenWith`). */
+  private ear: ((sampleId: number) => number | undefined) | null = null
+  private place: ((sampleId: number) => string | undefined) | null = null
 
-  constructor(score: Score = createArrangementScore()) {
+  /**
+   * `bracePlays`: the piece is played under its loop brace, by an engine that
+   * follows it through `PlayedDocument` (`played-piece.ts`), as the page's
+   * is. Left out, the brace is kept and read like the rest of the piece and
+   * the piece is heard whole, as the player plays a published one.
+   */
+  constructor(score: Score = createArrangementScore(), options: { bracePlays?: boolean } = {}) {
+    this.bracePlays = options.bracePlays ?? false
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
     // one saved while a device's numbers meant something else with the numbers that sound as they did
-    // (`audio/device-versions.ts`), and one saved with strokes on variants with each on the audio it
-    // plays (`saved-variants.ts`).
-    this.document = new ScoreDocument(withVariantsHeld(withCurrentSettings(withCurrentIds(score))))
+    // (`audio/device-versions.ts`), one saved while a pan took a sound in one channel down with the
+    // sounds to listen for named (`audio/one-channel.ts`), and one saved with strokes on variants with
+    // each on the audio it plays (`saved-variants.ts`).
+    this.document = new ScoreDocument(withVariantsHeld(withPanOfToday(withCurrentSettings(withCurrentIds(score)))))
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -1431,12 +1579,16 @@ export class Arrangement {
       // One another station made comes with its operation, and whoever else
       // hears of this change reads the field at the new tempo too.
       if (arrived || change.kind === 'load') setFieldTempo(tempoOf(this.document.score))
-      setFieldBars(barsOf(this.document.score))
+      setFieldTo(this.document.score)
+      // And the stretch of it the loop comes round on, which an undo can bring back as well (`audio/loop-brace.ts`).
+      if (this.bracePlays) setPlayedLoop(playedBraceOf(this.document.score))
       if (!arrived) this.handOver(change)
     })
-    setFieldBars(barsOf(this.document.score))
+    setFieldTo(this.document.score)
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
+    // Said by every arrangement, as the tempo and the length are: one that plays whole says so.
+    setPlayedLoop(this.bracePlays ? playedBraceOf(this.document.score) : null)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
@@ -1473,6 +1625,7 @@ export class Arrangement {
       strokes: previous && sameList(previous.strokes, strokes) ? previous.strokes : strokes,
       sounds: previous && sameSounds(previous.sounds, sounds) ? previous.sounds : sounds,
       loopEnabled: score.transport.loop.enabled,
+      brace: this.braceEntry.of(score),
       key: this.keyEntry.of(score),
       chords: this.chordsEntry.of(score),
       depth: depthAmountOf(score),
@@ -1485,8 +1638,11 @@ export class Arrangement {
       vibe: this.vibeEntry.of(score),
       start: this.startEntry.of(score),
       perform: this.performEntry.of(score),
+      visuals: this.visualsEntry.of(score),
       instrument: this.instrumentEntry.of(score),
       bars: barsOf(score),
+      time: this.timeEntry.of(score) ?? timeOf(score),
+      tuning: this.tuningEntry.of(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
       canRedo,
@@ -1497,6 +1653,7 @@ export class Arrangement {
       previous.strokes === next.strokes &&
       previous.sounds === next.sounds &&
       previous.loopEnabled === next.loopEnabled &&
+      previous.brace === next.brace &&
       previous.key === next.key &&
       previous.chords === next.chords &&
       previous.depth === next.depth &&
@@ -1509,8 +1666,11 @@ export class Arrangement {
       previous.vibe === next.vibe &&
       previous.start === next.start &&
       previous.perform === next.perform &&
+      previous.visuals === next.visuals &&
       previous.instrument === next.instrument &&
       previous.bars === next.bars &&
+      previous.time === next.time &&
+      previous.tuning === next.tuning &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
@@ -1535,7 +1695,22 @@ export class Arrangement {
    * undo step: the track stays once made, like the mixer row it backs.
    */
   ensureSound(sound: SoundSpec): void {
-    this.addSound(soundOps(this.document.score, sound))
+    this.addSound(soundOps(this.document.score, { ...sound, folder: sound.folder ?? this.folderOf(sound.sampleId) }))
+  }
+
+  /**
+   * Says which folder added under Local a local sound's file is in, where
+   * the page lists such folders. What it answers is kept once for a sound,
+   * when the sound is first given its place in the document: the folder it
+   * is painted from stays its own (`watchedIds`), whatever file of its name
+   * stands in for it on a day that folder is not listed.
+   */
+  placeWith(place: ((sampleId: number) => string | undefined) | null): void {
+    this.place = place
+  }
+
+  private folderOf(sampleId: number): string | undefined {
+    return sampleId < 0 ? (this.place?.(sampleId) ?? undefined) : undefined
   }
 
   /** The mixer level of a sound's track (1 is unity), or null while the sound has no track. */
@@ -1621,14 +1796,24 @@ export class Arrangement {
   /**
    * Makes the document hold exactly `next`. Outside a gesture this is one
    * undo step; inside one, every commit until `endGesture` is the same step.
+   * One thing is not taken as given: a stroke of a sound that keeps time and
+   * ends, laid longer than what is left of the sound, ends with the sound
+   * (`heldToSound`), whoever laid it and how.
    */
-  commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+  commit(given: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    const next = given.map(heldToSound)
     this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.
     const score = this.document.score
     const changes = [...arrangementOps(score, next), ...also]
     if (changes.length === 0) return
+    // A visual goes with the stroke it is linked to: on with its first part when the stroke is cut, and away with it.
+    const visuals = this.visualsEntry.of(score)
+    const carried = carryVisualLinks(visuals, this.strokes, next)
+    if (carried !== visuals) {
+      changes.push({ type: 'score.setMeta', patch: { [VISUALS_META]: isEmptyVisualSet(carried) ? null : visualsToJson(carried) } })
+    }
     // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
     this.lengthBase = null
     // And so does clearing out the strokes that have aged away since the last one,
@@ -1644,6 +1829,19 @@ export class Arrangement {
     this.document.apply(op, { label })
     // Two quick edits stay two undo steps.
     this.document.endGesture()
+  }
+
+  /**
+   * A commit as one undo step of its own, whatever was being done: what was in
+   * hand goes on after it (`ownStep`). For an edit that lands when it is ready
+   * and not when the pointer is up, as a merge of strokes does once its render
+   * is back: made under a drag of another stroke it would otherwise be one step
+   * with the drag, and one undo would take back both.
+   */
+  commitApart(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    const held = this.suspendGesture()
+    this.commit(next, label, also)
+    this.resumeGesture(held)
   }
 
   /** Everything committed until `endGesture` undoes in one go: a drag, a painted stroke, an erase. */
@@ -1748,7 +1946,7 @@ export class Arrangement {
     // drag found it: the next length would write its strokes back as they
     // were before the sound arrived.
     if (this.lengthBase) {
-      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars)
+      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars, barBeatsIn(this.document.score))
       this.lengthBase = {
         ...this.lengthBase,
         strokes: this.lengthBase.strokes.map((stroke) =>
@@ -1781,6 +1979,53 @@ export class Arrangement {
     // Played through once, the lanes have nothing to come round to. Derived:
     // an undo of the switch works them out again (`settle`).
     this.amend(laneOps(this.document.score), 'Lane lengths')
+  }
+
+  /** The loop brace, where it is around a part of the piece; null while the loop is the whole piece. */
+  get brace(): LoopBrace | null {
+    return this.snapshot.brace
+  }
+
+  /**
+   * Loop Selection: the brace goes around a stretch
+   * of the timeline and the loop is switched on, in one undo step. Nothing
+   * else of the piece changes: what lies outside the brace stays, unheard
+   * while the loop is on (`audio/loop-brace.ts`). The stretch is held inside
+   * the piece and is the shortest loop at the least; one that comes to the
+   * whole piece takes the brace off. A stretch that is none (a time that is
+   * no number, or one that lies wholly outside the piece) changes nothing.
+   * Returns the brace the piece now has, null for the whole piece.
+   */
+  loopAround(startSec: number, endSec: number): LoopBrace | null {
+    const score = this.document.score
+    const bpm = tempoOf(score)
+    const pieceSec = fieldSecOf(score)
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return this.brace
+    if (Math.min(startSec, endSec) >= pieceSec || Math.max(startSec, endSec) <= 0) return this.brace
+    const brace = fitBrace(startSec, endSec, pieceSec)
+    const ops: Operation[] = []
+    if (!sameBrace(brace, braceOf(score))) {
+      ops.push({ type: 'score.setMeta', patch: { [BRACE_META]: brace ? braceToJson(brace, bpm) : null } })
+    }
+    if (!score.transport.loop.enabled) ops.push({ type: 'transport.loop', enabled: true })
+    if (ops.length === 0) return this.brace
+    const label = brace ? 'Loop selection' : 'Loop the whole piece'
+    this.step(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
+    // The loop may have been off: the lanes have something to come round to again (`setLoopEnabled`).
+    this.amend(laneOps(this.document.score), 'Lane lengths')
+    return this.brace
+  }
+
+  /**
+   * The loop is the whole piece again: the brace comes off, in one undo step.
+   * Whether the loop is on stays as it is. False, with nothing changed, where
+   * the loop was the whole piece already.
+   */
+  loopWhole(): boolean {
+    const score = this.document.score
+    if (!braceOf(score)) return false
+    this.step({ type: 'score.setMeta', patch: { [BRACE_META]: null } }, 'Loop the whole piece')
+    return true
   }
 
   /**
@@ -1822,6 +2067,22 @@ export class Arrangement {
     const current = this.keyEntry.of(this.document.score)
     if (current.root === key.root && current.scale === key.scale) return
     this.setMeta(KEY_META, { root: key.root, scale: key.scale }, 'Change key')
+  }
+
+  /**
+   * The tuning the keys play in: an undo step. A gamelan or maqam tuning
+   * puts the key in the scale it is laid on in the same step, on the same
+   * root; another scale picked afterwards leaves the tuning as it is. A key
+   * given beside it is set in the same step instead.
+   */
+  setTuning(tuning: KeyTuningId, key?: ScaleLock): void {
+    const score = this.document.score
+    const patch: JsonObject = {}
+    if (this.tuningEntry.of(score) !== tuning) patch[TUNING_META] = tuningEntry(tuning)
+    const now = this.keyEntry.of(score)
+    const next = key ?? { root: now.root, scale: KEY_TUNING_SCALES[tuning] ?? now.scale }
+    if (next.root !== now.root || next.scale !== now.scale) patch[KEY_META] = { root: next.root, scale: next.scale }
+    if (Object.keys(patch).length > 0) this.step({ type: 'score.setMeta', patch }, 'Change tuning')
   }
 
   /**
@@ -1918,7 +2179,7 @@ export class Arrangement {
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
     // The lanes are lengths of the field: they stretch with it, so sounds that
     // had slid apart stay as far apart, in beats, as they were.
-    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next, barsOf(score))))
+    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next, barsOf(score), barBeatsIn(score))))
     // The piece a length drag cuts from stays on its beats too, so the drag
     // can still give back what it cut off at the other tempo.
     if (this.lengthBase) {
@@ -1993,8 +2254,9 @@ export class Arrangement {
    */
   setBars(bars: number): number {
     const score = this.document.score
+    const barBeats = barBeatsIn(score)
     const from = barsOf(score)
-    const next = clampBars(bars)
+    const next = clampBars(bars, barBeats)
     if (next === from) return from
     const bpm = tempoOf(score)
     // (The base goes with a tempo that changes under an open gesture, as a Link session's can: see `setTempo`.)
@@ -2007,7 +2269,7 @@ export class Arrangement {
       strokes: settledStrokes(score),
       markers: this.markersEntry.of(score),
     }
-    const endSec = loopLengthAt(bpm, next)
+    const endSec = loopLengthAt(bpm, next, barBeats)
     const strokes = cropStrokes(base.strokes, endSec)
     const markers = base.markers.filter((marker) => marker.sec < endSec - MARKER_SAME_SEC)
     const also: Operation[] = [...lengthOps(score, next)]
@@ -2029,25 +2291,130 @@ export class Arrangement {
    * where they are. False when the piece is already too long to double.
    */
   duplicateBars(): boolean {
-    if (barsOf(this.document.score) * 2 > MAX_BARS) return false
+    if (barsOf(this.document.score) * 2 > maxBars(barBeatsIn(this.document.score))) return false
     // A step of its own, whatever was being done before it. Ended first: a
     // pass that came round while the pointer was down ages the strokes as
     // the gesture closes, and it is those strokes that are painted again.
     const held = this.suspendGesture()
     const score = this.document.score
+    const barBeats = barBeatsIn(score)
     const from = barsOf(score)
     const next = from * 2
     const bpm = tempoOf(score)
     const strokes = settledStrokes(score)
-    const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from))]
+    const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from, barBeats))]
     const also = [
       ...lengthOps(score, next),
-      ...laneOps(score, realignOf(score), loopLengthAt(bpm, next)),
+      ...laneOps(score, realignOf(score), loopLengthAt(bpm, next, barBeats)),
     ]
     this.commit(doubled, 'Duplicate loop', also)
     // What was being done goes on, as one step of its own after this one.
     this.resumeGesture(held)
     return true
+  }
+
+  /**
+   * Makes the piece long enough to hold the whole of a stroke's sound from
+   * where the stroke starts, and the stroke as long as its sound: the answer
+   * to a sound dropped on a loop it is longer than (`loop-offer.ts`). The
+   * piece takes the first whole bar that holds the sound, and no more than a
+   * piece can be; the new bars are empty but for that stroke, and nothing
+   * else moves. One undo step, with the length. Returns the bars the piece
+   * now has; null, with nothing changed, when the stroke is up for no such
+   * offer.
+   */
+  extendToHold(strokeId: string): number | null {
+    const offerIn = (score: Score) => {
+      const stroke = settledStrokes(score).find((each) => each.id === strokeId)
+      return stroke ? loopOfferFor(stroke, { bars: barsOf(score), bpm: tempoOf(score), barBeats: barBeatsIn(score) }) : null
+    }
+    if (!offerIn(this.document.score)) return null
+    // A step of its own, whatever was being done before it, as a duplicate of the loop is.
+    const held = this.suspendGesture()
+    const score = this.document.score
+    const offer = offerIn(score)
+    if (!offer) {
+      this.resumeGesture(held)
+      return null
+    }
+    const endSec = loopLengthAt(tempoOf(score), offer.toBars, barBeatsIn(score))
+    const strokes = settledStrokes(score).map((stroke) => (stroke.id === strokeId ? strokeToSound(stroke, endSec) : stroke))
+    const also = [...lengthOps(score, offer.toBars), ...laneOps(score, realignOf(score), endSec)]
+    this.commit(strokes, 'Extend loop', also)
+    this.resumeGesture(held)
+    return offer.toBars
+  }
+
+  /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
+  get time(): PieceTime {
+    return this.snapshot.time
+  }
+
+  /**
+   * How the piece is read: by `time`, in seconds, as every piece is until it
+   * is told otherwise, or by `bpm`, in bars and beats on a grid that is
+   * drawn. Nothing that sounds changes: the tempo, the bars and where every
+   * stroke stands are as they were. One undo step. Returns how it is read now.
+   */
+  setTimeBase(by: TimeBase): TimeBase {
+    const score = this.document.score
+    const time = timeOf(score)
+    if (by !== 'time' && by !== 'bpm') return time.by
+    if (by === time.by) return time.by
+    const ops = timeOps(score, { by, signature: time.signature })
+    this.step(ops[0], by === 'bpm' ? 'Read the piece in bars' : 'Read the piece in seconds')
+    return by
+  }
+
+  /**
+   * The piece's time signature. Every stroke and marker stays on the beat it
+   * is on: only where the bar lines fall changes. The piece keeps its count
+   * of bars where that cuts nothing off; where bars of the new signature
+   * would end before what is painted does, it takes as many as hold it. One
+   * undo step with the length, and with how the piece is read where `by`
+   * says that too. Returns the signature the piece now has.
+   */
+  setSignature(signature: TimeSignature, by?: TimeBase): TimeSignature {
+    const score = this.document.score
+    const time = timeOf(score)
+    const base = by === 'time' || by === 'bpm' ? by : time.by
+    if (!isSignature(signature) || sameSignature(signature, time.signature)) {
+      // Nothing of the signature to change: how the piece is read is still set.
+      if (isSignature(signature)) this.setTimeBase(base)
+      return time.signature
+    }
+    const next: TimeSignature = { beats: signature.beats, unit: signature.unit }
+    const barBeats = barBeatsOf(next)
+    const beatSec = beatSecAt(tempoOf(score))
+    const strokes = settledStrokes(score)
+    const markers = this.markersEntry.of(score)
+    // The bars it takes to hold what is on the field: up to the end of the last stroke, and the bar each
+    // marker is in, since a marker stands before the end and never on it.
+    // A stroke may hang over the end as the piece stands (a tempo change leaves it its length): that part asks for no bars.
+    const fieldSec = loopLengthAt(tempoOf(score), barsOf(score), barBeatsIn(score))
+    const strokeBars = Math.max(0, ...strokes.map((stroke) => Math.ceil(Math.min(stroke.startSec + stroke.durationSec, fieldSec) / beatSec / barBeats - 1e-6)))
+    const markerBars = Math.max(0, ...markers.map((marker) => Math.floor(marker.sec / beatSec / barBeats + 1e-6) + 1))
+    const bars = clampBars(Math.max(barsOf(score), strokeBars, markerBars), barBeats)
+    const endSec = loopLengthAt(tempoOf(score), bars, barBeats)
+    const also: Operation[] = [
+      ...timeOps(score, { by: base, signature: next }),
+      ...lengthOps(score, bars, barBeats),
+      ...laneOps(score, realignOf(score), endSec),
+    ]
+    // Only a piece at the most it can be loses a marker, and then as a shorter length loses it.
+    const within = markers.filter((marker) => marker.sec < endSec - MARKER_SAME_SEC)
+    if (within.length !== markers.length) also.push({ type: 'score.setMeta', patch: { [MARKERS_META]: { ...markersToJson(within), bpm: tempoOf(score) } } })
+    // A step of its own, whatever was being done before it; a length being dragged is cut from the piece as this leaves it.
+    const held = this.suspendGesture()
+    this.lengthBase = null
+    // Before the document says it changed: whoever hears that reads the field in bars of the new signature.
+    setFieldTime(base, next)
+    setFieldBars(bars)
+    // Only a piece at the most it can be ends before it did, and is cut as a shorter length cuts it. One that
+    // ends where it did or later keeps every stroke whole, what hangs over its end too.
+    this.commit(endSec < fieldSec - 1e-6 ? cropStrokes(strokes, endSec) : strokes, 'Change time signature', also)
+    this.resumeGesture(held)
+    return next
   }
 
   /**
@@ -2106,6 +2473,33 @@ export class Arrangement {
     if (sameJson(JSON.parse(JSON.stringify(this.performEntry.of(score))) as JsonObject, wanted)) return
     const untouched = sameJson(wanted, JSON.parse(JSON.stringify(emptyPerformSet())) as JsonObject)
     this.step({ type: 'score.setMeta', patch: { [PERFORM_META_KEY]: untouched ? null : wanted } }, label)
+  }
+
+  /**
+   * The piece's visuals (live-mix's `./visuals`): which are drawn where, how their
+   * knobs stand and what each follows, the palette and the grain. An undo
+   * step, or part of the gesture that is open, so a knob turned is one step
+   * however far it went. Places are in beats, so a change of tempo leaves
+   * them where they are in the music. A piece with none keeps no entry.
+   */
+  setVisuals(set: VisualSet, label: string): void {
+    const score = this.document.score
+    if (sameVisualSet(this.visualsEntry.of(score), set)) return
+    this.step({ type: 'score.setMeta', patch: { [VISUALS_META]: isEmptyVisualSet(set) ? null : visualsToJson(set) } }, label)
+  }
+
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument of
+   * the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument. It needs no engine,
+   * so an edit made before the audio has started is kept as any other.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    this.step({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label)
+    return true
   }
 
   /**
@@ -2421,11 +2815,11 @@ export class Arrangement {
    */
   replace(score: Score = createArrangementScore()): void {
     this.forget()
-    const next = withVariantsHeld(withCurrentSettings(withCurrentIds(score)))
+    const next = withVariantsHeld(withPanOfToday(withCurrentSettings(withCurrentIds(score))))
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
     // at once, and a marker past the end of the piece before is not one past this end.
-    setFieldBars(barsOf(next))
+    setFieldTo(next)
     const bpm = tempoOf(next)
     setFieldTempo(bpm)
     this.document.load(next)
@@ -2434,6 +2828,42 @@ export class Arrangement {
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
     this.settle()
+    // A sound of it whose audio the page has already is not loaded again, and is heard here.
+    this.hearAll()
+  }
+
+  // One channel -----------------------------------------------------------------
+
+  /**
+   * Says how many channels a sound's audio has, where the page has the audio,
+   * so a piece that comes in with sounds still to be heard
+   * (`audio/one-channel.ts`) is carried over at once for those. Audio that
+   * arrives later is told with `heard`.
+   */
+  listenWith(ear: ((sampleId: number) => number | undefined) | null): void {
+    this.ear = ear
+    this.hearAll()
+  }
+
+  /**
+   * A sound's audio is here, with this many channels. A sound of a piece
+   * saved with its Depth at 0, before a pan took one channel as it takes two,
+   * has its fader turned down when it has one channel, so that it plays as it
+   * did. Outside the history: there is nothing to undo. Nothing for any
+   * other sound, and nothing the second time.
+   */
+  heard(sampleId: number, channels: number): void {
+    // The main station carries its piece over; this one holds it as given.
+    if (this.main) return
+    this.amend(heardOps(this.document.score, sampleId, channels), 'One channel')
+  }
+
+  private hearAll(): void {
+    if (!this.ear) return
+    for (const sampleId of unheardSounds(this.document.score)) {
+      const channels = this.ear(sampleId)
+      if (channels !== undefined) this.heard(sampleId, channels)
+    }
   }
 
   // Stations --------------------------------------------------------------------
@@ -2458,7 +2888,7 @@ export class Arrangement {
    */
   adopt(score: Score, again = false): void {
     this.forget()
-    setFieldBars(barsOf(score))
+    setFieldTo(score)
     setFieldTempo(tempoOf(score))
     this.madeAgain = again
     try {
@@ -2530,6 +2960,12 @@ export class Arrangement {
    * the remote worked out without the strokes it had not seen, are derived
    * again afterwards (`settle`).
    *
+   * An edit that leaves a stroke of a sound that keeps time and ends longer
+   * than the sound is put right the same way, behind or not: a remote of this
+   * build holds such a stroke before it sends it (`commit`), one of another
+   * build may not, and here it would repeat until the next step that writes
+   * the strokes. `settle` holds it, and the remotes are told as of any entry.
+   *
    * An edit that still does not fit throws what the document throws, and
    * nothing has changed.
    */
@@ -2553,7 +2989,7 @@ export class Arrangement {
         entry = this.arrive(fitted, { author, history: false, label })
       }
     }
-    if (how.behind) this.settle()
+    if (how.behind || (entry && this.strokes !== before && this.strokes.some((stroke) => heldToSound(stroke) !== stroke))) this.settle()
     if (entry && step !== null && this.strokes !== before) {
       const sweep = sweepOps(this.document.score)
       if (sweep.length > 0) {
@@ -2695,6 +3131,7 @@ export class Arrangement {
         name: stroke.name,
         url: stroke.url,
         durationSec,
+        folder: this.folderOf(stroke.sampleId),
       })
       const source = sourceOf(score, stroke.sampleId)
       if (source && durationSec != null && source.durationSec == null) {
@@ -2706,19 +3143,19 @@ export class Arrangement {
   }
 
   /**
-   * The variants strokes play, each given a source the first time one names
-   * it: the clip says which audio, the source where it comes from again. Not
-   * an undo step, and never taken away: a stroke brought back by an undo
-   * finds its variant still there.
+   * The variants strokes play, and the passes of their ways, each given a
+   * source the first time one names it: the clip says which audio, the
+   * source where it comes from again. Not an undo step, and never taken
+   * away: a stroke brought back by an undo finds its audio still there.
    */
   private prepareVariants(next: readonly SampleRegion[]): void {
     const ops: Operation[] = []
     const seen = new Set<number>()
     for (const stroke of next) {
-      // Every audio the stroke plays that is not its sound's own: its variant, and each of its chords.
+      // Every audio the stroke plays that is not its sound's own: its variant, each of its chords, each pass of its way.
       for (const id of strokeAudioIds(stroke)) {
-        const variant = id === stroke.sampleId ? null : variantOf(id)
-        if (!variant || seen.has(id)) continue
+        const audio = id === stroke.sampleId || seen.has(id) ? null : strokeAudio(stroke, id)
+        if (!audio) continue
         seen.add(id)
         const score = this.document.score
         if (sourceOf(score, id)) continue
@@ -2727,7 +3164,7 @@ export class Arrangement {
           type: 'source.add',
           source: {
             id: sampleSourceId(id),
-            url: variantUrl(stroke.url, variant),
+            url: audio.url,
             ...(durationSec != null ? { durationSec } : {}),
             meta: { of: stroke.sampleId },
           },
