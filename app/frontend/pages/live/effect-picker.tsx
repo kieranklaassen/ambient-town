@@ -109,14 +109,14 @@ import { warmTarget } from './warm-intent'
  * The kinds of effect that suit each channel: what "For Keys" and the others
  * put in the first group of results. It is a nudge, not a rule: everything
  * else is still listed under it. Keys and Strokes are sources, so they get
- * what colours a sound; the Mic gets what tames one first, then an amplifier;
+ * what colours a sound; the Mic gets what cleans and tames one first, then an amplifier;
  * the Master gets what is put on a whole mix. Every kind of effect fits at
  * least one channel.
  */
 export const CHANNEL_FITS: Record<DeviceChannel, readonly DeviceCategory[]> = {
   instrument: ['reverb', 'delay', 'modulation', 'texture', 'pitch', 'drive'],
   sound: ['reverb', 'delay', 'modulation', 'texture', 'pitch', 'drive'],
-  input: ['dynamics', 'eq', 'drive', 'reverb', 'delay'],
+  input: ['repair', 'dynamics', 'eq', 'drive', 'reverb', 'delay'],
   master: ['dynamics', 'eq', 'spatial', 'utility', 'reverb'],
 }
 
