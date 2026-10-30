@@ -68,7 +68,9 @@ import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } fro
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
-import { NoteRouter } from '@/audio/play-tools'
+import { EQUAL_TUNING, NoteRouter } from '@/audio/play-tools'
+import { chordRootOf } from '@/audio/chord-engine'
+import { chordParameters } from '@/audio/chords'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
@@ -1060,6 +1062,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const relock = () => {
     noteRouter.lock = page.scaleOn && !isKitInstrument(page.instrumentId) ? page.scale : null
   }
+  // As on the page: each key is tuned in the piece's tuning, on its root, against the root of the chord
+  // the loop plays; never on a kit.
+  noteRouter.tuning = () =>
+    isKitInstrument(page.instrumentId)
+      ? EQUAL_TUNING
+      : {
+          tuning: arrangement.snapshot.tuning,
+          root: page.scale.root,
+          chordRoot:
+            page.chordsPlaying && page.chordStep >= 0
+              ? chordRootOf(chordParameters(page.chords, page.scale, page.chordHold), page.chordStep)
+              : undefined,
+        }
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
@@ -2465,6 +2480,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.setKey(scale)
       relock()
     },
+    setTuning: (tuning) => {
+      arrangement.setTuning(tuning)
+      relock()
+    },
+    keyTuning: () => noteRouter.tuning(),
     setChords: (setup, label) => arrangement.setChords(setup, label),
     setChordsPlaying: (playing) => {
       page.chordsPlaying = playing && engine !== null

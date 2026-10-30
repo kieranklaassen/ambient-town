@@ -14,7 +14,7 @@ type Row = Record<string, any>
 // The playing tools only ask that audio has started: the notes go to the test host's log.
 const engine = {} as unknown as LiveEngine
 
-const C_MAJOR = { on: false, root: 0, rootName: 'C', scale: 'major' }
+const C_MAJOR = { on: false, root: 0, rootName: 'C', scale: 'major', tuning: 'equal' }
 
 async function call(host: TestHost, name: string, args: unknown = {}) {
   const outcome = await runTool(host, name, args, 'script')
@@ -411,6 +411,7 @@ describe('set_play_tools', () => {
       root: 2,
       rootName: 'D',
       scale: 'minor',
+      tuning: 'equal',
     })
     expect((await call(host, 'set_play_tools', { root: 9 })).scaleLock).toMatchObject({ root: 9, rootName: 'A', scale: 'minor' })
     expect((await call(host, 'set_play_tools', { scale: 'dorian' })).scaleLock).toMatchObject({ root: 9, scale: 'dorian' })
@@ -430,7 +431,7 @@ describe('set_play_tools', () => {
     expect(await call(host, 'set_play_tools', { latch: false, scaleLock: true, root: 2, scale: 'major' })).toEqual({
       latch: false,
       heldNotes: [],
-      scaleLock: { on: true, root: 2, rootName: 'D', scale: 'major' },
+      scaleLock: { on: true, root: 2, rootName: 'D', scale: 'major', tuning: 'equal' },
       computerKeys: true,
     })
     // C is not in D major; C sharp is.
@@ -517,7 +518,7 @@ describe('set_play_tools', () => {
 
   it('wants something to set', async () => {
     const host = createTestHost()
-    expect(await refusal(host, 'set_play_tools')).toBe('Give latch, scaleLock, computerKeys, root or scale.')
+    expect(await refusal(host, 'set_play_tools')).toBe('Give latch, scaleLock, computerKeys, root, scale or tuning.')
   })
 
   it('turns the person\'s computer keyboard off and on: its letters are shortcuts, or notes', async () => {
@@ -536,13 +537,67 @@ describe('set_play_tools', () => {
     expect(host.log).toEqual(['note on 60'])
   })
 
-  it('refuses a key or a scale there is none of', async () => {
+  it('refuses a key, a scale or a tuning there is none of', async () => {
     const host = createTestHost()
-    for (const args of [{ root: 12 }, { root: -1 }, { root: 1.5 }, { scale: 'blues' }, { latch: 'on' }, { scaleLock: 1 }]) {
+    for (const args of [
+      { root: 12 },
+      { root: -1 },
+      { root: 1.5 },
+      { scale: 'blues' },
+      { latch: 'on' },
+      { scaleLock: 1 },
+      { tuning: 'werckmeister' },
+      { tuning: 'Just' },
+    ]) {
       expect(await refusal(host, 'set_play_tools', args)).toContain('do not fit set_play_tools')
     }
     expect(host.page.scale).toEqual({ root: 0, scale: 'major' })
     expect(host.page.latch).toBe(false)
+    expect(host.arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('sets the tuning, answers with it beside the root and the scale, and undoes it', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'set_play_tools', { tuning: 'just' })).scaleLock).toEqual({ ...C_MAJOR, tuning: 'just' })
+    expect(host.arrangement.snapshot.tuning).toBe('just')
+    // The keys are tuned in it, on the root of the key.
+    expect(host.keyTuning()).toEqual({ tuning: 'just', root: 0 })
+    expect((await call(host, 'get_state')).playing.scaleLock).toMatchObject({ tuning: 'just' })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('sets a gamelan or maqam tuning\'s own scale, and keeps the root', async () => {
+    const host = createTestHost()
+    await call(host, 'set_play_tools', { root: 2 })
+    expect((await call(host, 'set_play_tools', { tuning: 'slendro' })).scaleLock).toMatchObject({
+      root: 2,
+      scale: 'major-pentatonic',
+      tuning: 'slendro',
+    })
+    // A root given beside the tuning keeps the scale the tuning brings; a scale given beside it wins.
+    expect((await call(host, 'set_play_tools', { tuning: 'bayati', root: 7 })).scaleLock).toMatchObject({
+      root: 7,
+      scale: 'minor',
+      tuning: 'bayati',
+    })
+    expect((await call(host, 'set_play_tools', { tuning: 'rast', scale: 'dorian' })).scaleLock).toMatchObject({
+      root: 7,
+      scale: 'dorian',
+      tuning: 'rast',
+    })
+  })
+
+  it('tunes against the chord the loop plays, and never on a kit', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_play_tools', { tuning: 'by-ear' })
+    await call(host, 'set_chords', { degrees: [1, 4, 0, 3], playing: true })
+    // The loop is on its first chord, D minor: ii of C.
+    expect(host.keyTuning()).toEqual({ tuning: 'by-ear', root: 0, chordRoot: 2 })
+    const kit = KIT_INSTRUMENTS[0]
+    host.page.instrumentId = kit
+    expect(host.keyTuning()).toEqual({ tuning: 'equal', root: 0 })
+    expect((await call(host, 'set_play_tools', { latch: false })).scaleLock).toMatchObject({ tuning: 'by-ear' })
   })
 })
 

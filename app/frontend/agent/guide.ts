@@ -121,7 +121,7 @@ export function agentGuide(): string {
     MAKING,
     `Devices (id: what it is, in short; list_devices says the rest and finds one by a word). Instruments make sound from notes; everything else is an effect.\n${deviceLines()}`,
     `Preset categories: ${FACTORY_PRESET_CATEGORIES.map((category) => category.id).join(', ')}. Chain categories: ${FACTORY_CHAIN_CATEGORIES.map((category) => category.id).join(', ')}.`,
-    `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
+    `Scales for the scale lock: ${SCALES.map((scale) => scale.id).join(', ')}. Tunings (set_play_tools tuning): equal suits anything; just and by-ear suit drones and held chords; pythagorean suits open fifths and melody; meantone suits moving chords; slendro, pelog, rast and bayati suit their own scales, which picking one sets. Chord feels: ${CHORD_FEELS.map((feel) => `${feel.id} ${feel.label} (${feel.description})`).join('; ')}.`,
     `Notes on a kind of sound, a page for each topic, read with get_notes and the topic. Read the page before you act when its line fits what the person asks, and a page it sends you to before you add anything to the piece:\n${noteLines()}`,
     `${TOOLS}\n${toolLines()}`,
   ].join('\n\n')

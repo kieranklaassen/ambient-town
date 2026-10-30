@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-495 things a person can do: 482 an agent can do too, through 239 tools, and 13 only a person can.
+496 things a person can do: 483 an agent can do too, through 239 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -972,6 +972,7 @@ message.
 | Play notes | The keys in the sheet of what plays the Keys (Play block, Set up inputs); computer keys | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
 | Latch; scale lock, key and scale | Chain, Keys, the Play block: Key, and While you play | `set_play_tools` |  |
 | Set the key of the piece | Header, Key, after the transport; the same two fields in the Play block of the bottom bar | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
+| Set the tuning of the piece | Header, Key: the field after the scale; the same field in the Play block of the bottom bar | `set_play_tools` | With tuning, above the root. Slendro, Pelog, Rast and Bayati set their own scale in the same undo step. What the agent hears names each tone by the key whose tuned pitch is nearest it. An undo step. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Top bar, the keyboard cell left of Key (in the menu on a small screen); N | `set_play_tools` | The usual key for it is M: M is the mixer here. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Chords block: the four cards, and the row of swaps under them | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords block: Play the loop, and the pickers along the bottom | `set_chords` |  |
@@ -1368,7 +1369,7 @@ message.
 | `note_on` | Hold notes | needs audio |
 | `note_off` | Release notes |  |
 | `play_notes` | Play a phrase | needs audio |
-| `set_play_tools` | Latch, scale lock and the key |  |
+| `set_play_tools` | Latch, scale lock, the key and tuning |  |
 | `get_chords` | Read the chords | reads only |
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |

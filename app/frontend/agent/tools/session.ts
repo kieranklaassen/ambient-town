@@ -585,6 +585,7 @@ export function describeState(host: AgentHost) {
         root: state.scale.root,
         rootName: NOTE_NAMES[state.scale.root],
         scale: state.scale.scale,
+        tuning: host.arrangement.snapshot.tuning,
       },
       computerKeys: state.computerKeys,
       chords: {
