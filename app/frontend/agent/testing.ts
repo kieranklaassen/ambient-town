@@ -68,7 +68,7 @@ import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } fro
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
-import { EQUAL_TUNING, NoteRouter } from '@/audio/play-tools'
+import { NoteRouter, keysTuning } from '@/audio/play-tools'
 import { chordRootOf } from '@/audio/chord-engine'
 import { chordParameters } from '@/audio/chords'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
@@ -1062,19 +1062,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const relock = () => {
     noteRouter.lock = page.scaleOn && !isKitInstrument(page.instrumentId) ? page.scale : null
   }
-  // As on the page: each key is tuned in the piece's tuning, on its root, against the root of the chord
-  // the loop plays; never on a kit.
+  // As on the page: each key is tuned against the root of the chord the loop plays.
   noteRouter.tuning = () =>
-    isKitInstrument(page.instrumentId)
-      ? EQUAL_TUNING
-      : {
-          tuning: arrangement.snapshot.tuning,
-          root: page.scale.root,
-          chordRoot:
-            page.chordsPlaying && page.chordStep >= 0
-              ? chordRootOf(chordParameters(page.chords, page.scale, page.chordHold), page.chordStep)
-              : undefined,
-        }
+    keysTuning(
+      page.instrumentId,
+      arrangement.snapshot.tuning,
+      page.scale.root,
+      page.chordsPlaying && page.chordStep >= 0
+        ? chordRootOf(chordParameters(page.chords, page.scale, page.chordHold), page.chordStep)
+        : null,
+    )
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by

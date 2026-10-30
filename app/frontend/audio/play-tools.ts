@@ -5,7 +5,7 @@
 // the chord player's notes go through it too, so everything that sounds on the
 // instrument is counted in one place.
 
-import { type KeyTuning, tuneKey } from '@kieranklaassen/live-mix/dsp'
+import { type KeyTuning, type KeyTuningId, isKitInstrument, tuneKey } from '@kieranklaassen/live-mix/dsp'
 
 import { midiToFrequency } from './midi'
 
@@ -78,6 +78,14 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
 
 /** Equal temperament: every key where it always was. */
 export const EQUAL_TUNING: KeyTuning = { tuning: 'equal', root: 0 }
+
+/**
+ * What the keys are tuned against now: the piece's tuning on its root, and the root of the chord the
+ * loop plays (null with no chord playing). A kit's keys pick drums, so a kit is never tuned.
+ */
+export function keysTuning(instrumentId: string, tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
+  return isKitInstrument(instrumentId) ? EQUAL_TUNING : { tuning, root, chordRoot: chordRoot ?? undefined }
+}
 
 /** The first name of a note that sounds between two keys: past every key there is. */
 export const TUNED_NOTE_BASE = 1000

@@ -22,7 +22,7 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+import { isKitInstrument, tuneKey } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import {
   LiveMixProvider,
@@ -93,7 +93,7 @@ import {
   subscribeSoundPacks,
   type VaryAmounts,
 } from '@/audio/factory-sounds'
-import { soundJob } from '@/audio/render-jobs'
+import { madeJob, soundJob } from '@/audio/render-jobs'
 import { isWayTakeSampleId, strokeAudio, wayTakeUrlOf } from '@/audio/way-takes'
 import { VOICE_MAP_STORAGE_KEY, markGone, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
 import {
@@ -127,7 +127,8 @@ import {
   desktopMetricsSource,
   watchBrowserPressure,
 } from '@/audio/performance'
-import { NoteRouter, TUNED_NOTE_BASE } from '@/audio/play-tools'
+import { NoteRouter, TUNED_NOTE_BASE, keysTuning } from '@/audio/play-tools'
+import { hzToMidi } from '@/audio/pitch'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
 import { NO_LINK_CHANNELS } from '@/audio/link-sync'
 import { onDesktopClose } from '@/audio/plugin-host'
@@ -732,6 +733,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     bpm,
     bars,
     time: pieceTime,
+    tuning,
     vibe,
     start,
     perform: performSet,
@@ -942,12 +944,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     scale,
     madeLibrary.sounds,
     agent.host,
-    (sound, shift, signal, tempo) =>
-      // A factory sound that follows the key or the tempo is rendered where every other is: off the page's thread, and kept.
+    (sound, shift, signal, tempo, keyTuning) =>
+      // A factory sound that follows the key, the tempo or the tuning is rendered where every other is: off the page's thread, and kept.
       sampleLoadingRef.current
         ?.renders()
-        ?.audio(soundJob(sound, shift, tempo), 'now', signal),
+        ?.audio(soundJob(sound, shift, tempo, keyTuning), 'now', signal),
     bpm,
+    tuning,
   )
   const factoryItems = generate.factoryItems
   const bankItems = generate.bankItems
@@ -1251,7 +1254,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // note's share of it. It is told which instrument that is: a new one takes
   // notes before the graph has caught up and the page hands over to it.
   // Grains takes a key for its pitch while its grains sound: such a key does not play the instrument.
-  const grainKey = useRef<((note: number) => boolean) | null>(null)
+  const grainKey = useRef<((note: number, tuned: number) => boolean) | null>(null)
   const grainKeysDown = useRef(new Set<number>())
   // Answer hears what is played while its answer has the floor; the keys that are down, by the note each plays.
   const answerHeard = useRef<((note: number, down: boolean) => void) | null>(null)
@@ -1262,8 +1265,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () =>
       new NoteRouter({
         noteOn: (noteId, frequency, gain, share) => {
-          const played = Math.round(69 + 12 * Math.log2(frequency / 440))
-          if (grainKey.current?.(played)) {
+          // A key is the key it is, wherever its tuning puts it; a sung note is the key nearest where it was sung.
+          const exact = hzToMidi(frequency)
+          const played = noteId < TUNED_NOTE_BASE ? noteId : Math.round(exact)
+          if (grainKey.current?.(played, exact)) {
             grainKeysDown.current.add(noteId)
             return
           }
@@ -1306,6 +1311,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   useEffect(() => {
     noteRouter.latch = latch
   }, [noteRouter, latch])
+  // Each voice is tuned as it starts, against the chord the loop plays at that moment. Assigned as the
+  // render happens, so a key pressed right after a change of tuning hears it.
+  const chordRootRef = useRef<() => number | null>(() => null)
+  noteRouter.tuning = () => keysTuning(instrumentId, tuning, scale.root, chordRootRef.current())
   // Generated chords play the same instrument through the same router, in the
   // scale bar's key, and in time with the timeline while it runs. The loop is
   // the arrangement's, so a chord swapped is saved and undone like a stroke.
@@ -1321,10 +1330,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return engine ? timelineSeconds(engine.engine.transport, clock) : null
     },
     speed: () => engineRef.current?.speed ?? 1,
-    noteOn: (note, share) => noteRouter.start(note, share),
+    noteOn: (note, share, again) => noteRouter.start(note, share, note, 'app', again),
     noteOff: (note) => noteRouter.stop(note),
     main: remotePresses.chords,
   })
+  chordRootRef.current = chords.chordRoot
   // An Ableton Push 2 or 3 plays and turns the page through the same
   // functions the agent's tools use, read off the page as it stands.
   const push = usePush({
@@ -2095,7 +2105,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   } = useExport({
     engineRef,
     settings: exportSettings,
-    notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
+    notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan, tuning: noteRouter.tuning() }),
     faults: sampleFaults,
     // A variant a stroke plays may still be on its way where the piece was just opened: the export waits for it.
     loading: (sampleId) => sampleLoadingRef.current?.isLoading(sampleId) ?? false,
@@ -2924,6 +2934,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     scale: () => scale,
     chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
+    tuning: () => noteRouter.tuning(),
     stroke: () =>
       selected
         ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec + (selected.phaseSec ?? 0), durationSec: selected.durationSec }
@@ -3181,6 +3192,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The ones that keep time are rendered at the tempo of the piece, and follow that too.
     factoryTempo: generate.tempo,
     factoryTempoOf: generate.renderedTempo,
+    // They and the made sounds that play notes are rendered in the piece's tuning, on its root, and follow that as well.
+    tuning: { tuning, root: scale.root },
+    factoryTuningOf: generate.renderedTuning,
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
@@ -6785,7 +6799,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       if (!renders) return null
       // What it is made from is named by the audio now loaded, so the render is kept under what it really played.
       const from = source && recipe.source !== null ? { key: sampleLoading.audioKey(recipe.source), audio: source } : null
-      return renders.audio({ kind: 'made', recipe, ...(from ? { source: from } : {}) }, 'now')
+      // In the piece's tuning as it is now, as the loader renders it, so the two are one render.
+      const piece = { tuning: arrangement.snapshot.tuning, root: arrangement.snapshot.key.root }
+      return renders.audio(madeJob(recipe, piece, from ?? undefined), 'now')
     },
     renderTrial: (patch, feed) => {
       const renders = sampleLoading.renders()
@@ -6957,6 +6973,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
+    setTuning: (next) => arrangement.setTuning(next),
+    keyTuning: () => noteRouter.tuning(),
     setChords: chords.commit,
     setChordsPlaying: chords.tools.onPlayingChange,
     pickChord: chords.tools.onPick,
@@ -7030,7 +7048,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         const value = change[name]
         if (value !== undefined) grains.set(name, value)
       }
-      if (change.pitch !== undefined) grains.key(change.pitch)
+      if (change.pitch !== undefined) grains.key(change.pitch, tuneKey(change.pitch, noteRouter.tuning()))
       if (change.on === false) grains.stop()
       else if (change.on === true || (change.at !== undefined && grains.sounding)) {
         showChain('input')
@@ -8046,7 +8064,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           />
           {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. Not in focus mode, which puts this bar away: a menu the group had open would be left over the field. */}
           {layout.statusRows === 0 && !layout.focus && byTempo && <TimeCells time={timeControls} />}
-          <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
+          <KeyControl
+            scale={scale}
+            onScaleChange={(next) => arrangement.setKey(next)}
+            tuning={tuning}
+            onTuningChange={(next) => arrangement.setTuning(next)}
+          />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
             <button
@@ -8873,6 +8896,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             unlocked: isKitInstrument(instrumentId),
             scale,
             onScaleChange: (next) => arrangement.setKey(next),
+            tuning,
+            onTuningChange: (next) => arrangement.setTuning(next),
             latched,
             computerKeys,
             shown: promptShown ? prompt.keys : undefined,
