@@ -152,6 +152,39 @@ describe('planNotes', () => {
     })
   })
 
+  it('tunes the chords as live playing does, each against the chord it starts in', () => {
+    const p = { ...chordParameters({ ...DEFAULT_CHORDS, degrees: [0, 3, 1, 4] }, C_MAJOR), gate: 100, strum: 0 }
+    const seconds = 32
+    const state = { clock: 0 }
+    const live: [number, number][] = []
+    const router = new NoteRouter({
+      noteOn: (noteId, frequency) => live.push([noteId, frequency]),
+      noteOff: () => {},
+    })
+    let tick: (() => void) | null = null
+    const player = new ChordPlayer(p, {
+      now: () => state.clock,
+      timeline: () => state.clock,
+      noteOn: (note, velocity, again) => router.start(note, chordShare(velocity), note, 'app', again),
+      noteOff: (note) => router.stop(note),
+      timer: { set: (fn) => ((tick = fn), 'timer'), clear: () => (tick = null) },
+    })
+    router.tuning = () => ({ tuning: 'by-ear', root: 0, chordRoot: player.chordRoot ?? undefined })
+    player.start()
+    for (let i = 1; i * 0.005 < seconds - 0.01; i += 1) {
+      state.clock = i * 0.005
+      tick?.()
+    }
+    const planned = planNotes({ held: [], chords: p, tuning: { tuning: 'by-ear', root: 0 } }, seconds, KEY_GAIN)
+      .filter((event) => event.on)
+      .slice(0, live.length)
+      .map((event): [number, number] => [event.noteId, event.frequency])
+    expect(live.length).toBeGreaterThanOrEqual(12)
+    expect(planned).toEqual(live)
+    // Not Equal: some chord note is off its equal pitch.
+    expect(live.some(([note, frequency]) => Math.abs(frequency - midiToFrequency(note)) > 0.1)).toBe(true)
+  })
+
   it('gives each round of the four chords the chords the plan has for it', () => {
     const home = parameters()
     const moved = parameters({ degrees: [0, 5, 3, 4] })

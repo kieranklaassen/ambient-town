@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
 
-import { FACTORY_SAMPLES, VARIANT_SEEDS, variantChanges, variantNotes, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, VARIANT_SEEDS, soundChordRoot, variantChanges, variantNotes, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
 
 import {
   CHORD_PASS_CHOICES,
@@ -298,6 +298,26 @@ describe('the chords a sound can be put on', () => {
     expect(chordStepWords(3)).toBe('a fourth up')
     expect(chordStepWords(-2)).toBe('a third down')
     expect(chordStepWords(40)).toBe('a fourth up')
+  })
+
+  it('stand on the root By ear tunes a stroke\u2019s audio against: the chord it is named by, wherever the key puts it', () => {
+    const degree = soundDegree(pad.sound)!
+    for (const shift of [0, 2, -7]) {
+      const key = { root: ((shift % 12) + 12) % 12, mode: 'major' as const }
+      for (const step of [0, first, second]) {
+        const audio = variantOnChord(pad.id, undefined, step)!
+        const chord = keyChord(key, degree + step)
+        expect(soundChordRoot(audio, shift)).toBe(chord.root)
+        expect(chordNameOf(pad.id, step, shift)).toBe(chordName(chord))
+      }
+    }
+    // A variant whose seed drew the chord stands on the chord it drew.
+    const drawn = variantSampleId(pad.sound, 4, { chords: 100 })
+    const steps = variantChanges(drawn)!.chordSteps
+    expect(soundChordRoot(drawn, 0)).toBe(keyChord({ root: 0, mode: 'major' }, degree + steps).root)
+    // A kit has no chord, and neither has a sample that is no factory sound.
+    expect(soundChordRoot(FACTORY_SAMPLES.find((each) => each.sound.kit)!.id, 0)).toBeNull()
+    expect(soundChordRoot(12, 0)).toBeNull()
   })
 
   it('are said in a line that passes', () => {

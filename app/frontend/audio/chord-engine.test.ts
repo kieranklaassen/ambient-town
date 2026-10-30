@@ -213,3 +213,39 @@ describe('ChordEngine joining a held chord', () => {
     ])
   })
 })
+
+describe('ChordEngine and the chord that sounds', () => {
+  // In C major: I, IV, V, ii, each a beat-long bar of four, every chord a plain triad.
+  const LOOP: ChordParameters = { ...HELD, bars: 0, root: 0, scale: 1, color: 0, chordColor1: 0, chordColor2: 0, chordColor3: 0, chordColor4: 0, degree1: 0, degree2: 3, degree3: 4, degree4: 1 }
+
+  it("names the root of the chord the last hit played, and none while silent", () => {
+    const engine = new ChordEngine()
+    expect(engine.chordRoot).toBeNull()
+    const roots: (number | null)[] = []
+    for (const beat of [0, 4, 8, 12]) {
+      run(engine, LOOP, beat, beat + 1)
+      roots.push(engine.chordRoot)
+    }
+    expect(roots).toEqual([0, 5, 7, 2])
+    engine.stop(() => {}, 13)
+    expect(engine.chordRoot).toBeNull()
+  })
+
+  it('says which notes a hit strikes again that the hit before it was holding', () => {
+    const engine = new ChordEngine()
+    const p = { ...LOOP, gate: 100, voiceLeading: 1 }
+    const again: number[] = []
+    const fresh: number[] = []
+    engine.process(p, 0, 4 + 1e-6, () => {})
+    engine.process(p, 4 + 1e-6, 12 + 1e-6, (_beat, note, _velocity, on, struck) => {
+      if (on && engine.chordRoot === 2) (struck ? again : fresh).push(note)
+    })
+    // From V to ii: the notes the two chords share are struck again, the rest are new.
+    const [, , five, two] = voiceChords(p)
+    const v = new Set(five)
+    expect([...again, ...fresh].sort()).toEqual([...two].sort())
+    expect(again.length).toBeGreaterThan(0)
+    expect(again.every((note) => v.has(note))).toBe(true)
+    expect(fresh.every((note) => !v.has(note))).toBe(true)
+  })
+})

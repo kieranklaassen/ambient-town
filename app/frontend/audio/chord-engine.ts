@@ -12,13 +12,17 @@
 // four can respace this one through the voice leading, and that waits for
 // its next hit, so editing ahead never restrikes what is playing.
 
-import { chordColor, voiceChords } from './lilt/music'
+import { chordColor, getDegrees, scales, voiceChords } from './lilt/music'
 
 /** Lilt's parameter record, in the units its WebUI uses (percentages, choice indexes). */
 export type ChordParameters = Record<string, number>
 
-/** `beat` is in quarter notes, on the same axis as the window being processed. */
-export type ChordEmit = (beat: number, note: number, velocity: number, on: boolean) => void
+/**
+ * `beat` is in quarter notes, on the same axis as the window being processed.
+ * `again` is true for a note-on of a note the hit before was holding when
+ * this one ended it: the same key struck again at the change of chord.
+ */
+export type ChordEmit = (beat: number, note: number, velocity: number, on: boolean, again?: boolean) => void
 
 export interface ChordEngineOptions {
   beatsPerMinute?: number
@@ -30,6 +34,7 @@ export interface ChordEngineOptions {
 
 interface Voice {
   note: number
+  again: boolean
   velocity: number
   start: number
   end: number
@@ -131,6 +136,13 @@ function variation(tick: number, voice: number): number {
   return ((hash % 2001) - 1000) / 1000
 }
 
+/** The pitch class of the root of the chord at `step` (0 to 3). */
+export function chordRootOf(p: ChordParameters, step: number): number {
+  const degree = getDegrees(p)[step]
+  const row = scales[p.scale]
+  return wrap(p.root + row[wrap(degree, 7)], 12)
+}
+
 export class ChordEngine {
   private beatsPerMinute: number
   private readonly beatsPerBar: number
@@ -145,6 +157,9 @@ export class ChordEngine {
   private stepValue = -1
   /** `placeKey` of the chord the last hit played. */
   private cued: string | null = null
+  private rootValue: number | null = null
+  /** The notes the last `silence` ended: a hit right after it strikes them again. */
+  private ended = new Set<number>()
 
   constructor(options: ChordEngineOptions = {}) {
     this.beatsPerMinute = options.beatsPerMinute ?? 120
@@ -162,16 +177,26 @@ export class ChordEngine {
     return this.stepValue
   }
 
+  /** The pitch class of the root of the chord the last hit played; null while silent. */
+  get chordRoot(): number | null {
+    return this.rootValue
+  }
+
   /** How long the four chords take to come round, in beats. */
   loopBeats(p: ChordParameters): number {
     return timingOf(p, this.beatsPerBar).chordLength * 4
   }
 
-  /** Ends every sounding note and forgets the ones still to come. */
-  silence(emit: ChordEmit, beat: number): void {
+  /**
+   * Ends every sounding note and forgets the ones still to come. At a hit
+   * (`hit`), the next chord's notes that were sounding are struck again.
+   */
+  silence(emit: ChordEmit, beat: number, hit = false): void {
+    this.ended = hit ? new Set(this.voices.filter((voice) => voice.on).map((voice) => voice.note)) : new Set()
     for (const voice of this.voices) if (voice.on) emit(beat, voice.note, 0, false)
     this.voices = []
     this.stepValue = -1
+    this.rootValue = null
   }
 
   /** Silence, and the next window starts as if nothing had played. */
@@ -209,7 +234,7 @@ export class ChordEngine {
       this.flush(Math.min(tickAt, to), emit)
       if (tickAt >= to) break
       // A hit: whatever still sounds ends first, also at a full gate.
-      this.silence(emit, tickAt)
+      this.silence(emit, tickAt, true)
       this.cue(p, timing, this.nextTick, tickAt)
       this.nextTick += 1
     }
@@ -254,12 +279,16 @@ export class ChordEngine {
     const beat = tickTime(timing, tick)
     this.stepValue = wrap(Math.floor((beat + 1e-8) / timing.chordLength) % 4, 4)
     this.cued = placeKey(p, this.stepValue)
+    this.rootValue = chordRootOf(p, this.stepValue)
     const chord = this.chords[this.stepValue]
     const end = beat + this.duration(p, timing, tick)
     const strum = (clamp(p.strum, 0, 80) * this.beatsPerMinute) / 60000
     const spread = Math.min(strum, (end - first) * 0.75)
+    const ended = this.ended
+    this.ended = new Set()
     this.voices = chord.map((note, i) => ({
       note,
+      again: ended.has(note),
       velocity: clamp(p.velocity + roundAway(variation(tick, i) * p.humanize), 1, 127),
       start: first + (spread * i) / Math.max(1, chord.length - 1),
       end,
@@ -272,7 +301,7 @@ export class ChordEngine {
   private flush(limit: number, emit: ChordEmit): void {
     for (const voice of this.voices) {
       if (voice.pending && voice.start < limit) {
-        emit(voice.start, voice.note, voice.velocity, true)
+        emit(voice.start, voice.note, voice.velocity, true, voice.again)
         voice.pending = false
         voice.on = true
       }

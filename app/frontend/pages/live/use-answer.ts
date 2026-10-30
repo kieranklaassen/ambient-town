@@ -14,6 +14,8 @@ import {
   type Stretch,
 } from '@/audio/answer'
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
+import { type KeyTuning, tuneKey } from '@kieranklaassen/live-mix/dsp'
+
 import { midiToFrequency } from '@/audio/midi'
 import type { ScaleLock } from '@/audio/play-tools'
 import { BEAT_SEC } from '@/audio/tempo'
@@ -95,6 +97,8 @@ interface UseAnswerOptions {
   scale: () => ScaleLock
   /** The chord that sounds now, as a degree of the key (0 is its own chord); null while no chord plays. */
   chord: () => number | null
+  /** What a note of the call is tuned against as it starts, as the keys are. */
+  tuning: () => KeyTuning
   /** The selected stroke, for a call lifted from it; null with none selected. */
   stroke: () => CallStroke | null
   /** Decodes a sound, or hands back the one already decoded; null when it cannot be had. */
@@ -212,7 +216,7 @@ export function useAnswer(options: UseAnswerOptions) {
           const id = CALL_NOTE_BASE + index
           later(until(at + one.atSec), () => {
             ids.add(id)
-            voice.noteOn(id, midiToFrequency(one.note), engine.callGain)
+            voice.noteOn(id, midiToFrequency(tuneKey(one.note, optionsRef.current.tuning())), engine.callGain)
           })
           later(until(at + Math.min(lengthSec, one.atSec + one.durationSec)), () => {
             ids.delete(id)
