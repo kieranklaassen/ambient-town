@@ -38,7 +38,7 @@ npm run desktop:host       # the plug-in host (needs CMake and a C++ compiler)
 npm run desktop            # builds the page and opens the app
 ```
 
-## Checks before a PR
+## Checks before a merge
 
 Run these yourself. Do not count on CI to have run them.
 
@@ -165,9 +165,14 @@ Read the doc named beside a group before changing its area.
 
 ## Git
 
-Never commit to `main`. Make a branch and open a PR. A commit's subject is a
-plain sentence about what the app does now, such as "A stroke shows the pass
-that sounds". It has no `feat:` or `fix:` in front.
+Work on a branch, and when the work is done, merge it into `main` yourself.
+Open no pull request, and commit nothing to `main` directly. The live site
+follows `main` within the hour, so a merge goes live: run the checks above,
+the tests and `npm run standalone` among them, and merge only when they pass.
+Fetch `main` just before and bring it into the branch if it moved.
+
+A commit's subject is a plain sentence about what the app does now, such as
+"A stroke shows the pass that sounds". It has no `feat:` or `fix:` in front.
 
 ## Documented knowledge
 
