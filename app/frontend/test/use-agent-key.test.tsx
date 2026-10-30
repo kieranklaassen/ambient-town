@@ -200,6 +200,144 @@ describe('useAgentKey', () => {
     expect(result.current.key?.status?.account ?? null).toBeNull()
   })
 
+  it('shows what the account keeps though a press was answered while its server was still being asked', async () => {
+    const { agent, key } = shell(FOUND)
+    const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
+      initialProps: { signedIn: false },
+    })
+    await waitFor(() => expect(result.current.key?.status).toEqual(FOUND))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    // Signed in: the account's server takes its time to say what it keeps.
+    let answer: (answer: AgentKeyAnswer) => void = () => {}
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    rerender({ signedIn: true })
+    expect(key).toHaveBeenLastCalledWith('account')
+    // Look again is pressed meanwhile, and the shell answers that at once, with nothing of the account yet.
+    await act(() => result.current.key!.lookAgain())
+    expect(result.current.key?.status?.account ?? null).toBeNull()
+    // One ask is still out.
+    expect(result.current.key?.busy).toBe(true)
+
+    // The shell reads what the account keeps once its server has answered: that much of an older answer is taken.
+    await act(async () => answer({ ...FOUND, account: { kept: true, hint: '…0009' } }))
+    expect(result.current.key?.status?.account).toEqual({ kept: true, hint: '…0009' })
+    expect(result.current.key?.busy).toBe(false)
+  })
+
+  it('says what came of a press whose answer comes after a later press was answered', async () => {
+    const { agent, key, answers } = shell(FOUND)
+    const { result } = renderHook(() => useAgentKey(() => agent, true))
+    await waitFor(() => expect(key).toHaveBeenCalledWith('account'))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    // The key is sent to the account, whose server is slow; Look again is pressed and answered first.
+    let answer: (answer: AgentKeyAnswer) => void = () => {}
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    let sent = Promise.resolve()
+    act(() => void (sent = result.current.key!.sendToAccount()))
+    await act(() => result.current.key!.lookAgain())
+    expect(result.current.key?.note).toBeNull()
+    await act(async () => {
+      answer({ ...FOUND, account: { kept: false, hint: null }, accountFailed: 'ambient.town could not be reached.' })
+      await sent
+    })
+    expect(result.current.key?.note).toBe('Your account: ambient.town could not be reached.')
+    expect(result.current.key?.status?.account).toEqual({ kept: false, hint: null })
+
+    // An older press that went well has nothing to say, and leaves the line of the newer one.
+    answers.set('clipboard', { ...FOUND, refused: 'nothing' })
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    act(() => void (sent = result.current.key!.sendToAccount()))
+    await act(() => result.current.key!.useClipboard())
+    expect(result.current.key?.note).toMatch(/^No API key on the clipboard/)
+    await act(async () => {
+      answer({ ...FOUND, account: { kept: true, hint: '…0001' } })
+      await sent
+    })
+    expect(result.current.key?.note).toMatch(/^No API key on the clipboard/)
+    expect(result.current.key?.status?.account).toEqual({ kept: true, hint: '…0001' })
+  })
+
+  it('keeps the key a quicker press was answered with when a slow look answers after it that there is none', async () => {
+    const { agent, key, answers } = shell()
+    const kept = { kept: true, hint: '…0009' }
+    answers.set('account', { ...NONE, account: kept })
+    const { result } = renderHook(() => useAgentKey(() => agent, true))
+    await waitFor(() => expect(result.current.key?.status).toEqual({ ...NONE, account: kept }))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    // Look again is pressed: the shell asks the login shell, which takes its time.
+    let answer: (answer: AgentKeyAnswer) => void = () => {}
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    let looked = Promise.resolve()
+    act(() => void (looked = result.current.key!.lookAgain()))
+    // A key is copied and given meanwhile, and the shell answers that at once.
+    const given: AgentKeyStatus = { ...FOUND, source: 'given', hint: '…0002', account: kept }
+    answers.set('clipboard', { ...given, refused: null })
+    await act(() => result.current.key!.useClipboard())
+    expect(result.current.key?.status).toEqual(given)
+    expect(result.current.key?.busy).toBe(true)
+
+    // The look says of the key how it stood when it began, and nothing of the account: neither is taken.
+    await act(async () => {
+      answer(NONE)
+      await looked
+    })
+    expect(result.current.key?.status).toEqual(given)
+    expect(result.current.server).toEqual({ available: true, model: 'claude-test', key: given })
+    expect(result.current.key?.note).toBeNull()
+    expect(result.current.key?.busy).toBe(false)
+  })
+
+  it('leaves Automatic where the last press put it when the press before it is answered later', async () => {
+    const off: AgentKeyStatus = { ...NONE, automatic: false }
+    const { agent, key, answers } = shell(off)
+    const { result } = renderHook(() => useAgentKey(() => agent))
+    await waitFor(() => expect(result.current.key?.status).toEqual(off))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    // Turned on, the shell looks in every place, which takes its time; it is turned off again at once.
+    let answer: (answer: AgentKeyAnswer) => void = () => {}
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    let turnedOn = Promise.resolve()
+    act(() => void (turnedOn = result.current.key!.setAutomatic(true)))
+    answers.set('manual', off)
+    await act(() => result.current.key!.setAutomatic(false))
+    await act(async () => {
+      answer(FOUND)
+      await turnedOn
+    })
+    expect(key.mock.calls.slice(-2)).toEqual([['automatic'], ['manual']])
+    expect(result.current.key?.status).toEqual(off)
+    expect(result.current.server?.available).toBe(false)
+    expect(result.current.key?.busy).toBe(false)
+  })
+
+  it('takes nothing of the account from an older answer that was asked for the last person', async () => {
+    const { agent, key, answers } = shell(FOUND)
+    const { result, rerender } = renderHook(({ signedIn }) => useAgentKey(() => agent, signedIn), {
+      initialProps: { signedIn: true },
+    })
+    await waitFor(() => expect(key).toHaveBeenCalledWith('account'))
+    await waitFor(() => expect(result.current.key?.busy).toBe(false))
+
+    // Their key is on its way to their account when they sign out and someone else signs in.
+    let answer: (answer: AgentKeyAnswer) => void = () => {}
+    key.mockImplementationOnce(() => new Promise<AgentKeyAnswer>((resolve) => (answer = resolve)))
+    let sent = Promise.resolve()
+    act(() => void (sent = result.current.key!.sendToAccount()))
+    rerender({ signedIn: false })
+    answers.set('account', { ...FOUND, account: { kept: false, hint: null } })
+    rerender({ signedIn: true })
+    await waitFor(() => expect(result.current.key?.status?.account).toEqual({ kept: false, hint: null }))
+    await act(async () => {
+      answer({ ...FOUND, account: { kept: true, hint: '…0001' } })
+      await sent
+    })
+    expect(result.current.key?.status?.account).toEqual({ kept: false, hint: null })
+  })
+
   it('leaves the line of the last press alone when the account could not be asked', async () => {
     const { agent, key, answers } = shell()
     answers.set('clipboard', { ...NONE, refused: 'nothing' })

@@ -10,7 +10,19 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_12_200000) do
+  create_table "account_invitations", force: :cascade do |t|
+    t.datetime "accepted_at"
+    t.datetime "created_at", null: false
+    t.string "email_address", null: false
+    t.datetime "expires_at", null: false
+    t.string "token_digest", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id"
+    t.index ["email_address"], name: "index_account_invitations_on_email_address", unique: true, where: "accepted_at IS NULL"
+    t.index ["token_digest"], name: "index_account_invitations_on_token_digest", unique: true
+  end
+
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -54,6 +66,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
     t.integer "lock_version", default: 0, null: false
     t.json "made", default: [], null: false
     t.string "name", null: false
+    t.integer "own_revision"
+    t.integer "saved_by_id"
+    t.integer "saved_by_revision"
     t.json "score", null: false
     t.json "takes", default: [], null: false
     t.datetime "updated_at", null: false
@@ -64,17 +79,41 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
 
   create_table "desktop_builds", force: :cascade do |t|
     t.string "arch", null: false
+    t.datetime "built_at"
     t.bigint "byte_size", null: false
     t.bigint "bytes_received", default: 0, null: false
     t.string "commit"
+    t.integer "compat"
     t.datetime "created_at", null: false
     t.string "filename", null: false
+    t.string "kind", default: "image", null: false
     t.boolean "notarized", default: false, null: false
     t.datetime "published_at"
     t.string "sha256", null: false
+    t.string "signed"
     t.datetime "updated_at", null: false
     t.string "version", null: false
     t.index ["sha256"], name: "index_desktop_builds_on_sha256", unique: true
+  end
+
+  create_table "exports", force: :cascade do |t|
+    t.bigint "byte_size", null: false
+    t.bigint "bytes_received", default: 0, null: false
+    t.string "content_type", null: false
+    t.datetime "created_at", null: false
+    t.float "duration", null: false
+    t.datetime "kept_at"
+    t.float "lufs"
+    t.string "made_on"
+    t.string "name", null: false
+    t.float "peak"
+    t.string "piece"
+    t.string "uid", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id", null: false
+    t.index ["user_id", "kept_at", "id"], name: "index_exports_on_user_id_and_kept_at_and_id"
+    t.index ["user_id", "uid"], name: "index_exports_on_user_id_and_uid", unique: true
+    t.index ["user_id"], name: "index_exports_on_user_id"
   end
 
   create_table "invite_requests", force: :cascade do |t|
@@ -82,6 +121,42 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
     t.string "email_address", null: false
     t.datetime "updated_at", null: false
     t.index ["email_address"], name: "index_invite_requests_on_email_address", unique: true
+  end
+
+  create_table "piece_shares", force: :cascade do |t|
+    t.integer "arrangement_id", null: false
+    t.string "email_address", null: false
+    t.datetime "ended_at"
+    t.integer "member_id"
+    t.datetime "opened_at"
+    t.integer "owner_id", null: false
+    t.datetime "shared_at", null: false
+    t.index ["arrangement_id", "email_address"], name: "index_piece_shares_on_arrangement_id_and_email_address", unique: true
+    t.index ["email_address"], name: "index_piece_shares_on_email_address"
+    t.index ["member_id"], name: "index_piece_shares_on_member_id"
+  end
+
+  create_table "published_pieces", force: :cascade do |t|
+    t.bigint "audio_byte_size"
+    t.bigint "audio_bytes_received", default: 0, null: false
+    t.bigint "byte_size", null: false
+    t.bigint "bytes_received", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.text "description", default: "", null: false
+    t.float "duration", null: false
+    t.string "kind", default: "audio", null: false
+    t.datetime "published_at"
+    t.string "slug", null: false
+    t.json "tags", default: [], null: false
+    t.string "title", null: false
+    t.string "uid", null: false
+    t.datetime "updated_at", null: false
+    t.integer "user_id", null: false
+    t.json "wave", default: [], null: false
+    t.index ["published_at", "id"], name: "index_published_pieces_on_published_at_and_id"
+    t.index ["slug"], name: "index_published_pieces_on_slug", unique: true
+    t.index ["user_id", "uid"], name: "index_published_pieces_on_user_id_and_uid", unique: true
+    t.index ["user_id"], name: "index_published_pieces_on_user_id"
   end
 
   create_table "samples", force: :cascade do |t|
@@ -160,6 +235,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
   create_table "users", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "email_address", null: false
+    t.string "name"
     t.string "password_digest", null: false
     t.datetime "updated_at", null: false
     t.index ["email_address"], name: "index_users_on_email_address", unique: true
@@ -169,6 +245,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_05_000000) do
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "agent_keys", "users"
   add_foreign_key "arrangements", "users"
+  add_foreign_key "exports", "users"
+  add_foreign_key "published_pieces", "users"
   add_foreign_key "samples", "users"
   add_foreign_key "sessions", "users"
   add_foreign_key "sound_files", "users"

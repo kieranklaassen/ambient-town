@@ -54,6 +54,24 @@ export function originAllowed(origin, extra = []) {
   )
 }
 
+/**
+ * An address of the app as a browser names the page on it: a scheme, a host and
+ * a port. What a person copies from the address bar has a path or at least a
+ * closing slash (`https://someone.github.io/ambient-live/`), and no page would
+ * ever be let in under that. What is no address stays as it was given, and so
+ * lets no page in.
+ */
+function originOf(address) {
+  try {
+    const { origin, username, password } = new URL(address)
+    // A name before an @ is not part of where a page is: `https://app.example@other.example/`
+    // is a page on other.example, which is not what its text says. It stays as given too.
+    return origin === 'null' || username || password ? address : origin
+  } catch {
+    return address
+  }
+}
+
 /** The body as text, or null when it is larger than the bridge reads. */
 function readBody(request) {
   return new Promise((resolve, reject) => {
@@ -111,6 +129,7 @@ export function startBridge(options = {}) {
   return new Promise((resolve, reject) => {
     const token = ensureToken(stateDir)
     const expected = Buffer.from(token)
+    const allowed = origins.map(originOf)
     const command = ['node', stdio]
     // Set once the port is known.
     let url = ''
@@ -125,6 +144,8 @@ export function startBridge(options = {}) {
     let requestCount = 0
     /** MCP sessions: session id to `{ name, version }` of the agent. */
     const sessions = new Map()
+    /** The close under way, once asked for: from then on no page is asked anything. */
+    let closing = null
     // What the last page said it has, for when none is open.
     const stored = readState(stateDir)
     let cache = {
@@ -137,6 +158,9 @@ export function startBridge(options = {}) {
     const agents = () => [...sessions.values()]
 
     function emit(page, event, data) {
+      // A stream this bridge has ended is still in the list until its connection goes, and a
+      // write to it is an error thrown a tick later with nobody to catch it.
+      if (page.response.writableEnded) return
       page.response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
     }
 
@@ -181,6 +205,8 @@ export function startBridge(options = {}) {
           }
           const agent = sessions.get(context.sessionId)?.name ?? context.clientName ?? null
           log(`call ${name} from ${agent ?? 'an unnamed agent'}`)
+          // The rest of a batch whose first call the close has just answered: no page is asked now.
+          if (closing) return { ok: false, error: CLOSED }
           const page = currentPage()
           if (!page) return { ok: false, error: NOT_OPEN }
           const id = `r${++requestCount}`
@@ -370,7 +396,7 @@ export function startBridge(options = {}) {
         return plain(response, 403, 'The bridge answers to 127.0.0.1 only.')
       }
       const { origin } = request.headers
-      if (origin !== undefined && !originAllowed(origin, origins)) {
+      if (origin !== undefined && !originAllowed(origin, allowed)) {
         return plain(response, 403, 'This page may not use the bridge. Start it with --origin and the address of the page.')
       }
       // A browser leaves the origin off a plain GET made for another site (an
@@ -399,15 +425,17 @@ export function startBridge(options = {}) {
     }, pingMs)
     pinger.unref()
 
-    let closing = null
     function close() {
       closing ??= new Promise((closed) => {
         clearInterval(pinger)
         for (const id of [...pending.keys()]) settle(id, { ok: false, error: CLOSED })
         for (const page of [...pages]) page.response.end()
         server.close(() => closed())
-        // The streams, and whatever an agent keeps open, would hold it up otherwise.
-        server.closeAllConnections()
+        // The streams, and whatever an agent keeps open, would hold it up otherwise. Not in the
+        // same breath, though: what was just settled is written to its agent by promises that
+        // have yet to run, and a connection closed before them takes the answer with it. A tick
+        // queued from among them runs after the last of them and before anything new comes in.
+        queueMicrotask(() => process.nextTick(() => server.closeAllConnections()))
       })
       return closing
     }

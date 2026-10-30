@@ -23,13 +23,14 @@ import {
   type FactoryPreset,
   type FactoryPresetCategory,
   type FactorySound,
+  type KeyTuning,
   type Phrase,
   type RenderPatchOptions,
 } from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { currentDeviceId } from './device-ids'
-import { packPresetById } from './factory-packs'
+import { packChainById, packPresetById } from './factory-packs'
 import { SINE_DESCRIPTOR } from './instrument'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 
@@ -126,6 +127,7 @@ export const SINE_PRESETS: readonly FactoryPreset[] = [
 
 /** The instrument presets that come with the page: the sine's, then the library's bank. The packs' follow them (factory-packs.ts). */
 export const PRESETS: readonly FactoryPreset[] = [...SINE_PRESETS, ...FACTORY_PRESETS]
+/** The effect chains that come with the page: the library's bank. The packs' follow them (factory-packs.ts). */
 export const CHAINS: readonly FactoryChain[] = FACTORY_CHAINS
 
 const presetsById = new Map(PRESETS.map((preset) => [preset.id, preset]))
@@ -136,8 +138,9 @@ export function presetById(id: string): FactoryPreset | undefined {
   return presetsById.get(id) ?? packPresetById(id)
 }
 
+/** A chain of the bank, or of a pack once the packs' chains have arrived (factory-packs.ts). */
 export function chainById(id: string): FactoryChain | undefined {
-  return chainsById.get(id)
+  return chainsById.get(id) ?? packChainById(id)
 }
 
 // Rendering -------------------------------------------------------------------
@@ -241,14 +244,21 @@ export function renderChain(
 /**
  * A factory sound in full, ready to be kept as a sample: in the bank's own
  * key, or `transpose` semitones from it (the key of the piece, see
- * generated-sounds.ts).
+ * generated-sounds.ts). One that keeps time (a drum loop, a pulse) is played
+ * at `bpm`, the tempo of the piece, in place of the tempo it is written at:
+ * its notes come closer together or further apart, and nothing is stretched.
+ * In `keyTuning` (the piece's tuning, see render-jobs.ts) its notes are tuned
+ * once they are in the key; absent or Equal, it renders as it always did.
  */
 export function renderSound(
   sound: FactorySound,
   context: FactoryRenderContext,
   transpose = 0,
+  bpm?: number,
+  keyTuning?: KeyTuning,
 ): Promise<PlanarAudio> {
-  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose })
+  const tuned = keyTuning && keyTuning.tuning !== 'equal' ? { keyTuning } : {}
+  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose, bpm, ...tuned })
 }
 
 /** The start of a decoded sample (all of it without `seconds`) as planar audio; the buffer is not copied. */

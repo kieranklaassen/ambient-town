@@ -16,23 +16,28 @@
 // Inertia, pages, or server state.
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { FactorySound, KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { UnreadableAudio } from './audio-file'
 import { planarFromSample } from './factory'
 import {
+  factoryAudioFromUrl,
   factorySampleKnown,
   factorySoundFromUrl,
   factorySoundKnown,
   isFactoryOrVariantSampleId,
   isFactoryUrl,
+  soundChordRoot,
   soundPacksArrived,
 } from './factory-sounds'
+import { isLocalFileUrl } from './local-file-url'
 import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
-import { renderJobKey, soundJob, type JobAudio, type RenderJob } from './render-jobs'
+import { jobTuning, madeJob, renderJobKey, sameJobTuning, soundJob, type JobAudio, type RenderJob } from './render-jobs'
 import type { SoundLook } from './render-store'
 import { NotInBackground, type Renders } from './renders'
 import type { SoundReader } from './sound-look'
 import { takeSampleIdFromUrl } from './takes'
+import { madeRecipeAt, madeSoundAt, readWayTakeUrl } from './way-takes'
 import { moreUrgent, type Urgency } from './warmer'
 
 /** The part of the engine a load touches. */
@@ -72,8 +77,30 @@ export interface SampleLoaderHost {
   factoryShift(): number
   /** The shift the factory sound now in the engine was rendered at, where that was noted. */
   factoryShiftOf(sampleId: number): number | undefined
-  /** A factory sound rendered at this shift is in the engine now. */
-  factoryRendered(sampleId: number, shift: number): void
+  /**
+   * A factory sound rendered at this shift is in the engine now. `bpm` is the
+   * tempo it was played at, as its job names it (`soundTempo` in
+   * render-jobs.ts): none for a sound that keeps no time, and none at the
+   * tempo a sound is written at. `keyTuning` is the tuning it was rendered
+   * in, as its job carries it: none under Equal.
+   */
+  factoryRendered(sampleId: number, shift: number, bpm?: number, keyTuning?: KeyTuning): void
+  /** The tempo of the piece, which a factory sound that keeps time is played at, in beats a minute. */
+  factoryTempo(): number
+  /** The tempo the factory sound now in the engine was played at, as `factoryRendered` was told it beside its shift. */
+  factoryTempoOf(sampleId: number): number | undefined
+  /**
+   * The piece's tuning and the root of its key, as a pitch class, which the
+   * factory sounds and the made sounds that play notes are rendered in. Equal
+   * when left out.
+   */
+  tuning?(): KeyTuning
+  /**
+   * The tuning the factory sound now in the engine was rendered in, as
+   * `factoryRendered` was told it beside its shift: none for one rendered
+   * under Equal.
+   */
+  factoryTuningOf?(sampleId: number): KeyTuning | undefined
 }
 
 export interface SampleLoaderOptions {
@@ -83,6 +110,8 @@ export interface SampleLoaderOptions {
 
 interface Loading {
   promise: Promise<LoadedSample | null>
+  /** The engine it is being loaded into. */
+  engine: SampleEngine
   /** Where it is being loaded from. */
   url: string
   /** Somebody asked for it: it is no prediction any more. */
@@ -99,6 +128,21 @@ interface Loading {
 /** How many sounds deep "made from" is followed when naming a sound's audio. */
 const MADE_FROM_DEPTH = 8
 const NO_AUDIO: PlanarAudio = { sampleRate: 0, channels: [] }
+
+/**
+ * The tuning a factory sound at `url` is rendered in, with the piece in
+ * `piece` and the bank moved `shift` into its key: none under Equal, and
+ * under By ear the piece's tuning against the root of the chord the sound's
+ * notes stand on in the piece (`soundChordRoot`). A pass of a way stands on
+ * the chord of the audio it plays another way.
+ */
+export function factoryTuning(url: string, shift: number, piece: KeyTuning | undefined): KeyTuning | undefined {
+  const tuned = jobTuning(piece && { tuning: piece.tuning, root: piece.root })
+  if (!tuned || tuned.tuning !== 'by-ear') return tuned
+  const audio = factoryAudioFromUrl(readWayTakeUrl(url)?.baseUrl ?? url)
+  const chordRoot = audio ? soundChordRoot(audio.sampleId, shift) : null
+  return chordRoot === null ? tuned : { ...tuned, chordRoot }
+}
 
 /** What a predicted load is allowed to cost in memory on this machine: a quarter gigabyte where there is plenty, less elsewhere. */
 export function predictedBudgetBytes(deviceMemoryGb: number | undefined): number {
@@ -154,6 +198,8 @@ export class SampleLoader {
     this.bring(sampleId, url, urgency, false).catch((failure: unknown) => {
       // Left unrendered on purpose: a pointer coming near it still has it made.
       if (failure instanceof NotInBackground) return
+      // Its engine went while it waited (what was queued for it is dropped with it): the next engine tries it afresh.
+      if (this.host.engine() !== engine) return
       this.failed.add(`${sampleId} ${url}`)
     })
   }
@@ -184,6 +230,15 @@ export class SampleLoader {
   }
 
   /**
+   * The engine has gone and the page stays (it was switched off): nothing is held on prediction any more,
+   * and what failed for that engine, or was dropped with it, says nothing of the next.
+   */
+  engineGone(): void {
+    this.predicted.clear()
+    this.failed.clear()
+  }
+
+  /**
    * The key of the piece moved, and the factory sounds with it. One held on
    * prediction alone was rendered for the old key: it is let go and made
    * ready again where the key is now, in the background. One the piece or the
@@ -191,11 +246,39 @@ export class SampleLoader {
    * under its strokes (use-generate.ts).
    */
   keyMoved(): void {
+    this.madeAgain(() => true)
+  }
+
+  /**
+   * The tempo of the piece moved, and with it the factory sounds that keep
+   * time (a drum loop, a pulse). As with the key: one held on prediction
+   * alone is let go and made ready again at the tempo the piece has now, and
+   * one in use is left to whoever swaps its audio under its strokes. A sound
+   * with no beat to it is the same at every tempo and stays.
+   */
+  tempoMoved(): void {
+    this.madeAgain((sound) => sound.bpm !== undefined)
+  }
+
+  /**
+   * The piece's tuning changed, or the root it is anchored on did under a
+   * tuning other than Equal. As with the key: a factory sound held on
+   * prediction alone is let go and made ready again in the tuning the piece
+   * has now, and one in use is left to whoever swaps its audio under its
+   * strokes (use-generate.ts). A kit's notes are never tuned, so it stays.
+   */
+  tuningMoved(): void {
+    this.madeAgain((sound) => !sound.kit)
+  }
+
+  /** Lets go of the factory sounds held on prediction alone that `moved` says are another render now, and makes them ready again. */
+  private madeAgain(moved: (sound: FactorySound) => boolean): void {
     const engine = this.host.engine()
     if (!engine) return
     for (const sampleId of [...this.predicted.keys()]) {
       const url = this.host.sampleUrl(sampleId)
-      if (url === null || !factorySoundFromUrl(url) || this.host.inUse(sampleId)) continue
+      const sound = url === null ? undefined : factorySoundFromUrl(url)
+      if (url === null || !sound || !moved(sound) || this.host.inUse(sampleId)) continue
       this.predicted.delete(sampleId)
       engine.forgetSample(sampleId)
       this.preload(sampleId, url, 'idle')
@@ -208,22 +291,37 @@ export class SampleLoader {
     if (url === null || depth > MADE_FROM_DEPTH) return null
     const sound = factorySoundFromUrl(url)
     if (sound) {
-      // The audio in the engine may still be the one for the key before: it is named by what it is.
-      const transpose = this.host.factoryShiftOf(sampleId) ?? this.host.factoryShift()
-      return renderJobKey(soundJob(sound, transpose))
+      // The audio in the engine may still be the one for the key, the tempo or the tuning before: it is named by what it is.
+      const noted = this.host.factoryShiftOf(sampleId)
+      if (noted === undefined) return renderJobKey(this.factoryJob(sound, url))
+      // The tempo and the tuning were noted with the shift, as the job named them: nothing for the tempo the sound is
+      // written at, nor for Equal.
+      const bpm = this.host.factoryTempoOf(sampleId)
+      const tuning = this.host.factoryTuningOf?.(sampleId)
+      return renderJobKey({ ...soundJob(sound, noted, undefined, tuning), ...(bpm === undefined ? {} : { bpm }) })
     }
     const recipe = this.recipeAt(sampleId, url)
     if (!recipe) return null
-    if (recipe.source === null) return renderJobKey({ kind: 'made', recipe })
+    if (recipe.source === null) return renderJobKey(madeJob(recipe, this.host.tuning?.()))
     // A sound made from another is that other sound's audio through this recipe: named when the other is.
     const source = { key: this.audioKey(recipe.source, depth + 1), audio: NO_AUDIO }
-    return renderJobKey({ kind: 'made', recipe, source })
+    return renderJobKey(madeJob(recipe, this.host.tuning?.(), source))
   }
 
+  /** The render behind a factory sound at `url` as the piece is now: in its key, at its tempo, in its tuning. */
+  private factoryJob(sound: FactorySound, url: string): Extract<RenderJob, { kind: 'sound' }> {
+    const shift = this.host.factoryShift()
+    return soundJob(sound, shift, this.host.factoryTempo(), factoryTuning(url, shift, this.host.tuning?.()))
+  }
+
+  /** The recipe a sample is rendered from at a made sound's url: the sound's, or under the url of a pass of it (way-takes.ts) the sound's as that pass plays it. */
   private recipeAt(sampleId: number, url: string): MadeSound | undefined {
-    const madeId = madeSampleIdFromUrl(url)
-    const recipe = madeId === null ? undefined : this.host.made(madeId)
-    return recipe && recipe.sampleId === sampleId ? recipe : undefined
+    const madeId = madeSoundAt(url)
+    const sound = madeId === null ? undefined : this.host.made(madeId)
+    if (!sound) return undefined
+    // The sound's own url is the audio of that sound alone; a pass has an id of its own.
+    if (madeSampleIdFromUrl(url) !== null && sound.sampleId !== sampleId) return undefined
+    return madeRecipeAt(url, sound)
   }
 
   /**
@@ -243,12 +341,29 @@ export class SampleLoader {
     return false
   }
 
+  /**
+   * Whether there is a ring somewhere down the sounds a made sound is made
+   * from: `'itself'` for one that is its own source, straight or by way of
+   * others; `'below'` for one made from a sound of such a ring. No tool
+   * keeps such a recipe; a damaged or hand-made file can bring one.
+   */
+  private madeInARing(sampleId: number): 'itself' | 'below' | null {
+    const seen = new Set<number>([sampleId])
+    let recipe = this.host.made(sampleId)
+    while (recipe && recipe.source !== null) {
+      if (seen.has(recipe.source)) return recipe.source === sampleId ? 'itself' : 'below'
+      seen.add(recipe.source)
+      recipe = this.host.made(recipe.source)
+    }
+    return null
+  }
+
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
   private plainJob(sampleId: number, url: string): RenderJob | null {
     const sound = factorySoundFromUrl(url)
-    if (sound) return soundJob(sound, this.host.factoryShift())
+    if (sound) return this.factoryJob(sound, url)
     const recipe = this.recipeAt(sampleId, url)
-    return recipe && recipe.source === null ? { kind: 'made', recipe } : null
+    return recipe && recipe.source === null ? madeJob(recipe, this.host.tuning?.()) : null
   }
 
   /**
@@ -258,6 +373,19 @@ export class SampleLoader {
    */
   private hasRoomFor(sampleId: number): boolean {
     return this.host.inUse(sampleId) || this.predictedBytes < this.budgetBytes * 0.9
+  }
+
+  /**
+   * True when a sound that was being loaded from `url` is that sound no
+   * longer: a made sound that was deleted, or a file of this computer that was
+   * written again, or whose folder was closed or opened again. What was read
+   * of it is not taken in: the file as it is now, or another sound given the
+   * id later, would be answered with it.
+   */
+  private left(sampleId: number, url: string): boolean {
+    const madeId = madeSoundAt(url)
+    if (madeId !== null) return !this.host.made(madeId)
+    return isLocalFileUrl(url) && this.host.sampleUrl(sampleId) !== url
   }
 
   private touch(sampleId: number): void {
@@ -287,13 +415,15 @@ export class SampleLoader {
 
     const under = this.loading.get(sampleId)
     if (under) {
-      // On its way from another address (its folder was opened again meanwhile): this ask is not that load's.
-      const elsewhere = under.url !== url
+      // On its way from another address (its folder was opened again meanwhile), or into an engine that has
+      // gone since (the page was switched off and on again): this ask is not that load's.
+      const elsewhere = under.url !== url || under.engine !== engine
       if (asked && !elsewhere) under.asked = true
-      if (moreUrgent(urgency, under.urgency) !== under.urgency) {
-        under.urgency = urgency
-        under.raise(urgency)
-      }
+      if (moreUrgent(urgency, under.urgency) !== under.urgency) under.urgency = urgency
+      // Wanted this badly, though it may have been before: a newer ask has made its work a prediction
+      // since, or a newer prediction has made it background work (warmer.ts), and it would wait behind
+      // those. Raising puts it back and starts nothing, however often a sound is asked for.
+      under.raise(urgency)
       if (asked) under.hurry?.()
       if (elsewhere) {
         // What comes of the address it had says nothing of this one. Once that has ended the
@@ -307,6 +437,7 @@ export class SampleLoader {
 
     const entry: Loading = {
       promise: Promise.resolve(null),
+      engine,
       url,
       asked,
       urgency,
@@ -346,39 +477,59 @@ export class SampleLoader {
     // nothing knows by then names no sound, and nothing is ever fetched for it.
     if (isFactoryUrl(url) && !factorySoundFromUrl(url) && !(await factorySoundKnown(url))) return null
 
-    // A made sound may be made from another sound: that one is loaded first.
-    const madeId = madeSampleIdFromUrl(url)
+    // A made sound may be made from another sound: that one is loaded first. So for a pass of a made sound played a way.
+    const madeId = madeSoundAt(url)
     const recipe = madeId === null ? undefined : this.host.made(madeId)
     if (madeId !== null && !recipe) return null
     let source: JobAudio | undefined
+    // One made from itself would ask for its source, which asks for it, and be handed its own load
+    // to wait on: it would load for ever, and an export would wait on it for ever. It fails instead.
+    const ring = madeId === null ? null : this.madeInARing(madeId)
+    if (ring !== null) {
+      throw new UnreadableAudio(
+        ring === 'itself'
+          ? 'This sound is made from itself, so there is nothing to make it from.'
+          : 'This sound is made from a sound that is made from itself, so there is nothing to make it from.',
+      )
+    }
     if (recipe && recipe.source !== null) {
       // The recipe names its source by id alone, and a pack's sound has no address until the packs
       // have arrived (a piece that uses the made sound, opened as the page starts): it waits for them.
       const sourceUrl = this.host.sampleUrl(recipe.source) ?? (await factorySampleKnown(recipe.source))?.url ?? null
       // While they cannot be fetched the made sound is left unloaded, as the pack's own sound is: rendered with no source it would fail for good.
       if (sourceUrl === null && isFactoryOrVariantSampleId(recipe.source) && !soundPacksArrived()) return null
-      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, entry.asked) : null
+      const askedFor = entry.asked
+      const loaded = sourceUrl ? await this.bring(recipe.source, sourceUrl, entry.urgency, askedFor) : null
       if (loaded) source = { key: this.audioKey(recipe.source), audio: planarFromSample(loaded.buffer) }
       // So is one whose source is itself made from a pack's sound, and came back unloaded for want of the packs.
       else if (this.lacksPacks(recipe.source)) return null
+      // And one whose source nobody had asked for, which may have been left out for want of room: this
+      // sound is left out with it, and an ask that joined meanwhile starts over, asking for the source too.
+      else if (sourceUrl && !askedFor) {
+        entry.leftOut = true
+        return null
+      }
     }
 
     // The render behind the sound as it is at this moment. A factory sound is
     // rendered where the key of the piece puts it, and a generated sound
-    // follows the key through its recipe: either can move while it renders.
+    // follows the key through its recipe: either can move while it renders,
+    // and so can the tuning either is rendered in.
     const jobNow = (): RenderJob | null => {
       if (!recipe) return this.plainJob(sampleId, url)
       const latest = recipe.generated ? (this.host.made(recipe.sampleId) ?? recipe) : recipe
-      return { kind: 'made', recipe: latest, ...(source ? { source } : {}) }
+      // Under a pass's url, the sound as that pass plays it: the same object for the same recipe, so the same render.
+      return madeJob(madeRecipeAt(url, latest), this.host.tuning?.(), source)
     }
     let job = jobNow()
     const takeId = takeSampleIdFromUrl(url)
     let audio: PlanarAudio | null = null
     let encoded: ArrayBuffer | null = null
+    const raiseRender = (urgency: Urgency) => {
+      if (job) renders.raise(job, urgency)
+    }
     if (job) {
-      entry.raise = (urgency) => {
-        if (job) void renders.audio(job, urgency).catch(() => {})
-      }
+      entry.raise = raiseRender
       audio = await renders.audio(job, entry.urgency)
       // The key moved on while it rendered: it is rendered again where the key is now.
       for (let now = jobNow(); now && !sameRender(now, job); now = jobNow()) {
@@ -391,7 +542,7 @@ export class SampleLoader {
     } else {
       const key = `fetch:${sampleId}:${url}`
       const fetching = () => this.host.fetch(url)
-      entry.raise = (urgency) => void renders.warmer.ask(key, urgency, fetching).catch(() => {})
+      entry.raise = (urgency) => void renders.warmer.raise(key, urgency)
       encoded = await renders.warmer.ask(key, entry.urgency, fetching)
     }
 
@@ -405,7 +556,7 @@ export class SampleLoader {
     // to a moment the page has to spare, unless somebody asks for it
     // meanwhile.
     const read: SoundReader = (heard) => {
-      entry.raise = (urgency) => void renders.read(heard, urgency)
+      entry.raise = (urgency) => renders.raiseRead(heard, urgency)
       return renders.read(heard, entry.asked ? 'now' : entry.urgency)
     }
     if (!entry.asked) {
@@ -416,8 +567,18 @@ export class SampleLoader {
         }),
       ])
       entry.hurry = null
+      // The key may have moved on while it waited as well, and whoever follows the key swaps only what the
+      // engine has by then: it is rendered again where the key is now, as above.
+      for (let now = jobNow(); job && now && !sameRender(now, job); now = jobNow()) {
+        job = now
+        entry.raise = raiseRender
+        audio = await renders.audio(job, entry.urgency)
+        entry.raise = () => {}
+      }
     }
     if (this.host.engine() !== engine) return null
+    // It went, or was written again, while it was rendered or fetched: the page has let go of it by now.
+    if (this.left(sampleId, url)) return null
     const already = engine.sample(sampleId)
     if (!already && !entry.asked && entry.urgency === 'idle' && !this.hasRoomFor(sampleId)) {
       // Background work with no room left to hold it: its render is kept, and that is enough.
@@ -430,13 +591,22 @@ export class SampleLoader {
         ? await engine.adoptSample(sampleId, audio, read)
         : await engine.loadSample(sampleId, encoded!, read))
     entry.raise = () => {}
+    // Or while it was decoded, which takes as long again: what the engine was just given is let go as well.
+    if (!already && this.left(sampleId, url)) {
+      if (engine.sample(sampleId) === loaded) engine.forgetSample(sampleId)
+      return null
+    }
 
     if (entry.asked) this.predicted.delete(sampleId)
     else this.predicted.set(sampleId, loaded.bytes)
     // What was already there may be another render of it (another key): only what was rendered here is described.
     if (!already && job && !renders.look(job)) renders.setLook(job, lookOf(loaded))
-    // Rendered here, not found there: whoever follows the key is told which key this audio is in.
-    if (!already && job?.kind === 'sound') this.host.factoryRendered(sampleId, job.transpose ?? 0)
+    // Rendered here, not found there: whoever follows the key, the tempo and the tuning is told which this audio is in.
+    if (!already && job?.kind === 'sound') {
+      if (job.keyTuning !== undefined) this.host.factoryRendered(sampleId, job.transpose ?? 0, job.bpm, job.keyTuning)
+      else if (job.bpm === undefined) this.host.factoryRendered(sampleId, job.transpose ?? 0)
+      else this.host.factoryRendered(sampleId, job.transpose ?? 0, job.bpm)
+    }
     this.host.loaded(sampleId, loaded, entry.asked)
     this.makeRoom(engine, sampleId)
     return loaded
@@ -466,10 +636,15 @@ export class SampleLoader {
   }
 }
 
-/** True when two renders of one sound are the same render: the same key for a factory sound, the same recipe for a made one. */
+/**
+ * True when two renders of one sound are the same render: the same key, tempo and tuning for a factory sound, the
+ * same recipe in the same tuning for a made one.
+ */
 function sameRender(a: RenderJob, b: RenderJob): boolean {
-  if (a.kind === 'sound' && b.kind === 'sound') return (a.transpose ?? 0) === (b.transpose ?? 0)
-  if (a.kind === 'made' && b.kind === 'made') return a.recipe === b.recipe
+  if (a.kind === 'sound' && b.kind === 'sound') {
+    return (a.transpose ?? 0) === (b.transpose ?? 0) && a.bpm === b.bpm && sameJobTuning(a.keyTuning, b.keyTuning)
+  }
+  if (a.kind === 'made' && b.kind === 'made') return a.recipe === b.recipe && sameJobTuning(a.keyTuning, b.keyTuning)
   return a.kind === b.kind
 }
 

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import RubyPlugin from 'vite-plugin-ruby'
 import { liveMixRef } from './vite.live-mix-ref'
+import { townPiece } from './vite.town-piece'
 
 export default defineConfig(({ command, isSsrBuild, mode }) => ({
   define: {
@@ -20,6 +21,8 @@ export default defineConfig(({ command, isSsrBuild, mode }) => ({
     // from the same entry the production build makes its bundle of.
     inertia({ ssr: 'ssr/ssr.tsx' }),
     react(),
+    // The town demo's piece, for the demo as the site serves it (entrypoints/town.ts).
+    townPiece(),
   ],
   // live-mix is pure ESM with no dependencies; pre-bundling it would break the
   // `new URL(..., import.meta.url)` resolution of its worklet and .wasm in dev.
@@ -34,6 +37,10 @@ export default defineConfig(({ command, isSsrBuild, mode }) => ({
   },
   // The render worker is a module, and shares its chunks with the page.
   worker: { format: 'es' },
+  // An entry keeps what it exports. The script that plays a playable piece
+  // (entrypoints/playable.ts) is asked for by its address and read by its export; a build
+  // that takes an entry's exports for unused leaves that file empty.
+  build: { rollupOptions: { preserveEntrySignatures: 'exports-only' } },
   // The bundle that renders the landing page on the server (app/frontend/ssr/ssr.tsx) carries
   // everything it imports: the image keeps no node_modules for it to look in. The dev server
   // renders from node_modules as they are, which is how it can run React at all.

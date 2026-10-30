@@ -13,19 +13,19 @@ import {
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId } from '@/audio/arrangement-score'
+import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId, withoutFolders } from '@/audio/arrangement-score'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 
 import { memoryTakeShelf, tone } from '@/test/take-shelf'
 
 import { Arrangement, soundsOf } from './arrangement'
-import { MadeLibrary } from './made-library'
+import { MADE_LIBRARY_KEY, MADE_LIBRARY_VERSION, MadeLibrary } from './made-library'
 import {
-  SESSION_LINK_KEY,
   SESSION_NAME_LENGTH,
   ServerError,
   SessionConflict,
+  ShareEnded,
   adoptMadeSounds,
   fetchTakes,
   isReadableSession,
@@ -34,19 +34,22 @@ import {
   madeSoundsIn,
   packSession,
   railsSessionServer,
-  readSessionLink,
   renumberSounds,
   savedWhen,
   sessionName,
-  storeSessionLink,
   takesIn,
   takesNamedBy,
   unpackSession,
   type SavedTake,
 } from './saved-sessions'
+import { SESSION_LINK_KEY, readSessionLink, storeSessionLink } from './session-link'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 const MADE = MADE_SAMPLE_ID_BASE
+/** The uid of an audio file: what a take kept from one goes by. */
+const FILE_UID = '9f86d081884c7d659a2feaa0c55ad015'
+/** The opaque id the server gives the account that asks. */
+const SAM = '5a3c9e1b7d2f4a60'
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const items = new Map(Object.entries(initial))
@@ -172,7 +175,13 @@ describe('the Rails app, asked with fetch', () => {
     vi.stubGlobal('document', { querySelector: () => ({ content: 'token-1' }) })
     const { server, asked } = answering(json({ account: { email: 'kieran@example.com' } }, 201))
 
-    expect(await server.signIn('kieran@example.com', 'secret')).toEqual({ email: 'kieran@example.com' })
+    // A server from before accounts had more than an address says the address alone.
+    expect(await server.signIn('kieran@example.com', 'secret')).toEqual({
+      email: 'kieran@example.com',
+      name: null,
+      id: null,
+      invites: false,
+    })
     expect(asked).toHaveLength(1)
     expect(asked[0].path).toBe('/session')
     expect(asked[0].init.method).toBe('POST')
@@ -185,6 +194,27 @@ describe('the Rails app, asked with fetch', () => {
     expect(JSON.parse(asked[0].init.body as string)).toEqual({
       email_address: 'kieran@example.com',
       password: 'secret',
+    })
+  })
+
+  it('reads who signed in with their name, their id and whether they make invitations', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server } = answering(
+      json({ account: { email: 'sam@example.com', name: 'Sam', id: SAM, invites: true } }, 201),
+      json({ account: { email: 'robin@example.com', name: null, id: 'c41d8e06b2a97f35', invites: false } }, 201),
+    )
+    expect(await server.signIn('sam@example.com', 'secret')).toEqual({
+      email: 'sam@example.com',
+      name: 'Sam',
+      id: SAM,
+      invites: true,
+    })
+    // An account that has not been given a name yet.
+    expect(await server.signIn('robin@example.com', 'secret')).toEqual({
+      email: 'robin@example.com',
+      name: null,
+      id: 'c41d8e06b2a97f35',
+      invites: false,
     })
   })
 
@@ -230,7 +260,7 @@ describe('the Rails app, asked with fetch', () => {
     )
     const listed = { id: 4, name: 'Rain study', updatedAt: '2026-10-02T03:40:00Z', revision: 2 }
 
-    expect(await server.list()).toEqual([listed])
+    expect(await server.list()).toEqual({ own: [listed], shared: null, account: null })
     // Saved before sessions kept their takes and their audio files: it has none.
     expect(await server.open(4)).toEqual({
       ...listed,
@@ -292,6 +322,257 @@ describe('the Rails app, asked with fetch', () => {
     expect(plain).not.toBeInstanceOf(SessionConflict)
   })
 
+  it('lists the account\'s own pieces and the ones shared with it apart, and says which account answered', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server } = answering(
+      json({
+        arrangements: [
+          // Robin saved it three times since Sam last did: the row's own `revision` is Sam's last save.
+          {
+            id: 4,
+            name: 'Rain study',
+            updated_at: '2026-10-04T03:40:00Z',
+            revision: 2,
+            latest: 5,
+            shared_with: 1,
+            saved_by: { name: 'Robin', you: false },
+          },
+          { id: 3, name: 'Morning', updated_at: '2026-10-02T03:40:00Z', revision: 1, latest: 1, shared_with: 0, saved_by: null },
+          // Saved by this account before it had a name.
+          { id: 2, name: 'Dusk', updated_at: '2026-10-01T03:40:00Z', revision: 0, latest: 0, shared_with: 0, saved_by: { name: null, you: true } },
+        ],
+        shared: [
+          {
+            id: 9,
+            name: 'Evening',
+            updated_at: '2026-10-03T08:00:00Z',
+            revision: 7,
+            by: 'Robin',
+            saved_by: { name: 'Robin', you: false },
+            opened: false,
+          },
+        ],
+        account: SAM,
+      }),
+    )
+
+    expect(await server.list()).toEqual({
+      own: [
+        {
+          id: 4,
+          name: 'Rain study',
+          updatedAt: '2026-10-04T03:40:00Z',
+          // The piece's own count, which a save has to start from.
+          revision: 5,
+          sharedWith: 1,
+          savedBy: { name: 'Robin', you: false },
+        },
+        { id: 3, name: 'Morning', updatedAt: '2026-10-02T03:40:00Z', revision: 1, sharedWith: 0, savedBy: null },
+        { id: 2, name: 'Dusk', updatedAt: '2026-10-01T03:40:00Z', revision: 0, sharedWith: 0, savedBy: { name: null, you: true } },
+      ],
+      shared: [
+        {
+          id: 9,
+          name: 'Evening',
+          updatedAt: '2026-10-03T08:00:00Z',
+          revision: 7,
+          by: 'Robin',
+          savedBy: { name: 'Robin', you: false },
+          opened: false,
+        },
+      ],
+      account: SAM,
+    })
+  })
+
+  it('takes a server that lists no shared pieces at all for one from before pieces were shared', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server } = answering(json({ arrangements: [] }), json({ arrangements: [], shared: [], account: SAM }))
+    expect(await server.list()).toEqual({ own: [], shared: null, account: null })
+    // Nothing is shared with the account: that is a list, with nothing in it.
+    expect(await server.list()).toEqual({ own: [], shared: [], account: SAM })
+  })
+
+  it('says who saved over it, where the refusal names them', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const current = {
+      id: 9,
+      name: 'Evening',
+      updated_at: '2026-10-03T08:00:00Z',
+      revision: 8,
+      saved_by: { name: 'Robin', you: false },
+    }
+    const { server } = answering(
+      json({ error: 'This session was saved from somewhere else since it was opened here.', current }, 409),
+    )
+    const refused = await server
+      .save({ id: 9, revision: 7, name: 'Evening', score: { tracks: [] }, made: [], takes: [] })
+      .catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(SessionConflict)
+    expect((refused as SessionConflict).theirs).toEqual({
+      id: 9,
+      name: 'Evening',
+      updatedAt: '2026-10-03T08:00:00Z',
+      revision: 8,
+      savedBy: { name: 'Robin', you: false },
+    })
+  })
+
+  it('tells a share that ended from every other refusal of its status, whatever was asked of the piece', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const ended = { error: 'This piece is no longer shared with you.', share: 'ended' }
+    const { server } = answering(
+      json(ended, 403),
+      json(ended, 403),
+      json(ended, 403),
+      // Early access, the Mac app's shell, and a person a piece is shared with who asks to delete it.
+      json({ error: 'Ambient Town is in early access. Reload the page and enter the password, or sign in at /session/new.' }, 403),
+      json({ error: 'The app does not ask the account for that.' }, 403),
+      json({ error: 'Only the person whose piece this is can do that.' }, 403),
+    )
+    const refusal = (asked: Promise<unknown>) => asked.then(() => null, (error: unknown) => error)
+    const draft = { id: 9, revision: 7, name: 'Evening', score: { tracks: [] }, made: [], takes: [] }
+
+    for (const refused of [
+      await refusal(server.open(9)),
+      await refusal(server.save(draft)),
+      await refusal(server.forPiece(9).takes()),
+    ]) {
+      expect(refused).toBeInstanceOf(ShareEnded)
+      // The piece the refused request named, with what the server said of it.
+      expect(refused).toMatchObject({ id: 9, status: 403, message: 'This piece is no longer shared with you.' })
+    }
+
+    for (const [refused, said] of [
+      [await refusal(server.list()), /early access/],
+      [await refusal(server.open(9)), /does not ask the account/],
+      [await refusal(server.remove(9)), /Only the person whose piece this is/],
+    ] as const) {
+      expect(refused).toBeInstanceOf(ServerError)
+      expect(refused).not.toBeInstanceOf(ShareEnded)
+      expect(refused).toMatchObject({ status: 403, message: expect.stringMatching(said) as string })
+    }
+  })
+
+  it('says which account has no such piece, where the server names it', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server } = answering(
+      json({ error: 'That saved session is gone.', account: SAM }, 404),
+      json({ error: 'That share has ended already.' }, 404),
+      new Response('<h1>Not found</h1>', { status: 404 }),
+    )
+    const refusal = (asked: Promise<unknown>) => asked.then(() => null, (error: unknown) => error)
+
+    const gone = await refusal(server.open(4))
+    expect(gone).toBeInstanceOf(ServerError)
+    expect(gone).toMatchObject({ status: 404, message: 'That saved session is gone.', account: SAM })
+    // A refusal that names no account says nothing of one.
+    expect(await refusal(server.endShare(4, 2))).toMatchObject({ status: 404, account: null })
+    expect(await refusal(server.open(4))).toMatchObject({ status: 404, account: null })
+  })
+
+  it('asks for the audio of someone else\'s piece through the piece, and for an own piece\'s where it always did', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const wav = encodeWav(tone(0.25, -0.5), { bitDepth: 32 })
+    const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 64, 128, 32])
+    const uid = '9f86d081884c7d659a2feaa0c55ad015'
+    const summary = { id: 7, name: 'Evening', updated_at: '2026-10-03T08:00:00Z', revision: 3 }
+    const { server, asked } = answering(
+      json({ takes: ['uid-1'] }),
+      json({ uid: 'uid-2' }),
+      new Response(wav, { status: 200, headers: { 'Content-Type': 'audio/wav' } }),
+      json({ sound_files: [uid] }),
+      json({ uid }),
+      new Response(mp3, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }),
+      json(summary),
+      json({ ...summary, score: { tracks: [] }, made: [], takes: [], files: [] }),
+      json({ takes: [] }),
+      json({ sound_files: [] }),
+    )
+
+    const piece = server.forPiece(7)
+    expect(await piece.takes()).toEqual(['uid-1'])
+    await piece.uploadTake('uid-2', new Blob([wav], { type: 'audio/wav' }))
+    expect(decodeWav(await piece.takeAudio('uid 2/x')).channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+    expect(await piece.soundFiles()).toEqual([uid])
+    await piece.uploadSoundFile(uid, new Blob([mp3], { type: 'audio/mpeg' }))
+    expect(new Uint8Array(await piece.soundFile(uid))).toEqual(mp3)
+    // The piece itself is saved and opened where every piece is.
+    expect(
+      await piece.save({ id: 7, revision: 2, name: 'Evening', score: { tracks: [] }, made: [], takes: [] }),
+    ).toMatchObject({ id: 7, revision: 3 })
+    expect(await piece.open(7)).toMatchObject({ id: 7, score: { tracks: [] } })
+    // And the account's own audio is asked for where it was.
+    expect(await server.takes()).toEqual([])
+    expect(await server.soundFiles()).toEqual([])
+
+    expect(asked.map(({ path, init }) => `${init.method} ${path}`)).toEqual([
+      'GET /arrangements/7/takes',
+      'POST /arrangements/7/takes',
+      'GET /arrangements/7/takes/uid%202%2Fx',
+      'GET /arrangements/7/sound_files',
+      'POST /arrangements/7/sound_files',
+      `GET /arrangements/7/sound_files/${uid}`,
+      'PATCH /arrangements/7',
+      'GET /arrangements/7',
+      'GET /takes',
+      'GET /sound_files',
+    ])
+    // An upload through the piece is the same form as one to the account.
+    const take = asked[1].init.body as FormData
+    expect(take.get('uid')).toBe('uid-2')
+    expect((take.get('audio') as File).name).toBe('uid-2.wav')
+    const file = asked[4].init.body as FormData
+    expect(file.get('uid')).toBe(uid)
+    expect(new Uint8Array(await (file.get('audio') as File).arrayBuffer())).toEqual(mp3)
+  })
+
+  it('lists who a piece is shared with, shares it, ends a share, leaves one and takes a copy', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const shared =
+      'This piece is shared with that address. An account that has it finds the piece under Shared with you. No mail is sent, so tell them yourself.'
+    const { server, asked } = answering(
+      json({
+        shares: [
+          { id: 2, hint: 'r…@example.com', since: '2026-10-03T08:00:00Z', opened: true, name: 'Robin' },
+          // Nobody has opened it from that address: there is no name to show yet.
+          { id: 3, hint: 'o…@example.com', since: '2026-10-04T08:00:00Z', opened: false },
+        ],
+      }),
+      json({ message: shared }, 201),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 204 }),
+      json({ id: 12, name: 'Evening 2', updated_at: '2026-10-05T08:00:00Z', revision: 0, left_out: ['Take 1', ''] }, 201),
+    )
+
+    expect(await server.shares(4)).toEqual([
+      { id: 2, hint: 'r…@example.com', since: '2026-10-03T08:00:00Z', opened: true, name: 'Robin' },
+      { id: 3, hint: 'o…@example.com', since: '2026-10-04T08:00:00Z', opened: false, name: null },
+    ])
+    // What the server says of it is for the person to read: it is the same whether or not the address has an account.
+    expect(await server.share(4, 'robin@example.com')).toBe(shared)
+    await server.endShare(4, 2)
+    await server.leave(9)
+    // A piece of this account's own, and the names of the sounds it was made without.
+    expect(await server.copy(9)).toEqual({
+      id: 12,
+      name: 'Evening 2',
+      updatedAt: '2026-10-05T08:00:00Z',
+      revision: 0,
+      leftOut: ['Take 1', ''],
+    })
+
+    expect(asked.map(({ path, init }) => `${init.method} ${path}`)).toEqual([
+      'GET /arrangements/4/shares',
+      'POST /arrangements/4/shares',
+      'DELETE /arrangements/4/shares/2',
+      'DELETE /arrangements/9/shares/mine',
+      'POST /arrangements/9/copy',
+    ])
+    expect(JSON.parse(asked[1].init.body as string)).toEqual({ email_address: 'robin@example.com' })
+    expect(asked[4].init.body).toBeUndefined()
+  })
+
   it('lists the takes the account has, uploads one as a form and fetches one as it was uploaded', async () => {
     vi.stubGlobal('document', { querySelector: () => ({ content: 'token-1' }) })
     const wav = encodeWav(tone(0.25, -0.5), { bitDepth: 32 })
@@ -323,6 +604,22 @@ describe('the Rails app, asked with fetch', () => {
       status: 404,
       message: 'The audio of that take is not in your account.',
     })
+  })
+
+  it('sends no take the server would refuse for its size, and says how large it is', async () => {
+    const { server, asked } = answering()
+    // 330 seconds in stereo at 48 kHz, as a 32-bit float WAV: only its size is read.
+    const wav = { size: 330 * 48_000 * 2 * 4 + 44 } as Blob
+    const refused = await server.uploadTake('uid-3', wav).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ServerError)
+    expect(refused).toMatchObject({
+      status: 422,
+      message: 'It comes to 121 MB as a recording, and the account takes none over 96 MB.',
+    })
+    expect(asked).toEqual([])
+    // Through a piece that is someone else's it is the same.
+    await expect(server.forPiece(7).uploadTake('uid-3', wav)).rejects.toMatchObject({ status: 422 })
+    expect(asked).toEqual([])
   })
 
   it('lists the audio files the account has, uploads one as it is and fetches one as it was uploaded', async () => {
@@ -369,6 +666,13 @@ describe('the Rails app, asked with fetch', () => {
     await expect(server.soundFiles()).rejects.toMatchObject({ status: 500 })
   })
 
+  it('takes a piece that is gone for gone when its audio files are asked for, not for a server that keeps none', async () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    const { server } = answering(json({ error: 'That saved session is gone.', account: SAM }, 404))
+    // A server that names the account kept the place and answered for the piece: it is the piece that is not there.
+    await expect(server.forPiece(7).soundFiles()).rejects.toMatchObject({ status: 404, account: SAM })
+  })
+
   it('refuses an answer that is not a saved session', async () => {
     vi.stubGlobal('document', { querySelector: () => null })
     const { server } = answering(json({ arrangements: [{ id: 'four' }] }), json({ ok: true }))
@@ -382,7 +686,17 @@ describe('which saved session is on the field', () => {
     const { storage, items } = memoryStorage()
     expect(readSessionLink(storage)).toBeNull()
 
-    const link = { id: 4, file: null, name: 'Rain study', edited: true, revision: 3, behind: true }
+    const link = {
+      id: 4,
+      file: null,
+      name: 'Rain study',
+      edited: true,
+      revision: 3,
+      behind: true,
+      account: SAM,
+      shared: null,
+      mark: null,
+    }
     storeSessionLink(storage, link)
     expect(readSessionLink(storage)).toEqual(link)
 
@@ -404,6 +718,10 @@ describe('which saved session is on the field', () => {
       // One linked before saves were counted: which revision it started from is not known.
       revision: null,
       behind: false,
+      // Nor which account it was made under, and it is no piece of someone else's.
+      account: null,
+      shared: null,
+      mark: null,
     })
     // A session on a file, in the account, or both; one on neither is no link.
     const linked = (link: object) => readSessionLink(memoryStorage({ [SESSION_LINK_KEY]: JSON.stringify(link) }).storage)
@@ -414,6 +732,9 @@ describe('which saved session is on the field', () => {
       edited: true,
       revision: null,
       behind: false,
+      account: null,
+      shared: null,
+      mark: null,
     })
     // A revision and being behind are the account's: a session that is in none has neither.
     expect(linked({ file: '/music/Rain.ambient', name: 'Rain', revision: 3, behind: true })).toMatchObject({
@@ -438,7 +759,17 @@ describe('which saved session is on the field', () => {
       },
     }
     expect(() =>
-      storeSessionLink(blocked, { id: 1, file: null, name: 'x', edited: false, revision: 0, behind: false }),
+      storeSessionLink(blocked, {
+        id: 1,
+        file: null,
+        name: 'x',
+        edited: false,
+        revision: 0,
+        behind: false,
+        account: null,
+        shared: null,
+        mark: null,
+      }),
     ).not.toThrow()
     expect(() => storeSessionLink(blocked, null)).not.toThrow()
     expect(readSessionLink(blocked)).toBeNull()
@@ -647,6 +978,36 @@ describe('opening a session saved in another browser', () => {
     expect(new Arrangement(parseScore(again)).strokes.map((entry) => entry.sampleId)).toEqual([refused])
   })
 
+  it('knows a sound saved before a device changed what its numbers mean as the one this browser carried over', () => {
+    // A sound through a compressor, as a session saved before kept its recipe: nothing said of versions.
+    const squeezed = (sampleId: number): MadeSound => {
+      const made = sound(sampleId, { name: 'Squeezed' })
+      return { ...made, patch: { ...made.patch, effects: [{ deviceId: 'compressor', params: { threshold: -30, makeupDb: 6 } }] } }
+    }
+    const carried = {
+      ...squeezed(MADE).patch,
+      effects: [{ deviceId: 'compressor', params: { threshold: -30, makeupDb: 12.55 } }],
+      deviceVersions: { compressor: 2, filter: 2 },
+    }
+    const score = scoreOf(arrangementOf(MADE))
+
+    // This browser kept the same sound before too: read back it is carried over, and the session's is that one.
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, nextSampleId: MADE + 1, sounds: [squeezed(MADE)] }),
+    })
+    const here = new MadeLibrary(storage)
+    expect(here.sound(MADE)?.patch).toEqual(carried)
+    expect(adoptMadeSounds(score, [squeezed(MADE)], here)).toBe(score)
+    expect(here.snapshot.sounds).toHaveLength(1)
+
+    // A browser without it keeps it carried over, saying so: the next session that brings it finds it.
+    const elsewhere = new MadeLibrary()
+    expect(adoptMadeSounds(score, [squeezed(MADE)], elsewhere)).toBe(score)
+    expect(elsewhere.sound(MADE)?.patch).toEqual(carried)
+    expect(adoptMadeSounds(score, [squeezed(MADE)], elsewhere)).toBe(score)
+    expect(elsewhere.snapshot.sounds).toHaveLength(1)
+  })
+
   it('knows a generated sound that has followed another key since as the same sound', () => {
     const from = { seed: 42, kind: 'pad', degree: 0, chord: 'C', pitched: true } as const
     const inC = { ...from, key: { root: 0, mode: 'major' } as const }
@@ -736,6 +1097,35 @@ describe('a session, packed to be saved and unpacked to be opened', () => {
     expect(elsewhere.sound(MADE)).toEqual(sound(MADE))
   })
 
+  it('leaves the folder a local sound was painted from on this computer: what is saved does not name it', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound({ sampleId: -2, name: 'Drums/Kick.wav', folder: 'Pack two' })
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    // The piece on the field keeps it, and so does what this browser stores of the field.
+    expect(arrangement.serialize()).toContain('Pack two')
+    const before = arrangement.serialize()
+
+    const packed = packSession(arrangement.serialize(), new MadeLibrary())
+    expect(JSON.stringify(packed)).not.toContain('Pack two')
+    // Everything else of the sound is as it was: its name, and that it is a local file.
+    const sources = (packed.score as { sources: { id: string; meta?: Record<string, unknown> }[] }).sources
+    expect(sources.find((source) => source.id === sampleSourceId(-2))?.meta).toEqual({ name: 'Drums/Kick.wav', local: true })
+    expect(sources.find((source) => source.id === sampleSourceId(7))).toEqual(arrangement.score.sources.find((source) => source.id === sampleSourceId(7)))
+    // And the piece on the field is not touched by being packed.
+    expect(arrangement.serialize()).toBe(before)
+    // Opened again, the sound is known by its name alone, as one painted before pieces kept a folder.
+    const opened = new Arrangement(unpackSession(JSON.parse(JSON.stringify(packed)) as { score: unknown; made: unknown[] }, new MadeLibrary()))
+    expect(opened.snapshot.sounds.find((sound) => sound.sampleId === -2)).toMatchObject({ name: 'Drums/Kick.wav', local: true })
+    expect(opened.snapshot.sounds.find((sound) => sound.sampleId === -2)).not.toHaveProperty('folder')
+  })
+
+  it('packs a score with no such folder as it is, and leaves what is no score alone', () => {
+    const score = { tracks: [], sources: [{ id: '1', meta: { name: 'Rain' } }, { id: '2' }, 'odd'] }
+    expect(withoutFolders(score)).toEqual(score)
+    expect(withoutFolders(null)).toBeNull()
+    expect(withoutFolders({ tracks: [] })).toEqual({ tracks: [] })
+  })
+
   it('refuses what this app did not save, before anything is added to the library', () => {
     const made = new MadeLibrary()
     const unreadable = 'This saved session cannot be read by this version of the app.'
@@ -821,13 +1211,108 @@ describe('saving a session that uses takes', () => {
     expect(await keepTakes(account, shelf, [takeSampleId(1)])).toEqual([savedTake(1, 'uid-a')])
   })
 
-  it('does not save the session when an upload fails', async () => {
+  it('does not save the session when an upload fails, and names the take the account would not store', async () => {
+    const { shelf } = memoryTakeShelf([
+      { number: 1, audio: tone(0.25) },
+      { number: 2, audio: tone(0.5) },
+    ])
+    const account = takeAccount()
+    const upload = account.uploadTake
+    account.uploadTake = async (uid, wav) => {
+      if (uid === 'uid-2') throw new ServerError('Audio must be smaller than 96MB', 422)
+      await upload(uid, wav)
+    }
+    const refused = await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)]).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ServerError)
+    expect(refused).toMatchObject({
+      status: 422,
+      message: '“Take 2” could not be stored. Audio must be smaller than 96MB',
+    })
+  })
+
+  it('sends a take kept from an audio file to the account’s own under that file’s uid, as it is', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: FILE_UID }])
+    const account = takeAccount()
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)])).toEqual([savedTake(1, FILE_UID)])
+    expect(account.calls).toEqual(['takes', `upload ${FILE_UID}`])
+    expect(await shelf.withUid(FILE_UID)).toBe(takeSampleId(1))
+  })
+
+  it('passes on a share that ended, and a server that could not be reached, as they were said', async () => {
     const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25) }])
     const account = takeAccount()
+    const ended = new ShareEnded('This piece is no longer shared with you.', 7)
     account.uploadTake = async () => {
-      throw new ServerError('Audio must be smaller than 96MB', 422)
+      throw ended
     }
-    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toMatchObject({ status: 422 })
+    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toBe(ended)
+
+    const unreachable = new ServerError('The server could not be reached.', 0)
+    account.uploadTake = async () => {
+      throw unreachable
+    }
+    await expect(keepTakes(account, shelf, [takeSampleId(1)])).rejects.toBe(unreachable)
+  })
+})
+
+describe('saving someone else’s piece that uses takes', () => {
+  const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+  const RECORDED = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+
+  it('gives a take kept from an audio file a uid of its own before it goes up, and names it by that', async () => {
+    const { shelf } = memoryTakeShelf([
+      { number: 1, audio: tone(0.25, -0.5), uid: FILE_UID },
+      { number: 2, audio: tone(0.5), uid: `${FILE_UID}-2` },
+    ])
+    // The audio the piece names, in its owner's account.
+    const account = takeAccount()
+
+    const kept = await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)], { theirs: true })
+    const [first, second] = kept.map((take) => take.uid)
+    expect(first).toMatch(UUID)
+    expect(second).toMatch(UUID)
+    expect(second).not.toBe(first)
+    expect(kept).toEqual([savedTake(1, first), savedTake(2, second)])
+    expect(account.calls).toEqual(['takes', `upload ${first}`, `upload ${second}`])
+    expect([...account.kept.keys()]).toEqual([first, second])
+    expect(decodeWav(account.kept.get(first)!).channels[0]).toEqual(Float32Array.from([0.25, -0.5]))
+
+    // The shelf has each under that uid from here on: saved again, it is only named.
+    expect(await shelf.withUid(first)).toBe(takeSampleId(1))
+    expect(await shelf.withUid(second)).toBe(takeSampleId(2))
+    expect(await shelf.withUid(FILE_UID)).toBeNull()
+    expect(await shelf.withUid(`${FILE_UID}-2`)).toBeNull()
+    account.calls.length = 0
+    expect(await keepTakes(account, shelf, [takeSampleId(1), takeSampleId(2)], { theirs: true })).toEqual(kept)
+    expect(account.calls).toEqual(['takes'])
+  })
+
+  it('leaves a take the piece lists under the uid it has, and sends nothing for it', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: FILE_UID }])
+    // Its owner put it there under the file's uid.
+    const account = takeAccount({ [FILE_UID]: encodeWav(tone(0.25), { bitDepth: 32 }) })
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)], { theirs: true })).toEqual([savedTake(1, FILE_UID)])
+    expect(account.calls).toEqual(['takes'])
+    expect(await shelf.withUid(FILE_UID)).toBe(takeSampleId(1))
+  })
+
+  it('sends a recorded take under the uid it has', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: tone(0.25), uid: RECORDED }])
+    const account = takeAccount()
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)], { theirs: true })).toEqual([savedTake(1, RECORDED)])
+    expect(account.calls).toEqual(['takes', `upload ${RECORDED}`])
+  })
+
+  it('leaves a take with no audio here out, under the uid it had', async () => {
+    const { shelf } = memoryTakeShelf([{ number: 1, audio: null, uid: FILE_UID }])
+    const account = takeAccount()
+
+    expect(await keepTakes(account, shelf, [takeSampleId(1)], { theirs: true })).toEqual([])
+    expect(account.calls).toEqual(['takes'])
+    expect(await shelf.withUid(FILE_UID)).toBe(takeSampleId(1))
   })
 })
 

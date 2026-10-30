@@ -18,6 +18,10 @@
 // not either. What has to work from anywhere (the markers) is an action the
 // page registers under a name of its own (`data-map-target`).
 //
+// A button that works while it is held down (Freeze) is such an action too,
+// and a held one: it is down while its key, pad or pedal is, and let go when
+// that comes up (`map-holds.ts`).
+//
 // Reads the DOM; no React.
 
 import {
@@ -32,6 +36,7 @@ import {
 import { brushTrackName } from '@/audio/arrangement-score'
 import { liveControl, placedDeviceId, type LiveControlId } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
+import { VOICE_SOURCE_LABELS, voiceSourceOf } from '@/audio/voice-map'
 
 import { MARKER_JUMPS } from './markers'
 import { PERFORM_DIALS } from './perform'
@@ -61,10 +66,6 @@ export const UI_ACTION = 'ui:'
 
 /** The workstation's fixed knobs, by the test id each is drawn with. */
 const CONTROL_TEST_IDS: Readonly<Record<string, LiveControlId>> = {
-  'reverb-mix': 'reverb.mix',
-  'reverb-decay': 'reverb.decay',
-  'reverb-damping': 'reverb.damping',
-  'reverb-predelayMs': 'reverb.predelayMs',
   'master-gain': 'master.gain',
 }
 
@@ -139,7 +140,8 @@ function paramTarget(knob: Element, live: LiveEngine | null): MapTarget | null {
   if (slot && chain) {
     const strip = chain.getAttribute('data-lm-strip') ?? ''
     const index = Number(slot.getAttribute('data-lm-insert'))
-    const device = live.engine.master.name === strip ? live.engine.master.inserts[index] : stripDevice(live, strip, index)
+    // The master's chain is drawn from its effects alone, and counts its places among them.
+    const device = live.engine.master.name === strip ? live.masterEffects.inserts[index] : stripDevice(live, strip, index)
     if (!device) return null
     const id = live.renderer.deviceIdFor(device) ?? placedDeviceId(strip, index)
     return { target: { kind: 'device', device: id, param }, label }
@@ -153,10 +155,14 @@ function paramTarget(knob: Element, live: LiveEngine | null): MapTarget | null {
 }
 
 function stripDevice(live: LiveEngine, strip: string, index: number) {
-  for (const host of [live.synth, live.input, ...live.brushTracks().map((brush) => brush.track)]) {
-    if (host.strip.name === strip) return host.strip.inserts[index]
-  }
-  return undefined
+  const hosts = [
+    live.synth,
+    live.input,
+    ...live.brushTracks().map((brush) => brush.track),
+    // A merged channel's effects are on the bus its sounds share.
+    ...live.channelBuses().map(({ bus }) => bus),
+  ]
+  return hosts.find((host) => host.strip.name === strip)?.strip.inserts[index]
 }
 
 /** What an element is to the surface, or null when it is not something to map. */
@@ -164,7 +170,11 @@ export function mapTargetFor(element: Element, live: LiveEngine | null): MapTarg
   if (element.closest(`[${MAP_SKIP}]`)) return null
 
   const named = element.getAttribute(MAP_TARGET)
-  if (named) return { target: { kind: 'action', id: named }, label: spokenName(element) }
+  if (named) {
+    // A cell that is held reads what it is doing ("Holding"): its row in the list keeps its name.
+    const fixed = recordMapTargets().find((item) => item.target.kind === 'action' && item.target.id === named)
+    return fixed ?? { target: { kind: 'action', id: named }, label: spokenName(element) }
+  }
 
   const macro = element.getAttribute(MAP_MACRO)
   if (macro) {
@@ -235,7 +245,37 @@ export function uiAction(id: string, root: ParentNode = document): (() => void) 
     (candidate) => candidate.dataset.testid === testId,
   )
   if (!element || (element as HTMLButtonElement).disabled) return undefined
-  return () => element.click()
+  // One of two choices that is the picked one already: the press goes to the other, so a pad flips between them.
+  const other = element.getAttribute('aria-pressed') === 'true' ? otherOfTwo(element) : null
+  return () => (other ?? element).click()
+}
+
+/** The other option where `option` is one of exactly two in a choice, and can be pressed. */
+function otherOfTwo(option: HTMLElement): HTMLElement | null {
+  const options = [...(option.closest('.lm-choice')?.querySelectorAll<HTMLButtonElement>('.lm-choice__option') ?? [])]
+  if (options.length !== 2) return null
+  const other = options.find((one) => one !== option)
+  return other && !other.disabled ? other : null
+}
+
+/** The way of recording a `ui:` action names, whose row is in the list behind the way that shows. */
+export function uiRecordMode(id: string): string | null {
+  return /^ui:record-mode-([a-z]+)$/.exec(id)?.[1] ?? null
+}
+
+/**
+ * The window a `ui:` action of a sound's row names. Clean and Pull instrument were cells on a row of the
+ * browser's samples and are rows of the sound's menu now, which is on the page only while it is open: a key
+ * or pad given to one of the cells opens that window for the sound in hand.
+ */
+export function uiSoundWindow(id: string): 'clean' | 'pull' | null {
+  return id === `${UI_ACTION}sample-clean` ? 'clean' : id === `${UI_ACTION}sample-pull` ? 'pull' : null
+}
+
+/** The place and the chord a `ui:` action of the row of swaps names: the row shows for one place at a time. */
+export function uiChordSwap(id: string): { slot: number; degree: number } | null {
+  const match = /^ui:chord-cell-(\d+)-(\d+)$/.exec(id)
+  return match ? { slot: Number(match[1]), degree: Number(match[2]) } : null
 }
 
 // Marker actions ---------------------------------------------------------------
@@ -268,6 +308,21 @@ export function markerMapTargets(count = 9): MapTarget[] {
     action(MARKER_PREVIOUS_ACTION, 'Previous marker'),
     action(MARKER_NEXT_ACTION, 'Next marker'),
   ]
+}
+
+// Record actions ---------------------------------------------------------------
+
+/**
+ * The Freeze cell of the Record panel, which works while it is held down: a
+ * key, a pad or a pedal given to it holds the moment for as long as it is
+ * down, whatever the page shows. A sustain pedal is the plain case: the foot
+ * holds the sound and the hands go on playing.
+ */
+export const FREEZE_HOLD_ACTION = 'freeze.hold'
+
+/** The targets of the Record panel the list of mappings always offers, the panel showing or not. */
+export function recordMapTargets(): MapTarget[] {
+  return [{ target: { kind: 'action', id: FREEZE_HOLD_ACTION }, label: 'Freeze hold' }]
 }
 
 // Perform actions --------------------------------------------------------------
@@ -345,16 +400,20 @@ export function fallbackTargetLabel(target: ControlTarget): string {
   if (target.kind === 'action') {
     const jump = markerJumpNumber(target.id)
     if (jump !== null) return `Marker ${jump}`
-    const fixed = markerMapTargets(0).find((item) => controlTargetKey(item.target) === controlTargetKey(target))
+    const fixed = [...markerMapTargets(0), ...recordMapTargets()].find(
+      (item) => controlTargetKey(item.target) === controlTargetKey(target),
+    )
     if (fixed) return fixed.label
     if (target.id.startsWith(UI_ACTION)) return target.id.slice(UI_ACTION.length).replace(/[-_]/g, ' ')
   }
   return describeTarget(target)
 }
 
-/** A source as a box on a control has room for it: `1`, `CC 21`, `Note 36`. */
+/** A source as a box on a control has room for it: `1`, `CC 21`, `Note 36`, `Vowel`. */
 export function shortSourceLabel(source: ControlSource): string {
   if (source.kind === 'key') return keyCodeLabel(source.code)
+  const voice = voiceSourceOf(source)
+  if (voice) return VOICE_SOURCE_LABELS[voice]
   return describeSource(source).split(' · ')[0]
 }
 

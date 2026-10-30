@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { ParamLane } from '@kieranklaassen/live-mix'
+import { ParamLane, reversedSourceSec } from '@kieranklaassen/live-mix'
+import { chordMoves } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
 
 import { strokePlace } from './paint-depth'
 import {
@@ -12,7 +15,7 @@ import {
   regionToClip,
   sampleSourceId,
 } from './regions-to-clips'
-import { effectiveFades, strokeGainDb } from './timeline-clips'
+import { effectiveFades, reverseClip, strokeGainDb } from './timeline-clips'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // 3..7 s on the timeline, entering a 10 s source at 1.5 s.
@@ -101,6 +104,32 @@ describe('regionToClip', () => {
     expect(regionToClip(region({ rows: 4 })).gainDb).toBe(6)
   })
 
+  it('names the audio of a stroke\u2019s chords as the clip\u2019s turns, and the first of them as what it plays', () => {
+    const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 2) ?? FACTORY_SAMPLES[0]
+    const [one, two] = chordMoves(bank.sound)
+    const of = (overrides: Partial<SampleRegion>) => regionToClip(region({ sampleId: bank.id, url: bank.url, ...overrides }))
+    const onChord = (step: number, variant?: number) => String(variantOnChord(bank.id, variant, step))
+    // No chords: the clip is what it was, with no word of turns.
+    expect('turns' in of({})).toBe(false)
+    const turning = of({ chords: { steps: [0, one, two], every: 4 } })
+    expect(turning.sourceId).toBe(String(bank.id))
+    expect(turning.turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 })
+    // A chord a pass says nothing of how long: the engine's own.
+    expect(of({ chords: { steps: [one, 0], every: 1 } })).toMatchObject({ sourceId: onChord(one), turns: { sourceIds: [onChord(one), String(bank.id)] } })
+    expect('every' in (of({ chords: { steps: [one, 0], every: 1 } }).turns ?? {})).toBe(false)
+    // Held on one chord it plays that chord's audio and takes no turns.
+    const held = of({ chords: { steps: [two], every: 1 } })
+    expect(held.sourceId).toBe(onChord(two))
+    expect('turns' in held).toBe(false)
+    // A stroke that varies plays its variant on each chord.
+    const variant = variantSampleId(bank.sound, 471, { pattern: 35 })
+    expect(of({ variant, chords: { steps: [0, one], every: 2 } }).turns).toEqual({ sourceIds: [onChord(0, variant), onChord(one, variant)], every: 2 })
+    // Chords on what is no factory sound are not read: the take plays as it is.
+    const take = regionToClip(region({ chords: { steps: [0, 1], every: 4 } }))
+    expect(take.sourceId).toBe('7')
+    expect('turns' in take).toBe(false)
+  })
+
   it('loops a stroke longer than the rest of its source, and only then', () => {
     // 8.5 s of the source are left after the 1.5 s offset.
     expect(regionToClip(region({ durationSec: 8.5 }))).not.toHaveProperty('loop')
@@ -110,6 +139,27 @@ describe('regionToClip', () => {
     expect(regionToClip(region({ durationSec: 30, sourceDurationSec: null }))).not.toHaveProperty(
       'loop',
     )
+  })
+
+  it('never loops a sound that keeps time and ends, however long the stroke: a fill or a rise plays once', () => {
+    const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    const of = (number: number, overrides: Partial<SampleRegion> = {}) =>
+      region({ sampleId: banked(number).id, offsetSec: 0, sourceDurationSec: 2, durationSec: 14, ...overrides })
+    // A fill and a rise of one bar, seven bars long as a piece written elsewhere may hold them.
+    for (const number of [437, 471]) {
+      const clip = regionToClip(of(number))
+      expect(clip, String(number)).not.toHaveProperty('loop')
+      expect(clip, String(number)).not.toHaveProperty('loopStartSec')
+      expect(clip, String(number)).not.toHaveProperty('loopEndSec')
+      expect(regionToClip(of(number, { reversed: true })), String(number)).not.toHaveProperty('loop')
+      // A variant of one ends as it does.
+      const variant = variantSampleId(banked(number).sound, 7, { touch: 25 })
+      expect(regionToClip(of(number, { sampleId: variant })), String(number)).not.toHaveProperty('loop')
+    }
+    // A groove, a single hit, an upload, a made sound and a take come round as before.
+    for (const sampleId of [banked(401).id, banked(451).id, 41, 2_000_000_003, 3_000_000_001]) {
+      expect(regionToClip(of(401, { sampleId })), String(sampleId)).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 2 })
+    }
   })
 
   it('spells out the part a looping stroke repeats: its offset to the end of the source', () => {
@@ -140,6 +190,52 @@ describe('regionToClip', () => {
       loopStartSec: 0,
       loopEndSec: 8.5,
     })
+  })
+
+  it('a stroke that repeats all of its sound, turned round, is read by the engine as what it played, the other way', () => {
+    // The second of the 10 s source a stroke's clip reads `sec` seconds after it starts: a reversed clip as the
+    // engine reads its mirrored copy (`reversedSourceSec`), a forward one round its loop region from its offset.
+    const sourceSec = (stroke: SampleRegion, sec: number): number => {
+      const clip = regionToClip(stroke)
+      if (clip.reversed) return reversedSourceSec(clip, 10, sec)!
+      const top = clip.loopStartSec!
+      return top + ((clip.offsetSec - top + sec) % (clip.loopEndSec! - top))
+    }
+    const strokes = [
+      region({ offsetSec: 0, durationSec: 25 }),
+      region({ offsetSec: 0, durationSec: 17, phaseSec: 4 }),
+      region({ offsetSec: 0, durationSec: 3, phaseSec: 8.5 }),
+    ]
+    for (const forwards of strokes) {
+      const backwards = reverseClip(forwards)
+      expect(regionToClip(backwards)).toMatchObject({ reversed: true, loop: true, loopStartSec: 0, loopEndSec: 10 })
+      for (let sec = 0.013; sec < forwards.durationSec; sec += 0.171) {
+        expect(sourceSec(backwards, sec), `at ${sec}`).toBeCloseTo(sourceSec(forwards, forwards.durationSec - sec), 9)
+      }
+    }
+  })
+
+  it('enters the part a looping stroke repeats as far in as the stroke begins: the piece after a cut inside a repeat', () => {
+    // It repeats source seconds 1.5 to 10 and begins 3 s into a repeat: it enters at 4.5 s and comes round to 1.5 s.
+    expect(regionToClip(region({ durationSec: 20, phaseSec: 3 }))).toMatchObject({
+      offsetSec: 4.5,
+      durationSec: 20,
+      loop: true,
+      loopStartSec: 1.5,
+      loopEndSec: 10,
+    })
+    // Shorter than a repeat and still across the top of the sound: it loops, where one from the top would not.
+    expect(regionToClip(region({ durationSec: 6, phaseSec: 3 }))).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    // Backwards the part is the source's start to its offset short of the end, entered as far into it as it plays.
+    expect(regionToClip(region({ reversed: true, durationSec: 20, phaseSec: 3 }))).toMatchObject({
+      reversed: true,
+      offsetSec: 3,
+      loop: true,
+      loopStartSec: 0,
+      loopEndSec: 8.5,
+    })
+    // No phase, or none to speak of: the clip is as it always was.
+    expect(regionToClip(region({ durationSec: 20, phaseSec: 0 }))).toEqual(regionToClip(region({ durationSec: 20 })))
   })
 
   it('leaves a reversed stroke of an undecoded sound where it is until the length is known', () => {
@@ -219,6 +315,24 @@ describe('automationBreakpoints', () => {
       { timeSec: 12, value: -20, curve: 'linear' },
       { timeSec: 12 + AUTOMATION_RELEASE_SEC, value: 0, curve: 'step' },
     ])
+  })
+
+  it('is the lane from a second on, for a render that starts there: it opens on the level the lane has then', () => {
+    const flat = region({ startSec: 4, durationSec: 8, automation: [[0.25, 0.5]] })
+    // Part of the way along the stroke: the level there, and the bends before it left out.
+    expect(automationBreakpoints([flat], 8)).toEqual([
+      { timeSec: 8, value: -20, curve: 'linear' },
+      { timeSec: 12, value: -20, curve: 'linear' },
+      { timeSec: 12 + AUTOMATION_RELEASE_SEC, value: 0, curve: 'step' },
+    ])
+    // Ahead of the stroke: unity up to it, as from the top of the loop.
+    expect(automationBreakpoints([flat], 2)).toEqual([{ timeSec: 2, value: 0, curve: 'step' }, ...automationBreakpoints([flat]).slice(1)])
+    // Where the stroke starts: the lane as it is from there.
+    expect(automationBreakpoints([flat], 4)).toEqual(automationBreakpoints([flat]).slice(1))
+    // Once the stroke and its release are over there is no lane left.
+    expect(automationBreakpoints([flat], 12 + AUTOMATION_RELEASE_SEC)).toEqual([])
+    // From the top of the loop it is the lane itself.
+    expect(automationBreakpoints([flat], 0)).toEqual(automationBreakpoints([flat]))
   })
 
   it('adds nothing for strokes without automation or muted ones', () => {

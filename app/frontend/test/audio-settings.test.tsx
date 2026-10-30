@@ -217,6 +217,35 @@ describe('the Audio rows', () => {
     expect(screen.getByTestId('audio-status').textContent).toBe('16 kHz · 128 frames · 26.0 ms out')
   })
 
+  it('say so too when the headset dropped to call mode after the app had started', () => {
+    // The app runs on at 48 kHz; the live input opened the headset's microphone, and the headset now plays at 16.
+    draw(
+      audio({
+        output: { activeLabel: 'HDB 630 (Bluetooth)', systemLabel: 'HDB 630 (Bluetooth)', resampledFromHz: 16000 },
+      }),
+    )
+    expect(screen.getByTestId('audio-note-call-mode').textContent).toBe(
+      'The output runs at 16 kHz: a headset in call mode. Pick another input or output.',
+    )
+    expect(screen.queryByTestId('audio-note-bluetooth')).toBeNull()
+    expect(screen.queryByTestId('audio-note-resampled')).toBeNull()
+  })
+
+  it('say no such thing of the output the sound was moved to from a headset in call mode', () => {
+    // Started on the headset at 16 kHz; the sound has since been moved to the speakers, which run at 48.
+    draw(
+      audio({
+        output: { resampledFromHz: 48000 },
+        latency: { sampleRate: 16000, baseLatencySec: 128 / 16000, outputLatencySec: 0.018 },
+      }),
+    )
+    expect(screen.queryByTestId('audio-note-call-mode')).toBeNull()
+    expect(screen.getByTestId('audio-note-resampled').textContent).toBe(
+      'This output runs at 48 kHz, the app at 16 kHz until it starts again.',
+    )
+    expect(screen.getByTestId('audio-restart')).toBeTruthy()
+  })
+
   it('say that Bluetooth adds a delay the figures cannot see', () => {
     draw(audio({ output: { activeLabel: 'HDB 630 (Bluetooth)' } }))
     expect(screen.getByTestId('audio-note-bluetooth').textContent).toContain('Bluetooth adds a delay')
@@ -314,6 +343,8 @@ describe('the Audio rows in the settings panel', () => {
     const settings = panel(audio())
     const out = within(settings).getByTestId('audio-output-select')
     const into = within(settings).getByTestId('audio-input-select')
+    // The window walks the rows of the section that shows, so Audio is picked first.
+    fireEvent.click(within(settings).getByTestId('settings-section-audio'))
     out.focus()
     // An arrow in the list picks a device: the panel does not take it for a step to the next row.
     expect(fireEvent.keyDown(out, { key: 'ArrowDown' })).toBe(true)

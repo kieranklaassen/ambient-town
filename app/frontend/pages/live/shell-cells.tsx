@@ -65,7 +65,7 @@ interface BrowserCellProps {
   onShownChange: (shown: boolean) => void
 }
 
-/** Shows the browser and puts it away, as Live's own browser switch does. */
+/** Shows the browser and puts it away. */
 export function BrowserCell({ place, narrow, onShownChange }: BrowserCellProps) {
   const shown = place !== 'hidden'
   return (
@@ -113,7 +113,7 @@ interface BarFoldCellProps {
   className?: string
 }
 
-/** Folds the bottom bar down to one row and opens it again, as Live's detail view switch does. */
+/** Folds the bottom bar down to one row and opens it again. */
 export function BarFoldCell({ open, onOpenChange, away = false, className = '' }: BarFoldCellProps) {
   // Away, there is no cell left to open it with: it only ever puts the bar away.
   const puts = away && open

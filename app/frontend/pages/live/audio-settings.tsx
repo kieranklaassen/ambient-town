@@ -13,9 +13,11 @@ import {
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { linkEntryInfo } from './live-input-settings'
+import { secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
+import { useSwitchedOff } from './use-station-notes'
 
-/** The audio devices and the buffer, as the settings panel shows and changes them. */
+/** The audio devices and the buffer, as the settings show and change them. */
 export interface AudioSettings {
   output: {
     /** False where the browser plays to the system's output and nothing else. */
@@ -45,6 +47,17 @@ export interface AudioSettings {
     /** The device asked for; null takes the browser's first. A Link channel's input id is one. */
     deviceId: string | null
     onDeviceChange: (deviceId: string | null) => void
+    /** A second device beside the first; left out where there is no way to have one. */
+    second?: {
+      /** Switched on: it plays in whenever the input is on. */
+      on: boolean
+      /** The device asked for; null takes the first other one there is. */
+      deviceId: string | null
+      /** The device the first input is on, as the browser names it: never offered as the second. */
+      firstDeviceId: string | null
+      /** Switches it on for a device (null: the first other one there is), or off. */
+      onChange: (choice: { on: false } | { on: true; deviceId: string | null }) => void
+    }
   }
   buffer: BufferChoice
   /** The buffer audio was started with. */
@@ -119,11 +132,14 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
       info: 'The output chosen here is not plugged in or not switched on. The sound goes to whatever the system plays to, and moves back by itself when the device returns.',
     })
   }
-  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: audio.latency?.sampleRate ?? null })
-  if (trouble === 'call-mode' && audio.latency) {
+  // The rate the output runs at now: the app's own, unless the sound is converted on its way to a device at another.
+  // A headset drops to call mode when its microphone is opened, which is mostly after the app has started.
+  const outputRate = output.resampledFromHz ?? audio.latency?.sampleRate ?? null
+  const trouble = outputTrouble({ label: output.activeLabel, sampleRate: outputRate })
+  if (trouble === 'call-mode' && outputRate !== null) {
     notes.push({
       key: 'call-mode',
-      text: `The output runs at ${formatRate(audio.latency.sampleRate)}: a headset in call mode. Pick another input or output.`,
+      text: `The output runs at ${formatRate(outputRate)}: a headset in call mode. Pick another input or output.`,
       info: 'A Bluetooth headset drops to call quality, mono at 8 or 16 kHz, while its own microphone is in use. Take the input from another device, or play to another output, and start the app again for the full rate.',
     })
   } else if (trouble === 'bluetooth') {
@@ -161,15 +177,21 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
   return notes
 }
 
-const LABEL_CELL = 'flex w-[30px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim'
+/** The second input's picker: no second device, or the first other one there is. */
+const SECOND_OFF = 'off'
+const SECOND_ANY = ''
+
+const LABEL_CELL = 'flex w-[50px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim'
 
 /**
- * The settings panel's Audio rows: where the sound goes out, where the input
+ * The Audio section of the settings: where the sound goes out, where the input
  * comes in, the buffer the output is asked for, and what the output is
  * running at now. All three choices belong to this machine and are kept in
  * this browser; none is part of a piece.
  */
 export default function AudioRows({ audio }: { audio: AudioSettings }) {
+  // On a remote the rows are switched off: the audio is the main station's, and the line under them says so.
+  const off = useSwitchedOff('audio')
   const { output, input } = audio
   const outputValue = output.deviceId ?? SYSTEM
   const outputListed = output.devices.some((device) => device.id === output.deviceId)
@@ -201,6 +223,13 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
             : 'Names show once the browser has been allowed the microphone.',
         ),
   )
+  const second = input.second
+  const secondOffered = second ? secondInputDevices(input.devices, second.firstDeviceId) : []
+  const secondValue = !second?.on ? SECOND_OFF : (second.deviceId ?? SECOND_ANY)
+  const secondInfo = infoProps(
+    'Second input device',
+    'A second device that plays in at the same time as the first, on the same Mic channel: a microphone on its own lead beside an audio interface, say. Off is one device, as before. Any other device takes the first one listed that the first input is not on. The same choice as Second input on the Live input block of the Mic chain, where its channels and level are.',
+  )
   const bufferRowInfo = infoProps(
     'Buffer',
     infoText(
@@ -212,7 +241,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Audio',
           'The rows below pick the device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for. They belong to this computer, not to the piece, and are kept in this browser.',
@@ -222,12 +251,12 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
       </p>
       <div className="al-bar flex h-5 border-b border-al-border">
         <span className={LABEL_CELL} {...outputInfo}>
-          Out
+          Output
         </span>
         <select
           aria-label="Output device"
           value={outputValue}
-          disabled={!output.supported}
+          disabled={!output.supported || off !== null}
           onChange={(event) => output.onDeviceChange(event.target.value === SYSTEM ? null : event.target.value)}
           className="al-field min-w-0 flex-1"
           data-testid="audio-output-select"
@@ -248,11 +277,12 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
       </div>
       <div className="al-bar flex h-5 border-b border-al-border">
         <span className={LABEL_CELL} {...inputInfo}>
-          In
+          Input
         </span>
         <select
           aria-label="Input device"
           value={inputValue}
+          disabled={off !== null}
           onChange={(event) => input.onDeviceChange(event.target.value === SYSTEM ? null : event.target.value)}
           className="al-field min-w-0 flex-1"
           data-testid="audio-input-select"
@@ -278,9 +308,39 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
           ))}
         </select>
       </div>
+      {second && (
+        <div className="al-bar flex h-5 border-b border-al-border">
+          <span className={LABEL_CELL} {...secondInfo}>
+            Input 2
+          </span>
+          <select
+            aria-label="Second input device"
+            value={secondValue}
+            disabled={off !== null}
+            onChange={(event) => {
+              const value = event.target.value
+              second.onChange(value === SECOND_OFF ? { on: false } : { on: true, deviceId: value === SECOND_ANY ? null : value })
+            }}
+            className="al-field min-w-0 flex-1"
+            data-testid="audio-second-input-select"
+            {...secondInfo}
+          >
+            <option value={SECOND_OFF}>Off</option>
+            <option value={SECOND_ANY}>Any other device</option>
+            {second.on && second.deviceId !== null && !secondOffered.some((device) => device.id === second.deviceId) && (
+              <option value={second.deviceId}>Chosen input</option>
+            )}
+            {secondOffered.map((device) => (
+              <option key={device.id} value={device.id}>
+                {device.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Buffer">
         <span className={LABEL_CELL} {...bufferRowInfo}>
-          Buf
+          Buffer
         </span>
         {BUFFER_CHOICES.map((buffer) => (
           <button
@@ -288,8 +348,9 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
             type="button"
             role="radio"
             aria-checked={audio.buffer === buffer}
+            disabled={off !== null}
             onClick={() => audio.onBufferChange(buffer)}
-            className={`al-cell w-[30px] px-0 last:border-r-0 ${audio.buffer === buffer ? 'al-cell--on' : ''}`}
+            className={`al-cell flex-1 px-0 last:border-r-0 ${audio.buffer === buffer ? 'al-cell--on' : ''}`}
             data-testid={`audio-buffer-${buffer}`}
             {...infoProps(buffer === 'min' ? 'Smallest buffer' : `Buffer ${buffer}`, bufferInfo(buffer, audio))}
           >
@@ -302,11 +363,13 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         role="status"
         data-testid="audio-status"
         {...infoProps(
-          'Running at',
-          'What the output is running at now: its sample rate, the buffer the device gave, and how long sound takes from the app to the device, as the browser reports it. The Mic tab adds the input and the measured round trip.',
+          off ? off.heading : 'Running at',
+          off
+            ? off.info
+            : 'What the output is running at now: its sample rate, the buffer the device gave, and how long sound takes from the app to the device, as the browser reports it. The Mic tab adds the input and the measured round trip.',
         )}
       >
-        {audioStatusLine(audio.latency)}
+        {off ? off.text : audioStatusLine(audio.latency)}
       </p>
       {notes.map((note) => (
         <p

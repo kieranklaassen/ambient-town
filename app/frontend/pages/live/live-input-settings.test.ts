@@ -8,9 +8,12 @@ import {
   INPUT_SETTINGS_KEY,
   LINK_INPUT_REFUSALS,
   linkInputNotice,
+  MICROPHONE_NONE,
   microphonePlace,
   microphoneRefusal,
   recordRefusal,
+  singRefusal,
+  speakerBesideMicrophone,
   outputPath,
   readInputSettings,
   storeInputSettings,
@@ -43,9 +46,9 @@ describe('input settings', () => {
 
   it('keep a Link channel as the device, by the id built from its names', () => {
     const storage = memoryStorage()
-    const deviceId = linkInputId({ name: 'Main', peerName: 'Live' })
+    const deviceId = linkInputId({ name: 'Main', peerName: 'Studio' })
     storeInputSettings(storage, { ...DEFAULT_INPUT_SETTINGS, deviceId })
-    expect(readInputSettings(storage).deviceId).toBe('link:Live/Main')
+    expect(readInputSettings(storage).deviceId).toBe('link:Studio/Main')
   })
 
   it('start from the defaults with nothing stored, no storage, or junk', () => {
@@ -191,21 +194,21 @@ describe('takeLatency', () => {
 })
 
 describe('linkInputNotice', () => {
-  const main = { name: 'Main', peerName: 'Live' }
+  const main = { name: 'Main', peerName: 'Studio' }
   const output = {} as AudioNode
 
   it('says what a Link input that is on and silent is waiting for', () => {
     const standing: [LinkInputStanding, string][] = [
-      [{ status: 'waiting' }, 'Waiting for Main from Live on Link.'],
-      [{ status: 'link-off' }, 'Link is off. Main from Live plays in once it is on.'],
-      [{ status: 'no-host' }, 'The plug-in host is not running. Main from Live plays in once it is back.'],
+      [{ status: 'waiting' }, 'Waiting for Main from Studio on Link.'],
+      [{ status: 'link-off' }, 'Link is off. Main from Studio plays in once it is on.'],
+      [{ status: 'no-host' }, 'The plug-in host is not running. Main from Studio plays in once it is back.'],
       [
         { status: 'failed', during: 'opening', detail: 'WebSocket closed: 1006' },
-        'Main from Live could not be opened on Link. It is tried again when the channel comes back.',
+        'Main from Studio could not be opened on Link. It is tried again when the channel comes back.',
       ],
       [
         { status: 'failed', during: 'playing', detail: 'ECONNRESET' },
-        'Main from Live stopped on Link. It plays in again when the channel comes back.',
+        'Main from Studio stopped on Link. It plays in again when the channel comes back.',
       ],
     ]
     for (const [state, words] of standing) expect(linkInputNotice(main, state)).toBe(words)
@@ -283,6 +286,26 @@ describe('microphonePlace', () => {
     expect(microphonePlace({})).toBe('browser')
   })
 
+  it('knows a browser on a phone or a tablet by the finger that works it', () => {
+    const finger = { matchMedia: (query: string) => ({ matches: query === '(pointer: coarse)' }) }
+    const pointer = { matchMedia: () => ({ matches: false }) }
+    expect(microphonePlace(finger)).toBe('touch')
+    expect(microphonePlace(pointer)).toBe('browser')
+    expect(microphonePlace({ ...finger, ambientLiveDesktop: {} })).toBe('desktop')
+    expect(speakerBesideMicrophone(finger)).toBe(true)
+    expect(speakerBesideMicrophone(pointer)).toBe(false)
+    expect(speakerBesideMicrophone({})).toBe(false)
+  })
+
+  it('says what to do on a phone, where there is no cell beside the address', () => {
+    expect(singRefusal('The microphone is not allowed on this page.', 'touch')).toBe(
+      "Sing listens to the live input. The microphone is not allowed on this page. Load the page again and allow it when asked, or allow this browser the microphone in the device's settings, then switch Sing on again.",
+    )
+    expect(singRefusal(MICROPHONE_NONE, 'touch')).toBe(
+      "Sing listens to the live input. No audio input in this browser. Open the page in the phone's own browser, at an address that begins with https.",
+    )
+  })
+
   it('takes a page that may not look outward for one inside another', () => {
     const walled = {
       self: {},
@@ -305,10 +328,17 @@ describe('microphoneRefusal', () => {
     expect(microphoneRefusal(new DOMException('Could not start audio source', 'NotReadableError'))).toBe(
       'The microphone is in use elsewhere or could not be started.',
     )
-    expect(microphoneRefusal(new DOMException('Something new', 'UnknownError'))).toBe(
-      'The microphone could not be opened.',
-    )
     expect(microphoneRefusal('nope')).toBe('The microphone could not be opened.')
+    expect(microphoneRefusal(new Error(''))).toBe('The microphone could not be opened.')
+  })
+
+  it('keeps the browser\'s name for a refusal it has no words for', () => {
+    expect(microphoneRefusal(new DOMException('Something new', 'UnknownError'))).toBe(
+      'The microphone could not be opened (UnknownError).',
+    )
+    expect(
+      microphoneRefusal(new DOMException('AudioSession category is not compatible with audio capture.', 'InvalidStateError')),
+    ).toBe('The microphone could not be opened (InvalidStateError).')
   })
 
   it('passes on a reason the app wrote itself', () => {

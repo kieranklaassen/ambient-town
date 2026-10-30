@@ -17,7 +17,7 @@
 
 import { agentGuide } from './guide'
 import type { AgentHost } from './host'
-import type { ToolDefinition } from './run'
+import { fieldMoved, fieldOf, fieldReplaced, type ToolDefinition } from './run'
 import type { ToolOutcome } from './tool'
 import { describeState } from './tools/session'
 import { runWindowCall, toolOf, windowTools } from './window-tools'
@@ -252,6 +252,16 @@ export class AgentChat {
     const tools = windowTools()
     const conversation = this.conversation
     const stopped = () => signal.aborted || conversation !== this.conversation
+    // The piece the model was told of: the one on the field when the person wrote, and after a switch of its own (set_station) the one that left there.
+    let field = fieldOf(this.host())
+    /** What a call is answered with when another piece has taken the field since the model was told of one; null while it is the same piece. The model is told by that answer, so the next asking compares with the piece there is now. */
+    const surprise = (): string | null => {
+      const now = fieldOf(this.host())
+      if (!fieldReplaced(field, now)) return null
+      const content = JSON.stringify({ error: fieldMoved(field, now) })
+      field = now
+      return content
+    }
     for (let step = 0; step < this.maxSteps; step += 1) {
       if (stopped()) return 'stopped'
       this.letGoOfOldExchanges()
@@ -281,15 +291,32 @@ export class AgentChat {
         for (const call of calls) this.history.push({ role: 'tool', tool_call_id: call.id, content })
         return 'cut-short'
       }
+      // The station entered or left control mode, or follows another main station, while the model wrote: its calls were meant for another piece. Refused once, and the next message is written knowing.
+      let moved = surprise()
       // The window shows the tool that runs: for use_tool, the one it names.
-      onEvent({ type: 'calls', calls: calls.map((call) => ({ ...call, ...toolOf(call) })) })
+      if (moved === null) onEvent({ type: 'calls', calls: calls.map((call) => ({ ...call, ...toolOf(call) })) })
       // Every call gets a result, or the next request is one the provider refuses.
-      for (const call of calls) {
+      for (const [at, call] of calls.entries()) {
+        // Or while the call before this one ran: a call that waits for the person (list_proposals) runs for minutes, which is when they may press something else. What the message still had to run is refused the same way.
+        if (moved === null && at > 0) {
+          moved = surprise()
+          // None of the calls the window was shown is still to come.
+          if (moved !== null) onEvent({ type: 'calls', calls: [] })
+        }
+        if (moved !== null) {
+          this.history.push({ role: 'tool', tool_call_id: call.id, content: moved })
+          continue
+        }
         const content = signal.aborted
           ? notRun('the person pressed Stop.')
           : await unlessStopped(runWindowCall(this.host(), call).then(resultText), signal, this.stopGraceMs)
         if (conversation !== this.conversation) return 'stopped'
         this.history.push({ role: 'tool', tool_call_id: call.id, content })
+        // A switch the model made itself is no surprise to it. Only that one: the field is not read again after any other call, or a switch the person made while it ran would pass for the model's own.
+        if (toolOf(call).name === 'set_station') {
+          const now = fieldOf(this.host())
+          if (fieldReplaced(field, now)) field = now
+        }
       }
     }
     return signal.aborted ? 'stopped' : 'out-of-steps'

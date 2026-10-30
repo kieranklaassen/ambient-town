@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ParamSpec, Preset } from '@kieranklaassen/live-mix'
+import { KIT_INSTRUMENTS, previewPhrase, type FactoryPresetCategory } from '@kieranklaassen/live-mix/dsp'
 
 import {
   atDefaults,
   currentPreset,
   devicePresetPatch,
+  isBassInstrument,
   presetIsOn,
   presetSlug,
   retiredPresets,
@@ -132,6 +134,38 @@ describe('devicePresetPatch', () => {
       instrument: { deviceId: 'ember', preset: 'Warm pad' },
       effects: [],
     })
+  })
+
+  it('plays a kit’s preset on a beat and not on the pad’s held chord: its keys are drums', () => {
+    expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
+    for (const id of KIT_INSTRUMENTS) {
+      expect(devicePresetPatch({ id, name: 'Kit' }, 'Tight'), id).toEqual({
+        id: `device-preset:${id}:Tight`,
+        name: 'Kit · Tight',
+        category: 'drum',
+        description: '',
+        instrument: { deviceId: id, preset: 'Tight' },
+        effects: [],
+      })
+    }
+    // Every other instrument holds the pad’s chord, as it always did.
+    for (const id of ['ember', 'mallets', 'sampler', 'a-kit-of-nobody']) {
+      expect(devicePresetPatch({ id, name: 'Other' }, 'Tight').category, id).toBe('pad')
+    }
+  })
+
+  it('plays a bass’s preset on the bass’s line: one voice gives only the top note of the pad’s chord', () => {
+    // The instruments the bank files under Bass before any other group, whatever it files a few of their presets under.
+    const basses = ['sub-bass', 'fm-bass', 'acid-bass', 'string-bass', 'ladder-bass']
+    for (const id of basses) {
+      expect(isBassInstrument(id), id).toBe(true)
+      expect(devicePresetPatch({ id, name: 'Bass' }, 'Deep').category, id).toBe('bass')
+    }
+    // An instrument with a bass preset or two among its others is not one, nor is one the bank does not have.
+    for (const id of ['ember', 'tine-piano', 'drum-kit', 'a-bass-of-nobody']) expect(isBassInstrument(id), id).toBe(false)
+    // The bank has a phrase for the group, and it lies where a bass is played: under the pad's chord.
+    const notes = (category: FactoryPresetCategory) => previewPhrase({ category }).notes.map((note) => note.note)
+    expect(Math.max(...notes('bass'))).toBeLessThan(Math.min(...notes('pad')))
   })
 })
 

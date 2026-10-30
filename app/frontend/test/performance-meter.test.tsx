@@ -139,7 +139,7 @@ describe('PerformanceMeter', () => {
 
   it('is the load alone at the right end of the top bar, with the memory in its panel', () => {
     const { meter, show } = setup(MEASURED, false, true)
-    // Two cells wide, as the CPU load meter of Ableton Live: a figure and the bar under it.
+    // Two cells wide: a figure and the bar under it.
     expect(meter.className).toContain('w-10')
     expect(meter.textContent).toBe('CPU12%')
     expect(screen.queryByTestId('performance-ram')).toBeNull()
@@ -231,6 +231,17 @@ describe('PerformanceMeter', () => {
     expect(screen.queryByTestId('performance-panel')).not.toBeNull()
     fireEvent.pointerDown(screen.getByTestId('elsewhere'))
     expect(screen.queryByTestId('performance-panel')).toBeNull()
+  })
+
+  it('is pressed once by a Return that is held: the panel does not open and shut for every repeat', () => {
+    for (const bare of [false, true]) {
+      const { meter, view } = setup(MEASURED, false, bare)
+      expect(fireEvent.keyDown(meter, { key: 'Enter', repeat: true }), bare ? 'bare' : 'wide').toBe(false)
+      // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+      expect(fireEvent.keyDown(meter, { key: 'Enter' })).toBe(true)
+      expect(fireEvent.keyDown(meter, { key: ' ', repeat: true })).toBe(true)
+      view.unmount()
+    }
   })
 
   it('says what is missing on a page that cannot measure', () => {

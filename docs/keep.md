@@ -25,7 +25,7 @@ ghost is still there to paint on). The section becomes a take, `Keys 1`,
 the ghost was. The other ghosts stay.
 
 **Keep.** The cell with four corners round a dot in the transport, the key
-left of **1** (`` ` ``), **Mod+Shift+C** (Capture MIDI in Ableton Live), and
+left of **1** (`` ` ``), **Mod+Shift+C**, and
 the middle or left pedal of a MIDI keyboard (controllers 66 and 67). It keeps
 everything that is drawn, each section as a take of its own, in one undo
 step. The cell lights when there is something to keep.
@@ -66,7 +66,7 @@ runs.
 
 ## The live input
 
-This is Capture for audio: play into the interface with nothing recording,
+This is Keep for audio: play into the interface with nothing recording,
 and the last pass of the loop is there to keep.
 
 - **How far back it reaches.** One pass of the loop, as for the keys: 32
@@ -93,8 +93,13 @@ and the last pass of the loop is there to keep.
 - **In time.** A section is moved earlier by the input's round trip, exactly
   as a recorded take is (`docs/live-input-latency.md`), so it lands where it
   was heard against the loop and not where it reached the app.
-- **With or without effects.** As takes are: `Rec: with FX` or `Rec: dry` on
-  the Input tab.
+- **With or without effects.** As takes are: `With effects` or `Dry` under
+  A take keeps, on the Input tab.
+- **A voice that plays the Keys** (Sing, hearing a Voice with its notes on:
+  Voice in the Play block of the Keys) is not held beside the notes it
+  played while Keep is set to Played: the notes are what was played, and the
+  microphone is how. Keep my voice too, in Sing, holds it again, and so does
+  setting Keep to Input (`docs/sing.md`).
 - **While a take is being recorded** the input is not held here as well: the
   take has it, and the same playing is not offered twice. What Keep held of
   the input is let go once a take is really being recorded (a press that is
@@ -242,7 +247,7 @@ Not checked:
   the five seconds the floor takes to double are choices tested against a
   made-up hiss, not against a preamp's hum or a room with a fan in it. Hum
   that is louder than quiet playing would make one long section; a noise
-  gate on the input's chain, with `Rec: with FX`, is the way round it.
+  gate on the input's chain, with A take keeps on `With effects`, is the way round it.
 - The ghost's look had no round on the design canvas, and an input's ghost
   looks like the keys' without the notes.
 

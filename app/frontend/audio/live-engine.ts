@@ -8,7 +8,7 @@
 //   synth (InstrumentTrack) ──────────────────────┐
 //   brush tracks (one AudioTrack per sample,      │
 //     each with a level-automation insert)        │
-//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → plate reverb → vibe stage → limiter → meter → destination
+//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → plate reverb → vibe stage → effects, limiter last → meter → destination
 //   live input (LiveInputTrack) ──────────────────┤  (getUserMedia, monitoring through the same mix)
 //   sample audition (a sine core of its own) ─────┘
 //
@@ -19,7 +19,7 @@
 // as it is, or one input played from both sides.
 //
 // A second capture is always on (`keep-buffer.ts`): one channel (the synth by
-// default, or the input, the clips group, or the whole mix after the plate)
+// default, or the input, the clips group, or the whole mix after the master's effects)
 // runs into a buffer that holds the last pass of the loop, so what was just
 // played can be kept as a stroke after the fact, with nothing armed.
 //
@@ -36,11 +36,18 @@
 // and effects, and the effects added to the master are declared in the
 // arrangement's score document (`arrangement-score.ts`); the library's
 // renderer keeps the graph in step with it, so an edit, an undo and a reload
-// all reach the audio the same way. The plate, the live input and the core
-// that auditions samples are made by hand and stay outside the document.
+// all reach the audio the same way. The live input and the core that
+// auditions samples are made by hand and stay outside the document.
+//
+// The plate every channel runs into is one of the master's effects in the
+// document too, the first of them (`MASTER_REVERB` in `arrangement-score.ts`):
+// it can be turned, switched off, moved and taken away like any other. It
+// used to be built into this engine. The two stages the engine does put on
+// the master itself (the vibe's medium, the Tone filter of a performance)
+// stand right behind it, where they always were (`master-stages.ts`).
 //
 // The limiter is one of the master's effects in the document: every piece
-// starts with it there, on and very soft, and it stays last when an effect or
+// starts with it there, on, turning a quiet mix up to its ceiling, and it stays last when an effect or
 // a chain is added to the master (`arrangement-score.ts`).
 //
 // So what the keys play is the document's: picking an instrument replaces the
@@ -54,7 +61,7 @@
 //
 // The piece has a vibe (`vibes.ts`), kept in the document: the room strokes
 // further back are sent into, and a medium (tape, a record, a radio) the
-// whole mix is put on after the plate (`vibe-stage.ts`). The engine follows
+// whole mix is put on after the master's plate (`vibe-stage.ts`). The engine follows
 // the document's choice, so picking a vibe, undoing it and opening a saved
 // session all sound the same way, and a bounce built on the same document
 // has it too.
@@ -68,6 +75,7 @@
 import {
   Arbiter,
   AudioTrack,
+  DEFAULT_HOLD_MS,
   MORPH_TIME_CONSTANTS,
   ScoreDocument,
   createEngine,
@@ -76,11 +84,15 @@ import {
   findTrack,
   loadScore,
   patchInstrumentOps,
+  resolvePreset,
   scoreDeviceFromPatch,
   serializeScore,
   validatePatch,
+  isMeteredDevice,
   isNoteDevice,
   type Author,
+  type ChannelStrip,
+  type Device,
   type DeviceRegistry,
   type Engine,
   type EngineOptions,
@@ -105,36 +117,55 @@ import {
   registerMissingNativeDevices,
 } from '@kieranklaassen/live-mix/native'
 import {
+  PLATE_REVERB_DESCRIPTOR,
   SAMPLE_DEVICE_IDS,
   createPlateReverb,
   registerStockWasmDevices,
-  type PlateReverb,
   type WasmDeviceOptions,
+  type ZoneMap,
+  type ZonePlan,
+  type ZonePlanOptions,
+  type ZoneSample,
 } from '@kieranklaassen/live-mix/dsp'
 
 import {
+  BRUSH_PINNED_INSERTS,
   BUILT_IN_INSTRUMENT,
   CLIPS_GROUP,
   DEFAULT_MASTER_GAIN,
   INPUT_TRACK,
+  LIMITER_AUTO_GAIN,
   LOOP_LENGTH_SEC,
+  MASTER_LIMITER,
   SCHEDULE_LOOKAHEAD_SEC,
+  INSTRUMENT_META,
   SYNTH_TRACK,
   addedEffectIndex,
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  chainAddOps,
   chainOps,
   createArrangementScore,
   freshDeviceId,
   instrumentOf,
+  channelGroupName,
   isArrangementScore,
+  madeInstrumentEntry,
+  madeInstrumentOf,
   isRenderable,
+  masterChainPinned,
+  masterReverbOf,
   repairOps,
+  restoreOps,
+  soundStrip,
   upgradeOps,
+  withFreeDeviceIds,
 } from './arrangement-score'
+import { ZONE_INSTRUMENT, type MadeInstrumentRef } from './made-instruments'
 import {
   SINE_DESCRIPTOR,
+  auditionSeconds,
   createInstrument,
   loadInstrumentsWith,
   loadSampleIntoInstrument,
@@ -151,8 +182,9 @@ import {
   type SinkContext,
 } from './audio-output'
 import { decodeAudioFile } from './audio-file'
-import { preferPlaybackSession } from './audio-session'
-import { InputFormat, type InputMode } from './input-format'
+import { FoundLevel, type ListeningLimiter } from './found-level'
+import { closeMicrophone, preferPlaybackSession } from './audio-session'
+import { INPUT_MODE_RAMP_SEC, InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
 import { KeepBuffer, type KeepBufferOptions } from './keep-buffer'
 import { describeContextLatency, type ContextLatency } from './latency'
@@ -169,13 +201,21 @@ import {
   type TakeBridge,
 } from './loop-recorder'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
-import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
+import { reverbOf, type ReverbParam } from './live-controls'
+import { placeInserts, stagedOrder, withMaster, withoutStages } from './master-stages'
+import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpace } from './space-dial'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { Metronome } from './metronome'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
+import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
+import { RecordVoice } from './record-voice'
+import { ReelPlayer, type ReelPlayerOptions } from './reel-player'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
+import { braceLengthSec, playedBraceOf, playedKeyOf, secInLoop } from './loop-brace'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
+import { standInForUnknown, unknownInPatch } from './unknown-devices'
 import { VibeStage } from './vibe-stage'
 import {
   MEDIUM_DEVICE,
@@ -186,6 +226,44 @@ import {
   vibeSettingOf,
   type VibeSetting,
 } from './vibes'
+
+/** The voices the record modes have of their own, by the device each is made of. */
+export const RECORD_VOICES = {
+  /** Freeze: holds the sound of a moment for as long as it is asked to. */
+  freeze: 'sustainer',
+  /** Grains: plays grains of a sound from one spot in it. */
+  grains: 'grain-synth',
+} as const
+export type RecordVoiceKind = keyof typeof RECORD_VOICES
+
+/**
+ * A made instrument as the Zone Sampler is handed it (`audio/made-instruments.ts`).
+ * `load` is null where the piece names an instrument that cannot be had here:
+ * the device then keeps the tones it starts with, and the brush is not put
+ * in the instrument's place.
+ */
+export interface ZoneInstrument {
+  id: string
+  load: { map: ZoneMap; samples: Readonly<Record<string, ZoneSample | undefined>> } | null
+}
+
+/** A device that takes zones: the library's `WasmDevice.loadZones`. */
+type ZoneDevice = NoteDevice & {
+  loadZones?: (map: ZoneMap, samples: Readonly<Record<string, ZoneSample | undefined>>, options?: ZonePlanOptions) => ZonePlan
+}
+
+/** What a record mode's own ear may listen to: the live input as takes hear it, the keys as they are heard, or the piece's own output. */
+export type ModeSource = 'input' | 'keys' | 'piece'
+/** The ears the record modes have of their own: Tape's reel, the shadow of what is played, the open window, and the one that samples an instrument. */
+export type ModeEar = 'reel' | 'shadow' | 'window' | 'instrument'
+/** The heads that play a reel: Tape's, the one a hand scrubs with, and the one that returns a shadow. */
+export type ReelHead = 'tape' | 'scrub'
+
+/** Frames in a chunk of the sing capture: about a hundredth of a second, so a sung note is known soon after it settles. */
+export const SING_CHUNK_FRAMES = 512
+/** The level a call's own voice has under the piece, and the share of a key press its notes are struck at. */
+export const CALL_VOICE_GAIN = 0.7
+export const CALL_NOTE_SHARE = 0.8
 
 export type { LoadedSample }
 export { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, SCHEDULE_LOOKAHEAD_SEC, brushTrackName }
@@ -206,21 +284,14 @@ export { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN }
  * notes it was holding is heard instead of cut.
  */
 export const INSTRUMENT_TAIL_MS = 10_000
-/** What another author (an agent) is told when the person holds what its edit would change. */
-export const HELD_NOTICE =
-  'The person is holding that control right now, so the change was not made. Try again in a moment.'
-/** A brush track's first insert is its level-automation trim; device chains start after it. */
-export const BRUSH_PINNED_INSERTS = 1
 /**
- * The master's first insert is the plate the Reverb panel and the MIDI map
- * drive; its second is the stage a vibe's medium sits in; its third is the
- * filter the Tone dial of a performance moves.
+ * What another author (an agent) is told when its edit would change what is the
+ * person's: a control stays theirs from a touch until the engine's hold has run
+ * out after they let go, so the refusal also comes when nobody has a hand on it.
  */
-export const MASTER_PINNED_INSERTS = 3
-/** How wet the Space dial of a performance makes the master reverb when it is turned all the way up. */
-export const PERFORM_SPACE_WET = 0.9
-/** Where the Space dial rests: the reverb as the arrangement has it. */
-export const PERFORM_SPACE_REST = 0.5
+export const HELD_NOTICE = `The person is working that control, or let go of it in the last ${DEFAULT_HOLD_MS / 1000} seconds, so the change was not made. Try again in a few seconds.`
+export { BRUSH_PINNED_INSERTS }
+export { PERFORM_SPACE_REST, PERFORM_SPACE_WET, performedMix }
 /**
  * How often the mix is written while the Space dial travels over a morph, in
  * ms. The plate's mix is no `AudioParam` to ramp: the travel is stepped from
@@ -234,20 +305,6 @@ const PERFORM_SPACE_STEP_MS = 25
  */
 const PERFORM_SPACE_GLIDE_MIN_SEC = 0.1
 /**
- * The master reverb's mix with the Space dial of a performance at `space`
- * (0 … 1): at rest it is `mix`, the arrangement's; down from there it dries
- * out to nothing, up from there it goes to `PERFORM_SPACE_WET` (or stays, for
- * a mix that is wetter than that already). A reverb that is switched off, or
- * turned all the way down, stays out: the dial has nothing to turn up.
- */
-export function performedMix(mix: number, space: number): number {
-  if (mix <= 0) return 0
-  const value = Math.min(1, Math.max(0, Number.isFinite(space) ? space : PERFORM_SPACE_REST))
-  if (value <= PERFORM_SPACE_REST) return mix * (value / PERFORM_SPACE_REST)
-  const wet = Math.max(mix, PERFORM_SPACE_WET)
-  return mix + (wet - mix) * ((value - PERFORM_SPACE_REST) / (1 - PERFORM_SPACE_REST))
-}
-/**
  * How long the vibe has to rest before the room is made again for it. Each
  * room is a new impulse and a convolver on every track that sounds, so an
  * amount stepped through ten values makes one room, where it comes to rest.
@@ -260,10 +317,64 @@ export const SYNC_TIMEOUT_MS = 5_000
 /** How fast a preview fades when it is stopped, so stopping does not click. */
 export const PREVIEW_STOP_FADE_SEC = 0.03
 
+/** How fast what is being previewed follows the preview volume as it is moved: quick enough to be heard at once, slow enough not to click. */
+export const PREVIEW_LEVEL_GLIDE_SEC = 0.01
+
+/**
+ * A preview's level as the engine reckons it: on its way from `from` to `to`
+ * since `at`, in the context's seconds. Kept here so stopping a preview never
+ * asks the node for it: a browser's `AudioParam.value` may give back the value
+ * last assigned and not where a glide has got to.
+ */
+interface PreviewGlide {
+  from: number
+  to: number
+  at: number
+}
+
+const glideLevel = ({ from, to, at }: PreviewGlide, now: number): number =>
+  to + (from - to) * Math.exp(-Math.max(0, now - at) / PREVIEW_LEVEL_GLIDE_SEC)
+
+/**
+ * A row of the browser being heard. It plays from a source of its own and not
+ * from the audition voice, which holds the first 43 seconds of a sound and
+ * starts only at its first frame: a long sound is heard to its end, from
+ * wherever in it the play was put.
+ */
+interface HeardSample {
+  sampleId: number
+  source: AudioBufferSourceNode
+  gain: GainNode
+  glide: PreviewGlide
+  /** Where in the sound the source started, in seconds, and when by the context's clock. */
+  fromSec: number
+  at: number
+  durationSec: number
+}
+
+/** Where the play of a row being heard stands. */
+export interface HeardPosition {
+  sampleId: number
+  /** How far into the sound it is, in seconds. */
+  atSec: number
+  /** How long the sound is, in seconds. */
+  durationSec: number
+}
+
 /** The channels that take a chain of effects, as the device strip names them. */
 export type EffectChannel = 'instrument' | 'sound' | 'input' | 'master'
 
 /** Where a channel's effects live in the graph, and how many leading inserts the app keeps for itself. */
+/** The strip a sound has in the mix: whose it is (`channel`), its owner in the document, and its effects' start. */
+export interface ChannelStripInMix {
+  channel: number
+  owner: string
+  strip: ChannelStrip
+  pinned: number
+  /** The strip is a merged channel's bus, which more sounds than this one play through. */
+  shared: boolean
+}
+
 export interface EffectHost {
   host: PatchInsertHost & { onChange(listener: () => void): () => void }
   pinned: number
@@ -304,14 +415,65 @@ export const LIVE_INPUT_CONSTRAINTS: MediaStreamConstraints = {
  * The same capture from one named device, asking for a stereo pair: an audio
  * interface then hands over its first two inputs as left and right. A device
  * with one channel still opens; `InputFormat` plays it from both sides.
+ *
+ * `echoCancellation` is for a device whose speaker stands beside its
+ * microphone (a phone, a tablet): what the app plays would come straight
+ * back in, and Sing would hear the instrument it plays and sing it on. The
+ * browser's echo cancelling takes most of that out; the rest of its voice
+ * processing stays off.
  */
-export function liveInputConstraints(deviceId: string | null = null): MediaStreamConstraints {
+export function liveInputConstraints(deviceId: string | null = null, echoCancellation = false): MediaStreamConstraints {
   const audio: CaptureConstraints = {
     ...RAW_CAPTURE,
+    ...(echoCancellation ? { echoCancellation: true } : {}),
     channelCount: { ideal: 2 },
     ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
   }
   return { audio, video: false }
+}
+
+/** The most a second input device is turned up by, as a ratio: twice, about 6 dB. */
+export const SECOND_INPUT_GAIN_MAX = 2
+
+/** A second device's own level, held to what its knob can ask for; anything that is no number is 1, as it comes in. */
+export function secondInputGain(gain: number): number {
+  return Number.isFinite(gain) ? Math.min(SECOND_INPUT_GAIN_MAX, Math.max(0, gain)) : 1
+}
+
+/** An analyser a side of a pair. */
+interface InputMeter {
+  splitter: ChannelSplitterNode
+  sides: AnalyserNode[]
+}
+
+/** A second device playing in beside the first. */
+interface SecondInput {
+  stream: MediaStream
+  format: InputFormat
+  /** Its own level, after its channels and before it goes either way. */
+  trim: GainNode
+  /** The way to where it meets the first device: open unless it is a voice over. */
+  toChannel: GainNode
+  /** The way past the channel and everything on the master but its limiter: open while it is a voice over. */
+  toLimiter: GainNode
+  /** Where `toLimiter` goes in now: the master's limiter as it stands, or with none the master's way out. */
+  limiterIn: AudioNode | null
+  /** It is a voice over: it goes the way past the channel. */
+  voiceOver: boolean
+  /** Whether its way to the channel was last set open. */
+  inChannel: boolean
+  meter: InputMeter | null
+}
+
+/** The highest sample in the window either side holds now, 0..1. */
+function peakOf(sides: readonly AnalyserNode[]): number {
+  let peak = 0
+  for (const side of sides) {
+    const window = new Float32Array(side.fftSize)
+    side.getFloatTimeDomainData(window)
+    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+  }
+  return Math.min(1, peak)
 }
 
 /** A stroke whose start is at least this far ahead is played by the scheduler without help. */
@@ -344,12 +506,16 @@ export type LoopRecordingHandlers = Pick<
  * live input, each in a buffer of its own), or one channel alone: what the
  * keys play (after the instrument's effects and level), the live input (as
  * takes are recorded), all painted sound (the clips group, with every
- * stroke's effects and room), or the whole mix as it leaves the master.
+ * stroke's effects and room), or the whole mix as it leaves the master
+ * (before the limiter's Auto gain turns it up, where that is on).
  */
 export type KeepSource = 'played' | 'keys' | 'input' | 'strokes' | 'mix'
 export const KEEP_SOURCES: readonly KeepSource[] = ['played', 'keys', 'input', 'strokes', 'mix']
 /** One channel a keep buffer listens to. */
 export type KeepChannel = Exclude<KeepSource, 'played'>
+
+/** What a take is recorded from: the live input, or what a voice at the input plays on the Keys. */
+export type TakeSource = 'input' | 'keys'
 
 /** What the page hands the keep buffer; the engine supplies the rest of `KeepBufferOptions`. */
 export type KeepHandlers = Pick<KeepBufferOptions, 'onGhost'> & {
@@ -412,6 +578,12 @@ export const LIVE_ENGINE_OPTIONS = {
   // of many sounds, but can turn nothing in it down: a sound that was faded
   // or muted went on ringing for seconds, and was not heard to follow the hand.
   sharedSpace: false,
+  // Strokes of one sound that lie end to end, the second playing on from
+  // where the first stops, are let in and out as each other's mirror, so a
+  // stroke cut in two (Split) sounds as it did whole. Left to itself every
+  // stroke is let out over 5 ms past its end and let in at full level, which
+  // made a bump of those 5 ms at a cut (`docs/split.md`).
+  joinClips: true,
 } satisfies Omit<EngineOptions, 'context'>
 
 export type { ReverbParam }
@@ -419,6 +591,7 @@ export type { ReverbParam }
 /** Device-loading overrides (tests pass compiled modules and a mock node factory). */
 export interface LiveEngineDeviceOptions {
   instrument?: WasmDeviceOptions<InstrumentParams>
+  /** How the registry's plate is made here: the master's plate is one, and so is any other in the piece. */
   plate?: Parameters<typeof createPlateReverb>[1]
   /** Registry ids of the instruments that play the brush (default: the library's sample devices). */
   sampleInstruments?: ReadonlySet<string>
@@ -427,13 +600,51 @@ export interface LiveEngineDeviceOptions {
    * checked against it: the desktop app's hosted plug-ins (`plugin-host.ts`).
    */
   register?: (devices: DeviceRegistry) => void
+  /**
+   * The document the graph is made from, where that is not the arrangement's
+   * own: the piece as its loop brace has it, which changes whenever the
+   * arrangement's does (`pages/live/played-piece.ts`). Everything else the
+   * engine does with the piece it does with the arrangement's document. Left
+   * out, the graph follows that one.
+   */
+  played?: ScoreDocument
+  /** How the ears of `openEars` are made. */
+  ears?: TakeRecorderOptions
 }
+
+/**
+ * Ears on a channel (`LiveEngine.openEars`): captures that hear it and are
+ * never in the path that is heard. Each hears nothing until it is started.
+ */
+export interface ChannelEars {
+  /** What the channel sends on, after its effects, pan, fader and mute; on the master, what goes out. */
+  out: TakeRecorder
+  /** What goes into the first of its effects; null where the chain was not asked for. */
+  into: TakeRecorder | null
+  /**
+   * What comes out of each of its effects, in signal order. `before` is what
+   * goes into that effect where it is not what the effect in front of it puts
+   * out: on the master the vibe's medium and the Tone filter stand among the
+   * effects (`master-stages.ts`), and the effect behind them is handed what
+   * they made of the sound.
+   */
+  after: readonly { device: Device; ear: TakeRecorder; before?: TakeRecorder }[]
+  /** Takes every ear off the channel and ends it. */
+  close(): void
+}
+
+/** Frames in a chunk an ear hands over: the level over time is read in tenths of a second, so nothing finer is needed. */
+const EAR_CHUNK_FRAMES = 4096
+/** How often the ears of a channel are made anew when its chain changed while they were being made. */
+const EAR_TRIES = 3
 
 export class LiveEngine {
   readonly context: AudioContext
   readonly engine: Engine
   /** The arrangement the engine follows: what is painted, saved and undone. */
   readonly document: ScoreDocument
+  /** What the graph is made from: the arrangement's document, or the piece as its loop brace has it (`LiveEngineDeviceOptions.played`). */
+  private readonly played: ScoreDocument
   /** Keeps the graph in step with the document. */
   readonly renderer: ScoreRenderer
   /** In front of the document for the kit's faders, mutes and device chains, so they save and undo too. */
@@ -444,15 +655,36 @@ export class LiveEngine {
    * The saved arrangement as text, when the engine could not render it and
    * started from an empty one instead. Null when what was handed in plays.
    */
-  readonly unplayable: string | null
-  readonly plate: PlateReverb
-  /** Where a vibe's medium sits on the master, after the plate. */
+  get unplayable(): string | null {
+    return this.setAside
+  }
+  // Written by the build alone, which may set a second piece aside after the engine is made.
+  private setAside: string | null
+  /** Where a vibe's medium sits on the master, right behind its plate. */
   readonly vibeStage: VibeStage
   /** The filter the Tone dial of a performance moves, after the vibe's stage. At rest the mix goes straight across. */
   readonly toneStage: ToneStage
+  /**
+   * The master as its effects alone: the bus itself in every other respect,
+   * with the vibe's stage and the Tone filter left out of `inserts`
+   * (`master-stages.ts`). Whatever reads, counts or places the master's
+   * effects goes by this one.
+   */
+  readonly masterEffects: Engine['master']
+  /**
+   * The library's engine with `masterEffects` as its master, for the kit
+   * where it draws the master's chain: it tells the master by being handed
+   * the engine's own.
+   */
+  readonly effectsEngine: Engine
   // A sine core of the engine's own, straight into the master: its sample
   // voice auditions a sound whatever instrument the keys play.
   private readonly audition: InstrumentDevice
+  // The level the browser's previews are heard at: its Preview volume, as a gain.
+  private previewLevelValue = 1
+  // The row of the browser being heard, at the preview level and following it. The brush heard
+  // while painting is the audition voice's: it is as loud as the stroke will be.
+  private heard: HeardSample | null = null
   // Which sample currently occupies the audition voice.
   private voiceSampleId: number | null = null
   // Bumped by every instrument pick so a slower, older pick cannot land last.
@@ -462,6 +694,12 @@ export class LiveEngine {
   private instrumentSampleId: number | null = null
   // The instrument that was last handed the brush's sound, so a new one gets it too.
   private fedInstrument: NoteDevice | null = null
+  // The made instrument the Zone Sampler plays, the device that was last handed it, and how that load went.
+  private zoneInstrumentValue: ZoneInstrument | null = null
+  /** Counts each made instrument handed over: one whose sounds were edited is another load of the same id. */
+  private zoneInstrumentLoad = 0
+  private zonesFed: { device: NoteDevice; zones: ZoneInstrument } | null = null
+  private zonePlanValue: ZonePlan | null = null
   // `notesDelivered` calls waiting for a sine core's answer, by the id each sent.
   private readonly syncs = new Map<
     number,
@@ -471,12 +709,17 @@ export class LiveEngine {
   // The sine cores whose port already hands their answers to `syncs`.
   private readonly answering = new WeakSet<InstrumentDevice>()
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
+  private earDevices: TakeRecorderOptions = {}
   private inputStream: MediaStream | null = null
   // The node played in as the live input in place of a stream; it is its owner's to end.
   private inputNode: AudioNode | null = null
   private inputFormat: InputFormat | null = null
   private inputModeValue: InputMode = 'stereo'
-  private inputMeter: AnalyserNode | null = null
+  // Where the devices of the live input meet, each after its own channels: the input as it comes in.
+  private inputJoin: GainNode | null = null
+  // A second device playing in beside the first: its capture, its channels, its own level and its meter.
+  private second: SecondInput | null = null
+  private inputMeter: InputMeter | null = null
   private takeRecorder: TakeRecorder | null = null
   private loopRecorderValue: LoopRecorder | null = null
   // Takes are recorded after the input's effects and level unless asked for dry.
@@ -488,8 +731,23 @@ export class LiveEngine {
   // The second capture: the live input, while Keep listens to everything that is played.
   private keepInputRecorder: TakeRecorder | null = null
   private keepInputBufferValue: KeepBuffer | null = null
-  // A take is being recorded: the buffer that listens to the input hears nothing.
-  private keepInputHeld = false
+  // A take is being recorded: the buffer that listens to what it is recorded from hears nothing.
+  private taking = false
+  // The voice at the live input only plays the Keys (Sing): its microphone is in no take.
+  private voiceOnlyValue = false
+  // What the take recorder was last pointed at: a recording under way goes over when it changes.
+  private takenFrom: TakeSource = 'input'
+  // Listens to the input for what is sung into it: a capture of its own, in small chunks.
+  private singRecorderValue: TakeRecorder | null = null
+  // The record modes' own voices, made on first use: none of them is in the arrangement.
+  private readonly recordVoices = new Map<RecordVoiceKind, Promise<RecordVoice>>()
+  // The record modes' own ears, made on first use, and what each listens to now.
+  private readonly modeEars = new Map<ModeEar, { recorder: TakeRecorder; source: ModeSource | null; tapped: boolean }>()
+  private readonly modeEarsMaking = new Map<ModeEar, Promise<TakeRecorder>>()
+  // The heads that play a reel, made on first use.
+  private readonly reelHeads = new Map<ReelHead, Promise<ReelPlayer>>()
+  // The voice a call is played on, by the instrument it is a copy of.
+  private callVoiceValue: { key: string; voice: Promise<NoteDevice | null> } | null = null
   // True while the keep capture is one of the master's taps: the master hands out copies of its output itself.
   private keepTapped = false
   // Layers playing their first repetition in place of their strokes, by take;
@@ -507,6 +765,12 @@ export class LiveEngine {
   private readonly strokeEdits: StrokeEdits
   // True while a tempo change is being written: every stroke moves, and none of them is an edit.
   private retiming = false
+  // The loop the transport was last put for: a text that is another's for another stretch of the piece
+  // (`playedKeyOf`), where it starts on the timeline, and where the playhead was on the timeline when it
+  // became another, until the transport has been put back there.
+  private loopKey: string
+  private loopFromSec: number
+  private loopMove: { pieceSec: number } | null = null
   private readonly rejoinDue = new Map<string, number>()
   // What each hand on the timeline's speed asks of it; the product is the transport's rate.
   private readonly speeds = new Map<string, number>()
@@ -515,16 +779,23 @@ export class LiveEngine {
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
-  private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
+  private preview: { source: AudioBufferSourceNode; gain: GainNode; follows: boolean; glide: PreviewGlide } | null = null
+  // Set while the audition voice plays a sample: when the sound will have run its length.
+  private sampleEnd: ReturnType<typeof setTimeout> | null = null
+  // Keeps the level the master limiter's Auto gain found the piece's own (`found-level.ts`).
+  private readonly foundLevel: FoundLevel
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
+  /** The click, made the first time it is switched on. */
+  private metronome: Metronome | null = null
+  private readonly stopFollowingMaster: () => void
   // The vibe the graph was last told to be, and the room waiting for it to rest.
   private vibeValue: VibeSetting = NO_VIBE
   private vibeRoomTimer: ReturnType<typeof setTimeout> | null = null
   private vibeRoomWaiting: (() => void) | null = null
   private vibeSettled: Promise<void> = Promise.resolve()
-  // Where the master reverb's knobs were last put, so only one that moved is written.
-  private plateValues: ReverbValues
+  // A device the stages are put behind by hand, where the master's effects are not the document's (a render).
+  private stagesBehind: Device | null = null
   // Where the Space dial of a performance stands: the reverb's mix follows the arrangement through it.
   private performSpaceValue = PERFORM_SPACE_REST
   // Where the graph has it, which is behind the dial while a morph takes it there, and that travel.
@@ -535,9 +806,9 @@ export class LiveEngine {
     context: AudioContext,
     engine: Engine,
     document: ScoreDocument,
+    played: ScoreDocument,
     renderer: ScoreRenderer,
     unplayable: string | null,
-    plate: PlateReverb,
     vibeStage: VibeStage,
     toneStage: ToneStage,
     audition: InstrumentDevice,
@@ -545,31 +816,58 @@ export class LiveEngine {
     this.context = context
     this.engine = engine
     this.document = document
+    this.played = played
     this.renderer = renderer
-    this.arbiter = new Arbiter(document, { renderer })
-    this.unplayable = unplayable
+    this.setAside = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
-    this.plate = plate
-    // The plate was made on these.
-    this.plateValues = reverbOf(document.score)
     this.vibeStage = vibeStage
     this.toneStage = toneStage
+    this.masterEffects = withoutStages(engine.master, (device) => device === vibeStage || device === toneStage)
+    this.effectsEngine = withMaster(engine, this.masterEffects)
     this.audition = audition
     this.fedInstrument = this.synth.device
-    this.strokeEdits = new StrokeEdits(document.score)
+    this.foundLevel = new FoundLevel({
+      limiters: () => this.listeningLimiters(),
+      outputLevel: () => this.outputLevel(),
+      playing: () => engine.transport.state === 'playing',
+    })
+    // Made once the group and the instrument above were found: an arrangement that did not render
+    // has neither, and nothing may be left listening to the document when this throws for it.
+    this.arbiter = new Arbiter(document, { renderer })
+    // The clips the graph has are the played document's: under a loop brace a stroke is cut and laid elsewhere.
+    this.strokeEdits = new StrokeEdits(played.score)
+    this.loopKey = playedKeyOf(document.score)
+    this.loopFromSec = playedBraceOf(document.score)?.startSec ?? 0
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
-    this.stopFollowing = document.onChange(() => {
+    this.stopFollowing = document.onChange((change) => {
+      // Another piece took the field: an instrument or a preset still being tried was picked
+      // for the one that left, and is not an edit of this one.
+      if (change.kind === 'load') {
+        this.instrumentPick += 1
+        // And the level the master limiter found was the level of the one that left.
+        this.foundLevel.anotherPiece()
+      }
+      this.followPlayedLoop(change.kind === 'load')
       this.noteStrokeEdits()
       this.followVibe()
-      this.followReverb()
       void this.announceRender()
     })
     // Play and a jump both enter everything under the playhead as it now is:
     // edits from before them have nothing left to be entered for.
     this.runPassValue = engine.transport.anchor?.iteration ?? null
+    // A voice over goes in at the master's limiter, which is another device once the chain is edited or a piece is loaded.
+    this.stopFollowingMaster = engine.master.onChange((change) => {
+      if (change.kind === 'inserts') this.placeVoiceOver()
+    })
     this.stopFollowingTransport = engine.transport.onChange((change) => {
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
+      if (change.reason === 'start') this.foundLevel.played()
+      else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') {
+        this.foundLevel.stopped()
+        // A sound auditioned beside the piece is heard alone from here: what it does to the level now is its own doing.
+        if (this.preview !== null || this.sampleEnd !== null || this.heard !== null) this.foundLevel.auditionBegan()
+      }
       // A change of speed pins the transport again where it is: nothing started or moved.
       if (change.reason !== 'rate') this.runPassValue = engine.transport.anchor?.iteration ?? null
     })
@@ -637,13 +935,22 @@ export class LiveEngine {
     document: ScoreDocument = new ScoreDocument(createArrangementScore()),
   ): Promise<LiveEngine> {
     const context = engine.context as AudioContext
+    // What the graph is made from: the arrangement's own document unless the page hands in the piece as its loop brace has it.
+    const played = devices.played ?? document
     loadInstrumentsWith(context, devices.instrument)
-    const [audition, plate] = await Promise.all([
-      createInstrument(context, devices.instrument),
-      // Made on the knobs the arrangement was saved with: there before the first sound, with nothing to glide from.
-      createPlateReverb(context, { ...devices.plate, params: { ...reverbOf(document.score) } }),
-    ])
+    const audition = await createInstrument(context, devices.instrument)
     registerStockWasmDevices(engine.devices)
+    // The plate as this caller makes it, wherever a piece has one, and with the Space dial of a
+    // performance under its Mix (`space-dial.ts`): the master's is the one the dial turns.
+    const { plate } = devices
+    engine.devices.register(
+      {
+        ...PLATE_REVERB_DESCRIPTOR,
+        create: async (context, options) =>
+          withSpace(await createPlateReverb(context, { ...plate, ...(options as Parameters<typeof createPlateReverb>[1]) })),
+      },
+      { replace: true },
+    )
     // The sine core is an instrument like the library's: an arrangement names it.
     if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
@@ -651,7 +958,6 @@ export class LiveEngine {
     // stand-in, so the arrangement plays and keeps the plug-in's settings.
     registerMissingNativeDevices(document.score, engine.devices)
     audition.output.connect(engine.master.input)
-    engine.master.addInsert(plate)
     const vibeStage = new VibeStage(context, (params) =>
       engine.devices.create(MEDIUM_DEVICE, context, { params: { ...params } }),
     )
@@ -659,32 +965,84 @@ export class LiveEngine {
     const toneStage = new ToneStage(context)
     engine.master.addInsert(toneStage)
 
-    const unplayable = makePlayable(document, engine)
-    // The app fetches and decodes samples itself (it wants their peaks and
-    // kind for the field), so the renderer is told not to.
-    const renderer = loadScore(engine, document, {
-      instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
-      resolveSource: () => undefined,
-      onError: (error) => console.error('Ambient Town: the arrangement did not render', error),
+    let unplayable = makePlayable(document, engine)
+    // The page is up while the rest of this waits, with no engine yet to ask whether another piece
+    // can be played here (`playable`): a session opened now, or the account's newer save coming by
+    // itself, is loaded as it is. Each one is brought up to this build as the first was.
+    let loaded = false
+    const stopNoting = document.onChange((change) => {
+      if (change.kind === 'load') loaded = true
     })
-    await renderer.whenIdle()
+    const didNotRender = (error: unknown): void =>
+      console.error('Ambient Town: the arrangement did not render', error)
+    const bringUpLoaded = async (renderer: ScoreRenderer): Promise<void> => {
+      // Setting a piece aside loads the empty arrangement, which goes round once more and needs nothing.
+      while (loaded) {
+        loaded = false
+        registerMissingNativeDevices(document.score, engine.devices)
+        // The first piece set aside is the one a copy is kept of: it was the browser's own and is
+        // nowhere else, where a session opened since is still in its file or its account.
+        const aside = makePlayable(document, engine)
+        unplayable = unplayable ?? aside
+      }
+      // Asked for outright: where a stand-in was all it lacked the document has not changed, and
+      // the renderer, which could not make it as it came, has nothing new to follow.
+      await renderer.render(played.score).catch(didNotRender)
+      await renderer.whenIdle()
+    }
+    let live: LiveEngine | null = null
+    try {
+      // The app fetches and decodes samples itself (it wants their peaks and
+      // kind for the field), so the renderer is told not to.
+      const renderer = loadScore(engine, played, {
+        instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
+        resolveSource: () => undefined,
+        onError: didNotRender,
+      })
+      await renderer.whenIdle()
+      while (loaded) await bringUpLoaded(renderer)
 
-    const live = new LiveEngine(
-      context,
-      engine,
-      document,
-      renderer,
-      unplayable,
-      plate,
-      vibeStage,
-      toneStage,
-      audition,
-    )
-    if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
-    // The vibe the arrangement was saved with is there before the first sound.
-    live.followVibe({ settle: false })
-    await live.whenVibeSettled()
-    return live
+      live = new LiveEngine(
+        context,
+        engine,
+        document,
+        played,
+        renderer,
+        unplayable,
+        vibeStage,
+        toneStage,
+        audition,
+      )
+      if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
+      if (devices.ears) live.earDevices = devices.ears
+      // The master's plate was made after the stages: they go behind it before the first sound.
+      live.placeStages()
+      // The vibe the arrangement was saved with is there before the first sound.
+      live.followVibe({ settle: false })
+      await live.whenVibeSettled()
+      // And one that came while the vibe was made: from here the page has the engine to ask.
+      while (loaded) {
+        await bringUpLoaded(renderer)
+        live.setAside = unplayable
+      }
+      live.placeStages()
+      return live
+    } catch (error) {
+      // Nobody is handed an engine that was not built (an arrangement with a device that does not
+      // load renders nothing to build on), so what was made of it is taken down here. Left
+      // standing, its renderer goes on following the arrangement on a graph nobody hears: every
+      // edit of the piece is tried on it again, and each Retry adds another.
+      if (live) live.dispose()
+      else {
+        audition.dispose()
+        vibeStage.dispose()
+        toneStage.dispose()
+        engine.dispose()
+      }
+      throw error
+    } finally {
+      stopNoting()
+    }
   }
 
   // Following the document -----------------------------------------------------
@@ -725,9 +1083,15 @@ export class LiveEngine {
     await this.whenRendered()
     // Closed while the graph caught up: there is nothing left to tell of.
     if (this.renderer.isDisposed) return
+    // Ahead of whoever taps the master's chain below: a plate that came or went leaves the stages out of place.
+    this.placeStages()
+    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
+    this.writeSpace(this.spaceOnGraph)
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
+    this.tapTake()
+    this.tapModeEars()
     // An instrument that was not there a moment ago (picked, undone back to) has not heard of the brush.
     const instrument = this.synth.device
     if (instrument !== this.fedInstrument) {
@@ -739,6 +1103,73 @@ export class LiveEngine {
   }
 
   /**
+   * The document changed, and with it perhaps the stretch of the piece the
+   * loop comes round on: a brace put around a part, moved, taken off, or the
+   * loop switched off (`audio/loop-brace.ts`). The transport counts its
+   * seconds from the start of the loop that plays, so the same number is
+   * another place on the timeline now. Where it stood on the timeline is read
+   * here, while it still counts in the loop before, and it is put back there
+   * once the graph has the piece as the new loop has it (`placeInPlayedLoop`):
+   * at the same place if that is inside the loop, and at the loop's start if
+   * not. A change of tempo moves the brace's seconds and not its beats, and
+   * is none of this: the renderer stretches the transport with the strokes.
+   * Another piece taking the field (`loaded`) has no place to keep: it starts
+   * at the start of its own loop.
+   *
+   * The transport is moved only once the graph has the strokes where the new
+   * loop has them, and not when the renderer tells the transport the loop's
+   * new length just before: a seek then would enter what is under the
+   * playhead from the strokes as they were, and forget the ones about to be
+   * moved, so a stroke under the playhead would fall silent until the loop
+   * next came round.
+   */
+  private followPlayedLoop(loaded: boolean): void {
+    // An engine handed the arrangement itself plays the piece whole, whatever its brace.
+    if (this.played === this.document) return
+    const score = this.document.score
+    const key = playedKeyOf(score)
+    const fromSec = playedBraceOf(score)?.startSec ?? 0
+    if (key === this.loopKey) {
+      this.loopFromSec = fromSec
+      // Another piece with the very loop a move still waits for: the place kept was the piece before's.
+      if (loaded && this.loopMove) this.loopMove = { pieceSec: fromSec }
+      return
+    }
+    // A second change before the graph took the first: the transport still counts in the loop it had.
+    if (loaded) this.loopMove = { pieceSec: fromSec }
+    else this.loopMove ??= { pieceSec: this.loopFromSec + this.engine.transport.position().positionSec }
+    this.loopKey = key
+    this.loopFromSec = fromSec
+    void this.whenRendered().then(() => this.placeInPlayedLoop())
+  }
+
+  /**
+   * Whether the piece plays on another loop than the transport yet counts in:
+   * a loop brace came, went or moved, and the graph has not taken it. For
+   * those few moments the transport's seconds cannot be read as a place on
+   * the timeline, and whoever draws the playhead leaves it where it is.
+   */
+  get betweenLoops(): boolean {
+    return this.loopMove !== null
+  }
+
+  /**
+   * Puts the transport where the playhead was on the timeline before the loop
+   * that plays became another (`followPlayedLoop`), once the graph has the
+   * piece as that loop has it: the seek enters what is under the playhead
+   * there, from the strokes as they now lie.
+   */
+  private placeInPlayedLoop(): void {
+    const move = this.loopMove
+    if (!move || this.renderer.isDisposed) return
+    this.loopMove = null
+    this.engine.transport.seek(secInLoop(playedBraceOf(this.document.score), move.pieceSec))
+    // What Keep holds was played against the loop that was: it cannot be laid where it sounded on this one.
+    this.keepBufferValue?.anotherLoop()
+    this.keepInputBufferValue?.anotherLoop()
+  }
+
+  /**
    * The document changed. Strokes that are new, or changed in a way a
    * sounding voice cannot follow (moved, lengthened, trimmed, refaded,
    * reversed, unmuted), are kept until the edits rest, then entered afresh:
@@ -746,7 +1177,7 @@ export class LiveEngine {
    * when its start next comes round.
    */
   private noteStrokeEdits(): void {
-    const edited = this.strokeEdits.changed(this.document.score)
+    const edited = this.strokeEdits.changed(this.played.score)
     // A tempo change moves every stroke with the timeline under it: what
     // sounds goes on sounding (`retime`), so there is nothing to enter afresh.
     if (edited.length === 0 || this.retiming) return
@@ -1067,8 +1498,103 @@ export class LiveEngine {
     this.feedInstrument()
   }
 
+  /** The made instrument the Zone Sampler is to play, or null for none. */
+  get zoneInstrument(): ZoneInstrument | null {
+    return this.zoneInstrumentValue
+  }
+
+  /**
+   * How the last load of a made instrument went: whether it fits the
+   * device's sample memory, how much of it is used, and what was left out to
+   * make it fit. Null while no made instrument is loaded.
+   */
+  get zonePlan(): ZonePlan | null {
+    return this.zonePlanValue
+  }
+
+  /**
+   * The made instrument the Zone Sampler plays: its zones and sounds are
+   * handed to the device now if it is under the keys, and again to any Zone
+   * Sampler that comes onto the synth track later. One too large for the
+   * device's memory loads thinned (stereo to mono, one take of a round robin,
+   * one velocity layer, every other key), and the plan says what was left
+   * out. Null lets go of it: the brush is the sample instrument's sound again.
+   */
+  setZoneInstrument(zones: ZoneInstrument | null): ZonePlan | null {
+    // Another instrument, or none: how the one before loaded says nothing of it.
+    if (zones !== this.zoneInstrumentValue) {
+      this.zonePlanValue = null
+      this.zoneInstrumentLoad += 1
+    }
+    this.zoneInstrumentValue = zones
+    this.feedInstrument()
+    return this.zonePlanValue
+  }
+
+  /**
+   * Puts a made instrument under the keys: a Zone Sampler of its own on the
+   * synth track, and the piece's word of which instrument it plays, as one
+   * edit of the arrangement and one undo step. The device is always a new
+   * one, so an undo back to another instrument, or to none, never leaves this
+   * one's sounds in it. The audio follows through `setZoneInstrument`.
+   */
+  async playMadeInstrument(
+    instrument: MadeInstrumentRef,
+    params: Readonly<Record<string, number>> = {},
+    author?: Author,
+  ): Promise<boolean> {
+    const pick = ++this.instrumentPick
+    await this.proveInstrument(ZONE_INSTRUMENT)
+    if (pick !== this.instrumentPick) return false
+    const playing = instrumentOf(this.document.score)
+    if (!playing) return false
+    const label = `Play ${instrument.name}`
+    const applied = this.write(
+      {
+        type: 'batch',
+        label,
+        ops: [
+          {
+            type: 'device.replace',
+            id: playing.id,
+            device: { id: freshDeviceId(this.document.score, ZONE_INSTRUMENT), deviceId: ZONE_INSTRUMENT, params: { ...params }, bypass: false },
+          },
+          { type: 'score.setMeta', patch: { [INSTRUMENT_META]: { id: instrument.id, name: instrument.name } } },
+        ],
+      },
+      label,
+      author,
+    )
+    if (!applied) return false
+    await this.instrumentLoaded()
+    return true
+  }
+
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument
+   * of the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument, or the arbiter did
+   * not let the edit in. The audio follows through `setZoneInstrument`.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string, author?: Author): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    return this.write({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label, author)
+  }
+
   /** Call when a sample finishes decoding or the instrument changes: the instrument may be waiting for the sound. */
   private feedInstrument(): void {
+    const zones = this.zoneInstrumentValue
+    if (zones && this.instrumentId === ZONE_INSTRUMENT) {
+      const zoned = this.synth.device as ZoneDevice
+      // Handed over once a device: a load fades what is sounding and copies every sound again.
+      if (this.zonesFed?.device === zoned && this.zonesFed.zones === zones) return
+      this.zonesFed = { device: zoned, zones }
+      this.zonePlanValue = zones.load && zoned.loadZones ? zoned.loadZones(zones.load.map, zones.load.samples, { overBudget: 'thin' }) : null
+      return
+    }
+    this.zonesFed = null
     if (this.instrumentSampleId === null || !this.sampleInstruments.has(this.instrumentId)) return
     const loaded = this.sample(this.instrumentSampleId)
     const device = this.synth.device as NoteDevice & {
@@ -1097,6 +1623,9 @@ export class LiveEngine {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(preset, this.engine.devices)
     if (issue) throw new Error(`"${preset.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    // Nor does a load put on a channel what a piece only keeps: a stand-in, or a preset known by name alone.
+    const lacking = unknownInPatch(preset, this.engine.devices)
+    if (lacking) throw new Error(`"${preset.name}" cannot be loaded: ${lacking}`)
     const pick = ++this.instrumentPick
     await this.proveInstrument(settings.deviceId)
     for (const effect of preset.effects) await this.tryDevice(effect.deviceId)
@@ -1104,7 +1633,7 @@ export class LiveEngine {
     if (pick !== this.instrumentPick) return 'superseded'
     const swapped = instrumentOf(this.document.score)?.deviceId !== settings.deviceId
     const label = `Load ${preset.name}`
-    const ops = patchInstrumentOps(this.document.score, SYNTH_TRACK, preset)
+    const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, preset))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     if (!applied) {
       await this.whenRendered()
@@ -1117,13 +1646,16 @@ export class LiveEngine {
   /**
    * One edit of the arrangement as its own undo step, in `author`'s name or
    * the person's. False when the arbiter did not let it in; for another
-   * author that is an error, since the person is holding what it would change.
+   * author that is an error, since what it would change is the person's for now.
    */
   private write(op: Operation, label: string, author?: Author): boolean {
     const { outcome, ticket } = this.arbiter.apply(op, { label, ...(author ? { author } : {}) })
-    // The next edit is its own undo step.
-    this.arbiter.endGesture()
-    if (outcome === 'applied') return true
+    if (outcome === 'applied') {
+      // The next edit is its own undo step.
+      this.arbiter.endGesture()
+      return true
+    }
+    // Nothing was written, so no step ends: the drag that kept it out goes on as one.
     // A write left waiting would land later, after the caller was told it was not made.
     if (ticket !== undefined) this.arbiter.cancel(ticket)
     if (author) throw new Error(HELD_NOTICE)
@@ -1139,14 +1671,118 @@ export class LiveEngine {
       case 'instrument':
         return { host: this.synth.strip, pinned: 0 }
       case 'sound': {
-        const brush = sampleId === null ? null : this.brushTrack(sampleId)
-        return brush ? { host: brush.track.strip, pinned: BRUSH_PINNED_INSERTS } : null
+        const channel = sampleId === null ? null : this.channelStrip(sampleId)
+        return channel ? { host: channel.strip, pinned: channel.pinned } : null
       }
       case 'input':
         return { host: this.input.strip, pinned: 0 }
       case 'master':
-        return { host: this.engine.master, pinned: MASTER_PINNED_INSERTS }
+        // The stages the engine keeps there are not in it: every effect of the master is, its plate among them.
+        return { host: this.masterEffects, pinned: 0 }
     }
+  }
+
+  /**
+   * Which of the master's `effects` stands right behind the stages the engine
+   * keeps among them (the vibe's medium, the Tone filter): its place among
+   * the effects, or -1 where none does (the stages are last, or not there).
+   */
+  private behindStages(effects: readonly Device[]): number {
+    const all = this.engine.master.inserts
+    return effects.findIndex((device) => {
+      const front = all[all.indexOf(device) - 1]
+      return front !== undefined && (front === this.vibeStage || front === this.toneStage)
+    })
+  }
+
+  /**
+   * Ears on a channel, for whoever listens in numbers and not through the
+   * speakers (`hearing.ts`, the agent's `listen`): one on what the channel
+   * sends on, and with `chain` one on what goes into its effects and one on
+   * what comes out of each. The Sound channel needs the sample whose strokes
+   * it is; null for a sound that has no track. They are the caller's to
+   * start and to close, and nothing of them is kept.
+   */
+  async openEars(
+    channel: EffectChannel,
+    sampleId: number | null = null,
+    { chain = false }: { chain?: boolean } = {},
+  ): Promise<ChannelEars | null> {
+    const make = () => TakeRecorder.create(this.context, { chunkFrames: EAR_CHUNK_FRAMES, ...this.earDevices })
+    for (let tries = 0; tries < EAR_TRIES; tries += 1) {
+      const target = this.effectHost(channel, sampleId)
+      if (!target) return null
+      const effects = chain ? target.host.inserts.slice(target.pinned) : []
+      // The effect behind the master's stages is handed what they put out: behind the first effect that
+      // is one more ear, in front of it that is where the way in is.
+      const staged = channel === 'master' ? this.behindStages(effects) : -1
+      const made = await Promise.allSettled([make(), ...(chain ? [make(), ...effects.map(make), ...(staged > 0 ? [make()] : [])] : [])])
+      const failed = made.find((one) => one.status === 'rejected')
+      if (failed) {
+        // One that could not be made leaves none behind.
+        for (const one of made) if (one.status === 'fulfilled') one.value.dispose()
+        throw failed.reason
+      }
+      const [out, into, ...rest] = made.map((one) => (one as PromiseFulfilledResult<TakeRecorder>).value) as [TakeRecorder, ...TakeRecorder[]]
+      const after = rest.slice(0, effects.length)
+      const handed = staged > 0 ? rest[effects.length] : undefined
+      const ears = [out, ...(into ? [into] : []), ...rest]
+      // The worklets loaded meanwhile: the chain is listened to as it stands now, or the ears are made again.
+      const now = this.effectHost(channel, sampleId)
+      const stands =
+        now?.host === target.host &&
+        (!chain ||
+          (now.host.inserts.length === target.pinned + effects.length &&
+            effects.every((device, index) => now.host.inserts[target.pinned + index] === device) &&
+            (channel !== 'master' || this.behindStages(effects) === staged)))
+      if (!stands) {
+        for (const ear of ears) ear.dispose()
+        if (!now) return null
+        continue
+      }
+      // The master is a bus, which hands out copies of what leaves it; every other channel is a strip.
+      const strip =
+        channel === 'instrument'
+          ? this.synth.strip
+          : channel === 'input'
+            ? this.input.strip
+            : channel === 'sound' && sampleId !== null
+              ? (this.channelStrip(sampleId)?.strip ?? null)
+              : null
+      let untap: () => void
+      if (strip) untap = strip.tap(out.node)
+      else {
+        const { master } = this.engine
+        master.addTap(out.node)
+        untap = () => master.removeTap(out.node)
+      }
+      // What the stages hand on: the last of them stands right in front of that effect.
+      const stagesOut = staged >= 0 ? this.engine.master.inserts[this.engine.master.inserts.indexOf(effects[staged]) - 1].output : null
+      if (into) {
+        const before =
+          staged === 0 && stagesOut
+            ? stagesOut
+            : target.pinned > 0
+              ? target.host.inserts[target.pinned - 1].output
+              : (strip?.input ?? this.engine.master.input)
+        into.connect(before)
+      }
+      after.forEach((ear, index) => ear.connect(effects[index].output))
+      if (handed && stagesOut) handed.connect(stagesOut)
+      let closed = false
+      return {
+        out,
+        into: into ?? null,
+        after: after.map((ear, index) => ({ device: effects[index], ear, ...(handed && index === staged ? { before: handed } : {}) })),
+        close: () => {
+          if (closed) return
+          closed = true
+          untap()
+          for (const ear of ears) ear.dispose()
+        },
+      }
+    }
+    throw new Error('The effects of the channel kept changing, so it could not be listened to.')
   }
 
   /** The registry ids of a channel's effects in signal order, after what the app pins there. */
@@ -1156,9 +1792,22 @@ export class LiveEngine {
   }
 
   /**
+   * The same effects, each by the id the piece knows it by. Two chains made
+   * of the same effects have the same registry ids and never the same ones of
+   * these: every load writes devices of its own, and an undo brings back the
+   * ones that were there.
+   */
+  effectDeviceIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+    const target = this.effectHost(channel, sampleId)
+    if (!target) return []
+    return target.host.inserts.slice(target.pinned).map((device) => this.arbiter.deviceIdFor(device) ?? '')
+  }
+
+  /**
    * Put a chain on a channel in place of the effects it has; the inserts the
-   * app pins (a sound's level trim, the master's plate) stay, and so does the
-   * master's limiter, after the chain, unless the chain has its own. Every
+   * app pins (a sound's level trim) stay, and on the master so do its plate,
+   * while that is the first thing there, and its limiter, after the chain,
+   * unless the chain has its own. Every
    * channel's effects belong to the arrangement, so the load is one edit of
    * the document: saved with it, and one undo step. Resolves false when the
    * sound has no track yet. `author` is who loaded it when that is not the
@@ -1170,14 +1819,14 @@ export class LiveEngine {
     sampleId: number | null = null,
     author?: Author,
   ): Promise<boolean> {
-    // The plate is not in the document, so nothing of the master's is pinned there.
-    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain, author)
+    // The plate a chain is put behind is the piece's own reverb, as it was while the engine kept it.
+    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, masterChainPinned(this.document.score), chain, author)
     if (channel === 'instrument') return this.loadScoredChain(SYNTH_TRACK, 0, chain, author)
     if (channel === 'input') return this.loadScoredChain(INPUT_TRACK, 0, chain, author)
-    const owner = sampleId === null ? null : brushTrackName(sampleId)
-    if (owner === null || !findTrack(this.document.score, owner)) return false
-    // The trim is the track's first insert in the document too.
-    return this.loadScoredChain(owner, BRUSH_PINNED_INSERTS, chain, author)
+    if (sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))) return false
+    // The trim is a track's first insert in the document too; a merged channel's strip has none.
+    const { owner, pinned } = soundStrip(this.document.score, sampleId)
+    return this.loadScoredChain(owner, pinned, chain, author)
   }
 
   /**
@@ -1194,19 +1843,9 @@ export class LiveEngine {
     sampleId: number | null = null,
     author?: Author,
   ): Promise<boolean> {
-    const owner =
-      channel === 'master'
-        ? MASTER_OWNER
-        : channel === 'instrument'
-          ? SYNTH_TRACK
-          : channel === 'input'
-            ? INPUT_TRACK
-            : sampleId === null
-              ? null
-              : brushTrackName(sampleId)
-    if (owner === null || (channel === 'sound' && !findTrack(this.document.score, owner))) return false
+    const owner = this.effectOwner(channel, sampleId)
+    if (owner === null) return false
     const index = addedEffectIndex(this.document.score, owner)
-    const before = this.effectIds(channel, sampleId).length
     const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
     const applied = this.write(
       { type: 'device.add', owner, device, ...(index !== undefined ? { index } : {}) },
@@ -1216,12 +1855,101 @@ export class LiveEngine {
     await this.whenRendered()
     // Undone while it was being made: it is in no piece to be missing from, and not there to show.
     if (applied && !findDevice(this.document.score, device.id)) return false
-    // The engine only logs a device it could not make: a chain that has not grown says so.
-    if (applied && this.effectIds(channel, sampleId).length <= before) {
+    // The engine only logs a device it could not make: one the graph does not have says so. The
+    // chain is not counted for it, as another effect may have come or gone while this one was made.
+    if (applied && !this.deviceInGraph(device.id)) {
       const name = this.engine.devices.get(effect.deviceId)?.name ?? effect.deviceId
       throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
     }
     return applied
+  }
+
+  /** What the document calls the strip a channel's effects are on; null for a sound that has no track yet. */
+  private effectOwner(channel: EffectChannel, sampleId: number | null): string | null {
+    if (channel === 'master') return MASTER_OWNER
+    if (channel === 'instrument') return SYNTH_TRACK
+    if (channel === 'input') return INPUT_TRACK
+    if (sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))) return null
+    return soundStrip(this.document.score, sampleId).owner
+  }
+
+  /**
+   * Add a chain's effects to a channel's chain, after the effects it has and
+   * in the chain's order: what `addEffect` does with one, for a whole chain.
+   * Nothing comes off, where `loadChain` puts the chain in the place of what
+   * is there. On the master they go in front of the limiter while that is
+   * the last thing there, and a chain that ends in a limiter of the master's
+   * kind is added without it, where one of another kind stays (`chainAddOps`). One edit of the document: saved with
+   * it, and one undo takes the whole chain back. Resolves false when the
+   * sound has no track yet, the edit had to wait, or it was undone while the
+   * effects were being made; throws when the chain names what this build
+   * cannot make, when there is nothing of it to add, or when an effect is
+   * written and could not be made.
+   */
+  async addChain(
+    channel: EffectChannel,
+    chain: Patch,
+    sampleId: number | null = null,
+    author?: Author,
+  ): Promise<boolean> {
+    const owner = this.effectOwner(channel, sampleId)
+    return owner === null ? false : this.addChainTo(owner, chain, author)
+  }
+
+  /** The same for a strip the document knows as `owner`: the chain the bottom bar shows knows its strip, not its sound. */
+  async addChainTo(owner: string, chain: Patch, author?: Author): Promise<boolean> {
+    // The renderer refuses a document that names a device it cannot make.
+    const [issue] = validatePatch(chain, this.engine.devices)
+    if (issue) throw new Error(`"${chain.name}" cannot be added: ${issue.path} ${issue.message}`)
+    const lacking = unknownInPatch(chain, this.engine.devices)
+    if (lacking) throw new Error(`"${chain.name}" cannot be added: ${lacking}`)
+    const ops = chainAddOps(this.document.score, owner, chain)
+    if (ops.length === 0) {
+      throw new Error(
+        // A chain has an effect at least (`validatePatch`); a preset given here may be an instrument alone.
+        chain.effects.length === 0
+          ? `"${chain.name}" has no effects to add.`
+          : `"${chain.name}" is a limiter alone, and the Master keeps its own as the last thing the mix passes: nothing was added.`,
+      )
+    }
+    const label = `Add ${chain.name}`
+    const applied = this.write({ type: 'batch', ops, label }, label, author)
+    await this.whenRendered()
+    if (!applied) return false
+    const added = ops.flatMap((op) => (op.type === 'device.add' ? [op.device] : []))
+    // Undone while they were being made: they are in no piece to be missing from. One batch, so all or none.
+    const kept = added.filter((device) => findDevice(this.document.score, device.id))
+    if (kept.length === 0) return false
+    // The engine only logs a device it could not make: one the graph does not have says so.
+    const missing = kept.filter((device) => !this.deviceInGraph(device.id))
+    if (missing.length > 0) {
+      const names = [...new Set(missing.map((device) => this.engine.devices.get(device.deviceId)?.name ?? device.deviceId))]
+      throw new Error(
+        `${names.join(', ')} of "${chain.name}" could not be loaded here, so ${names.length === 1 ? 'it makes' : 'they make'} no sound. Undo takes the chain out of the piece.`,
+      )
+    }
+    return true
+  }
+
+  /**
+   * Whether the graph has the device the document calls `id` (its instance id
+   * there). One the engine could not make is written in the document and is
+   * not in the graph: ask once the graph has caught up (`whenRendered`).
+   */
+  deviceInGraph(id: string): boolean {
+    try {
+      this.renderer.device(id)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** The settings a device of a patch or of the document names: its preset's, and over them the ones written on it. */
+  private namedParams(device: PatchDevice): Readonly<Record<string, number>> {
+    const descriptor = this.engine.devices.get(device.deviceId)
+    const preset = descriptor && device.preset !== undefined ? resolvePreset(descriptor, device.preset).params : {}
+    return { ...preset, ...device.params }
   }
 
   private async loadScoredChain(
@@ -1233,8 +1961,10 @@ export class LiveEngine {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(chain, this.engine.devices)
     if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    const lacking = unknownInPatch(chain, this.engine.devices)
+    if (lacking) throw new Error(`"${chain.name}" cannot be loaded: ${lacking}`)
     const label = `Load ${chain.name}`
-    const ops = chainOps(this.document.score, owner, chain, pinned)
+    const ops = chainOps(this.document.score, owner, chain, pinned, (device) => this.namedParams(device))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     await this.whenRendered()
     return applied
@@ -1244,23 +1974,33 @@ export class LiveEngine {
    * Play rendered audio into the master, beside whatever is sounding: no
    * track, instrument or effect of the session is touched. One preview at a
    * time; `onEnded` is called when it has played out, not when it is stopped.
+   *
+   * `atPreviewVolume` is a row being heard before it is used (a preset, a
+   * chain, an effect, an instrument): it sounds at the preview level and
+   * follows it. Left out, the audio is heard as it is: what a tool plays to
+   * be judged by its level (a cleaned sound, a sound being trimmed).
    */
-  playPreview(audio: PlanarAudio, onEnded?: () => void): void {
+  playPreview(audio: PlanarAudio, onEnded?: () => void, { atPreviewVolume = false }: { atPreviewVolume?: boolean } = {}): void {
     this.stopPreview()
     if ((audio.channels[0]?.length ?? 0) === 0) return
     const source = this.context.createBufferSource()
     const gain = this.context.createGain()
+    // The gain is this preview's own, made at its level: nothing of it sounds at another.
+    const level = atPreviewVolume ? this.previewLevelValue : 1
+    if (atPreviewVolume) gain.gain.value = level
     source.buffer = this.audioBuffer(audio)
     source.connect(gain)
     gain.connect(this.engine.master.input)
-    const playing = { source, gain }
+    const playing = { source, gain, follows: atPreviewVolume, glide: { from: level, to: level, at: this.context.currentTime } }
     source.onended = () => {
       if (this.preview !== playing) return
       this.preview = null
       gain.disconnect()
+      this.auditionEnded()
       onEnded?.()
     }
     this.preview = playing
+    this.foundLevel.auditionBegan()
     source.start()
   }
 
@@ -1268,12 +2008,58 @@ export class LiveEngine {
     const playing = this.preview
     if (!playing) return
     this.preview = null
-    const { source, gain } = playing
+    this.fadeAway(playing)
+    this.auditionEnded()
+  }
+
+  /** Fades what a source plays to nothing and stops it, so stopping does not click. */
+  private fadeAway({ source, gain, glide }: { source: AudioBufferSourceNode; gain: GainNode; glide: PreviewGlide }): void {
     const now = this.context.currentTime
     source.onended = () => gain.disconnect()
-    gain.gain.setValueAtTime(1, now)
+    // From the level it has, which may be the preview level or on its way there.
+    gain.gain.cancelScheduledValues(now)
+    gain.gain.setValueAtTime(glideLevel(glide, now), now)
     gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
     source.stop(now + PREVIEW_STOP_FADE_SEC)
+  }
+
+  /** The level the browser's previews are heard at, as a gain: 1 is as they were made. */
+  get previewLevel(): number {
+    return this.previewLevelValue
+  }
+
+  /**
+   * Sets the level the browser's previews are heard at: a sample played from
+   * its row, a preset or a chain rendered beside the piece. What is being
+   * previewed now follows it; the piece, the brush heard while painting and
+   * the keys do not.
+   */
+  setPreviewLevel(level: number): void {
+    this.previewLevelValue = Number.isFinite(level) ? Math.max(0, level) : 1
+    const now = this.context.currentTime
+    for (const playing of [this.preview?.follows ? this.preview : null, this.heard]) {
+      if (!playing) continue
+      playing.glide = { from: glideLevel(playing.glide, now), to: this.previewLevelValue, at: now }
+      playing.gain.gain.cancelScheduledValues(now)
+      playing.gain.gain.setTargetAtTime(this.previewLevelValue, now, PREVIEW_LEVEL_GLIDE_SEC)
+    }
+  }
+
+  /** A preview, a row being heard or the audition voice fell silent: with none sounding, the audition is over. */
+  private auditionEnded(): void {
+    if (this.preview === null && this.sampleEnd === null && this.heard === null) this.foundLevel.auditionOver()
+  }
+
+  /** The master's limiters whose Auto gain is on: what turns the mix up, and by how much is the piece's to find. */
+  private listeningLimiters(): ListeningLimiter[] {
+    return this.engine.master.inserts
+      .filter(
+        (device) =>
+          device.id === MASTER_LIMITER &&
+          LIMITER_AUTO_GAIN in device.params &&
+          device.getParam(LIMITER_AUTO_GAIN) > 0,
+      )
+      .flatMap((device) => (isMeteredDevice(device) && LIMITER_LIFT_METER in device.meters ? [device] : []))
   }
 
   get previewing(): boolean {
@@ -1288,12 +2074,12 @@ export class LiveEngine {
   }
 
   /**
-   * Turn a knob of the master reverb on the graph alone. The arrangement
-   * keeps the knobs (`meta.reverb`) and the engine follows it, so the page
-   * edits the document instead; this is for an engine nothing is saved from.
+   * Turn a knob of the master's plate on the graph alone, where the piece has
+   * one. The arrangement keeps the knobs and the engine follows it, so the
+   * page edits the document instead; this is for an engine nothing is saved from.
    */
   setReverbParam(param: ReverbParam, value: number): void {
-    this.plate.setParam(param, value)
+    this.masterPlate()?.setParam(param, value)
   }
 
   /** The Master fader on the graph alone; the arrangement's own master level is what the engine follows. */
@@ -1301,16 +2087,56 @@ export class LiveEngine {
     this.engine.master.setLevel(value)
   }
 
-  /** The document changed: the master reverb's knobs go where it now has them. */
-  private followReverb(): void {
-    const next = reverbOf(this.document.score)
-    const last = this.plateValues
-    for (const param of REVERB_PARAMS) {
-      if (last[param] === next[param]) continue
-      // The mix goes through the Space dial of a performance, which is 1:1 at rest.
-      this.plate.setParam(param, param === 'mix' ? performedMix(next.mix, this.spaceOnGraph) : next[param])
+  /**
+   * Sends everything the engine sounds into `node`, a node of its own context, in place of
+   * that context's output: a piece played inside another page's mix, which keeps the
+   * piece's level in its own hands (`player/piece.ts`, the radio). The master's meter is
+   * the last thing every sound passes on its way out, so the meter is what is led there.
+   */
+  soundInto(node: AudioNode): void {
+    const master = this.engine.master
+    const last = master.meter?.output
+    if (!last) throw new Error('The engine has no meter on its master to lead elsewhere.')
+    last.disconnect(master.router.output)
+    last.connect(node)
+  }
+
+  /** The master's plate in the graph: the device the arrangement's `MASTER_REVERB` is, once it is made. */
+  masterPlate(): Device | null {
+    const scored = masterReverbOf(this.document.score)
+    if (!scored) return null
+    try {
+      const device = this.renderer.device(scored.id)
+      return this.engine.master.inserts.includes(device) ? device : null
+    } catch {
+      // Not made yet, or it could not be made here.
+      return null
     }
-    this.plateValues = next
+  }
+
+  /**
+   * Puts the vibe's stage and the Tone filter where they belong among the
+   * master's inserts: right behind its plate, or first where it has none,
+   * and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
+   * adds at its end and a plate that came after them stands behind them.
+   */
+  private placeStages(): void {
+    const master = this.engine.master
+    const plate = this.stagesBehind ?? this.masterPlate()
+    placeInserts(
+      master,
+      stagedOrder(master.inserts, [this.vibeStage, this.toneStage], plate, (device) => device.id === MASTER_LIMITER),
+    )
+  }
+
+  /**
+   * Puts the stages behind `device`, one of the master's inserts, or first
+   * for null: for an engine whose master effects were put on by hand and are
+   * not the document's (a render, `bounce.ts`).
+   */
+  standStagesBehind(device: Device | null): void {
+    this.stagesBehind = device
+    this.placeStages()
   }
 
   // A performance ---------------------------------------------------------------
@@ -1325,15 +2151,16 @@ export class LiveEngine {
     return this.spaceOnGraph
   }
 
-  /** The master reverb's mix as the arrangement has it, wherever the Space dial has the graph's. */
+  /** The mix of the master's plate as the arrangement has it, wherever the Space dial has the graph's; 0 with no plate. */
   get composedReverbMix(): number {
-    return this.plateValues.mix
+    return reverbOf(this.document.score).mix
   }
 
   /**
-   * The Space dial of a performance: the master reverb's mix on the graph
-   * alone, drier below the middle and wetter above it. The arrangement keeps
-   * its own mix, and the knob in the Reverb panel goes on showing that.
+   * The Space dial of a performance: the mix of the master's plate on the
+   * graph alone, drier below the middle and wetter above it. The arrangement
+   * keeps its own mix. A piece whose plate was taken off has nothing for the
+   * dial to turn.
    *
    * A scene hands it the morph it comes in over (`at` on the audio clock,
    * over `seconds`): the mix then travels there as the scene's rides and Tone
@@ -1365,10 +2192,11 @@ export class LiveEngine {
     }, PERFORM_SPACE_STEP_MS)
   }
 
-  /** The mix the plate is given for a Space of `space`, over the one the arrangement has. */
+  /** The Space dial on the graph at `space`: the master's plate sounds at that, over the mix the arrangement has. */
   private writeSpace(space: number): void {
     this.spaceOnGraph = space
-    this.plate.setParam('mix', performedMix(this.plateValues.mix, space))
+    const plate = this.masterPlate()
+    if (plate && isSpaced(plate)) plate.performSpace(space)
   }
 
   /** A travel in flight is let go of: the mix stays where it has got to. */
@@ -1463,6 +2291,64 @@ export class LiveEngine {
     }
   }
 
+  /**
+   * The strip a sound has in the mix, once the graph has it: its own track's,
+   * or the strip of the channel it was merged into, which every sound of that
+   * channel plays through. What is done to a sound's level, pan, mute, solo
+   * or effects is done here. `pinned` is how many of the strip's first
+   * inserts are not effects (a track's trim).
+   */
+  channelStrip(sampleId: number): ChannelStripInMix | null {
+    const rendered = this.renderer.rendered
+    if (!rendered || findTrack(rendered, brushTrackName(sampleId))?.kind !== 'audio') return null
+    const { channel, owner, pinned } = soundStrip(rendered, sampleId)
+    try {
+      const strip = pinned === 0 ? this.renderer.group(owner).strip : this.renderer.audioTrack(owner).strip
+      return { channel, owner, strip, pinned, shared: pinned === 0 }
+    } catch {
+      // Declared but not in the graph yet: the next render brings it.
+      return null
+    }
+  }
+
+  /**
+   * The bus the sounds of a merged channel play through (`channel-merge.ts`),
+   * by the sound the channel is named after, once the graph has it; null for
+   * a channel of one sound, which has none.
+   */
+  channelBus(sampleId: number): GroupTrack | null {
+    const name = channelGroupName(sampleId)
+    if (!this.renderer.rendered?.groups.some((group) => group.id === name)) return null
+    try {
+      return this.renderer.group(name)
+    } catch {
+      // Declared but not in the graph yet: the next render brings it.
+      return null
+    }
+  }
+
+  /** Every merged channel's bus in the graph, in the order the sounds they are named after were first used. */
+  channelBuses(): { sampleId: number; bus: GroupTrack }[] {
+    const rendered = this.renderer.rendered
+    if (!rendered) return []
+    return brushTracksOf(rendered).flatMap(({ sampleId }) => {
+      const bus = this.channelBus(sampleId)
+      return bus ? [{ sampleId, bus }] : []
+    })
+  }
+
+  /**
+   * The piece whole, while the graph holds it as its loop brace has it
+   * (`pages/live/played-piece.ts`): the strokes cut at the brace's ends and
+   * laid from its start, and no lane of its own length. A render to a file
+   * takes the strokes, the lanes and the level lines from here, since a file
+   * is the piece and not the part of it the loop is around. Null while the
+   * graph is the piece as it stands, and then the graph is what to read.
+   */
+  get wholePiece(): Score | null {
+    return this.played.score === this.document.score ? null : this.document.score
+  }
+
   /** Every brush track in the graph, in the order the sounds were first used. */
   brushTracks(): BrushTrack[] {
     const rendered = this.renderer.rendered
@@ -1547,22 +2433,129 @@ export class LiveEngine {
 
   /**
    * The highest sample coming in right now, 0..1, after the input format and
-   * before the effects, level and monitor switch: what the device is sending.
-   * 0 while there is no input.
+   * before the effects, level and monitor switch: what the device is sending,
+   * on whichever side is the louder. 0 while there is no input.
    */
   liveInputLevel(): number {
     const format = this.inputFormat
     if (!format) return 0
-    if (!this.inputMeter) {
-      this.inputMeter = this.context.createAnalyser()
-      this.inputMeter.fftSize = 1024
-      format.output.connect(this.inputMeter)
-    }
-    const window = new Float32Array(this.inputMeter.fftSize)
-    this.inputMeter.getFloatTimeDomainData(window)
-    let peak = 0
-    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
-    return Math.min(1, peak)
+    this.inputMeter ??= this.meterOf(format.output)
+    return peakOf(this.inputMeter.sides)
+  }
+
+  /** An analyser a side on a pair: one analyser folds its input down to a single channel, and a source on one side reads at half. */
+  private meterOf(pair: AudioNode): InputMeter {
+    const splitter = this.context.createChannelSplitter(2)
+    pair.connect(splitter)
+    const sides = [0, 1].map((side) => {
+      const analyser = this.context.createAnalyser()
+      analyser.fftSize = 1024
+      splitter.connect(analyser, side)
+      return analyser
+    })
+    return { splitter, sides }
+  }
+
+  // A second device ------------------------------------------------------------
+
+  /**
+   * Plays a second captured stream in beside the first, on the same input
+   * track: through channels of its own (`mode`) and a level of its own
+   * (`gain`), then where the first goes, so the input's effects, level and
+   * monitor switch are over both and whatever records the input hears both.
+   * A second call replaces the stream. The first device is not touched, and
+   * neither needs the other to play.
+   *
+   * As a voice over (`voiceOver`) it goes another way: past the input's
+   * effects, level and monitor switch and past everything on the master but
+   * its limiter, so it is heard dry over the mix, whether Monitor is on or
+   * not, and is in nothing that records the input.
+   */
+  enableSecondInput(stream: MediaStream, mode: InputMode = 'stereo', gain = 1, voiceOver = false): void {
+    this.dropSecondInput()
+    const format = new InputFormat(this.context, this.context.createMediaStreamSource(stream), mode)
+    const trim = this.context.createGain()
+    trim.gain.value = secondInputGain(gain)
+    format.output.connect(trim)
+    const inChannel = this.secondInChannel(voiceOver)
+    const toChannel = this.context.createGain()
+    toChannel.gain.value = inChannel ? 1 : 0
+    const toLimiter = this.context.createGain()
+    toLimiter.gain.value = voiceOver ? 1 : 0
+    trim.connect(toChannel)
+    trim.connect(toLimiter)
+    this.second = { stream, format, trim, toChannel, toLimiter, limiterIn: null, voiceOver, inChannel, meter: null }
+    this.joinInput(toChannel)
+    this.placeVoiceOver()
+    this.tapInput()
+  }
+
+  /** Takes the second device out and releases its capture; the first plays on. */
+  disableSecondInput(): void {
+    if (!this.second) return
+    this.dropSecondInput()
+    this.leaveInput()
+    this.tapInput()
+  }
+
+  /** The second device's stream, or null: tells a device that went away from one that was replaced. */
+  get secondInputStream(): MediaStream | null {
+    return this.second?.stream ?? null
+  }
+
+  /** Which of the second device's channels play: as `setLiveInputMode`, for it alone. */
+  setSecondInputMode(mode: InputMode): void {
+    this.second?.format.setMode(mode)
+  }
+
+  /** The second device's own level, 0 to `SECOND_INPUT_GAIN_MAX`: how it sits against the first. It ramps, so no click. */
+  setSecondInputGain(gain: number): void {
+    this.second?.trim.gain.setTargetAtTime(secondInputGain(gain), this.context.currentTime, INPUT_MODE_RAMP_SEC)
+  }
+
+  /**
+   * Whether the second device is a voice over: played past the input's
+   * channel and the master's reverb, vibe and effects, into the master's
+   * limiter, in place of beside the first device. The two ways cross over a
+   * few milliseconds, so the switch does not click.
+   */
+  setSecondInputVoiceOver(voiceOver: boolean): void {
+    const second = this.second
+    if (!second) return
+    second.voiceOver = voiceOver
+    second.toLimiter.gain.setTargetAtTime(voiceOver ? 1 : 0, this.context.currentTime, INPUT_MODE_RAMP_SEC)
+    this.sendSecond(true)
+  }
+
+  /**
+   * Whether the second device goes to where it meets the first: not as a
+   * voice over, and not while it is a voice that only plays the Keys beside a
+   * first device, whose takes are then without it.
+   */
+  private secondInChannel(voiceOver: boolean): boolean {
+    return !voiceOver && !(this.voiceOnlyValue && this.inputFormat !== null)
+  }
+
+  /** Opens or shuts the second device's way to the channel as things now stand; `again` says it whether it changed or not. */
+  private sendSecond(again = false): void {
+    const second = this.second
+    if (!second) return
+    const inChannel = this.secondInChannel(second.voiceOver)
+    if (!again && inChannel === second.inChannel) return
+    second.inChannel = inChannel
+    second.toChannel.gain.setTargetAtTime(inChannel ? 1 : 0, this.context.currentTime, INPUT_MODE_RAMP_SEC)
+  }
+
+  /**
+   * The highest sample the second device is sending right now, 0..1, after
+   * its channels and its own level and before it meets the first. 0 while
+   * there is none.
+   */
+  secondInputLevel(): number {
+    const second = this.second
+    if (!second) return 0
+    second.meter ??= this.meterOf(second.trim)
+    return peakOf(second.meter.sides)
   }
 
   // Recording the live input ---------------------------------------------------
@@ -1675,6 +2668,295 @@ export class LiveEngine {
     return this.keepInputBufferValue
   }
 
+  /**
+   * A capture of the live input for what is sung into it (`sing-listener.ts`):
+   * one channel, as the input comes in, ahead of its effects, level and
+   * monitor switch, in chunks short enough to follow a voice by. It follows
+   * the input when a device is swapped, and goes over to the second device
+   * for as long as one plays in. Made on first use and kept; it hears
+   * nothing until it is started.
+   */
+  async singRecorder(devices: TakeRecorderOptions = {}): Promise<TakeRecorder> {
+    if (this.singRecorderValue) return this.singRecorderValue
+    const recorder = await TakeRecorder.create(this.context, {
+      channelCount: 1,
+      chunkFrames: SING_CHUNK_FRAMES,
+      ...devices,
+    })
+    // Another call got there while the worklet loaded.
+    if (this.singRecorderValue) {
+      recorder.dispose()
+      return this.singRecorderValue
+    }
+    this.singRecorderValue = recorder
+    this.tapSing()
+    return recorder
+  }
+
+  /**
+   * Points the sing capture at the voice, or at nothing. While a second
+   * device plays in that is the voice's microphone, and Sing hears it alone,
+   * as it comes in: after its channels and ahead of its own level, a voice
+   * over or not, so an instrument on the first device is not sung along
+   * with. With no second device, the input as it comes in.
+   */
+  private tapSing(): void {
+    const recorder = this.singRecorderValue
+    if (!recorder) return
+    const voice = this.second?.format.output ?? this.inputDry
+    if (voice) recorder.connect(voice)
+    else recorder.disconnect()
+  }
+
+  // The record modes' own voices -------------------------------------------------
+
+  /**
+   * A voice of a record mode: a device of the engine's own, outside the
+   * arrangement, that sounds straight into the master and has a capture of
+   * its own for Keep (`record-voice.ts`). Made on first use, on `params`,
+   * and kept; nothing of it is saved.
+   */
+  recordVoice(
+    kind: RecordVoiceKind,
+    params: Readonly<Record<string, number>> = {},
+    devices: TakeRecorderOptions = {},
+  ): Promise<RecordVoice> {
+    const made = this.recordVoices.get(kind)
+    if (made) return made
+    const making = (async () => {
+      const [device, recorder] = await Promise.all([
+        this.engine.devices.create(RECORD_VOICES[kind], this.context, { params: { ...params } }),
+        TakeRecorder.create(this.context, devices),
+      ])
+      // Never longer than one pass of the loop: what Keep lays down comes round once.
+      return new RecordVoice(device, recorder, this.context, this.engine.master.input, () => this.playedSpanSec())
+    })()
+    this.recordVoices.set(kind, making)
+    // One that did not load is tried again on the next press.
+    making.catch(() => this.recordVoices.delete(kind))
+    return making
+  }
+
+  /**
+   * What Freeze listens to: the keys as they are heard, after their effects
+   * and level, and the live input as it comes in while it is on.
+   */
+  freezeSources(): AudioNode[] {
+    const dry = this.inputDry
+    return dry ? [this.synth.strip.fader, dry] : [this.synth.strip.fader]
+  }
+
+  /**
+   * The click (`metronome.ts`): a tick on every count of the bar while the
+   * piece plays, straight to the output, so it is in nothing that is kept,
+   * exported or sent on. Off until it is switched on.
+   */
+  setClick(on: boolean): void {
+    if (!on) {
+      this.metronome?.stop()
+      return
+    }
+    // A beat is heard once the mix is through the master: the click waits that long too, as it now is.
+    this.metronome ??= new Metronome(this.context, this.engine.transport, undefined, undefined, () => this.masterLatencySec())
+    this.metronome.start()
+  }
+
+  get click(): boolean {
+    return this.metronome?.running ?? false
+  }
+
+  /** The count the click keeps changed (a tempo, a time signature): its ticks to come are put down again. */
+  clickAgain(): void {
+    this.metronome?.again()
+  }
+
+  /** How long one time round the loop that plays is: the piece, or under a loop brace the brace. */
+  private playedSpanSec(): number {
+    const brace = this.played === this.document ? null : playedBraceOf(this.document.score)
+    return brace ? braceLengthSec(brace) : LOOP_LENGTH_SEC
+  }
+
+  /**
+   * Where the playhead is at a time on the audio clock, and the loop it runs
+   * in (null where it does not come round). Both are the transport's: under a
+   * loop brace the place is counted from the brace's start and the loop is
+   * the brace's length, so what a record mode works out from them comes round
+   * with the brace. Whoever lays it on the field puts it on the piece's
+   * timeline there (`pieceSecOf`, as `use-keep.ts` does).
+   */
+  placeAt(contextTime: number): { positionSec: number; loopSec: number | null } {
+    const { transport } = this.engine
+    const { enabled, lengthSec } = transport.loop
+    return {
+      positionSec: transport.position(contextTime).positionSec,
+      loopSec: enabled && Number.isFinite(lengthSec) && lengthSec > 0 ? lengthSec : null,
+    }
+  }
+
+  /**
+   * A voice for a call (`use-answer.ts`): a second copy of the instrument
+   * under the keys, on the settings it has now, straight into the master at
+   * `CALL_VOICE_GAIN`, so the call is heard and is not in what Keep holds of
+   * the keys. Made again when another instrument is under the keys. Null
+   * where the instrument cannot be had twice (a hosted plug-in, one that
+   * does not load): the sine that auditions sounds stands in.
+   */
+  async callVoice(): Promise<NoteDevice> {
+    const playing = instrumentOf(this.renderer.rendered ?? this.document.score)
+    const id = playing?.deviceId ?? BUILT_IN_INSTRUMENT
+    // A made instrument is part of what the voice is: another one is another voice, and so is the same one with its sounds edited.
+    const key = `${id} ${JSON.stringify(playing?.params ?? {})} ${id === ZONE_INSTRUMENT ? `${this.zoneInstrumentValue?.id ?? ''} ${this.zoneInstrumentLoad}` : ''}`
+    if (this.callVoiceValue?.key !== key) {
+      const before = this.callVoiceValue
+      void before?.voice.then((voice) => voice?.dispose())
+      const voice = (async (): Promise<NoteDevice | null> => {
+        const descriptor = id === BUILT_IN_INSTRUMENT ? null : this.engine.devices.describe(id)
+        if (!descriptor || descriptor.kind === 'native' || descriptor.unavailable) return null
+        try {
+          const device = await this.engine.devices.create(id, this.context, { params: { ...playing?.params } })
+          if (!isNoteDevice(device)) {
+            device.dispose()
+            return null
+          }
+          const level = this.context.createGain()
+          level.gain.value = CALL_VOICE_GAIN
+          device.output.connect(level)
+          level.connect(this.engine.master.input)
+          // A sample instrument plays the sound the keys' one does.
+          const loaded = this.instrumentSampleId === null ? undefined : this.sample(this.instrumentSampleId)
+          const sampled = device as NoteDevice & {
+            loadSample?: (channels: readonly Float32Array[], sampleRate: number) => void
+          }
+          const zones = this.zoneInstrumentValue
+          if (zones && id === ZONE_INSTRUMENT) {
+            // A made instrument: the call's voice plays it too.
+            if (zones.load) (device as ZoneDevice).loadZones?.(zones.load.map, zones.load.samples, { overBudget: 'thin' })
+          } else if (loaded && sampled.loadSample && this.sampleInstruments.has(id)) {
+            const buffer = loaded.buffer
+            sampled.loadSample(
+              Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, index) => buffer.getChannelData(index)),
+              buffer.sampleRate,
+            )
+          }
+          return device
+        } catch {
+          return null
+        }
+      })()
+      this.callVoiceValue = { key, voice }
+    }
+    return (await this.callVoiceValue.voice) ?? this.audition
+  }
+
+  /** What a call's note is struck at on its voice: under what a key press gets. */
+  get callGain(): number {
+    return this.keyGain * CALL_NOTE_SHARE
+  }
+
+  /**
+   * Plays a stretch of a loaded sound once, straight into the master and a
+   * little under its own level: the call lifted from a stroke. Answers a
+   * function that stops it, or null when the sound is not loaded.
+   */
+  playCallSound(sampleId: number, offsetSec: number, durationSec: number): (() => void) | null {
+    const loaded = this.sample(sampleId)
+    if (!loaded) return null
+    const source = this.context.createBufferSource()
+    source.buffer = loaded.buffer
+    const level = this.context.createGain()
+    const now = this.context.currentTime
+    const length = Math.max(0.05, Math.min(durationSec, loaded.durationSec - offsetSec))
+    const fade = Math.min(0.03, length / 4)
+    level.gain.setValueAtTime(0, now)
+    level.gain.linearRampToValueAtTime(CALL_VOICE_GAIN, now + fade)
+    level.gain.setValueAtTime(CALL_VOICE_GAIN, now + length - fade)
+    level.gain.linearRampToValueAtTime(0, now + length)
+    source.connect(level)
+    level.connect(this.engine.master.input)
+    source.start(now, Math.max(0, offsetSec), length)
+    source.onended = () => level.disconnect()
+    return () => {
+      try {
+        source.stop()
+      } catch {
+        // Already over.
+      }
+    }
+  }
+
+  // The record modes' own ears and reel heads -----------------------------------------
+
+  /**
+   * An ear of a record mode: a capture of its own, a tap that is never in
+   * the path that is heard. It listens to nothing until `setModeSource`
+   * points it, and follows the live input when a device is swapped. Made on
+   * first use and kept; nothing of it is saved.
+   */
+  modeEar(name: ModeEar, devices: TakeRecorderOptions = {}): Promise<TakeRecorder> {
+    const made = this.modeEarsMaking.get(name)
+    if (made) return made
+    const making = TakeRecorder.create(this.context, devices).then((recorder) => {
+      this.modeEars.set(name, { recorder, source: null, tapped: false })
+      return recorder
+    })
+    this.modeEarsMaking.set(name, making)
+    // One that did not load is tried again on the next press.
+    making.catch(() => this.modeEarsMaking.delete(name))
+    return making
+  }
+
+  /** Points an ear at the live input, the keys or the piece's output, or at nothing. */
+  setModeSource(name: ModeEar, source: ModeSource | null): void {
+    const ear = this.modeEars.get(name)
+    if (!ear) return
+    ear.source = source
+    this.tapModeEar(ear)
+  }
+
+  private tapModeEars(): void {
+    for (const ear of this.modeEars.values()) this.tapModeEar(ear)
+  }
+
+  private tapModeEar(ear: { recorder: TakeRecorder; source: ModeSource | null; tapped: boolean }): void {
+    const { recorder, source } = ear
+    if (ear.tapped && source !== 'piece') {
+      this.engine.master.removeTap(recorder.node)
+      ear.tapped = false
+    }
+    if (source === 'piece') {
+      // After the room and the master's own effects: the master hands out copies of that.
+      recorder.disconnect()
+      if (!ear.tapped) this.engine.master.addTap(recorder.node)
+      ear.tapped = true
+      return
+    }
+    const dry = this.inputDry
+    const node =
+      source === 'keys'
+        ? this.synth.strip.fader
+        : source === 'input' && dry
+          ? this.recordWetValue
+            ? this.input.strip.fader
+            : dry
+          : null
+    if (node) recorder.connect(node)
+    else recorder.disconnect()
+  }
+
+  /**
+   * A head that plays a reel (`reel-player.ts`), straight into the master so
+   * it is heard with the piece. Made on first use and kept; nothing of it
+   * is saved.
+   */
+  reelHead(name: ReelHead, devices: ReelPlayerOptions = {}): Promise<ReelPlayer> {
+    const made = this.reelHeads.get(name)
+    if (made) return made
+    const making = ReelPlayer.create(this.context, this.engine.master.input, devices)
+    this.reelHeads.set(name, making)
+    making.catch(() => this.reelHeads.delete(name))
+    return making
+  }
+
   /** What Keep listens to. */
   get keepSource(): KeepSource {
     return this.keepSourceValue
@@ -1705,26 +2987,66 @@ export class LiveEngine {
   }
 
   /**
-   * While a take is being recorded the input is not offered to Keep as well:
-   * the take keeps it. The input's buffer lets go of what it held and hears
-   * nothing until this is taken back.
+   * While a take is being recorded, what it is recorded from is not offered
+   * to Keep as well: the take keeps it. That is the input, whose buffer lets
+   * go of what it held and hears nothing until this is taken back; or, while
+   * a take is of the Keys (`takeSource`), the buffer that holds the keys.
    */
   holdKeepInput(on: boolean): void {
-    this.keepInputHeld = on
+    this.taking = on
     this.holdKeep()
   }
 
   private holdKeep(): void {
-    this.keepInputBufferValue?.hold(this.keepInputHeld)
+    const keys = this.takeSource === 'keys'
+    // A voice that only plays the Keys is not held beside them. Pointed at the input alone, Keep was asked for it.
+    this.keepInputBufferValue?.hold((this.taking && !keys) || (this.inputIsVoice && this.keepSourceValue === 'played'))
+    this.keepBufferValue?.hold(this.taking && keys && this.keepChannel === 'keys')
+  }
+
+  /**
+   * The voice at the live input plays the Keys and is not itself to be kept
+   * (Sing, with its notes on and the voice not asked for): for as long as
+   * this holds, its microphone is in no take.
+   *
+   * With one device the voice is the whole input: Keep does not hold the
+   * input beside the keys, and a take is recorded from what the voice plays
+   * (`takeSource`). With a second device the voice is on that one
+   * (`tapSing`), which is taken out of the channel: the first is heard, kept
+   * and recorded as ever, without it.
+   */
+  setVoiceOnly(on: boolean): void {
+    if (on === this.voiceOnlyValue) return
+    this.voiceOnlyValue = on
+    this.tapInput()
+  }
+
+  get voiceOnly(): boolean {
+    return this.voiceOnlyValue
+  }
+
+  /** The live input is nothing but a voice that only plays the Keys: a second device beside a first is that voice, and the first is not. */
+  private get inputIsVoice(): boolean {
+    return this.voiceOnlyValue && !(this.second !== null && this.inputFormat !== null)
+  }
+
+  /**
+   * What a take is recorded from now: the live input, or the Keys after
+   * their effects and level while the input is nothing but a voice that
+   * plays them. Sound made in the graph is heard as it is captured, so such
+   * a take is not placed by the input's round trip.
+   */
+  get takeSource(): TakeSource {
+    return this.inputIsVoice ? 'keys' : 'input'
   }
 
   /** Points the input's own keep capture at the input, as takes hear it, or at nothing. */
   private tapKeepInput(): void {
     const recorder = this.keepInputRecorder
     if (!recorder) return
-    const format = this.inputFormat
-    if (!this.hearsInput || !format) recorder.disconnect()
-    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
+    const dry = this.inputDry
+    if (!this.hearsInput || !dry) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : dry)
   }
 
   /** Points the keep capture at its channel, as that channel stands in the graph now. */
@@ -1733,7 +3055,18 @@ export class LiveEngine {
     if (!recorder) return
     const source = this.keepChannel
     if (source === 'mix') {
-      // After the plate and the master's own effects: the master hands out copies of that.
+      // With Auto gain on, the mix as it goes into the limiter: what the limiter turns it up by is in no
+      // take, or the take, played through the same master, would be turned up a second time.
+      const unlifted = this.mixBeforeAutoGain()
+      if (unlifted) {
+        if (this.keepTapped) this.engine.master.removeTap(recorder.node)
+        this.keepTapped = false
+        // Wired afresh each time: the master cuts every wire out of a node when the chain around it changes.
+        recorder.disconnect()
+        recorder.connect(unlifted)
+        return
+      }
+      // After the master's effects: the master hands out copies of that.
       recorder.disconnect()
       if (!this.keepTapped) this.engine.master.addTap(recorder.node)
       this.keepTapped = true
@@ -1750,6 +3083,26 @@ export class LiveEngine {
           : null
     if (node) recorder.connect(node)
     else recorder.disconnect()
+  }
+
+  /**
+   * Where the mix goes into the first of the master's limiters that turns it up (Auto gain on, not switched off),
+   * if one does: with two of them, what the first adds is in no take either.
+   */
+  private mixBeforeAutoGain(): AudioNode | null {
+    const master = this.engine.master
+    const inserts = master.inserts
+    for (let index = 0; index < inserts.length; index += 1) {
+      const device = inserts[index]
+      const lifts =
+        device.id === MASTER_LIMITER &&
+        !device.bypass &&
+        LIMITER_AUTO_GAIN in device.params &&
+        device.getParam(LIMITER_AUTO_GAIN) > 0
+      // The fader feeds the first of the master's inserts.
+      if (lifts) return index === 0 ? master.input : inserts[index - 1].output
+    }
+    return null
   }
 
   /** Whether takes are recorded after the input's effects and level (the default) or as the input comes in. */
@@ -1910,34 +3263,117 @@ export class LiveEngine {
     }
   }
 
-  /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
+  /** Points whatever listens to the live input at it, as its devices and what is made of them now stand. */
   private tapInput(): void {
     // The input's keep buffer hears it the way takes do.
     this.tapKeepInput()
+    this.tapSing()
+    this.tapModeEars()
+    this.sendSecond()
+    this.tapTake()
+    this.holdKeep()
+  }
+
+  /**
+   * Points the take recorder at what takes are recorded from: the live input,
+   * after its effects and level or straight off the input format, or the
+   * Keys. A recording under way goes over with it: the layer in hand ends
+   * here, and the next is placed by the other's own delay.
+   */
+  private tapTake(): void {
+    const from = this.takeSource
+    if (from !== this.takenFrom) {
+      this.takenFrom = from
+      this.loopRecorderValue?.retake()
+    }
     const recorder = this.takeRecorder
     if (!recorder) return
-    const format = this.inputFormat
-    if (!format) recorder.disconnect()
-    else recorder.connect(this.recordWetValue ? this.input.strip.fader : format.output)
+    const dry = this.inputDry
+    if (from === 'keys') recorder.connect(this.synth.strip.fader)
+    else if (!dry) recorder.disconnect()
+    else recorder.connect(this.recordWetValue ? this.input.strip.fader : dry)
+  }
+
+  /**
+   * The live input as it comes in, ahead of its effects, level and monitor
+   * switch: its devices, each through its own channels, where they meet.
+   * Null while no device plays in.
+   */
+  private get inputDry(): AudioNode | null {
+    return this.inputFormat || this.second ? this.inputJoin : null
   }
 
   /** Puts a source where the live input goes: the input format, then the input track, with the recorders on it. */
   private routeInput(source: AudioNode, mode: InputMode): void {
     this.inputModeValue = mode
     this.inputFormat = new InputFormat(this.context, source, mode)
-    this.input.attach(this.inputFormat.output)
+    this.joinInput(this.inputFormat.output)
     this.tapInput()
   }
 
+  /** Brings a device's pair to where the input's devices meet, which the input track plays. */
+  private joinInput(pair: AudioNode): void {
+    const join = (this.inputJoin ??= this.context.createGain())
+    pair.connect(join)
+    if (this.input.source !== join) this.input.attach(join)
+  }
+
+  /** Takes the input off its track once no device is left playing in. */
+  private leaveInput(): void {
+    if (this.inputFormat || this.second) return
+    // An engine taken down before this one (a render that fails lets go of its own) took the input's strip with it.
+    if (!this.renderer.isDisposed) this.input.detach()
+    // The track unwired the meeting point from all that listened to it: the next device meets at a new one,
+    // which whatever records the input is pointed at afresh.
+    this.inputJoin = null
+  }
+
   private dropInput(): void {
-    this.input.detach()
-    this.inputMeter?.disconnect()
+    this.inputMeter?.splitter.disconnect()
     this.inputMeter = null
     // The format lets go of its source, which is all a node of somebody else's needs.
     this.inputFormat?.dispose()
     this.inputFormat = null
     this.inputNode = null
     this.stopInputStream()
+    this.leaveInput()
+  }
+
+  private dropSecondInput(): void {
+    const second = this.second
+    if (!second) return
+    this.second = null
+    second.meter?.splitter.disconnect()
+    second.trim.disconnect()
+    second.toChannel.disconnect()
+    second.toLimiter.disconnect()
+    second.format.dispose()
+    closeMicrophone(second.stream)
+  }
+
+  /** Points the second device's way past the effects at the master's limiter as the chain now stands. */
+  private placeVoiceOver(): void {
+    const second = this.second
+    if (!second) return
+    const into = this.pastMasterEffects()
+    if (second.limiterIn === into) return
+    second.toLimiter.disconnect()
+    second.toLimiter.connect(into)
+    second.limiterIn = into
+  }
+
+  /**
+   * Where sound goes in to pass everything on the master but its limiter:
+   * its plate, the vibe's medium, the Tone filter and the effects added to
+   * it all come first. The last limiter there; with none (the person took
+   * it off) the master's way out, so a voice over is heard all the same.
+   */
+  private pastMasterEffects(): AudioNode {
+    const inserts = this.engine.master.inserts
+    for (let index = inserts.length - 1; index >= 0; index -= 1) {
+      if (inserts[index].id === MASTER_LIMITER) return inserts[index].input
+    }
+    return this.engine.master.destinationNode
   }
 
   /** What the context reports about its own buffering. */
@@ -1983,7 +3419,8 @@ export class LiveEngine {
   measureRoundTripLatency(
     options: Omit<MeasureRoundTripOptions, 'context' | 'input'> = {},
   ): Promise<RoundTripMeasurement> {
-    const source = this.input.source
+    // The first device alone: a second one hears the chirps too, at a delay of its own.
+    const source = this.inputFormat?.output
     if (!source) return Promise.reject(new Error('Enable the live input before measuring'))
     return measureRoundTrip({ context: this.context, input: source, ...options })
   }
@@ -1992,7 +3429,7 @@ export class LiveEngine {
     const stream = this.inputStream
     if (!stream) return
     this.inputStream = null
-    for (const track of stream.getTracks()) track.stop()
+    closeMicrophone(stream)
   }
 
   // Decodes an audio file with the browser's decoder and keeps the result:
@@ -2045,19 +3482,123 @@ export class LiveEngine {
     if (this.instrumentSampleId === sampleId) this.instrumentSampleId = null
   }
 
-  /** Auditions a loaded sample through the audition core's single sample voice, straight into the master. */
-  playSample(sampleId: number): void {
+  /**
+   * Plays a loaded sample once, into the master.
+   *
+   * `atPreviewVolume` is a sound being heard before it is used (a row of the browser): it sounds
+   * at the preview level and follows it, all of it however long it is, from `fromSec` into it,
+   * and `onEnded` is called when it has played out, not when it is stopped. It plays from a
+   * source of its own, with a gain made at its level before it sounds: a gain that has been set
+   * before, set again as a sound starts, lands a frame late on some blocks in Chromium, and that
+   * frame of a quiet preview was heard at the level before, as a click.
+   *
+   * Left out, the sound is the brush heard while a stroke is painted: the audition core's single
+   * sample voice plays it from its start as loud as a stroke of it, which is what painting with
+   * it is to sound like, and as much of it as the voice holds.
+   */
+  playSample(
+    sampleId: number,
+    {
+      atPreviewVolume = false,
+      fromSec = 0,
+      onEnded,
+    }: { atPreviewVolume?: boolean; fromSec?: number; onEnded?: () => void } = {},
+  ): void {
     const loaded = this.sample(sampleId)
     if (!loaded) return
+    // One sample is auditioned at a time, whichever of the two plays it.
+    if (atPreviewVolume) {
+      if (this.sampleEnd !== null) this.stopVoice()
+      this.hearSample(sampleId, loaded.buffer, fromSec, onEnded)
+      return
+    }
+    this.stopHeard()
     if (this.voiceSampleId !== sampleId) {
       loadSampleIntoInstrument(this.audition, loaded.buffer)
       this.voiceSampleId = sampleId
     }
     playInstrumentSample(this.audition)
+    // The voice plays it once and does not say when it is done.
+    this.dropSampleEnd()
+    this.sampleEnd = setTimeout(() => {
+      this.sampleEnd = null
+      this.auditionEnded()
+    }, auditionSeconds(loaded.buffer) * 1000)
+    this.foundLevel.auditionBegan()
+  }
+
+  /**
+   * A row of the browser, from `fromSec` into its sound. From its first frame the sound is at
+   * the preview level at once, its attack as it was made. From anywhere inside it the sound
+   * comes up from nothing in a few milliseconds: a sound cut into where it is loud would click.
+   */
+  private hearSample(sampleId: number, buffer: AudioBuffer, fromSec: number, onEnded?: () => void): void {
+    this.stopHeard()
+    const durationSec = buffer.duration
+    const from = Number.isFinite(fromSec) ? Math.min(Math.max(fromSec, 0), durationSec) : 0
+    const now = this.context.currentTime
+    const source = this.context.createBufferSource()
+    const gain = this.context.createGain()
+    const level = this.previewLevelValue
+    const rises = from > 0
+    gain.gain.value = rises ? 0 : level
+    if (rises) gain.gain.setTargetAtTime(level, now, PREVIEW_LEVEL_GLIDE_SEC)
+    source.buffer = buffer
+    source.connect(gain)
+    gain.connect(this.engine.master.input)
+    const playing: HeardSample = {
+      sampleId,
+      source,
+      gain,
+      glide: { from: rises ? 0 : level, to: level, at: now },
+      fromSec: from,
+      at: now,
+      durationSec,
+    }
+    source.onended = () => {
+      if (this.heard !== playing) return
+      this.heard = null
+      gain.disconnect()
+      this.auditionEnded()
+      onEnded?.()
+    }
+    this.heard = playing
+    this.foundLevel.auditionBegan()
+    source.start(0, from)
+  }
+
+  /**
+   * Where the row being heard stands: which sound, how far into it the play is, and how long
+   * it is. Null with no row sounding; the brush heard while painting is not one.
+   */
+  heardPosition(): HeardPosition | null {
+    const playing = this.heard
+    if (!playing) return null
+    const atSec = playing.fromSec + Math.max(0, this.context.currentTime - playing.at)
+    return { sampleId: playing.sampleId, atSec: Math.min(atSec, playing.durationSec), durationSec: playing.durationSec }
   }
 
   stopSample(): void {
+    this.stopVoice()
+    this.stopHeard()
+    this.auditionEnded()
+  }
+
+  private stopVoice(): void {
     stopInstrumentSample(this.audition)
+    this.dropSampleEnd()
+  }
+
+  private stopHeard(): void {
+    const playing = this.heard
+    if (!playing) return
+    this.heard = null
+    this.fadeAway(playing)
+  }
+
+  private dropSampleEnd(): void {
+    if (this.sampleEnd !== null) clearTimeout(this.sampleEnd)
+    this.sampleEnd = null
   }
 
   /**
@@ -2085,12 +3626,26 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.metronome?.stop()
     this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()
     this.keepBufferValue?.dispose()
     this.keepInputBufferValue?.dispose()
     this.keepInputRecorder?.dispose()
+    this.singRecorderValue?.dispose()
+    for (const voice of this.recordVoices.values()) void voice.then((made) => made.dispose()).catch(() => {})
+    this.recordVoices.clear()
+    for (const ear of this.modeEars.values()) {
+      if (ear.tapped) this.engine.master.removeTap(ear.recorder.node)
+      ear.recorder.dispose()
+    }
+    this.modeEars.clear()
+    this.modeEarsMaking.clear()
+    for (const head of this.reelHeads.values()) void head.then((made) => made.dispose()).catch(() => {})
+    this.reelHeads.clear()
+    void this.callVoiceValue?.voice.then((voice) => voice?.dispose())
+    this.callVoiceValue = null
     if (this.keepTapped && this.keepRecorder) this.engine.master.removeTap(this.keepRecorder.node)
     this.keepRecorder?.dispose()
     for (const { bridge } of this.standIns.values()) bridge.stop()
@@ -2099,8 +3654,12 @@ export class LiveEngine {
     this.standInHeads = null
     for (const { track } of this.standInTails.values()) track.dispose()
     this.standInTails.clear()
+    this.dropSecondInput()
     this.dropInput()
     this.stopPreview()
+    this.stopHeard()
+    this.dropSampleEnd()
+    this.foundLevel.dispose()
     for (const { timer } of this.syncs.values()) clearTimeout(timer)
     this.syncs.clear()
     this.stopFollowing()
@@ -2108,14 +3667,14 @@ export class LiveEngine {
     this.dropVibeRoomTimer()
     this.stopFollowingPlugins()
     this.stopFollowingTransport()
+    this.stopFollowingMaster()
     this.renderListeners.clear()
     this.arbiter.dispose()
     // The audition core is no track's, so the engine does not take it down;
-    // nor does a bus take down its inserts: the plate is this engine's to end,
-    // and the vibe's stage holds a device. Left alone each would keep its
+    // nor does a bus take down its inserts: the stages are this engine's to
+    // end, and the vibe's holds a device. Left alone each would keep its
     // memory for as long as the page lives, and every export builds them anew.
     this.audition.dispose()
-    this.plate.dispose()
     this.vibeStage.dispose()
     this.toneStage.dispose()
     this.engine.dispose()
@@ -2130,9 +3689,10 @@ export class LiveEngine {
 /**
  * Leaves `document` in a state the engine can render. An arrangement saved
  * without an instrument track or before the master had its limiter is given
- * them, and effects this build no longer has are taken out; a document that
- * still cannot be rendered, or that this app did not write, is replaced by an
- * empty arrangement and returned as text so the caller can keep it.
+ * them, and whatever it names that this build does not have is stood in for
+ * and stays in it; a document that still cannot be rendered, or that this app
+ * did not write, is replaced by an empty arrangement and returned as text so
+ * the caller can keep it.
  */
 function makePlayable(document: ScoreDocument, engine: Engine): string | null {
   if (bringUpToDate(document, engine.devices)) return null
@@ -2142,13 +3702,20 @@ function makePlayable(document: ScoreDocument, engine: Engine): string | null {
 }
 
 /**
- * Brings an arrangement written by an earlier build up to this one, in
- * place. False when it still cannot be rendered, or this app did not write it.
+ * Brings an arrangement written by another build up to this one, in place.
+ * One from an earlier build is given what a new one starts with. One from a
+ * later build keeps what this one does not have: its devices and presets as
+ * stand-ins in the registry (`standInForUnknown`), and the settings this
+ * build's devices have no parameter for beside them (`repairOps`), which a
+ * build that has the parameter takes back (`restoreOps`). None of it is an
+ * undo step. False when it still cannot be rendered, or this app did not
+ * write it.
  */
 function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolean {
   if (!isArrangementScore(document.score)) return false
+  standInForUnknown(document.score, devices)
   // Saved by an earlier build: it gets what a new one starts with (the instrument track, the master's limiter).
-  const upgrades = upgradeOps(document.score)
+  const upgrades = [...upgradeOps(document.score), ...restoreOps(document.score, devices)]
   if (upgrades.length > 0) {
     document.apply(
       { type: 'batch', ops: upgrades, label: 'Bring up to this build' },
@@ -2158,7 +3725,7 @@ function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolea
   const repairs = repairOps(document.score, devices)
   if (repairs.length > 0) {
     document.apply(
-      { type: 'batch', ops: repairs, label: 'Drop effects this build lacks' },
+      { type: 'batch', ops: repairs, label: 'Keep settings this build lacks' },
       { history: false },
     )
   }

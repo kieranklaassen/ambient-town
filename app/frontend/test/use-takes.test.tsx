@@ -25,6 +25,8 @@ afterEach(() => {
 })
 
 const UID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** The uid of an audio file: what a take kept from one goes by. */
+const FILE_UID = '9f86d081884c7d659a2feaa0c55ad015'
 
 function summary(number: number, overrides: Partial<TakeSummary> = {}): TakeSummary {
   return {
@@ -64,9 +66,51 @@ describe('a take’s uid', () => {
   it('is not given to a take this browser does not have', async () => {
     const { result } = await recorded(1)
     expect(await result.current.identify(takeSampleId(5))).toBeNull()
+    expect(await result.current.identifyAnew(takeSampleId(5))).toBeNull()
 
     await act(async () => void (await result.current.remove(takeSampleId(1))))
     expect(await result.current.identify(takeSampleId(1))).toBeNull()
+    expect(await result.current.identifyAnew(takeSampleId(1))).toBeNull()
+  })
+
+  it('is given anew in place of the one it had, and that is the one it keeps, on a later page of this browser too', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    const { result } = await recorded(1)
+    // Kept here from an audio file a session carried: it goes by that file's uid.
+    const carried = { name: 'Rain', durationSec: 1, channelCount: 1, sampleRate: 48_000, createdAt: 9, uid: FILE_UID }
+    let id = 0
+    await act(async () => {
+      id = await result.current.adopt(carried, tone(0.7))
+    })
+
+    const anew = await result.current.identifyAnew(id)
+    expect(anew).toEqual({ ...carried, id, uid: expect.stringMatching(UID) })
+    expect((await result.current.identify(id))?.uid).toBe(anew?.uid)
+    expect(await result.current.withUid(anew!.uid)).toBe(id)
+    expect(await result.current.withUid(FILE_UID)).toBeNull()
+    // It is the take it was: listed once, with its audio.
+    expect(result.current.takes.map((take) => take.id)).toEqual([takeSampleId(1), id])
+    expect((await result.current.audio(id))?.channels[0][0]).toBeCloseTo(0.7)
+
+    // One that has a UUID gets another.
+    const first = await result.current.identify(takeSampleId(1))
+    const second = await result.current.identifyAnew(takeSampleId(1))
+    expect(second?.uid).toMatch(UID)
+    expect(second?.uid).not.toBe(first?.uid)
+
+    const later = renderHook(() => useTakes())
+    await act(async () => void (await later.result.current.ready()))
+    expect(await later.result.current.withUid(anew!.uid)).toBe(id)
+    expect(await later.result.current.withUid(FILE_UID)).toBeNull()
+  })
+
+  it('is given anew for as long as the page where the store does not write it down', async () => {
+    vi.spyOn(MemoryTakeStore.prototype, 'identify').mockRejectedValue(new DOMException('No room', 'QuotaExceededError'))
+    const { result } = await recorded(1)
+
+    const anew = await result.current.identifyAnew(takeSampleId(1))
+    expect(anew?.uid).toMatch(UID)
+    expect((await result.current.identify(takeSampleId(1)))?.uid).toBe(anew?.uid)
   })
 })
 

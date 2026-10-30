@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { KIT_INSTRUMENTS, isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+
 import { CHORD_FEELS, DEFAULT_CHORDS, chordColours, chordRing } from '@/audio/chords'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 
 import { runTool } from '../run'
@@ -12,7 +15,7 @@ type Row = Record<string, any>
 // The playing tools only ask that audio has started: the notes go to the test host's log.
 const engine = {} as unknown as LiveEngine
 
-const C_MAJOR = { on: false, root: 0, rootName: 'C', scale: 'major' }
+const C_MAJOR = { on: false, root: 0, rootName: 'C', scale: 'major', tuning: 'equal' }
 
 async function call(host: TestHost, name: string, args: unknown = {}) {
   const outcome = await runTool(host, name, args, 'script')
@@ -409,6 +412,7 @@ describe('set_play_tools', () => {
       root: 2,
       rootName: 'D',
       scale: 'minor',
+      tuning: 'equal',
     })
     expect((await call(host, 'set_play_tools', { root: 9 })).scaleLock).toMatchObject({ root: 9, rootName: 'A', scale: 'minor' })
     expect((await call(host, 'set_play_tools', { scale: 'dorian' })).scaleLock).toMatchObject({ root: 9, scale: 'dorian' })
@@ -428,12 +432,80 @@ describe('set_play_tools', () => {
     expect(await call(host, 'set_play_tools', { latch: false, scaleLock: true, root: 2, scale: 'major' })).toEqual({
       latch: false,
       heldNotes: [],
-      scaleLock: { on: true, root: 2, rootName: 'D', scale: 'major' },
+      scaleLock: { on: true, root: 2, rootName: 'D', scale: 'major', tuning: 'equal' },
       computerKeys: true,
     })
     // C is not in D major; C sharp is.
     await call(host, 'note_on', { notes: [61, 60] })
     expect(host.log).toEqual(['note on 61', 'note on 59'])
+  })
+
+  describe('with a kit under the keys', () => {
+    it('says the scale lock leaves it alone, while the lock is on and the instrument is a kit', async () => {
+      expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
+      for (const kit of KIT_INSTRUMENTS) {
+        const host = createTestHost()
+        const other = host.page.instrumentId
+        expect(isKitInstrument(other)).toBe(false)
+        host.page.instrumentId = kit
+        // The lock is still on, for the instrument that comes after the kit: only what it does now is said.
+        expect((await call(host, 'set_play_tools', { scaleLock: true })).scaleLock, kit).toEqual({
+          ...C_MAJOR,
+          on: true,
+          skippedFor: 'a kit: its keys are drums',
+        })
+        // Off, there is nothing it skips.
+        expect('skippedFor' in (await call(host, 'set_play_tools', { scaleLock: false })).scaleLock, kit).toBe(false)
+        // Nor on any other instrument, where it is on and holds.
+        host.page.instrumentId = other
+        expect('skippedFor' in (await call(host, 'set_play_tools', { scaleLock: true })).scaleLock, kit).toBe(false)
+      }
+    })
+
+    it('says it with every answer that names the playing tools', async () => {
+      const host = createTestHost({ engine })
+      host.page.instrumentId = KIT_INSTRUMENTS[0]
+      await call(host, 'set_play_tools', { scaleLock: true })
+      const skipped = { on: true, skippedFor: 'a kit: its keys are drums' }
+      expect((await call(host, 'note_on', { notes: [61] })).scaleLock).toMatchObject(skipped)
+      expect((await call(host, 'note_off')).scaleLock).toMatchObject(skipped)
+      // And where the whole session is read, before audio has started too.
+      const quiet = createTestHost()
+      quiet.page.instrumentId = KIT_INSTRUMENTS[0]
+      await call(quiet, 'set_play_tools', { scaleLock: true })
+      expect((await call(quiet, 'get_state')).playing.scaleLock).toMatchObject(skipped)
+      quiet.page.instrumentId = 'grain-synth'
+      expect('skippedFor' in (await call(quiet, 'get_state')).playing.scaleLock).toBe(false)
+    })
+
+    it('plays every key of a kit as it is with the lock on: a drum on a key outside the scale can be played', async () => {
+      for (const kit of KIT_INSTRUMENTS) {
+        const host = createTestHost({ engine })
+        const other = host.page.instrumentId
+        host.page.instrumentId = kit
+        await call(host, 'set_play_tools', { scaleLock: true })
+        expect(host.noteRouter.lock, kit).toBeNull()
+        // C sharp is not in C major, and is a drum of its own.
+        await call(host, 'note_on', { notes: [61] })
+        await call(host, 'note_off')
+        expect(host.log, kit).toEqual(['note on 61', 'note off 61'])
+        // A key set under the kit does not lock it either.
+        await call(host, 'set_play_tools', { root: 2, scale: 'minor' })
+        expect(host.noteRouter.lock, kit).toBeNull()
+
+        // The lock was on all along: an instrument with pitches for keys is held to the key again once the page is drawn with it.
+        host.page.instrumentId = other
+        await host.settle()
+        expect(host.noteRouter.lock, kit).toEqual({ root: 2, scale: 'minor' })
+        host.log.length = 0
+        await call(host, 'note_on', { notes: [61] })
+        expect(host.log, kit).toEqual(['note on 60'])
+        // And a kit put under the keys while the lock is on is let go by it.
+        host.page.instrumentId = kit
+        await host.settle()
+        expect(host.noteRouter.lock, kit).toBeNull()
+      }
+    })
   })
 
   it('shows up in get_state', async () => {
@@ -447,7 +519,7 @@ describe('set_play_tools', () => {
 
   it('wants something to set', async () => {
     const host = createTestHost()
-    expect(await refusal(host, 'set_play_tools')).toBe('Give latch, scaleLock, computerKeys, root or scale.')
+    expect(await refusal(host, 'set_play_tools')).toBe('Give latch, scaleLock, computerKeys, root, scale or tuning.')
   })
 
   it('turns the person\'s computer keyboard off and on: its letters are shortcuts, or notes', async () => {
@@ -466,13 +538,77 @@ describe('set_play_tools', () => {
     expect(host.log).toEqual(['note on 60'])
   })
 
-  it('refuses a key or a scale there is none of', async () => {
+  it('refuses a key, a scale or a tuning there is none of', async () => {
     const host = createTestHost()
-    for (const args of [{ root: 12 }, { root: -1 }, { root: 1.5 }, { scale: 'blues' }, { latch: 'on' }, { scaleLock: 1 }]) {
+    for (const args of [
+      { root: 12 },
+      { root: -1 },
+      { root: 1.5 },
+      { scale: 'blues' },
+      { latch: 'on' },
+      { scaleLock: 1 },
+      { tuning: 'werckmeister' },
+      { tuning: 'Just' },
+    ]) {
       expect(await refusal(host, 'set_play_tools', args)).toContain('do not fit set_play_tools')
     }
     expect(host.page.scale).toEqual({ root: 0, scale: 'major' })
     expect(host.page.latch).toBe(false)
+    expect(host.arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('sets the tuning, answers with it beside the root and the scale, and undoes it', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'set_play_tools', { tuning: 'just' })).scaleLock).toEqual({ ...C_MAJOR, tuning: 'just' })
+    expect(host.arrangement.snapshot.tuning).toBe('just')
+    // The keys are tuned in it, on the root of the key.
+    expect(host.keyTuning()).toEqual({ tuning: 'just', root: 0 })
+    expect((await call(host, 'get_state')).playing.scaleLock).toMatchObject({ tuning: 'just' })
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('sets a gamelan or maqam tuning\'s own scale, and keeps the root', async () => {
+    const host = createTestHost()
+    await call(host, 'set_play_tools', { root: 2 })
+    expect((await call(host, 'set_play_tools', { tuning: 'slendro' })).scaleLock).toMatchObject({
+      root: 2,
+      scale: 'major-pentatonic',
+      tuning: 'slendro',
+    })
+    // A root given beside the tuning keeps the scale the tuning brings; a scale given beside it wins.
+    expect((await call(host, 'set_play_tools', { tuning: 'bayati', root: 7 })).scaleLock).toMatchObject({
+      root: 7,
+      scale: 'minor',
+      tuning: 'bayati',
+    })
+    expect((await call(host, 'set_play_tools', { tuning: 'rast', scale: 'dorian' })).scaleLock).toMatchObject({
+      root: 7,
+      scale: 'dorian',
+      tuning: 'rast',
+    })
+    // Each of those calls was one undo step: tuning, root and scale go back together.
+    await call(host, 'undo')
+    expect((await call(host, 'get_state')).playing.scaleLock).toMatchObject({ root: 7, scale: 'minor', tuning: 'bayati' })
+    await call(host, 'undo')
+    expect((await call(host, 'get_state')).playing.scaleLock).toMatchObject({ root: 2, scale: 'major-pentatonic', tuning: 'slendro' })
+  })
+
+  it('tunes against the chord the loop plays, and never on a kit', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_play_tools', { tuning: 'by-ear' })
+    await call(host, 'set_chords', { degrees: [1, 4, 0, 3], playing: true })
+    // The loop is on its first chord, D minor: ii of C.
+    expect(host.keyTuning()).toEqual({ tuning: 'by-ear', root: 0, chordRoot: 2 })
+    const kit = KIT_INSTRUMENTS[0]
+    host.page.instrumentId = kit
+    expect(host.keyTuning()).toEqual({ tuning: 'equal', root: 0 })
+    // What else sounds is still judged in the piece's tuning, against the loop's chord, kit or not.
+    expect(host.soundTuning()).toEqual({ tuning: 'by-ear', root: 0, chordRoot: 2 })
+    // A factory sound here plays as written; a sound only uploaded is judged against the piece's root.
+    expect(host.soundTuning(FACTORY_SAMPLES[0].id)).toEqual({ tuning: 'equal', root: 0 })
+    expect(host.soundTuning(999_999)).toEqual({ tuning: 'by-ear', root: 0 })
+    expect((await call(host, 'set_play_tools', { latch: false })).scaleLock).toMatchObject({ tuning: 'by-ear' })
   })
 })
 
@@ -528,6 +664,16 @@ describe('get_chords', () => {
     await call(host, 'set_chords', { playing: true })
     host.page.chordStep = 2
     expect(await call(host, 'get_chords')).toMatchObject({ playing: true, sounding: 2, target: 2 })
+  })
+
+  it('names a held chord with the notes it sounds with, which are not the ones it has in the loop', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_chords', { colour: 2 })
+    const looped = await call(host, 'get_chords')
+    expect(looped.chords[1].name).toBe('Em7/D: D2 E3 G4 B4')
+    const held = await call(host, 'set_chords', { hold: 1 })
+    expect(held.hold).toBe(1)
+    expect(held.chords[1].name).toBe('Em7/B: B1 E3 G4 D5')
   })
 
   it('refuses a place that is not one of the four', async () => {
@@ -674,6 +820,25 @@ describe('set_chords', () => {
   it('sets the chords up and starts them in one call', async () => {
     const host = createTestHost({ engine })
     expect(await call(host, 'set_chords', { octave: 4, playing: true })).toMatchObject({ octave: 4, playing: true })
+  })
+
+  it('starts them on the chords it set up: the page has drawn those before the loop strikes its first chord', async () => {
+    const host = createTestHost({ engine })
+    // As the page is: its chord player plays the chords of the last time it was drawn, and a tool that waits has it drawn again.
+    let drawn = host.state().chords
+    const settle = host.settle
+    host.settle = async () => {
+      await settle()
+      drawn = host.state().chords
+    }
+    const startedOn: number[][] = []
+    const setChordsPlaying = host.setChordsPlaying
+    host.setChordsPlaying = (playing) => {
+      if (playing) startedOn.push([...drawn.degrees, drawn.octave])
+      setChordsPlaying(playing)
+    }
+    await call(host, 'set_chords', { degrees: [3, 4, 5, 0], octave: 4, playing: true })
+    expect(startedOn).toEqual([[3, 4, 5, 0, 4]])
   })
 
   it('cannot play them before audio has started, and then changes nothing', async () => {

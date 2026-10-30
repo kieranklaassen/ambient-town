@@ -51,6 +51,8 @@ const SAME_AS: Record<string, string> = {
   vst: 'plug',
   vst3: 'plug',
   keyboard: 'key',
+  unshare: 'share',
+  collaborate: 'share',
 }
 
 /** A word without its ending, so that record, records, recorded and recording are one word. */

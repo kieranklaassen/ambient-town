@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, loadSoundPacks, packSamples } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
+import { wayTakeUrl } from '@/audio/way-takes'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { DEFAULT_BARS, setFieldBars } from '@/audio/tempo'
 
@@ -58,6 +59,19 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('https://other.example/rails/blob', 'https://app.example')).toBe(false)
   })
 
+  it('allows a path from the root, and none that a browser reads as another site', () => {
+    for (const origin of ['https://app.example', '', 'null']) {
+      expect(isAllowedSampleUrl('/rails/active_storage/blobs/xyz', origin)).toBe(true)
+      expect(isAllowedSampleUrl('/samples/a\\b.wav', origin)).toBe(true)
+      expect(isAllowedSampleUrl('//evil.example/a.wav', origin)).toBe(false)
+      // To a browser a backslash is a slash, and a tab or a line break is not there at all.
+      expect(isAllowedSampleUrl('/\\evil.example/a.wav', origin)).toBe(false)
+      expect(isAllowedSampleUrl('/\t/evil.example/a.wav', origin)).toBe(false)
+      expect(isAllowedSampleUrl('/\n/evil.example/a.wav', origin)).toBe(false)
+      expect(isAllowedSampleUrl('/\r\\evil.example/a.wav', origin)).toBe(false)
+    }
+  })
+
   it('allows the url of a take, and nothing that only looks like one', () => {
     const url = takeUrl(takeSampleId(1))
     expect(isAllowedSampleUrl(url)).toBe(true)
@@ -99,6 +113,23 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('made:glass-pad')).toBe(false)
     expect(isAllowedSampleUrl(`made://evil.example/${sampleId}`)).toBe(false)
     expect(parseSampleDrag(serializeSampleDrag({ sampleId, name: 'x', url: 'made:7' }))).toBeNull()
+  })
+
+  it('allows a pass of a made sound played a way, and no made url that only looks like one', () => {
+    const url = madeSoundUrl(MADE_SAMPLE_ID_BASE + 3)
+    const pass = wayTakeUrl(url, { way: 'rising', seed: 5, far: 50, take: 2 })
+    expect(pass).toBe('made:2000000003@rising@5@50@2')
+    expect(isAllowedSampleUrl(pass)).toBe(true)
+    expect(isAllowedSampleUrl(wayTakeUrl(url, { way: 'rising', seed: -7, far: 100, take: 0 }))).toBe(true)
+
+    // Not a pass as a pass is written, or of no made sound.
+    expect(isAllowedSampleUrl(`${url}@x`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@rising@5@50`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@rising@5@50@2@1`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@rising@5@101@2`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@Rising@5@50@2`)).toBe(false)
+    expect(isAllowedSampleUrl('made:7@rising@5@50@2')).toBe(false)
+    expect(isAllowedSampleUrl(`made://evil.example/${MADE_SAMPLE_ID_BASE}@rising@5@50@2`)).toBe(false)
   })
 })
 
@@ -251,6 +282,31 @@ describe('strokeAcross', () => {
 
   it('is cut at the end of the piece when its sound is longer', () => {
     expect(strokeAcross(sample, [], 2, LOOP_LENGTH_SEC * 3)!.durationSec).toBe(LOOP_LENGTH_SEC)
+  })
+
+  it('lays a sound that keeps time and ends once, from the start: a fill or a rise does not come round inside it', () => {
+    const banked = (number: number) => FACTORY_SAMPLES.find((entry) => entry.sound.number === number)!
+    const of = (number: number) => ({ sampleId: banked(number).id, name: banked(number).name, url: banked(number).url })
+    for (const number of [437, 471]) {
+      const once = strokeAcross(of(number), [], 2, 2)!
+      expect(once, String(number)).toMatchObject({ startSec: 0, durationSec: 2, sourceDurationSec: 2, offsetSec: 0, row: 0 })
+      expect(clipRepeats(once), String(number)).toBe(1)
+      // It needs rows free only for as long as it is: a stroke further on in the top rows is not in its way.
+      expect(strokeAcross(of(number), [lying(0, 2, 8)], 2, 2)!.row, String(number)).toBe(0)
+      expect(strokeAcross(of(number), [lying(0, 2, 1)], 2, 2)!.row, String(number)).toBe(2)
+      // Longer than the piece, it is cut at the end like any sound.
+      expect(strokeAcross(of(number), [], 2, LOOP_LENGTH_SEC * 3)!.durationSec, String(number)).toBe(LOOP_LENGTH_SEC)
+      // Not read yet, it is laid across and ends with its sound once that is read.
+      const unread = strokeAcross(of(number), [], 2, null)!
+      expect(unread.durationSec, String(number)).toBe(LOOP_LENGTH_SEC)
+      expect(applySourceDuration(unread, 2).durationSec, String(number)).toBe(2)
+    }
+    // The groove beside them comes round across the whole piece, and so does a single hit.
+    for (const number of [401, 451]) {
+      const across = strokeAcross(of(number), [], 2, 2)!
+      expect(across.durationSec, String(number)).toBe(LOOP_LENGTH_SEC)
+      expect(clipRepeats(across), String(number)).toBe(LOOP_LENGTH_SEC / 2)
+    }
   })
 
   it('lands on the first rows nothing lies on anywhere along the piece', () => {

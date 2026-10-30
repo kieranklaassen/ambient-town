@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import type { AppPrivacyStatus } from '@/pages/live/app-privacy'
+import type { AppUpdateStatus } from '@/pages/live/app-update'
 import { presetKey } from '@/pages/live/pick-prefs'
+import { ServerError } from '@/pages/live/saved-sessions'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import { SNAP_SEC, createSampleRegion } from '@/pages/live/timeline-model'
@@ -49,12 +52,26 @@ describe('get_state', () => {
       placedSec: 0,
       tapeSpeed: 1,
       loop: true,
+      loopBrace: null,
       bpm: 120,
       bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
       pass: 1,
       seed: 1,
       snapSec: SNAP_SEC,
+      // Read by time, as every piece starts: four four underneath, and a grid that is not drawn.
+      time: {
+        by: 'time',
+        signature: '4/4',
+        barBeats: 4,
+        bars: 16,
+        mostBars: 256,
+        bpm: 120,
+        grid: { step: '1/4', triplets: false, snap: true, label: '1/4', drawn: false },
+        click: false,
+        snapSec: SNAP_SEC,
+        landsOn: true,
+      },
       follow: 'on',
       zoom: 1,
       markers: [],
@@ -98,8 +115,10 @@ describe('get_state', () => {
     })
     expect(state.view).toEqual({
       theme: 'graphite',
+      plates: 'studio',
       browser: { mode: 'samples', tab: 'factory' },
       previewMode: true,
+      previewVolumeDb: 0,
       infoView: true,
       stripView: 'chain',
       mixer: false,
@@ -108,12 +127,14 @@ describe('get_state', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      randomizeOpen: true,
       focus: false,
       focusBar: 'hand',
       fullScreen: false,
       shortcutsOpen: false,
       browserCols: 12,
-      deviceRows: 7,
+      // A chain is as tall as the mix.
+      deviceRows: 18,
     })
   })
 
@@ -238,6 +259,60 @@ describe('get_state', () => {
     }
   })
 
+  it('says how the app’s update stands only in a desktop app that updates itself', async () => {
+    const host = createTestHost()
+    // A browser, and an app with no updater: the key is not there at all.
+    expect(await call(host, 'get_state')).not.toHaveProperty('appUpdate')
+
+    host.page.appUpdate = 'asking'
+    expect((await call(host, 'get_state')).appUpdate).toEqual({ updater: true, asking: true })
+
+    host.page.appUpdate = {
+      current: { version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+      canInstall: false,
+      automatic: true,
+      state: 'available',
+      update: { version: '0.1.0', commit: 'a1b2c3d', publishedAt: '2026-10-14T12:00:00.000Z', page: 'https://ambient.town/download', needed: false },
+      error: null,
+      checkedAt: '2026-10-14T12:30:00.000Z',
+    }
+    const { appUpdate } = await call(host, 'get_state')
+    // The state, this copy, the newer build and its page, and whether it can be put in from here.
+    expect(appUpdate).toMatchObject({
+      updater: true,
+      state: 'available',
+      thisCopy: { name: 'Ambient Town 0.1.0 (975fef5)' },
+      newer: { name: 'Ambient Town 0.1.0 (a1b2c3d)', page: 'https://ambient.town/download' },
+      canInstall: false,
+    })
+    expect(agentTool('get_state')!.description).toContain('restarting to put one in is the person\'s')
+  })
+
+  it('says what the Mac allows the app only in the Mac app', async () => {
+    const host = createTestHost()
+    // A browser, and the app anywhere but on a Mac: the key is not there at all.
+    expect(await call(host, 'get_state')).not.toHaveProperty('appPermissions')
+
+    host.page.appPermissions = 'asking'
+    expect((await call(host, 'get_state')).appPermissions).toEqual({ mac: true, asking: true })
+
+    host.page.appPermissions = { microphone: 'refused', files: 'refused', error: null }
+    const { appPermissions } = await call(host, 'get_state')
+    // How each stands, what the tool's press for it would do, and that reopening is the person's.
+    expect(appPermissions).toMatchObject({
+      mac: true,
+      microphone: { state: 'refused', press: 'opens System Settings' },
+      fullDiskAccess: { state: 'refused', press: 'opens System Settings' },
+    })
+    expect(appPermissions.reopen).toContain('the person\'s alone')
+    // Reading the state asks the app for nothing.
+    expect(host.log).toEqual([])
+    // The answer itself names the tool that asks: get_state's own words go out with every turn and say nothing of it.
+    expect(appPermissions.microphone.note).toContain('ask_app_permission with permission "microphone"')
+    expect(appPermissions.fullDiskAccess.note).toContain('ask_app_permission with permission "files"')
+    expect(agentTool('get_state')!.description).not.toContain('appPermissions')
+  })
+
   it('changes nothing', async () => {
     const host = createTestHost()
     const before = JSON.stringify(host.page)
@@ -345,6 +420,44 @@ describe('set_theme', () => {
   })
 })
 
+describe('set_plate_look', () => {
+  it('switches between the studio look and the flat one, and says which is in use', async () => {
+    const host = createTestHost()
+    expect(host.page.plateLook).toBe('studio')
+    expect(await call(host, 'set_plate_look', { look: 'flat' })).toEqual({ look: 'flat' })
+    expect(host.page.plateLook).toBe('flat')
+    expect(await call(host, 'set_plate_look', { look: 'studio' })).toEqual({ look: 'studio' })
+    expect(host.page.plateLook).toBe('studio')
+  })
+
+  it('refuses a look the app does not have', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_plate_look', { look: 'glass' })).toContain('look')
+    expect(host.page.plateLook).toBe('studio')
+  })
+
+  it('says the plates are flat where studio is picked and the browser has no WebGL to draw it with', async () => {
+    const host = createTestHost({ studioDrawn: false })
+    const before = (await call(host, 'get_state')) as { view: { plates: string; platesDrawn?: string } }
+    expect(before.view.plates).toBe('studio')
+    expect(before.view.platesDrawn).toBe('flat')
+    const flat = await call(host, 'set_plate_look', { look: 'flat' })
+    expect(flat).toEqual({ look: 'flat' })
+    expect(((await call(host, 'get_state')) as typeof before).view.platesDrawn).toBeUndefined()
+    const studio = (await call(host, 'set_plate_look', { look: 'studio' })) as { look: string; drawn?: string; note?: string }
+    expect(studio.look).toBe('studio')
+    expect(studio.drawn).toBe('flat')
+    expect(studio.note).toContain('WebGL')
+  })
+
+  it('leaves platesDrawn out where the plates are drawn as picked', async () => {
+    const host = createTestHost()
+    const state = (await call(host, 'get_state')) as { view: Record<string, unknown> }
+    expect(state.view.plates).toBe('studio')
+    expect('platesDrawn' in state.view).toBe(false)
+  })
+})
+
 describe('set_layout', () => {
   it('shows another list in the browser and keeps the tab', async () => {
     const host = createTestHost()
@@ -368,7 +481,7 @@ describe('set_layout', () => {
 
   it('sizes one pane and leaves the other as it was', async () => {
     const host = createTestHost()
-    expect(await call(host, 'set_layout', { browserCols: 20 })).toMatchObject({ browserCols: 20, deviceRows: 7 })
+    expect(await call(host, 'set_layout', { browserCols: 20 })).toMatchObject({ browserCols: 20, deviceRows: 18 })
     expect(await call(host, 'set_layout', { deviceRows: 10 })).toMatchObject({ browserCols: 20, deviceRows: 10 })
     expect(host.page.panes).toEqual({ browserCols: 20, deviceRows: 10 })
   })
@@ -397,7 +510,7 @@ describe('set_layout', () => {
     ]) {
       expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
     }
-    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 18 })
   })
 
   it('refuses a list or a tab the browser does not have', async () => {
@@ -455,17 +568,23 @@ describe('set_layout', () => {
     expect(await call(host, 'set_layout', { focus: true })).toMatchObject({ focus: true, mixer: false })
   })
 
-  it('keeps a height for each view of the bottom bar', async () => {
+  it('keeps one height for the chain and the mix of the bottom bar, and another for the perform deck', async () => {
     const host = createTestHost()
-    // The mix opens taller than the chain: its faders want the room.
-    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 13 })
+    // The chain is as tall as the mix, so the bar does not jump from one to the other.
+    expect(await call(host, 'get_state')).toMatchObject({ view: { stripView: 'chain', deviceRows: 18 } })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 18 })
+    // A height set on the mix is the chain's too,
     expect(await call(host, 'set_layout', { deviceRows: 16 })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
-    expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 7 })
-    // A height given with a view is that view's.
+    expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 16 })
+    // and one given with the chain is the mix's.
     expect(await call(host, 'set_layout', { stripView: 'chain', deviceRows: 9 })).toMatchObject({ deviceRows: 9 })
-    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
-    expect(await call(host, 'set_layout', { stripView: 'chain', deviceRows: 5 })).toMatchObject({ stripView: 'chain', deviceRows: 5 })
-    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ deviceRows: 16 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 9 })
+    // The perform deck has its own: it starts at its twenty, and a height given with it is the deck's alone.
+    expect(await call(host, 'set_layout', { stripView: 'perform' })).toMatchObject({ stripView: 'perform', deviceRows: 20 })
+    expect(await call(host, 'set_layout', { stripView: 'perform', deviceRows: 12 })).toMatchObject({ deviceRows: 12 })
+    expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 9 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 9 })
+    expect(await call(host, 'set_layout', { stripView: 'perform' })).toMatchObject({ deviceRows: 12 })
   })
 
   it('opens and closes the shortcut sheet', async () => {
@@ -482,6 +601,21 @@ describe('set_layout', () => {
     expect(host.page.previewMode).toBe(false)
     expect((await call(host, 'set_layout', { browserMode: 'presets' })).previewMode).toBe(false)
     expect((await call(host, 'set_layout', { previewMode: true })).previewMode).toBe(true)
+  })
+
+  it('sets the browser\u2019s preview volume, inside the fader\u2019s travel, and leaves it alone when not named', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).view.previewVolumeDb).toBe(0)
+    expect((await call(host, 'set_layout', { previewVolumeDb: -12.5 })).previewVolumeDb).toBe(-12.5)
+    expect(host.page.previewVolumeDb).toBe(-12.5)
+    expect((await call(host, 'set_layout', { browserMode: 'presets' })).previewVolumeDb).toBe(-12.5)
+    // The foot of the fader is silence, the head 6 dB over the sound as it was made.
+    expect((await call(host, 'set_layout', { previewVolumeDb: -60 })).previewVolumeDb).toBe(-60)
+    expect((await call(host, 'set_layout', { previewVolumeDb: 6 })).previewVolumeDb).toBe(6)
+    expect(await refusal(host, 'set_layout', { previewVolumeDb: 12 })).toContain('do not fit set_layout')
+    expect(await refusal(host, 'set_layout', { previewVolumeDb: -61 })).toContain('do not fit set_layout')
+    expect(await refusal(host, 'set_layout', { previewVolumeDb: 'loud' })).toContain('do not fit set_layout')
+    expect(host.page.previewVolumeDb).toBe(6)
   })
 
   it('hides and shows the info view, and leaves it alone when not named', async () => {
@@ -505,8 +639,10 @@ describe('set_layout', () => {
     })
     expect(view).toEqual({
       theme: 'water',
+      plates: 'studio',
       browser: { mode: 'samples', tab: 'local' },
       previewMode: true,
+      previewVolumeDb: 0,
       infoView: true,
       stripView: 'mix',
       mixer: true,
@@ -515,12 +651,13 @@ describe('set_layout', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      randomizeOpen: true,
       focus: false,
       focusBar: 'hand',
       fullScreen: false,
       shortcutsOpen: true,
       browserCols: 18,
-      deviceRows: 13,
+      deviceRows: 18,
     })
   })
 
@@ -567,7 +704,7 @@ describe('set_layout', () => {
     expect(await call(host, 'set_layout', { barOpen: false })).toMatchObject({ browserShown: false, barOpen: false })
     expect(host.page.barOpen).toBe(false)
     // Their sizes are kept for when they come back.
-    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 18 })
     expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ browserShown: false, barOpen: false })
     expect(await call(host, 'set_layout', { browserShown: true, barOpen: true })).toMatchObject({
       browserShown: true,
@@ -576,6 +713,16 @@ describe('set_layout', () => {
     for (const args of [{ browserShown: 'yes' }, { barOpen: 1 }]) {
       expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
     }
+  })
+
+  it('folds Randomize at the head of a sound\'s chain and opens it again, and leaves the bar as it is', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_layout', { randomizeOpen: false })).toMatchObject({ randomizeOpen: false, barOpen: true, stripView: 'chain' })
+    expect(host.page.randomizeOpen).toBe(false)
+    // Not named, it stays folded.
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ randomizeOpen: false })
+    expect(await call(host, 'set_layout', { randomizeOpen: true })).toMatchObject({ randomizeOpen: true, stripView: 'mix' })
+    expect(await refusal(host, 'set_layout', { randomizeOpen: 'folded' })).toContain('do not fit set_layout')
   })
 
   it('draws the page larger on a touch screen, and refuses where the page cannot be scaled', async () => {
@@ -621,7 +768,7 @@ describe('set_layout', () => {
       agentOpen: false,
     })
     // Only the pane that was named: the browser and the bottom bar keep their sizes.
-    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 18 })
     host.page.agentOpen = true
     expect((await call(host, 'set_layout', { agentCols: 12 })).agentOpen).toBe(true)
 
@@ -773,6 +920,248 @@ describe('get_picks and set_starred', () => {
     expect(await refusal(host, 'set_starred', { key: presetKey(plugin, 'Small'), on: true })).toMatch(
       /names no preset of a device/,
     )
+  })
+})
+
+describe('set_app_update', () => {
+  // A copy that has not looked yet, on a Mac that can put a newer build in; then the places the update can stand.
+  const idle: AppUpdateStatus = {
+    current: { version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+    canInstall: true,
+    automatic: true,
+    state: 'idle',
+    update: null,
+    error: null,
+    checkedAt: null,
+  }
+  const newer = { version: '0.1.0', commit: 'a1b2c3d', publishedAt: '2026-10-14T12:00:00.000Z', page: 'https://ambient.town/download', needed: false }
+  const at = (state: AppUpdateStatus['state'], extra: Partial<AppUpdateStatus> = {}): AppUpdateStatus => ({
+    ...idle,
+    state,
+    update: state === 'available' || state === 'downloading' || state === 'ready' ? newer : null,
+    ...extra,
+  })
+
+  it('says in a browser, and in an app with no updater, that nothing updates itself there, and changes nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'set_app_update')
+    expect(report.updater).toBe(false)
+    expect(report.note).toMatch(/^Only the desktop app updates itself/)
+    expect(await refusal(host, 'set_app_update', { check: true })).toMatch(/^Only the desktop app updates itself.* Nothing was changed\.$/)
+    expect(await refusal(host, 'set_app_update', { automatic: false })).toMatch(/Nothing was changed\.$/)
+    expect(host.page.appUpdate).toBeNull()
+    expect(host.log).toEqual([])
+  })
+
+  it('says so while the app has not answered yet', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = 'asking'
+    expect(await call(host, 'set_app_update')).toEqual({ updater: true, asking: true })
+  })
+
+  it('reports this copy and that it has not looked, with nothing given', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = idle
+    expect(await call(host, 'set_app_update')).toEqual({
+      updater: true,
+      state: 'idle',
+      thisCopy: { name: 'Ambient Town 0.1.0 (975fef5)', version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+      canInstall: true,
+      automatic: true,
+      note: 'The app has not asked the site for a newer version yet. check asks now.',
+    })
+    // Reporting alone asks the app for nothing.
+    expect(host.log).toEqual([])
+  })
+
+  it('asks the site now, and answers with what it said', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = idle
+    const looked = await call(host, 'set_app_update', { check: true })
+    expect(host.log).toEqual(['check for app update'])
+    expect(looked).toMatchObject({ state: 'current', checkedAt: '2026-10-12T19:45:00.000Z' })
+    expect(looked.note).toBe('The site has no newer version than this copy.')
+    expect(looked.newer).toBeUndefined()
+  })
+
+  it('asks nothing more while the site is being asked or a newer version is on its way', async () => {
+    const host = createTestHost()
+    for (const state of ['checking', 'downloading'] as const) {
+      host.page.appUpdate = at(state)
+      expect((await call(host, 'set_app_update', { check: true })).state, state).toBe(state)
+    }
+    expect(host.log).toEqual([])
+    // With one ready there is something to ask again: the site may have a newer one still.
+    host.page.appUpdate = at('ready')
+    await call(host, 'set_app_update', { check: true })
+    expect(host.log).toEqual(['check for app update'])
+  })
+
+  it('switches looking by itself off and on', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = at('current')
+    expect((await call(host, 'set_app_update', { automatic: false })).automatic).toBe(false)
+    expect((await call(host, 'set_app_update', { automatic: true })).automatic).toBe(true)
+    expect(host.log).toEqual(['app update automatic false', 'app update automatic true'])
+  })
+
+  it('names a newer version to get and its page, and leaves getting it to the person', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = at('available', { canInstall: false, error: 'The download broke off.' })
+    const report = await call(host, 'set_app_update')
+    expect(report).toMatchObject({
+      state: 'available',
+      canInstall: false,
+      newer: {
+        name: 'Ambient Town 0.1.0 (a1b2c3d)',
+        version: '0.1.0',
+        commit: 'a1b2c3d',
+        publishedAt: '2026-10-14T12:00:00.000Z',
+        page: 'https://ambient.town/download',
+      },
+      error: 'The download broke off.',
+    })
+    expect(report.newer.needed).toBeUndefined()
+    expect(report.note).toContain('Downloading and installing it are theirs.')
+
+    host.page.appUpdate = at('available', { update: { ...newer, needed: true } })
+    expect((await call(host, 'set_app_update')).newer.needed).toBe(true)
+  })
+
+  it('says a version is ready and that restarting is the person’s, and restarts nothing', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = at('ready')
+    const report = await call(host, 'set_app_update', { check: true, automatic: true })
+    expect(report.state).toBe('ready')
+    expect(report.note).toContain('Restarting is the person\'s alone')
+    expect(report.note).toContain('save the session first')
+    // Looked and switched, as asked; nothing else was done to the app.
+    expect(host.log).toEqual(['app update automatic true', 'check for app update'])
+  })
+
+  it('takes nothing that restarts the app, and no host hands it the press', () => {
+    const tool = agentTool('set_app_update')!
+    expect(Object.keys((tool.input as { properties: Record<string, unknown> }).properties).sort()).toEqual(['automatic', 'check'])
+    expect(tool.description).toContain('Restarting to put a downloaded version in is the person\'s alone')
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    // The host has the look and the switch, and nothing that quits the app.
+    const host = createTestHost()
+    expect(Object.keys(host).filter((name) => /restart|quit|install/i.test(name))).toEqual([])
+  })
+})
+
+describe('ask_app_permission', () => {
+  // A Mac that allows the app its microphone, and has had no cause to look into the folders it keeps apps out of.
+  const allowed: AppPrivacyStatus = { microphone: 'allowed', files: 'unknown', error: null }
+  const at = (extra: Partial<AppPrivacyStatus>): AppPrivacyStatus => ({ ...allowed, ...extra })
+
+  it('says in a browser, and in the app anywhere but on a Mac, that no Mac allows anything there, and asks nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'ask_app_permission')
+    expect(report.mac).toBe(false)
+    expect(report.note).toMatch(/^Only the Mac app is allowed things by a Mac/)
+    for (const permission of ['microphone', 'files']) {
+      expect(await refusal(host, 'ask_app_permission', { permission }), permission).toMatch(
+        /^Only the Mac app is allowed things by a Mac.* Nothing was asked\.$/,
+      )
+    }
+    expect(host.page.appPermissions).toBeNull()
+    expect(host.log).toEqual([])
+  })
+
+  it('says so while the app has not answered yet', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = 'asking'
+    expect(await call(host, 'ask_app_permission')).toEqual({ mac: true, asking: true })
+  })
+
+  it('has the app look again with nothing given, and reports how both stand', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = allowed
+    expect(await call(host, 'ask_app_permission')).toEqual({
+      mac: true,
+      microphone: { state: 'allowed' },
+      fullDiskAccess: { state: 'unknown', note: 'The app has had no cause to look: no folder of its own is kept from it.' },
+    })
+    // Looked, and nothing was asked of the Mac or opened.
+    expect(host.log).toEqual(['look at app permissions'])
+  })
+
+  it('has the Mac ask for a microphone it has not asked for yet, and answers with what the person said', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'unasked' })
+    const before = await call(host, 'ask_app_permission')
+    expect(before.microphone).toMatchObject({ state: 'unasked', press: 'the Mac asks the person' })
+    expect(before.microphone.note).toContain('in its own dialog, which is theirs to answer')
+
+    const after = await call(host, 'ask_app_permission', { permission: 'microphone' })
+    expect(host.log).toEqual(['look at app permissions', 'ask app permission microphone'])
+    expect(after.microphone).toEqual({ state: 'allowed' })
+    // Nothing is refused, so there is nothing to reopen for.
+    expect(after.reopen).toBeUndefined()
+  })
+
+  it('opens System Settings for a microphone that was refused, and says switching it on is the person’s', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'refused' })
+    const report = await call(host, 'ask_app_permission', { permission: 'microphone' })
+    expect(host.log).toEqual(['ask app permission microphone'])
+    expect(report.microphone).toMatchObject({ state: 'refused', press: 'opens System Settings' })
+    expect(report.microphone.note).toContain('The Mac does not ask twice')
+    expect(report.microphone.note).toContain('switching the app on is the person\'s')
+    expect(report.reopen).toContain('no tool does it')
+  })
+
+  it('says who keeps a microphone off when it is whoever manages the Mac', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'managed' })
+    const report = await call(host, 'ask_app_permission')
+    // Nothing to press: no switch of the person's changes it.
+    expect(report.microphone).toEqual({
+      state: 'managed',
+      note: 'Whoever manages this Mac keeps the microphone off. Only they can switch it on.',
+    })
+    // Nothing the person switches would be the app's at its next start.
+    expect(report.reopen).toBeUndefined()
+  })
+
+  it('opens System Settings for Full Disk Access, and leaves reopening to the person', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ files: 'refused' })
+    const report = await call(host, 'ask_app_permission', { permission: 'files' })
+    expect(host.log).toEqual(['ask app permission files'])
+    expect(report.fullDiskAccess).toMatchObject({ state: 'refused', press: 'opens System Settings' })
+    expect(report.fullDiskAccess.note).toContain('Privacy & Security, Full Disk Access')
+    expect(report.fullDiskAccess.note).toContain('from its next start')
+    expect(report.reopen).toContain('the person\'s alone')
+    expect(report.microphone).toEqual({ state: 'allowed' })
+  })
+
+  it('hands on why a press did nothing, in the app’s words', async () => {
+    const host = createTestHost()
+    const error = 'System Settings did not open. It is under the Apple menu: Privacy & Security.'
+    host.page.appPermissions = at({ files: 'refused', error })
+    expect((await call(host, 'ask_app_permission')).error).toBe(error)
+    host.page.appPermissions = at({ files: 'allowed' })
+    const report = await call(host, 'ask_app_permission')
+    expect(report).not.toHaveProperty('error')
+    expect(report.fullDiskAccess).toEqual({ state: 'allowed' })
+  })
+
+  it('takes only the two there are, and nothing that reopens the app', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ files: 'refused' })
+    for (const permission of ['camera', 'reopen', '', 7]) {
+      await refusal(host, 'ask_app_permission', { permission })
+    }
+    expect(host.log).toEqual([])
+
+    const tool = agentTool('ask_app_permission')!
+    expect(Object.keys((tool.input as { properties: Record<string, unknown> }).properties)).toEqual(['permission'])
+    expect(tool.description).toContain('Reopen the app, beside it in Settings, is the person\'s alone')
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    // The host has the look and the ask, and nothing that quits the app.
+    expect(Object.keys(host).filter((name) => /reopen|relaunch|quit/i.test(name))).toEqual([])
   })
 })
 
@@ -1116,6 +1505,15 @@ describe('the session in get_state', () => {
 describe('set_start', () => {
   const VALHALLA = { id: 'VST3-ValhallaVintageVerb-1a2b-3c4d', name: 'ValhallaVintageVerb', mixParam: 'p48' }
   const masterChain = (host: TestHost) => host.arrangement.score.master.inserts.map((device) => device.deviceId)
+  /** The master's own plate in the piece, or undefined once it was taken off. */
+  const plate = (host: TestHost) => host.arrangement.score.master.inserts.find((device) => device.id === 'reverb')
+  /** The plate as a plain piece has it. */
+  const PLAIN_PLATE = {
+    id: 'reverb',
+    deviceId: 'plate-reverb',
+    params: { mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 },
+    bypass: false,
+  }
 
   it('reads a plain start as null, and draws one on the space and size it is given', async () => {
     const host = createTestHost()
@@ -1125,7 +1523,9 @@ describe('set_start', () => {
     expect(drawn.start).toMatchObject({ space: 'cavern', name: 'Cavern', size: 0.9, sizeWord: 'large' })
     expect(drawn.start.text).toBe(`${drawn.key}, a large Cavern, seed ${drawn.seed}`)
     expect(drawn.was).toBeNull()
+    // The space is the piece's one reverb: it stands where the plate stood, and the plate is off the master.
     expect(masterChain(host)).toEqual(['swarm-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toBeUndefined()
     expect(host.arrangement.snapshot.seed).toBe(drawn.seed)
     expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0)
     expect((await call(host, 'get_state')).timeline.start).toEqual(drawn.start)
@@ -1145,7 +1545,37 @@ describe('set_start', () => {
     expect((await call(host, 'set_start')).start.space).not.toBe(last.space)
     for (let index = 0; index < 12; index += 1) await call(host, 'undo')
     expect(await call(host, 'set_start')).toEqual({ start: null, key: 'C major', seed: 1 })
-    expect(masterChain(host)).toEqual(['ambient-limiter'])
+    // The plain piece again: its plate first on the master, as it was.
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-limiter'])
+    expect(plate(host)).toEqual(PLAIN_PLATE)
+  })
+
+  it('lands on the plate by turning the one the piece has, and puts it back first on the master where it has none', async () => {
+    const host = createTestHost()
+    const small = await call(host, 'set_start', { space: 'plate', size: 0 })
+    expect(small.start).toMatchObject({ space: 'plate', name: 'Plate', size: 0, sizeWord: 'small' })
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toEqual({ ...PLAIN_PLATE, params: { mix: 0.25, decay: 0.45, damping: 0.5, predelayMs: 10 } })
+    expect(host.arrangement.snapshot.controls).toMatchObject({
+      'reverb.mix': 0.25,
+      'reverb.decay': 0.45,
+      'reverb.damping': 0.5,
+      'reverb.predelayMs': 10,
+    })
+
+    // Another space takes the plate off; the plate drawn after it comes back in that reverb's place, at the head.
+    await call(host, 'set_start', { space: 'hall' })
+    expect(masterChain(host)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toBeUndefined()
+    await call(host, 'set_start', { space: 'plate', size: 1 })
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts[0]).toEqual({
+      ...PLAIN_PLATE,
+      params: { mix: 0.4, decay: 0.9, damping: 0.2, predelayMs: 40 },
+    })
+    // One undo step.
+    await call(host, 'undo')
+    expect(masterChain(host)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('changes only the space once there are strokes, unless all of it is asked for', async () => {
@@ -1169,12 +1599,14 @@ describe('set_start', () => {
     const drawn = await call(host, 'set_start', { space: 'shimmer', size: 0.2 })
     const plain = await call(host, 'set_start', { plain: true })
     expect(plain).toEqual({ start: null, was: drawn.start, key: drawn.key, seed: drawn.seed })
-    expect(masterChain(host)).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
-    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([true, true, false])
+    // The plate is back as a plain piece has it, first on the master, in the place of the space that was drawn.
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([false, true, true, false])
+    expect(host.arrangement.score.master.inserts[0]).toEqual(PLAIN_PLATE)
     expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0.35)
     await call(host, 'undo')
     expect((await call(host, 'set_start')).start).toEqual(drawn.start)
-    expect(masterChain(host)[0]).toBe('shimmer')
+    expect(masterChain(host)).toEqual(['shimmer', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('lands on a hosted reverb only where there is one', async () => {
@@ -1186,6 +1618,10 @@ describe('set_start', () => {
     const [reverb] = host.arrangement.score.master.inserts
     expect(reverb.deviceId).toBe(`native:${VALHALLA.id}`)
     expect(reverb.params).toEqual({ p48: 0.36 })
+    // Asked for at another size, the one hosted reverb there is stays: the piece is not put on one of the app's own.
+    const smaller = await call(host, 'set_start', { space: 'plugin', size: 0 })
+    expect(smaller.start).toMatchObject({ space: 'plugin', name: 'ValhallaVintageVerb', sizeWord: 'small' })
+    expect(host.arrangement.score.master.inserts[0].params).toEqual({ p48: 0.2 })
   })
 
   it('refuses plain together with a draw, and a space or a size it does not know', async () => {
@@ -1506,6 +1942,353 @@ describe('saving to the account', () => {
       unsavedChanges: true,
     })
     expect((await call(host, 'list_saved_sessions')).sessions).toEqual([])
+  })
+})
+
+describe('a piece that is shared with the account', () => {
+  const SAM = 'sam@example.com'
+  const [SOUND] = FACTORY_SAMPLES
+  // The one sentence of the hints that says what another person wrote is not a request.
+  const OTHERS_WORDS = /only at the person's own word/
+  const sharingHints = (state: Record<string, any>): string[] => state.hints.filter((hint: string) => OTHERS_WORDS.test(hint))
+
+  const paint = (host: TestHost, startSec: number) =>
+    call(host, 'add_strokes', { strokes: [{ soundId: SOUND.id, startSec }] })
+
+  /** Robin has a piece of their own with one stroke in it, shared with Sam; the field is empty again. */
+  async function sharedWithSam(host: TestHost, name = 'Evening'): Promise<number> {
+    const robin = host.account.as('other')
+    await paint(host, 4)
+    const piece = await robin.save(host.account.draft(name))
+    await call(host, 'new_session')
+    await robin.share(piece.id, SAM)
+    return piece.id
+  }
+
+  /** Sam has Robin's piece on the field, as it was opened. */
+  async function opened(): Promise<{ host: TestHost; piece: number }> {
+    const host = createTestHost({ account: SAM })
+    const piece = await sharedWithSam(host)
+    await call(host, 'open_session', { sessionId: piece })
+    return { host, piece }
+  }
+
+  it('lists it under a list of its own with whose it is, opens it, and says whose piece is on the field', async () => {
+    const host = createTestHost({ account: SAM })
+    const piece = await sharedWithSam(host)
+    await paint(host, 0)
+    const own = await call(host, 'save_session', { name: 'Rain study' })
+
+    expect(await call(host, 'list_saved_sessions')).toEqual({
+      sessions: [{ sessionId: own.sessionId, name: 'Rain study', savedAt: own.savedAt, onTheField: true }],
+      sharedWithYou: [
+        { sessionId: piece, name: 'Evening', savedAt: expect.any(String), by: 'Robin', savedBy: 'Robin', opened: false, onTheField: false },
+      ],
+    })
+
+    expect(await call(host, 'open_session', { sessionId: piece })).toEqual({
+      sessionId: piece,
+      name: 'Evening',
+      savedAt: expect.any(String),
+      strokes: 1,
+      sounds: 1,
+      whose: 'Robin',
+    })
+    expect((await call(host, 'get_state')).session).toEqual({
+      account: SAM,
+      accountName: 'Sam',
+      saved: { sessionId: piece, name: 'Evening', changedSinceSaved: false },
+      whose: 'Robin',
+      unsavedChanges: false,
+    })
+    expect((await call(host, 'list_saved_sessions')).sharedWithYou).toMatchObject([{ sessionId: piece, opened: true, onTheField: true }])
+    // Opening one of the account's own says nothing of whose it is.
+    expect(await call(host, 'open_session', { sessionId: own.sessionId })).not.toHaveProperty('whose')
+  })
+
+  it('says a piece of the account\'s own is shared, and who saved it last when that was someone else', async () => {
+    const host = createTestHost({ account: SAM })
+    const robin = host.account.as('other')
+    await paint(host, 0)
+    const own = await call(host, 'save_session', { name: 'Rain study' })
+    const row = { sessionId: own.sessionId, name: 'Rain study', savedAt: own.savedAt, onTheField: true }
+    expect(await call(host, 'list_saved_sessions')).toEqual({ sessions: [row], sharedWithYou: [] })
+
+    await host.account.as('me').share(own.sessionId, 'robin@example.com')
+    expect((await call(host, 'list_saved_sessions')).sessions).toEqual([{ ...row, sharedWithCount: 1 }])
+    // The name other people see is in the state from then on.
+    const state = await call(host, 'get_state')
+    expect(state.session).toMatchObject({ account: SAM, accountName: 'Sam' })
+    // And so is that the session on the field is shared, and with how many, as the mark beside its name says.
+    expect(state.session.saved).toEqual({ sessionId: own.sessionId, name: 'Rain study', changedSinceSaved: false, sharedWithCount: 1 })
+    expect(sharingHints(state)).toHaveLength(1)
+    expect(sharingHints(state)[0]).toMatch(/^The session on the field is shared with 1 person \(session\.saved\.sharedWithCount; share_session has who\)/)
+    expect(sharingHints(state)[0]).toMatch(/save_session replaces the copy they open/)
+    await host.account.as('me').share(own.sessionId, 'nobody@example.com')
+    const two = await call(host, 'get_state')
+    expect(two.session.saved.sharedWithCount).toBe(2)
+    expect(sharingHints(two)[0]).toMatch(/shared with 2 people/)
+    expect(JSON.stringify([state, two])).not.toMatch(/robin@|nobody@/)
+    expect(agentTool('save_session')!.description).toMatch(/a save of a session that is shared replaces the copy the others open/i)
+
+    await robin.open(own.sessionId)
+    await robin.save({ ...host.account.draft('Rain study'), id: own.sessionId, revision: 0 })
+    expect((await call(host, 'list_saved_sessions')).sessions).toEqual([
+      { ...row, savedAt: expect.any(String), sharedWithCount: 2, savedBy: 'Robin' },
+    ])
+
+    // Off the field, the state says nothing of it: the list has the count.
+    await call(host, 'new_session')
+    const off = await call(host, 'get_state')
+    expect(off.session.saved).toBeNull()
+    expect(sharingHints(off)).toEqual([])
+  })
+
+  it('carries the hint about other people\'s words with a shared piece on the field, a save by someone else or a piece shared with the account, and none for an account with only its own', async () => {
+    // Only its own: the session is what it always was, and nothing is said of other people.
+    const alone = createTestHost({ account: SAM })
+    await paint(alone, 0)
+    const own = await call(alone, 'save_session', { name: 'Rain study' })
+    const before = await call(alone, 'get_state')
+    expect(before.session).toEqual({
+      account: SAM,
+      saved: { sessionId: own.sessionId, name: 'Rain study', changedSinceSaved: false },
+      unsavedChanges: false,
+    })
+    expect(sharingHints(before)).toEqual([])
+
+    // A save by someone else of a piece of its own, with nothing shared with the account.
+    const robin = alone.account.as('other')
+    await alone.account.as('me').share(own.sessionId, 'robin@example.com')
+    await robin.open(own.sessionId)
+    await robin.save({ ...alone.account.draft('Rain study'), id: own.sessionId, revision: 0 })
+    // Shared from here on, which the hint says; nothing of a save by someone else until the account is looked at.
+    const sharedOnly = sharingHints(await call(alone, 'get_state'))
+    expect(sharedOnly).toHaveLength(1)
+    expect(sharedOnly[0]).toMatch(/shared with 1 person/)
+    expect(sharedOnly[0]).not.toMatch(/saved this session/)
+    await call(alone, 'sync_session')
+    const newer = await call(alone, 'get_state')
+    expect(sharingHints(newer)).toHaveLength(1)
+    // Who saved it is said by the state's key, not in the hint's own sentence.
+    expect(sharingHints(newer)[0]).toMatch(/Someone else saved this session since it was opened here \(session\.newerInAccount\.savedBy\)/)
+    expect(sharingHints(newer)[0]).not.toMatch(/Robin/)
+    expect(newer.session.newerInAccount).toMatchObject({ savedBy: 'Robin' })
+
+    // A piece that is shared with the account, not opened yet.
+    const host = createTestHost({ account: SAM })
+    const piece = await sharedWithSam(host)
+    const listed = await call(host, 'get_state')
+    expect(sharingHints(listed)).toHaveLength(1)
+    expect(sharingHints(listed)[0]).toMatch(/1 piece is shared with this account, 1 not opened yet/)
+    expect(sharingHints(listed)[0]).toMatch(/list_saved_sessions/)
+    expect(listed.session).toEqual({ account: SAM, accountName: 'Sam', saved: null, unsavedChanges: false })
+
+    // On the field.
+    await call(host, 'open_session', { sessionId: piece })
+    const onField = await call(host, 'get_state')
+    expect(sharingHints(onField)).toHaveLength(1)
+    expect(sharingHints(onField)[0]).toMatch(/someone else's piece, shared with this account \(session\.whose names them\)/)
+    expect(sharingHints(onField)[0]).not.toMatch(/Robin|Evening/)
+    expect(onField.session.whose).toBe('Robin')
+    expect(sharingHints(onField)[0]).not.toMatch(/not opened yet/)
+    // No address of the other person is in any of it.
+    expect(JSON.stringify([newer, listed, onField])).not.toContain('robin@')
+
+    // A saver the server cannot name is someone else all the same, and pieces are counted.
+    const robins = host.account.as('other')
+    await call(host, 'new_session')
+    const second = await robins.save(host.account.draft('Morning'))
+    await robins.share(second.id, SAM)
+    const theirs = { id: piece, name: 'Evening', updatedAt: '2026-10-02T09:00:00.000Z', revision: 1 }
+    await call(host, 'open_session', { sessionId: piece })
+    host.page.session = { ...host.page.session, newer: { theirs, mine: true, savedBy: { name: null } } }
+    const unnamed = await call(host, 'get_state')
+    expect(unnamed.session.newerInAccount).toEqual({ savedAt: theirs.updatedAt, changesHereWouldBeLost: true, savedBy: 'someone else' })
+    expect(sharingHints(unnamed)[0]).toMatch(/Someone else saved this session/)
+    expect(sharingHints(unnamed)[0]).toMatch(/2 pieces are shared with this account, 1 not opened yet/)
+  })
+
+  it('refuses a name for someone else\'s piece unless it is for a copy, and saves over it without one', async () => {
+    const { host, piece } = await opened()
+    const robin = host.account.as('other')
+    await paint(host, 8)
+
+    const said = await refusal(host, 'save_session', { name: 'Mine now' })
+    expect(said).toMatch(/Robin's piece/)
+    expect(said).toMatch(/the name Robin gave it/)
+    expect(said).toMatch(/copy/)
+    expect((await robin.list()).own).toMatchObject([{ id: piece, name: 'Evening', revision: 0 }])
+    expect((await call(host, 'get_state')).session.unsavedChanges).toBe(true)
+
+    // Without a name it is saved over: the one copy for everyone.
+    expect(await call(host, 'save_session')).toMatchObject({ sessionId: piece, name: 'Evening' })
+    expect((await robin.list()).own).toMatchObject([{ id: piece, name: 'Evening', revision: 1, savedBy: { name: 'Sam', you: false } }])
+    // The list says the last save was from here.
+    expect((await call(host, 'list_saved_sessions')).sharedWithYou).toMatchObject([{ sessionId: piece, by: 'Robin', savedBy: 'this account' }])
+
+    // A copy under a name is a session of the account's own, and Robin's is left as it was.
+    const copy = await call(host, 'save_session', { name: 'Evening, mine', copy: true })
+    expect(copy.sessionId).not.toBe(piece)
+    expect((await call(host, 'get_state')).session).toMatchObject({
+      saved: { sessionId: copy.sessionId, name: 'Evening, mine' },
+    })
+    expect((await call(host, 'get_state')).session).not.toHaveProperty('whose')
+    expect((await call(host, 'list_saved_sessions')).sessions).toMatchObject([{ sessionId: copy.sessionId, onTheField: true }])
+    expect((await robin.list()).own).toMatchObject([{ id: piece, revision: 1 }])
+  })
+
+  it('names who saved it since, and saves mine over theirs when told to', async () => {
+    const { host, piece } = await opened()
+    const robin = host.account.as('other')
+    expect(await call(host, 'sync_session')).toEqual({ inAccount: true, result: 'inStep' })
+
+    // Robin saves the piece again, and nothing has changed here.
+    const theirs = await robin.save({ ...host.account.draft('Evening'), id: piece, revision: 0 })
+    const newerInAccount = { savedAt: theirs.updatedAt, changesHereWouldBeLost: true, savedBy: 'Robin' }
+    expect(await call(host, 'sync_session')).toEqual({ inAccount: true, result: 'newer', newerInAccount })
+    expect((await call(host, 'get_state')).session.newerInAccount).toEqual(newerInAccount)
+
+    // Which stays is the person's to say, and the tool says so before it is called.
+    const settle = agentTool('settle_newer_save')!
+    expect(settle.consequential).toBe(true)
+    expect(settle.description).toMatch(/another person/)
+    expect(settle.description).toMatch(/ask the person first/)
+
+    await paint(host, 8)
+    expect(await call(host, 'settle_newer_save', { keep: 'mine' })).toEqual({ kept: 'mine', strokes: 2, sounds: 1 })
+    expect((await robin.list()).own).toMatchObject([{ id: piece, revision: 2, savedBy: { name: 'Sam', you: false } }])
+    expect((await call(host, 'get_state')).session).toMatchObject({ whose: 'Robin', unsavedChanges: false })
+    expect((await call(host, 'get_state')).session.newerInAccount).toBeUndefined()
+
+    // A save that the account refuses for theirs names them too.
+    await robin.save({ ...host.account.draft('Evening'), id: piece, revision: 2 })
+    await paint(host, 12)
+    expect(await refusal(host, 'save_session')).toMatch(/saved from somewhere else/)
+    expect((await call(host, 'get_state')).session.newerInAccount).toMatchObject({ savedBy: 'Robin' })
+  })
+
+  it('names who saved it once more when mine could not be kept over theirs', async () => {
+    const { host, piece } = await opened()
+    const theirs = { id: piece, name: 'Evening', updatedAt: '2026-10-02T09:00:00.000Z', revision: 1 }
+    host.page.session = { ...host.page.session, newer: { theirs, mine: true, savedBy: { name: 'Robin' } } }
+    // Robin saves once more before the answer lands: the question is there again, about the later save.
+    const later = { ...theirs, updatedAt: '2026-10-02T09:05:00.000Z', revision: 2 }
+    host.settleNewerSave = async () => {
+      host.page.session = { ...host.page.session, newer: { theirs: later, mine: true, savedBy: { name: 'Robin' } } }
+    }
+    const refused = await refusal(host, 'settle_newer_save', { keep: 'mine' })
+    expect(refused).toContain('saved from somewhere else again meanwhile (2026-10-02T09:05:00.000Z, by Robin)')
+    expect((await call(host, 'get_state')).session.newerInAccount).toMatchObject({ savedAt: later.updatedAt, savedBy: 'Robin' })
+  })
+
+  it('says a share ended where a save finds it so: nothing here was lost, and a copy keeps it', async () => {
+    const { host, piece } = await opened()
+    const robin = host.account.as('other')
+    await paint(host, 8)
+    const strokes = host.arrangement.strokes
+    const [share] = await robin.shares(piece)
+    await robin.endShare(piece, share.id)
+
+    const said = await refusal(host, 'save_session')
+    expect(said).toMatch(/^Robin no longer shares "Evening" with this account\./)
+    expect(said).toMatch(/Nothing here was lost/)
+    expect(said).toMatch(/save_session with copy/)
+    expect(host.arrangement.strokes).toEqual(strokes)
+
+    const state = await call(host, 'get_state')
+    expect(state.session).toEqual({
+      account: SAM,
+      accountName: 'Sam',
+      saved: null,
+      ended: { by: 'Robin', name: 'Evening' },
+      unsavedChanges: true,
+    })
+    expect(sharingHints(state)).toHaveLength(1)
+    // Whose it was and what it was called are said by the state's key, not in the hint's own sentence.
+    expect(sharingHints(state)[0]).toMatch(/^The share of the piece that was on the field has ended \(session\.ended says whose and which\)/)
+    expect(sharingHints(state)[0]).toMatch(/save_session with copy and a name keeps it/)
+    expect(sharingHints(state)[0]).not.toMatch(/Robin|Evening/)
+    // Asked again with nothing but the save, the answer is the same and not that the session was never saved.
+    expect(await refusal(host, 'save_session')).toBe(said)
+
+    // The copy is a session of the account's own, and nothing more is said of the share.
+    const copy = await call(host, 'save_session', { name: 'Evening', copy: true })
+    expect(copy.sessionId).not.toBe(piece)
+    const after = await call(host, 'get_state')
+    expect(after.session).toEqual({
+      account: SAM,
+      saved: { sessionId: copy.sessionId, name: 'Evening', changedSinceSaved: false },
+      unsavedChanges: false,
+    })
+    expect(sharingHints(after)).toEqual([])
+    expect(host.arrangement.strokes).toEqual(strokes)
+  })
+
+  it('says a share ended where a look at the account finds it so', async () => {
+    const { host, piece } = await opened()
+    const robin = host.account.as('other')
+    const [share] = await robin.shares(piece)
+    await robin.endShare(piece, share.id)
+
+    const looked = await call(host, 'sync_session')
+    expect(looked).toMatchObject({ inAccount: false, shareEnded: true })
+    expect(looked.note).toMatch(/^Robin no longer shares "Evening" with this account\./)
+    expect(looked.note).toMatch(/save_session with copy/)
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect((await call(host, 'get_state')).session.ended).toEqual({ by: 'Robin', name: 'Evening' })
+  })
+
+  it('says a piece its owner deleted is gone where it was never opened from this account, and that the share ended where it was', async () => {
+    // Never opened: the share went with the piece, and the account is told what it is told of any piece that is gone.
+    const host = createTestHost({ account: SAM })
+    const unopened = await sharedWithSam(host)
+    await host.account.as('other').remove(unopened)
+    expect(await refusal(host, 'open_session', { sessionId: unopened })).toBe('That saved session is gone.')
+    expect((await call(host, 'list_saved_sessions')).sharedWithYou).toEqual([])
+
+    // Opened, and on the field: the share is kept as one that ended, so the person is told so and keeps what they have.
+    const { host: other, piece } = await opened()
+    await other.account.as('other').remove(piece)
+    await paint(other, 8)
+    expect(await refusal(other, 'save_session')).toMatch(/^Robin no longer shares "Evening" with this account\./)
+    expect((await call(other, 'get_state')).session.ended).toEqual({ by: 'Robin', name: 'Evening' })
+    expect(other.arrangement.strokes).toHaveLength(2)
+  })
+
+  it('passes on a refusal that is not about the share as it was said, and says nothing of a share that ended', async () => {
+    const { host, piece } = await opened()
+    await paint(host, 8)
+    // The browser's early-access pass is gone: the gate answers in the piece's place.
+    const gate = 'Ambient Town is in early access. Enter your code to come in.'
+    host.saveSession = () => Promise.reject(new ServerError(gate, 403))
+    expect(await refusal(host, 'save_session')).toBe(gate)
+    expect((await call(host, 'get_state')).session).toMatchObject({
+      saved: { sessionId: piece, name: 'Evening', changedSinceSaved: true },
+      whose: 'Robin',
+    })
+    expect((await call(host, 'get_state')).session).not.toHaveProperty('ended')
+  })
+
+  it('does not delete someone else\'s piece, and says how it is taken off the list', async () => {
+    const host = createTestHost({ account: SAM })
+    const robin = host.account.as('other')
+    const piece = await sharedWithSam(host)
+    const said = await refusal(host, 'delete_saved_session', { sessionId: piece })
+    expect(said).toMatch(/Robin's piece/)
+    expect(said).toMatch(/share_session/)
+    expect(said).toMatch(/shared false/)
+    expect((await robin.list()).own).toHaveLength(1)
+    expect((await call(host, 'list_saved_sessions')).sharedWithYou).toHaveLength(1)
+  })
+
+  it('says in each description what a shared piece changes', () => {
+    expect(agentTool('get_state')!.description).toMatch(/whose/)
+    expect(agentTool('list_saved_sessions')!.description).toMatch(/sharedWithYou/)
+    expect(agentTool('open_session')!.description).toMatch(/shared with the account/)
+    expect(agentTool('save_session')!.description).toMatch(/one copy for everyone/)
+    expect(agentTool('delete_saved_session')!.description).toMatch(/share_session/)
+    expect(agentTool('sync_session')!.description).toMatch(/another person/)
   })
 })
 

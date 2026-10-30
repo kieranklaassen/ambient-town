@@ -205,8 +205,11 @@ export function parseHand(raw: string | null | undefined): HandState | null {
     const { seed, dealt, ids, held, pick, strokes } = stored as Record<string, unknown>
     const whole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
     if (!whole(seed)) return null
+    // A sound's id may be below zero: a file of a local folder counts down from minus one.
     const slots = (value: unknown): value is (number | null)[] =>
-      Array.isArray(value) && value.length === HAND_SIZE && value.every((id) => id === null || whole(id))
+      Array.isArray(value) &&
+      value.length === HAND_SIZE &&
+      value.every((id) => id === null || (typeof id === 'number' && Number.isInteger(id)))
     if (!slots(ids)) return null
     // A hand kept before the rings were: each slot stands where its sound is.
     if (dealt !== undefined && !slots(dealt)) return null

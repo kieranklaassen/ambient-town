@@ -5,6 +5,7 @@ import {
   isTypingTarget,
   resolveShortcutAction,
   shouldPreventDefault,
+  sliderOf,
   takesArrowKeys,
   type ShortcutAction,
 } from './keymap'
@@ -20,11 +21,17 @@ export interface LiveShortcutHandlers {
   strokeSelected?: boolean
   /** Whether a stroke was copied or cut, asked at each press: Paste needs one. */
   strokeCopied?: () => boolean
+  /** A part of strokes is selected: Crop and Shift with an arrow are about it. */
+  rangeSelected?: boolean
+  /** The piece is read by tempo, so the field has a grid: its keys are then the grid's. */
+  gridShown?: boolean
   /**
    * Asked of every key press before it is a shortcut or a note of the
    * computer keyboard: true when the mapping took it (`use-mapping.ts`).
    */
   takeKey?: (event: KeyboardEvent) => boolean
+  /** Told of every key that comes up: a mapped key that holds a button down lets it go (`use-mapping.ts`). */
+  liftKey?: (event: KeyboardEvent) => void
 }
 
 /** True when text on the page is selected: Copy and Cut are then about that text. */
@@ -60,7 +67,7 @@ export function useFrameKeyboard(): void {
 /**
  * A number field takes a figure as it is typed and keeps the keyboard, so the
  * undo keys after it are the field's own: they take back a digit, not the
- * change to the piece. Return or Escape lets go of the field, as in Live, and
+ * change to the piece. Return or Escape lets go of the field, and
  * the next undo is the piece's.
  */
 export function useNumberFieldReturn(): void {
@@ -73,6 +80,22 @@ export function useNumberFieldReturn(): void {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+}
+
+/**
+ * Puts the knob, fader or dial the keys are on back to its default. Each of
+ * them does that on a double-click, the kit's and the app's own alike, as one
+ * step of undo, so the key hands it one. A slider with no default (the end of
+ * the loop's brace) hears it and stays where it is. So does a switch of the
+ * kit (a knob of two places): a double-click is two presses to it, and
+ * nothing here puts it back. The kit takes Delete and Backspace on its own
+ * knobs before the page hears them, and puts a switch back itself.
+ */
+export function resetFocusedControl(): boolean {
+  const control = sliderOf(document.activeElement)
+  if (!control) return false
+  control.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+  return true
 }
 
 /** The key of a press, by its place: what the key types can change while it is held, as Shift goes up or down. */
@@ -137,12 +160,16 @@ export function useLiveShortcuts({
   markerSelected = false,
   strokeSelected = false,
   strokeCopied,
+  rangeSelected = false,
+  gridShown = false,
   takeKey,
+  liftKey,
 }: LiveShortcutHandlers): void {
   useFrameKeyboard()
   useNumberFieldReturn()
   useHeldKeys()
   const take = useEffectEvent((event: KeyboardEvent) => takeKey?.(event) ?? false)
+  const lift = useEffectEvent((event: KeyboardEvent) => liftKey?.(event))
   const copied = useEffectEvent(() => strokeCopied?.() ?? false)
 
   // In the capture phase, so it is ahead of every other key listener on the page.
@@ -152,9 +179,15 @@ export function useLiveShortcuts({
       event.preventDefault()
       event.stopPropagation()
     }
+    // A key that comes up is nobody's to keep: it is only heard, for the button a mapped key held down.
+    const onKeyUp = (event: KeyboardEvent) => lift(event)
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [take])
+    window.addEventListener('keyup', onKeyUp, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+    }
+  }, [take, lift])
 
   const handleAction = useEffectEvent((action: ShortcutAction) => {
     onAction(action)
@@ -177,9 +210,12 @@ export function useLiveShortcuts({
         overlayOpen,
         computerKeys,
         arrowsTaken: takesArrowKeys(event.target),
+        onSlider: sliderOf(event.target) !== null,
         markerSelected,
         strokeSelected,
         strokeCopied: copied(),
+        rangeSelected,
+        gridShown,
         textSelected: hasTextSelected(),
       })
       if (!action) return
@@ -189,5 +225,5 @@ export function useLiveShortcuts({
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [overlayOpen, computerKeys, markerSelected, strokeSelected, copied, handleAction])
+  }, [overlayOpen, computerKeys, markerSelected, strokeSelected, rangeSelected, gridShown, copied, handleAction])
 }

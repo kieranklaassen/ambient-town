@@ -1,6 +1,6 @@
 // Ableton Link: the field in time with other programs on the network.
 //
-// Link is how Ableton Live, and most music apps on phones and laptops, agree
+// Link is how most music apps on phones and laptops agree
 // on a tempo and on where the bar is, with nobody the leader. A web page
 // cannot join a session (Link finds its peers over multicast UDP, which a
 // page has no way to send), so the desktop app's plug-in host is the peer,
@@ -22,7 +22,7 @@
 //   start/stop   When that is switched on here and in the peer: Play and Stop
 //                in either start and stop both.
 //   audio        Link Audio: the master as a channel peers can listen to, on
-//                the beat (Live records or monitors it like an input). And the
+//                the beat (a peer records or monitors it like an input). And the
 //                other way: the channels peers send are listed, and one of
 //                them can be listened to and played in as the live input.
 //
@@ -457,8 +457,8 @@ export class LinkSync {
   /**
    * Another arrangement took the field's place, at a tempo of its own: a
    * saved session was opened, or a new one begun. With others in the session
-   * it keeps its tempo and the field takes it, as a Live Set does when it is
-   * opened in one; alone, the session takes the field's.
+   * it keeps its tempo and the field takes it; alone, the session takes the
+   * field's.
    */
   fieldReplaced(): void {
     const state = this.link.state
@@ -494,9 +494,11 @@ export class LinkSync {
     void landed
       // The host went away mid-question: start now, out of step, and let the next look pull it in.
       .catch(() => atMs)
-      .then((landedMs) => {
+      .then((answered) => {
         if (shares) this.sharing -= 1
         if (token !== this.starts || this.disposed) return
+        // An answer that names no time to start at is taken as no answer: the transport takes no start that is no number.
+        const landedMs = Number.isFinite(answered) ? answered : atMs
         this.offsetBeats = 0
         this.held = false
         // Pinned ahead of the clock: the playhead stands until its bar comes
@@ -523,6 +525,27 @@ export class LinkSync {
   engineStarted(): void {
     if (this.preferences.audio && this.link.state.enabled) void this.startAudio()
     this.settleReceiver()
+  }
+
+  /**
+   * The audio engine is going and the page stays: what was made on its context
+   * goes with it. The channel that sent its master is closed, a channel being
+   * played into it is let go, and its transport is no longer watched. Whoever
+   * listens is told the channel is being opened: `engineStarted` opens it again
+   * on the next engine, and sends again if sending is on.
+   */
+  engineStopped(): void {
+    this.watched?.stop()
+    this.watched = null
+    this.clock = null
+    this.stopAudio()
+    // What would not open on that engine says nothing of the next.
+    this.receiverFailed = null
+    if (this.receiver || this.receiverOpening !== null) {
+      if (this.listening) this.tell({ status: 'opening' })
+      this.letReceiverGo()
+    }
+    this.announce()
   }
 
   /**
@@ -716,8 +739,9 @@ export class LinkSync {
     }
     try {
       const sender = await this.createSender(engine.context, this.client, this.link)
-      // Switched off, or closed, while it was being made.
-      if (this.disposed || !this.preferences.audio || !this.link.state.enabled) {
+      // Switched off, or closed, or its engine gone, while it was being made.
+      const gone = this.field.engine()?.context !== engine.context
+      if (this.disposed || gone || !this.preferences.audio || !this.link.state.enabled) {
         sender.dispose()
         return
       }

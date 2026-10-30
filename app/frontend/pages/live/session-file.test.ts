@@ -244,6 +244,14 @@ describe('reading a session file', () => {
     expect(file).toMatchObject({ name: 'Rain study', score: { tracks: [] } })
     expect(new Uint8Array(file.audio('uid-1')!)).toEqual(new Uint8Array(wav))
 
+    // The wrap and the session in it share one limit: what the wrap unpacks to counts against the session's.
+    const wrapped = await wrap([{ name: 'Untitled.ambient', bytes: session }])
+    const inside = [...(await unzip(session)).values()].reduce((sum, entry) => sum + entry.length, 0)
+    expect((await readSessionFile(wrapped, { most: session.length + inside })).name).toBe('Rain study')
+    await expect(readSessionFile(wrapped, { most: session.length + inside - 1 })).rejects.toThrow(/more than can be opened here/)
+    // Unwrapped, the same session opens within what it unpacks to by itself.
+    expect((await readSessionFile(session, { most: inside })).name).toBe('Rain study')
+
     // One wrapping, not any number: what is in it has to be the session itself.
     const twice = await wrap([{ name: 'Untitled.ambient', bytes: await wrap([{ name: 'Untitled.ambient', bytes: session }]) }])
     await expect(readSessionFile(twice)).rejects.toThrow(/^This file is not an Ambient Town session\./)

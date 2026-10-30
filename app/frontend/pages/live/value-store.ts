@@ -40,6 +40,9 @@ export function createValueStore<T>(initial: T): ValueStore<T> {
   }
 }
 
+/** What is read in place of a store that is not there: null, and it never changes. */
+export const NO_VALUE: ReadableValue<null> = createValueStore(null)
+
 /**
  * Something worked out from the value: renders again only when that changes.
  * What `select` answers has to be the same value for as long as it means the

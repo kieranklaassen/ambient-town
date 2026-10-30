@@ -7,6 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { findInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -556,6 +557,17 @@ describe('AgentWindow', () => {
     expect(undo(rows[1])!.title).toBe('Take this step back')
     expect(undo(rows[2])).toBeNull()
     expect(within(rows[2]).getByTestId('agent-undone').textContent).toBe('Undone')
+    expect(within(rows[2]).queryByTestId('agent-gone')).toBeNull()
+    // A step of a piece that made way for another was not undone, and its row does not say it was.
+    reach.set(3, 'gone')
+    view.rerender(<AgentWindow model={{ ...model }} storage={null} />)
+    expect(undo(rows[2])).toBeNull()
+    expect(within(rows[2]).queryByTestId('agent-undone')).toBeNull()
+    const earlier = within(rows[2]).getByTestId('agent-gone')
+    expect(earlier.textContent).toBe('Earlier piece')
+    expect(findInfo(earlier, document.body)?.entry.text).toMatch(/^This step was made in the piece that was here before/)
+    reach.set(3, 'undone')
+    view.rerender(<AgentWindow model={{ ...model }} storage={null} />)
     // A call that left nothing in the history has nothing to offer.
     expect(undo(rows[3])).toBeNull()
     expect(within(rows[3]).queryByTestId('agent-undone')).toBeNull()
@@ -713,6 +725,102 @@ describe('AgentWindow docked', () => {
     expect(screen.getByTestId('agent-window')).toBe(pane)
     expect(pane.hasAttribute('data-away')).toBe(false)
     expect(pane.className.split(' ')).toContain('flex')
+  })
+
+  describe('keeps the newest row in view', () => {
+    const steps = (count: number): TranscriptEntry[] =>
+      Array.from({ length: count }, (_, index) => ({
+        id: index + 1,
+        kind: 'tool',
+        activity: activity({ id: index + 1, caller: 'bridge' }),
+      }))
+    // One model for each length of the conversation: a draw with no new row hands the pane the rows it had.
+    const models = new Map([3, 40, 90].map((count) => [count, buildModel({ entries: steps(count) })]))
+    const pane = (count: number, place: { docked?: boolean; away?: boolean } = {}) => (
+      <AgentWindow
+        model={models.get(count)!}
+        storage={null}
+        docked={place.docked ?? true}
+        away={place.away ?? false}
+        canDock
+        onDockedChange={() => {}}
+        style={{}}
+      />
+    )
+
+    /**
+     * Nothing is laid out here, so the list is given a browser's measures: as
+     * tall as its rows, seen through a pane that is taller docked than
+     * floating and has no height while it is put away, and scrolled no further
+     * than its end. Answers how much of the rows is under the fold.
+     */
+    function laidOut(list: HTMLElement): () => number {
+      const shell = () => list.closest<HTMLElement>('[data-testid="agent-window"]')
+      const away = () => shell()?.dataset.away !== undefined
+      const rowsPx = () => (away() ? 0 : list.querySelectorAll('[data-testid="agent-tool-row"]').length * 20)
+      const viewPx = () => (away() ? 0 : shell()?.dataset.pane === 'docked' ? 500 : 400)
+      let at = 0
+      Object.defineProperties(list, {
+        scrollHeight: { configurable: true, get: rowsPx },
+        clientHeight: { configurable: true, get: viewPx },
+        scrollTop: {
+          configurable: true,
+          get: () => at,
+          set: (top: number) => {
+            at = Math.max(0, Math.min(top, rowsPx() - viewPx()))
+          },
+        },
+      })
+      return () => Math.max(0, rowsPx() - viewPx() - at)
+    }
+
+    it('as rows come, and when it is back from focus mode with rows that came meanwhile', () => {
+      const view = render(pane(3))
+      const list = screen.getByTestId('agent-transcript')
+      const underTheFold = laidOut(list)
+      view.rerender(pane(40))
+      expect(list.scrollTop).toBe(300)
+      expect(underTheFold()).toBe(0)
+      // Focus mode takes the shell, and an agent from outside goes on working.
+      view.rerender(pane(40, { away: true }))
+      view.rerender(pane(90, { away: true }))
+      // The person leaves focus mode: no row comes with that.
+      view.rerender(pane(90))
+      expect(screen.getAllByTestId('agent-tool-row')).toHaveLength(90)
+      expect(underTheFold()).toBe(0)
+    })
+
+    it('and leaves a list scrolled up by hand where it is read, when no row comes with the change', () => {
+      const view = render(pane(3))
+      const list = screen.getByTestId('agent-transcript')
+      const underTheFold = laidOut(list)
+      view.rerender(pane(90))
+      expect(underTheFold()).toBe(0)
+      // The person scrolls up to an old row.
+      list.scrollTop = 200
+      fireEvent.scroll(list)
+      // Into focus mode and out of it, then popped out: nothing came, and the old row is still what is read.
+      view.rerender(pane(90, { away: true }))
+      view.rerender(pane(90))
+      expect(list.scrollTop).toBe(200)
+      view.rerender(pane(90, { docked: false }))
+      expect(list.scrollTop).toBe(200)
+      // Scrolled back to the end by hand, it is kept there again.
+      list.scrollTop = 1800 - 400
+      fireEvent.scroll(list)
+      view.rerender(pane(90))
+      expect(underTheFold()).toBe(0)
+    })
+
+    it('when it is popped out as a window, which is shorter than the pane', () => {
+      const view = render(pane(3))
+      const underTheFold = laidOut(screen.getByTestId('agent-transcript'))
+      view.rerender(pane(90))
+      expect(underTheFold()).toBe(0)
+      view.rerender(pane(90, { docked: false }))
+      expect(screen.getByTestId('agent-window').dataset.pane).toBe('floating')
+      expect(underTheFold()).toBe(0)
+    })
   })
 
   it('is a pane of the shell where the shell puts it, with its divider, and not a dialog', () => {

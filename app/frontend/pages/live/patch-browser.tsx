@@ -1,13 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Group, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { patchWords } from '@/audio/device-words'
 
 import {
   FooterNote,
   FooterTitle,
   GroupHeader,
-  KindCells,
+  KindChips,
   ListFooter,
   LOADED_ROW,
   Matched,
@@ -31,6 +33,7 @@ import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
+import { useSwitchedOff } from './use-station-notes'
 import { warmTarget } from './warm-intent'
 
 /** What one row needs beyond the patch itself. */
@@ -52,6 +55,17 @@ export interface PatchRow<T extends Patch> {
   under?: string
   /** The person's own, in a list that is not all made here: its row can be deleted, as a made one can. */
   own?: boolean
+  /** A row of the person's own whose cross is left out: a list that deletes nothing of theirs from where it is shown. */
+  fixed?: boolean
+  /** What this row is, in the info view and on its cells, where it is not one of the list's noun: "instrument", among presets. */
+  what?: string
+  /** For the info view, what a preview of this row is, where it is not the list's. */
+  auditionInfo?: string
+  /** For the info view, what loading this row does, where it is not what the list's rows do. */
+  loadInfo?: string
+  /** What the cross on this row says it deletes, and for the info view what it takes away, where they are not the list's. */
+  deleteNoun?: string
+  deleteInfo?: string
 }
 
 export interface PatchGroup<T extends Patch> {
@@ -96,6 +110,7 @@ export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: s
   return {
     name: row.patch.name,
     more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
+    words: patchWords(row.patch),
     ...(row.under !== undefined ? { nested: true } : {}),
   }
 }
@@ -123,6 +138,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   thing?: string
   /** What they call them all, where that is not the thing with an s: "effects and presets". */
   things?: string
+  /** What the search field says it holds, where those words are too long for the field beside Play on click: "effects", for rows that each add an effect. */
+  searchFor?: string
   /** For the info view, what one group of the list is; left out, a category of the factory bank. */
   groupInfo?: string
   /** Given, a row can be dragged out of the list: this writes what the drag carries. */
@@ -177,6 +194,12 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   children?: ReactNode
   /** What heads the list itself, under everything that narrows it: the row that makes a new one. */
   head?: ReactNode
+  /** For the info view, what the Made group holds, where that is more than patches made in the app. */
+  madeInfo?: string
+  /** More actions for the picked row, on a line of their own at the foot of the list over Audition; nothing for a row that has none. */
+  footerActions?: (row: PatchRow<T>) => ReactNode
+  /** A line under the list, over its foot: what the last thing done to the list had to say. Under the list, so no row moves for it. */
+  note?: ReactNode
 }
 
 const NOTHING_MADE: readonly PatchRow<never>[] = []
@@ -213,6 +236,11 @@ interface Entry<T extends Patch> extends Searchable {
 
 /** What a control that plays says in the info view before audio has started. */
 const SOUND_OFF_INFO = 'Nothing plays or loads while sound is off. Sound turns on with your first click on the page.'
+
+/** The same on a remote, which has no sound of its own to turn on: where presets and chains are loaded. */
+function useSoundOffInfo(): string {
+  return useSwitchedOff('chain')?.info ?? SOUND_OFF_INFO
+}
 
 /** A chain's effects in order, each a small chip with the chain's arrow between two. */
 function StepChips({ steps }: { steps: readonly string[] }) {
@@ -277,9 +305,9 @@ interface ListRowProps<T extends Patch> {
 }
 
 function ListRow<T extends Patch>({
-  row: { patch, detail, steps },
+  row: { patch, detail, steps, what, auditionInfo: rowAuditionInfo, deleteNoun: rowDeleteNoun, deleteInfo: rowDeleteInfo },
   noun,
-  rowTitle,
+  rowTitle: listRowTitle,
   where,
   loading,
   playing,
@@ -294,17 +322,24 @@ function ListRow<T extends Patch>({
   previewMode,
   filter,
   previewSec,
-  auditionInfo,
+  auditionInfo: listAuditionInfo,
   detailInfo,
   rowsUnder,
   unfolded,
   nested,
   draggable,
   dragInfo,
-  deleteInfo,
-  deleteNoun,
+  deleteInfo: listDeleteInfo,
+  deleteNoun: listDeleteNoun,
   acts,
 }: ListRowProps<T>) {
+  const soundOff = useSoundOffInfo()
+  // A row that is not one of the list's noun says what it is, and what its own preview and its own cross do.
+  const one = what ?? noun
+  const rowTitle = what ? `${what.charAt(0).toUpperCase()}${what.slice(1)}` : listRowTitle
+  const auditionInfo = rowAuditionInfo ?? listAuditionInfo
+  const deleteNoun = rowDeleteNoun ?? listDeleteNoun
+  const deleteInfo = rowDeleteInfo ?? listDeleteInfo
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
   const tall = steps !== undefined && steps.length > 1
   // A chain of one effect names it beside its own name, and under it where the list is too narrow for both.
@@ -336,13 +371,13 @@ function ListRow<T extends Patch>({
         testId={`${noun}-play`}
         info={
           !enabled
-            ? SOUND_OFF_INFO
+            ? soundOff
             : rendering
               ? 'Calls the preview off while it is still being rendered.'
               : playing
                 ? 'Stops the preview. Nothing else changes.'
                 : infoText(
-                    `Plays this ${noun} beside what you have, without loading it: nothing in the session changes. It picks the row too${
+                    `Plays this ${one} beside what you have, without loading it: nothing in the session changes. It picks the row too${
                       loadable ? ', so Return then loads what you are hearing' : ''
                     }.`,
                     auditionInfo,
@@ -387,9 +422,9 @@ function ListRow<T extends Patch>({
           infoText(
             `${
               isPicked
-                ? `Picked: the foot of the list says what this ${noun} is and holds its actions.`
-                : `Picks this ${noun}: the foot of the list then says what it is and holds its actions.`
-            }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
+                ? `Picked: the foot of the list says what this ${one} is and holds its actions.`
+                : `Picks this ${one}: the foot of the list then says what it is and holds its actions.`
+            }${previewMode && enabled ? ' Play on click is on, so a click plays it too.' : ''}${
               loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
             }`,
             [
@@ -452,7 +487,7 @@ function ListRow<T extends Patch>({
             {...infoProps(
               `Delete ${deleteNoun}`,
               infoText(
-                deleteInfo ?? `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                deleteInfo ?? `Deletes this made ${one} from the list for good. Whatever it was loaded onto keeps its devices.`,
                 TWO_PRESSES_INFO,
               ),
             )}
@@ -472,11 +507,11 @@ const Row = memo(ListRow) as typeof ListRow
 /**
  * A list of patches under a search. The chips say which of them show: the
  * ones that suit where things stand now, all, the ones loaded lately or the
- * starred; the kind cells count each group and narrow to one. At rest the
+ * starred; the kind chips count each group and narrow to one. At rest the
  * rows sit by category, each group under a header that folds; while a search
  * is typed they are one flat list, best match first. The cell that leads a
  * row sounds it first, beside the session, without loading anything; a click
- * on the row picks it (and, with Preview on, sounds it), and the footer says
+ * on the row picks it (and, with Play on click on, sounds it), and the footer says
  * what it is and holds the one action that loads it. A double-click loads
  * outright, and the cell that ends a row stars it.
  */
@@ -484,6 +519,7 @@ export default function PatchBrowser<T extends Patch>({
   noun,
   thing = noun,
   things,
+  searchFor,
   groupInfo,
   onDragRow,
   dragInfo,
@@ -517,7 +553,11 @@ export default function PatchBrowser<T extends Patch>({
   onPreviewModeChange,
   children,
   head,
+  madeInfo,
+  footerActions,
+  note,
 }: PatchBrowserProps<T>) {
+  const soundOff = useSoundOffInfo()
   const plural = things ?? `${thing}s`
   // "a chain", "an effect".
   const aNoun = `${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`
@@ -648,14 +688,14 @@ export default function PatchBrowser<T extends Patch>({
   )
   const sounding = (id: string) => previewingId === id || renderingId === id
   /** What a play cell or Audition does now, for the info view; `idle` is what it says while nothing of the row sounds. */
-  const auditionText = (id: string, idle: string) =>
+  const auditionText = (id: string, idle: string, own?: string) =>
     !enabled
-      ? SOUND_OFF_INFO
+      ? soundOff
       : renderingId === id
         ? 'Calls the preview off while it is still being rendered.'
         : previewingId === id
           ? 'Stops the preview. Nothing else changes.'
-          : infoText(idle, auditionInfo)
+          : infoText(idle, own ?? auditionInfo)
   const drawn =
     more && more.rows === rows && more.filter === filter && more.scope === scope && more.kind === narrowed
       ? more.count
@@ -815,7 +855,7 @@ export default function PatchBrowser<T extends Patch>({
         picked={pickedId === id}
         starred={starred.has(key)}
         armed={twoPresses.armed === key}
-        deletable={Boolean((group.made || row.own) && onDelete)}
+        deletable={Boolean((group.made || row.own) && !row.fixed && onDelete)}
         enabled={enabled}
         loadable={loadable}
         loadLabel={loadLabel}
@@ -838,42 +878,41 @@ export default function PatchBrowser<T extends Patch>({
 
   return (
     <>
-      <SearchRow
-        value={filter}
-        onChange={setFilter}
-        placeholder={`Search ${countOf(total, thing, plural)}`}
-        shown={shown.length}
-        total={total}
-        label={`Search ${plural}`}
-        testId="patch-filter"
-        countTestId="patch-count"
-        info={`Finds the ${plural} that have every word you type in their name, their kind or what they are made of. The best match comes first, in one list.`}
-        onInto={intoList}
-        previewMode={previewMode}
-        onPreviewModeChange={onPreviewModeChange}
-      />
-      {children}
-      <ScopeChips
-        chips={chips}
-        value={scope}
-        onChange={setChosen}
-        label={`Which ${plural} show`}
-        testId={`${noun}-scope`}
-      />
-      {groups.length > 1 && (
-        <KindCells
-          kinds={groups.map((group) => ({
-            key: groupKey(group),
-            label: group.label,
-            count: scoped.filter((entry) => entry.group === group).length,
-          }))}
-          value={narrowed}
-          onChange={setKind}
-          label={`Kinds of ${plural}`}
-          testId={`${noun}-jump`}
-          cellTestId={(key) => `${noun}-jump-${key}`}
+      {/* The head reads as the Samples list's does: the search, what the list holds and where a pick goes, then what narrows it. */}
+      <div className="al-head shrink-0" data-testid={`${noun}-head`}>
+        <SearchRow
+          value={filter}
+          onChange={setFilter}
+          placeholder={`Search ${searchFor ? `${total} ${searchFor}` : countOf(total, thing, plural)}`}
+          shown={shown.length}
+          total={total}
+          label={`Search ${plural}`}
+          testId="patch-filter"
+          countTestId="patch-count"
+          info={`Finds the ${plural} that have every word you type in their name, their kind or what they are made of. The best match comes first, in one list.`}
+          onInto={intoList}
+          previewMode={previewMode}
+          onPreviewModeChange={onPreviewModeChange}
         />
-      )}
+        {children}
+        <Group name="Show only" note={groups.length > 1 ? 'Press a kind to see it alone' : undefined}>
+          <ScopeChips chips={chips} value={scope} onChange={setChosen} label={`Which ${plural} show`} testId={`${noun}-scope`} />
+          {groups.length > 1 && (
+            <KindChips
+              kinds={groups.map((group) => ({
+                key: groupKey(group),
+                label: group.label,
+                count: scoped.filter((entry) => entry.group === group).length,
+              }))}
+              value={narrowed}
+              onChange={setKind}
+              label={`Kinds of ${plural}`}
+              testId={`${noun}-jump`}
+              chipTestId={(key) => `${noun}-jump-${key}`}
+            />
+          )}
+        </Group>
+      </div>
       {head && <div className="al-browser__list-head shrink-0">{head}</div>}
       <div
         ref={list}
@@ -883,14 +922,14 @@ export default function PatchBrowser<T extends Patch>({
           doublePress.props.onClickCapture(event)
         }}
         onDoubleClickCapture={doublePress.props.onDoubleClickCapture}
-        aria-label={`The ${plural}: up and down pick, Space plays and stops, Return loads`}
+        aria-label={`The ${plural}: up and down pick, Space or Shift+Return plays and stops, Return loads`}
         className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
         data-testid={`${noun}-list`}
         data-warm-list=""
         {...infoProps(
           `${rowTitle}s`,
           infoText(
-            `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space plays and stops it.`,
+            `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space or Shift+Return plays and stops it.`,
             `${keysLine('Enter')} It loads the picked ${noun}: the row you clicked or are hearing.`,
           ),
         )}
@@ -941,7 +980,7 @@ export default function PatchBrowser<T extends Patch>({
                   testId={`${noun}-group`}
                   info={
                     group.made
-                      ? `The ${plural} made in the app: written by the agent, or saved from a channel as it was set.${onDelete ? ' Their rows can be deleted.' : ''}`
+                      ? (madeInfo ?? `The ${plural} made in the app: written by the agent, or saved from a channel as it was set.${onDelete ? ' Their rows can be deleted.' : ''}`)
                       : (groupInfo ?? `One category of the factory ${plural}.`)
                   }
                 />
@@ -987,10 +1026,11 @@ export default function PatchBrowser<T extends Patch>({
           {error}
         </p>
       )}
+      {note}
       <ListFooter
         testId={`${noun}-footer`}
         press={doublePress.props}
-        infoTitle={picked ? `Picked ${noun}` : `No ${noun} picked`}
+        infoTitle={picked ? `Picked ${picked.what ?? noun}` : `No ${noun} picked`}
         info={
           picked
             ? `What you picked in the list: its name, what kind of thing it is and a line on how it sounds, with Audition and ${loadLabel} for it.`
@@ -1031,6 +1071,7 @@ export default function PatchBrowser<T extends Patch>({
               </div>
             )}
             {picked.patch.description && <FooterNote>{picked.patch.description}</FooterNote>}
+            {footerActions?.(picked)}
             <div className="al-bar flex h-5 shrink-0">
               <button
                 type="button"
@@ -1048,7 +1089,8 @@ export default function PatchBrowser<T extends Patch>({
                   sounding(picked.patch.id) ? 'Stop' : 'Audition',
                   auditionText(
                     picked.patch.id,
-                    `Plays the picked ${noun} before you load it, as the play cell on its row does.${loadable ? ' Return then loads it.' : ''}`,
+                    `Plays the picked ${picked.what ?? noun} before you load it, as the play cell on its row does.${loadable ? ' Return then loads it.' : ''}`,
+                    picked.auditionInfo,
                   ),
                 )}
               >
@@ -1066,12 +1108,12 @@ export default function PatchBrowser<T extends Patch>({
                   loadingId === picked.patch.id
                     ? `Loading this ${noun} now.`
                     : !enabled
-                      ? SOUND_OFF_INFO
+                      ? soundOff
                       : !canLoad
                         ? (holdInfo ?? `Held for now: the picked ${noun} has nowhere to load.`)
                         : loadingId !== null
                           ? `Held while another ${noun} loads.`
-                          : (loadInfo ?? `${loadHint}.`),
+                          : (picked.loadInfo ?? loadInfo ?? `${loadHint}.`),
                 )}
               >
                 <span className="truncate">{loadingId === picked.patch.id ? 'Loading…' : loadLabel}</span>

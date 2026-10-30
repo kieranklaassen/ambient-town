@@ -24,7 +24,7 @@ const PAD_INFO: Record<PushPadMode, string> = {
   notes:
     'All 64 pads play the instrument in the key of the arrangement, rows a fourth apart, with the notes of the scale lit. The Note button on the Push does the same.',
   chords:
-    'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, as in the Chords block. The lower four rows stay notes, and the Push display turns to its Chords page.',
+    'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, in the order the Chords block has them in its row of swaps. The lower four rows stay notes, and the Push display turns to its Chords page.',
   field:
     'The 64 pads become the field: the whole piece across the eight columns, the room from front (top) to back down the eight rows. A stroke lights its pads in its sound\'s colour, and the playhead runs across. A press selects the stroke under a pad, paints the brush where the pad is empty, or keeps what was played and waits there. The Session button on the Push does the same.',
   perform:
@@ -100,10 +100,10 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
             className="text-[10px] text-al-dim"
             {...infoProps(
               'Before connecting',
-              'Ableton Live holds the Push display while it runs, and on Windows its MIDI ports too: quit Live, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
+              'The Push\'s own software holds the Push display while it runs, and on Windows its MIDI ports too: quit it, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
             )}
           >
-            Push 2 or 3 over USB. Quit Ableton Live first: it holds the pads and the screen.
+            Push 2 or 3 over USB. Quit the Push's own software first: it holds the pads and the screen.
           </p>
         )}
       </div>
@@ -118,7 +118,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           data-testid="push-status"
           {...infoProps(
             'Connected Push',
-            'The model that is connected, and whether its display is taken up too. While it is connected its ports leave the list of the MIDI block, so a pad is not played twice.',
+            'The model that is connected, and whether its display is taken up too. While it is connected its ports leave the list of MIDI inputs above, so a pad is not played twice.',
           )}
         >
           Push {status.model}
@@ -131,7 +131,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           data-testid="push-disconnect"
           {...infoProps(
             'Disconnect',
-            'Lets go of the Push: it gets back its own colours and settings, and no longer comes back by itself. Its ports return to the list of the MIDI block, where it is a keyboard like any other.',
+            'Lets go of the Push: it gets back its own colours and settings, and no longer comes back by itself. Its ports return to the list of MIDI inputs above, where it is a keyboard like any other.',
           )}
         >
           Disconnect

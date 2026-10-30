@@ -30,6 +30,8 @@ import {
 import { findInfo } from '@kieranklaassen/live-mix/react'
 import { MockAudioBuffer, asAudioContext, createMockContext } from '@kieranklaassen/live-mix/testing'
 
+import { soundFamily, type SoundFamily } from '@/audio/families'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { Arrangement } from '@/pages/live/arrangement'
 import { shortcutLabel } from '@/pages/live/keymap'
 import {
@@ -43,6 +45,7 @@ import {
 } from '@/pages/live/map-targets'
 import { KEYS_TRACK, PERFORM_DIALS, PerformRig, followPiece, soundTrack, storableSet } from '@/pages/live/perform'
 import PerformDeck from '@/pages/live/perform-deck'
+import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
 import { KEYS_SOUND, nextSceneName, sceneIdFor, type DeckSound } from '@/pages/live/perform-view'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
@@ -247,6 +250,46 @@ describe('the perform deck', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('gives the glyph of a factory bass, drum loop or glitch loop its family\'s colour, on its sound, its cue and its row of a scene', () => {
+    const family = (wanted: SoundFamily) => FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === wanted)!
+    const [bass, drums] = [family('bass'), family('drums')]
+    const loop = { sampleId: drums.id, name: drums.name, colour: 3, kind: 'beat', track: soundTrack(drums.id) } as const
+    const line: PerformCue = { id: 'line', name: 'Line', sample: String(bass.id) }
+    const bowl: PerformCue = { id: 'bowl', name: 'Bowl', sample: '21' }
+    deck({
+      sounds: [...SOUNDS, loop],
+      set: { scenes: [DAWN], cues: [line, bowl] },
+      cueLook: (cue) => ({ name: cue.name, kind: 'melodic', known: true }),
+    })
+    const glyph = (id: string) => cell(id).querySelector('.lm-sound-icon')!.getAttribute('class')
+    expect(glyph(`sound-${drums.id}`)).toContain('al-family--drums')
+    expect(glyph('cue-1')).toContain('al-family--bass')
+    // A sound that is no factory sound of a family, and a cue of one, have their kind's colour alone.
+    expect(glyph('sound-11')).not.toContain('al-family--')
+    expect(glyph('cue-2')).not.toContain('al-family--')
+    // The scene's own list of sounds, with the scenes open to be changed.
+    press('edit')
+    expect(glyph(`scene-sound-${drums.id}`)).toContain('al-family--drums')
+    expect(glyph('scene-sound-11')).not.toContain('al-family--')
+  })
+
+  it('says in its head that Freeze holds a moment, and only says it', () => {
+    const { props, rerender } = deck()
+    expect(screen.queryByTestId('perform-holding')).toBeNull()
+    rerender(<PerformDeck {...props} holding />)
+    const held = cell('holding')
+    expect(held.textContent).toBe('Holding')
+    // After where the performance stands, in the line that is read out when it changes; nothing to press.
+    expect(cell('line').contains(held)).toBe(true)
+    expect(held.closest('button')).toBeNull()
+    expect(info('holding').title).toBe('Holding')
+    // Folded to its one row, the bar says it too.
+    rerender(<PerformDeck {...props} holding open={false} />)
+    expect(cell('open').textContent).toBe('Perform · As composed · Holding')
+    rerender(<PerformDeck {...props} open={false} />)
+    expect(cell('open').textContent).toBe('Perform · As composed')
+  })
+
   it('has no scenes yet and no cues: only the cells that make one, and nothing to edit or reset', () => {
     deck()
     const scenes = screen.getByRole('radiogroup', { name: 'Scenes' })
@@ -299,7 +342,7 @@ describe('the perform deck', () => {
     expect(info('pad').text).toContain('Across is Energy')
     expect(info('dial-space').title).toBe('Space')
     expect(info('dial-space').text).toContain('How much of the master reverb the mix is given.')
-    expect(info('dial-tone').text).toContain('A scene can set it. A double click puts it back at rest.')
+    expect(info('dial-tone').text).toContain('A scene can set it. A double click, or Delete with the keys on it, puts it back at rest.')
     expect(info('cue-add').text).toContain('Makes Bowl, the sample in hand, a cue')
   })
 })
@@ -457,6 +500,27 @@ describe('scenes', () => {
     expect(checked('scene-1')).toBe(false)
     expect(cell('scene-1').hasAttribute('data-next')).toBe(true)
     expect(line()).toBe('Night · Dawn in 4 beats')
+  })
+
+  it('says of the scene in play that waits to be set again that a press calls that off', () => {
+    const { props, rig } = deck({ set: { scenes: [DAWN, NIGHT] }, playing: true })
+    const sound = soundOn(rig)
+    sound.play()
+    press('scene-2')
+    // Past the bar it came in on, and 1.3 s short of the next.
+    sound.advance(2.7)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
+    // Set again, it waits for its line as any scene does, and the next press is the one that calls it off.
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: 'night' })
+    expect(info('scene-2').text).toContain('Waiting for its line. A press calls it off.')
+    expect(info('scene-2').text).not.toContain('A press sets it again')
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
   })
 
   it('names the line a scene waits for while the page does not say the piece plays', () => {
@@ -665,6 +729,13 @@ describe('the dials', () => {
     fireEvent.doubleClick(pad)
     expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
     expect(pad.getAttribute('aria-valuetext')).toBe('Energy 100, Tone 50')
+    // Delete with the keys on it is that double click, handed over by the key map; its Info text says so.
+    fireEvent.pointerDown(pad, onPad(0.25, 0.25))
+    fireEvent.pointerUp(pad, onPad(0.25, 0.25))
+    pad.focus()
+    expect(resetFocusedControl()).toBe(true)
+    expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
+    expect(info('pad').text).toContain('A double click, or Delete with the keys on it, puts both back at rest.')
   })
 
   it('steps the pad with the arrow keys: across is Energy, up and down is Tone', () => {
@@ -752,6 +823,20 @@ describe('cues', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('says of the cue + the line the piece has its cues land on', () => {
+    deck()
+    expect(info('cue-add').text).toBe(
+      'Makes Bowl, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.',
+    )
+    cleanup()
+    // The agent can have the cues land on another line: the block's head says so, and the cue it would make is on it.
+    deck({ set: { cueQuantize: 'bar' } })
+    expect(screen.getByText('Cues').textContent).toBe('Cueson the next bar')
+    expect(info('cue-add').text).toBe(
+      'Makes Bowl, the sample in hand, a cue: a pad that plays it once on the next bar. One undo step.',
+    )
+  })
+
   it('has no cue to add with no sample in hand, and says to pick one', () => {
     const { props } = deck({ brush: null })
     expect(disabled('cue-add')).toBe(true)
@@ -831,6 +916,33 @@ describe('cues', () => {
     press('edit')
     press('cue-remove-1')
     expect(kept().cues).toEqual([BELL])
+  })
+})
+
+describe('a key held down', () => {
+  it('presses a cell once for a Return that is held: the repeats are kept from the browser', () => {
+    deck({ set: { scenes: [DAWN], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] } })
+    // The browser presses the button in focus for every repeat of the key: a voice of the cue each, all on one beat.
+    for (const id of ['cue-1', 'cue-add', 'capture', 'scene-add', 'scene-1', 'sound-12', 'go-beat', 'leave']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(cell('cue-1'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(cell('cue-1'), { key: ' ', repeat: true })).toBe(true)
+    // The cells of a scene's settings are the deck's as well; the field of its name keeps its keys.
+    press('edit')
+    for (const id of ['scene-duplicate', 'scene-later', 'scene-never', 'cue-remove-1']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    expect(fireEvent.keyDown(field('scene-name'), { key: 'Enter', repeat: true })).toBe(true)
+  })
+
+  it('goes on walking the pad of the two dials with an arrow that is held', () => {
+    const { rig } = deck()
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft', repeat: true })
+    fireEvent.keyDown(cell('pad'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeCloseTo(0.94)
   })
 })
 
@@ -1340,6 +1452,27 @@ describe('Edit', () => {
     expect(info('scene-never').text).toContain('This scene hands over by its rule.')
     expect(undescribedControls(document.body)).toEqual([])
   })
+
+  it('shows Stay where a rule names a scene that is gone, as the pad says and the music does', () => {
+    const toNight: PerformFollow = { ...RULE, a: { scene: 'night' }, b: { scene: 'night' } }
+    const { kept } = deck({ set: { scenes: [{ ...DAWN, follow: toNight }, NOON, NIGHT] } })
+    press('edit')
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['scene:night', 'scene:night'])
+    press('scene-3')
+    press('scene-delete')
+    // The rule still names it, and the music stays where it is when the time comes.
+    expect(field('scene-name').value).toBe('Dawn')
+    expect(kept().scenes[0].follow).toEqual(toNight)
+    expect(cell('scene-1').textContent).toBe('1Dawnstay, after 4 bars')
+    // A list with no line for the scene would show its first one, Next, which is not what happens.
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['stay', 'stay'])
+  })
+
+  it('shows Stay where a rule names the scene itself, which the list has no line for', () => {
+    deck({ set: { scenes: [{ ...DAWN, follow: { ...RULE, a: { scene: 'dawn' } } }, NOON] } })
+    press('edit')
+    expect(['scene-goto', 'scene-else'].map((id) => field(id).value)).toEqual(['stay', 'other'])
+  })
 })
 
 describe('folded', () => {
@@ -1678,6 +1811,89 @@ describe('in the shell', () => {
     // The scene's own morph and the set's are two groups, each with its name.
     expect(screen.getAllByRole('radiogroup', { name: 'Morph over' })).toHaveLength(2)
     expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  describe('in a bar taller than the ten rows it was drawn for', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    const SET = { scenes: [DAWN, NIGHT], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] }
+    const knob = () => cell('dial-space').querySelector<HTMLElement>('.lm-knob__control')!
+
+    it('is as it was drawn in ten rows, and with no rows said', () => {
+      deck({ set: SET })
+      for (const name of ['data-tall', 'data-scene', 'data-sound', 'data-cue', 'data-knobs']) {
+        expect(cell('deck').hasAttribute(name), name).toBe(false)
+      }
+      expect(cell('deck').style.getPropertyValue('--deck-scene')).toBe('')
+      expect(knob().style.width).toBe('28px')
+      cleanup()
+      deck({ set: SET, rows: 10, cols: 60 })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+      expect(knob().style.width).toBe('28px')
+    })
+
+    it('says how tall its pads are and where the knobs stand, and keeps the place it is given', () => {
+      deck({ set: SET, rows: 20, cols: 60, style: { height: 400 } })
+      const section = cell('deck')
+      expect(section.hasAttribute('data-tall')).toBe(true)
+      expect(section.dataset).toMatchObject({ scene: '4', sound: '3', cue: '3', knobs: 'under' })
+      expect(section.style.height).toBe('400px')
+      expect(section.style.getPropertyValue('--deck-scene')).toBe('80px')
+      expect(section.style.getPropertyValue('--deck-sound')).toBe('60px')
+      expect(section.style.getPropertyValue('--deck-cue')).toBe('60px')
+      expect(section.style.getPropertyValue('--deck-xy')).toBe('264px')
+      expect(knob().style.width).toBe('44px')
+      // Every cell is there as in ten rows, each with what it says in the info view.
+      for (const id of ['scene-1', 'scene-2', 'scene-add', 'sound-11', 'sound-keys', 'pad', 'dial-energy', 'dial-space', 'dial-tone', 'cue-1', 'cue-add']) {
+        expect(cell(id), id).toBeTruthy()
+      }
+      expect(undescribedControls(document.body)).toEqual([])
+    })
+
+    it('has the knobs beside the pad in a bar wide enough for a square as tall as the block', () => {
+      deck({ set: SET, rows: 20, cols: 78 })
+      expect(cell('deck').dataset.knobs).toBe('beside')
+      expect(cell('deck').style.getPropertyValue('--deck-xy')).toBe('344px')
+    })
+
+    it('keeps a scene\'s sounds two cells in Edit, where they are its settings', () => {
+      deck({ set: SET, rows: 20, cols: 60 })
+      press('edit')
+      expect(cell('deck').dataset).toMatchObject({ scene: '4', sound: '2', cue: '3' })
+      expect(cell('deck').style.getPropertyValue('--deck-sound')).toBe('40px')
+      press('edit')
+      expect(cell('deck').dataset.sound).toBe('3')
+    })
+
+    it('is as it was drawn under a finger, in a narrow bar and folded', () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }))
+      deck({ set: SET, rows: 20, cols: 60 })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+      expect(knob().style.width).toBe('28px')
+      cleanup()
+      vi.unstubAllGlobals()
+      deck({ set: SET, rows: 20, cols: 30, narrow: true })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+      cleanup()
+      deck({ set: SET, rows: 20, cols: 60, open: false })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+    })
+
+    it('reads the pad by its own ends: its corners are 0 and 100 of both dials', () => {
+      const { rig } = deck({ set: SET, rows: 20, cols: 60 })
+      const pad = cell('pad')
+      pad.getBoundingClientRect = () => ({ left: 0, top: 0, width: 264, height: 264, right: 264, bottom: 264, x: 0, y: 0, toJSON: () => ({}) })
+      // The dials end 10px in from the pad's edges there, half its larger puck and a little air.
+      fireEvent.pointerDown(pad, { button: 0, pointerId: 1, clientX: 10, clientY: 254 })
+      expect(rig.snapshot.dials.energy).toBe(0)
+      expect(rig.snapshot.dials.tone).toBe(0)
+      fireEvent.pointerMove(pad, { pointerId: 1, clientX: 254, clientY: 10 })
+      expect(rig.snapshot.dials.energy).toBe(1)
+      expect(rig.snapshot.dials.tone).toBe(1)
+      fireEvent.pointerMove(pad, { pointerId: 1, clientX: 132, clientY: 132 })
+      expect(rig.snapshot.dials.energy).toBeCloseTo(0.5, 5)
+      expect(rig.snapshot.dials.tone).toBeCloseTo(0.5, 5)
+    })
   })
 
   it('stands on the foot of the page unless a bar is under it, and takes the place it is given', () => {

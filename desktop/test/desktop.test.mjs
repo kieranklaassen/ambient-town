@@ -13,14 +13,17 @@
 // build in standalone/dist. Skipped when the host or its test plug-ins have
 // not been built, unless AMBIENT_LIVE_REQUIRE_DESKTOP is set. The outside
 // agent's test and the agent window's at the end need the standalone build
-// only, and so do the tests of a session in a file and in the account. No key
-// or password in this file is real, and the model and the account's server
-// they ask are stand-ins on this machine.
+// only, and so do the tests of a session in a file and in the account, and of
+// a piece someone else shares. The test of the line to the account's stations
+// needs neither: it gives the shell a page of its own. No key or password in
+// this file is real, and the model and the account's server they ask are
+// stand-ins on this machine.
 
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -39,6 +42,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { build as bundle } from 'esbuild'
 import { _electron as electron } from 'playwright-core'
 
 import {
@@ -46,6 +50,8 @@ import {
   pluginHostTestPluginsDir,
   pluginHostTroublePluginDir,
 } from '@kieranklaassen/live-mix/native/shell'
+
+import { standInXattr } from './tags-stand-in.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const hostBuild = resolve(process.env.AMBIENT_LIVE_PLUGIN_HOST ?? join(desktop, 'build', 'host'))
@@ -1059,6 +1065,8 @@ describe(
     const keyLine = () => page.getByTestId('agent-key-status')
     const openSettings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      // The settings are a window of sections: the key's rows are under Agent.
+      await page.getByTestId('settings-section-agent').click()
       await keyLine().waitFor()
     }
     const closeSettings = async () => {
@@ -1698,9 +1706,20 @@ describe(
     let app
     let page
     let problems
+    let dialogs
 
     const call = (tool, args = {}) =>
       page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const open = async () => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    }
+    /** The folders under Local as their heads show them: what each is called and how many files it counts. */
+    const heads = () =>
+      page.getByTestId('local-folder').evaluateAll((sections) =>
+        sections.map((section) => [section.getAttribute('aria-label'), section.querySelector('[data-testid=group-count]').textContent]),
+      )
 
     before(async () => {
       home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
@@ -1713,8 +1732,7 @@ describe(
       // What a Mac leaves beside a file on a drive that is not its own.
       writeFileSync(join(folder, '._tone.mp3'), 'Mac OS X        ')
       writeFileSync(join(folder, 'cover.jpg'), 'not listed')
-      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
-      await page.getByTestId('audio-started').waitFor()
+      await open()
     })
 
     after(async () => {
@@ -1722,13 +1740,19 @@ describe(
       if (home) rmSync(home, { recursive: true, force: true })
     })
 
-    it('lists the audio files of a folder, in the order of their names', async () => {
+    it('adds a folder under Local and lists its audio files, in the order of their names', async () => {
       await page.getByTestId('browser-tab-local').click()
-      // Driven as this test drives it, the page takes its files from a file input; a person gets the system's folder dialog.
-      const chooser = page.waitForEvent('filechooser')
-      await page.getByTestId('open-local-folder').click()
-      await (await chooser).setFiles(folder)
-      await page.getByTestId('clear-local-folder').waitFor()
+      // The folder that is always there, for voice memos, with none picked yet; nothing is added.
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+      assert.equal(await page.getByTestId('add-local-folder').textContent(), 'Add folder')
+      // The shell shows the system's folder panel, which the test answers; a person picks the folder there.
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.getByTestId('local-folder-remove').waitFor()
+      assert.deepEqual((await dialogs.shown()).at(-1), ['open', home])
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '8']])
+      const head = page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-fold')
+      assert.equal(await head.getAttribute('title'), folder)
       const listed = await call('list_sounds', { source: 'local' })
       assert.deepEqual(
         listed.result.sounds.map((sound) => sound.name),
@@ -1770,6 +1794,462 @@ describe(
         Object.entries(reasons),
       )
       assert.equal(after.length, 8)
+    })
+
+    it('shows the folders inside a folder as rows that open, and what is in them a step in', async () => {
+      mkdirSync(join(folder, 'Drums', 'Deep'), { recursive: true })
+      copyFileSync(join(folder, 'tone.flac'), join(folder, 'Drums', 'kick.flac'))
+      copyFileSync(join(folder, 'tone.flac'), join(folder, 'Drums', 'Deep', 'sub.flac'))
+      // The shell watches the folder: what turns up in it is listed by itself.
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-subfolder]').length === 1)
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '10']])
+      assert.equal(await page.getByTestId('local-subfolder').textContent(), 'Drums2')
+      // Shut until it is pressed: its files are not rows yet, and the agent names each by its place under the folder.
+      assert.equal(await page.getByTestId('sample-row').count(), 8)
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      assert.deepEqual(sounds.slice(0, 3).map((sound) => sound.name), ['Drums/Deep/sub.flac', 'Drums/kick.flac', 'lossless.m4a'])
+
+      await page.getByTestId('local-subfolder-fold').click()
+      assert.deepEqual(await page.getByTestId('local-subfolder').allTextContents(), ['Drums2', 'Deep1'])
+      assert.equal(await page.getByTestId('sample-row').count(), 9)
+      const kick = page.getByTestId('sample-row').filter({ hasText: 'kick.flac' })
+      assert.equal(await kick.locator('[data-depth]').getAttribute('data-depth'), '1')
+      assert.equal(await kick.locator('[data-depth]').textContent(), 'kick.flac')
+      const heard = await call('get_sound', { soundId: sounds[1].soundId, analyze: true })
+      assert.equal(heard.ok, true, heard.error)
+    })
+
+    it('tells the agent which folders are listed, and where each is', async () => {
+      const { folders, kept } = (await call('list_local_folders')).result
+      assert.equal(kept, true)
+      assert.equal(folders.length, 2)
+      assert.deepEqual({ ...folders[0] }, { folderId: 'memos', kind: 'voice memos', name: null, files: 0, note: folders[0].note })
+      assert.match(folders[1].folderId, /^[0-9a-f]{12}$/)
+      assert.deepEqual({ ...folders[1], folderId: '' }, { folderId: '', kind: 'added', name: 'Sounds', path: folder, files: 10 })
+    })
+
+    it('has the folder again on the next launch, with nothing picked again, and a stroke painted with one of its files', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const tone = sounds.find((sound) => sound.name === 'tone.flac')
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: tone.soundId, startSec: 0 }] })).ok, true)
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+      const keptIn = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'local-folders.json')
+      await app.close()
+
+      await open()
+      await page.getByTestId('browser-tab-local').click()
+      await page.getByTestId('local-folder-remove').waitFor()
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '10']])
+      // The folder a person opened inside it is open as they left it.
+      assert.deepEqual(await page.getByTestId('local-subfolder').allTextContents(), ['Drums2', 'Deep1'])
+      // No panel was shown for it this time.
+      assert.deepEqual(await dialogs.shown(), [])
+      // What is kept of it is where it is, for the person alone to read.
+      const kept = JSON.parse(readFileSync(keptIn, 'utf8'))
+      assert.deepEqual(kept.folders.map((entry) => entry.folder), [folder])
+      if (process.platform !== 'win32') assert.equal(statSync(keptIn).mode & 0o777, 0o600)
+      // The stroke painted before is still the file's: its sound is listed under the name the piece knows.
+      const { strokes } = (await call('list_strokes')).result
+      assert.equal(strokes.length, 1)
+      const again = (await call('list_sounds', { source: 'local' })).result.sounds.find((sound) => sound.name === 'tone.flac')
+      assert.equal(strokes[0].soundId, again.soundId)
+      assert.equal(again.strokes, 1)
+    })
+
+    it('takes the folder off the list on its ×, touches nothing in it, and stays without it', async () => {
+      const before = readdirSync(folder, { recursive: true }).sort()
+      await page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-head').hover()
+      await page.getByTestId('local-folder-remove').click()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder]').length === 1)
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+      assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), before)
+      const keptIn = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'local-folders.json')
+      assert.deepEqual(JSON.parse(readFileSync(keptIn, 'utf8')), { folders: [] })
+      // The stroke stays, silent until the folder is added again.
+      assert.equal((await call('list_strokes')).result.strokes.length, 1)
+      await app.close()
+      await open()
+      await page.getByTestId('browser-tab-local').click()
+      await page.getByTestId('local-folder-head').waitFor()
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the colours a Mac tags files with',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let folder
+    let stand
+    let app
+    let page
+    let problems
+    let dialogs
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    /** Each file's row as it shows its tags: its name, the colours of its dots, and what the dots say. */
+    const rows = () =>
+      page.getByTestId('sample-row').evaluateAll((listed) =>
+        listed.map((row) => {
+          const tags = row.querySelector('[data-testid=sample-tags]')
+          return [
+            // In the tree a name is its last part, marked with how deep it stands; in one list it is the whole name.
+            (row.querySelector('[data-depth]') ?? row.querySelector('.truncate')).textContent,
+            tags ? [...tags.querySelectorAll('.al-filetag')].map((dot) => dot.getAttribute('data-colour')) : [],
+            tags ? tags.getAttribute('aria-label') : null,
+          ]
+        }),
+      )
+    /** The colour chips over the list: each colour and how many files have it. */
+    const chips = () =>
+      page.locator('[data-testid=local-tags] [data-testid^=local-tag-]').evaluateAll((listed) =>
+        listed.map((chip) => [chip.getAttribute('data-testid').slice('local-tag-'.length), chip.getAttribute('aria-pressed')]),
+      )
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      folder = join(home, 'Music', 'Sounds')
+      mkdirSync(join(folder, 'Takes'), { recursive: true })
+      const tone = join(desktop, 'test', 'sounds', 'tone.flac')
+      for (const name of ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes/Creek.flac']) copyFileSync(tone, join(folder, name))
+      // No Mac here: what stands in for its `xattr` answers from files of its own, outside the folder of sounds.
+      mkdirSync(join(home, 'tags'))
+      stand = standInXattr(join(home, 'tags'))
+      stand.tag('Kick.flac', ['Red\n6'])
+      stand.tag('Pad.flac', ['Keepers\n4', 'Green\n2', 'Work'])
+      stand.tag('Creek.flac', ['Red\n6', 'Orange\n7', 'Yellow\n5', 'Purple\n3'])
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_FILE_TAGS: stand.xattr,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('shows a dot on a file\'s row for each colour it is tagged with, and says the tags by name', async () => {
+      await page.getByTestId('browser-tab-local').click()
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.getByTestId('local-subfolder-fold').click()
+      // The files are listed first and their tags read behind the list.
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-tags]').length === 3)
+      assert.deepEqual(await rows(), [
+        // A file with more colours than a row has room for shows the ones given last; its title names them all.
+        ['Creek.flac', ['orange', 'yellow', 'purple'], 'Tagged Red, Orange, Yellow, Purple'],
+        ['Bell.flac', [], null],
+        ['Kick.flac', ['red'], 'Tagged Red'],
+        // A tag a person named is said by that name, and one with no colour has no dot.
+        ['Pad.flac', ['blue', 'green'], 'Tagged Keepers, Green, Work'],
+      ])
+      assert.equal(await page.getByTestId('sample-tags').nth(2).getAttribute('title'), 'Tagged on this Mac: Keepers, Green, Work')
+    })
+
+    it('narrows the list to one colour on its chip, across the folders, and back on a second press', async () => {
+      // The colours the listed files have, in the order the Mac lists them; none pressed.
+      assert.deepEqual(await chips(), [
+        ['red', 'false'],
+        ['orange', 'false'],
+        ['yellow', 'false'],
+        ['green', 'false'],
+        ['blue', 'false'],
+        ['purple', 'false'],
+      ])
+      await page.getByTestId('local-tag-red').click()
+      assert.equal(await page.getByTestId('local-tag-red').getAttribute('aria-pressed'), 'true')
+      // One list of the files with that colour, each under the name the piece knows it by: the folders are not drawn.
+      assert.equal(await page.getByTestId('local-subfolder').count(), 0)
+      assert.deepEqual((await rows()).map(([name]) => name), ['Takes/Creek.flac', 'Kick.flac'])
+      await page.getByTestId('local-tag-red').click()
+      assert.equal(await page.getByTestId('local-subfolder').count(), 1)
+      assert.equal(await page.getByTestId('sample-row').count(), 4)
+    })
+
+    it('gives the agent each file\'s tags, and the files of one tag by its colour or its name', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      assert.deepEqual(
+        sounds.map((sound) => [sound.name, sound.tags ?? null]),
+        [
+          ['Takes/Creek.flac', [{ name: 'Red', colour: 'red' }, { name: 'Orange', colour: 'orange' }, { name: 'Yellow', colour: 'yellow' }, { name: 'Purple', colour: 'purple' }]],
+          ['Bell.flac', null],
+          ['Kick.flac', [{ name: 'Red', colour: 'red' }]],
+          ['Pad.flac', [{ name: 'Keepers', colour: 'blue' }, { name: 'Green', colour: 'green' }, { name: 'Work', colour: null }]],
+        ],
+      )
+      const named = async (tag) => (await call('list_sounds', { source: 'local', tag })).result.sounds.map((sound) => sound.name)
+      assert.deepEqual(await named('red'), ['Takes/Creek.flac', 'Kick.flac'])
+      assert.deepEqual(await named('blue'), ['Pad.flac'])
+      assert.deepEqual(await named('keepers'), ['Pad.flac'])
+      assert.deepEqual(await named('work'), ['Pad.flac'])
+      assert.deepEqual(await named('gray'), [])
+    })
+
+    it('shows a tag given while the app is open, and one taken off, when the folder is read again', async () => {
+      stand.tag('Bell.flac', ['Gray\n1'])
+      stand.tag('Kick.flac')
+      // A Mac marks a file as changed when its tags are: the stand-in does that here.
+      for (const name of ['Bell.flac', 'Kick.flac']) chmodSync(join(folder, name), 0o644)
+      assert.equal((await call('list_local_folders', { lookAgain: true })).ok, true)
+      await page.waitForFunction(() => {
+        const tagged = [...document.querySelectorAll('[data-testid=sample-row]')].filter((row) => row.querySelector('[data-testid=sample-tags]'))
+        return tagged.length === 3 && tagged.some((row) => row.textContent.includes('Bell.flac'))
+      })
+      assert.deepEqual((await rows()).map(([name, dots]) => [name, dots]), [
+        ['Creek.flac', ['orange', 'yellow', 'purple']],
+        ['Bell.flac', ['gray']],
+        ['Kick.flac', []],
+        ['Pad.flac', ['blue', 'green']],
+      ])
+      assert.deepEqual((await chips()).map(([colour]) => colour), ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'])
+    })
+
+    it('only ever read a tag, and left every file as it was', () => {
+      // Every asking of the stand-in was to print the one attribute tags are kept in.
+      const asked = readFileSync(stand.asked, 'utf8').trim().split('\n')
+      assert.ok(asked.length >= 4, asked.join('\n'))
+      for (const line of asked) assert.match(line, /^-px com\.apple\.metadata:_kMDItemUserTags \//, line)
+      const tone = readFileSync(join(desktop, 'test', 'sounds', 'tone.flac'))
+      for (const name of ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes/Creek.flac']) assert.ok(readFileSync(join(folder, name)).equals(tone), name)
+      assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes', 'Takes/Creek.flac'])
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and two files of one name',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+    let dialogs
+    /** The two folders, each with a `Kick.aif`: the first's is 0.4 s long and the second's 0.8 s. A third, added late, has one of 1.2 s. */
+    let one
+    let two
+    let three
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const open = async () => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+      await page.getByTestId('browser-tab-local').click()
+    }
+    const add = async (folder, count) => {
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.waitForFunction((wanted) => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === wanted, count)
+    }
+    /** How long the audio a sound plays is, as the agent hears it; null for a sound with no file listed. */
+    const lengthOf = async (soundId) => {
+      const heard = await call('get_sound', { soundId, analyze: true })
+      return heard.ok && heard.result.durationSec ? Math.round(heard.result.durationSec * 10) / 10 : null
+    }
+    /** The length of the sound each stroke plays, by where the stroke starts, once it is what is wanted. */
+    const strokesPlay = async (wanted) => {
+      let found
+      for (let tries = 0; tries < 60; tries += 1) {
+        const { strokes } = (await call('list_strokes')).result
+        found = {}
+        for (const stroke of strokes) found[stroke.startSec] = await lengthOf(stroke.soundId)
+        if (JSON.stringify(found) === JSON.stringify(wanted)) break
+        await page.waitForTimeout(250)
+      }
+      assert.deepEqual(found, wanted)
+    }
+    const localKicks = async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const kicks = []
+      for (const sound of sounds) kicks.push({ soundId: sound.soundId, name: sound.name, strokes: sound.strokes, length: await lengthOf(sound.soundId) })
+      return kicks
+    }
+    /** The local sounds the piece is painted with: each one's name, its strokes, and the folder the piece says it is from. */
+    const piecesKicks = async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      return sounds
+        .filter((sound) => sound.strokes > 0)
+        .map((sound) => [sound.name, sound.strokes, sound.folder ?? null])
+        .sort((a, b) => String(a[2]).localeCompare(String(b[2])))
+    }
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      one = join(home, 'Music', 'Pack one')
+      two = join(home, 'Music', 'Pack two')
+      mkdirSync(one, { recursive: true })
+      mkdirSync(two, { recursive: true })
+      three = join(home, 'Music', 'Pack three')
+      mkdirSync(three, { recursive: true })
+      writeFileSync(join(one, 'Kick.aif'), aiffTone(0.4))
+      writeFileSync(join(two, 'Kick.aif'), aiffTone(0.8))
+      writeFileSync(join(three, 'Kick.aif'), aiffTone(1.2))
+      await open()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('lists the two as two sounds of one name', async () => {
+      await add(one, 1)
+      await add(two, 2)
+      const kicks = await localKicks()
+      assert.deepEqual(
+        kicks.map(({ name, length }) => [name, length]),
+        [
+          ['Kick.aif', 0.4],
+          ['Kick.aif', 0.8],
+        ],
+      )
+      assert.notEqual(kicks[0].soundId, kicks[1].soundId)
+    })
+
+    it('has a piece painted with the second folder\'s file play that file on the next launch, not the first folder\'s of the same name', async () => {
+      const long = (await localKicks()).find((kick) => kick.length === 0.8)
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: long.soundId, startSec: 0 }] })).ok, true)
+      await strokesPlay({ 0: 0.8 })
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      // The piece knows the sound as Kick.aif of Pack two: by the name alone it would be the first folder's file, which is listed first.
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8 })
+      const kicks = await localKicks()
+      assert.deepEqual(
+        kicks.map(({ strokes, length }) => [strokes, length]),
+        [
+          [0, 0.4],
+          [1, 0.8],
+        ],
+      )
+      assert.deepEqual(await piecesKicks(), [['Kick.aif', 1, 'Pack two']])
+    })
+
+    it('has each of two sounds of one name play its own file again, and the piece say which folder each is from', async () => {
+      const short = (await localKicks()).find((kick) => kick.length === 0.4)
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: short.soundId, startSec: 2 }] })).ok, true)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+    })
+
+    it('has each play its own file still when the folders stand in another order than they were painted in', async () => {
+      // The first folder is taken off the list. The one file of the name left is the second folder's, which is its own sound:
+      // the first folder's sound has no file to stand in for it.
+      assert.equal((await call('remove_local_folder', { folder: 'Pack one' })).ok, true)
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 1)
+      const { strokes } = (await call('list_strokes')).result
+      assert.equal(await lengthOf(strokes.find((stroke) => stroke.startSec === 0).soundId), 0.8)
+      // The second folder's file is its own sound still; the first folder's sound has no file, and is not that one.
+      assert.deepEqual(
+        (await localKicks()).map(({ strokes: painted, length }) => [painted, length]),
+        [
+          [1, 0.8],
+          [1, null],
+        ],
+      )
+      // Added again, it stands under the second: by the name alone, and by the order the sounds were given their ids in,
+      // each sound would now be the other folder's file.
+      await add(one, 2)
+      assert.deepEqual(
+        (await call('list_local_folders')).result.folders.filter((folder) => folder.kind === 'added').map((folder) => folder.name),
+        ['Pack two', 'Pack one'],
+      )
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+    })
+
+    it('lets a file of its name stand in while a sound’s folder is off the list, and gives the sound back to its own when that is added again', async () => {
+      assert.equal((await call('remove_local_folder', { folder: 'Pack two' })).ok, true)
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 1)
+      // A third folder has a file of the name, which is no sound of the piece: it is the second folder's sound for now.
+      await add(three, 2)
+      await strokesPlay({ 0: 1.2, 2: 0.4 })
+      // The piece goes on saying where the sound was painted from: what stands in is not taken for its own.
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+      await add(two, 3)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      // The file that stood in is a sound of its own again, with no strokes.
+      assert.deepEqual(
+        (await localKicks()).map(({ strokes, length }) => [strokes, length]).sort((a, b) => a[1] - b[1]),
+        [
+          [1, 0.4],
+          [1, 0.8],
+          [0, 1.2],
+        ],
+      )
+      // And so on the next launch, with three folders that each hold a file of the name.
+      await page.waitForTimeout(1000)
+      await app.close()
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 3)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+    })
+
+    it('lets a file of its name stand in while a sound’s folder cannot be read, and gives the sound back when the folder is there again', async () => {
+      const aside = join(home, 'Elsewhere')
+      cpSync(two, aside, { recursive: true, preserveTimestamps: true })
+      rmSync(two, { recursive: true })
+      const folders = async () => {
+        const answer = await call('list_local_folders', { lookAgain: true })
+        assert.equal(answer.ok, true, answer.error)
+        return answer.result.folders.filter((folder) => folder.kind === 'added')
+      }
+      // The second folder stays on the list, with nothing under it and why.
+      const gone = (await folders()).find((folder) => folder.name === 'Pack two')
+      assert.equal(gone.files, 0)
+      assert.match(gone.error, /^The folder is not there now\./)
+      // The third folder's file, no sound of the piece, is the second folder's sound for now: it does not fall silent.
+      await strokesPlay({ 0: 1.2, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+
+      cpSync(aside, two, { recursive: true, preserveTimestamps: true })
+      assert.equal((await folders()).find((folder) => folder.name === 'Pack two').error ?? null, null)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
     })
 
     it('raised no errors in the page', () => {
@@ -1818,8 +2298,12 @@ describe(
       await page.getByTestId('browser-tab-local').click()
       await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-row]').length === 0)
     }
+    /** The folder that is always there under Local, for voice memos. */
+    const memos = () => page.locator('[data-testid=local-folder][data-folder=memos]')
     const settings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      // The settings are a window of sections: the voice memos folder is under Files.
+      await page.getByTestId('settings-section-files').click()
       await page.getByTestId('watched-folder-status').waitFor()
     }
     const open = async () => {
@@ -1858,7 +2342,7 @@ describe(
       assert.deepEqual((await call('set_watched_folder')).result, {
         desktop: true,
         watching: false,
-        note: 'No folder is watched. The person picks one in Settings, Watched folder, Choose folder: the system shows its folder panel only to them.',
+        note: 'No folder is watched. The person picks one with Choose on Voice memos under Local, or in Settings, Voice memos folder, Choose folder: the system shows its folder panel only to them.',
       })
       assert.equal(existsSync(join(home, '.config', 'ambient-live-desktop', 'watched-folder.json')), false)
     })
@@ -1882,14 +2366,17 @@ describe(
       assert.equal(await line.getAttribute('title'), folder)
       await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
 
-      // The Local tab has them as rows, and says under its own row where they come from.
+      // The Local tab has them as rows under Voice memos, the folder that is always there, which says beside its name which folder it is.
       await page.keyboard.press('Escape')
       await page.getByTestId('browser-tab-local').click()
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 3 audio files')
+      assert.equal(await memos().getByTestId('local-folder-fold').textContent(), 'Voice memosRecordings')
+      assert.equal(await memos().getByTestId('local-folder-fold').getAttribute('title'), folder)
+      assert.equal(await memos().getByTestId('group-count').textContent(), '3')
       assert.equal(await page.getByTestId('sample-row').count(), 3)
       assert.match(await page.getByTestId('sample-row').first().textContent(), /20261003 070455-9C31A6E0\.m4a/)
-      // No folder was opened by hand, so there is none to close.
-      assert.equal(await page.getByTestId('clear-local-folder').count(), 0)
+      // No folder was added, and the one that is always there is not one to take off the list.
+      assert.equal(await page.getByTestId('local-folder').count(), 1)
+      assert.equal(await page.getByTestId('local-folder-remove').count(), 0)
     })
 
     it('reads a recording where it is, and decodes it', async () => {
@@ -1927,7 +2414,7 @@ describe(
       copyFileSync(join(desktop, 'test', 'recordings', RAIN), join(folder, NEW))
       // Its title is the one it was copied with: the later of two with one title says which file it is, and the earlier keeps its name.
       await listed([`Rain on the roof (${NEW.slice(0, -4)}).m4a`, BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 4 audio files')
+      assert.equal(await memos().getByTestId('group-count').textContent(), '4')
       assert.equal(await page.getByTestId('sample-row').count(), 4)
     })
 
@@ -1977,7 +2464,7 @@ describe(
       cpSync(folder, aside, { recursive: true, preserveTimestamps: true })
       rmSync(folder, { recursive: true })
       await noRows()
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
+      assert.equal(await memos().getByTestId('local-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
       await settings()
       const line = page.getByTestId('watched-folder-status')
       await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent?.startsWith('The folder is not there now.'))
@@ -2026,7 +2513,9 @@ describe(
       await page.getByTestId('watched-folder-stop').click()
       await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent === 'No folder is watched.')
       await noRows()
-      assert.equal(await page.getByTestId('watched-folder-line').count(), 0)
+      // Voice memos is still there under Local, with a folder to be chosen for it.
+      assert.equal(await memos().getByTestId('local-folder-choose').count(), 1)
+      assert.equal(await memos().getByTestId('local-folder-name').count(), 0)
       assert.equal(await page.getByTestId('watched-folder-stop').count(), 0)
       assert.deepEqual(readdirSync(folder).sort(), [`._${HUM}`, HUM, RAIN, BARE, 'CloudRecordings.db'].sort())
       assert.equal((await call('list_strokes')).result.strokes.length, 1)
@@ -2048,24 +2537,104 @@ describe(
   },
 )
 
+/** One frame of text as a server writes it on a socket. None here is too long for a length of two bytes. */
+function socketFrame(text) {
+  const body = Buffer.from(text)
+  const head =
+    body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 0xff])
+  return Buffer.concat([head, body])
+}
+
+/** The frames of text in what a page wrote on a socket, masked as a browser sends them, and the bytes of one not whole yet. */
+function socketTexts(bytes) {
+  const texts = []
+  let at = 0
+  while (bytes.length - at >= 2) {
+    let length = bytes[at + 1] & 0x7f
+    let head = 2
+    if (length === 126) {
+      if (bytes.length - at < 4) break
+      length = bytes.readUInt16BE(at + 2)
+      head = 4
+    }
+    if (bytes.length - at < head + 4 + length) break
+    const mask = bytes.subarray(at + head, at + head + 4)
+    const body = Buffer.from(bytes.subarray(at + head + 4, at + head + 4 + length))
+    for (let each = 0; each < body.length; each += 1) body[each] ^= mask[each % 4]
+    if ((bytes[at] & 0x0f) === 1) texts.push(body.toString())
+    at += head + 4 + length
+  }
+  return { texts, rest: bytes.subarray(at) }
+}
+
 /**
  * The account's server, as much of it as the app asks: one owner who signs in
  * at `/device` for a token, and saved sessions that count their saves and
  * refuse one that started from an older count. `saveElsewhere` is another
- * machine saving a session of the account. And the one API key the account
- * keeps for the agent, of which it says how it ends and never the key.
+ * machine saving a session of the account. And the pieces another person
+ * shares with the account, which it lists apart from its own: `share` is that
+ * person sharing one of theirs, with the takes their account keeps for it,
+ * which are asked for by way of the piece; a save of it keeps the name they
+ * gave it; and `endShare` is them ending the share, after which whatever is
+ * asked of the piece is refused as a share that ended. And the one API key the
+ * account keeps for the agent, of which it says how it ends and never the key.
+ * And its cable, as much as a station's socket asks of it: a socket at `/cable`
+ * is let in by the token its handshake carries, welcomed, and its subscription
+ * confirmed; any other is told it is not signed in. `handshakes` is every one
+ * as it arrived: its address, its Origin and its Authorization. And what the
+ * account publishes (`published`): a piece announced with a form, its audio
+ * counted slice by slice and published at the last byte (of the piece's own
+ * file and of the audio beside it, where it was announced with both), and a
+ * piece taken down; and its SoundCloud, to which no account is connected.
  */
-async function standInAccount({ email, password }) {
+async function standInAccount({ email, password, name = null }) {
+  // What the server says of who is signed in: the address, the name other people see, an id that is not the address, and whether it invites.
+  const account = { email, name, id: '4d0f6a2c91e7b358', invites: false }
   const tokens = new Set()
   const sessions = new Map()
+  const shared = new Map()
   const asked = []
+  const handshakes = []
+  const sockets = new Set()
+  /** The pieces the account has published, newest first, as the server lists them. */
+  const published = []
   /** Every API key the app sent, oldest first, and the one the account keeps now. */
   const keys = []
   let agentKey = null
   let made = 0
+  /** The account's library of sounds by id, the exports it keeps by the id the page gave them, and each asking for their audio. */
+  const library = new Map()
+  const exportsKept = new Map()
+  const audioAsked = []
+  const sampleRow = ([id, sound]) => ({ id, name: sound.name, url: `/library/${id}/audio` })
+  const keptRow = ({ bytes, ...row }) => ({ ...row, bytes_received: bytes.length, url: `/exports/${row.uid}/audio` })
+  const keptList = () => ({
+    // Newest first, as the server lists them.
+    exports: [...exportsKept.values()].reverse().map(keptRow),
+    limits: { files: 100, bytes: 5 * 1024 ** 3, file_bytes: 1200 * 1024 ** 2 },
+    used: { files: exportsKept.size, bytes: [...exportsKept.values()].reduce((sum, each) => sum + each.bytes.length, 0) },
+  })
+  /** The fields of a form as it was sent: each one's bytes by its name. */
+  const formFields = (raw, type) => {
+    const boundary = Buffer.from(`--${/boundary=("?)([^";]+)\1/.exec(type)[2]}`)
+    const fields = {}
+    for (let at = raw.indexOf(boundary), next; (next = raw.indexOf(boundary, at + boundary.length)) !== -1; at = next) {
+      const part = raw.subarray(at + boundary.length + 2, next - 2)
+      const head = part.indexOf('\r\n\r\n')
+      fields[/name="([^"]+)"/.exec(part.subarray(0, head).toString())[1]] = part.subarray(head + 4)
+    }
+    return fields
+  }
   const summary = (kept) => ({ id: kept.id, name: kept.name, updated_at: kept.updatedAt, revision: kept.revision })
-  const keep = (id, sent, revision) => {
+  // Who saved last: the account, from here or another machine of its own, unless the piece is another person's and theirs was the last save.
+  const savedBy = (kept) => (kept.by && !kept.mine ? { name: kept.by, you: false } : { name, you: true })
+  // A row of the account's own list, and a row of what other people share with it.
+  const ownRow = (kept) => ({ ...summary(kept), latest: kept.revision, shared_with: 0, saved_by: savedBy(kept) })
+  const sharedRow = (kept) => ({ ...summary(kept), by: kept.by, saved_by: savedBy(kept), opened: kept.opened })
+  const keep = (id, sent, revision, among = sessions) => {
     const kept = {
+      // What a shared piece has besides: whose it is, its audio, and how its share stands.
+      ...among.get(id),
       id,
       name: sent.name,
       score: sent.score,
@@ -2075,13 +2644,23 @@ async function standInAccount({ email, password }) {
       revision,
       updatedAt: new Date(Date.UTC(2026, 9, 2, 12, 0, revision)).toISOString(),
     }
-    sessions.set(id, kept)
+    among.set(id, kept)
     return kept
   }
+  // What the account may hold and what it holds, with the place its pieces are listed at.
+  const publishedList = (at) => ({
+    pieces: published,
+    limits: { pieces: 20, bytes: 250 * 1_048_576, piece_bytes: 60 * 1_048_576 },
+    used: { pieces: published.length, bytes: published.reduce((sum, piece) => sum + piece.bytes_received + piece.audio_bytes_received, 0) },
+    place: `${at}/square`,
+    name: account.name,
+  })
   const server = createServer((request, response) => {
-    let body = ''
-    request.on('data', (chunk) => (body += chunk))
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
     request.on('end', () => {
+      const raw = Buffer.concat(chunks)
+      const body = raw.toString()
       const answer = (status, value) => {
         response.writeHead(status, value === undefined ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
         response.end(value === undefined ? undefined : JSON.stringify(value))
@@ -2096,16 +2675,114 @@ async function standInAccount({ email, password }) {
         }
         const token = `stand-in-token-${tokens.size + 1}-of-the-test`
         tokens.add(token)
-        return answer(201, { account: { email }, token })
+        return answer(201, { account, token })
       }
       const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
       if (!tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
       if (url === '/device') {
         if (method === 'DELETE') return tokens.delete(token), answer(204)
-        return answer(200, { account: { email } })
+        return answer(200, { account })
       }
+      if (method === 'PATCH' && url === '/account') return (account.name = sent.name), answer(200, { account })
       if (url === '/takes') return answer(200, { takes: [] })
       if (url === '/sound_files') return answer(200, { sound_files: [] })
+      // A kept file, whole or the part a player asks for.
+      const sendAudio = (bytes, type) => {
+        audioAsked.push({ url, range: request.headers.range ?? null })
+        const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '')
+        const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes' }
+        if (!range) return response.writeHead(200, { ...head, 'Content-Length': bytes.length }).end(bytes)
+        const from = Number(range[1])
+        const to = Math.min(range[2] === '' ? Infinity : Number(range[2]), bytes.length - 1)
+        return response
+          .writeHead(206, { ...head, 'Content-Length': to - from + 1, 'Content-Range': `bytes ${from}-${to}/${bytes.length}` })
+          .end(bytes.subarray(from, to + 1))
+      }
+      // The account's library of sounds: the list, a file added to it as a form, one taken out, and a sound's audio.
+      if (url === '/library') {
+        if (method !== 'POST') return answer(200, { samples: [...library].map(sampleRow) })
+        const form = formFields(raw, request.headers['content-type'])
+        const id = library.size + 1
+        library.set(id, { name: form.name?.toString() || 'Untitled', type: 'audio/wav', bytes: Buffer.from(form.audio) })
+        return answer(201, { sample: sampleRow([id, library.get(id)]), samples: [...library].map(sampleRow) })
+      }
+      const [, sound, soundAudio] = /^\/library\/(\d+)(\/audio)?$/.exec(url) ?? []
+      if (sound && !library.has(Number(sound))) return answer(404, { error: 'That sample is no longer in your library.' })
+      if (sound && soundAudio && method === 'GET') return sendAudio(library.get(Number(sound)).bytes, library.get(Number(sound)).type)
+      if (sound && !soundAudio && method === 'DELETE') {
+        library.delete(Number(sound))
+        return answer(200, { samples: [...library].map(sampleRow) })
+      }
+      // The exports it keeps: the list, one announced, its file a slice at a time, the file back, and one deleted.
+      if (url === '/exports') {
+        if (method !== 'POST') return answer(200, keptList())
+        if (!exportsKept.has(sent.uid)) {
+          const { content_type: type, ...row } = sent
+          exportsKept.set(sent.uid, { ...row, format: type === 'audio/mpeg' ? 'mp3' : 'wav', status: 'receiving', kept_at: null, bytes: Buffer.alloc(0) })
+        }
+        return answer(201, keptRow(exportsKept.get(sent.uid)))
+      }
+      const [, keptUid, part = ''] = /^\/exports\/([A-Za-z0-9_-]+)(\/audio(?:\?offset=\d+)?)?$/.exec(url) ?? []
+      const file = exportsKept.get(keptUid)
+      if (keptUid && !file) return answer(404, { error: 'That export is no longer kept.' })
+      if (file && part === '/audio' && method === 'GET') return sendAudio(file.bytes, file.format === 'mp3' ? 'audio/mpeg' : 'audio/wav')
+      if (file && part.startsWith('/audio?offset=') && method === 'PUT') {
+        if (Number(part.slice('/audio?offset='.length)) !== file.bytes.length) {
+          return answer(409, { error: 'The file is not that far yet.', bytes_received: file.bytes.length })
+        }
+        file.bytes = Buffer.concat([file.bytes, raw])
+        if (file.bytes.length === file.byte_size) Object.assign(file, { status: 'kept', kept_at: new Date(Date.UTC(2026, 9, 8, 21, 30)).toISOString() })
+        return answer(200, keptRow(file))
+      }
+      if (file && part === '' && method === 'DELETE') {
+        exportsKept.delete(keptUid)
+        return answer(200, keptList())
+      }
+      const at = `http://${request.headers.host}`
+      if (url === '/published') {
+        if (method === 'GET') return answer(200, publishedList(at))
+        // A piece is announced as a browser's form is: read with the web's own parser.
+        return void new Response(raw, { headers: { 'Content-Type': request.headers['content-type'] } }).formData().then((form) => {
+          const piece = {
+            uid: form.get('uid'),
+            kind: form.get('kind'),
+            status: 'receiving',
+            title: form.get('title'),
+            duration: Number(form.get('duration')),
+            byte_size: Number(form.get('byte_size')),
+            bytes_received: 0,
+            // The audio beside a playable piece, where it was announced with one.
+            audio_byte_size: form.has('audio_byte_size') ? Number(form.get('audio_byte_size')) : null,
+            audio_bytes_received: 0,
+            published_at: null,
+            published_on: null,
+            address: `${at}/square/piece-${published.length + 1}`,
+            tags: form.getAll('tags[]'),
+            cover: form.get('cover')?.size ?? 0,
+          }
+          published.unshift(piece)
+          answer(201, piece)
+        })
+      }
+      const [, uid, slice, of, offset] = /^\/published\/([^/?]+)(\/(audio|piece)\?offset=(\d+))?$/.exec(url) ?? []
+      const piece = published.find((each) => each.uid === uid)
+      if (piece && method === 'PUT' && slice) {
+        // A piece with audio beside it takes its own file at `/piece` and the audio at `/audio`; any other has the one file, at `/audio`.
+        const both = piece.audio_byte_size !== null
+        if (of === 'piece' && !both) return answer(404, { error: 'That piece has one file.' })
+        const counted = both && of === 'audio' ? 'audio_bytes_received' : 'bytes_received'
+        if (Number(offset) !== piece[counted]) return answer(409, { error: 'Not there.', bytes_received: piece[counted] })
+        piece[counted] += raw.length
+        // Published by the server itself when it has counted the last byte of all there is.
+        if (piece.bytes_received === piece.byte_size && (!both || piece.audio_bytes_received === piece.audio_byte_size)) {
+          Object.assign(piece, { status: 'published', published_at: '2026-10-08T12:00:00Z', published_on: '8 October 2026' })
+        }
+        return answer(200, piece)
+      }
+      if (piece && method === 'DELETE' && !slice) return published.splice(published.indexOf(piece), 1), answer(200, publishedList(at))
+      if (method === 'GET' && url === '/soundcloud/connection') {
+        return answer(200, { configured: true, setup: null, redirect_uri: `${at}/soundcloud/callback`, draft: false, connection: null, upload: null })
+      }
       if (url === '/agent/key') {
         if (method === 'POST') keys.push((agentKey = sent.api_key))
         if (method === 'DELETE') agentKey = null
@@ -2114,23 +2791,89 @@ async function standInAccount({ email, password }) {
       }
       if (url === '/arrangements') {
         if (method === 'POST') return answer(201, summary(keep((made += 1), sent, 0)))
-        return answer(200, { arrangements: [...sessions.values()].map(summary) })
+        return answer(200, {
+          arrangements: [...sessions.values()].map(ownRow),
+          shared: [...shared.values()].filter((kept) => !kept.ended).map(sharedRow),
+          account: account.id,
+        })
       }
-      const kept = sessions.get(Number(/^\/arrangements\/(\d+)$/.exec(url)?.[1]))
-      if (!kept) return answer(404, { error: 'That saved session is no longer there.' })
+      // A saved session, and what comes after it in the address: nothing, or its audio.
+      const [, number, rest = ''] = /^\/arrangements\/(\d+)(\/.*)?$/.exec(url) ?? []
+      const theirs = shared.get(Number(number))
+      // Whatever is asked of a piece that is shared no longer is answered the same.
+      if (theirs?.ended) return answer(403, { error: 'This piece is no longer shared with you.', share: 'ended' })
+      const kept = theirs ?? sessions.get(Number(number))
+      if (!kept) return answer(404, { error: 'That saved session is no longer there.', account: account.id })
+      // Its audio is asked for by way of it: the takes its owner's account keeps for it, and no audio files.
+      const audio = kept.audio ?? {}
+      if (method === 'GET' && rest === '/takes') return answer(200, { takes: Object.keys(audio) })
+      if (method === 'GET' && rest === '/sound_files') return answer(200, { sound_files: [] })
+      const take = method === 'GET' ? audio[/^\/takes\/([^/]+)$/.exec(rest)?.[1]] : undefined
+      if (take) return response.writeHead(200, { 'Content-Type': 'audio/wav' }).end(take)
+      if (rest) return answer(404, { error: 'Not here.' })
       if (method === 'GET') {
+        // Opened by the person it is shared with, from here on.
+        if (theirs) theirs.opened = true
         return answer(200, { ...summary(kept), score: kept.score, made: kept.made, takes: kept.takes, files: kept.files })
       }
       if (method === 'PATCH') {
+        // A save of someone else's piece has to say which save it started from.
+        if (theirs && !Number.isInteger(sent.revision)) {
+          return answer(422, { error: 'A save of a piece that is shared with you says which save it started from.' })
+        }
+        // Whoever saves it has it open, whatever becomes of the save.
+        if (theirs) theirs.opened = true
         if (typeof sent.revision === 'number' && sent.revision !== kept.revision) {
           return answer(409, {
             error: 'This session was saved from somewhere else since it was opened here.',
-            current: summary(kept),
+            current: { ...summary(kept), saved_by: savedBy(kept) },
           })
         }
-        return answer(200, summary(keep(kept.id, { ...kept, ...sent }, kept.revision + 1)))
+        if (!theirs) return answer(200, summary(keep(kept.id, { ...kept, ...sent }, kept.revision + 1)))
+        // It stays its owner's, under the name they gave it, and the last save is the account's.
+        const saved = keep(kept.id, { ...kept, ...sent, name: kept.name }, kept.revision + 1, shared)
+        saved.mine = true
+        return answer(200, summary(saved))
       }
       return answer(404, { error: 'Not here.' })
+    })
+  })
+  server.on('upgrade', (request, socket) => {
+    const { origin, authorization } = request.headers
+    handshakes.push({ url: request.url, origin, authorization })
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => {})
+    const accept = createHash('sha1')
+      .update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64')
+    const [protocol] = (request.headers['sec-websocket-protocol'] ?? '').split(',')
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Accept: ${accept}`,
+        ...(protocol ? [`Sec-WebSocket-Protocol: ${protocol.trim()}`] : []),
+        '',
+        '',
+      ].join('\r\n'),
+    )
+    const say = (frame) => socket.write(socketFrame(JSON.stringify(frame)))
+    if (request.url !== '/cable' || !tokens.has(/^Bearer (.+)$/.exec(authorization ?? '')?.[1])) {
+      say({ type: 'disconnect', reason: 'unauthorized', reconnect: false })
+      socket.end(Buffer.from([0x88, 0]))
+      return
+    }
+    say({ type: 'welcome' })
+    let unread = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      const { texts, rest } = socketTexts(Buffer.concat([unread, chunk]))
+      unread = rest
+      for (const text of texts) {
+        const { command, identifier } = JSON.parse(text)
+        if (command === 'subscribe') say({ identifier, type: 'confirm_subscription' })
+      }
     })
   })
   await new Promise((done) => server.listen(0, '127.0.0.1', done))
@@ -2140,10 +2883,29 @@ async function standInAccount({ email, password }) {
     asked,
     tokens,
     sessions,
+    shared,
+    published,
     keys,
+    handshakes,
+    id: account.id,
+    library,
+    kept: exportsKept,
+    audioAsked,
+    /** A sound that got into the library from another machine, and an export another machine kept. */
+    addSound: (soundName, bytes) => void library.set(library.size + 1, { name: soundName, type: 'audio/wav', bytes }),
+    keepExport: (row, bytes) =>
+      void exportsKept.set(row.uid, { format: 'wav', status: 'kept', byte_size: bytes.length, lufs: null, peak: null, piece: null, ...row, bytes }),
     agentKey: () => agentKey,
     saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
+    share({ name, by, score, takes = [], audio = {} }) {
+      const id = (made += 1)
+      // Its owner has saved it a few times by now: the count it is opened at is not a first save's.
+      Object.assign(keep(id, { name, score, takes }, 3, shared), { by, audio, opened: false, ended: false })
+      return id
+    },
+    endShare: (id) => void (shared.get(id).ended = true),
     close() {
+      for (const socket of sockets) socket.destroy()
       server.closeAllConnections()
       server.close()
     },
@@ -2261,7 +3023,7 @@ describe(
       const file = await accountFile()
       const kept = JSON.parse(readFileSync(file, 'utf8'))
       ;({ token } = kept)
-      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, token })
+      assert.deepEqual(kept, { version: 1, server: account.url, seen: true, email: OWNER.email, name: null, id: account.id, invites: false, token })
       assert.ok(account.tokens.has(token))
       if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
       const [inPage, password] = await page.evaluate(
@@ -2364,13 +3126,77 @@ describe(
       await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
     })
 
-    it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
-      // Signing in here reaches saved sessions and no more: the upload is the site's own.
-      await page.getByTestId('soundcloud').click()
-      assert.equal(
-        await page.getByTestId('soundcloud-unavailable').textContent(),
-        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`,
+    it('publishes the exported piece through the account, deletes it again, and says where SoundCloud is connected', async () => {
+      // Signing in here reaches what the account publishes too. Both ways out are the Publish page of the
+      // top bar's Export panel, which opens on its Export page: the piece is exported first.
+      await call('set_account_name', { name: 'Rain Owner' })
+      const nextDownload = await catchDownloads(app, home)
+      await runExport(page)
+      await page.getByTestId('export-file').first().waitFor({ timeout: 120000 })
+      readWav(await nextDownload())
+
+      // With no SoundCloud account connected the Publish page is turned to the site's public place.
+      await page.getByTestId('export-publish').click()
+      assert.equal(await page.getByTestId('publish-unavailable').count(), 0)
+      assert.equal(await page.getByTestId('publish-place').getAttribute('href'), `${account.url}/square`)
+      assert.match(await page.getByTestId('publish-as').textContent(), /Rain\s+Owner/)
+      await page.getByTestId('publish-piece').click()
+      const address = page.getByTestId('publish-address')
+      for (let tries = 0; tries < 1200 && (await address.count()) === 0; tries += 1) {
+        // A file that would clip is asked about first.
+        if ((await page.getByTestId('publish-anyway').count()) > 0) await page.getByTestId('publish-anyway').click()
+        if ((await page.getByTestId('publish-error').count()) > 0) assert.fail(await page.getByTestId('publish-error').textContent())
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      assert.equal(await address.textContent(), `${account.url}/square/piece-1`)
+      // The server has the piece whole: the MP3 written from the export, under the piece's name, with the cover.
+      const [piece] = account.published
+      assert.deepEqual(
+        [account.published.length, piece.kind, piece.status, piece.title, piece.bytes_received],
+        [1, 'audio', 'published', 'Rain study', piece.byte_size],
       )
+      assert.ok(piece.byte_size > 10000 && piece.cover > 1000, JSON.stringify(piece))
+      assert.ok(account.asked.includes('POST /published') && account.asked.includes(`PUT /published/${piece.uid}/audio?offset=0`))
+      assert.equal((await call('get_published')).pieces[0].address, `${account.url}/square/piece-1`)
+
+      await page.getByTestId('published-take-down').click()
+      await page.getByTestId('published-yes').click()
+      await page.getByTestId('published-piece').waitFor({ state: 'detached' })
+      assert.deepEqual(account.published, [])
+
+      // As both: one playable piece with the export's MP3 beside it. The piece's own file has an address
+      // of its own on the server, which the shell lets through as it does the audio's.
+      await page.getByTestId('publish-kind-both').click()
+      assert.equal(await page.getByTestId('publish-kind-both').getAttribute('aria-checked'), 'true')
+      await page.getByTestId('publish-piece').click()
+      for (let tries = 0; tries < 1200 && account.published[0]?.status !== 'published'; tries += 1) {
+        if ((await page.getByTestId('publish-anyway').count()) > 0) await page.getByTestId('publish-anyway').click()
+        if ((await page.getByTestId('publish-error').count()) > 0) assert.fail(await page.getByTestId('publish-error').textContent())
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      const [both] = account.published
+      assert.deepEqual(
+        [account.published.length, both.kind, both.status, both.bytes_received, both.audio_bytes_received],
+        [1, 'playable', 'published', both.byte_size, both.audio_byte_size],
+      )
+      assert.ok(both.byte_size > 100 && both.audio_byte_size > 10000, JSON.stringify(both))
+      assert.ok(account.asked.includes(`PUT /published/${both.uid}/piece?offset=0`) && account.asked.includes(`PUT /published/${both.uid}/audio?offset=0`))
+      await page.getByTestId('published-piece').waitFor()
+      const listed = (await call('get_published')).pieces[0]
+      assert.deepEqual([listed.kind, listed.audio, listed.bytes], ['playable', true, both.byte_size + both.audio_byte_size])
+
+      await page.getByTestId('published-take-down').click()
+      await page.getByTestId('published-yes').click()
+      await page.getByTestId('published-piece').waitFor({ state: 'detached' })
+      assert.deepEqual(account.published, [])
+
+      // Connecting a SoundCloud account is the site's, in a browser: the app says so and links there.
+      await page.getByTestId('destination-soundcloud').click()
+      assert.equal(
+        await page.getByTestId('soundcloud-connect-elsewhere').textContent(),
+        `No SoundCloud account is connected. Connect one on ${account.host} in a browser: sign in there, open Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.`,
+      )
+      assert.equal(await page.getByTestId('soundcloud-connect').count(), 0)
       const link = page.getByTestId('soundcloud-site')
       assert.equal(await link.textContent(), `Open ${account.host}`)
       assert.equal(await link.getAttribute('href'), account.url)
@@ -2389,9 +3215,11 @@ describe(
       assert.deepEqual((await opened()).map((url) => new URL(url).origin), [account.url])
       // No window of the app's own, and the page is where it was.
       assert.equal(app.windows().length, windows)
-      await page.getByTestId('soundcloud-unavailable').waitFor()
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor()
+      // Escape shuts the Export panel, and the Publish page goes with it.
       await page.keyboard.press('Escape')
-      await page.getByTestId('soundcloud-unavailable').waitFor({ state: 'detached' })
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor({ state: 'detached' })
+      await page.getByTestId('export-panel').waitFor({ state: 'detached' })
     })
 
     it('is still signed in when the app is started again', async () => {
@@ -2441,6 +3269,263 @@ describe(
   },
 )
 
+/** A sine as a WAV file: 16-bit, one channel, 44.1 kHz, as an account keeps the audio of a recorded take. */
+function wavTone(seconds = 0.4) {
+  const frames = Math.round(seconds * 44100)
+  const head = Buffer.alloc(44)
+  head.write('RIFF', 0, 'latin1')
+  head.writeUInt32LE(36 + frames * 2, 4)
+  head.write('WAVEfmt ', 8, 'latin1')
+  // Sixteen bytes say the format: whole numbers, one channel, the rate, and two bytes to a sample.
+  head.writeUInt32LE(16, 16)
+  head.writeUInt16LE(1, 20)
+  head.writeUInt16LE(1, 22)
+  head.writeUInt32LE(44100, 24)
+  head.writeUInt32LE(44100 * 2, 28)
+  head.writeUInt16LE(2, 32)
+  head.writeUInt16LE(16, 34)
+  head.write('data', 36, 'latin1')
+  head.writeUInt32LE(frames * 2, 40)
+  const samples = Buffer.alloc(frames * 2)
+  for (let i = 0; i < frames; i += 1) samples.writeInt16LE(Math.round(Math.sin((i / 44100) * 2 * Math.PI * 330) * 16384), i * 2)
+  return Buffer.concat([head, samples])
+}
+
+describe(
+  'Ambient Town desktop and a piece someone else shares',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const MEMBER = { email: 'sam@example.com', password: 'the test’s own password', name: 'Sam' }
+    // The recording in the other person's piece, as their save names it. Its audio is in their account.
+    const TAKE = {
+      sampleId: 3_000_000_001,
+      uid: '7c1e5a90-3f2b-4d68-9a17-b0c4d2e6f813',
+      name: 'Room',
+      durationSec: 0.4,
+      channelCount: 1,
+      sampleRate: 44100,
+      createdAt: Date.UTC(2026, 9, 1, 18, 30),
+    }
+    let home
+    let own
+    let place
+    let account
+    let app
+    let page
+    let problems
+    let dialogs
+    let piece
+
+    const start = async () => {
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: account.url,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('save-state').waitFor()
+    }
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** Paints a stroke of the sound given, or of the first factory sound. */
+    const paint = async (startSec, soundId) => {
+      const sound = soundId ?? (await call('list_sounds', { source: 'factory' })).sounds[0].soundId
+      await call('add_strokes', { strokes: [{ soundId: sound, startSec }] })
+    }
+    /** Paints a stroke on a session that is saved somewhere, and waits until its name says it has changed. */
+    const change = async (startSec, soundId) => {
+      await paint(startSec, soundId)
+      await page.getByLabel('edited').waitFor()
+    }
+    /** The takes the app has, as its list of sounds names them. */
+    const takes = async () => (await call('list_sounds', { source: 'take' })).sounds
+    const session = () => page.evaluate(() => globalThis.ambientLive.state().session)
+    /** Waits until the session is as `check` wants it, and answers it. */
+    const sessionIs = async (check, what) => {
+      for (let tries = 0; tries < 200; tries += 1) {
+        const now = await session()
+        if (check(now)) return now
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.fail(`${what}: ${JSON.stringify(await session())}`)
+    }
+    /** The File cell's lines, as they read, with the cell left open. */
+    const lines = async () => {
+      if (!(await page.getByTestId('session-menu-lines').isVisible())) await page.getByTestId('session-menu').click()
+      return page.getByTestId('session-menu-lines').locator('button').allTextContents()
+    }
+    /** How many strokes a score holds, and the score in a session file. */
+    const clips = (score) => score.tracks.reduce((count, track) => count + (track.clips?.length ?? 0), 0)
+    const scoreIn = (path) => {
+      const bytes = readFileSync(path)
+      const name = 30 + bytes.readUInt16LE(26)
+      const from = name + bytes.readUInt16LE(28)
+      return JSON.parse(bytes.subarray(from, from + bytes.readUInt32LE(18)).toString('utf8')).score
+    }
+    /** What the app has asked the account since `from` that names a saved session or is for audio. */
+    const askedOf = (from) => account.asked.slice(from).filter((line) => /\/arrangements\/\d|takes|sound_files/.test(line))
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      mkdirSync(join(home, 'Music'))
+      own = join(home, 'Music', 'Morning.ambient')
+      place = join(home, 'Music', 'Evening.ambient')
+      account = await standInAccount(MEMBER)
+      await start()
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('lists a piece another person shares under Open from account, and opens it with its recording', async () => {
+      // A session of the person's own, on a file. The other person's piece is its score with a stroke more.
+      await paint(0)
+      await dialogs.pick(own)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => now.saved?.file === own && !now.unsavedChanges, 'never saved to a file')
+      const score = scoreIn(own)
+      const track = score.tracks.find((each) => each.clips?.length > 0)
+      track.clips.push({ ...track.clips.at(-1), id: 'from-robin', start: track.clips.at(-1).start + 4 })
+      piece = account.share({ name: 'Evening', by: 'Robin', score, takes: [TAKE], audio: { [TAKE.uid]: wavTone() } })
+
+      await sessionIs((now) => now.canSignIn === true, 'the account was never offered')
+      await lines()
+      await page.getByTestId('session-sign-in').click()
+      await page.getByTestId('sign-in-email').fill(MEMBER.email)
+      await page.getByTestId('sign-in-password').fill(MEMBER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await sessionIs((now) => now.account === MEMBER.email, 'never signed in')
+
+      await lines()
+      await page.getByTestId('session-account-open').click()
+      const row = page.getByTestId('shared-sessions').getByTestId('shared-session')
+      await row.waitFor()
+      assert.equal(await row.getByTestId('shared-session-open').textContent(), 'Evening')
+      assert.match(await row.textContent(), /From Robin · saved .* by Robin · not opened yet$/)
+      // It is someone else's: the account's own list has nothing.
+      assert.equal(await page.getByTestId('saved-session-open').count(), 0)
+
+      const before = account.asked.length
+      await row.getByTestId('shared-session-open').click()
+      await page.waitForFunction(() => document.querySelector('[data-testid="save-state"]')?.textContent === 'Evening')
+      await sessionIs((now) => !now.unsavedChanges, 'never opened')
+      assert.equal((await call('list_strokes')).strokes.length, 2)
+      // Its recording is with the piece's owner, so it came by way of the piece: the account's own takes were not asked for it.
+      assert.deepEqual(askedOf(before), [`GET /arrangements/${piece}`, `GET /arrangements/${piece}/takes/${TAKE.uid}`])
+      assert.deepEqual((await takes()).map((take) => take.name), ['Room'])
+      // File says whose it is, where a session of one's own says the account.
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Shared by Robinin step', `Sign out${MEMBER.email}`])
+      await page.keyboard.press('Escape')
+    })
+
+    it('saves over the other person’s piece with one press, from the save it was opened at, and leaves its name', async () => {
+      const opened = account.shared.get(piece).revision
+      const [room] = await takes()
+      await change(8, room.soundId)
+      const before = account.asked.length
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => !now.unsavedChanges, 'never saved over the piece')
+      // Whether its owner's account has the recording is asked of the piece too, and it has.
+      assert.deepEqual(askedOf(before), [`GET /arrangements/${piece}/takes`, `PATCH /arrangements/${piece}`])
+      const theirs = account.shared.get(piece)
+      assert.deepEqual([theirs.name, theirs.revision, clips(theirs.score)], ['Evening', opened + 1, 3])
+      assert.deepEqual(theirs.takes.map((take) => take.uid), [TAKE.uid])
+      // Nothing went into the person's own account, and no dialog asked where: only the first save of their own session did.
+      assert.equal(account.sessions.size, 0)
+      assert.equal((await dialogs.shown()).length, 1)
+    })
+
+    it('saves it to a file as well, and from then on the file and the piece with one Save', async () => {
+      const before = account.shared.get(piece).revision
+      await dialogs.pick(place)
+      await pickFromFileMenu(app, 'Save As…')
+      await sessionIs(
+        (now) => now.saved?.file === place && !now.saved.accountBehind && !now.unsavedChanges,
+        'never saved to a file',
+      )
+      // The dialog started on the name its owner gave the piece.
+      assert.equal(basename((await dialogs.shown()).at(-1)[1]), 'Evening.ambient')
+      assert.equal(account.shared.get(piece).revision, before + 1)
+
+      await change(16)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((now) => !now.unsavedChanges && !now.saved.accountBehind, 'never saved')
+      const theirs = account.shared.get(piece)
+      assert.equal(clips(scoreIn(place)), 4)
+      assert.deepEqual([theirs.name, theirs.revision, clips(theirs.score)], ['Evening', before + 2, 4])
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Shared by Robinin step', `Sign out${MEMBER.email}`])
+      await page.keyboard.press('Escape')
+    })
+
+    it('keeps the piece on its file when the share ends, says whose it was, and asks the account for it no more', async () => {
+      const last = account.shared.get(piece).revision
+      account.endShare(piece)
+
+      await change(24)
+      const before = account.asked.length
+      await page.keyboard.press(`${MOD}+s`)
+      // The file has the save. The account refused it, in the server's words, and Save opened by itself to say whose the piece was.
+      await page.getByTestId('session-error').waitFor()
+      assert.equal(await page.getByTestId('session-error').textContent(), 'This piece is no longer shared with you.')
+      assert.equal(
+        await page.getByTestId('save-session-ended').textContent(),
+        'Robin no longer shares “Evening” with you. What is on the field stays as it is. Save keeps it in your own account.',
+      )
+      assert.equal(clips(scoreIn(place)), 5)
+      assert.deepEqual([clips(account.shared.get(piece).score), account.shared.get(piece).revision], [4, last])
+      // The one thing asked of the piece was refused.
+      assert.deepEqual(askedOf(before), [`GET /arrangements/${piece}/takes`])
+      await page.keyboard.press('Escape')
+      await page.getByTestId('save-session-ended').waitFor({ state: 'detached' })
+
+      // Still on its file, and in no account: the line under File offers the person's own.
+      const now = await session()
+      assert.deepEqual([now.saved.file, 'sessionId' in now.saved], [place, false])
+      assert.deepEqual((await lines()).slice(-3), ['Open from account…', 'Save to account', `Sign out${MEMBER.email}`])
+      await page.keyboard.press('Escape')
+
+      // The next Save writes the file and asks the account nothing of the piece, and puts nothing in the person's own.
+      const refused = account.asked.length
+      await paint(32)
+      await page.keyboard.press(`${MOD}+s`)
+      await sessionIs((each) => !each.unsavedChanges, 'never saved to its file')
+      assert.equal(clips(scoreIn(place)), 6)
+      assert.deepEqual(askedOf(refused), [])
+      assert.equal(account.sessions.size, 0)
+    })
+
+    it('is on its file alone when the app is started again, and asks nothing of the piece', async () => {
+      assert.deepEqual(problems, [])
+      const before = account.asked.length
+      await app.close()
+      await start()
+      const now = await sessionIs((each) => each.account === MEMBER.email, 'not signed in after a restart')
+      assert.deepEqual([now.saved.file, 'sessionId' in now.saved, now.unsavedChanges], [place, false, false])
+      assert.equal((await call('list_strokes')).strokes.length, 6)
+      // The app looks at what the account holds when it starts. A moment after that it has asked what it will.
+      for (let tries = 0; tries < 200 && !account.asked.slice(before).includes('GET /arrangements'); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.ok(account.asked.slice(before).includes('GET /arrangements'), 'the account was never looked at')
+      await page.waitForTimeout(500)
+      assert.deepEqual(askedOf(before), [])
+      // That the share ended was said when it did, and is not said again.
+      assert.equal(await page.getByTestId('share-ended-note').count(), 0)
+      assert.equal(await page.getByTestId('save-session-form').count(), 0)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
 describe(
   'Ambient Town desktop and the key its account keeps',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
@@ -2459,6 +3544,8 @@ describe(
     const accountLine = () => page.getByTestId('agent-key-account')
     const openSettings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      // The settings are a window of sections: the key's rows are under Agent.
+      await page.getByTestId('settings-section-agent').click()
       await keyLine().waitFor()
     }
     const closeSettings = async () => {
@@ -2565,3 +3652,811 @@ describe(
     })
   },
 )
+
+describe(
+  'Ambient Town desktop and the line to its account’s stations',
+  // The shell is given a page of the test's own, and a packaged app loads only the one it carries.
+  { skip: packaged ? 'a packaged app loads the page it carries' : false },
+  () => {
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    let home
+    let account
+    let surroundings
+    let app
+    let page
+    let problems
+    let token
+    let address
+
+    /** Where the shell says the account's cable is. */
+    const cable = () => page.evaluate(() => globalThis.ambientLiveDesktop.account.cable())
+    /** Opens a line in the page at `url` as a station does (`station/cable.ts`), kept under `name`. */
+    const openLine = (name, url) =>
+      page.evaluate(
+        ([kept, to]) => {
+          globalThis[kept] = new globalThis.stationLine.StationCable({ url: to, station: 'st-desktop' })
+          globalThis[kept].open()
+        },
+        [name, url],
+      )
+    const lineIs = (name, status) =>
+      page.waitForFunction(([kept, wanted]) => globalThis[kept].status === wanted, [name, status], { timeout: 15000 })
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      // The page: nothing of the app but its real line to the stations, as `stationLine`.
+      const folder = join(home, 'site')
+      mkdirSync(folder)
+      await bundle({
+        entryPoints: [join(desktop, '..', 'app', 'frontend', 'station', 'cable.ts')],
+        bundle: true,
+        format: 'iife',
+        globalName: 'stationLine',
+        outfile: join(folder, 'line.js'),
+        logLevel: 'silent',
+      })
+      writeFileSync(
+        join(folder, 'index.html'),
+        '<!doctype html><meta charset="utf-8"><title>Ambient Town</title><script src="./line.js"></script>',
+      )
+      account = await standInAccount(OWNER)
+      surroundings = { AMBIENT_LIVE_SITE: folder, AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }
+      ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: account.url }))
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('tells the page of no line to open while nobody is signed in', async () => {
+      assert.equal(await cable(), null)
+    })
+
+    it('says where the cable is once someone is signed in: at the account’s server, as a socket’s address', async () => {
+      const answer = await page.evaluate(
+        ([email, password]) => globalThis.ambientLiveDesktop.account.signIn(email, password),
+        [OWNER.email, OWNER.password],
+      )
+      assert.deepEqual(answer, { account: { email: OWNER.email, name: null, id: account.id, invites: false } })
+      ;[token] = account.tokens
+      address = await cable()
+      assert.equal(address, `ws://${account.host}/cable`)
+    })
+
+    it('holds the line the page opens itself: the handshake names the app’s origin and carries the sign-in', async () => {
+      await openLine('line', address)
+      await lineIs('line', 'on')
+      assert.deepEqual(account.handshakes, [
+        { url: '/cable', origin: 'app://ambient-live', authorization: `Bearer ${token}` },
+      ])
+    })
+
+    it('hands the page nothing of the token: not in what the shell answers, what the page keeps or a socket it opened', async () => {
+      const held = await page.evaluate(async () => {
+        const shell = globalThis.ambientLiveDesktop
+        // A socket of the page's own to the cable, and the first thing the server says on it.
+        const socket = new WebSocket(await shell.account.cable(), ['actioncable-v1-json'])
+        const said = await new Promise((done) => socket.addEventListener('message', (event) => done(event.data)))
+        socket.close()
+        return JSON.stringify([
+          shell,
+          await shell.account.status(),
+          await shell.account.look(),
+          await shell.account.cable(),
+          { ...localStorage },
+          { ...sessionStorage },
+          document.cookie,
+          document.documentElement.outerHTML,
+          performance.getEntries().map((entry) => entry.name),
+          [socket.url, socket.protocol, socket.extensions, said],
+        ])
+      })
+      // Let in by the sign-in, and told where: that much the page does hold.
+      assert.match(held, /welcome/)
+      assert.match(held, /"server":"127\.0\.0\.1:\d+"/)
+      assert.equal(held.includes(token), false)
+    })
+
+    it('adds the sign-in for no other address, and for no page but the app’s own', async () => {
+      account.handshakes.length = 0
+      // A socket to `to`, until the server has said its first word on it or closed it: for a page to run.
+      const ask = (to) =>
+        `new Promise((done) => {
+          const socket = new WebSocket(${JSON.stringify(to)})
+          for (const said of ['message', 'close']) socket.addEventListener(said, () => done(socket.close()))
+        })`
+      // The app's own page, asking the same server at other addresses.
+      for (const other of [`${address}?x=1`, `${address}/`, `ws://${account.host}/elsewhere`]) {
+        await page.evaluate(ask(other))
+      }
+      // Another window, on a page of the account's own site, asking the cable's very address.
+      await app.evaluate(
+        async ({ BrowserWindow }, [at, asking]) => {
+          const other = new BrowserWindow({ show: false })
+          await other.loadURL(at)
+          await other.webContents.executeJavaScript(asking)
+          other.destroy()
+        },
+        [`${account.url}/up`, ask(address)],
+      )
+      assert.deepEqual(account.handshakes, [
+        { url: '/cable?x=1', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/cable/', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/elsewhere', origin: 'app://ambient-live', authorization: undefined },
+        { url: '/cable', origin: account.url, authorization: undefined },
+      ])
+    })
+
+    it('adds nothing once signed out: the page is told of no line, and a socket it opens all the same is turned away', async () => {
+      await page.evaluate(() => globalThis.ambientLiveDesktop.account.signOut())
+      assert.equal(await cable(), null)
+      account.handshakes.length = 0
+      await openLine('later', address)
+      await lineIs('later', 'refused')
+      assert.deepEqual(account.handshakes, [{ url: '/cable', origin: 'app://ambient-live', authorization: undefined }])
+    })
+
+    it('has no account, and so no line, where there is no server to ask', async () => {
+      assert.deepEqual(problems, [])
+      await app.close()
+      ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: '' }))
+      assert.equal(await page.evaluate(() => 'account' in globalThis.ambientLiveDesktop), false)
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the audio its account keeps',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    // What the account has from another machine: a sound of its library, and an export the website kept.
+    const RAIN = wavTone(0.6)
+    const DUSK = wavTone(1.2)
+    const DUSK_UID = 'dusk-from-the-website-01'
+    let home
+    let downloads
+    let account
+    let app
+    let page
+    let problems
+    let nextDownload
+
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** What the page gets at an address of its own, whole or the part it asks for. */
+    const fetched = (path, range) =>
+      page.evaluate(
+        async ([at, part]) => {
+          const response = await fetch(at, part ? { headers: { Range: part } } : {})
+          return {
+            status: response.status,
+            type: response.headers.get('content-type'),
+            range: response.headers.get('content-range'),
+            bytes: [...new Uint8Array(await response.arrayBuffer())],
+          }
+        },
+        [path, range ?? null],
+      )
+    const asked = (line) => account.asked.filter((each) => each === line).length
+    const libraryRows = () => page.getByTestId('sample-row')
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      downloads = join(home, 'Downloads')
+      mkdirSync(downloads)
+      account = await standInAccount(OWNER)
+      account.addSound('Rain on the roof', RAIN)
+      account.keepExport(
+        { uid: DUSK_UID, name: 'Dusk.wav', duration: 1.2, piece: 'Dusk', made_on: 'Website', kept_at: '2026-10-07T19:00:00.000Z' },
+        DUSK,
+      )
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: account.url,
+      }))
+      nextDownload = await catchDownloads(app, downloads)
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('says to sign in on the Library tab while nobody is signed in, and asks the server for no audio', async () => {
+      await page.getByTestId('browser-tab-library').click()
+      assert.equal(await page.getByTestId('library-signed-out').textContent(), 'Sign in to use your library.')
+      assert.equal(await page.getByTestId('sample-upload-form').count(), 0)
+      assert.equal(await libraryRows().count(), 0)
+      // A sound's address is answered by nobody: the shell has no sign-in to fetch it with.
+      assert.equal((await fetched('/library/1/audio')).status, 401)
+      assert.deepEqual([...new Set(account.asked)], ['GET /up'])
+    })
+
+    it('lists the account’s library once signed in, with the sound another machine added', async () => {
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-in').click()
+      await page.getByTestId('sign-in-email').fill(OWNER.email)
+      await page.getByTestId('sign-in-password').fill(OWNER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await page.getByTestId('sign-in-email').waitFor({ state: 'detached' })
+      // The File cell's lines stay open over the browser after a sign-in.
+      await page.keyboard.press('Escape')
+      await page.getByTestId('session-menu-lines').waitFor({ state: 'detached' })
+
+      await libraryRows().filter({ hasText: 'Rain on the roof' }).waitFor()
+      assert.equal(await libraryRows().count(), 1)
+      await page.getByTestId('sample-upload-form').waitFor()
+      const { sounds } = await call('list_sounds', { source: 'library' })
+      assert.deepEqual(sounds.map((sound) => sound.name), ['Rain on the roof'])
+    })
+
+    it('fetches a library sound at the address the website has it at, whole and in part, by way of the shell', async () => {
+      const whole = await fetched('/library/1/audio')
+      assert.equal(whole.status, 200)
+      assert.equal(whole.type, 'audio/wav')
+      assert.ok(Buffer.from(whole.bytes).equals(RAIN))
+      const part = await fetched('/library/1/audio', 'bytes=44-99')
+      assert.equal(part.status, 206)
+      assert.equal(part.range, `bytes 44-99/${RAIN.length}`)
+      assert.ok(Buffer.from(part.bytes).equals(RAIN.subarray(44, 100)))
+      assert.deepEqual(account.audioAsked.slice(-2), [
+        { url: '/library/1/audio', range: null },
+        { url: '/library/1/audio', range: 'bytes=44-99' },
+      ])
+      // Nothing but a sound's or a kept export's audio goes that way: the list is the shell's to ask, on the page's request.
+      const before = account.asked.length
+      assert.equal((await fetched('/library')).status, 404)
+      assert.equal((await fetched('/library/1/audio?token=1')).status, 404)
+      assert.equal((await fetched('/arrangements')).status, 404)
+      assert.equal(account.asked.length, before)
+    })
+
+    it('paints with a sound of the library, which is decoded from what the shell fetched', async () => {
+      const { sounds } = await call('list_sounds', { source: 'library' })
+      const { painted } = await call('add_strokes', { strokes: [{ soundId: sounds[0].soundId, startSec: 0 }] })
+      assert.equal(painted.length, 1)
+    })
+
+    it('adds a file to the library from the app, and the account’s server has its bytes', async () => {
+      const form = page.getByTestId('sample-upload-form')
+      const file = wavTone(0.3)
+      await form.getByRole('textbox', { name: 'Sample name' }).fill('Kettle')
+      await form.locator('input[type=file]').setInputFiles({ name: 'kettle.wav', mimeType: 'audio/wav', buffer: file })
+      await form.getByRole('button', { name: 'Upload' }).click()
+      await libraryRows().filter({ hasText: 'Kettle' }).waitFor()
+      assert.equal(await page.getByTestId('library-error').count(), 0)
+      assert.equal(account.library.get(2).name, 'Kettle')
+      assert.ok(account.library.get(2).bytes.equals(file))
+      assert.ok(Buffer.from((await fetched('/library/2/audio')).bytes).equals(file))
+    })
+
+    it('lists a sound added on another machine when the list is read again', async () => {
+      account.addSound('Tram bell', wavTone(0.2))
+      const before = asked('GET /library')
+      // What the window does when it comes back to the front.
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await libraryRows().filter({ hasText: 'Tram bell' }).waitFor()
+      assert.ok(asked('GET /library') > before)
+    })
+
+    it('takes a sound out of the library, and so out of the account', async () => {
+      const row = libraryRows().filter({ hasText: 'Tram bell' })
+      await row.hover()
+      // With a pointer its × asks once, as it does on the website; a finger is asked twice.
+      await row.getByTestId('library-delete').click()
+      await row.waitFor({ state: 'detached' })
+      assert.equal(account.library.has(3), false)
+      assert.deepEqual([...account.library.keys()], [1, 2])
+    })
+
+    it('saves an export to the downloads and keeps it in the account as well', async () => {
+      await runExport(page)
+      const saved = await nextDownload()
+      const wav = readWav(saved)
+      assert.ok(wav.seconds > 1, `${wav.seconds} s`)
+      await page.getByTestId('export-keeping-wav').filter({ hasText: 'In your account' }).waitFor({ timeout: 120000 })
+      assert.equal(await page.getByTestId('export-keeping-line').textContent(), 'Exports are kept in your account')
+
+      const [ours] = [...account.kept.values()].filter((each) => each.uid !== DUSK_UID)
+      assert.equal(ours.status, 'kept')
+      assert.equal(ours.made_on, 'Mac app')
+      assert.equal(ours.name, basename(saved))
+      // The file the account has is the file in the downloads, byte for byte.
+      assert.ok(ours.bytes.equals(readFileSync(saved)))
+      const { lastExport } = await call('get_kept_exports')
+      assert.deepEqual(lastExport.map((file) => [file.file, file.format, file.state]), [[basename(saved), 'wav', 'kept']])
+    })
+
+    it('lists what the account keeps under Kept, the website’s export beside the app’s own', async () => {
+      await page.getByTestId('export-page-kept').click()
+      const rows = page.getByTestId('kept-export')
+      await rows.nth(1).waitFor()
+      assert.deepEqual(
+        await rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-uid'))),
+        [...account.kept.keys()].reverse(),
+      )
+      assert.match(await rows.filter({ hasText: 'Dusk.wav' }).textContent(), /WAVDusk\.wav0:01/)
+      assert.match(await page.getByTestId('kept-room').textContent(), /^2 of 100 files, /)
+    })
+
+    it('saves the website’s export to this computer, fetched whole by way of the shell', async () => {
+      await page.getByTestId('kept-export').filter({ hasText: 'Dusk.wav' }).getByTestId('kept-save').click()
+      const saved = await nextDownload()
+      assert.equal(basename(saved), 'Dusk.wav')
+      assert.ok(readFileSync(saved).equals(DUSK))
+      assert.deepEqual(account.audioAsked.at(-1), { url: `/exports/${DUSK_UID}/audio`, range: null })
+    })
+
+    it('plays a kept export as it arrives, and stops it', async () => {
+      const play = page.getByTestId('kept-export').filter({ hasText: 'Dusk.wav' }).getByTestId('kept-play')
+      const before = account.audioAsked.length
+      await play.click()
+      assert.equal(await play.getAttribute('aria-pressed'), 'true')
+      // The player asks for the file at its own address, and the shell fetches it.
+      for (let tries = 0; tries < 100 && account.audioAsked.length === before; tries += 1) {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.equal(account.audioAsked.at(-1).url, `/exports/${DUSK_UID}/audio`)
+      // A file of a second and a bit may have run out by now, which stops it just the same.
+      if ((await play.getAttribute('aria-pressed')) === 'true') await play.click()
+      assert.equal(await play.getAttribute('aria-pressed'), 'false')
+    })
+
+    it('deletes a kept export from the account on two presses, and not on one', async () => {
+      const row = page.getByTestId('kept-export').filter({ hasText: 'Dusk.wav' })
+      await row.getByTestId('kept-delete').click()
+      assert.equal(account.kept.has(DUSK_UID), true)
+      await row.getByTestId('kept-delete').click()
+      await row.waitFor({ state: 'detached' })
+      assert.equal(account.kept.has(DUSK_UID), false)
+      assert.match(await page.getByTestId('kept-room').textContent(), /^1 of 100 files, /)
+    })
+
+    it('keeps the sign-in out of the page through all of it', async () => {
+      const [token] = account.tokens
+      const inPage = await page.evaluate(
+        (secret) => (JSON.stringify({ ...localStorage }) + document.documentElement.outerHTML).includes(secret),
+        token,
+      )
+      assert.equal(inPage, false)
+    })
+
+    it('shows nothing of the library or of what is kept once signed out', async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('export-panel').waitFor({ state: 'detached' })
+      // Signed out as a person does it, from the File cell: the page is told at once.
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-out').click()
+      await page.getByTestId('library-signed-out').waitFor()
+      assert.equal(await libraryRows().count(), 0)
+      assert.equal((await fetched('/library/1/audio')).status, 401)
+      await page.getByTestId('export').click()
+      await page.getByTestId('export-page-kept').click()
+      assert.equal(await page.getByTestId('kept-signed-out').textContent(), 'Sign in to keep exports in your account.')
+      assert.equal(await page.getByTestId('kept-export').count(), 0)
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+/**
+ * A stand-in for the site as a copy of the app that looks for a newer build
+ * meets it: it is there (`/up`), nobody is signed in, and the feed answers
+ * what the test says (`answer`: nothing for 204). `asked` holds each look's
+ * query.
+ */
+async function standInUpdates() {
+  const site = { answer: null, asked: [] }
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://stand-in')
+    if (url.pathname === '/up') return response.writeHead(200).end()
+    if (request.method === 'GET' && url.pathname === '/desktop_update') {
+      site.asked.push({ ...Object.fromEntries(url.searchParams), signedIn: request.headers.authorization !== undefined })
+      if (site.answer === null) return response.writeHead(204).end()
+      return response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(site.answer))
+    }
+    response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Sign in.' }))
+  })
+  await new Promise((listening) => server.listen(0, '127.0.0.1', listening))
+  site.host = `127.0.0.1:${server.address().port}`
+  site.url = `http://${site.host}`
+  site.close = () => server.close()
+  return site
+}
+
+describe(
+  'Ambient Town desktop and a newer build of itself',
+  { skip: packaged ? 'the packaged app reads its own stamp' : existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    // What package.mjs stamps a build with (publish.mjs, writeBuildStamp). Ad-hoc, and this is
+    // no Mac's packaged app: the copy can say where a newer build is and cannot put one in.
+    const STAMP = {
+      version: '0.1.0',
+      commit: '975fef54f0165015c1358705dab446e733e3f907',
+      arch: 'universal',
+      platform: 'darwin',
+      signed: 'ad-hoc',
+      compat: 4,
+      built_at: '2026-10-12T19:30:00.000Z',
+    }
+    let home
+    let updates
+    let app
+    let page
+    let problems
+
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** The update's rows: Settings, under General. */
+    const rows = async () => {
+      if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      await page.getByTestId('settings-section-general').click()
+      await page.getByTestId('app-update-deed').waitFor()
+    }
+    const stands = (state) => page.locator(`[data-testid=app-update-status][data-state=${state}]`).waitFor()
+    /** The item about a newer build, wherever the menu bar has it on this system, pressed as a person does. */
+    const updateItem = (press = false) =>
+      app.evaluate(({ Menu, BrowserWindow }, pressed) => {
+        const items = Menu.getApplicationMenu().items.flatMap((menu) => menu.submenu?.items ?? [])
+        const item = items.find((entry) => /Update/.test(entry.label))
+        if (item && pressed) item.click(undefined, BrowserWindow.getAllWindows()[0])
+        return item?.label ?? null
+      }, press)
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      writeFileSync(join(home, 'build.json'), JSON.stringify(STAMP))
+      updates = await standInUpdates()
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: updates.url,
+        AMBIENT_LIVE_BUILD: join(home, 'build.json'),
+      }))
+      // What Get it opens is the system's browser: the test hears of it instead.
+      await app.evaluate(({ shell }) => {
+        globalThis.openedOutside = []
+        shell.openExternal = (address) => {
+          globalThis.openedOutside.push(address)
+          return Promise.resolve()
+        }
+      })
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      updates?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('says which copy it is under Updates in the settings, and has the look in the menu bar', async () => {
+      await rows()
+      assert.equal(await page.getByTestId('app-update-copy').textContent(), 'Ambient Town 0.1.0 (975fef5)')
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Check for updates')
+      assert.equal(await page.getByTestId('app-update-automatic').getAttribute('aria-pressed'), 'true')
+      assert.equal(await updateItem(), 'Check for Updates…')
+      // The app is its own way to itself: the browser's link to the Mac app is not here.
+      assert.equal(await page.getByTestId('settings-mac-app').count(), 0)
+      assert.equal(await page.getByTestId('mac-app-cell').count(), 0)
+    })
+
+    it('asks the site what its stamp says when Check for updates is pressed, and says it is the newest', async () => {
+      await page.getByTestId('app-update-deed').click()
+      await stands('current')
+      assert.equal(await page.getByTestId('app-update-status').textContent(), 'This is the newest version.')
+      const [look] = updates.asked
+      assert.deepEqual(look, {
+        platform: process.platform,
+        arch: process.arch,
+        built_at: STAMP.built_at,
+        compat: '4',
+        commit: STAMP.commit,
+        signedIn: false,
+      })
+      assert.equal(await page.getByTestId('app-update-note').count(), 0)
+    })
+
+    it('opens the settings and looks again from the menu bar, and says where a newer build is', async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('settings-panel').waitFor({ state: 'detached' })
+      updates.answer = {
+        version: '0.1.0',
+        commit: 'c9efffd4f0165015c1358705dab446e733e3f907',
+        built_at: '2026-10-13T08:00:00.000Z',
+        published_at: '2026-10-13T08:05:00Z',
+        notarized: false,
+        compat: 4,
+        page: `${updates.url}/download`,
+        needed: false,
+        // A file this copy could fetch: it is not one that puts a build in, so it is told of the page alone.
+        feed: `${updates.url}/desktop_update?pass=a-pass`,
+        url: `${updates.url}/desktop_builds/2?pass=a-pass`,
+      }
+      const before = updates.asked.length
+      assert.equal(await updateItem(true), 'Check for Updates…')
+      await page.getByTestId('settings-panel').waitFor()
+      await stands('available')
+      assert.equal(await page.getByTestId('settings-section-general').getAttribute('aria-selected'), 'true')
+      assert.equal(await page.getByTestId('app-update-status').textContent(), `A newer version is on ${updates.host}.`)
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Get it')
+      assert.ok(updates.asked.length > before)
+      // Nothing was fetched but the answer: the file is the installer's to fetch, and this copy has none.
+      assert.equal(await updateItem(), 'Check for Updates…')
+    })
+
+    it('says the newer build once in the top bar, and opens its page in the browser with Get it', async () => {
+      await page.getByTestId('app-update-note').waitFor()
+      assert.equal(await page.getByTestId('app-update-note-show').textContent(), 'Update')
+      await page.getByTestId('app-update-note-dismiss').click()
+      await page.getByTestId('app-update-note').waitFor({ state: 'detached' })
+
+      // A press in the bar shut the settings, as a press outside them does.
+      await rows()
+      await page.getByTestId('app-update-deed').click()
+      const opened = async () => app.evaluate(() => globalThis.openedOutside)
+      for (let tries = 0; tries < 100 && (await opened()).length === 0; tries += 1) await page.waitForTimeout(50)
+      assert.deepEqual(await opened(), [`${updates.url}/download`])
+      // The app is where it was: nothing quit, and the page went nowhere.
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Get it')
+    })
+
+    it('tells the agent how the update stands, and keeps the switch it sets', async () => {
+      const state = await call('get_state')
+      assert.equal(state.appUpdate.state, 'available')
+      assert.equal(state.appUpdate.canInstall, false)
+      assert.equal(state.appUpdate.thisCopy.name, 'Ambient Town 0.1.0 (975fef5)')
+      assert.equal(state.appUpdate.newer.page, `${updates.url}/download`)
+
+      const set = await call('set_app_update', { automatic: false })
+      assert.equal(set.automatic, false)
+      await page.locator('[data-testid=app-update-automatic][aria-pressed=false]').waitFor()
+      const kept = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'updates.json')
+      assert.equal(JSON.parse(readFileSync(kept, 'utf8')).automatic, false)
+    })
+
+    it('has no updater, no rows and no menu item in a copy with no stamp', async () => {
+      const other = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      const plain = await launch(other, { AMBIENT_LIVE_PLUGIN_HOST: join(other, 'no-such-build'), AMBIENT_LIVE_SERVER: updates.url })
+      try {
+        await plain.page.getByTestId('save-state').waitFor()
+        assert.equal(await plain.page.evaluate(() => globalThis.ambientLiveDesktop.update === undefined), true)
+        await plain.page.getByTestId('settings-toggle').click()
+        await plain.page.getByTestId('settings-section-general').click()
+        assert.equal(await plain.page.getByTestId('app-update-deed').count(), 0)
+        const labels = await plain.app.evaluate(({ Menu }) =>
+          Menu.getApplicationMenu().items.flatMap((menu) => (menu.submenu?.items ?? []).map((item) => item.label)),
+        )
+        assert.equal(labels.some((label) => /Update/.test(label)), false)
+        assert.deepEqual(plain.problems, [])
+      } finally {
+        await plain.app.close()
+        rmSync(other, { recursive: true, force: true })
+      }
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the picture in a window of its own',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+
+    const call = async (tool, args = {}) => {
+      const answer = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.ok(answer.ok, `${tool}: ${JSON.stringify(answer.error)}`)
+      return answer.result
+    }
+    /** The window that `opening` brings: the picture's. */
+    const screenFrom = async (opening) => {
+      const [screen] = await Promise.all([app.waitForEvent('window'), opening()])
+      screen.on('pageerror', (error) => problems.push(`screen: ${error.message}`))
+      await screen.waitForLoadState('domcontentloaded')
+      return screen
+    }
+    /** How the screen stands, once it hears the piece: the picture comes, or this machine cannot draw one. */
+    const standing = async (screen) => {
+      await screen.waitForFunction(() => ['live', 'undrawn'].includes(globalThis.ambientTownScreen?.standing()))
+      return screen.evaluate(() => globalThis.ambientTownScreen.standing())
+    }
+    const cell = () => page.getByTestId('visual-screen')
+    const pressed = (wanted) =>
+      page.waitForFunction(
+        (on) => document.querySelector('[data-testid=visual-screen]')?.getAttribute('aria-pressed') === on,
+        String(wanted),
+      )
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      await page.getByTestId('audio-started').waitFor()
+      await call('show_visuals', { tab: true })
+      await call('add_visual', { kind: 'meadow' })
+    })
+
+    after(async () => {
+      await app?.close().catch(() => {})
+      rmSync(home, { recursive: true, force: true })
+    })
+
+    it('opens beside the instrument on a press of Screen, and hears the piece', async () => {
+      assert.equal(await cell().getAttribute('aria-pressed'), 'false')
+      const screen = await screenFrom(() => cell().click())
+      assert.match(screen.url(), /^app:\/\/ambient-live\/screen\.html#[a-z0-9]{12}$/)
+      assert.equal(await screen.title(), 'Ambient Town visuals')
+      await standing(screen)
+      await pressed(true)
+      assert.equal((await call('get_state')).visuals.screen, true)
+      // A second press brings it forward, and opens no other.
+      await cell().click()
+      await page.waitForTimeout(500)
+      assert.equal(app.windows().length, 2)
+
+      // The person closes it as any window is closed, and the cell says so.
+      await screen.close()
+      await pressed(false)
+      assert.equal(app.windows().length, 1)
+    })
+
+    it('opens for the agent with nothing in its way, and closes for it', async () => {
+      let shown
+      const screen = await screenFrom(async () => {
+        shown = await call('show_visuals', { screen: true })
+      })
+      assert.equal(shown.shown.screen, true)
+      // Nothing is said of a press being needed: here a window opens whoever asks.
+      assert.doesNotMatch(shown.note ?? '', /press Screen/)
+      await standing(screen)
+      const gone = screen.waitForEvent('close')
+      assert.equal((await call('show_visuals', { screen: false })).shown.screen, false)
+      await gone
+      await pressed(false)
+    })
+
+    it('leaves the File menu to the window with the piece while it is in front', async () => {
+      const dialogs = await standInDialogs(app)
+      const screen = await screenFrom(() => cell().click())
+      await standing(screen)
+      await screen.bringToFront()
+      // Save As…, picked with the picture's window in front, as Electron hands a click its window.
+      await app.evaluate(({ BrowserWindow, Menu }) => {
+        const front = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('/screen.html'))
+        const file = Menu.getApplicationMenu().items.find((item) => item.label === 'File')
+        file.submenu.items.find((item) => item.label === 'Save As…').click(undefined, front, undefined)
+      })
+      // The page with the piece heard it: it asks where to save, and the person closes that dialog.
+      let shown = []
+      for (let tries = 0; tries < 40 && shown.length === 0; tries += 1) {
+        await page.waitForTimeout(250)
+        shown = await dialogs.shown()
+      }
+      assert.deepEqual(
+        shown.map(([kind]) => kind),
+        ['save'],
+      )
+      await screen.close()
+      await pressed(false)
+    })
+
+    it('draws the pedals that lie on the picture into that window: the effects\' own plates', async () => {
+      await call('add_effect', { channel: 'master', deviceId: 'tape-echo' })
+      const { effects } = await call('get_channel', { channel: 'master' })
+      const index = effects.findIndex((effect) => effect.deviceId === 'tape-echo')
+      const laid = await call('lay_pedal', { channel: 'master', index, size: 0.5 })
+      assert.equal(laid.pedals.length, 1)
+      const screen = await screenFrom(() => cell().click())
+      const stands = await standing(screen)
+      // The window with the piece draws into this one: the layer is there whatever this machine can paint.
+      await screen.waitForSelector('#pedals [data-testid=visual-screen-pedals]', { state: 'attached' })
+      if (stands === 'live') {
+        await screen.waitForSelector('#pedals [data-testid=visual-pedal]')
+        const seen = await screen.evaluate(() => {
+          const plate = document.querySelector('#pedals [data-testid=visual-pedal]')
+          return { tall: plate.getBoundingClientRect().height / innerHeight, knobs: plate.querySelectorAll('[role=slider]').length, text: plate.textContent }
+        })
+        // Half the picture's height, as the piece says; turned a little, so a little more than that on the screen.
+        assert.ok(seen.tall > 0.49 && seen.tall < 0.56, `the plate is ${seen.tall} of the window`)
+        assert.ok(seen.knobs > 0)
+        assert.match(seen.text, /Tape Echo/i)
+        // A knob turned on the instrument moves on the screen: it is the same effect.
+        const before = await screen.evaluate(() => document.querySelector('#pedals [data-pedal]').innerHTML)
+        await call('update_effect', { channel: 'master', index, params: { feedback: 0.9 } })
+        await screen.waitForFunction((was) => document.querySelector('#pedals [data-pedal]')?.innerHTML !== was, before)
+      } else {
+        // No picture can be painted here, and the pedals lie on the picture: none is shown.
+        assert.equal(await screen.locator('#pedals [data-testid=visual-pedal]').count(), 0)
+      }
+      await call('lift_pedal', { all: true })
+      await screen.waitForFunction(() => !document.querySelector('#pedals [data-pedal]'))
+      await screen.close()
+      await pressed(false)
+      // The window is gone: the page draws into it no more, and nothing failed on the way.
+      assert.deepEqual(problems, [])
+    })
+
+    it('ends with the window that has the piece: the app does not stay open for a picture alone', async () => {
+      const screen = await screenFrom(() => cell().click())
+      await standing(screen)
+      assert.equal(app.windows().length, 2)
+      const ended = app.waitForEvent('close')
+      await app.evaluate(({ BrowserWindow }) => {
+        const own = BrowserWindow.getAllWindows().find((window) => !window.webContents.getURL().includes('/screen.html'))
+        own.close()
+      })
+      await ended
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe('Ambient Town desktop when its page’s process dies', { skip }, () => {
+  let home
+  let app
+  let page
+
+  before(async () => {
+    home = makeHome()
+    ;({ app, page } = await launch(home))
+  })
+
+  after(async () => {
+    await app?.close()
+    if (home) rmSync(home, { recursive: true, force: true })
+  })
+
+  it('loads the page again in the same window, with the piece as it had kept it', async () => {
+    await page.waitForFunction(() => typeof globalThis.ambientLive?.call === 'function')
+    assert.equal((await page.evaluate(() => globalThis.ambientLive.call('set_tempo', { bpm: 97 }))).ok, true)
+    // The page keeps the piece a moment after a change: wait until what it kept has the tempo.
+    await page.waitForFunction(() => /"bpm":97\b/.test(globalThis.localStorage.getItem('ambient-live.arrangement') ?? ''))
+
+    // What the driver last asked of the page is given a moment to be answered: an answer that comes
+    // for a page whose process has gone is an error of the driver's own, outside any test.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
+    })
+
+    // The page this test held went with its process, so the shell is asked what its window shows now.
+    const now = () =>
+      app.evaluate(async ({ BrowserWindow }) => {
+        const windows = BrowserWindow.getAllWindows()
+        const contents = windows[0]?.webContents
+        if (windows.length !== 1 || !contents || contents.isCrashed() || contents.isLoading()) return null
+        return contents.executeJavaScript(
+          `globalThis.ambientLive?.state?.()
+            ? { url: location.href, bpm: globalThis.ambientLive.state().transport.bpm, desktop: typeof globalThis.ambientLiveDesktop }
+            : null`,
+        )
+      })
+    const deadline = Date.now() + 30000
+    let seen = null
+    while (seen === null && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      seen = await now().catch(() => null)
+    }
+    assert.deepEqual(seen, { url: 'app://ambient-live/', bpm: 97, desktop: 'object' })
+  })
+})

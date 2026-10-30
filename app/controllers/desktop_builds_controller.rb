@@ -1,24 +1,31 @@
-# The desktop app's file. Anyone past early access downloads the published one. The owner's
-# machine sends a new one (`npm run desktop:publish`): it announces the file with a small form
-# and puts the bytes after it in slices, each at its byte offset.
+# The desktop app's files: the disk image a person downloads, and the update archive a copy
+# of the app fetches to put a newer build in. Anyone past early access is handed a published
+# one. So is anyone at all where the app is for anyone (MacAppForAnyone), and so is whoever
+# shows a pass for that very file, which is how the app's own updater comes by the archive
+# (DesktopUpdatesController). The owner's machine sends a new one (`npm run desktop:publish`):
+# it announces the file with a small form and puts the bytes after it in slices, each at its
+# byte offset.
 class DesktopBuildsController < ApplicationController
   include AccountEndpoint
+  include MacAppForAnyone
 
   OWNER_ONLY = "Only the owner's account can publish the app."
   NOT_THE_FILE = "The bytes that arrived are not the file that was announced, so the server has thrown them away. Publish it again."
   NO_LENGTH = "A slice is sent with its length, and is #{DesktopBuild::SLICE_LIMIT / 1.megabyte} MB at most."
 
   wrap_parameters false
+  allow_without_early_access if: :download_without_the_code?
   allow_unauthenticated_access if: :download_for_anyone?
   before_action :require_owner, only: %i[ create file ]
   before_action :set_build, only: :file
   rate_limit to: 30, within: 1.minute, only: :create, with: -> { render_error "Too many builds. Wait a moment and try again.", :too_many_requests }
 
-  # The file. A link to a build that has since been replaced leads to the page that offers
-  # the one there is now. The path that is sent is the server's own, the builds' folder and
-  # the row's number (DesktopBuild#path): nothing a visitor or the publishing machine wrote
-  # is in it. The name they gave is only what the browser saves the file as, and a build is
-  # not kept unless that is a plain .dmg name. config/brakeman.ignore says the same to the scan.
+  # The file, a disk image or an update archive, each sent as what it is. A link to a build
+  # that has since been replaced leads to the page that offers the one there is now. The path
+  # that is sent is the server's own, the builds' folder, the row's number and the ending of
+  # its kind (DesktopBuild#path): nothing a visitor or the publishing machine wrote is in it.
+  # The name they gave is only what the browser saves the file as, and a build is not kept
+  # unless that is a plain .dmg or .zip name. config/brakeman.ignore says the same to the scan.
   def show
     build = DesktopBuild.published.find_by(id: params[:id])
     return redirect_to download_path unless build
@@ -26,7 +33,7 @@ class DesktopBuildsController < ApplicationController
     hand_to_the_server_in_front
     # Asked for the headers alone, nothing is sent whose length a server could count.
     response.headers["Content-Length"] = build.byte_size.to_s if request.head?
-    send_file build.path, type: DesktopBuild::CONTENT_TYPE, filename: build.filename, disposition: "attachment"
+    send_file build.path, type: build.content_type, filename: build.filename, disposition: "attachment"
   end
 
   # Announcing the same file twice makes one build: the answer says how much of it the server holds.
@@ -49,7 +56,9 @@ class DesktopBuildsController < ApplicationController
     if @build.receive(request.body, offset: offset, length: length)
       @build.destroyed? ? render_error(NOT_THE_FILE, :unprocessable_entity) : render(json: summary(@build))
     elsif @build.holds?(offset + length)
-      render json: summary(@build)
+      # The last slice, sent again, may find the file whole and never checked: the server
+      # stopped in between, and the sender has nothing left to send that would do it.
+      @build.settled ? render(json: summary(@build)) : render_error(NOT_THE_FILE, :unprocessable_entity)
     elsif offset + length > @build.byte_size
       render_error "That is more than the file that was announced.", :unprocessable_entity
     else
@@ -65,6 +74,18 @@ class DesktopBuildsController < ApplicationController
       action_name == "show" && !owner_only?
     end
 
+    # The early access code is not asked of anyone where the app is for anyone, nor of
+    # whoever shows a pass for the very file they ask for: the app's updater has no code to
+    # give and sends no sign-in. Neither opens a site that is its owner's alone.
+    def download_without_the_code?
+      download_for_anyone? && (mac_app_for_anyone? || pass_for_this_file?)
+    end
+
+    # A pass names one update archive, and opens the address of that one alone.
+    def pass_for_this_file?
+      DesktopBuild.for_pass(params[:pass])&.to_param == params[:id]
+    end
+
     def require_owner
       render_error OWNER_ONLY, :forbidden unless Current.user.owner?
     end
@@ -74,7 +95,7 @@ class DesktopBuildsController < ApplicationController
     end
 
     def build_params
-      params.permit(:filename, :byte_size, :sha256, :version, :commit, :arch, :notarized)
+      params.permit(:kind, :filename, :byte_size, :sha256, :version, :commit, :arch, :notarized, :built_at, :compat, :signed)
     end
 
     def summary(build)

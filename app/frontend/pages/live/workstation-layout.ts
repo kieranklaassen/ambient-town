@@ -121,6 +121,15 @@ export interface WorkstationLayout {
    * bottom bar, which starts right after it. 0 while it is hidden.
    */
   infoCols: number
+  /**
+   * The info view's rows in its corner, counted up from the bar's foot. Under
+   * a browser of its own width it has what a text needs and no more
+   * (`INFO_CORNER_ROWS`), and the browser comes down beside the bar to meet
+   * it; otherwise it is as tall as the bar. 0 while it is hidden.
+   */
+  infoCornerRows: number
+  /** The browser pane's rows: the field's, and the rows of the bar that the info view under it leaves. */
+  browserRows: number
   colCount: number
   rowCount: number
   narrow: boolean
@@ -164,6 +173,8 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   deviceRows: 7,
   barSideRows: 0,
   infoCols: 0,
+  infoCornerRows: 0,
+  browserRows: 21,
   colCount: 48,
   rowCount: 30,
   narrow: false,
@@ -188,8 +199,12 @@ export function statusRowsFor(form: WorkstationForm): number {
 export const MAX_HEADER_ROWS = 4
 /** Six columns of the module: room for a sample's swatch, icon, name and length. */
 export const DEFAULT_BROWSER_COLS = 12
-/** A one-row title bar over six rows of controls: two rows of knobs, three cells each. */
-export const DEFAULT_DEVICE_ROWS = 7
+/**
+ * Fifteen rows: the least a chain's effects stand upright in, as pedals on a board, each 300 px high as the kit
+ * draws it (`upright-plates.ts`). It is the least a taller view gives way to in a low window, not what a chain
+ * starts with: a chain is as tall as the mix (`DEFAULT_VIEW_ROWS`), and its plates grow to that.
+ */
+export const DEFAULT_DEVICE_ROWS = 15
 
 /**
  * What the bottom bar shows: one channel drawn as a signal chain, every
@@ -202,16 +217,47 @@ export type StripView = (typeof STRIP_VIEWS)[number]
 export type BarView = Exclude<StripView, 'perform'>
 
 export const DEFAULT_STRIP_VIEW: BarView = 'mix'
-/** Seven one-row lines of a mixer strip around a fader six rows long. */
-export const DEFAULT_MIX_ROWS = 13
-/** A head row, a row of labels, and two rows of scene pads three cells tall, with two to spare. */
-export const DEFAULT_PERFORM_ROWS = 10
-/** The bar's height in rows for each view, until its divider is dragged. */
+/** Eighteen rows: the seven one-row lines of a mixer strip around a fader eleven rows long. */
+export const DEFAULT_MIX_ROWS = 18
+/** A head row, a row of labels, and eighteen for the blocks: four rows of scene pads four cells tall, six of sounds and cues (`perform-size.ts`). */
+export const DEFAULT_PERFORM_ROWS = 20
+/**
+ * The bar's height in rows for each view, until its divider is dragged. A chain has the mix's: going from the mix
+ * to a sound's chain or the Keys' and back, the bar stays as it is.
+ */
 export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
-  chain: DEFAULT_DEVICE_ROWS,
+  chain: DEFAULT_MIX_ROWS,
   mix: DEFAULT_MIX_ROWS,
   perform: DEFAULT_PERFORM_ROWS,
 }
+/**
+ * A view gives way in a low window: until its divider is dragged it has at
+ * most 44% of the shell's rows (all twenty of the perform deck from a window
+ * 900 px high, eighteen at 800, seventeen at 768; the chain and the mix their
+ * eighteen from 800), and never fewer than the fifteen a chain's effects
+ * stand upright in, so the field and the browser's lists
+ * keep the rest. A shell not measured yet (no rows) gives the view its own.
+ */
+export const DEFAULT_BAR_SHARE = 0.44
+/** Whose height a view has: the chain and the mix share the bar's, the perform deck keeps its own. */
+export type BarHeight = 'bar' | 'perform'
+export function barHeightOf(view: StripView): BarHeight {
+  return view === 'perform' ? 'perform' : 'bar'
+}
+export function defaultViewRows(view: StripView, rowCount: number): number {
+  const own = DEFAULT_VIEW_ROWS[view]
+  if (rowCount <= 0) return own
+  return Math.min(own, Math.max(DEFAULT_DEVICE_ROWS, Math.round(rowCount * DEFAULT_BAR_SHARE)))
+}
+/** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
+export const LOW_BROWSER_ROWS = 24
+/**
+ * A browser of fewer rows than this folds the head of its lists (`al-browser--folds`): the groups stand closer, the
+ * kinds are one line that scrolls, and Make a new sound gives up its sentence and, under Factory, waits behind a
+ * press. It is every pane but a very tall one: unfolded, the head leaves a pane of 52 rows the thirty rows of
+ * sounds a window 1080 high has with it folded.
+ */
+export const FOLDED_HEAD_ROWS = 52
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 
 export function isStripView(value: unknown): value is StripView {
@@ -242,6 +288,13 @@ export function storeStripView(storage: StorageLike | null, view: StripView): vo
  * characters.
  */
 export const MAX_INFO_COLS = 14
+/**
+ * The info view in its corner: a title row and nine rows of text, which is
+ * what the longer texts take at the browser's width; a longer one scrolls.
+ * The bar's rows over that are the browser's, so its lists run on down
+ * beside the bar.
+ */
+export const INFO_CORNER_ROWS = 10
 
 export const INFO_VIEW_STORAGE_KEY = 'ambient-live.info-view'
 
@@ -289,6 +342,8 @@ export const BROWSER_STORAGE_KEY = 'ambient-live.browser'
 /** Whether the bottom bar is open: on a screen with the room for it, and on a small one (narrow or short), where it starts folded and the field has the rows. */
 export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
 export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
+/** Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine and the effects have its room. */
+export const RANDOMIZE_STORAGE_KEY = 'ambient-live.randomize'
 /** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
 export const NARROW_INFO_STORAGE_KEY = 'ambient-live.info-view.narrow'
 /**
@@ -354,9 +409,11 @@ function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
   if (intent.focus) {
     return focusLayout(FALLBACK_LAYOUT.colCount, FALLBACK_LAYOUT.rowCount, { narrow: false, short: false }, mixerRows(intent))
   }
+  // The fallback's bar is lower than the corner's most, so the info view in it is as tall as the bar.
   const fallback: WorkstationLayout = {
     ...FALLBACK_LAYOUT,
     infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
+    infoCornerRows: intent.infoView ? Math.min(FALLBACK_LAYOUT.deviceRows, INFO_CORNER_ROWS) : 0,
   }
   // A browser that is put away gives the field its columns from the first render too.
   if (intent.browser === false) {
@@ -404,6 +461,8 @@ function focusLayout(colCount: number, rowCount: number, form: WorkstationForm, 
     deviceRows,
     barSideRows,
     infoCols: 0,
+    infoCornerRows: 0,
+    browserRows: contentRows,
     colCount,
     rowCount,
     narrow: form.narrow,
@@ -496,6 +555,14 @@ export function layoutWorkstation(
   const contentRows = rowCount - headerRows - statusRows - infoRows - deviceRows
   const deviceStart = contentStart + contentRows + infoRows
 
+  // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
+  const infoCols =
+    intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0
+  // Under a browser of its own width the info view is as tall as a text needs, and the browser has the rest of the bar's rows.
+  const meets = infoCols > 0 && pane && infoCols === browserCols
+  const infoCornerRows = infoCols === 0 ? 0 : meets ? Math.min(deviceRows, INFO_CORNER_ROWS) : deviceRows
+  const browserRows = contentRows + (meets ? deviceRows - infoCornerRows : 0)
+
   return {
     headerRows,
     statusRows,
@@ -509,9 +576,9 @@ export function layoutWorkstation(
     deviceStart,
     deviceRows,
     barSideRows,
-    // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
-    infoCols:
-      intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0,
+    infoCols,
+    infoCornerRows,
+    browserRows,
     colCount,
     rowCount,
     narrow,

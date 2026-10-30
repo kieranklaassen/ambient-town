@@ -493,6 +493,19 @@ export class LoopRecorder {
     return this.finish(true)
   }
 
+  /**
+   * What the recorder listens to has changed under a recording: the layer in
+   * hand ends on this frame and the recording carries on with the next, as it
+   * does when the playhead is moved, so each layer holds one thing and is
+   * placed by that thing's own delay (`latencySec` is read again). Nothing
+   * that arrives from here on is the first thing's, so its round trip is not
+   * waited out. The layer that ends has no stand-in: it sounds from when the
+   * loop next brings it round.
+   */
+  retake(): void {
+    if (this.stateValue === 'recording') void this.finish(false, true)
+  }
+
   dispose(): void {
     this.wanted = false
     for (const unsubscribe of this.unsubscribe) unsubscribe()
@@ -533,7 +546,10 @@ export class LoopRecorder {
         recorder
           .flush()
           .then(() => this.cut(session))
-          .catch((error: unknown) => this.fail(error))
+          // A flush that gives up after its recording has ended is not the next one's failure.
+          .catch((error: unknown) => {
+            if (this.session === session) this.fail(error)
+          })
       }
     }
     this.progress()
@@ -637,33 +653,41 @@ export class LoopRecorder {
   /**
    * Ends the recording at this moment on the audio clock. `playingOn` says the
    * transport keeps running as it was, so the last layer may come round soon
-   * enough to need a stand-in.
+   * enough to need a stand-in. `cut` ends it on the frame that arrives now, in
+   * place of on what was played up to now: what is captured from here on is
+   * something else (`retake`).
    */
-  private async finish(playingOn: boolean): Promise<void> {
+  private async finish(playingOn: boolean, cut = false): Promise<void> {
     const session = this.session
     if (!session || this.stateValue !== 'recording') return
     this.stateValue = 'finishing'
     const { context, recorder } = this.options
     const { clock, latencySec } = session
     const endedAt = context.currentTime
-    const wanted = Math.round((endedAt + latencySec) * this.sampleRate)
+    const wanted = Math.round((endedAt + (cut ? 0 : latencySec)) * this.sampleRate)
     if (!playingOn) {
       // The playhead will not come round to it.
       session.bridge?.stop()
       session.bridge = null
     }
+    // The recording was ended while this waited: by a flush that failed, which has told of the
+    // end, or by `dispose`. Nothing more is handed over for it and its end is not told again.
+    const over = () => this.session !== session
     try {
       // What was played up to now is still on its way in.
-      await (this.options.wait ?? wait)(latencySec * 1000)
+      await (this.options.wait ?? wait)(cut ? 0 : latencySec * 1000)
+      if (over()) return
       // Moved under a recording that is still on, the capture runs on: the
       // next layer begins on the frame this one ends on.
       let carries = this.carriesOn(!playingOn)
       if (carries) {
         await recorder.flush()
+        if (over()) return
         // Record can have been pressed off while that was awaited.
         carries = this.carriesOn(true)
       }
       if (!carries) await recorder.stop()
+      if (over()) return
       const to = Math.min(wanted, recorder.endFrame)
       const layers = takeLayers(session.cutFrame, to, this.sampleRate, clock, latencySec)
       layers.forEach((layer, index) => {
@@ -676,7 +700,7 @@ export class LoopRecorder {
       })
       this.end(null, carries ? Math.max(session.cutFrame, to) : null)
     } catch (error) {
-      this.fail(error)
+      if (!over()) this.fail(error)
     }
   }
 

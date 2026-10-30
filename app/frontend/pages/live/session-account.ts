@@ -6,11 +6,19 @@
 // the shell signs in, keeps the sign-in, and makes each request. What comes
 // back is the same server the page knows, so saving, opening and the takes of
 // a session work as they do in a browser, and a session saved in one opens in
-// the other.
+// the other. What the account publishes goes the same way (`desktopSend`):
+// its pieces on the site's public place, and its SoundCloud, with the audio
+// of either in slices.
+//
+// One thing the page does ask that server itself: its socket to the account's
+// other stations (`station/cable.ts`). The shell says where the cable is
+// (`cable`) and the page opens the socket there as a page of the site would,
+// with no sign-in of its own to give: the shell adds it to the handshake as it
+// leaves.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { ServerError, railsSessionServer, type Account, type SessionServer } from './saved-sessions'
+import { ServerError, accountFrom, railsSessionServer, type Account, type SessionServer } from './saved-sessions'
 
 /** What the shell says of the account: the server's name and address, whether it has ever answered, and who is signed in. */
 export interface AccountStatus {
@@ -28,11 +36,22 @@ interface ShellAnswer {
   body: Uint8Array
 }
 
+/** A file in a form, as the shell takes one: the field it is under, what it is called and is, and its bytes. */
+interface ShellFile {
+  field: string
+  name: string
+  type: string
+  bytes: Uint8Array
+}
+
 interface ShellRequest {
   method: string
   path: string
   json?: string
-  form?: { fields: Record<string, string>; file: { field: string; name: string; type: string; bytes: Uint8Array } }
+  /** A form's fields, one given more than once as a list, and the files that go with them. */
+  form?: { fields: Record<string, string | string[]>; files: ShellFile[] }
+  /** A body sent as it is: a slice of a piece's audio. */
+  bytes?: Uint8Array
 }
 
 /** `ambientLiveDesktop.account`, as the preload script exposes it. */
@@ -42,6 +61,12 @@ export interface DesktopAccount {
   signIn(email: string, password: string): Promise<{ account: Account } | { error: string; status: number } | null>
   signOut(): Promise<AccountStatus | null>
   request(request: ShellRequest): Promise<ShellAnswer | null>
+  /**
+   * Where the account's server takes a station's socket (`wss://…/cable`), or
+   * null while nobody is signed in. It changes with who is signed in, so it is
+   * asked again after signing in or out.
+   */
+  cable(): Promise<string | null>
 }
 
 /** The shell's account, in a desktop app that has a server to ask; null anywhere else. */
@@ -53,42 +78,52 @@ export function findDesktopAccount(): DesktopAccount | null {
     typeof candidate.look === 'function' &&
     typeof candidate.signIn === 'function' &&
     typeof candidate.signOut === 'function' &&
-    typeof candidate.request === 'function'
+    typeof candidate.request === 'function' &&
+    typeof candidate.cable === 'function'
     ? (candidate as DesktopAccount)
     : null
 }
 
-/** What `fetch` was given to send, as the shell takes it: JSON as it is, or a form's fields and its one file. */
+/**
+ * What `fetch` was given to send, as the shell takes it: JSON as it is, a
+ * form's fields and its files, or bytes as they are.
+ */
 async function shellRequest(path: string, init: RequestInit = {}): Promise<ShellRequest> {
   const request: ShellRequest = { method: init.method ?? 'GET', path }
   const { body } = init
   if (typeof body === 'string') return { ...request, json: body }
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
-    const fields: Record<string, string> = {}
-    let file: NonNullable<ShellRequest['form']>['file'] | null = null
+    const fields: Record<string, string | string[]> = {}
+    const files: ShellFile[] = []
     for (const [field, value] of body.entries()) {
-      if (typeof value === 'string') fields[field] = value
-      else {
-        file = {
+      if (typeof value === 'string') {
+        // A field given twice is a list: the tags of a piece.
+        const before = fields[field]
+        fields[field] = before === undefined ? value : [...(Array.isArray(before) ? before : [before]), value]
+      } else {
+        files.push({
           field,
           name: value.name,
           type: value.type || 'application/octet-stream',
           bytes: new Uint8Array(await value.arrayBuffer()),
-        }
+        })
       }
     }
-    if (file) return { ...request, form: { fields, file } }
+    return { ...request, form: { fields, files } }
+  }
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return { ...request, bytes: new Uint8Array(await body.arrayBuffer()) }
   }
   return request
 }
 
 /**
- * The account's server as the desktop app reaches it: every request goes to
- * the shell, which adds the sign-in. A request the shell could not get an
+ * `fetch`, as the desktop app asks the account's server: every request goes
+ * to the shell, which adds the sign-in. A request the shell could not get an
  * answer to fails as a `fetch` does when the network is down.
  */
-export function desktopSessionServer(shell: DesktopAccount): SessionServer {
-  const send = (async (input: RequestInfo | URL, init?: RequestInit) => {
+export function desktopSend(shell: DesktopAccount): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const answer = await shell.request(await shellRequest(String(input), init))
     if (!answer || answer.status === 0) throw new TypeError('The server could not be reached.')
     // A status that says there is no body takes none.
@@ -98,19 +133,30 @@ export function desktopSessionServer(shell: DesktopAccount): SessionServer {
       headers: answer.type ? { 'Content-Type': answer.type } : {},
     })
   }) as typeof fetch
+}
 
-  return {
-    ...railsSessionServer(send),
+/** The account's server as the desktop app reaches it, through the shell (`desktopSend`). */
+export function desktopSessionServer(shell: DesktopAccount): SessionServer {
+  const send = desktopSend(shell)
+
+  /** The server with the sign-in left to the shell, and so the one it hands out for a piece. */
+  const signedInByShell = (server: SessionServer): SessionServer => ({
+    ...server,
     async signIn(email, password) {
       const answer = await shell.signIn(email, password)
       if (!answer) throw new ServerError('The app has no account to sign in to.', 0)
       if ('error' in answer) throw new ServerError(answer.error, answer.status)
-      return { email: answer.account.email }
+      const account = accountFrom(answer.account)
+      if (!account) throw new ServerError('The server did not say who signed in.', 200)
+      return account
     },
     async signOut() {
       await shell.signOut()
     },
-  }
+    forPiece: (id) => signedInByShell(server.forPiece(id)),
+  })
+
+  return signedInByShell(railsSessionServer(send))
 }
 
 export interface DesktopAccountState {
@@ -146,7 +192,8 @@ export function useDesktopAccount(shell: DesktopAccount | null): DesktopAccountS
   }, [])
 
   const take = useCallback((next: AccountStatus | null) => {
-    if (alive.current && next) setStatus(next)
+    // Read once, as it is told: a shell from before accounts had more than an address says the address alone.
+    if (alive.current && next) setStatus({ ...next, account: accountFrom(next.account) })
   }, [])
 
   const look = useCallback(() => {

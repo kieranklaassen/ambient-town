@@ -159,7 +159,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
         <span className="block text-al-dim">Shift and a click works a control as usual.</span>
         {kind === 'midi' && (
           <span className="block text-al-dim">
-            The controller has to be connected: Connect MIDI, in the Keys chain.
+            The controller has to be connected: Connect MIDI, in the sheet What plays the Keys. Set up inputs, in the Play block of the Keys, opens it.
           </span>
         )}
       </p>
@@ -212,8 +212,8 @@ export default function MapPanel({ model, kind, className = '', style, children 
             table.length === 0
               ? 'Removes every mapping of this map. Nothing is mapped yet.'
               : kind === 'key'
-                ? `Removes all ${table.length} key mappings. Every key is its shortcut and its note again.`
-                : `Removes all ${table.length} MIDI mappings. The pads play notes again.`,
+                ? `Removes ${table.length === 1 ? 'the one key mapping' : `all ${table.length} key mappings`}. Every key is its shortcut and its note again.`
+                : `Removes ${table.length === 1 ? 'the one MIDI mapping' : `all ${table.length} MIDI mappings`}. The pads play notes again.`,
           )}
         >
           Clear all

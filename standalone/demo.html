@@ -48,15 +48,24 @@
         margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--line); background: var(--ground);
         font: 12px/1.6 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
       }
+      a { color: inherit; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+      a:hover { color: var(--accent); }
+      a:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
       @media (max-width: 520px) { .player { block-size: 160px; } }
+      /* Held in a frame by another page (demo.html?frame): the town and its two bars, and nothing round them. */
+      :root[data-frame] body { max-inline-size: none; padding: 0; gap: 0; }
+      :root[data-frame] header, :root[data-frame] section ~ section { display: none; }
     </style>
+    <!-- Said before anything is drawn, so a frame never shows the page's head and loses it again. -->
+    <script>if (new URLSearchParams(location.search).has('frame')) document.documentElement.dataset.frame = ''</script>
   </head>
   <body>
     <header>
       <h1>A small town</h1>
       <p>
-        One piece, composed in Ambient Town, played by a game. Walk somewhere and the music goes there on the
-        next bar; walk uphill and it brightens; touch the bell and it rings on the beat.
+        One piece, composed in <a href="https://ambient.town/" target="_blank" rel="noopener">Ambient Town</a>,
+        played by a game. Walk somewhere and the music goes there on the next bar; walk uphill and it brightens;
+        touch the bell and it rings on the beat.
       </p>
     </header>
 

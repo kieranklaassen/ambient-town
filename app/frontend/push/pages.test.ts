@@ -3,12 +3,14 @@
 // saved sessions and the export. Each is driven on the stand-in Push and read
 // back from the page and from what the display would show.
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { standIn } from '@/agent/testing-engine'
 import { CHAINS, PRESETS } from '@/audio/factory'
+import { CHAIN_PACKS, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
+import { keepsTime } from '@/audio/factory-sounds'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
-import { groupByKind } from '@/pages/live/sample-browser'
+import { groupByKind, sampleGroupOf } from '@/pages/live/sample-browser'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { PUSH_LED_COLORS } from './colors'
@@ -262,7 +264,7 @@ describe('the piece page', () => {
     const { push, host, script } = made
     push.tap('sessionDisplay')
     const screen = script.render()
-    expect(labels(screen?.top)).toEqual(['Loop', 'Follow', null, 'Reseed', 'Another', 'Plain', '× 2', 'Marker'])
+    expect(labels(screen?.top)).toEqual(['Loop', 'Follow', null, 'New seed', 'Another', 'Plain', 'Double', 'Marker'])
     expect(labels(screen?.bottom)).toEqual([
       '‹ Marker',
       'Marker ›',
@@ -446,6 +448,7 @@ describe('the tempo and the tape', () => {
   it('takes the tempo that Tap Tempo is tapped at', async () => {
     const made = await rig()
     const { push, host, clock } = made
+    const steps = host.arrangement.undoSteps.length
     push.tap('tapTempo')
     expect(said(made)).toBe('Tap again, in time')
     expect(host.arrangement.bpm).toBe(120)
@@ -462,6 +465,10 @@ describe('the tempo and the tape', () => {
     push.tap('tapTempo')
     expect(said(made)).toBe('Tap again, in time')
     expect(host.arrangement.bpm).toBe(109)
+    // The taps of one tempo are one undo step, not one for each figure on the way.
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    host.arrangement.undo()
+    expect(host.arrangement.bpm).toBe(120)
   })
 
   it('pushes and pulls the tape with the swing encoder of a Push 2, and lets it go with the hand', async () => {
@@ -706,6 +713,24 @@ describe('recording and keeping', () => {
     expect(said(made)).toBe('The microphone is not allowed on this page.')
   })
 
+  it('says why on the page itself, which makes its host anew at every render', async () => {
+    const made = await rig()
+    const { push, host, script } = made
+    // As `pages/live/index.tsx` hands it out: a host's `state()` is the render it was made in, and
+    // `settle` is over when the next render has made another.
+    let shown = host
+    const render = () => {
+      const state = host.state()
+      shown = { ...host, state: () => state, settle: async () => render() }
+    }
+    render()
+    Object.assign(script, { host: { page: () => shown, chords: () => null } })
+    push.tap('record')
+    await settle()
+    expect(host.page.recording.state).toBe('idle')
+    expect(said(made)).toBe('The live input could not be opened. The Input tab says why.')
+  })
+
   it('records under a foot with the second pedal', async () => {
     const made = await rig()
     const { device, host } = made
@@ -763,13 +788,52 @@ describe('the browser', () => {
     expect(script.settings.page).toBe('mix')
   })
 
+  it('lays a sound that keeps time by the length it is listed with, and every other by the length of its audio', async () => {
+    const made = await rig({ model: 3 })
+    const { push, host } = made
+    const factory = host.state().sounds.filter((sound) => sound.source === 'factory')
+    // Found by what it is: the bank's sounds that keep time are still being written.
+    const timed = factory.find((sound) => keepsTime(sound.id))!
+    const plain = factory.find((sound) => !keepsTime(sound.id))!
+    // The tempo has just moved: the list has the pulse at its new length, and the audio in the engine is the tempo before's.
+    const listed = timed.durationSec! * 1.5
+    const state = host.state
+    host.state = () => {
+      const now = state()
+      return {
+        ...now,
+        sounds: now.sounds.map((sound) => (sound.id === timed.id ? { ...sound, durationSec: listed } : sound)),
+        sampleInfo: new Map([
+          [timed.id, { peaks: null, durationSec: timed.durationSec!, analysis: null }],
+          [plain.id, { peaks: null, durationSec: 9.5, analysis: null }],
+        ]),
+      }
+    }
+    push.tap('mix')
+    push.tap('add')
+    host.pickBrush(timed)
+    push.tap('jogPress')
+    expect(said(made)).toBe(`${timed.name} laid across the piece`)
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(host.arrangement.strokes[0]).toMatchObject({ sampleId: timed.id, sourceDurationSec: listed })
+    // A sound with no beat to it is as long as its audio, whatever the list says.
+    expect(plain.durationSec).not.toBe(9.5)
+    host.pickBrush(plain)
+    push.tap('jogPress')
+    expect(host.arrangement.strokes).toHaveLength(2)
+    expect(host.arrangement.strokes[1]).toMatchObject({ sampleId: plain.id, sourceDurationSec: 9.5 })
+  })
+
   it('lists the factory sounds by kind, as the browser on screen does, and steps a kind on with Shift and Page right', async () => {
     const made = await rig({ model: 3 })
     const { push, host, script } = made
     push.tap('mix')
     push.tap('add')
     const factory = host.state().sounds.filter((sound) => sound.source === 'factory')
-    const onScreen = groupByKind(factory, (sound) => sound.kind).flatMap((group) => group.rows)
+    // The basses, the drums and the glitches are each a group ahead of their kind, there and here.
+    const groupOf = (sound: (typeof factory)[number]) => sampleGroupOf(sound, sound.kind ?? undefined)
+    const onScreen = groupByKind(factory, groupOf).flatMap((group) => group.rows)
+    expect(new Set(factory.map(groupOf))).toEqual(new Set([...new Set(factory.map((sound) => sound.kind)), 'bass', 'drums', 'glitch']))
     // The library names some kinds twice over, apart: the screen gathers them, and so does the list here.
     expect(onScreen.map((sound) => sound.id)).not.toEqual(factory.map((sound) => sound.id))
     const listed: (string | null)[] = []
@@ -785,17 +849,17 @@ describe('the browser', () => {
     push.press('shift')
     push.tap('pageRight')
     push.release('shift')
-    const next = onScreen.find((sound) => sound.kind !== onScreen[0].kind)!
+    const next = onScreen.find((sound) => groupOf(sound) !== groupOf(onScreen[0]))!
     expect(host.page.brush?.id).toBe(next.id)
   })
 
   it('hears a sound before it is used, and each one the list is walked to while it plays', async () => {
     const made = await rig({ model: 3 })
     const { push, host, script } = made
-    // By kind, as the list comes.
+    // By group, as the list comes: the kinds, and the basses, the drums and the glitches apart.
     const factory = groupByKind(
       host.state().sounds.filter((sound) => sound.source === 'factory'),
-      (sound) => sound.kind,
+      (sound) => sampleGroupOf(sound, sound.kind ?? undefined),
     ).flatMap((group) => group.rows)
     push.tap('mix')
     push.tap('add')
@@ -918,6 +982,91 @@ describe('the browser', () => {
     push.tap('upper8')
     expect(said(made)).toBe(`${instrument.name} on the keys`)
     await vi.waitFor(() => expect(engine.instrumentId).toBe(instrument.id))
+  })
+
+  describe('with the packs\u2019 chains', () => {
+    // The packs' chains are a script of their own, fetched once the page is up: here before the list is walked.
+    beforeAll(async () => {
+      await loadPackChains()
+    })
+
+    it('lists a pack\u2019s chains after the factory ones, a pack a group, and loads one like any other', async () => {
+      const made = await rig({ model: 3 })
+      const { push, host, engine, context, script } = made
+      // The first pack that has chains: which packs have them, and how many, is the library's to change.
+      const pack = CHAIN_PACKS[0]
+      const first = CHAINS.length
+      const chain = packChains()[0]
+      expect(chain.pack).toBe(pack.id)
+      for (const effect of chain.effects) standIn(engine, context, effect.deviceId)
+      push.tap('add')
+      push.tap('upper3')
+      expect(script.render()?.title).toBe(`Chains for Keys \u00b7 1/${CHAINS.length + packChains().length}`)
+      // With Shift the Page buttons go a group at a time: through the kinds of the factory chains, then to the pack.
+      const kinds = CHAINS.filter((entry, at) => at === 0 || entry.category !== CHAINS[at - 1].category).length
+      push.press('shift')
+      for (let step = 0; step < kinds; step += 1) push.tap('pageRight')
+      expect(script.render()?.title).toMatch(new RegExp(`^Chains for Keys \u00b7 ${first + 1}/`))
+      expect(script.render()?.cells.find((cell) => cell?.picked)).toMatchObject({ label: chain.category, value: chain.name })
+      // The pack is one group, whatever kinds its chains are of: the next step is past all of it.
+      push.tap('pageRight')
+      const after = Math.min(first + pack.chains, CHAINS.length + packChains().length - 1)
+      expect(script.render()?.title).toMatch(new RegExp(`^Chains for Keys \u00b7 ${after + 1}/`))
+      push.tap('pageLeft')
+      push.release('shift')
+      expect(script.render()?.title).toMatch(new RegExp(`^Chains for Keys \u00b7 ${first + 1}/`))
+      // The button under a picked row does what the list is for.
+      const column = script.render()!.cells.findIndex((cell) => cell?.picked)
+      push.tap(`lower${column + 1}` as Parameters<typeof push.tap>[0])
+      expect(said(made)).toBe(`${chain.name} put on Keys, in place of its effects`)
+      await vi.waitFor(() => expect(channelDevices(host, 'instrument')).toHaveLength(chain.effects.length + 2))
+    })
+
+    it('keeps the cursor on the pack\u2019s chain it was on when a chain is made or deleted: the made ones are listed before the packs\u2019', async () => {
+      const made = await rig({ model: 3 })
+      const { push, host, script } = made
+      const picked = () => script.render()?.cells.find((cell) => cell?.picked)?.value
+      const [chain, next] = packChains()
+      push.tap('add')
+      push.tap('upper3')
+      const kinds = CHAINS.filter((entry, at) => at === 0 || entry.category !== CHAINS[at - 1].category).length
+      push.press('shift')
+      for (let step = 0; step < kinds; step += 1) push.tap('pageRight')
+      push.release('shift')
+      push.tap('right')
+      expect(picked()).toBe(next.name)
+      // A chain kept meanwhile, by the person or by an agent: it is listed among the made ones, above every pack.
+      const own = { id: 'made-own-wash', name: 'Own wash', category: 'space', description: '', effects: CHAINS[0].effects }
+      host.made.savePatch(own)
+      expect(picked()).toBe(next.name)
+      expect(script.render()?.title).toBe(`Chains for Keys \u00b7 ${CHAINS.length + 3}/${CHAINS.length + 1 + packChains().length}`)
+      // A step back from there is the pack's first chain, and one more the chain that was made.
+      push.tap('left')
+      expect(picked()).toBe(chain.name)
+      push.tap('left')
+      expect(picked()).toBe(own.name)
+      // Deleted under the cursor: the cursor is on the row that took its place.
+      host.made.removePatch(own.id)
+      expect(picked()).toBe(chain.name)
+    })
+
+    it('and on the pack\u2019s preset it was on when a preset is made', async () => {
+      await loadPacks()
+      const made = await rig({ model: 3 })
+      const { push, host, script } = made
+      const picked = () => script.render()?.cells.find((cell) => cell?.picked)?.value
+      const [, next] = packPresets()
+      push.tap('mix')
+      push.press('shift')
+      push.tap('add')
+      const kinds = PRESETS.filter((entry, at) => at === 0 || entry.category !== PRESETS[at - 1].category).length
+      for (let step = 0; step < kinds; step += 1) push.tap('pageRight')
+      push.release('shift')
+      push.tap('right')
+      expect(picked()).toBe(next.name)
+      host.made.savePatch({ id: 'made-own-pad', name: 'Own pad', category: 'pad', description: '', instrument: PRESETS[0].instrument, effects: [] })
+      expect(picked()).toBe(next.name)
+    })
   })
 
   it('names an effect as its plate does: no maker or unit on the display', async () => {
@@ -1173,6 +1322,18 @@ describe('the setup page', () => {
     push.turn('track7', 1000)
     script.render()
     expect(push.ledBrightness).toBe(127)
+  })
+
+  it('goes on dimming under a finger, turn after turn', async () => {
+    const { push, script } = await rig()
+    push.tap('setup')
+    push.touch('track7', true)
+    push.turn('track7', -28)
+    expect(script.settings.ledBrightness).toBe(0.9)
+    // The second turn of the same touch starts from where the first came to, not from where the finger came down.
+    push.turn('track7', -28)
+    push.touch('track7', false)
+    expect(script.settings.ledBrightness).toBe(0.8)
   })
 
   it('leads on to the sessions, the export and the piece, and back with the button that showed it', async () => {

@@ -23,6 +23,7 @@ import SampleBrowser, {
 import { SAMPLE_DRAG_MIME, readSampleDragData } from '@/pages/live/sample-drag'
 
 import { undescribedControls } from './info-coverage'
+import { addedFolder, localPane } from './local-folders-pane'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
@@ -74,12 +75,10 @@ function show(overrides: Partial<Props> = {}) {
     madeSamples: MADE,
     onDeleteMade: vi.fn<NonNullable<Props['onDeleteMade']>>(),
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: vi.fn<Props['onPlay']>(),
     onStop: vi.fn<Props['onStop']>(),
-    onLocalSamplesChange: vi.fn<Props['onLocalSamplesChange']>(),
     brushSampleId: null,
     onPickBrush: vi.fn<Props['onPickBrush']>(),
     brushColours: new Map<number, number>(),
@@ -91,11 +90,66 @@ function show(overrides: Partial<Props> = {}) {
 }
 
 const tab = (id: BrowserView['tab']) => screen.getByTestId(`browser-tab-${id}`)
-const selected = (id: BrowserView['tab']) => tab(id).getAttribute('aria-selected') === 'true'
+const selected = (id: BrowserView['tab']) => tab(id).getAttribute('aria-pressed') === 'true'
 const rows = () => screen.queryAllByTestId('sample-row')
 const row = (name: string) => rows().find((item) => item.textContent!.includes(name))!
 
 describe('SampleBrowser Made tab', () => {
+  it('folds the ways to make a sound behind a press under Factory, and never under Made or over what went wrong', () => {
+    const { rerender, props } = show({ generate: GENERATE })
+    const offer = () => screen.getByTestId('generate')
+    // Where the head is folded the stylesheet shows the frame alone while it says shut: every way stays in the page.
+    expect(offer().dataset.folds).toBe('shut')
+    expect(within(offer()).getByTestId('generate-drone')).toBeTruthy()
+    const unfold = () => screen.getByTestId('generate-unfold')
+    expect(unfold().getAttribute('aria-expanded')).toBe('false')
+    expect(unfold().getAttribute('data-lm-info')).toContain('Shows the chord and the kinds')
+    fireEvent.click(unfold())
+    expect(offer().dataset.folds).toBe('open')
+    expect(unfold().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(unfold())
+    expect(offer().dataset.folds).toBe('shut')
+
+    // Why the last sound was not made is inside the frame, so the frame is open while it is said.
+    rerender(<SampleBrowser {...props} generate={{ ...GENERATE, error: 'The sound could not be rendered.' }} />)
+    expect(offer().dataset.folds).toBe('open')
+    expect(screen.getByTestId('generate-error')).toBeTruthy()
+    rerender(<SampleBrowser {...props} generate={GENERATE} />)
+
+    // Under Made making is what the source is for: nothing folds, and there is no cell to fold it with.
+    fireEvent.click(tab('made'))
+    expect(offer().dataset.folds).toBeUndefined()
+    expect(screen.queryByTestId('generate-unfold')).toBeNull()
+  })
+
+  it('reads from the top: the search, From with what the picked source holds, Show only, and Make a new sound in a frame of its own', () => {
+    const pad: FactorySampleItem = { ...FACTORY[0], id: FACTORY[0].id + 1, name: 'Shipped pad', url: '/shipped-pad', kind: 'pad' }
+    show({ factorySamples: [...FACTORY, pad], generate: GENERATE, onPreviewModeChange: () => {} })
+    const head = screen.getByTestId('sample-head')
+    const order = ['sample-filter', 'preview-mode', 'browser-tab-factory', 'sample-scope', 'generate'].map((id) => within(head).getByTestId(id))
+    for (let index = 1; index < order.length; index++) {
+      expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    // The source is one choice in a group that says what the picked one holds.
+    const from = within(head).getByRole('group', { name: 'From' })
+    expect(within(from).getByRole('group', { name: 'Browser source' })).toBeTruthy()
+    expect(screen.getByTestId('source-holds').textContent).toBe('The sounds that ship with the app')
+    fireEvent.click(tab('made'))
+    expect(screen.getByTestId('source-holds').textContent).toBe('Sounds made here, kept in this browser')
+    // What narrows the list is a group of its own, All first, and the kinds of the factory sounds are in it.
+    const only = within(head).getByRole('group', { name: 'Show only' })
+    expect(within(only).getByTestId('sample-scope').firstElementChild).toBe(screen.getByTestId('sample-scope-all'))
+    fireEvent.click(tab('factory'))
+    expect(within(only).getByTestId('sample-kinds')).toBeTruthy()
+    expect(only.textContent).toContain('Press a kind to see it alone')
+    // Making is not narrowing: it stands after both, named, with one sentence and the chord beside its name.
+    const offer = within(head).getByRole('group', { name: 'Make a new sound' })
+    expect(offer).toBe(screen.getByTestId('generate'))
+    expect(within(offer).getByTestId('generate-key').textContent).toBe('Press a kind for a new one in C major, the key of the piece, kept under Made.')
+    expect(within(offer).getByTestId('generate-chord')).toBeTruthy()
+    expect(only.contains(offer)).toBe(false)
+  })
+
   it('is there once the page hands it the made sounds, even before any is made', () => {
     const without = show({ madeSamples: undefined })
     expect(screen.queryByTestId('browser-tab-made')).toBeNull()
@@ -104,7 +158,7 @@ describe('SampleBrowser Made tab', () => {
     show({ madeSamples: [] })
     expect(tab('made').textContent).toBe('Made')
     // It sits between Factory and Library, and is not where the pane opens.
-    expect(screen.getAllByRole('tab').map((item) => item.textContent)).toEqual([
+    expect(within(screen.getByRole('group', { name: 'Browser source' })).getAllByRole('button').map((item) => item.textContent)).toEqual([
       'Factory',
       'Made',
       'Library',
@@ -227,12 +281,15 @@ describe('SampleBrowser Made tab', () => {
     expect(props.onPickBrush).toHaveBeenCalledTimes(1)
     expect(props.onPickBrush).toHaveBeenCalledWith(GLASS)
 
+    // Play picks its row as a click on it does: the brush here is still Rain, so Glass pad is picked again.
     fireEvent.click(within(row('Glass pad')).getByLabelText('Play'))
     expect(props.onPlay).toHaveBeenCalledWith(GLASS)
+    expect(props.onPickBrush).toHaveBeenCalledTimes(2)
+    expect(props.onPickBrush).toHaveBeenLastCalledWith(GLASS)
+    // Stop is its own gesture: the brush stays what it was.
     fireEvent.click(within(row('Night bell')).getByLabelText('Stop'))
     expect(props.onStop).toHaveBeenCalledTimes(1)
-    // Play and Stop are their own gestures: the brush stays what it was.
-    expect(props.onPickBrush).toHaveBeenCalledTimes(1)
+    expect(props.onPickBrush).toHaveBeenCalledTimes(2)
   })
 
   it('drags a made sound by its made: url, which the field accepts', () => {
@@ -491,12 +548,10 @@ describe('SampleBrowser shown by the page', () => {
             setView(next)
           }}
           localSamples={[]}
-          localFolderName={null}
           enabled
           playingSampleId={null}
           onPlay={() => {}}
           onStop={() => {}}
-          onLocalSamplesChange={() => {}}
           brushSampleId={null}
           onPickBrush={() => {}}
           brushColours={new Map()}
@@ -555,13 +610,15 @@ describe('SampleBrowser shown by the page', () => {
     expect(undescribedControls(noUploads.container)).toEqual([])
     noUploads.unmount()
 
-    // Local: a folder open with a file and Clear, and no folder yet.
-    const local = at('local', { localSamples: [{ id: -1, name: 'kick.wav', url: 'blob:kick' }], localFolderName: 'Drums' })
-    expect(screen.getByTestId('clear-local-folder')).toBeTruthy()
+    // Local: a folder added, with a file and its ×, and no folder yet.
+    const kick = { id: -1, name: 'kick.wav', url: 'blob:kick' }
+    const local = at('local', { localSamples: [kick], localFolders: localPane([addedFolder('drums', 'Drums', [kick])]) })
+    expect(screen.getByTestId('local-folder-remove')).toBeTruthy()
     expect(undescribedControls(local.container)).toEqual([])
     local.unmount()
-    const noFolder = at('local')
-    expect(screen.queryByTestId('clear-local-folder')).toBeNull()
+    const noFolder = at('local', { localFolders: localPane([]) })
+    expect(screen.getByTestId('add-local-folder')).toBeTruthy()
+    expect(screen.queryByTestId('local-folder-remove')).toBeNull()
     expect(undescribedControls(noFolder.container)).toEqual([])
     noFolder.unmount()
 
@@ -580,5 +637,16 @@ describe('SampleBrowser shown by the page', () => {
     takes.unmount()
     const noTakes = at('takes')
     expect(undescribedControls(noTakes.container)).toEqual([])
+  })
+})
+
+describe('SampleBrowser rows and the two windows a sound opens in', () => {
+  it('have no cell for Clean or Pull instrument on any row: both are in the row\'s menu', () => {
+    show({ onRowMenu: vi.fn() })
+    for (const source of ['factory', 'made'] as const) {
+      fireEvent.click(tab(source))
+      expect(screen.queryByTestId('sample-clean'), source).toBeNull()
+      expect(screen.queryByTestId('sample-pull'), source).toBeNull()
+    }
   })
 })

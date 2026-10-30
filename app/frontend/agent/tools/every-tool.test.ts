@@ -9,18 +9,22 @@
 // other tests call each tool as it is meant to be called. This one walks all
 // of them with the edges of every argument (each enum value, both ends of each
 // range, empty and full lists, text that is empty, odd, or as long as allowed)
-// on a new piece, before sound is on and with it on.
+// on a new piece, before sound is on and with it on, and then on a station in
+// control mode, with its main station there and with it gone.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { validateSchema, type JsonSchema } from '@kieranklaassen/live-mix'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import { ROSTER_WAIT_MS } from '@/station/roster'
 
 import { runTool } from '../run'
+import { TEST_ACCOUNT, createTestStations, type TestStations } from '../station-testing'
 import { createTestHost, type TestHost } from '../testing'
 import { createAudioTestHost, standIn } from '../testing-engine'
-import type { AgentTool } from '../tool'
+import type { AgentTool, ToolOutcome } from '../tool'
 import { AGENT_TOOLS } from './index'
 
 /** Devices the walk names, swapped for stand-ins: node cannot load a device module. */
@@ -42,6 +46,10 @@ const KNOWN: Record<string, unknown[]> = {
 
 /** A tool is cut off after this long: none waits for anything on a new piece. */
 const TIME_LIMIT_MS = 20_000
+
+/** The time that passes, and a wait in it, kept from before a test puts a clock of its own in their place. */
+const timeNow = Date.now
+const inTime = setTimeout
 
 /**
  * How many of a tool's inputs are run. Most answer in a millisecond; one that
@@ -158,8 +166,17 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | 'late'> {
   }
 }
 
+/** How a walk differs from the plain one. */
+interface WalkOptions {
+  /** Waits for the answer to a call with `input` where waiting takes more than time passing: under a clock the test moves. */
+  answered?: (work: Promise<ToolOutcome>, input: Record<string, unknown>) => Promise<ToolOutcome | 'late'>
+  /** What else is wrong with an answer: a sentence, or null. */
+  also?: (tool: AgentTool, said: string) => string | null
+}
+
 /** Runs every tool with every input on a host of its own; what comes back is what went wrong. */
-async function walk(tools: readonly AgentTool[], newHost: () => Promise<TestHost>) {
+async function walk(tools: readonly AgentTool[], newHost: () => Promise<TestHost>, options: WalkOptions = {}) {
+  const answered = options.answered ?? ((work: Promise<ToolOutcome>) => within(work, TIME_LIMIT_MS))
   const faults: string[] = []
   let calls = 0
   for (const tool of tools) {
@@ -171,7 +188,9 @@ async function walk(tools: readonly AgentTool[], newHost: () => Promise<TestHost
       calls += 1
       handler.mockClear()
       // runTool never throws: one that does fails the test by itself.
-      const outcome = await within(runTool(host, tool.name, input, 'script'), TIME_LIMIT_MS)
+      const outcome = await answered(runTool(host, tool.name, input, 'script'), input)
+      const more = outcome === 'late' ? null : options.also?.(tool, outcome.ok ? JSON.stringify(outcome.result) : outcome.error)
+      if (more) faults.push(`${said}: ${more}`)
       if (outcome === 'late') {
         faults.push(`${said}: did not come back in ${TIME_LIMIT_MS / 1000} s`)
       } else if (!outcome.ok) {
@@ -218,10 +237,107 @@ describe('every tool, with any arguments its schema allows', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { faults, calls } = await walk(AGENT_TOOLS, async () => {
-      const { host, engine, context } = await createAudioTestHost()
+      // listen waits for the sound to come in, which a stand-in context never sends: its ears hear a silence at once.
+      const { host, engine, context } = await createAudioTestHost({ silentEars: true })
       for (const id of DEVICE_IDS) standIn(engine, context, id)
       return host
     })
+    expect(faults).toEqual([])
+    expect(calls).toBeGreaterThan(AGENT_TOOLS.length * 5)
+  }, 480_000)
+})
+
+// A remote has no engine and its piece is the main station's: each tool is
+// sent to the main station, run here, or refused (`station-routes.ts`). The
+// stations are whole ones on the line the tests keep in memory, under a clock
+// the test moves, so a call's way over the line and every wait on it take no
+// time here.
+describe('every tool on a station in control mode', () => {
+  let stations: TestStations | null = null
+
+  const settle = (ms = 600) => vi.advanceTimersByTimeAsync(ms)
+
+  afterEach(() => {
+    stations?.close()
+    stations = null
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  /** A remote of a main station whose engine is the real one, on a pair of stations of its own; with `gone` its main station has left. */
+  async function remote(gone: boolean): Promise<TestHost> {
+    stations?.close()
+    // The engine is made in real time: it reads its modules from the disk.
+    vi.useRealTimers()
+    const { host, engine, context } = await createAudioTestHost({ account: TEST_ACCOUNT })
+    for (const id of DEVICE_IDS) standIn(engine, context, id)
+    vi.useFakeTimers()
+    stations = createTestStations()
+    stations.open('mac', { name: 'Chrome on Mac', host })
+    await settle(ROSTER_WAIT_MS + 600)
+    const phone = stations.open('phone', { name: 'iPhone' })
+    await settle(ROSTER_WAIT_MS + 600)
+    phone.station.choose('control')
+    await settle()
+    if (gone) {
+      stations.line.cut('mac')
+      stations.line.gone('mac')
+      await settle()
+    }
+    const { role, follows } = phone.station.snapshot
+    if (!follows || role !== (gone ? 'waiting' : 'remote')) throw new Error(`the station did not come to be a remote: ${role}`)
+    return phone.host
+  }
+
+  /**
+   * Moves the clock until the call is answered, for as long as a tool may
+   * take. A call that asks to wait for the person (`waitSec`: an account to
+   * be connected, here, which a signed-in page waits for) may take that long
+   * on top. A tool that renders on the main station takes time of its own,
+   * which moving the clock does not give it: with the clock moved all the
+   * way, the call is given the limit in time that passes, too.
+   */
+  async function carried(work: Promise<ToolOutcome>, input: Record<string, unknown>): Promise<ToolOutcome | 'late'> {
+    let outcome: ToolOutcome | null = null
+    void work.then((value) => {
+      outcome = value
+    })
+    const began = timeNow()
+    const limit = TIME_LIMIT_MS + (typeof input.waitSec === 'number' ? input.waitSec * 1000 : 0)
+    // In small steps while the line carries it, in long ones for a tool that waits.
+    for (let waited = 0; outcome === null && waited < limit; waited += waited < 1000 ? 20 : 500) await settle(waited < 1000 ? 20 : 500)
+    while (outcome === null && timeNow() - began < TIME_LIMIT_MS) {
+      await new Promise((resolve) => inTime(resolve, 5))
+      // The answer still has the line to cross.
+      await settle(20)
+    }
+    return outcome ?? 'late'
+  }
+
+  /** The two that hand over every tool's own words, and start_audio itself, which a sentence about it names. */
+  const NAMES_IT_ANYWAY = ['get_guide', 'find_tools', 'start_audio']
+
+  /** No answer on a remote tells the agent to start audio: there is none here to start. */
+  const toldToStart = (tool: AgentTool, said: string) =>
+    said.includes('start_audio') && !NAMES_IT_ANYWAY.includes(tool.name) ? `tells of start_audio: ${said.slice(0, 300)}` : null
+
+  it('answers or refuses in a sentence with its main station there, and tells of no audio to start', async () => {
+    vi.stubGlobal('CompressionStream', undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { faults, calls } = await walk(AGENT_TOOLS, () => remote(false), { answered: carried, also: toldToStart })
+    expect(faults).toEqual([])
+    expect(calls).toBeGreaterThan(AGENT_TOOLS.length * 5)
+  }, 480_000)
+
+  it('does the same with its main station gone', async () => {
+    vi.stubGlobal('CompressionStream', undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { faults, calls } = await walk(AGENT_TOOLS, () => remote(true), { answered: carried, also: toldToStart })
     expect(faults).toEqual([])
     expect(calls).toBeGreaterThan(AGENT_TOOLS.length * 5)
   }, 480_000)

@@ -10,6 +10,7 @@ import {
 import { dragCopies, dragMovesFree } from './keymap'
 import {
   clipEndSec,
+  fromTheTop,
   isClipTrimmable,
   moveClip,
   moveClipRows,
@@ -24,9 +25,9 @@ import {
   LOOP_LENGTH_SEC,
   ROOM_ROWS,
   ROW_PX,
-  SNAP_SEC,
   createRegionId,
   dragSnapSec,
+  gridSec,
   STROKE_GAIN_MIN_DB,
   snapSec,
   type SampleRegion,
@@ -204,8 +205,24 @@ export function clipShape(
 }
 
 /**
+ * The two fade handles in the order a press at `x` tries them: the nearer one
+ * first. Fades that meet have their handles within reach of one press, and a
+ * stroke shorter than its two rounded ends has both on one spot: there the
+ * press takes the one on its own side, the fade out to the right of the spot.
+ * Tried in a fixed order, the fade in would take every press the two share.
+ */
+function fadeHandlesFrom(x: number, handles: ClipHandles): (readonly ['fade-in' | 'fade-out', number])[] {
+  const fadeIn = ['fade-in', handles.fadeInX] as const
+  const fadeOut = ['fade-out', handles.fadeOutX] as const
+  const toIn = Math.abs(x - handles.fadeInX)
+  const toOut = Math.abs(x - handles.fadeOutX)
+  return toOut < toIn || (toOut === toIn && x > handles.fadeInX) ? [fadeOut, fadeIn] : [fadeIn, fadeOut]
+}
+
+/**
  * Which part of a clip a press landed on. Fade handles sit in the top band and
- * win over the trim strip they overlap. The level grip never overlaps either
+ * win over the trim strip they overlap; of two within reach the nearer is
+ * taken (`fadeHandlesFrom`). The level grip never overlaps either
  * (`clipHandles`), and everything around it still moves the stroke.
  */
 export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
@@ -214,8 +231,9 @@ export function resolveClipDragTarget(hit: ClipHit): ClipDragTarget {
   const handles = clipHandles(hit)
   if ((hit.reachPx ?? 0) > 0) return reachedDragTarget(hit, handles, hit.reachPx ?? 0)
   if (hit.offsetYPx <= FADE_HANDLE_PX) {
-    if (Math.abs(hit.offsetXPx - handles.fadeInX) <= FADE_HANDLE_PX) return 'fade-in'
-    if (Math.abs(hit.offsetXPx - handles.fadeOutX) <= FADE_HANDLE_PX) return 'fade-out'
+    for (const [target, x] of fadeHandlesFrom(hit.offsetXPx, handles)) {
+      if (Math.abs(hit.offsetXPx - x) <= FADE_HANDLE_PX) return target
+    }
   }
 
   if (
@@ -241,12 +259,8 @@ function reachedDragTarget(hit: ClipHit, handles: ClipHandles, reachPx: number):
   const near: { target: ClipDragTarget; distance: number }[] = []
   const fade = FADE_HANDLE_PX + reachPx
   if (hit.offsetYPx <= fade) {
-    // A fade is taken hold of on the top edge.
-    const fades = [
-      ['fade-in', handles.fadeInX],
-      ['fade-out', handles.fadeOutX],
-    ] as const
-    for (const [target, x] of fades) {
+    // A fade is taken hold of on the top edge. (Of two as near, the first of these is the one taken.)
+    for (const [target, x] of fadeHandlesFrom(hit.offsetXPx, handles)) {
       if (Math.abs(hit.offsetXPx - x) > fade) continue
       near.push({ target, distance: Math.hypot(hit.offsetXPx - x, hit.offsetYPx) })
     }
@@ -323,7 +337,7 @@ export function applyClipDrag(
 }
 
 /**
- * The grid step of a drag on a stroke. A move reads the keys Live has for it:
+ * The grid step of a drag on a stroke. A move reads the usual keys for it:
  * the one that carries a copy does not also let go of the grid. Every other
  * part is dragged as anything else on the field is.
  */
@@ -333,7 +347,7 @@ export function clipDragSnapSec(
   isMac?: boolean,
 ): number {
   if (target !== 'move') return dragSnapSec(event)
-  return dragMovesFree(event, isMac) ? 0 : SNAP_SEC
+  return dragMovesFree(event, isMac) ? 0 : gridSec()
 }
 
 /**
@@ -363,13 +377,20 @@ export function carriesCopy(
  */
 export function heldStroke(now: SampleRegion, origin: SampleRegion, target: ClipDragTarget): SampleRegion {
   const { startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec, row, gainDb } = origin
+  // How far into its first repeat it began, where it did (`phaseSec`).
+  const phase = origin.phaseSec === undefined ? {} : { phaseSec: origin.phaseSec }
   switch (target) {
     case 'move':
       return { ...now, startSec, row }
     case 'trim-start':
-      return { ...now, startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec }
+      return { ...fromTheTop(now), startSec, durationSec, offsetSec, ...phase, reversed, fadeInSec, fadeOutSec }
     case 'trim-end':
-      return { ...now, durationSec, fadeInSec, fadeOutSec }
+      // A stroke that began partway into a repeat and was dragged shorter than the rest of it enters its
+      // sound at another offset (`settledPhase`): where it began at the press comes back with its length,
+      // and the way round with it, as for a trim of the start.
+      return origin.phaseSec === undefined
+        ? { ...now, durationSec, fadeInSec, fadeOutSec }
+        : { ...now, durationSec, offsetSec, ...phase, reversed, fadeInSec, fadeOutSec }
     case 'fade-in':
       return { ...now, fadeInSec }
     case 'fade-out':
@@ -436,7 +457,7 @@ interface UseClipDragOptions {
  * is the paint field: its width is the loop and its height the rows.
  *
  * A move with the copy key held carries a copy and leaves the stroke where it
- * stood, as in Live. The key is read at every move and once more on letting
+ * stood. The key is read at every move and once more on letting
  * go, so it can be pressed or let go mid-drag: what is held at the end decides.
  */
 export function useClipDrag({
@@ -569,12 +590,16 @@ export function useClipDrag({
       if (deltaSec !== 0 || deltaRows !== 0 || (session.target === 'gain' && deltaYPx !== 0)) {
         draggedRef.current = true
       }
-      const next = applyClipDrag(inHand(session, session.origin), session.target, deltaSec, loopLengthSec, {
+      const held = inHand(session, session.origin)
+      const next = applyClipDrag(held, session.target, deltaSec, loopLengthSec, {
         deltaRows,
         deltaYPx,
         // The key that lets go of the grid, for the length of the press.
         snapStepSec: clipDragSnapSec(session.target, event),
       })
+      // A stroke off the grid goes onto it though the pointer went nowhere along the loop: that is the drag's
+      // doing too, and a drag called off puts it back.
+      if (next !== held) draggedRef.current = true
       place(session, next, carriesCopy(session.target, session.origin, next, event))
     },
     [inHand, laneRef, loopLengthSec, place],

@@ -1,11 +1,11 @@
 // The Push script: what each pad, button and encoder does in Ambient Town,
-// and what the LEDs and the display show. It follows how Push works with
-// Live where the app has the same thing (notes in key on the pads, eight
+// and what the LEDs and the display show. It follows what the Push is built
+// for where the app has the same thing (notes in key on the pads, eight
 // encoders on the device in view, the two rows of buttons round the display
 // as tabs, Capture for what was just played), and gives the rest to what
 // this app has instead: the paint field on the pads, the chord grid, the
 // painted sounds, markers on the scene buttons, and the performance laid out
-// as a session is (the sounds across the pads, the scenes down them).
+// on the pads (the sounds across them, the scenes down them).
 //
 // Every button of the device has a job (`jobs`): what it does as the app
 // stands, what its light shows, and the sentence Help says for it. No button
@@ -18,6 +18,7 @@
 // shows what the screen shows whoever made the change.
 
 import {
+  absoluteEvent,
   PUSH_LOWER_BUTTONS,
   PUSH_SCENE_BUTTONS,
   PUSH_TRACK_ENCODERS,
@@ -36,6 +37,7 @@ import {
 import type { AgentHost } from '@/agent/host'
 import { chordRing } from '@/audio/chords'
 import { liveControl } from '@/audio/live-controls'
+import { loopSpanSec, loopToSec } from '@/audio/loop-brace'
 import { velocityToGain } from '@/audio/midi'
 import { spaceName } from '@/audio/piece-start'
 import { clampTapeSpeed } from '@/audio/tape'
@@ -44,16 +46,19 @@ import {
   BEATS_PER_BAR,
   BEAT_SEC,
   LOOP_LENGTH_SEC,
-  MAX_BARS,
+  maxBars,
   MAX_BPM,
   MIN_BPM,
+  SNAP_SEC,
+  TEMPO_TURN_MS,
+  TIME_BASE,
   barsLabel,
 } from '@/audio/tempo'
 import type { ChordTools } from '@/pages/live/chords-panel'
 import { DEVICE_CHANNELS, type DeviceChannel } from '@/pages/live/device-strip'
 import { historyLine } from '@/pages/live/history-line'
 import { markerByNumber, removeMarker } from '@/pages/live/markers'
-import { clipEndSec, duplicateClip, isClipLooping, openRow, passLengthSec, rowLimit } from '@/pages/live/timeline-clips'
+import { clipEndSec, duplicateClip, openRow, quantizeClip, rowLimit } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
   clampRows,
@@ -114,6 +119,8 @@ export interface PushScriptOptions {
 
 /** The name the pads' notes are held under in the note router, beside `keys` and `midi`. */
 export const PUSH_NOTE_SOURCE = 'push'
+/** The controller a pedal at each of the two jacks sends: what MIDI Map knows the pedal by. */
+export const PUSH_PEDAL_CONTROLLERS = { 1: 64, 2: 69 } as const
 
 /** Encoder steps from one end of a parameter to the other: a turn and a third. */
 export const PUSH_STEPS_PER_RANGE = 280
@@ -425,7 +432,18 @@ export class PushScript {
         this.say(() => `Reverb ${controlParam(page, 'reverb.mix').text()}`)
         return
       }
-      case 'pedal':
+      case 'pedal': {
+        // A pedal given to a control in MIDI Map, or about to be, is that control and not its job here, as
+        // a keyboard's pedal is: Freeze under a foot. The map hears it as the controller its jack sends.
+        const source = { kind: 'cc', channel: 1, controller: PUSH_PEDAL_CONTROLLERS[event.pedal] } as const
+        if (page.surface.handle(absoluteEvent(source, event.value)).consumed) {
+          // A sustain that was down when it became a control's no longer says when it comes up: it lets go now.
+          if (event.pedal === 1 && this.pedalDown) {
+            this.pedalDown = false
+            page.noteRouter.pedal(PUSH_NOTE_SOURCE, false)
+          }
+          return
+        }
         if (event.pedal === 1) {
           // A sustain pedal holds what is played while it is down.
           this.pedalDown = event.value >= 0.5
@@ -435,6 +453,7 @@ export class PushScript {
         // The second pedal is Record under a foot, for hands that are on an instrument.
         if (event.value >= 0.5) this.record(page)
         return
+      }
       default:
         return
     }
@@ -464,7 +483,7 @@ export class PushScript {
         pads === 'field'
           ? 'A pad of the field: selects the stroke under it, paints the brush where it is empty, keeps what waits there. With Shift, the playhead goes there'
           : pads === 'perform'
-            ? this.pages.perform.padHelp(row)
+            ? this.pages.perform.padHelp(page, row)
             : pads === 'chords' && row >= 4
               ? 'A pad of the chord grid: puts that chord in that place of the loop. The eighth pad of a row picks the place'
               : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud',
@@ -520,7 +539,8 @@ export class PushScript {
     const { sections } = page.state().keep
     const strokes = page.arrangement.strokes
     return sections.map((section) => {
-      const endSec = Math.min(LOOP_LENGTH_SEC, section.startSec + section.durationSec)
+      // (To the end of the loop that plays: the piece's, or a loop brace's.)
+      const endSec = Math.min(loopToSec(), section.startSec + section.durationSec)
       const row =
         openRow(strokes, section.startSec, endSec, DEFAULT_STROKE_ROWS, rowLimit(DEFAULT_STROKE_ROWS)) ?? 0
       return { startSec: section.startSec, durationSec: section.durationSec, row, rows: DEFAULT_STROKE_ROWS }
@@ -533,8 +553,8 @@ export class PushScript {
         (ghost) =>
           fieldPadRow(ghost.row) === padRow &&
           (spanInColumn(ghost.startSec, ghost.durationSec, cell) ||
-            // A section played across the end of the piece goes on from its start.
-            spanInColumn(ghost.startSec - LOOP_LENGTH_SEC, ghost.durationSec, cell)),
+            // A section played across the end of the loop goes on from its start.
+            spanInColumn(ghost.startSec - loopSpanSec(), ghost.durationSec, cell)),
       ) ?? null
     )
   }
@@ -620,7 +640,9 @@ export class PushScript {
         // A refusal is the page's own state: it reads back once the page has drawn again.
         .then(() => page.settle())
         .then(() => {
-          const { recording, input } = page.state()
+          // The page makes its host anew at every render: the one this press came with still reads
+          // the page as it stood then, before there was a refusal to read.
+          const { recording, input } = (this.host.page() ?? page).state()
           const why = recording.error ?? (recording.state === 'idle' ? input.error : null)
           if (why) this.say(why)
         })
@@ -747,7 +769,8 @@ export class PushScript {
     }
     const span = this.taps[this.taps.length - 1] - this.taps[0]
     const bpm = clamp(Math.round(60000 / (span / (this.taps.length - 1))), MIN_BPM, MAX_BPM)
-    this.say(`Tempo ${tempoText(page.setTempo(bpm))}`)
+    // The taps of one tempo are one undo step, however slowly they come.
+    this.say(`Tempo ${tempoText(page.setTempo(bpm, PUSH_TAP_GAP_MS))}`)
   }
 
   private tape(page: AgentHost, steps: number): void {
@@ -950,7 +973,7 @@ export class PushScript {
     })
     jobs.set('doubleLoop', {
       does: 'Doubles the piece, with everything painted again in the second half',
-      led: arrangement.bars * 2 <= MAX_BARS ? 'ready' : 0,
+      led: arrangement.bars * 2 <= maxBars() ? 'ready' : 0,
       press: () => {
         if (arrangement.duplicateBars()) this.say(`${barsLabel(arrangement.bars)}: the piece twice over`)
         else this.say('The piece is as long as it can be')
@@ -1053,28 +1076,19 @@ export class PushScript {
       },
     })
     jobs.set('quantize', {
-      does: 'Moves the selected stroke onto the beat: its start, and its end where that does not make its sound start over. With Shift, onto the bar',
+      does: `Moves the selected stroke onto the ${TIME_BASE === 'bpm' ? 'grid' : 'beat'}: its start, and its end where that does not make its sound start over. With Shift, onto the bar`,
       led: selected ? 'ready' : 0,
       press: () => {
         if (!selected) {
-          this.say('Select a stroke to put on the beat')
+          this.say(`Select a stroke to put on the ${TIME_BASE === 'bpm' ? 'grid' : 'beat'}`)
           return
         }
-        const grid = shift ? BEAT_SEC * BEATS_PER_BAR : BEAT_SEC
-        const moved = this.editSelected(page, 'Quantize stroke', (stroke) => {
-          const startSec = clamp(snapSec(stroke.startSec, grid), 0, LOOP_LENGTH_SEC - grid)
-          let endSec = clamp(snapSec(clipEndSec(stroke), grid), startSec + grid, LOOP_LENGTH_SEC)
-          // A take that plays once is not stretched to the beat: it would start over for the sliver
-          // past its own end. It keeps its length there, and only its start moves.
-          const pass = passLengthSec(stroke)
-          if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
-            endSec = Math.min(LOOP_LENGTH_SEC, startSec + Math.min(stroke.durationSec, pass))
-          }
-          return startSec === stroke.startSec && endSec === clipEndSec(stroke)
-            ? stroke
-            : { ...stroke, startSec, durationSec: endSec - startSec, fixedLength: true }
-        })
-        this.say(moved ? `On the ${shift ? 'bar' : 'beat'}` : `Already on the ${shift ? 'bar' : 'beat'}`)
+        // The step the field lands on: a beat in a piece read by time, the grid's in one read by tempo.
+        const byTempo = TIME_BASE === 'bpm'
+        const grid = shift ? BEAT_SEC * BEATS_PER_BAR : SNAP_SEC
+        const moved = this.editSelected(page, 'Quantize stroke', (stroke) => quantizeClip(stroke, grid, LOOP_LENGTH_SEC))
+        const on = shift ? 'bar' : byTempo ? 'grid' : 'beat'
+        this.say(moved ? `On the ${on}` : `Already on the ${on}`)
       },
     })
     jobs.set('automate', {
@@ -1588,7 +1602,7 @@ export class PushScript {
         if (this.smallMode === 'tape') this.tape(page, steps)
         else {
           const bpm = clamp(Math.round(page.arrangement.bpm) + steps, MIN_BPM, MAX_BPM)
-          this.say(`Tempo ${tempoText(page.setTempo(bpm))}`)
+          this.say(`Tempo ${tempoText(page.setTempo(bpm, TEMPO_TURN_MS))}`)
         }
         return
       case 'jog': {
@@ -1611,7 +1625,10 @@ export class PushScript {
       return
     }
     // A held encoder keeps the parameter it was touched on, though the display has moved on.
-    const param = this.touched.get(column) ?? view.params[column]
+    const held = this.touched.get(column)
+    // Where the display still has that parameter, it is turned as the page stands now: the one kept
+    // from the touch reads the page as it stood then, and a choice would step from there every time.
+    const param = (held ? view.params.find((entry) => entry?.key === held.key) : null) ?? held ?? view.params[column]
     if (param) this.turn(param, steps)
   }
 
@@ -1833,7 +1850,7 @@ export class PushScript {
             (ghost) =>
               fieldPadRow(ghost.row) === row &&
               (spanInColumn(ghost.startSec, ghost.durationSec, cell) ||
-                spanInColumn(ghost.startSec - LOOP_LENGTH_SEC, ghost.durationSec, cell)),
+                spanInColumn(ghost.startSec - loopSpanSec(), ghost.durationSec, cell)),
           )
         ) {
           led = 'ghost'

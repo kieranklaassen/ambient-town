@@ -1,0 +1,116 @@
+{
+  "phrase": {
+    "sound": "Wooden plucks G",
+    "seconds": 4.3
+  },
+  "dry": {
+    "file": "dry.mp3",
+    "seconds": 4.55
+  },
+  "effects": [
+    {
+      "id": "shimmer",
+      "name": "Shimmer",
+      "kind": "Reverb",
+      "preset": "Endless ascent",
+      "says": "A long reverb whose tail climbs an octave on every pass, into a soft choir-like halo.",
+      "file": "shimmer.mp3",
+      "seconds": 9,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "tape-echo",
+      "name": "Tape Echo",
+      "kind": "Delay",
+      "preset": "Dub wash",
+      "says": "Echoes off a loop of tape: each repeat comes back darker, dirtier and a little unsteady.",
+      "file": "tape-echo.mp3",
+      "seconds": 9,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "grain-cloud",
+      "name": "Cloud",
+      "kind": "Texture",
+      "preset": "Choir of fifths",
+      "says": "Replays what it hears as a cloud of overlapping grains, scattered in pitch and place.",
+      "file": "grain-cloud.mp3",
+      "seconds": 9,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "half-speed",
+      "name": "Half Speed",
+      "kind": "Pitch",
+      "preset": "Half speed",
+      "says": "Plays the phrase back at half speed as it goes: an octave down and twice as slow.",
+      "file": "half-speed.mp3",
+      "seconds": 4.91,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "phaser",
+      "name": "Phaser",
+      "kind": "Modulation",
+      "preset": "Deep eight-stage",
+      "says": "Sweeps a row of notches slowly through the sound, so it swirls from side to side.",
+      "file": "phaser.mp3",
+      "seconds": 4.55,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "auto-filter",
+      "name": "Auto Filter",
+      "kind": "EQ and filters",
+      "preset": "Dub sweep",
+      "says": "A resonant low-pass filter that opens and closes by itself, slowly, as the phrase plays.",
+      "file": "auto-filter.mp3",
+      "seconds": 4.55,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "saturator",
+      "name": "Saturator",
+      "kind": "Drive",
+      "preset": "Sustain bed",
+      "says": "Drives a copy of the sound into hard clipping, so notes gain harmonics and hold on longer.",
+      "file": "saturator.mp3",
+      "seconds": 4.55,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    },
+    {
+      "id": "glitch",
+      "name": "Glitch",
+      "kind": "Texture",
+      "preset": "Flickering octaves",
+      "says": "Repeats and sticks on slices of the phrase by chance, some an octave up or down.",
+      "file": "glitch.mp3",
+      "seconds": 5.16,
+      "plate": {
+        "width": 560,
+        "height": 360
+      }
+    }
+  ]
+}

@@ -30,7 +30,7 @@ interface PerformanceMeterProps {
   onOpenChange: (open: boolean) => void
   /** What a kind of device is called; the engine knows it by its id. */
   deviceName?: (deviceId: string) => string
-  /** The load alone, as a cell two cells wide: the top bar's, where Ableton Live has its CPU load meter. */
+  /** The load alone, as a cell two cells wide: the top bar's. */
   bare?: boolean
 }
 
@@ -46,6 +46,14 @@ const DROPOUT_MARK_MS = 3000
 // The middle step is said by the bar alone: its yellow cannot be read as a word on the light themes.
 const TONE_TEXT = { calm: 'text-al-text', busy: 'text-al-text', over: 'text-al-danger' } as const
 const TONE_BAR = { calm: 'bg-al-accent', busy: 'bg-al-solo', over: 'bg-al-danger' } as const
+
+/**
+ * Return held down comes again and again, and the browser presses the cell for each one: the panel opened and shut in
+ * turn and stayed as the last repeat left it. A press is one press, as on the cells of the header's other panels.
+ */
+function keepHeldReturn(event: { key: string; repeat: boolean; preventDefault: () => void }) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
 
 /** What the cell says when it is pointed at: which figure it is showing. */
 export function meterTitle(reading: PerformanceReading): string {
@@ -321,7 +329,7 @@ export default function PerformanceMeter({
     bare ? 'CPU' : 'CPU and memory',
     infoText(
       reading.audio.load !== null
-        ? 'CPU is the load of the audio engine, as in Live: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
+        ? 'CPU is the load of the audio engine: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
         : reading.pressure
           ? 'CPU is how busy the whole computer is, in four steps: this page cannot time its own audio. The cell turns red for a moment when the sound drops out.'
           : 'CPU cannot be read on this page. The cell still turns red for a moment when the sound drops out, where the browser counts that.',
@@ -337,6 +345,7 @@ export default function PerformanceMeter({
           ref={buttonRef}
           type="button"
           onClick={() => onOpenChange(!open)}
+          onKeyDown={keepHeldReturn}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls="performance-panel"
@@ -371,6 +380,7 @@ export default function PerformanceMeter({
               ref={buttonRef}
               type="button"
               onClick={() => onOpenChange(!open)}
+              onKeyDown={keepHeldReturn}
               aria-haspopup="dialog"
               aria-expanded={open}
               aria-controls="performance-panel"

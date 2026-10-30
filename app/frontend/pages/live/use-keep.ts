@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { KeepBuffer, KeepGhost, KeptNote, KeptPhrase } from '@/audio/keep-buffer'
+import { loopFromSec, loopToSec, pieceSecOf, playedLoop } from '@/audio/loop-brace'
 import { KEEP_CROSS_SEC } from '@/audio/keep-plan'
 import {
   KEEP_SOURCES,
@@ -16,7 +17,7 @@ import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
 import type { SampleItem } from './sample-library'
 import { TAKE_ROWS, phraseRow } from './take-rows'
-import { LOOP_LENGTH_SEC, ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
+import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 import { worthKeeping } from './use-live-recording'
 import { createValueStore, type ReadableValue } from './value-store'
 
@@ -36,11 +37,11 @@ export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
 
 /** What each channel is, for the picker's hint. */
 export const KEEP_SOURCE_HINTS: Record<KeepSource, string> = {
-  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own.',
+  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own. A voice that plays the Keys is kept as the notes it played, and not as the microphone beside them, unless Sing is told to keep the voice too.',
   keys: 'What the keys, a MIDI keyboard and the chords play, after the instrument\'s effects. It shows on the field as it is played, notes and sound, and lands where it shows.',
   input: 'The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows.',
   strokes: 'All painted sound, with every stroke\'s effects and room: the last pass becomes one new brush under Takes.',
-  mix: 'Everything, as it leaves the master: the last pass becomes one new brush under Takes.',
+  mix: 'Everything, as it leaves the master, before the limiter\'s Auto gain turns it up: the last pass becomes one new brush under Takes, which the limiter does not turn up a second time when it is played.',
 }
 
 /** What each choice is called in the middle of a sentence: "what … sounds", "3 s of …". */
@@ -138,6 +139,39 @@ export interface KeepSection {
   durationSec: number
   notes: number
   newest: boolean
+}
+
+/**
+ * A Keep that is not the plain one: Sing's, which keeps what was sung of one
+ * channel and may make something else of it on the way (`use-sing.ts`).
+ */
+export interface KeepHow {
+  /** Only what these channels hold is kept; left out, every channel Keep listens to. */
+  only?: readonly KeepChannel[]
+  /**
+   * What a section becomes before it is a take: the same section, another
+   * made from it, or null for one there is nothing to make of.
+   */
+  shape?: (phrase: KeptPhrase, from: KeepChannel) => KeptPhrase | null
+  /** What a channel's takes are called here, in place of the channel's own name. */
+  label?: (from: KeepChannel) => string | undefined
+  /** What to say when there was nothing to keep. */
+  nothing?: (windowSec: number) => string
+  /**
+   * What is kept was made elsewhere and is handed in here, in place of what
+   * the buffers hold: a record mode's own voice (`record-voice.ts`). Each
+   * lands as a take with its strokes like a section of the keys, under
+   * `label`; the buffers and their ghosts are left as they are. One that
+   * names itself (`label`) is called that; one with `lay` false is a take
+   * with no stroke, under Takes, and the last such becomes the brush.
+   */
+  bring?: () => Promise<readonly BroughtPhrase[]>
+}
+
+/** A phrase handed to Keep ready-made: it may name itself, and may be a take with no stroke. */
+export interface BroughtPhrase extends KeptPhrase {
+  label?: string
+  lay?: boolean
 }
 
 /** A stroke or a ghost that has been laid, as the search for a line reads it. */
@@ -264,19 +298,32 @@ export function sectionAt(
   return null
 }
 
+/**
+ * What a keep buffer or a record mode says, put on the piece's timeline. They
+ * count with the transport, from the start of the loop that plays; under a
+ * loop brace that is the brace's start (`audio/loop-brace.ts`), and where it
+ * comes onto the field each start is a time of the timeline. With no brace on
+ * these are the same seconds, and the list is handed back as it came.
+ */
+function onTimeline<T extends { startSec: number }>(placed: readonly T[]): T[] {
+  return playedLoop() ? placed.map((each) => ({ ...each, startSec: pieceSecOf(each.startSec) })) : (placed as T[])
+}
+
 /** The strokes a kept section lands as: one per pass of the loop it crossed, on one line of the field. */
 export function keptStrokes(
   phrase: KeptPhrase,
   sound: { sampleId: number; name: string; url: string; sourceDurationSec: number },
   row: number,
+  earlierSec = 0,
 ): SampleRegion[] {
   return phrase.layers.map((layer) => ({
     ...createSampleRegion({
       sampleId: sound.sampleId,
       name: sound.name,
       url: sound.url,
-      startSec: layer.startSec,
-      durationSec: Math.min(layer.durationSec, LOOP_LENGTH_SEC - layer.startSec),
+      // Moved earlier where it sounded late, as far as the start of the loop that plays: of the field, unless a loop brace is on.
+      startSec: Math.max(loopFromSec(), layer.startSec - Math.max(0, earlierSec)),
+      durationSec: Math.min(layer.durationSec, loopToSec() - layer.startSec),
       sourceDurationSec: sound.sourceDurationSec,
       row,
       rows: TAKE_ROWS,
@@ -347,6 +394,12 @@ interface UseKeepOptions {
   onTake: (summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) => void
   /** Makes a kept fold the brush. */
   pickBrush: (sample: SampleItem) => void
+  /**
+   * How much earlier than it sounded a channel's section lands, in seconds:
+   * notes that a sung line played were struck a moment after they were sung.
+   * Left out, a section lands where it sounded.
+   */
+  earlierSec?: (from: KeepChannel) => number
 }
 
 /**
@@ -391,7 +444,7 @@ export function useKeep(options: UseKeepOptions) {
     const made = await engine.keepBuffer({
       inputLatencySec: () => optionsRef.current.inputLatencySec(),
       onGhost: (ghosts, keeping) => {
-        heardRef.current.first = { ghosts, keeping }
+        heardRef.current.first = { ghosts: onTimeline(ghosts), keeping }
         say()
       },
     })
@@ -409,7 +462,7 @@ export function useKeep(options: UseKeepOptions) {
     const made = await engine.keepInputBuffer({
       inputLatencySec: () => optionsRef.current.inputLatencySec(),
       onGhost: (ghosts, keeping) => {
-        heardRef.current.input = { ghosts, keeping }
+        heardRef.current.input = { ghosts: onTimeline(ghosts), keeping }
         say()
       },
     })
@@ -487,7 +540,7 @@ export function useKeep(options: UseKeepOptions) {
    * Keeps one section, the one a ghost names (its number, and the channel it
    * was played on), or with none named everything that is held.
    */
-  const keep = useCallback(async (section?: number, from?: KeepChannel): Promise<KeepOutcome> => {
+  const keep = useCallback(async (section?: number, from?: KeepChannel, how?: KeepHow): Promise<KeepOutcome> => {
     const refuse = (reason: string, error = false): KeepOutcome => {
       setNote({ text: reason, error })
       return { kept: false, reason }
@@ -500,7 +553,7 @@ export function useKeep(options: UseKeepOptions) {
     // A button hands its click here: only a ghost names a section.
     const named: SectionName | undefined =
       typeof section === 'number' ? { section, from: typeof from === 'string' ? from : first } : undefined
-    if (kept === 'input' && !engine.liveInputEnabled) {
+    if (!how?.bring && kept === 'input' && !engine.liveInputEnabled) {
       return refuse('The live input is off, so there is nothing of it to keep.')
     }
     // The sections its ghost is drawn under, read before the cut takes it out of the buffer.
@@ -518,10 +571,17 @@ export function useKeep(options: UseKeepOptions) {
       if (!rolling) return refuse('Audio has not started yet.', true)
       // The live input's own buffer, once the input has been on while Keep listens to it.
       const beside = keepChannels(kept).includes('input') ? inputBufferRef.current : null
-      let cut: { phrase: KeptPhrase | null; from: KeepChannel }[]
-      if (named === undefined) {
+      let cut: { phrase: BroughtPhrase | null; from: KeepChannel }[]
+      if (how?.bring) {
+        // Made by a voice of its own: it lands as the keys' playing does, whatever Keep listens to.
+        cut = (await how.bring()).map((phrase) => ({ phrase, from: 'keys' as const }))
+      } else if (named === undefined) {
         // Each channel waits for its own sound to die away, side by side.
-        const [keys, input] = await Promise.all([rolling.keepAll(), beside ? beside.keepAll() : []])
+        const wanted = (channel: KeepChannel) => how?.only === undefined || how.only.includes(channel)
+        const [keys, input] = await Promise.all([
+          wanted(first) ? rolling.keepAll() : [],
+          beside && wanted('input') ? beside.keepAll() : [],
+        ])
         cut = [
           ...keys.map((phrase) => ({ phrase, from: first })),
           ...input.map((phrase) => ({ phrase, from: 'input' as const })),
@@ -532,18 +592,26 @@ export function useKeep(options: UseKeepOptions) {
       }
       const gone = left()
       if (gone) return gone
-      const phrases = cut.filter(
-        (one): one is { phrase: KeptPhrase; from: KeepChannel } =>
-          one.phrase !== null && worthKeeping(one.phrase.durationSec, one.phrase.audio),
-      )
+      const phrases = cut
+        .filter(
+          (one): one is { phrase: BroughtPhrase; from: KeepChannel } =>
+            one.phrase !== null && worthKeeping(one.phrase.durationSec, one.phrase.audio),
+        )
+        .flatMap((one) => {
+          const shaped: BroughtPhrase | null = how?.shape ? how.shape(one.phrase, one.from) : one.phrase
+          // Cut and shaped where the transport counts; laid where that is on the piece's timeline.
+          return shaped ? [{ phrase: { ...shaped, layers: onTimeline(shaped.layers) }, from: one.from }] : []
+        })
       if (phrases.length === 0) {
         const window = Math.round(rolling.windowSec)
         return refuse(
           named !== undefined
             ? 'That section is no longer in the buffer.'
-            : kept === 'played'
-              ? `Nothing was played in the last ${window} seconds.`
-              : `Nothing sounded on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
+            : how?.nothing
+              ? how.nothing(window)
+              : kept === 'played'
+                ? `Nothing was played in the last ${window} seconds.`
+                : `Nothing sounded on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
         )
       }
       const { takeIds, takesReady, ensureSound, onTake, pickBrush } = optionsRef.current
@@ -555,7 +623,7 @@ export function useKeep(options: UseKeepOptions) {
       for (const { phrase, from: channel } of phrases) {
         const sampleId = nextTakeSampleId(takeIds.current)
         takeIds.current.add(sampleId)
-        const name = `${KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
+        const name = `${phrase.label ?? how?.label?.(channel) ?? KEEP_SOURCE_LABELS[channel]} ${takeNumber(sampleId) ?? ''}`.trim()
         const url = takeUrl(sampleId)
         // The engine holds the take as it is stored. A stroke off the middle is panned by one law
         // for one channel and another for two: held as it was heard, it would sound here unlike
@@ -585,7 +653,7 @@ export function useKeep(options: UseKeepOptions) {
           loaded,
         )
         let strokes: SampleRegion[] = []
-        if (keepLands(channel)) {
+        if (keepLands(channel) && phrase.lay !== false) {
           ensureSound(sampleId, name, url)
           // The line its ghost was drawn on: laid against the field and the
           // sections before it, but over what it was finally cut to, which a
@@ -597,7 +665,12 @@ export function useKeep(options: UseKeepOptions) {
             TAKE_ROWS,
             KEEP_MEET_SEC,
           )
-          strokes = keptStrokes(phrase, { sampleId, name, url, sourceDurationSec: loaded.durationSec }, row)
+          strokes = keptStrokes(
+            phrase,
+            { sampleId, name, url, sourceDurationSec: loaded.durationSec },
+            row,
+            optionsRef.current.earlierSec?.(channel) ?? 0,
+          )
           laid.push(...strokes)
         } else {
           pickBrush({ id: sampleId, name, url })

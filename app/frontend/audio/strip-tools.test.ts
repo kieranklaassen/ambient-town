@@ -9,8 +9,9 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { createAudioTestHost, standIn, type StandIn } from '@/agent/testing-engine'
 
-import { INPUT_TRACK, SYNTH_TRACK } from './arrangement-score'
-import { MASTER_PINNED_INSERTS, brushTrackName, type EffectChannel, type LiveEngine } from './live-engine'
+import { INPUT_TRACK, MASTER_REVERB_DEVICE, SYNTH_TRACK, masterLimiterOf } from './arrangement-score'
+import { FACTORY_SAMPLES, isBassSound, type FactorySample } from './factory-sounds'
+import { brushTrackName, type EffectChannel, type LiveEngine } from './live-engine'
 import {
   STRIP_TOOLS,
   findStripTool,
@@ -32,8 +33,9 @@ const engines: LiveEngine[] = []
 
 /**
  * An engine whose three tools, and a delay to stand among them, need no
- * module. Its master starts bare, so a test adds the limiter itself, as on a
- * piece it was taken off; `limited` is a piece as it starts.
+ * module. Its master starts bare, with neither its plate nor its limiter, so
+ * a test adds the limiter itself, as on a piece it was taken off; `limited`
+ * is a piece as it starts: the plate, then the limiter.
  */
 async function audio({ limited = false } = {}) {
   const made = await createAudioTestHost({ library: [RAIN], bareMaster: !limited })
@@ -99,12 +101,39 @@ describe('the strip tools', () => {
     ])
     expect(CHANNELS.map((channel) => stripToolPreset('eq', channel))).toEqual(['Keys', 'Layer', 'Voice', 'Master'])
     expect(CHANNELS.map((channel) => stripToolPreset('comp', channel))).toEqual(['Keys', 'Level', 'Mic', 'Glue'])
-    expect(stripToolPreset('limit', 'master')).toBe('Master')
+    expect(stripToolPreset('limit', 'master')).toBe('Full level')
     // A drone's low cut stays under its fundamental; a texture's takes the rumble off.
     const lowCut = (preset: string) =>
       patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset }).lowCut
     expect(lowCut('Drone')).toBeLessThan(40)
     expect(lowCut('Texture')).toBeGreaterThan(100)
+  })
+
+  it('start the EQ of a sound written wholly in the bass where its weight is kept, not as a layer', () => {
+    const lowCut = (preset: string) =>
+      patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset }).lowCut
+    // A bass line listed as melodic and a held bass tone listed as a pad: a layer's cut is over the notes they play.
+    const lowestHz = (sample: FactorySample) => 440 * 2 ** ((Math.min(...sample.sound.phrase.notes.map((note) => note.note)) - 69) / 12)
+    const basses = FACTORY_SAMPLES.filter((sample) => isBassSound(sample.id) && (sample.sound.kind === 'pad' || sample.sound.kind === 'melodic'))
+    expect(basses.length).toBeGreaterThan(0)
+    for (const sample of basses) {
+      const { kind } = sample.sound
+      expect(lowestHz(sample), sample.sound.id).toBeLessThan(lowCut('Layer') * 1.5)
+      expect(stripToolPreset('eq', 'sound', kind), sample.sound.id).toBe('Layer')
+      expect(stripToolPreset('eq', 'sound', kind, sample.id), sample.sound.id).toBe('Drone')
+      expect(lowCut(stripToolPreset('eq', 'sound', kind, sample.id)), sample.sound.id).toBeLessThan(lowestHz(sample))
+    }
+    // Every other sound starts where its kind puts it, whichever sound it is; so does a bass on a kind that is not cut.
+    for (const sample of FACTORY_SAMPLES) {
+      if (isBassSound(sample.id) && (sample.sound.kind === 'pad' || sample.sound.kind === 'melodic')) continue
+      expect(stripToolPreset('eq', 'sound', sample.sound.kind, sample.id), sample.sound.id).toBe(
+        stripToolPreset('eq', 'sound', sample.sound.kind),
+      )
+    }
+    // The other tools and the fixed channels take no notice of which sound it is.
+    const [bass] = basses
+    expect(stripToolPreset('comp', 'sound', bass.sound.kind, bass.id)).toBe('Level')
+    expect(stripToolPreset('eq', 'instrument', null, bass.id)).toBe('Keys')
   })
 })
 
@@ -131,6 +160,30 @@ describe('setStripTool on a painted sound', () => {
     // The device in the graph was made with them.
     const device = findStripTool(engine.effectHost('sound', RAIN.id)!, stripTool('eq'))!
     expect(device.getParam('lowCut')).toBe(scored.params.lowCut)
+  })
+
+  it('starts a bass line\'s EQ from Drone though its kind is melodic: which sound it is reaches the settings', async () => {
+    const line = FACTORY_SAMPLES.find((sample) => isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    const bell = FACTORY_SAMPLES.find((sample) => !isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    const made = await audio()
+    const { engine } = made
+    const written = async (sample: FactorySample, tools: 'one' | 'several') => {
+      made.host.ensureSound(sample.id, sample.name, sample.url)
+      await engine.whenRendered()
+      const asked = { channel: 'sound' as const, sampleId: sample.id, kind: sample.sound.kind }
+      expect(
+        tools === 'one'
+          ? await setStripTool(engine, { ...asked, tool: 'eq', on: true })
+          : await setStripTools(engine, { ...asked, tools: { eq: true, comp: true } }),
+      ).toBe('changed')
+      return findStripHost(engine.arbiter.score, brushTrackName(sample.id))!.strip.inserts.find(
+        (device) => device.deviceId === 'ambient-eq',
+      )!.params
+    }
+    const preset = (name: string) => patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset: name })
+    expect(await written(line, 'one')).toEqual(preset('Drone'))
+    expect(await written(bell, 'several')).toEqual(preset('Layer'))
+    expect(preset('Drone').lowCut).toBeLessThan(preset('Layer').lowCut)
   })
 
   it('is one undo step, in the name of whoever switched it', async () => {
@@ -298,6 +351,25 @@ describe('setStripTools: several tools in one call', () => {
     expect(engine.document.canUndo).toBe(false)
   })
 
+  it('says so when a tool it wrote into the arrangement could not be made, and undo takes it out', async () => {
+    const made = await audio()
+    const { engine } = made
+    const comp = stripTool('comp')
+    engine.engine.devices.register(
+      { ...engine.engine.devices.describe(comp.deviceId), create: () => Promise.reject(new Error('the module did not load')) },
+      { replace: true },
+    )
+    // The engine logs the device it could not make; the caller is the one who can tell the person.
+    await expect(setStripTools(engine, { channel: 'master', tools: { comp: true } })).rejects.toThrow(
+      `${comp.name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`,
+    )
+    expect(engine.effectIds('master')).toEqual([])
+    expect(engine.document.canUndo).toBe(true)
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(stripToolStates(engine, 'master').comp).toBe('none')
+  })
+
   it('on the keys makes every device first, then adds them in order', async () => {
     const { engine, standIns } = await audio()
     expect(await setStripTools(engine, { channel: 'instrument', tools: { comp: true, eq: true } })).toBe('changed')
@@ -314,10 +386,18 @@ describe('setStripTool on the master', () => {
     const { engine } = await audio({ limited: true })
     expect(stripToolStates(engine, 'master')).toEqual({ eq: 'none', comp: 'none', limit: 'on' })
     const limiter = findStripTool(engine.effectHost('master')!, stripTool('limit'))!
-    // Set as the cell would set it: the device's own Master, with nothing pushed into it.
-    const preset = patchDeviceParams(descriptor('ambient-limiter'), { deviceId: 'ambient-limiter', preset: 'Master' })
-    expect(engine.arbiter.score.master.inserts[0].params).toEqual(preset)
-    expect([limiter.getParam('gain'), limiter.getParam('ceiling')]).toEqual([0, -1])
+    // Set as the cell would set it: the device's own Full level, with nothing pushed into it by hand.
+    const preset = patchDeviceParams(descriptor('ambient-limiter'), {
+      deviceId: 'ambient-limiter',
+      preset: stripToolPreset('limit', 'master'),
+    })
+    // It is the last thing on the master, behind the plate.
+    expect(engine.arbiter.score.master.inserts.map((device) => device.deviceId)).toEqual([
+      MASTER_REVERB_DEVICE,
+      'ambient-limiter',
+    ])
+    expect(engine.arbiter.score.master.inserts[1].params).toEqual(preset)
+    expect(['gain', 'ceiling', 'autoGain'].map((name) => limiter.getParam(name))).toEqual([0, expect.closeTo(-0.3, 5), 12])
 
     expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('unchanged')
     expect(engine.document.canUndo).toBe(false)
@@ -326,23 +406,53 @@ describe('setStripTool on the master', () => {
     expect(limiter.bypass).toBe(true)
     expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('changed')
     expect(limiter.bypass).toBe(false)
-    // The EQ and the compressor go in front of it.
+    // The EQ and the compressor go in front of it, behind the plate.
     await setStripTools(engine, { channel: 'master', tools: { comp: true, eq: true } })
-    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(engine.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
     expect(findStripTool(engine.effectHost('master')!, stripTool('limit'))).toBe(limiter)
   })
 
+  it('stands for the limiter the mix leaves through when a second is put in front of it', async () => {
+    const { engine } = await audio({ limited: true })
+    const own = findStripTool(engine.effectHost('master')!, stripTool('limit'))!
+    // In front of the one the piece starts with, behind the plate.
+    engine.arbiter.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'ambient-limiter-2', deviceId: 'ambient-limiter', params: {}, bypass: true },
+      index: 1,
+    })
+    await engine.whenRendered()
+    expect(engine.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, 'ambient-limiter', 'ambient-limiter'])
+    // The one in front is switched off; the cell says what the last one is, and switches that one.
+    expect(findStripTool(engine.effectHost('master')!, stripTool('limit'))).toBe(own)
+    expect(stripToolStates(engine, 'master').limit).toBe('on')
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: false })).toBe('changed')
+    expect(own.bypass).toBe(true)
+    // The plate is left on: only the limiters are off.
+    expect(engine.arbiter.score.master.inserts.map((device) => device.bypass)).toEqual([false, true, true])
+    expect(await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })).toBe('changed')
+    expect(engine.arbiter.score.master.inserts.map((device) => device.bypass)).toEqual([false, true, false])
+  })
+
   it('keeps the limiter last and the plate first', async () => {
-    const { engine } = await audio()
-    const plate = engine.engine.master.inserts[0]
+    // A piece whose limiter was taken off: the plate is all its master has.
+    const { engine } = await audio({ limited: true })
+    engine.document.apply({ type: 'device.remove', id: masterLimiterOf(engine.arbiter.score)!.id }, { history: false })
+    await engine.whenRendered()
+    const plate = engine.masterPlate()!
+    expect(engine.engine.master.inserts).toEqual([plate, engine.vibeStage, engine.toneStage])
     await setStripTool(engine, { channel: 'master', tool: 'limit', on: true })
     await setStripTool(engine, { channel: 'master', tool: 'eq', on: true })
     await setStripTool(engine, { channel: 'master', tool: 'comp', on: true })
-    expect(engine.effectIds('master')).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
-    expect(engine.engine.master.inserts[0]).toBe(plate)
-    expect(engine.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 3)
+    expect(engine.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    // The plate is the one that was there, with the engine's two stages still right behind it and the tools after those.
+    const [, eq, comp, limiter] = engine.masterEffects.inserts
+    expect(engine.masterEffects.inserts).toHaveLength(4)
+    expect(engine.engine.master.inserts).toEqual([plate, engine.vibeStage, engine.toneStage, eq, comp, limiter])
     expect(stripToolStates(engine, 'master')).toEqual({ eq: 'on', comp: 'on', limit: 'on' })
     expect(engine.arbiter.score.master.inserts.map((device) => device.deviceId)).toEqual([
+      MASTER_REVERB_DEVICE,
       'ambient-eq',
       'ambient-comp',
       'ambient-limiter',

@@ -54,14 +54,14 @@ import { startOf } from '@/pages/live/soundcloud/track-text'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
-import { AUDIO_HELD, SOUND_ID, findSound } from './shared'
+import { AUDIO_HELD, CUE_WAITS_FOR_AUDIO, MOVES_UNHEARD, MOVES_UNHEARD_THERE, SOUND_ID, findSound, paintSound, remoteOf, samePiece } from './shared'
 
 /** The longest name a scene or a cue takes: what the deck's own field holds. */
 const NAME_LENGTH = 40
 /** The most bars a follow rule waits: what the deck's own field holds. */
 const MAX_FOLLOW_BARS = 256
 
-const percent = (value: number) => Math.round(value * 100)
+export const percent = (value: number) => Math.round(value * 100)
 
 // How moves land ------------------------------------------------------------------
 
@@ -262,13 +262,25 @@ function describeCue(host: AgentHost, cue: PerformCue, index: number, set: Perfo
   }
 }
 
+/**
+ * Where the performance stands, and the beats until what waits lands. On a
+ * remote they are the main station's, as its status last said them, with the
+ * set of the piece this station follows: nothing is performed here.
+ */
+export function standingOf(host: AgentHost) {
+  const own = host.perform.snapshot
+  const said = remoteOf(host)?.status.perform.get()
+  if (!said) return { state: own, clock: host.perform.clock.get() }
+  const { clock, ...there } = said
+  return { state: { ...there, set: own.set }, clock }
+}
+
 /** The set and where the performance stands, as every perform tool hands it over. */
 export function describePerform(host: AgentHost) {
-  const state = host.perform.snapshot
+  const { state, clock } = standingOf(host)
   const page = host.state()
   const { set } = state
   const sounds = pieceSounds(host)
-  const clock = host.perform.clock.get()
   const placed = (id: string | null) => {
     const index = set.scenes.findIndex((scene) => scene.id === id)
     return index === -1 ? null : { number: index + 1, id: set.scenes[index].id, name: set.scenes[index].name }
@@ -283,7 +295,8 @@ export function describePerform(host: AgentHost) {
     notes.push('Follow rules is off, so no scene hands over by its rule: set_perform_options with followRules true lets the set play itself.')
   }
   if (!state.live) {
-    notes.push('The sound is off, so a move stands at once and nothing is heard, and a cue cannot be played: start_audio waits for the sound.')
+    // A remote has no sound of its own to wait for: what is off is the main station's.
+    notes.push(remoteOf(host) ? MOVES_UNHEARD_THERE : MOVES_UNHEARD)
   }
   if (!shown) {
     notes.push(
@@ -340,7 +353,7 @@ export function describePerform(host: AgentHost) {
 
 /** The performance in a line of get_state: how much there is to perform with, and whether anything is. */
 export function describePerformBriefly(host: AgentHost) {
-  const state = host.perform.snapshot
+  const { state } = standingOf(host)
   return {
     scenes: state.set.scenes.length,
     cues: state.set.cues.length,
@@ -442,7 +455,7 @@ export const performTools: AgentTool[] = [
     name: 'get_perform',
     title: 'Read the performance',
     description:
-      'The perform deck: the live set the piece is performed with, and where the performance stands. scenes are the places the music can be, each with its number in the row, its id and name, the bars it takes to come in (morphBars, or "as the set"), every sound of the piece as the scene has it (in, out, or leaves: left as it is), the dials it sets (null for one it leaves) and what follows it (follow, and then in words). cues are sounds played once on the beat. goOn is what a scene or a sound waits for (now, beat, bar, 4bars), morphBars how long a scene takes to come in, followRules whether the set plays itself by the scenes\' rules. Then the state: the scene in play and the one waiting for its line, every sound of the piece with whether it is in, out, coming in, going out or held down by Energy, and the three dials from 0 to 100 with where each rests. performing says that something is not as the piece has it, live that the sound is on. A performance rides on top of the piece and never writes to it: the mix, the strokes and an export stay as composed, and reset_performance gives the piece back. Only the set itself (scenes, cues, how moves land) is saved with the piece and undone with it.',
+      'The perform deck: the live set the piece is performed with, and where the performance stands. scenes are the places the music can be, each with its number in the row, its id and name, the bars it takes to come in (morphBars, or "as the set"), every sound of the piece as the scene has it (in, out, or leaves: left as it is), the dials it sets (null for one it leaves) and what follows it (follow, and then in words). cues are sounds played once on the beat. goOn is what a scene or a sound waits for (now, beat, bar, 4bars), morphBars how long a scene takes to come in, followRules whether the set plays itself by the scenes\' rules. Then the state: the scene in play and the one waiting for its line, every sound of the piece with whether it is in, out, coming in, going out or held down by Energy, and the three dials from 0 to 100 with where each rests. performing says that something is not as the piece has it, live that the sound is on. A performance rides on top of the piece and never writes to it: the mix, the strokes and an export stay as composed, and reset_performance gives the piece back. The picture of the visuals follows the performance unless its Follow cell is off: get_visuals says what the performance is doing to it (performed). Only the set itself (scenes, cues, how moves land) is saved with the piece and undone with it.',
     area: 'performing',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -546,7 +559,7 @@ export const performTools: AgentTool[] = [
     name: 'play_cue',
     title: 'Play a cue',
     description:
-      'Plays a cue of the set once, as a press on its pad does: on the next beat (cuesOn in get_perform), through the same effects as the painted sounds, each call a voice of its own. With soundId in place of cue it plays any sound the page lists once in the same way, without making it a cue: what a press on a sound of the hand does while the piece is performed in focus mode. The answer says in how many seconds it starts. It needs the sound to be on: where it is off, or the sound cannot be read, nothing is played and the answer says which. Nothing is written to the piece. You cannot hear it; the person does.',
+      'Plays a cue of the set once, as a press on its pad does: on the next beat (cuesOn in get_perform), through the same effects as the painted sounds, each call a voice of its own. With soundId in place of cue it plays any sound the page lists once in the same way, without making it a cue: what a press on a sound of the hand does while the piece is performed in focus mode. The answer says in how many seconds it starts. It needs the sound to be on: where it is off, or the sound cannot be read, nothing is played and the answer says which. Nor is anything played when another piece takes the field while the sound is read: a cue is played on the piece it was asked of. Nothing is written to the piece. You cannot hear it; the person does.',
     area: 'performing',
     input: object({
       cue: CUE,
@@ -558,6 +571,7 @@ export const performTools: AgentTool[] = [
         fail('Give cue, a cue of the set, or soundId, any listed sound to play once: one of the two.')
       }
       const { set } = host.perform.snapshot
+      const piece = host.arrangement.piece
       let played: { cue?: string; soundId: number | null; name: string }
       let at: number | null
       let grid: LaunchQuantize = set.cueQuantize
@@ -573,10 +587,12 @@ export const performTools: AgentTool[] = [
       }
       await host.settle()
       if (at === null) {
+        // Its sound is read first, and that is a wait: the page plays nothing on a piece that took the field in it.
+        samePiece(host, piece, 'nothing was played')
         fail(
           host.perform.snapshot.live
             ? `"${played.name}" was not played: its sound could not be read. get_sound with its soundId says why.`
-            : `The sound is off, so "${played.name}" was not played: a cue needs the audio engine. start_audio waits for it; then call this again.`,
+            : `The sound is off, so "${played.name}" was not played: ${CUE_WAITS_FOR_AUDIO}`,
         )
       }
       const now = host.engine()?.context.currentTime ?? at
@@ -604,7 +620,7 @@ export const performTools: AgentTool[] = [
     ),
     run: async (args: { soundId: number; name?: string }, host) => {
       await host.settle()
-      const sound = findSound(host, args.soundId)
+      const sound = paintSound(host, args.soundId)
       const set = host.arrangement.snapshot.perform
       // A sound's name may be longer than a cue's: its start, with no character cut in two.
       const name = nameFor(args.name ?? startOf(sound.name, NAME_LENGTH), 'cue', set.cues)

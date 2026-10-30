@@ -37,6 +37,10 @@ class TakeTest < ActiveSupport::TestCase
     text = @user.takes.new(uid: UID)
     text.audio.attach(io: file_fixture("not_audio.txt").open, filename: "take.wav", content_type: "text/plain")
     assert_equal [ "Audio must be a WAV file" ], text.tap(&:valid?).errors.full_messages
+
+    empty = @user.takes.new(uid: UID)
+    empty.audio.attach(io: StringIO.new(""), filename: "take.wav", content_type: "audio/wav")
+    assert_equal [ "Audio must not be empty" ], empty.tap(&:valid?).errors.full_messages
   end
 
   test "a saved session can only name takes the account has" do
@@ -117,5 +121,55 @@ class TakeTest < ActiveSupport::TestCase
     # A take as the page lists it with a saved session; the server reads the uid.
     def take(uid)
       { "sampleId" => 3_000_000_001, "uid" => uid, "name" => "Take 1", "durationSec" => 1.0 }
+    end
+end
+
+# A prune beside a save is two connections to the database, which a test that runs inside
+# one transaction does not have. So this writes for real, and takes what it wrote away again.
+class TakePruneAtOnceTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  setup { @user = users(:owner) }
+
+  teardown do
+    Arrangement.delete_all
+    Take.destroy_all
+    ActiveStorage::Blob.find_each(&:purge)
+  end
+
+  # The prune looks twice at what the saved sessions name: once to ask whether there is
+  # anything to prune, and again inside the transaction that deletes.
+  { 1 => "has asked whether there is anything to prune", 2 => "has looked inside its transaction" }.each do |look, at|
+    test "a save that comes once a prune #{at} names no take that the prune then takes" do
+      @user.takes.new(uid: TakeTest::UID).tap do |take|
+        take.audio.attach(io: file_fixture("tone.wav").open, filename: "#{TakeTest::UID}.wav", content_type: "audio/wav")
+      end.save!
+      Take.update_all(created_at: 2.hours.ago)
+      naming_it = -> { Arrangement.new(user: @user, name: "Dusk", score: TakeTest::SCORE, takes: [ { "uid" => TakeTest::UID } ]).save }
+
+      after_its_look_at_what_is_named(naming_it, look: look) { Take.prune(@user) }
+
+      named = @user.arrangements.flat_map(&:take_uids)
+      assert_equal named, @user.takes.where(uid: named).pluck(:uid)
+    end
+  end
+
+  private
+    # Runs the block, and has another connection save right after this one of the block's
+    # looks at which takes the saved sessions name. The save is given time to go in, and
+    # where it has to wait for the block's own writes it is waited for after them.
+    def after_its_look_at_what_is_named(save, look:)
+      looked, saving = 0, nil
+      looks = ActiveSupport::Notifications.subscribe("sql.active_record") do |event|
+        next if saving || !event.payload[:sql].include?('"arrangements"."takes"')
+        next if (looked += 1) < look
+
+        saving = Thread.new { ActiveRecord::Base.connection_pool.with_connection { save.call } }
+        saving.join(0.3)
+      end
+      yield
+      saving.value
+    ensure
+      ActiveSupport::Notifications.unsubscribe(looks)
     end
 end

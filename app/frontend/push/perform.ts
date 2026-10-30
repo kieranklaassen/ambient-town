@@ -274,10 +274,10 @@ export class PushPerform {
     return lights
   }
 
-  /** What Help says of a pad. */
-  padHelp(row: number): string {
+  /** What Help says of a pad. The cues land on the line the piece has for them, which the agent can move off the beat. */
+  padHelp(page: AgentHost, row: number): string {
     return row === 0
-      ? 'A cue pad: plays its sound once on the next beat, over the piece. The dim pad after the last makes the brush in hand a cue. With Delete held, takes the cue away'
+      ? `A cue pad: plays its sound once ${lineWords(page.perform.snapshot.set.cueQuantize)}, over the piece. The dim pad after the last makes the brush in hand a cue. With Delete held, takes the cue away`
       : 'A pad of a scene: brings its sound to where that scene has it, in or out. With Shift, changes what the scene does with that sound: in, out, left alone'
   }
 
@@ -338,10 +338,14 @@ export class PushPerform {
 
   private playCue(page: AgentHost, cue: PerformCue): void {
     const silent = () => this.owner.say(`${cue.name} did not play: the sound is off, or its sample could not be read`)
+    const { piece } = page.arrangement
     page
       .playCue(cue.id)
       .then((at) => {
-        if (at === null) silent()
+        if (at !== null) return
+        // The page plays nothing on a piece that took the field while the cue's sound was read: that is no fault of the sound's.
+        if (page.arrangement.piece !== piece) this.owner.say(`${cue.name} did not play: another piece took the field`)
+        else silent()
       })
       .catch(silent)
   }

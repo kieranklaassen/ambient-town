@@ -122,7 +122,7 @@ describe('get_perform', () => {
     await call(host, 'set_layout', { barOpen: false })
     const view = await call(host, 'set_layout', { stripView: 'perform' })
     // As the Perform cell does: the deck, at its own height, in a bar that is open.
-    expect(view).toMatchObject({ stripView: 'perform', barOpen: true, deviceRows: 10 })
+    expect(view).toMatchObject({ stripView: 'perform', barOpen: true, deviceRows: 20 })
     expect(host.page.stripView).toBe('perform')
     const shown = await call(host, 'get_perform')
     expect(shown.shown).toBe(true)
@@ -706,6 +706,27 @@ describe('cues', () => {
     expect(await refusal(host, 'play_cue', { cue: 'Bell', soundId: hit.id })).toContain('one of the two')
     expect(await refusal(host, 'play_cue', { soundId: 12 })).toContain('There is no sound 12')
     expect(steps(host)).toBe(before)
+  })
+})
+
+describe('a cue asked for while another piece takes the field', () => {
+  it('says the piece left, not that the sound could not be read', async () => {
+    const host = createTestHost()
+    const hit = host.state().sounds.find((sound) => sound.kind === 'oneshot')!
+    await call(host, 'add_cue', { soundId: hit.id, name: 'Bell' })
+    // As the page does it: the cue's sound is read first, and a piece that took the field in that wait is played nothing.
+    const opened = () => {
+      host.arrangement.replace()
+      return Promise.resolve(null)
+    }
+    host.playCue = opened
+    expect(await refusal(host, 'play_cue', { cue: 'Bell' })).toBe(
+      'Another piece took the field while this was read, so nothing was played.',
+    )
+    host.fireSound = opened
+    expect(await refusal(host, 'play_cue', { soundId: hit.id })).toBe(
+      'Another piece took the field while this was read, so nothing was played.',
+    )
   })
 })
 

@@ -1,6 +1,9 @@
 require "test_helper"
+require "test_helpers/piece_test_helper"
 
 class ArrangementsControllerTest < ActionDispatch::IntegrationTest
+  include PieceTestHelper
+
   SCORE = { "id" => "ambient-live", "tracks" => [ { "id" => "synth", "kind" => "instrument" } ], "groups" => [ { "id" => "clips" } ] }.freeze
 
   setup do
@@ -20,7 +23,112 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     listed = response.parsed_body["arrangements"]
     assert_equal %w[ Newer Older ], listed.pluck("name")
     assert_equal [ newer.id, older.id ], listed.pluck("id")
-    assert_equal %w[ id name revision updated_at ], listed.first.keys.sort
+    assert_equal %w[ id latest name revision saved_by shared_with updated_at ], listed.first.keys.sort
+  end
+
+  test "index lists the account's own pieces and those shared with it each under its own key, and says which account answers" do
+    mine = save_arrangement("Mine")
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address)
+    PieceShare.share(mine, "nobody@example.com")
+    save_arrangement("Not shared", user: users(:other))
+
+    get arrangements_path
+
+    assert_response :success
+    assert_equal %w[ account arrangements shared ], response.parsed_body.keys.sort
+    assert_equal @user.public_id, response.parsed_body["account"]
+    assert_equal [ { "id" => mine.id, "name" => "Mine", "updated_at" => mine.updated_at.iso8601, "revision" => 0, "latest" => 0,
+      "shared_with" => 1, "saved_by" => nil } ], response.parsed_body["arrangements"]
+    assert_equal [ { "id" => theirs.id, "name" => "Theirs", "updated_at" => theirs.updated_at.iso8601, "revision" => 0,
+      "by" => "Robin", "saved_by" => nil, "opened" => false } ], response.parsed_body["shared"]
+  end
+
+  test "index says who saved a piece last: you after a save of your own from another browser, a member by name after theirs" do
+    post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, as: :json
+    piece = @user.arrangements.sole
+    PieceShare.share(piece, "other@example.com")
+
+    get arrangements_path
+    assert_equal({ "name" => "Sam", "you" => true }, response.parsed_body["arrangements"].sole["saved_by"])
+
+    sign_in_as users(:other)
+    get arrangements_path
+    assert_equal({ "name" => "Sam", "you" => false }, response.parsed_body["shared"].sole["saved_by"])
+
+    patch arrangement_path(piece), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    assert_response :success
+    get arrangements_path
+    assert_equal({ "name" => "Robin", "you" => true }, response.parsed_body["shared"].sole["saved_by"])
+
+    sign_in_as @user
+    get arrangements_path
+    assert_equal({ "name" => "Robin", "you" => false }, response.parsed_body["arrangements"].sole["saved_by"])
+  end
+
+  test "index leaves the saver out after a save that did not say who made it, as an earlier build's" do
+    post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, as: :json
+    @user.arrangements.sole.update!(score: SCORE.merge("bpm" => 90))
+
+    get arrangements_path
+
+    assert_equal 1, response.parsed_body["arrangements"].sole["latest"]
+    assert_nil response.parsed_body["arrangements"].sole["saved_by"]
+  end
+
+  test "index says of a last save whose account has since gone that it was someone else's, with no name" do
+    post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, as: :json
+    piece = @user.arrangements.sole
+    PieceShare.share(piece, "other@example.com")
+    sign_in_as users(:other)
+    patch arrangement_path(piece), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    assert_response :success
+
+    users(:other).destroy!
+
+    sign_in_as @user
+    get arrangements_path
+    assert_equal [ 0, 1, { "name" => nil, "you" => false } ], response.parsed_body["arrangements"].sole.values_at("revision", "latest", "saved_by")
+
+    # A save that started from the owner's last is told the same of the one that went in since.
+    patch arrangement_path(piece), params: { name: "Dusk", score: SCORE.merge("bpm" => 100), made: [], revision: 0 }, as: :json
+    assert_response :conflict
+    assert_equal({ "name" => nil, "you" => false }, response.parsed_body["current"]["saved_by"])
+  end
+
+  test "an own piece is listed at its owner's last save, with the piece's latest beside it, until the owner saves again" do
+    # Saved before the server kept whose save is whose: its one revision is both.
+    piece = save_arrangement("Dusk")
+    piece.update!(score: SCORE.merge("bpm" => 80))
+    PieceShare.share(piece, "other@example.com")
+
+    get arrangements_path
+    assert_equal [ 1, 1 ], response.parsed_body["arrangements"].sole.values_at("revision", "latest")
+
+    sign_in_as users(:other)
+    patch arrangement_path(piece), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 1 }, as: :json
+    assert_response :success
+    assert_equal 2, response.parsed_body["revision"]
+    get arrangements_path
+    assert_equal 2, response.parsed_body["shared"].sole["revision"]
+    patch arrangement_path(piece), params: { score: SCORE.merge("bpm" => 100), made: [], revision: 2 }, as: :json
+    assert_response :success
+
+    sign_in_as @user
+    get arrangements_path
+    assert_equal [ 1, 3 ], response.parsed_body["arrangements"].sole.values_at("revision", "latest")
+    get arrangement_path(piece)
+    assert_equal 3, response.parsed_body["revision"]
+
+    # What a build from before this sends: the revision its list gave it. It is refused, and settles with the true one.
+    patch arrangement_path(piece), params: { name: "Dusk", score: SCORE, made: [], revision: 1 }, as: :json
+    assert_response :conflict
+    assert_equal 3, response.parsed_body["current"]["revision"]
+
+    patch arrangement_path(piece), params: { name: "Dusk", score: SCORE, made: [], revision: 3 }, as: :json
+    assert_response :success
+    get arrangements_path
+    assert_equal [ 4, 4 ], response.parsed_body["arrangements"].sole.values_at("revision", "latest")
   end
 
   test "show hands back the score and the made sounds as they were saved" do
@@ -115,7 +223,7 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     patch arrangement_path(arrangement), params: { name: "Dusk", score: theirs, made: [], revision: 0 }, as: :json
     assert_response :conflict
     assert_equal "This session was saved from somewhere else since it was opened here.", response.parsed_body["error"]
-    assert_equal arrangement.reload.summary.as_json, response.parsed_body["current"]
+    assert_equal arrangement.reload.summary.as_json.merge("saved_by" => { "name" => "Sam", "you" => true }), response.parsed_body["current"]
     assert_equal 1, response.parsed_body["current"]["revision"]
     assert_equal mine, arrangement.score
 
@@ -173,19 +281,268 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
     assert_response :no_content
   end
 
-  test "another account's sessions are out of reach" do
+  test "another account's pieces that are not shared with this one are out of reach, and so is one that is not there" do
     theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, "nobody@example.com")
+    gone = { "error" => "That saved session is gone.", "account" => @user.public_id }
 
     get arrangement_path(theirs)
     assert_response :not_found
-    assert_equal "That saved session is gone.", response.parsed_body["error"]
+    assert_equal gone, response.parsed_body
 
-    patch arrangement_path(theirs), params: { name: "Mine", score: SCORE }, as: :json
+    patch arrangement_path(theirs), params: { name: "Mine", score: SCORE, revision: 0 }, as: :json
     assert_response :not_found
+    assert_equal gone, response.parsed_body
 
     delete arrangement_path(theirs), as: :json
     assert_response :not_found
+    assert_equal gone, response.parsed_body
     assert_equal "Theirs", theirs.reload.name
+
+    mine = save_arrangement("Mine")
+    delete arrangement_path(mine), as: :json
+    get arrangement_path(mine)
+    assert_response :not_found
+    assert_equal gone, response.parsed_body
+  end
+
+  test "a person a piece is shared with opens it, and saves it under the name its owner gave it" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address)
+    next_score = SCORE.merge("meta" => { "key" => { "root" => 2 } })
+
+    get arrangement_path(theirs)
+    assert_response :success
+    assert_equal [ "Theirs", SCORE, 0 ], response.parsed_body.values_at("name", "score", "revision")
+
+    patch arrangement_path(theirs), params: { name: "Mine now", score: next_score, made: [], revision: 0 }, as: :json
+
+    assert_response :success
+    assert_equal({ "id" => theirs.id, "name" => "Theirs", "updated_at" => theirs.reload.updated_at.iso8601, "revision" => 1 }, response.parsed_body)
+    assert_equal "Theirs", theirs.name
+    assert_equal next_score, theirs.score
+    assert_equal users(:other), theirs.user
+  end
+
+  test "a save by a person a piece is shared with that names no revision is refused, and the owner's goes in as it always did" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address)
+
+    [ { score: SCORE.merge("bpm" => 90), made: [] }, { score: SCORE.merge("bpm" => 90), made: [], revision: "0" } ].each do |save|
+      patch arrangement_path(theirs), params: save, as: :json
+
+      assert_response :unprocessable_entity
+      assert_equal({ "error" => "A save of a piece that is shared with you says which save it started from." }, response.parsed_body)
+    end
+    assert_equal SCORE, theirs.reload.score
+    assert_equal 0, theirs.lock_version
+
+    sign_in_as users(:other)
+    patch arrangement_path(theirs), params: { name: "Theirs", score: SCORE.merge("bpm" => 90), made: [] }, as: :json
+    assert_response :success
+    assert_equal 1, response.parsed_body["revision"]
+  end
+
+  test "a save over one that was made since is answered with who made that one: the owner by name, or you" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address)
+    sign_in_as users(:other)
+    patch arrangement_path(theirs), params: { name: "Theirs", score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    assert_response :success
+
+    # The owner's other browser, still on the piece as it first was.
+    patch arrangement_path(theirs), params: { name: "Theirs", score: SCORE.merge("bpm" => 100), made: [], revision: 0 }, as: :json
+    assert_response :conflict
+    assert_equal({ "name" => "Robin", "you" => true }, response.parsed_body["current"]["saved_by"])
+
+    sign_in_as @user
+    patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 110), made: [], revision: 0 }, as: :json
+    assert_response :conflict
+    assert_equal "This session was saved from somewhere else since it was opened here.", response.parsed_body["error"]
+    assert_equal({ "id" => theirs.id, "name" => "Theirs", "updated_at" => theirs.reload.updated_at.iso8601, "revision" => 1,
+      "saved_by" => { "name" => "Robin", "you" => false } }, response.parsed_body["current"])
+    assert_equal SCORE.merge("bpm" => 90), theirs.score
+  end
+
+  test "a person a piece is shared with cannot delete it, and is told so in a sentence that is not a share's end" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address)
+
+    assert_no_difference -> { Arrangement.count } do
+      delete arrangement_path(theirs), as: :json
+    end
+
+    assert_response :forbidden
+    assert_equal({ "error" => "Only the person whose piece this is can do that." }, response.parsed_body)
+  end
+
+  test "once a share has ended, and once the piece is gone, the person it was shared with is told the share ended, and anyone else that there is no such piece" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    share = PieceShare.share(theirs, @user.email_address)
+    share.open_by(@user)
+    third = User.create!(email_address: "third@example.com", name: "Third", password: "a long password")
+    ended = { "error" => "This piece is no longer shared with you.", "share" => "ended" }
+    save = { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }
+
+    [ -> { share.end! }, -> { theirs.destroy! } ].each do |ending|
+      ending.call
+
+      sign_in_as @user
+      get arrangement_path(theirs)
+      assert_response :forbidden
+      assert_equal ended, response.parsed_body
+      patch arrangement_path(theirs), params: save, as: :json
+      assert_response :forbidden
+      assert_equal ended, response.parsed_body
+      delete arrangement_path(theirs), as: :json
+      assert_response :forbidden
+      assert_equal ended, response.parsed_body
+
+      sign_in_as third
+      gone = { "error" => "That saved session is gone.", "account" => third.public_id }
+      get arrangement_path(theirs)
+      assert_response :not_found
+      assert_equal gone, response.parsed_body
+      patch arrangement_path(theirs), params: save, as: :json
+      assert_response :not_found
+      delete arrangement_path(theirs), as: :json
+      assert_response :not_found
+    end
+
+    assert_not Arrangement.exists?(theirs.id)
+  end
+
+  test "a share that was opened, ended, made again and ended again is still answered as one that ended, and so is one whose piece went instead" do
+    ended = { "error" => "This piece is no longer shared with you.", "share" => "ended" }
+
+    { "Ended" => ->(piece) { piece.share_of(@user).end! }, "Gone" => ->(piece) { piece.reload.destroy! } }.each do |name, ending|
+      theirs = save_arrangement(name, user: users(:other))
+      share = PieceShare.share(theirs, @user.email_address)
+      share.open_by(@user)
+      share.end!
+      PieceShare.share(theirs, @user.email_address)
+
+      # The person's page holds the piece from the first time, and saves it without opening it again.
+      patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+      assert_response :success
+
+      ending.call(theirs)
+
+      patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 100), made: [], revision: 1 }, as: :json
+      assert_response :forbidden, name
+      assert_equal ended, response.parsed_body
+      get arrangement_path(theirs)
+      assert_response :forbidden, name
+      assert_equal ended, response.parsed_body
+    end
+  end
+
+  test "a share that ended before any account opened it leaves nothing behind, and the account with its address is told there is no such piece" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address).end!
+    gone = { "error" => "That saved session is gone.", "account" => @user.public_id }
+
+    assert_equal 0, PieceShare.count
+    get arrangement_path(theirs)
+    assert_response :not_found
+    assert_equal gone, response.parsed_body
+    patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    assert_response :not_found
+    assert_equal gone, response.parsed_body
+  end
+
+  test "a piece that was later given a deleted piece's id is not reached through the deleted piece's share" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address)
+    # Gone without its callbacks, as an earlier build deletes it: the share is left as it was.
+    theirs.delete
+    later = travel(1.minute) { users(:other).arrangements.create!(id: theirs.id, name: "Later", score: SCORE) }
+
+    get arrangement_path(later)
+    assert_response :forbidden
+    assert_equal "ended", response.parsed_body["share"]
+
+    patch arrangement_path(later), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    assert_response :forbidden
+    assert_equal SCORE, later.reload.score
+
+    get arrangements_path
+    assert_equal [], response.parsed_body["shared"]
+  end
+
+  test "a share whose owner is not the piece's owner gives no access" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    third = User.create!(email_address: "third@example.com", name: "Third", password: "a long password")
+    PieceShare.share(theirs, @user.email_address).update_columns(owner_id: third.id)
+
+    get arrangement_path(theirs)
+    assert_response :forbidden
+    assert_equal "ended", response.parsed_body["share"]
+
+    get arrangements_path
+    assert_equal [], response.parsed_body["shared"]
+  end
+
+  test "an account with no name is told where to give one before it opens or saves a piece shared with it" do
+    nameless = User.owner
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, nameless.email_address)
+    sign_in_as nameless
+    told = { "error" => "Sharing shows other people your name, and your account has none yet. Give it one under Your name in Settings." }
+
+    get arrangement_path(theirs)
+    assert_response :unprocessable_entity
+    assert_equal told, response.parsed_body
+
+    patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    assert_response :unprocessable_entity
+    assert_equal told, response.parsed_body
+    assert_equal SCORE, theirs.reload.score
+
+    # Its own pieces need no name.
+    post arrangements_path, params: { name: "Mine", score: SCORE, made: [] }, as: :json
+    assert_response :created
+    get arrangement_path(response.parsed_body["id"])
+    assert_response :success
+  end
+
+  test "destroy deletes a piece that someone else saved after the delete had read it" do
+    arrangement = save_arrangement("Dusk")
+    PieceShare.share(arrangement, "other@example.com").open_by(users(:other))
+
+    with_a_save_landing_before_the_delete(arrangement, by: users(:other)) do
+      assert_difference -> { Arrangement.count }, -1 do
+        delete arrangement_path(arrangement), as: :json
+      end
+    end
+
+    assert_response :no_content
+    assert PieceShare.sole.ended_at
+  end
+
+  test "a piece that is deleted while a save of it is under way is answered as one that had gone before: to its owner as gone, with the account" do
+    mine = save_arrangement("Mine")
+
+    with_the_piece_deleted_once_found(mine, asked_by: @user) do
+      patch arrangement_path(mine), params: { name: "Mine", score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    end
+
+    assert_response :not_found
+    assert_equal({ "error" => PieceAccess::GONE, "account" => @user.public_id }, response.parsed_body)
+    assert_not Arrangement.exists?(mine.id)
+  end
+
+  test "a piece that is deleted while a save of it is under way is answered as one that had gone before: to a person it is shared with as a share that ended" do
+    theirs = save_arrangement("Theirs", user: users(:other))
+    PieceShare.share(theirs, @user.email_address).open_by(@user)
+
+    with_the_piece_deleted_once_found(theirs, asked_by: @user) do
+      patch arrangement_path(theirs), params: { score: SCORE.merge("bpm" => 90), made: [], revision: 0 }, as: :json
+    end
+
+    assert_response :forbidden
+    assert_equal({ "error" => "This piece is no longer shared with you.", "share" => "ended" }, response.parsed_body)
+    assert_not Arrangement.exists?(theirs.id)
   end
 
   test "everything needs a sign-in, and says so instead of redirecting" do
@@ -288,6 +645,24 @@ class ArrangementsControllerTest < ActionDispatch::IntegrationTest
   private
     def save_arrangement(name, user: @user, score: SCORE, made: [])
       user.arrangements.create!(name: name, score: score, made: made)
+    end
+
+    # As when a save by someone else goes in after the delete read the piece and before it wrote:
+    # the first delete of the piece finds it saved since.
+    def with_a_save_landing_before_the_delete(arrangement, by:)
+      landed = false
+      land = lambda do |_deleted|
+        next if landed
+
+        landed = true
+        saved = Arrangement.find(arrangement.id)
+        saved.assign_attributes(score: SCORE.merge("bpm" => 90))
+        saved.save_by(by)
+      end
+      Arrangement.set_callback :destroy, :before, land
+      yield
+    ensure
+      Arrangement.skip_callback :destroy, :before, land
     end
 
     # As when another save took the name after this one looked for it and before it was written:

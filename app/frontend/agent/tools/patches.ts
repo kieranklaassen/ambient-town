@@ -4,18 +4,20 @@
 // these tools can hear it, so a patch is measured when it is saved, and can
 // be measured before (patch-meter.ts).
 
-import { capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
 import {
   CHAIN_PREVIEW_INPUT_SECONDS,
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
-import { PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
-import { PACKS, packById, packPresets } from '@/audio/factory-packs'
+import { devicesWords, wordsAnswer } from '@/audio/device-words'
+import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
+import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
-import { checkPatch, playsSample } from '@/audio/made-render'
+import { checkPatch, playsSample, type PatchProblem } from '@/audio/made-render'
 import {
   DRY_CHAIN,
   TRIAL_SECONDS,
@@ -53,22 +55,24 @@ import {
   activeSoundOf,
   allPatches,
   describeDevice,
+  describePickable,
   findDeviceDescriptor,
   findPatch,
   findSound,
   needEngine,
+  needName,
   resolveChannel,
   type PatchEntry,
 } from './shared'
 
 const PATCH_ID = string('A preset or chain id from list_patches.')
 
-/** What list_patches calls the factory presets that belong to no pack. */
+/** What list_patches calls the factory presets and chains that belong to no pack. */
 const FACTORY_PACK = 'factory'
 
-/** What list_patches adds when the packs' presets are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
-const PACKS_NOT_FETCHED =
-  `The presets of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory presets are, under pack "${FACTORY_PACK}".`
+/** What list_patches adds when the packs' presets, or their chains, are not here to list. The runner asked for them before the tool ran (run.ts), so they could not be fetched. */
+const notFetched = (what: string) =>
+  `The ${what} of the packs could not be fetched (the page is offline, or has to be reloaded to fetch them), so none of them is listed. The factory ${what} are, under pack "${FACTORY_PACK}".`
 
 function describePatch(entry: PatchEntry) {
   const { patch, type, made } = entry
@@ -80,14 +84,31 @@ function describePatch(entry: PatchEntry) {
     description: patch.description,
     ...(patch.instrument ? { instrument: patch.instrument.deviceId } : {}),
     effects: patch.effects.map((effect) => effect.deviceId),
-    ...(entry.type === 'preset' && entry.pack ? { pack: entry.pack } : {}),
+    ...(entry.pack ? { pack: entry.pack } : {}),
     ...(made ? { made: true } : {}),
   }
 }
 
+/**
+ * The knobs a patch names of a hosted plug-in. A plug-in says its knobs once it is loaded, and the
+ * engine loads no preset or chain that names a parameter its device does not list: kept, such a
+ * patch could never be loaded. One that names the plug-in alone loads it as it comes.
+ */
+function pluginKnobs(host: AgentHost, patch: Pick<Patch, 'instrument' | 'effects'>): PatchProblem[] {
+  const describe = describeDevice(host)
+  const named: [string, PatchDevice][] = patch.effects.map((effect, index) => [`effects[${index}]`, effect])
+  if (patch.instrument) named.unshift(['instrument', patch.instrument])
+  return named
+    .filter(([, device]) => describe(device.deviceId)?.dynamicParams && Object.keys(device.params ?? {}).length > 0)
+    .map(([path, device]) => ({
+      path: `${path}.params`,
+      message: `"${device.deviceId}" is a hosted plug-in, and a preset or chain cannot keep a plug-in's settings: without params it is kept as it comes`,
+    }))
+}
+
 /** The patch, checked, with a device named by an id it had before it was renamed under the id of today. */
 function checkedPatch<T extends Patch>(host: AgentHost, patch: T): T {
-  const problems = checkPatch(patch, describeDevice(host))
+  const problems = [...checkPatch(patch, describePickable(host)), ...pluginKnobs(host, patch)]
   if (problems.length > 0) {
     fail(`The patch will not load: ${problems.map((problem) => `${problem.path} ${problem.message}`).join('; ')}. See get_device for a device's parameters and presets.`)
   }
@@ -257,17 +278,17 @@ export const patchTools: AgentTool[] = [
     name: 'list_patches',
     title: 'List presets and chains',
     description:
-      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, and the devices it is built from. There are thousands of presets: narrow with pack, instrument, category or query, and page with offset. When the packs\' presets could not be fetched (the page is offline) a note says so, and of the factory presets only those of no pack are listed.',
+      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, the devices it is built from and, for one of a pack, the pack. There are thousands of presets, and the packs have chains of their own: narrow with type, pack, instrument, category or query, and page with offset. When the packs\' presets or chains could not be fetched (the page is offline) a note says so, and of the factory ones only those of no pack are listed.',
     area: 'patches',
     input: object({
       type: choice('Only presets, or only chains.', ['preset', 'chain']),
       category: string(
         `Only this category. Presets: ${PRESET_CATEGORY_IDS.join(', ')}. Chains: ${CHAIN_CATEGORY_IDS.join(', ')}.`,
       ),
-      pack: string(`Only the presets of this pack, by its id from list_packs; "${FACTORY_PACK}" for the presets that belong to no pack.`),
+      pack: string(`Only the presets and chains of this pack, by its id from list_packs; "${FACTORY_PACK}" for the factory ones that belong to no pack. With type, only its presets or only its chains.`),
       instrument: string('Only presets of this instrument, by its device id.'),
       made: boolean('Only made ones (true) or only factory ones (false).'),
-      query: string('Only patches whose name, description or devices have every one of these words.'),
+      query: string('Only patches whose name, description or devices (by id, or by what they are asked for by: binaural, brainwave, theta, sleep) have every one of these words.'),
       limit: integer('At most this many (default 80).', { minimum: 1, maximum: 400 }),
       offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
     }),
@@ -290,7 +311,8 @@ export const patchTools: AgentTool[] = [
       }
       const inPack = (entry: PatchEntry) => {
         if (args.pack === undefined) return true
-        if (entry.type !== 'preset' || entry.made) return false
+        // A made preset or chain is of no pack and is not a factory one either.
+        if (entry.made) return false
         return args.pack === FACTORY_PACK ? entry.pack === undefined : entry.pack === args.pack
       }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
@@ -302,18 +324,26 @@ export const patchTools: AgentTool[] = [
         .filter((entry) => args.made === undefined || entry.made === args.made)
         .map(describePatch)
         .filter((row) => {
+          const asked = devicesWords([...(row.instrument ? [row.instrument] : []), ...row.effects])
           const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')}`.toLowerCase()
-          return words.every((word) => text.includes(word))
+          return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
       const offset = args.offset ?? 0
-      // A pack's presets were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
-      const lacking =
-        PACKS.length > 0 && packPresets().length === 0 && args.pack !== FACTORY_PACK && args.type !== 'chain' && args.made !== true
+      // A pack's presets or chains were asked for, alone or among the rest, and are not here: said, where the list alone would say the pack holds none.
+      const ofPacks = PACKS.length > 0 && args.pack !== FACTORY_PACK && args.made !== true
+      // What the other arguments leave to list: a category is the presets' or the chains', and a chain has no instrument.
+      const inCategory = (ids: readonly string[]) => args.category === undefined || ids.some((id) => id === args.category)
+      const presetsAsked = args.type !== 'chain' && inCategory(PRESET_CATEGORY_IDS)
+      const chainsAsked = args.type !== 'preset' && args.instrument === undefined && inCategory(CHAIN_CATEGORY_IDS)
+      const lacking = [
+        ...(ofPacks && presetsAsked && packPresets().length === 0 ? ['presets'] : []),
+        ...(ofPacks && chainsAsked && PACKS.some((pack) => pack.chains > 0) && !packChainsArrived() ? ['chains'] : []),
+      ]
       return {
         total: rows.length,
         offset,
         patches: rows.slice(offset, offset + (args.limit ?? 80)),
-        ...(lacking ? { note: PACKS_NOT_FETCHED } : {}),
+        ...(lacking.length > 0 ? { note: notFetched(lacking.join(' and ')) } : {}),
       }
     },
   },
@@ -321,25 +351,28 @@ export const patchTools: AgentTool[] = [
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets. Each has its id, its name, a line on what it is and how many presets and sounds it holds. The Pack bars of the Presets list and of the Factory sounds. list_patches with pack reads one pack\'s presets, list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, and one whose sounds could not says soundsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
+      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets and effect chains in the same idea. Each has its id, its name, a line on what it is and how many presets, sounds and chains it holds. The Pack bars of the Presets list, of the Chains list and of the Factory sounds. list_patches with pack reads one pack\'s presets and chains (type narrows it to either), list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, one whose sounds could not says soundsFetched false, and one whose chains could not says chainsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
     area: 'patches',
     input: object({}),
     readOnly: true,
     run: (_args: Record<string, never>, host) => {
       const loaded = new Set(allPatches(host).flatMap((entry) => (entry.type === 'preset' && entry.pack ? [entry.pack] : [])))
       return {
-        packs: PACKS.map(({ id, name, description, count, sounds }) => ({
+        packs: PACKS.map(({ id, name, description, count, sounds, chains }) => ({
           pack: id,
           name,
           description,
           presets: count,
           sounds,
+          chains,
           // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.
           ...(loaded.has(id) ? {} : { fetched: false }),
           // The sounds come in a fetch of their own, which may fail where the presets' did not: list_sounds then has none of the pack's.
           ...(sounds > 0 && !soundPacksArrived() ? { soundsFetched: false } : {}),
+          // So do the chains: list_patches then has none of the pack's chains.
+          ...(chains > 0 && !packChainsArrived() ? { chainsFetched: false } : {}),
         })),
-        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length },
+        factory: { pack: FACTORY_PACK, name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length, chains: CHAINS.length },
       }
     },
   },
@@ -389,7 +422,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_chain',
     title: 'Load a chain',
     description:
-      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step.',
+      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master a plate reverb that is first stays first, and the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,
@@ -401,7 +434,10 @@ export const patchTools: AgentTool[] = [
       const { patch, type } = findPatch(host, args.patchId)
       if (type !== 'chain') fail(`"${args.patchId}" is an instrument preset: load it with load_preset.`)
       const resolved = await resolveChannel(host, args)
-      await host.loadChain(patch, args.channel, resolved.sound ? activeSoundOf(host, resolved.sound) : null)
+      // The page loads one chain at a time: one asked for meanwhile did not run, and the channel is not this call's to read.
+      if (!(await host.loadChain(patch, args.channel, resolved.sound ? activeSoundOf(host, resolved.sound) : null))) {
+        fail('Another chain is still loading. Try again in a moment.')
+      }
       await engine.whenRendered()
       await host.settle()
       const error = host.state().patchError
@@ -414,6 +450,37 @@ export const patchTools: AgentTool[] = [
         fail(`The chain loaded without ${missing.join(', ')}: the engine could not make ${missing.length === 1 ? 'it' : 'them'} here. The channel now has ${effects.join(', ') || 'no effects'}.`)
       }
       return { loaded: patch.name, channel: args.channel, effects }
+    },
+  },
+  {
+    name: 'add_chain',
+    title: 'Add a chain',
+    description:
+      'Adds an effect chain\'s effects to a channel after the effects it has, in the chain\'s order, and takes nothing off: the Add chain cell at the end of a chain in the bottom bar, a row on the Chains side of its list, or one of its recent chains. load_chain puts a chain in the place of what is there instead. It is saved with the arrangement, and one undo step takes the whole chain back. On the master, while its limiter is the last thing there, the effects go in front of it and a chain that ends in an Ambient Limiter of its own, the kind the master keeps, is added without it. A limiter of another kind is one of the chain\'s effects and goes in with them.',
+    area: 'patches',
+    input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
+    needsAudio: true,
+    run: async (
+      args: { patchId: string; channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const { patch, type } = findPatch(host, args.patchId)
+      if (type !== 'chain') fail(`"${args.patchId}" is an instrument preset: load it with load_preset.`)
+      const resolved = await resolveChannel(host, args)
+      const sampleId = resolved.sound?.id ?? null
+      const before = describeEffects(engine, resolved.target).length
+      // What the engine refuses (an effect this build cannot make, a limiter alone on the master, a control the person holds) it says in a sentence.
+      const added = await engine
+        .addChain(args.channel, patch, sampleId, AGENT_AUTHOR)
+        .catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)))
+      await host.settle()
+      if (!added) {
+        fail(`"${patch.name}" was undone or taken out while it was being made: none of it is in the chain, and there is nothing of it to undo.`)
+      }
+      const target = engine.effectHost(args.channel, sampleId) ?? resolved.target
+      const effects = describeEffects(engine, target).map((effect) => effect.deviceId)
+      return { added: patch.name, channel: args.channel, count: effects.length - before, effects }
     },
   },
   {
@@ -522,6 +589,7 @@ export const patchTools: AgentTool[] = [
       },
       host,
     ) => {
+      needName(args.name)
       let instrument = args.instrument
       let effects = args.effects
       if (!instrument) {
@@ -557,7 +625,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_chain',
     title: 'Save an effect chain',
     description:
-      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now. Give id to replace a made chain. ${MEASURED}`,
+      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now (on the master without a plate reverb that is first, which load_chain leaves standing). Give id to replace a made chain. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -583,12 +651,22 @@ export const patchTools: AgentTool[] = [
       },
       host,
     ) => {
+      needName(args.name)
       let effects = args.effects
       if (!effects) {
         if (!args.channel) fail('Give effects, or a channel to capture the effects from.')
         const { target } = await resolveChannel(host, { channel: args.channel, soundId: args.soundId })
-        effects = target.host.inserts.slice(target.pinned).map(capturePatchDevice)
-        if (effects.length === 0) fail(`The ${args.channel} channel has no effects to capture.`)
+        // On the master a chain is what comes behind the plate while that is the first thing there, as
+        // load_chain leaves it standing: captured with it, a chain loaded back would put a second plate behind the first.
+        const kept = args.channel === 'master' ? masterChainPinned(needEngine(host).arbiter.score) : 0
+        effects = target.host.inserts.slice(target.pinned + kept).map(capturePatchDevice)
+        if (effects.length === 0) {
+          fail(
+            kept > 0
+              ? 'The master channel has no effects behind its plate reverb to capture: the plate stays with the piece, and a chain is what comes after it.'
+              : `The ${args.channel} channel has no effects to capture.`,
+          )
+        }
       }
       const tried = checkedPatch(host, {
         id: saveId(host, 'chain', args.id, args.name),

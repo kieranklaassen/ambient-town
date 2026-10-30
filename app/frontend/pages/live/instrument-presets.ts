@@ -1,4 +1,5 @@
 import type { ParamSpec, Preset, PresetSource } from '@kieranklaassen/live-mix'
+import { FACTORY_PRESETS, isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 
 import type { PresetPatch } from '@/audio/factory'
 import { ownKey } from '@/audio/own-key'
@@ -92,6 +93,32 @@ export function presetPreviewId(deviceId: string, preset: string): string {
   return `device-preset:${deviceId}:${preset}`
 }
 
+let bassInstruments: ReadonlySet<string> | null = null
+
+/**
+ * True for an instrument the bank files under Bass more often than under any
+ * other group: Sub Bass, Ladder Bass. Counted from the bank, so an instrument
+ * that arrives with the library is a bass here without being named.
+ */
+export function isBassInstrument(deviceId: string): boolean {
+  if (bassInstruments === null) {
+    const filed = new Map<string, Map<string, number>>()
+    for (const preset of FACTORY_PRESETS) {
+      const id = preset.instrument?.deviceId
+      if (id === undefined) continue
+      const groups = filed.get(id) ?? new Map<string, number>()
+      groups.set(preset.category, (groups.get(preset.category) ?? 0) + 1)
+      filed.set(id, groups)
+    }
+    bassInstruments = new Set(
+      [...filed]
+        .filter(([, groups]) => [...groups].every(([group, count]) => group === 'bass' || count < (groups.get('bass') ?? 0)))
+        .map(([id]) => id),
+    )
+  }
+  return bassInstruments.has(deviceId)
+}
+
 /**
  * An instrument on one of its own presets, with no effects, as a patch: what
  * the preview renders to let a preset be heard before it is loaded.
@@ -100,8 +127,11 @@ export function devicePresetPatch(device: { id: string; name: string }, preset: 
   return {
     id: presetPreviewId(device.id, preset),
     name: `${device.name} · ${preset}`,
-    // Which phrase the preview plays: the pad's, which every instrument can hold.
-    category: 'pad',
+    // Which phrase the preview plays: the pad's, which every instrument can hold. A kit has drums
+    // for keys, and a held chord on one is five drums struck at once: it plays the kit's own beat.
+    // A bass plays one voice, the newest key, so of the pad's chord it gives the top note, two
+    // octaves over where it is played: it plays the bass's own line.
+    category: isKitInstrument(device.id) ? 'drum' : isBassInstrument(device.id) ? 'bass' : 'pad',
     description: '',
     instrument: { deviceId: device.id, preset },
     effects: [],

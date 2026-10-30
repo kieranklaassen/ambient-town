@@ -35,7 +35,7 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "index says whether the agent has a key to answer with, whose it is, and which model would" do
-    sign_in_as(@user)
+    sign_in_as(User.owner)
 
     get root_path
     assert_equal({ "available" => false, "model" => "claude-sonnet-5-5", "key" => { "source" => nil, "hint" => nil } }, inertia_props["props"]["agent"])
@@ -78,12 +78,16 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     assert_not cookies[:session_id].present?
   end
 
-  test "index is behind the login page when the app is the owner's alone" do
+  test "index is behind the login page when the app is the owner's alone, and opens for its owner" do
     with_owner_only do
       get root_path
       assert_redirected_to new_session_path
 
       sign_in_as(@user)
+      get root_path
+      assert_redirected_to new_session_path
+
+      sign_in_as(User.owner)
       get root_path
       assert_response :success
     end
@@ -98,11 +102,21 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
 
     get root_path
 
-    assert_equal({ "email" => @user.email_address }, inertia_props["props"]["account"])
+    assert_equal({ "email" => @user.email_address, "name" => "Sam", "id" => @user.public_id, "invites" => false }, inertia_props["props"]["account"])
   end
 
   test "index says where the desktop app is downloaded, once there is one" do
     announce_build(OTHER_IMAGE)
+    get root_path
+    assert_nil inertia_props["props"]["desktopApp"]
+
+    publish_build
+    get root_path
+    assert_equal({ "url" => "/download" }, inertia_props["props"]["desktopApp"])
+  end
+
+  test "index offers no download for the archive a copy of the app updates from" do
+    publish_update
     get root_path
     assert_nil inertia_props["props"]["desktopApp"]
 

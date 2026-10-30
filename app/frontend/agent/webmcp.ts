@@ -99,7 +99,12 @@ function registerWithBrowser(host: () => AgentHost | null): () => void {
     abort.abort()
     for (const handle of handles) {
       const unregister = (handle as { unregister?: () => void } | undefined)?.unregister
-      if (typeof unregister === 'function') unregister.call(handle)
+      if (typeof unregister !== 'function') continue
+      try {
+        unregister.call(handle)
+      } catch {
+        // Gone with the signal: the rest are still taken back, and the window left.
+      }
     }
     // A browser that honoured the signal or the handle has dropped them already.
     for (const name of registered) {

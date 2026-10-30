@@ -2,22 +2,32 @@
 //
 // The paint toolbar's hint line, what it offers for a selected stroke and its
 // depth field, the handles and automation guides laid over a stroke on the
-// field, and the depth ruler beside it.
+// field, and the depth ruler beside it. Last, the Chords cell of the selected
+// stroke's row, which opens the stroke's menu (stroke-menu.test.tsx).
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { findInfo, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
+import { Arrangement } from '@/pages/live/arrangement'
 import DepthRuler, { depthMarks, depthWeavePath, panX } from '@/pages/live/depth-ruler'
 import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar, { inHandOf, toolCellWidth } from '@/pages/live/paint-toolbar'
 import { PAINT_TOOLS, TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
 import { proposalHint, type Proposal } from '@/pages/live/proposals'
+import { chordsLine } from '@/pages/live/stroke-chords'
 import StrokeHandles, {
   AutomationGuide,
   FADE_KNOB_PX,
@@ -171,6 +181,60 @@ describe('PaintToolbar in a narrow shell', () => {
     expect(bar.querySelector('.al-wrapbar__break')).toBeNull()
     expect(screen.getByTestId('paint-toolbar').children).toHaveLength(1)
   })
+
+  it('turns onto its second row at one place for each thing in hand, and on a small screen nowhere', () => {
+    // The piece: after Vibe, so Depth starts the second row.
+    toolbar()
+    const turn = () => screen.getByTestId('tool-bar').querySelectorAll('.al-toolbar__turn')
+    expect(turn()).toHaveLength(1)
+    expect(turn()[0].previousElementSibling).toBe(screen.getByTestId('vibe-field'))
+    expect(turn()[0].nextElementSibling?.contains(screen.getByTestId('depth-field'))).toBe(true)
+    expect(turn()[0].getAttribute('aria-hidden')).toBe('true')
+    cleanup()
+
+    // The brush: after its sizes. Vary is under Randomize, so the spare room and the view have the second row.
+    toolbar({ tool: 'paint', vary: { amounts: { chords: 0, speed: 0, pattern: 0, touch: 0 }, onChange: vi.fn() } })
+    expect(turn()).toHaveLength(1)
+    expect(turn()[0].previousElementSibling?.contains(screen.getByTestId('brush-size-4'))).toBe(true)
+    expect(turn()[0].nextElementSibling?.classList.contains('al-toolbar__space')).toBe(true)
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+    cleanup()
+
+    // A picked stroke: after its level, so what is done to it starts the second row.
+    toolbar({ selected: stroke() })
+    expect(turn()).toHaveLength(1)
+    expect(turn()[0].parentElement).toBe(screen.getByTestId('selection-actions'))
+    expect(turn()[0].previousElementSibling?.contains(screen.getByTestId('level-field'))).toBe(true)
+    expect(screen.queryByTestId('stroke-chance')).toBeNull()
+    expect(turn()[0].nextElementSibling?.textContent).toBe('Mute')
+    // Its cells are laid out by the row itself, or the row could not turn between two of them.
+    expect(screen.getByTestId('selection-actions').classList.contains('al-toolbar__stroke')).toBe(true)
+    cleanup()
+
+    toolbar({ compact: true, selected: stroke() })
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(document.body.querySelectorAll('.al-toolbar__turn')).toHaveLength(0)
+    expect(screen.getByTestId('selection-actions').classList.contains('al-toolbar__stroke')).toBe(false)
+  })
+
+  it('is as tall as its width says and never as what is in hand says', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+    const section = css.slice(css.indexOf('/* --- The piece row keeps its names, and a selected stroke moves nothing'))
+    // One row unless the width says otherwise: nothing goes onto a next row, and the turn is not there.
+    const row = section.match(/\n\.al-toolbar\[data-in-hand\] \{([^}]*)\}/)?.[1] ?? ''
+    for (const line of ['flex-wrap: var(--al-row-wrap, nowrap);', 'min-block-size: var(--al-row-tall, 20px);']) {
+      expect(row, line).toContain(line)
+    }
+    expect(section).toMatch(/\.al-toolbar \.al-toolbar__turn \{\s*display: var\(--al-row-turn, none\);/)
+    // Two rows under 1200 px, by the width of the row alone: no rule of the section asks what is in hand.
+    const two = section.match(/@container toolroom \(width < 1200px\) \{\s*\.al-toolbar\[data-in-hand\] \{([^}]*)\}/)?.[1] ?? ''
+    for (const line of ['--al-row-wrap: wrap;', '--al-row-tall: 40px;', '--al-row-turn: block;']) {
+      expect(two, line).toContain(line)
+    }
+    expect(section).not.toMatch(/data-in-hand=/)
+    // And no name of the piece's groups is given up anywhere in the file.
+    expect(css).not.toMatch(/\.al-toolbar\[data-in-hand\][^{]*\.lm-bar-group__name[^{]*\{\s*display: none/)
+  })
 })
 
 describe('PaintToolbar, the tool cells', () => {
@@ -200,6 +264,25 @@ describe('PaintToolbar, what is in hand', () => {
     // Piece, pressed, keeps the piece's settings up over either.
     expect(inHandOf('paint', true, true)).toBe('piece')
     expect(inHandOf('select', true, true)).toBe('piece')
+  })
+
+  it('gives the brush\'s glyph the colour of its family where the brush is a factory bass, drum loop or glitch loop', () => {
+    const glyph = () => screen.getByTestId('brush-readout').querySelector('.lm-sound-icon')!
+    for (const family of SOUND_FAMILIES) {
+      const one = FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === family)!
+      toolbar({ tool: 'paint', brushName: one.name, brushKind: 'beat', brushSampleId: one.id })
+      expect(glyph().classList.contains(`al-family--${family}`), family).toBe(true)
+      // The glyph is still its kind's, which the family's colour is laid over.
+      expect(glyph().classList.contains('lm-sound-icon--beat')).toBe(true)
+      cleanup()
+    }
+    // Any other brush, and one whose sample is not told, has its kind's colour alone.
+    const plain = FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === undefined)!
+    toolbar({ tool: 'paint', brushKind: 'pad', brushSampleId: plain.id })
+    expect(glyph().getAttribute('class')).not.toContain('al-family--')
+    cleanup()
+    toolbar({ tool: 'paint', brushKind: 'pad' })
+    expect(glyph().getAttribute('class')).not.toContain('al-family--')
   })
 
   it('shows the brush and its sizes while painting, and nothing of the piece', () => {
@@ -292,7 +375,7 @@ describe('PaintToolbar info', () => {
     toolbar()
     expect(undescribedControls(document.body)).toEqual([])
     expect(infoOf('age-0')).toEqual({
-      title: 'Keep',
+      title: 'Never',
       text: 'Strokes do not age: every stroke stays where it was put, however often the loop comes round.',
     })
     expect(infoOf('age-2')?.text).toMatch(/sinks 2 rows back through the room.*\nThe aging is part of the piece/)
@@ -320,6 +403,78 @@ describe('PaintToolbar proposals', () => {
     fireEvent.click(screen.getByTestId('proposals-drop'))
     expect(props.onDropProposed).toHaveBeenCalledTimes(1)
   })
+
+  // "4 proposed, 1 past the end" was one cell, 73 px wider than "4 proposed": at 1440 wide the row had 7 px to
+  // spare, so the zoom cells went onto a second row and the field started 20 px lower while a ghost waited there.
+  it('says how many wait past the end in a note that takes only the room the row has left, so the count cell is no wider for it', () => {
+    toolbar({ proposed: 4, proposedPastEnd: 1 })
+    const count = screen.getByTestId('proposals-count')
+    // What the cell shows is the count alone; the rest of the sentence is in it for a reader that reads it out.
+    const [shown, spoken] = [...count.childNodes]
+    expect(shown.textContent).toBe('4 proposed')
+    expect((spoken as HTMLElement).className).toBe('sr-only')
+    expect(count.textContent).toBe('4 proposed, 1 past the end')
+    // The note follows the cells of the proposals, as a cell of the bar itself, and says no more than the count does.
+    const note = screen.getByTestId('proposals-past-end')
+    expect(note.textContent).toBe('1 past the end')
+    expect(note.previousElementSibling).toBe(screen.getByTestId('proposals-bar'))
+    expect(note.parentElement).toBe(screen.getByTestId('tool-bar'))
+    expect(note.getAttribute('aria-hidden')).toBe('true')
+    expect(note.title).toBe(count.title)
+    expect(infoOf('proposals-past-end')).toEqual(infoOf('proposals-count'))
+    // It starts from no width and grows to its words; short of them, they go out of sight whole behind an empty first child.
+    expect(note.classList.contains('al-wrapbar__spare')).toBe(true)
+    expect(note.children).toHaveLength(2)
+    expect(note.children[0].textContent).toBe('')
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+    const rule = css.match(/\.al-wrapbar > \.al-wrapbar__spare \{([^}]*)\}/)?.[1] ?? ''
+    for (const line of ['flex: 9999 1 0;', 'flex-wrap: wrap;', 'max-inline-size: max-content;', 'overflow: hidden;']) {
+      expect(rule, line).toContain(line)
+    }
+    cleanup()
+
+    // On a small screen too, and none where nothing waits past the end.
+    toolbar({ proposed: 4, proposedPastEnd: 2, compact: true })
+    expect(screen.getByTestId('proposals-past-end').textContent).toBe('2 past the end')
+    expect(screen.getByTestId('proposals-past-end').parentElement).toBe(screen.getByTestId('tool-bar'))
+    cleanup()
+    toolbar({ proposed: 4 })
+    expect(screen.queryByTestId('proposals-past-end')).toBeNull()
+    expect(screen.getByTestId('proposals-count').childNodes).toHaveLength(1)
+  })
+
+  // A ghost that starts past the end of a piece made shorter is not on the field and Keep all leaves it:
+  // the count named it with the rest, and with only such ghosts left Keep all was a press that did nothing.
+  it('says how many ghosts wait past the end, and holds Keep all when they all do', () => {
+    const some = toolbar({ proposed: 3, proposedPastEnd: 1 })
+    const count = screen.getByTestId('proposals-count')
+    expect(count.textContent).toBe('3 proposed, 1 past the end')
+    expect(count.title).toContain('1 starts past the end of the piece')
+    expect(infoOf('proposals-count')?.text).toMatch(/\n1 of them starts past the end of the piece/)
+    // The ones on the field are still kept, and the cell says which are not.
+    const keep = () => screen.getByTestId('proposals-keep') as HTMLButtonElement
+    expect(keep().disabled).toBe(false)
+    expect(infoOf('proposals-keep')?.text).toMatch(/\nOne that starts past the end of the piece is not kept: it goes on waiting\.$/)
+    fireEvent.click(keep())
+    expect(some.onKeepProposed).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    const all = toolbar({ proposed: 2, proposedPastEnd: 2 })
+    expect(screen.getByTestId('proposals-count').textContent).toBe('2 proposed, 2 past the end')
+    expect(keep().disabled).toBe(true)
+    expect(keep().title).toBe(
+      'Held: every proposed stroke starts past the end of the piece. Make the piece longer to keep them, or drop them.',
+    )
+    expect(infoOf('proposals-keep')?.text.split('\n').at(-1)).toBe(keep().title)
+    fireEvent.click(keep())
+    expect(all.onKeepProposed).not.toHaveBeenCalled()
+    // Drop all still lets them go.
+    const drop = screen.getByTestId('proposals-drop') as HTMLButtonElement
+    expect(drop.disabled).toBe(false)
+    fireEvent.click(drop)
+    expect(all.onDropProposed).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
 })
 
 describe('PaintToolbar brush', () => {
@@ -327,8 +482,8 @@ describe('PaintToolbar brush', () => {
     toolbar({ tool: 'paint' })
     expect(undescribedControls(document.body)).toEqual([])
     // A tool's entry is its hint, under its name, with its key last.
-    for (const { tool, label, key, liveKey } of PAINT_TOOLS) {
-      const keys = liveKey ? `${key}, or ${liveKey}` : key
+    for (const { tool, label, key, usualKey } of PAINT_TOOLS) {
+      const keys = usualKey ? `${key}, or ${usualKey}` : key
       expect(infoOf(`tool-${tool}`)).toEqual({ title: label, text: `${TOOL_HINTS[tool]}\nKey: ${keys}.` })
     }
     expect(infoOf('brush-readout')?.text).toMatch(/^The sample the Paint tool lays down/)
@@ -374,6 +529,35 @@ describe('PaintToolbar selection', () => {
     expect(screen.getByTestId('stroke-name').textContent).toBe('Organ drone C')
     expect(row.contains(screen.getByTestId('selection-actions'))).toBe(true)
     expect(screen.queryByTestId('depth-field')).toBeNull()
+  })
+
+  it('says how many strokes are selected with the one the row is about, in the cell of its name', () => {
+    toolbar({ selected: stroke({ name: 'Organ drone C' }), selectedCount: 4 })
+    const name = screen.getByTestId('stroke-name')
+    const count = screen.getByTestId('stroke-count')
+    expect(name.contains(count)).toBe(true)
+    // "+3" to the eye, "and 3 more" read out.
+    expect(count.textContent).toBe('+3 and 3 more')
+    expect(count.children[0].getAttribute('aria-hidden')).toBe('true')
+    expect(count.children[1].className).toBe('sr-only')
+    // The count is whole and the name gives way to it.
+    expect(count.classList.contains('shrink-0')).toBe(true)
+    expect(name.textContent).toBe('Organ drone C+3 and 3 more')
+    expect(name.title).toBe('Organ drone C, picked last, and 3 more: 4 strokes are selected')
+    expect(infoOf('stroke-name')?.text).toMatch(/^4 strokes are selected/)
+    expect(infoOf('stroke-name')?.text).toContain('Mute, Reverse and Delete work on all of them')
+    expect(infoOf('stroke-count')).toEqual(infoOf('stroke-name'))
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+
+    // One stroke alone has no count, on a small screen as on a wide one.
+    toolbar({ selected: stroke({ name: 'Organ drone C' }), selectedCount: 1 })
+    expect(screen.queryByTestId('stroke-count')).toBeNull()
+    expect(screen.getByTestId('stroke-name').title).toBe('Organ drone C')
+    cleanup()
+    toolbar({ compact: true, selected: stroke(), selectedCount: 2 })
+    expect(screen.getByTestId('stroke-bar').contains(screen.getByTestId('stroke-count'))).toBe(true)
+    expect(screen.getByTestId('stroke-count').textContent).toBe('+1 and 1 more')
   })
 
   it('keeps the picked stroke on a row of its own on a small screen', () => {
@@ -527,7 +711,7 @@ describe('PaintToolbar selection', () => {
   it('has the info view follow what a click on a lit cell would do', () => {
     const text = (name: string) => resolveInfo(screen.getByRole('button', { name }), document.body)?.text
     toolbar({ compact: true, selected: stroke() })
-    expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: Shift\+0\.$/)
+    expect(text('Mute')).toMatch(/^Silences the selected stroke.*\nKey: 0\.$/)
     expect(text('Reverse')).toMatch(/^Plays the selected stroke backwards.*\nKey: R\.$/)
     expect(text('Automate')).toMatch(/^Switches to the Automate tool.*\nKey: 4\.$/)
     expect(text('Delete')).toMatch(/\nKey: Delete\.$/)
@@ -894,6 +1078,196 @@ describe('PaintToolbar depth', () => {
   })
 })
 
+// A field keeps what is typed until it is left. One that had the focus went on showing it after an undo
+// or an agent's change had set the value to something else, and so said what the stroke no longer held.
+describe('PaintToolbar, a number field set from elsewhere while it is typed in', () => {
+  /** A toolbar whose fields hold what is typed into them, as the page's do, and can be set from outside. */
+  function live(picked = true) {
+    let set: (change: { stroke?: Partial<SampleRegion>; depth?: number; vibe?: number }) => void = () => {}
+    function Held() {
+      const [selected, setSelected] = useState(stroke())
+      const [depth, setDepth] = useState(1)
+      const [vibe, setVibe] = useState({ id: 'tape', amount: 0.5 })
+      set = (change) => {
+        if (change.stroke) setSelected((was) => ({ ...was, ...change.stroke }))
+        if (change.depth !== undefined) setDepth(change.depth)
+        if (change.vibe !== undefined) setVibe((was) => ({ ...was, amount: change.vibe! }))
+      }
+      return (
+        <PaintToolbar
+          {...BARE}
+          selected={picked ? selected : null}
+          onFadeInSelected={(fadeInSec) => setSelected((was) => ({ ...was, fadeInSec }))}
+          onFadeOutSelected={(fadeOutSec) => setSelected((was) => ({ ...was, fadeOutSec }))}
+          onLevelSelected={(gainDb) => setSelected((was) => ({ ...was, gainDb }))}
+          depth={depth}
+          onDepthChange={setDepth}
+          vibe={vibe}
+          onVibeChange={(change) => setVibe((was) => ({ ...was, ...change }))}
+        />
+      )
+    }
+    render(<Held />)
+    return (change: Parameters<typeof set>[0]) => act(() => set(change))
+  }
+  const field = (id: string) => screen.getByTestId<HTMLInputElement>(id)
+
+  it('shows the value an undo or an agent set, and still waits out a number on its way', () => {
+    type Outside = ReturnType<typeof live>
+    // The stroke's own fields show with a stroke in hand, the piece's with none.
+    const cases: [boolean, string, string, Parameters<Outside>[0], string][] = [
+      [true, 'fade-in-field', '2.50', { stroke: { fadeInSec: 0.5 } }, '0.5'],
+      [true, 'fade-out-field', '1.50', { stroke: { fadeOutSec: 0 } }, '0'],
+      [true, 'level-field', '-6.0', { stroke: { gainDb: 3 } }, '3'],
+      [false, 'depth-field', '40.0', { depth: 0.9 }, '90'],
+      [false, 'vibe-amount', '25.0', { vibe: 1 }, '100'],
+    ]
+    let outside: Outside = live(true)
+    let shows = true
+    for (const [picked, id, typed, change, after] of cases) {
+      if (picked !== shows) {
+        cleanup()
+        outside = live(picked)
+        shows = picked
+      }
+      const shown = typed
+      fireEvent.focus(field(id))
+      fireEvent.change(field(id), { target: { value: typed } })
+      // What was typed gave the value, so it stays as it was typed.
+      expect(field(id).value, id).toBe(shown)
+      // Set from elsewhere, with the field never left: it shows what the piece holds now.
+      outside(change)
+      expect(field(id).value, id).toBe(after)
+      // And goes on taking what is typed.
+      fireEvent.change(field(id), { target: { value: typed } })
+      expect(field(id).value, id).toBe(shown)
+      fireEvent.blur(field(id))
+    }
+  })
+
+  it('lets go of a field cleared to type when the value is set from elsewhere, and of nothing when another value is', () => {
+    const outside = live()
+    fireEvent.change(field('level-field'), { target: { value: '' } })
+    expect(field('level-field').value).toBe('')
+    // Another field's value changing is not this one's: the cleared field stays cleared.
+    outside({ stroke: { fadeInSec: 1 } })
+    expect(field('level-field').value).toBe('')
+    expect(field('fade-in-field').value).toBe('1')
+    outside({ stroke: { gainDb: -12 } })
+    expect(field('level-field').value).toBe('-12')
+  })
+})
+
+// Each key typed into a stroke's field handed its value on as a step of its own: "2.25" took three undos.
+describe('PaintToolbar, a figure typed into a field of the selected stroke', () => {
+  /** The toolbar over a real arrangement with one stroke, selected, as the page wires it. */
+  function wired() {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint stroke')
+    const typing = { begin: () => arrangement.beginTyping(), end: (kept: boolean) => arrangement.endTyping(kept) }
+    const edit = (change: (was: SampleRegion) => SampleRegion) =>
+      arrangement.commit(arrangement.strokes.map(change), 'Edit stroke')
+    function Wired() {
+      const [, draw] = useState(0)
+      useEffect(() => arrangement.onChange(() => draw((count) => count + 1)), [])
+      const selected = arrangement.strokes[0] ?? null
+      return (
+        <PaintToolbar
+          {...BARE}
+          selected={selected}
+          onFadeInSelected={(fadeInSec) => edit((was) => ({ ...was, fadeInSec }))}
+          onFadeOutSelected={(fadeOutSec) => edit((was) => ({ ...was, fadeOutSec }))}
+          onLevelSelected={(gainDb) => edit((was) => ({ ...was, gainDb }))}
+          typing={typing}
+        />
+      )
+    }
+    render(<Wired />)
+    return arrangement
+  }
+  const field = (id: string) => screen.getByTestId<HTMLInputElement>(id)
+  /** The keys of a figure, one at a time, in the field that has the keys. */
+  function type(id: string, figure: string) {
+    act(() => field(id).focus())
+    for (let keys = 1; keys <= figure.length; keys += 1) {
+      fireEvent.change(field(id), { target: { value: figure.slice(0, keys) } })
+    }
+  }
+
+  it.each([
+    ['fade-out-field', '2.25', 'fadeOutSec', 2.25, 0],
+    ['fade-in-field', '1.5', 'fadeInSec', 1.5, 0],
+    ['level-field', '-12', 'gainDb', -12, 0],
+  ] as const)('makes one undo step of %s typed as %s and left', (id, figure, key, value, was) => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type(id, figure)
+    // Heard and shown as it is typed.
+    expect(arrangement.strokes[0][key]).toBe(value)
+    expect(field(id).value).toBe(figure)
+    act(() => field(id).blur())
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    act(() => void arrangement.undo())
+    expect(arrangement.strokes[0][key]).toBe(was)
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(field(id).value).toBe(String(was))
+  })
+
+  it('makes a second figure a second step, and shows an undo made while the field has the keys', () => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type('fade-out-field', '2.25')
+    act(() => field('fade-out-field').blur())
+    type('fade-out-field', '3.5')
+    expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+    // Undone with the field never left: the whole of the second figure goes, and the field says so.
+    act(() => void arrangement.undo())
+    expect(arrangement.strokes[0].fadeOutSec).toBe(2.25)
+    expect(field('fade-out-field').value).toBe('2.25')
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    act(() => field('fade-out-field').blur())
+  })
+
+  it('puts back what was there on Escape and leaves no step', () => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type('level-field', '-12')
+    fireEvent.keyDown(field('level-field'), { key: 'Escape' })
+    expect(arrangement.strokes[0].gainDb).toBe(0)
+    expect(field('level-field').value).toBe('0')
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    // Escape in a field nothing was typed into takes back nothing of what came before.
+    act(() => field('level-field').blur())
+    type('level-field', '-6')
+    act(() => field('level-field').blur())
+    act(() => field('level-field').focus())
+    fireEvent.keyDown(field('level-field'), { key: 'Escape' })
+    expect(arrangement.strokes[0].gainDb).toBe(-6)
+  })
+
+  it('closes the step of a field taken off the page while it is typed in', () => {
+    const arrangement = wired()
+    const before = arrangement.undoSteps
+    type('fade-in-field', '1.5')
+    // The stroke goes (an agent removes it): the field hears no blur.
+    act(() => arrangement.commit([], 'Delete stroke'))
+    expect(screen.queryByTestId('fade-in-field')).toBeNull()
+    act(() => arrangement.commit([stroke({ id: 'next' })], 'Paint stroke'))
+    act(() => arrangement.commit([stroke({ id: 'next', muted: true })], 'Edit stroke'))
+    // The figure and the removal under it are one step, and the two edits after the field went are two.
+    expect(arrangement.undoSteps).toHaveLength(before.length + 3)
+  })
+
+  it('says in the info view that a typed value is one undo step', () => {
+    wired()
+    for (const id of ['fade-in-field', 'fade-out-field', 'level-field']) {
+      expect(infoOf(id)?.text, id).toMatch(/\nA typed value is one undo step, and Esc while typing puts back what was there\.$/)
+    }
+    expect(undescribedControls(screen.getByTestId('tool-bar'))).toEqual([])
+  })
+})
+
 describe('PaintToolbar vibe', () => {
   const select = () => screen.getByTestId<HTMLSelectElement>('vibe-select')
   const amount = () => screen.getByTestId<HTMLInputElement>('vibe-amount')
@@ -915,7 +1289,7 @@ describe('PaintToolbar vibe', () => {
   it('says what the picked vibe sounds like, and what each one does', () => {
     toolbar({ vibe: { id: 'cassette', amount: 1 } })
     const cassette = VIBES.find((vibe) => vibe.id === 'cassette')!
-    expect(select().closest('label')?.title).toContain(cassette.text)
+    expect(select().title).toContain(cassette.text)
     for (const option of select().options) {
       expect(option.title).toBe(VIBES.find((vibe) => vibe.id === option.value)!.text)
     }
@@ -956,7 +1330,7 @@ describe('PaintToolbar vibe', () => {
   it('has no amount to turn while the piece is clean, and says why', () => {
     toolbar({ vibe: NO_VIBE })
     expect(amount().disabled).toBe(true)
-    expect(amount().closest('label')?.title).toMatch(/pick a vibe first/)
+    expect(amount().closest<HTMLElement>('[title]')?.title).toMatch(/pick a vibe first/)
   })
 
   it('shows the clean vibe for one this build does not know', () => {
@@ -969,10 +1343,12 @@ describe('PaintToolbar vibe', () => {
 describe('PaintToolbar age', () => {
   it('keeps the strokes until a speed is picked, and says which is', () => {
     toolbar({ age: 0 })
-    const group = screen.getByRole('radiogroup', { name: 'Age' })
+    const group = screen.getByRole('group', { name: 'Age' })
     expect(group.dataset.age).toBe('0')
-    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('age-0').textContent).toBe('Keep')
+    expect(screen.getByTestId('age-0').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('age-0').textContent).toBe('Never')
+    // Its numbers have their unit beside them.
+    expect(group.textContent).toBe('AgeNever124rows a pass')
     expect(['age-1', 'age-2', 'age-4'].map((id) => screen.getByTestId(id).textContent)).toEqual([
       '1',
       '2',
@@ -980,9 +1356,9 @@ describe('PaintToolbar age', () => {
     ])
     cleanup()
     toolbar({ age: 2 })
-    expect(screen.getByTestId('age-2').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByRole('radio', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
+    expect(screen.getByTestId('age-2').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('age-0').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
   })
 
   it('hands the rows a pass on when one is picked', () => {
@@ -1360,16 +1736,45 @@ describe('The field in the info view', () => {
       measure.mockRestore()
     }
   })
+
+  // A ghost that starts past the end of a piece made shorter waits, as a sketch there does: Keep all does not
+  // lay it. The field drew it all the same, where it was proposed, out past the end of the loop.
+  it('does not draw a ghost that starts past the end of the piece, and has it again once the piece is as long', () => {
+    const ghost = (id: string, startSec: number): Proposal => ({
+      id,
+      stroke: stroke({ id, name: id, startSec, durationSec: 4 }),
+      by: 'Claude Code',
+      at: 0,
+    })
+    const before = ghost('before-the-end', LOOP_LENGTH_SEC - 2)
+    const past = ghost('past-the-end', LOOP_LENGTH_SEC + 2)
+    const drawn = () => screen.queryAllByTestId('proposed-stroke').map((node) => node.dataset.proposal)
+    laidOut(() => {
+      // One that starts on the field and runs over its end is on it whole.
+      const { props, view } = field({ proposals: [before, past] })
+      expect(drawn()).toEqual([before.id])
+      // Alone, it leaves the field as empty as it looks.
+      view.rerender(<Timeline {...props} proposals={[past]} />)
+      expect(drawn()).toEqual([])
+      expect(screen.queryByTestId('timeline-empty')).not.toBeNull()
+      view.rerender(<Timeline {...props} proposals={[ghost('at-the-end', LOOP_LENGTH_SEC)]} />)
+      expect(drawn()).toEqual([])
+      view.rerender(<Timeline {...props} proposals={[before]} />)
+      expect(drawn()).toEqual([before.id])
+    })
+  })
 })
 
-describe('PaintToolbar Realign', () => {
+describe('PaintToolbar Repeats', () => {
   it('sits with the piece\'s length, before Depth and Age, and hands over the choice picked', () => {
     const onChange = vi.fn()
     toolbar({ realign: { value: '10m', onChange, loopEnabled: true, playhead: createPlayheadStore(18.6), meetsEverySec: 600, lanes: [] } })
-    const select = screen.getByTestId('realign') as HTMLSelectElement
-    expect(select.value).toBe('10m')
+    const select = screen.getByTestId('realign')
+    expect(select.dataset.realign).toBe('10m')
+    expect(select.textContent).toBe('10 minutes')
     expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
-    fireEvent.change(select, { target: { value: 'never' } })
+    fireEvent.click(select)
+    fireEvent.click(screen.getByTestId('realign-never'))
     expect(onChange).toHaveBeenCalledWith('never')
     // How long the piece is and when it comes round stand together, before its sound.
     const order = (testId: string) => screen.getByTestId(testId).compareDocumentPosition(select)
@@ -1389,7 +1794,7 @@ describe('PaintToolbar Realign', () => {
       },
     })
     const choice = findInfo(screen.getByTestId('realign'), document.body)
-    expect(choice?.entry.title).toBe('Realign')
+    expect(choice?.entry.title).toBe('Repeats')
     expect(choice?.entry.text).toContain('Set to 10 minutes')
     expect(choice?.entry.text).toContain('Stop starts the sounds together again')
     const meets = findInfo(screen.getByTestId('realign-meets'), document.body)
@@ -1409,13 +1814,21 @@ describe('PaintToolbar Realign', () => {
   })
 })
 
+// A small screen keeps Vary in the bar, folded under Piece: a finger has no right-click on the list. A wide one has
+// it under Randomize, in the menu of a stroke or a sample and at the head of a sound's chain (randomize.test.tsx).
 describe('the Vary fields', () => {
   const amounts = { chords: 10, speed: 0, pattern: 15, touch: 25 }
   const field = (kind: string) => screen.getByTestId(`vary-${kind}`) as HTMLInputElement
+  /** The bar of a small screen with Piece folded out, where the fields are. */
+  function folded(overrides: Partial<ComponentProps<typeof PaintToolbar>> = {}) {
+    const props = toolbar({ compact: true, tool: 'paint', ...overrides })
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    return props
+  }
 
   it('show how far a new stroke is from its sound, kind by kind, and send the one that changed, kept within 0 to 100', () => {
     const onChange = vi.fn()
-    toolbar({ tool: 'paint', vary: { amounts, onChange } })
+    folded({ vary: { amounts, onChange } })
     expect(['chords', 'speed', 'pattern', 'touch'].map((kind) => field(kind).value)).toEqual(['10', '0', '15', '25'])
     fireEvent.change(field('touch'), { target: { value: '60' } })
     expect(onChange).toHaveBeenLastCalledWith({ touch: 60 })
@@ -1433,9 +1846,10 @@ describe('the Vary fields', () => {
     function Held() {
       const [held, setHeld] = useState(amounts)
       setFromElsewhere = setHeld
-      return <PaintToolbar {...BARE} tool="paint" vary={{ amounts: held, onChange: (changed) => setHeld((now) => ({ ...now, ...changed })) }} />
+      return <PaintToolbar {...BARE} compact tool="paint" vary={{ amounts: held, onChange: (changed) => setHeld((now) => ({ ...now, ...changed })) }} />
     }
     render(<Held />)
+    fireEvent.click(screen.getByTestId('piece-toggle'))
     // The 2 is not rewritten to the step it is nearest (0), so the 5 comes after it.
     fireEvent.change(field('touch'), { target: { value: '2' } })
     expect(field('touch').value).toBe('2')
@@ -1458,7 +1872,7 @@ describe('the Vary fields', () => {
   })
 
   it('are one group under one name, in the order chords, speed, pattern, touch', () => {
-    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    folded({ vary: { amounts, onChange: vi.fn() } })
     const group = screen.getByTestId('vary-field')
     expect(group.getAttribute('role')).toBe('group')
     expect([...group.querySelectorAll('input')].map((input) => input.dataset.testid)).toEqual([
@@ -1471,7 +1885,7 @@ describe('the Vary fields', () => {
   })
 
   it('are cells of the bar: each a cell high, and onto the next row one by one where the bar is narrower than the four', () => {
-    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    folded({ vary: { amounts, onChange: vi.fn() } })
     const group = screen.getByTestId('vary-field')
     // The bar's rule for such a group gives each of its cells the bar's height and lets the group wrap; held whole, Touch lay past the edge of a phone 320 wide.
     expect(group.classList.contains('al-wrapbar__group')).toBe(true)
@@ -1479,7 +1893,7 @@ describe('the Vary fields', () => {
   })
 
   it('say what each does in the info view, and that at 0 in all every stroke is the sound as listed', () => {
-    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    folded({ vary: { amounts, onChange: vi.fn() } })
     expect(infoOf('vary-label')?.title).toBe('Vary')
     expect(infoOf('vary-label')?.text).toContain('plays the sound once more, that much differently')
     expect(infoOf('vary-label')?.text).toContain('With all four at 0 every stroke plays its sound exactly as it is listed.')
@@ -1496,7 +1910,7 @@ describe('the Vary fields', () => {
   })
 
   it('say no more of a field than the info view holds: what is true of all four alike is said at their name', () => {
-    toolbar({ tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    folded({ vary: { amounts, onChange: vi.fn() } })
     // The view is 240 px high and about forty letters wide. Chords, the longest, ran a line past it (254 px), and Speed and Pattern ended on its last line.
     expect(infoOf('vary-label')?.text).toContain('Sounds made here, files and recordings play as they are.')
     for (const kind of ['chords', 'speed', 'pattern', 'touch']) {
@@ -1508,17 +1922,24 @@ describe('the Vary fields', () => {
   })
 
   it('are not there where the page has none', () => {
-    toolbar({ tool: 'paint' })
+    folded()
+    // Piece is folded out, with the piece's own settings, and no Vary among them.
+    expect(screen.getByTestId('depth-field')).toBeTruthy()
     expect(screen.queryByTestId('vary-field')).toBeNull()
   })
 
-  it('are the brush’s: in the row with the brush in hand, away with a stroke or the piece in hand', () => {
-    const vary = { amounts, onChange: vi.fn() }
+  it('are not in the one row of a wide screen, whatever is in hand: the row says where they are', () => {
+    const vary = { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true }
     toolbar({ tool: 'paint', vary })
-    expect(screen.getByTestId('vary-field')).toBeTruthy()
+    expect(screen.queryByTestId('vary-field')).toBeNull()
+    expect(screen.queryByTestId('vary-again')).toBeNull()
+    expect(infoOf('paint-toolbar')?.text).toContain('How far each stroke it lays varies from its sound is under Randomize: a right-click on the sample in the list')
     cleanup()
     toolbar({ tool: 'select', selected: stroke(), vary })
     expect(screen.queryByTestId('vary-field')).toBeNull()
+    expect(screen.queryByTestId('vary-stroke')).toBeNull()
+    expect(screen.queryByTestId('stroke-chance')).toBeNull()
+    expect(infoOf('paint-toolbar')?.text).toContain('How often it sounds, and Again, are under Randomize: a right-click on the stroke')
     cleanup()
     toolbar({ tool: 'select', vary })
     expect(screen.queryByTestId('vary-field')).toBeNull()
@@ -1550,5 +1971,169 @@ describe('the wave a stroke shows', () => {
     expect(strokePeaks(new Map([[7, read(listed)]]), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(listed)
     expect(strokePeaks(new Map([[7, read(listed)], [1_000_000_000_000_123, read(null)]]), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBe(listed)
     expect(strokePeaks(new Map(), { sampleId: 7, variant: 1_000_000_000_000_123 })).toBeNull()
+  })
+})
+
+describe('Again', () => {
+  const amounts = { chords: 40, speed: 25, pattern: 50, touch: 50 }
+
+  // On a small screen, which keeps Vary in the bar. A wide one has Again under Randomize (randomize.test.tsx).
+  it('stands at the end of Vary for the strokes just laid, and on the selected stroke\'s row for that stroke', () => {
+    const onAgain = vi.fn()
+    toolbar({ compact: true, tool: 'paint', vary: { amounts, onChange: vi.fn(), onAgain } })
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    const group = screen.getByTestId('vary-field')
+    expect(group.textContent).toBe('VaryChordsSpeedPatternTouchAgain')
+    expect(group.lastElementChild).toBe(screen.getByTestId('vary-again'))
+    expect(screen.queryByTestId('vary-stroke')).toBeNull()
+    fireEvent.click(screen.getByTestId('vary-again'))
+    expect(onAgain).toHaveBeenCalledTimes(1)
+    cleanup()
+    toolbar({ compact: true, selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain, selectedVaries: true } })
+    const cell = screen.getByTestId('vary-stroke') as HTMLButtonElement
+    expect(cell.disabled).toBe(false)
+    // Beside Reverse, before Duplicate.
+    expect(cell.previousElementSibling).toBe(screen.getByTestId('reverse-stroke'))
+    fireEvent.click(cell)
+    expect(onAgain).toHaveBeenCalledTimes(2)
+  })
+
+  it('is held on a stroke whose sound does not vary, and says why', () => {
+    const onAgain = vi.fn()
+    toolbar({ compact: true, selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain, selectedVaries: false } })
+    const cell = screen.getByTestId('vary-stroke') as HTMLButtonElement
+    expect(cell.disabled).toBe(true)
+    expect(cell.title).toContain('only factory sounds vary')
+    expect(infoOf('vary-stroke')?.text).toContain('only factory sounds vary')
+    fireEvent.click(cell)
+    expect(onAgain).not.toHaveBeenCalled()
+  })
+
+  it('is left out where nothing varies a stroke again', () => {
+    toolbar({ compact: true, selected: stroke(), vary: { amounts, onChange: vi.fn() } })
+    expect(screen.queryByTestId('vary-stroke')).toBeNull()
+    cleanup()
+    toolbar({ compact: true, tool: 'paint', vary: { amounts, onChange: vi.fn() } })
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(screen.getByTestId('vary-field')).toBeTruthy()
+    expect(screen.queryByTestId('vary-again')).toBeNull()
+  })
+
+  it('says what it does and names its key in the info view, within what the view holds', () => {
+    toolbar({ compact: true, tool: 'paint', vary: { amounts, onChange: vi.fn(), onAgain: vi.fn() } })
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(infoOf('vary-again')?.title).toBe('Again')
+    expect(infoOf('vary-again')?.text).toContain('the strokes just laid')
+    expect(infoOf('vary-again')?.text).toContain('one undo step')
+    expect(infoOf('vary-again')?.text).toContain('V')
+    expect((screen.getByTestId('vary-again') as HTMLButtonElement).title).toContain('(V)')
+    expect((infoOf('vary-again')?.text ?? '').length).toBeLessThanOrEqual(400)
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+    toolbar({ compact: true, selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true } })
+    expect(infoOf('vary-stroke')?.text).toContain('the selected stroke another variant of its sound')
+    expect((infoOf('vary-stroke')?.text ?? '').length).toBeLessThanOrEqual(400)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('Chords', () => {
+  // A factory sound, so the chords are said by name as the page says them.
+  const [drone] = FACTORY_SAMPLES
+  /** The line the page hands the cell for a stroke of that sound with these chords, in a piece left in its own key. */
+  const line = (steps: number[], every: number) => chordsLine({ sampleId: drone.id, chords: { steps, every } }, 0)
+  /** What the cell says it opens, last in its info text whatever the stroke plays. */
+  const OPENS = "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke, or a finger held on it, opens."
+
+  it('stands on the selected stroke\'s row after Reverse, before Duplicate, and hands over the cell that was pressed', () => {
+    const onChordsSelected = vi.fn()
+    toolbar({ selected: stroke(), onChordsSelected })
+    const cell = screen.getByTestId('stroke-chords') as HTMLButtonElement
+    expect(cell.textContent).toBe('Chords')
+    expect(cell.disabled).toBe(false)
+    expect(cell.getAttribute('aria-haspopup')).toBe('menu')
+    expect(screen.getByTestId('selection-actions').contains(cell)).toBe(true)
+    expect(cell.previousElementSibling).toBe(screen.getByTestId('reverse-stroke'))
+    expect(cell.nextElementSibling).toBe(screen.getByRole('button', { name: 'Duplicate' }))
+    // The menu opens under the cell: the page is told which element that is.
+    fireEvent.click(cell)
+    expect(onChordsSelected).toHaveBeenCalledExactlyOnceWith(cell)
+    cleanup()
+    const amounts = { chords: 40, speed: 25, pattern: 50, touch: 50 }
+    // Again is the menu's on a wide screen, so the cell stays beside Reverse; a small one has Again between them.
+    toolbar({ selected: stroke(), onChordsSelected, vary: { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true } })
+    expect(screen.getByTestId('stroke-chords').previousElementSibling).toBe(screen.getByTestId('reverse-stroke'))
+    cleanup()
+    toolbar({ compact: true, selected: stroke(), onChordsSelected, vary: { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true } })
+    expect(screen.getByTestId('stroke-chords').previousElementSibling).toBe(screen.getByTestId('vary-stroke'))
+  })
+
+  it('is on the stroke\'s own row on a small screen', () => {
+    const onChordsSelected = vi.fn()
+    toolbar({ compact: true, selected: stroke(), onChordsSelected })
+    const cell = screen.getByTestId('stroke-chords')
+    expect(screen.getByTestId('stroke-bar').contains(cell)).toBe(true)
+    fireEvent.click(cell)
+    expect(onChordsSelected).toHaveBeenCalledExactlyOnceWith(cell)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is left out where nothing opens the stroke\'s menu, and where no stroke is in hand', () => {
+    toolbar({ selected: stroke(), selectedChords: line([0, 3], 4) })
+    expect(screen.queryByTestId('stroke-chords')).toBeNull()
+    cleanup()
+    toolbar({ onChordsSelected: vi.fn() })
+    expect(screen.queryByTestId('stroke-chords')).toBeNull()
+    cleanup()
+    // With the Paint tool the brush is in hand, and the row is the brush's.
+    toolbar({ tool: 'paint', selected: stroke(), onChordsSelected: vi.fn() })
+    expect(screen.queryByTestId('stroke-chords')).toBeNull()
+  })
+
+  it('is unlit on a stroke that stays on one chord, and says what chords would do', () => {
+    for (const none of [{}, { selectedChords: null }]) {
+      toolbar({ selected: stroke(), onChordsSelected: vi.fn(), ...none })
+      const cell = screen.getByTestId('stroke-chords')
+      expect(cell.className).not.toContain('al-cell--on')
+      expect(cell.title).toBe('Set the chords the selected stroke plays')
+      expect(infoOf('stroke-chords')).toEqual({
+        title: 'Chords',
+        text: `The selected stroke stays on one chord. It can take several in turn, a new one every few passes of the loop, or be held on another chord of the key.\n${OPENS}`,
+      })
+      expect(undescribedControls(document.body)).toEqual([])
+      cleanup()
+    }
+  })
+
+  it('is lit on a stroke that takes chords in turn, and says which and how long each lasts', () => {
+    const chords = line([0, 3, 2, -1], 4)
+    // Four chords by name, as the page says them.
+    expect(chords).toMatch(/^\S+, \S+, \S+, \S+, changing every 4 passes$/)
+    toolbar({ selected: stroke(), onChordsSelected: vi.fn(), selectedChords: chords })
+    const cell = screen.getByTestId('stroke-chords')
+    expect(cell.className).toContain('al-cell--on')
+    expect(cell.textContent).toBe('Chords')
+    expect(cell.title).toBe(`The selected stroke's chords: ${chords}`)
+    expect(infoOf('stroke-chords')).toEqual({ title: 'Chords', text: `The selected stroke's chords: ${chords}.\n${OPENS}` })
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is lit on a stroke held on another chord, and says which in a sentence that reads', () => {
+    const chords = line([3], 1)
+    expect(chords).toMatch(/^held on \S+$/)
+    toolbar({ selected: stroke(), onChordsSelected: vi.fn(), selectedChords: chords })
+    expect(screen.getByTestId('stroke-chords').className).toContain('al-cell--on')
+    expect(screen.getByTestId('stroke-chords').title).toBe(`The selected stroke's chords: ${chords}`)
+    expect(infoOf('stroke-chords')?.text).toBe(`The selected stroke's chords: ${chords}.\n${OPENS}`)
+    // "Plays held on" is no sentence.
+    expect(infoOf('stroke-chords')?.text).not.toContain('plays held on')
+  })
+
+  it('says no more than the info view holds of a stroke with as many chords as it may have', () => {
+    const chords = line([0, 3, 2, -1, 0, 3, 2, -1], 64)
+    toolbar({ selected: stroke(), onChordsSelected: vi.fn(), selectedChords: chords })
+    expect(infoOf('stroke-chords')?.text).toContain(chords)
+    expect((infoOf('stroke-chords')?.text ?? '').length).toBeLessThanOrEqual(400)
+    expect(undescribedControls(document.body)).toEqual([])
   })
 })

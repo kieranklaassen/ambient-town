@@ -18,6 +18,7 @@ import type {
   DeviceDescriptor,
   DeviceRegistry,
   ObservableDevice,
+  ParamModulation,
 } from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import {
@@ -26,8 +27,11 @@ import {
   type MockAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 
-import { MASTER_LIMITER, masterLimiterOf } from '@/audio/arrangement-score'
+import type { TakeRecorderHostMessage, TakeRecorderMessage } from '@/audio/take-recorder'
+
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { LiveEngine } from '@/audio/live-engine'
+import { playedDocumentOf } from '@/pages/live/played-piece'
 
 import { createTestHost, type TestHost, type TestHostOptions } from './testing'
 
@@ -39,6 +43,30 @@ const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
     name,
     options,
   ) as unknown as AudioWorkletNode
+
+/** As long a silence as any listen asks for, in the chunks an ear is handed. */
+const SILENT_EAR_FRAMES = 61 * 48_000
+const SILENT_EAR_CHUNK = 4096
+
+/**
+ * An ear that hears at once: the moment it is told to start it is handed a
+ * minute of silence, which a stand-in context would otherwise never send.
+ */
+const silentEarFactory: WorkletNodeFactory = (context, name, options) => {
+  const node = (context as unknown as MockAudioContext).createWorkletNode(name, options)
+  const post = node.port.postMessage.bind(node.port)
+  const quiet = new Float32Array(SILENT_EAR_CHUNK)
+  node.port.postMessage = (message: unknown, transfer?: unknown[]) => {
+    post(message, transfer)
+    if ((message as TakeRecorderMessage).type !== 'start') return
+    queueMicrotask(() => {
+      for (let startFrame = 0; startFrame < SILENT_EAR_FRAMES; startFrame += SILENT_EAR_CHUNK) {
+        node.port.receive({ type: 'chunk', startFrame, channels: [quiet, quiet] } satisfies TakeRecorderHostMessage)
+      }
+    })
+  }
+  return node as unknown as AudioWorkletNode
+}
 
 let modules: Promise<[WebAssembly.Module, WebAssembly.Module]> | null = null
 
@@ -64,14 +92,22 @@ export interface AudioTestHostOptions extends TestHostOptions {
    * for a test about chains that counts what is on one.
    */
   bareMaster?: boolean
+  /**
+   * Ears that hear a silence the moment they are started, for a test that
+   * calls `listen` and hands its ears nothing itself. Without it an ear hears
+   * only what a test hands it, and a listen waits for that.
+   */
+  silentEars?: boolean
 }
 
 /** A test host whose audio has started: its engine plays the host's own arrangement. */
 export async function createAudioTestHost(options: AudioTestHostOptions = {}): Promise<AudioTestHost> {
   const host = createTestHost(options)
-  const limiter = masterLimiterOf(host.arrangement.document.score)
-  if (options.bareMaster && limiter) {
-    host.arrangement.document.apply({ type: 'device.remove', id: limiter.id }, { history: false })
+  if (options.bareMaster) {
+    // Its plate too: nothing is on it.
+    for (const device of [...host.arrangement.document.score.master.inserts]) {
+      host.arrangement.document.apply({ type: 'device.remove', id: device.id }, { history: false })
+    }
   }
   const [engineModule, plateModule] = await compiled()
   const context = createMockContext({ sampleRate: 48_000 })
@@ -81,6 +117,9 @@ export async function createAudioTestHost(options: AudioTestHostOptions = {}): P
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
       plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
       register: (devices) => standInFor(devices, MASTER_LIMITER),
+      played: playedDocumentOf(host.arrangement),
+      // What `listen` hears through: a test hands these the chunks a worklet would post.
+      ears: { createNode: options.silentEars ? silentEarFactory : mockNodeFactory, processorUrl: '/take-recorder.js' },
     },
     host.arrangement.document,
   )
@@ -92,6 +131,8 @@ export async function createAudioTestHost(options: AudioTestHostOptions = {}): P
 export interface StandIn {
   device: Device
   disposed: boolean
+  /** What moves its parameters by itself, by parameter, as the engine last handed it over (an LFO on a knob). */
+  modulations: Record<string, ParamModulation>
 }
 
 function standInDevice(
@@ -99,6 +140,8 @@ function standInDevice(
   descriptor: DeviceDescriptor,
   initial: Readonly<Record<string, number>>,
   made: StandIn[],
+  // One of the app's own effects moves its parameters on the audio thread (an LFO on a knob); a plug-in does not.
+  moves: Readonly<Record<string, ParamModulation>> | null,
 ): Device {
   const node = context.createGain() as unknown as AudioNode
   const values: Record<string, number> = {}
@@ -135,8 +178,20 @@ function standInDevice(
     },
     // An instrument has to take notes to go under the keys.
     ...(descriptor.category === 'instrument' ? { noteOn: () => {}, noteOff: () => {} } : {}),
+    ...(moves === null
+      ? {}
+      : {
+          modulates: true,
+          modulate: (name: string, modulation: ParamModulation | null) => {
+            if (modulation && modulation.routes.length > 0) entry.modulations[name] = modulation
+            else delete entry.modulations[name]
+            tell({ type: 'modulation', name })
+          },
+          modulationOf: (name: string) => entry.modulations[name],
+          paramAt: (name: string) => values[name] ?? 0,
+        }),
   }
-  const entry: StandIn = { disposed: false, device }
+  const entry: StandIn = { disposed: false, device, modulations: { ...moves } }
   made.push(entry)
   return entry.device
 }
@@ -168,7 +223,8 @@ function swap(
   devices.register(
     {
       ...descriptor,
-      create: (context, options) => standInDevice(on(context), descriptor, options.params ?? {}, made),
+      create: (context, options) =>
+        standInDevice(on(context), descriptor, options.params ?? {}, made, options.modulations ?? {}),
     },
     { replace: true },
   )
@@ -188,7 +244,7 @@ export function registerStandIn(
   const made: StandIn[] = []
   const complete: DeviceDescriptor = {
     ...descriptor,
-    create: (_context, options) => standInDevice(context, complete, options.params ?? {}, made),
+    create: (_context, options) => standInDevice(context, complete, options.params ?? {}, made, null),
   }
   engine.engine.devices.register(complete, { replace: true })
   return made

@@ -15,7 +15,8 @@
 
 import { createEngine } from '@kieranklaassen/live-mix'
 
-import { factorySample, factorySampleKnown, variantOf, variantUrl } from '@/audio/factory-sounds'
+import { factorySample, factorySampleKnown } from '@/audio/factory-sounds'
+import { strokeAudio } from '@/audio/way-takes'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId, madeSoundUrl } from '@/audio/made-sounds'
@@ -28,6 +29,7 @@ import { Warmer } from '@/audio/warmer'
 import { Arrangement, soundsOf } from '@/pages/live/arrangement'
 import { MadeLibrary } from '@/pages/live/made-library'
 import { PerformRig, followPiece, soundTrack } from '@/pages/live/perform'
+import { strokeAudioIds } from '@/pages/live/stroke-chords'
 import { rigEngineOf } from '@/pages/live/perform-engine'
 import { isAllowedSampleUrl } from '@/pages/live/sample-drag'
 import {
@@ -44,6 +46,9 @@ import { readSessionFile } from '@/pages/live/session-file'
 import type { PlayedPiece } from './bridge'
 import { memoryShelf } from './shelf'
 import { workerClock } from './worker-clock'
+
+/** Why a sound is silent that was given up on (`STALLED_SECONDS`). */
+const TOO_LONG = 'It took too long to make ready.'
 
 /** A sound of the piece that has no audio here, and why, in words for whoever put the piece in their page. */
 export interface SilentSound {
@@ -69,6 +74,78 @@ export interface OpenedPiece {
 export interface OpenPieceOptions {
   /** Fetches a sound that is a file somewhere; the browser's own `fetch` unless given. */
   fetch?: (url: string) => Promise<ArrayBuffer>
+  /**
+   * The audio context to play on: one made in the press that asked for the
+   * piece (`LiveEngine.openContext`), where a browser lets sound start only
+   * from inside a press and the file is still to be fetched. The piece owns
+   * it from here, and closes it. Unless given, one is made here.
+   */
+  context?: AudioContext
+  /**
+   * Where the piece sounds, in place of the context's own output: a node of `context`,
+   * which is then the caller's own and has other sound on it. Such a context is left
+   * open when the piece is closed, and when the piece cannot be opened. The radio plays
+   * a piece into its mix this way (`pages/radio/live.ts`).
+   */
+  output?: AudioNode
+  /** Told as the piece's sounds are made ready: how many are, and of how many. */
+  progress?: (ready: number, of: number) => void
+  /**
+   * The most the file may unpack to, in bytes: given where the file is
+   * anybody's, since a small file can say it unpacks to a great deal. One
+   * that would pass it is refused before it is unpacked.
+   */
+  most?: number
+  /**
+   * How long the piece waits with none of its sounds made ready before it goes
+   * on without the ones still on their way, in seconds. `STALLED_SECONDS`
+   * unless given.
+   */
+  stalledSeconds?: number
+}
+
+/**
+ * How long a piece waits with no sound made ready before it plays without the
+ * ones still on their way, in seconds. A fetch that never ends, or a render
+ * that never comes back, would otherwise keep the whole piece from opening
+ * with nothing said. A sound the engine is given after that is heard all the
+ * same.
+ */
+export const STALLED_SECONDS = 45
+
+/** What `Stall.late` resolves to. */
+const LATE = Symbol('late')
+
+/** A watch on loads that go on side by side: whether any of them still ends. */
+export interface Stall {
+  /** One of them ended: the wait starts again. */
+  moved(): void
+  /** Resolves once `seconds` have gone by with none ending. Never rejects. */
+  readonly late: Promise<typeof LATE>
+  /** Stops the watch. `late` is left as it is. */
+  stop(): void
+}
+
+/**
+ * Starts a watch. It counts seconds as the page lives them, not the clock's:
+ * a machine that slept, or a page whose timers the browser held back, has not
+ * waited, and a sound is not given up on for that.
+ */
+export function watchStall(seconds: number, everyMs = 1000): Stall {
+  let quiet = 0
+  let tell: (late: typeof LATE) => void = () => {}
+  const late = new Promise<typeof LATE>((resolve) => (tell = resolve))
+  const timer = setInterval(() => {
+    quiet += 1
+    if (quiet < seconds) return
+    clearInterval(timer)
+    tell(LATE)
+  }, everyMs)
+  return {
+    moved: () => void (quiet = 0),
+    late,
+    stop: () => clearInterval(timer),
+  }
 }
 
 /**
@@ -102,10 +179,20 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
  * play. A sound that cannot be had does not stop the piece: it is in `silent`.
  */
 export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {}): Promise<OpenedPiece> {
-  const file = await readSessionFile(bytes)
-  if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
+  const given = options.context
+  // A context with other sound on it is its owner's to close.
+  const lent = given !== undefined && options.output !== undefined
+  let file: Awaited<ReturnType<typeof readSessionFile>>
+  try {
+    file = await readSessionFile(bytes, options.most === undefined ? {} : { most: options.most })
+    if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
+  } catch (failure) {
+    // A context that was handed over is this piece's to give back, whether or not there is a piece.
+    if (given && !lent && given.state !== 'closed') await given.close().catch(() => {})
+    throw failure
+  }
 
-  const context = LiveEngine.openContext()
+  const context = given ?? LiveEngine.openContext()
   const closers: (() => void | Promise<void>)[] = []
   const closeAll = async () => {
     for (const close of closers.reverse()) await close()
@@ -131,8 +218,10 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
     let closed = false
     closers.push(async () => {
       closed = true
-      await live.close()
+      if (lent) live.dispose()
+      else await live.close()
     })
+    if (options.output) live.soundInto(options.output)
     if (live.unplayable !== null) throw new Error('This piece was saved by a version this player cannot play.')
 
     // The sounds: rendered or decoded here, each time, and kept nowhere.
@@ -167,13 +256,17 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
         sampleUrl: urlOf,
         takeAudio: (sampleId) => shelf.audio(sampleId),
         fetch: options.fetch ?? fetchBytes,
-        loaded: () => {},
+        // A piece saved before a pan took one channel as it takes two listens for its sounds (audio/one-channel.ts).
+        loaded: (sampleId, sample) => arrangement.heard(sampleId, sample.buffer.numberOfChannels),
         // Everything loaded here is the piece's: none of it is let go.
         inUse: () => true,
         spare: () => Promise.resolve(),
         factoryShift: () => shift,
         factoryShiftOf: () => undefined,
         factoryRendered: () => {},
+        // A drum loop or a pulse is played at the tempo the piece was saved at.
+        factoryTempo: () => arrangement.bpm,
+        factoryTempoOf: () => undefined,
       },
       { budgetBytes: predictedBudgetBytes(deviceMemory) },
     )
@@ -185,17 +278,25 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
       ...cueSoundIds(arrangement.score),
     ])
     // A stroke may play a variant of its sound (stroke-variants.ts): audio of its own, under the sound's name.
+    // One that takes chords in turn (stroke-chords.ts) plays one for each chord, and one played a way
+    // (stroke-ways.ts) one for each pass of the way.
     const variants = new Map<number, { name: string; url: string }>()
     for (const stroke of arrangement.strokes) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant === undefined || !variant || variants.has(stroke.variant)) continue
-      variants.set(stroke.variant, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+      for (const id of strokeAudioIds(stroke)) {
+        const audio = id === stroke.sampleId || variants.has(id) ? null : strokeAudio(stroke, id)
+        if (audio) variants.set(id, { name: stroke.name, url: audio.url })
+      }
     }
     const cueNames = new Map(
       arrangement.snapshot.perform.cues.map((cue) => [cue.sample, cue.name] as const),
     )
+    const all = [...wanted, ...variants.keys()]
+    let ready = 0
+    options.progress?.(0, all.length)
+    const stall = watchStall(options.stalledSeconds ?? STALLED_SECONDS)
+    closers.push(() => stall.stop())
     await Promise.all(
-      [...wanted, ...variants.keys()].map(async (sampleId) => {
+      all.map(async (sampleId) => {
         const variant = variants.get(sampleId)
         const name =
           variant?.name ?? named.get(sampleId)?.name ?? cueNames.get(String(sampleId)) ?? `Sound ${sampleId}`
@@ -203,18 +304,26 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
           if (!quiet.has(name)) silent.push({ name, why })
           quiet.add(name)
         }
-        const url = variant?.url ?? (await pieceSoundUrl(sampleId, urlOf))
-        if (url === null) return miss('Its audio is not with the piece.')
         try {
-          const loaded = await loader.load(sampleId, url)
+          const url = variant?.url ?? (await Promise.race([pieceSoundUrl(sampleId, urlOf), stall.late]))
+          if (url === LATE) return miss(TOO_LONG)
+          if (url === null) return miss('Its audio is not with the piece.')
+          const loaded = await Promise.race([loader.load(sampleId, url), stall.late])
+          // The piece goes on without a sound that never comes, and says which.
+          if (loaded === LATE) return miss(TOO_LONG)
           // A variant is as long as its sound: only the sound tells the piece its length.
           if (loaded && !variant) arrangement.sourceLoaded(sampleId, loaded.durationSec)
           else if (!loaded) miss('Its audio is somewhere this player cannot fetch it from.')
         } catch (failure) {
           miss(failure instanceof Error && failure.message ? failure.message : 'Its audio could not be read.')
+        } finally {
+          ready += 1
+          stall.moved()
+          options.progress?.(ready, all.length)
         }
       }),
     )
+    stall.stop()
     live.engine.scheduler.refresh()
     await live.whenRendered()
 
@@ -252,7 +361,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
   } catch (failure) {
     await closeAll()
     // With no engine made yet there is still a context to give back.
-    if (context.state !== 'closed') await context.close().catch(() => {})
+    if (!lent && context.state !== 'closed') await context.close().catch(() => {})
     throw failure
   }
 }

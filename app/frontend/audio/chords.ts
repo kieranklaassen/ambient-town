@@ -23,19 +23,31 @@ import {
 } from './lilt/music'
 import { driftRandom } from './passes'
 import { NOTE_NAMES, type ScaleId, type ScaleLock } from './play-tools'
-import { BEATS_PER_BAR, BEAT_SEC } from './tempo'
+import { BEAT_SEC, DEFAULT_BAR_BEATS } from './tempo'
 
 /** The loop is four chords, as in Lilt. */
 export const CHORD_SLOTS = [0, 1, 2, 3] as const
 
 /** One beat of the chords is one beat of the field, at its tempo: a live value (`tempo.ts`). */
 export { BEAT_SEC as CHORD_BEAT_SEC } from './tempo'
-export const CHORD_BEATS_PER_BAR = BEATS_PER_BAR
+/** The chords count their bars in fours, as Lilt does, whatever signature the piece is in. */
+export const CHORD_BEATS_PER_BAR = DEFAULT_BAR_BEATS
 
 /** Lilt's feel that composes from one moving note and the tonic triad; it has its own colours. */
 const PART_FEEL = 2
 
-export const CHORD_FEELS = modes.map(({ id, label, description }) => ({ id, label, description }))
+/**
+ * What the app calls a feel where Lilt's own name would not do: nothing here is named after a maker or an
+ * artist. Only the words change: the id is Lilt's, and it is what a saved piece and a tool carry.
+ */
+const FEEL_WORDS: Readonly<Record<number, { label: string; description: string }>> = {
+  [PART_FEEL]: {
+    label: 'Steps',
+    description: 'Still and bare: one voice moves by step through the scale, over the home note and a note of the home chord',
+  },
+}
+
+export const CHORD_FEELS = modes.map(({ id, label, description }) => ({ id, ...(FEEL_WORDS[id] ?? { label, description }) }))
 
 export const CHORD_RHYTHMS = [
   // Not "Held": Hold is the button that keeps the loop on one chord.
@@ -54,7 +66,7 @@ export const CHORD_LENGTHS = [0, 1, 2, 3].map((value) => ({
   value,
   bars: 1 << value,
   get seconds(): number {
-    return (1 << value) * BEATS_PER_BAR * BEAT_SEC
+    return (1 << value) * CHORD_BEATS_PER_BAR * BEAT_SEC
   },
 }))
 
@@ -250,15 +262,26 @@ export function generateChords(
 }
 
 export interface ChordName {
-  /** "Am", "Fmaj7"; for the Pärt feel its two notes, "E · D". */
+  /** "Am", "Fmaj7"; for the Steps feel its two notes, "E · D". */
   label: string
   /** The label with its bass when inverted, and the notes that sound. */
   detail: string
 }
 
-export function chordNames(setup: ChordSetup, lock: ScaleLock): ChordName[] {
+/**
+ * The four chords by name. With `hold` (0 to 3) the loop stays on one chord,
+ * and each place has the notes it sounds with while the loop stays on it: a
+ * chord that is held sits for itself, not led to and from its neighbours.
+ */
+export function chordNames(
+  setup: ChordSetup,
+  lock: ScaleLock,
+  hold: number | null = null,
+): ChordName[] {
   const p = chordParameters(setup, lock)
-  return voiceChords(p).map((notes, step) => {
+  const looped = voiceChords(p)
+  return CHORD_SLOTS.map((step) => {
+    const notes = hold === null ? looped[step] : voiceChords(chordParameters(setup, lock, step))[step]
     const degree = setup.degrees[step]
     const voiced = chordLabel(p, degree, step, notes[0])
     return {
@@ -274,7 +297,7 @@ export function chordNames(setup: ChordSetup, lock: ScaleLock): ChordName[] {
  * The seven chords of a key in the order the control lays them out: a ring
  * of thirds with the home chord in the middle, so each chord sits between
  * the two that share two of its three notes. A step sideways is the gentlest
- * change there is; the far ends share nothing with the middle. The Pärt feel
+ * change there is; the far ends share nothing with the middle. The Steps feel
  * moves by step, so its ring is the scale.
  */
 export function chordRing(feel: number): readonly number[] {
@@ -292,15 +315,15 @@ export function nudgeChord(setup: ChordSetup, slot: number, direction: number): 
 /** One chord of the key, as the ring offers it for a place in the loop. */
 export interface ChordChoice {
   degree: number
-  /** "Am", "F"; in the Pärt feel the note that moves, "E". */
+  /** "Am", "F"; in the Steps feel the note that moves, "E". */
   label: string
-  /** Where it stands in the key: "vi", "IV", "vii°"; in the Pärt feel the scale step, "3". */
+  /** Where it stands in the key: "vi", "IV", "vii°"; in the Steps feel the scale step, "3". */
   numeral: string
   /** The notes it has in this place, lowest first: "A C E". */
   notes: string
   /**
    * How many of its notes the chord it follows already has; the more, the
-   * smoother the change. Null in the Pärt feel, where every chord rests on
+   * smoother the change. Null in the Steps feel, where every chord rests on
    * the home triad.
    */
   shared: number | null
@@ -424,9 +447,14 @@ export function chordsToJson(setup: ChordSetup): JsonObject {
   return json
 }
 
+/** A setup as one line of text: the same line for two setups the document would keep as the same one. */
+export function chordsKey(setup: ChordSetup): string {
+  return JSON.stringify(chordsToJson(setup))
+}
+
 /** Two setups the document would keep as the same one. */
 export function sameChords(a: ChordSetup, b: ChordSetup): boolean {
-  return a === b || JSON.stringify(chordsToJson(a)) === JSON.stringify(chordsToJson(b))
+  return a === b || chordsKey(a) === chordsKey(b)
 }
 
 function oneOf(value: JsonValue | undefined, allowed: readonly number[], fallback: number): number {

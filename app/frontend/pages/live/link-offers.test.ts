@@ -11,8 +11,8 @@ import {
   offerLinkChannels,
 } from './link-offers'
 
-const AUDIO: LinkChannel = { id: 'ch-1', name: '1-Audio', peerName: 'Live' }
-const DRUMS: LinkChannel = { id: 'ch-2', name: 'Drums', peerName: 'Live' }
+const AUDIO: LinkChannel = { id: 'ch-1', name: '1-Audio', peerName: 'Studio' }
+const DRUMS: LinkChannel = { id: 'ch-2', name: 'Drums', peerName: 'Studio' }
 const MAIN: LinkChannel = { id: 'ch-3', name: 'Main', peerName: 'Ambient Town' }
 
 /** The channels a note is up for, as the note names them. */
@@ -23,8 +23,8 @@ function shown(offers: { showing: readonly { name: string; peerName: string }[] 
 describe('a channel that appears on Link is announced', () => {
   it('once, when it comes into the session', () => {
     const offers = offerLinkChannels(NO_LINK_OFFERS, [AUDIO], null)
-    expect(shown(offers)).toEqual(['Live: 1-Audio'])
-    expect(linkOfferText(offers.showing)).toBe('Live: 1-Audio is on Link')
+    expect(shown(offers)).toEqual(['Studio: 1-Audio'])
+    expect(linkOfferText(offers.showing)).toBe('Studio: 1-Audio is on Link')
   })
 
   it('says nothing new when the same list is sent again', () => {
@@ -41,42 +41,42 @@ describe('a channel that appears on Link is announced', () => {
 
   it('announces the channels that are already there at joining, in the order of the list', () => {
     const offers = offerLinkChannels(NO_LINK_OFFERS, [AUDIO, DRUMS, MAIN], null)
-    expect(shown(offers)).toEqual(['Live: 1-Audio', 'Live: Drums', 'Ambient Town: Main'])
-    expect(linkOfferText(offers.showing)).toBe('Live: 1-Audio is on Link, and 2 more')
+    expect(shown(offers)).toEqual(['Studio: 1-Audio', 'Studio: Drums', 'Ambient Town: Main'])
+    expect(linkOfferText(offers.showing)).toBe('Studio: 1-Audio is on Link, and 2 more')
   })
 
   it('puts a channel that turns up later first, and keeps the ones before it', () => {
     const first = offerLinkChannels(NO_LINK_OFFERS, [AUDIO], null)
     const second = offerLinkChannels(first, [AUDIO, DRUMS], null)
-    expect(shown(second)).toEqual(['Live: Drums', 'Live: 1-Audio'])
-    expect(linkOfferText(second.showing)).toBe('Live: Drums is on Link, and 1 more')
+    expect(shown(second)).toEqual(['Studio: Drums', 'Studio: 1-Audio'])
+    expect(linkOfferText(second.showing)).toBe('Studio: Drums is on Link, and 1 more')
   })
 
   it('announces only the newcomer when the earlier note was put away', () => {
     const away = dismissLinkOffers(offerLinkChannels(NO_LINK_OFFERS, [AUDIO], null))
-    expect(shown(offerLinkChannels(away, [AUDIO, DRUMS], null))).toEqual(['Live: Drums'])
+    expect(shown(offerLinkChannels(away, [AUDIO, DRUMS], null))).toEqual(['Studio: Drums'])
   })
 
   it('takes the note down with a channel that leaves, and says so again when it is back', () => {
     const both = offerLinkChannels(NO_LINK_OFFERS, [AUDIO, DRUMS], null)
     const one = offerLinkChannels(both, [DRUMS], null)
-    expect(shown(one)).toEqual(['Live: Drums'])
+    expect(shown(one)).toEqual(['Studio: Drums'])
     // Back under a new id of the session's: the same two names, so the same channel to a person.
     const back = offerLinkChannels(one, [DRUMS, { ...AUDIO, id: 'ch-9' }], null)
-    expect(shown(back)).toEqual(['Live: 1-Audio', 'Live: Drums'])
+    expect(shown(back)).toEqual(['Studio: 1-Audio', 'Studio: Drums'])
   })
 
   it('starts over in the next session: leaving Link empties the list', () => {
     const away = dismissLinkOffers(offerLinkChannels(NO_LINK_OFFERS, [AUDIO], null))
     const left = offerLinkChannels(away, [], null)
     expect(shown(left)).toEqual([])
-    expect(shown(offerLinkChannels(left, [AUDIO], null))).toEqual(['Live: 1-Audio'])
+    expect(shown(offerLinkChannels(left, [AUDIO], null))).toEqual(['Studio: 1-Audio'])
   })
 
   it('does not offer the channel that is the input already, playing or waited for', () => {
     const listening = linkInputId(AUDIO)
     const offers = offerLinkChannels(NO_LINK_OFFERS, [AUDIO, DRUMS], listening)
-    expect(shown(offers)).toEqual(['Live: Drums'])
+    expect(shown(offers)).toEqual(['Studio: Drums'])
     // It was there all along, so switching the input away from it is no arrival.
     expect(offerLinkChannels(offers, [AUDIO, DRUMS], null)).toBe(offers)
   })
@@ -84,14 +84,14 @@ describe('a channel that appears on Link is announced', () => {
   it('takes the note down for a channel that is taken as the input', () => {
     const offers = offerLinkChannels(NO_LINK_OFFERS, [AUDIO, DRUMS], null)
     const taken = offerLinkChannels(offers, [AUDIO, DRUMS], linkInputId(AUDIO))
-    expect(shown(taken)).toEqual(['Live: Drums'])
+    expect(shown(taken)).toEqual(['Studio: Drums'])
     const all = offerLinkChannels(offerLinkChannels(NO_LINK_OFFERS, [AUDIO], null), [AUDIO], linkInputId(AUDIO))
     expect(shown(all)).toEqual([])
   })
 
   it('counts two channels with the same two names as one', () => {
     const offers = offerLinkChannels(NO_LINK_OFFERS, [AUDIO, { ...AUDIO, id: 'ch-7' }], null)
-    expect(shown(offers)).toEqual(['Live: 1-Audio'])
+    expect(shown(offers)).toEqual(['Studio: 1-Audio'])
   })
 
   it('keeps what it had while nothing is on offer and nothing changes', () => {
@@ -107,7 +107,7 @@ describe('what the note says', () => {
       linkOfferText([AUDIO, DRUMS]),
       linkOfferText([{ name: 'Main', peerName: '' }]),
     ]
-    expect(texts).toEqual(['Live: 1-Audio is on Link', 'Live: 1-Audio is on Link, and 1 more', 'Main is on Link'])
+    expect(texts).toEqual(['Studio: 1-Audio is on Link', 'Studio: 1-Audio is on Link, and 1 more', 'Main is on Link'])
     for (const text of texts) expect(text).not.toMatch(/[—–]/)
   })
 
@@ -125,11 +125,11 @@ describe('what the note says', () => {
       expect(text.length).toBeLessThanOrEqual(300)
       expect(text).not.toMatch(/[—–]/)
     }
-    expect(linkOfferInfo([AUDIO])).toContain('Live sends the channel 1-Audio over Ableton Link.')
-    expect(linkOfferInfo([AUDIO])).toContain('Link: 1-Audio (Live)')
+    expect(linkOfferInfo([AUDIO])).toContain('Studio sends the channel 1-Audio over Ableton Link.')
+    expect(linkOfferInfo([AUDIO])).toContain('Link: 1-Audio (Studio)')
     expect(linkOfferInfo([AUDIO, DRUMS])).toContain('One more channel is in that list.')
     expect(linkOfferInfo([AUDIO, DRUMS, MAIN])).toContain('2 more channels are in that list.')
     expect(linkOfferInfo([{ name: 'Main', peerName: '' }])).toContain('Another program sends the channel Main')
-    expect(linkOfferUseInfo(AUDIO)).toContain('Makes Live: 1-Audio the live input')
+    expect(linkOfferUseInfo(AUDIO)).toContain('Makes Studio: 1-Audio the live input')
   })
 })

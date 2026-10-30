@@ -2,8 +2,9 @@
 
 ## Playing from a keyboard
 
-**Connect MIDI** in the MIDI block of the Keys channel (`midi-controls.tsx`)
-asks the browser once. From then on:
+**Connect MIDI** in the MIDI part of the sheet that **Set up inputs** opens, in
+the Play block of the Keys chain (`midi-controls.tsx`), asks the browser once.
+From then on:
 
 - **Every keyboard plays.** The picker starts on **All inputs**: whatever is
   plugged in is listened to, and one plugged in later is taken up when it
@@ -22,7 +23,10 @@ asks the browser once. From then on:
   lasts until the last one comes up. A keyboard that is pulled with keys
   down ends those notes at once (`NoteRouter.cut`): nobody can lift them,
   so no pedal keeps them.
-  A pedal mapped to a control (below) is that control instead.
+  A pedal mapped to a control (below) is that control instead: given to
+  Freeze it holds the moment while it is down, given to any other button it
+  presses it (`docs/markers-and-mapping.md`). The middle and the left pedal
+  (controllers 66 and 67) are Keep until they are mapped.
 - **It comes back by itself.** That MIDI was connected, and the input by
   name, are kept in `localStorage` (`ambient-live:midi`). On the next visit
   the block connects once audio runs, provided the browser hands MIDI over
@@ -75,7 +79,7 @@ value at the target's normalised 0 and 1.
 
 | Id | Target | Knob range | Notes |
 |---|---|---|---|
-| `reverb.mix` `reverb.decay` `reverb.damping` `reverb.predelayMs` | `{ device: 'reverb', param }` | plate spec (decay, damping capped at 0.99) | the plate is resolved as device `reverb` |
+| `reverb.mix` `reverb.decay` `reverb.damping` `reverb.predelayMs` | `{ device: 'reverb', param }` | plate spec (decay, damping capped at 0.99) | the Master's plate, an effect of its chain with the id `reverb`: the same target a mapping made on its box has. In a piece whose plate was taken off, Mix turned up puts it back first in the chain and the other three do nothing |
 | `master.gain` | `{ master: 'level' }` | 0–1.5 | |
 | `synth.level` `clips.level` `input.level` | `{ strip, control: 'level' }` | 0–1.5 | `STRIP_LEVEL_MAX` = the surface's `levelMax` |
 | `synth.pan` `clips.pan` `input.pan` | `{ strip, control: 'pan' }` | −1–1 | |
@@ -131,7 +135,7 @@ formats are dropped entry by entry, never thrown.
 ## UI: MIDI Map mode
 
 The MIDI block's table of its own (a row and a **Learn** button per control)
-is gone. Mapping is a mode of the whole page, as in Ableton Live: **MIDI** in
+is gone. Mapping is a mode of the whole page: **MIDI** in
 the top bar, **Mod+M**, or **Map** in the MIDI block turn it on, every control
 that can be mapped is boxed, a click picks one, and the next knob, fader or
 pad moved on the controller is given to it. The same mode with the computer
@@ -141,8 +145,8 @@ how a control names itself to the surface are in
 
 The controls in the table above are still mappable by id, for the stored
 tables and the agent tools `get_midi_map`, `map_midi_control` and
-`unmap_midi_control`. On the page they are the reverb's four knobs and the
-master, keys and mic strips of the mixer. A mapping made in the mode onto any
+`unmap_midi_control`. On the page they are the knobs of the plate on the
+Master and the master, keys and mic strips of the mixer. A mapping made in the mode onto any
 other control (a painted sound's strip, an effect's knob, a button, a marker)
 is in the same table under its own target, and `withLiveControlSemantics`
 only settles how a press reads for it: a key or a pad on a switch flips it.

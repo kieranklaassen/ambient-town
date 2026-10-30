@@ -6,6 +6,7 @@
 // the cursor is on).
 
 import type { AgentHost, SoundEntry } from '@/agent/host'
+import { inTheMix } from '@/audio/arrangement-score'
 import {
   CHORD_FEELS,
   CHORD_LENGTHS,
@@ -17,7 +18,9 @@ import {
   chordRing,
 } from '@/audio/chords'
 import { CHAINS, PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
-import { packPresets } from '@/audio/factory-packs'
+import { packChains, packPresets } from '@/audio/factory-packs'
+import { knownDurationSec } from '@/audio/factory-sounds'
+import { soundFamily } from '@/audio/families'
 import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC } from '@/audio/fade-in'
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC } from '@/audio/bounce'
 import { INPUT_MODES } from '@/audio/input-format'
@@ -31,12 +34,16 @@ import {
   BEAT_SEC,
   FIELD_BEATS,
   LOOP_LENGTH_SEC,
-  MAX_BARS,
+  maxBars,
   MAX_BPM,
   MIN_BARS,
   MIN_BPM,
+  SIGNATURE,
+  TEMPO_TURN_MS,
+  barPlaceOf,
   barsLabel,
   bpmLabel,
+  unitBeatsOf,
 } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
 import type { ChordTools } from '@/pages/live/chords-panel'
@@ -195,8 +202,10 @@ function clamp(value: number, min: number, max: number): number {
 
 /** A place on the field as bars and beats, both from 1: "3.2". */
 export function placeText(sec: number): string {
-  const beat = Math.max(0, Math.round(sec / BEAT_SEC))
-  return `${Math.floor(beat / BEATS_PER_BAR) + 1}.${(beat % BEATS_PER_BAR) + 1}`
+  // To the nearest count of the piece's signature: a quarter in four four, an eighth in six eight.
+  const unit = unitBeatsOf(SIGNATURE)
+  const place = barPlaceOf(Math.max(0, Math.round(sec / BEAT_SEC / unit)) * unit)
+  return `${place.bar}.${place.beat}`
 }
 
 /** A length on the field in bars where it is whole bars, else in beats. */
@@ -299,6 +308,8 @@ export class PushPages {
   private kind: BrowseKind = 'sounds'
   /** Where the cursor is in the lists that have no place of their own in the app. */
   private readonly cursors = new Map<string, number>()
+  /** The preset and the chain the cursor was put on, by id: the made ones are listed before the packs', so one made or deleted moves every row after them. */
+  private readonly cursorIds = new Map<string, string>()
   /** The performance: its page of the display, and what the pads and the scene buttons are while they are Perform. */
   readonly perform: PushPerform
 
@@ -505,12 +516,14 @@ export class PushPages {
       }
     }
     const param = this.mixMode
-    const sounds = page.arrangement.snapshot.sounds.filter((sound) => sound.strokes > 0)
+    const sounds = page.arrangement.snapshot.sounds.filter(inTheMix)
     const banked = this.banked('mix', sounds.length)
     const shown = sounds.slice(banked.bank * PUSH_SCREEN_COLUMNS, (banked.bank + 1) * PUSH_SCREEN_COLUMNS)
     const colors: (string | undefined)[] = []
     shown.forEach((sound, i) => {
       const colour = state.brushColours.get(sound.sampleId) ?? sound.colour
+      // A sound no list holds cannot be the brush: the press selects one of its strokes, and the words say so.
+      const listed = state.sounds.some((item) => item.id === sound.sampleId)
       const mix = engine ? soundMix(engine, sound.sampleId) : { mute: false, solo: false }
       bottom[i] = {
         label: `${sound.name}${mix.solo ? ' · S' : mix.mute ? ' · M' : ''}`,
@@ -521,9 +534,25 @@ export class PushPages {
         // As a click on the mixer row: the sound becomes the brush, and the one Mute and Solo act on.
         press: () => {
           const entry = state.sounds.find((item) => item.id === sound.sampleId)
-          if (entry) page.pickBrush(entry)
+          if (entry) {
+            page.pickBrush(entry)
+            return
+          }
+          // A sound no list holds any more (deleted, and a stroke of it brought back by an undo; a file whose
+          // folder is not open) cannot be the brush. One of its strokes is selected, as the mixer row does,
+          // so Mute and Solo act on it and not on whatever was picked before. A channel whose own sound has
+          // no stroke left is shown by a stroke of a sound merged into it.
+          const { strokes, snapshot } = page.arrangement
+          const stroke =
+            strokes.find((item) => item.sampleId === sound.sampleId) ??
+            strokes.find(
+              (item) => snapshot.sounds.find((other) => other.sampleId === item.sampleId)?.channel === sound.sampleId,
+            )
+          if (stroke) page.select(stroke.id)
         },
-        does: `Picks ${sound.name}: it becomes the brush, and the sound Mute and Solo act on`,
+        does: listed
+          ? `Picks ${sound.name}: it becomes the brush, and the sound Mute and Solo act on`
+          : `Picks ${sound.name}: one of its strokes is selected, and it is the sound Mute and Solo act on. No list holds it, so the brush stays as it is`,
       }
       colors[i] = brushScreenColor(colour)
       if (engine) params[i] = { ...soundParam(engine, sound.sampleId, param), name: sound.name }
@@ -942,7 +971,7 @@ export class PushPages {
     if (edit.marker) this.owner.say(`Marker ${edit.markers.indexOf(edit.marker) + 1} set at ${placeText(edit.marker.sec)}`)
   }
 
-  /** The marker before the playhead, or the next one. Before the first one is the start, as in Live. */
+  /** The marker before the playhead, or the next one. Before the first one is the start. */
   stepMarker(page: AgentHost, by: 1 | -1): void {
     const state = page.state()
     const { markers } = page.arrangement.snapshot
@@ -967,12 +996,12 @@ export class PushPages {
         { min: MIN_BPM, max: MAX_BPM },
         () => arrangement.bpm,
         (bpm) => tempoText(bpm),
-        (bpm) => void page.setTempo(bpm),
+        (bpm) => void page.setTempo(bpm, TEMPO_TURN_MS),
       ),
       countParam(
         'piece:bars',
         'Length',
-        { min: MIN_BARS, max: MAX_BARS },
+        { min: MIN_BARS, max: maxBars() },
         () => arrangement.bars,
         (bars) => barsLabel(bars),
         (bars) => this.setLength(page, bars),
@@ -1079,7 +1108,7 @@ export class PushPages {
       }
     }
     top[3] = {
-      label: 'Reseed',
+      label: 'New seed',
       press: () => {
         const seed = SEED_MIN + Math.floor(Math.random() * (SEED_MAX - SEED_MIN + 1))
         arrangement.setSeed(seed)
@@ -1102,7 +1131,7 @@ export class PushPages {
       does: 'Puts the piece on the plain start: the stock room, nothing on the master',
     }
     top[6] = {
-      label: '× 2',
+      label: 'Double',
       press: () => {
         if (arrangement.duplicateBars()) this.owner.say(`${barsLabel(arrangement.bars)}: the piece twice over`)
         else this.owner.say('The piece is as long as it can be')
@@ -1175,7 +1204,7 @@ export class PushPages {
       { sampleId: sound.id, name: sound.name, url: sound.url },
       page.arrangement.strokes,
       state.brushRows,
-      state.sampleInfo.get(sound.id)?.durationSec ?? sound.durationSec ?? null,
+      knownDurationSec(sound.id, state.sampleInfo.get(sound.id)?.durationSec, sound.durationSec) ?? null,
     )
     if (!region) {
       this.owner.say(noRoomAcross(state.brushRows))
@@ -1221,6 +1250,17 @@ export class PushPages {
 
     const remembered = (key: string, count: number, otherwise: number) =>
       count === 0 ? -1 : clamp(this.cursors.get(key) ?? otherwise, 0, count - 1)
+    /** The cursor of a list of presets or chains: on the one it was put on, wherever the list has it now, or where that one was once it is gone. */
+    const rememberedOn = (key: string, rows: readonly { id: string }[]) => {
+      const at = remembered(key, rows.length, 0)
+      const id = this.cursorIds.get(key)
+      if (at < 0 || id === undefined || rows[at].id === id) return at
+      const moved = rows.findIndex((row) => row.id === id)
+      const cursor = moved < 0 ? at : moved
+      this.cursors.set(key, cursor)
+      this.cursorIds.set(key, rows[cursor].id)
+      return cursor
+    }
     /** Where the next group starts: the first row whose group differs, going `by`. */
     const groups = <T,>(rows: readonly T[], of: (row: T) => string) => (from: number, by: 1 | -1) => {
       if (rows.length === 0) return -1
@@ -1246,11 +1286,16 @@ export class PushPages {
           const tab = SOUND_TABS.find((entry) => entry.tab === state.browser.tab) ?? SOUND_TABS[0]
           const listed = state.sounds.filter((sound) => sound.source === tab.source)
           // The factory sounds come by kind, as the browser on screen lists them: the kinds in the
-          // order the list first names them. The other lists are flat there, and here.
+          // order the list first names them, with the basses, the drums and the glitches each a
+          // group of their own ahead of their kind. The other lists are flat there, and here.
           const byKind = tab.source === 'factory'
+          const groupOf = (sound: (typeof listed)[number]) => (byKind ? soundFamily(sound.id) : undefined) ?? sound.kind
           const kinds = new Map<string, number>()
-          for (const sound of listed) if (sound.kind && !kinds.has(sound.kind)) kinds.set(sound.kind, kinds.size)
-          const place = (sound: (typeof listed)[number]) => kinds.get(sound.kind ?? '') ?? kinds.size
+          for (const sound of listed) {
+            const group = groupOf(sound)
+            if (group && !kinds.has(group)) kinds.set(group, kinds.size)
+          }
+          const place = (sound: (typeof listed)[number]) => kinds.get(groupOf(sound) ?? '') ?? kinds.size
           const sounds = byKind ? [...listed].sort((a, b) => place(a) - place(b)) : listed
           const cursor = sounds.findIndex((sound) => sound.id === state.brush?.id)
           const picked = cursor >= 0 ? sounds[cursor] : null
@@ -1261,7 +1306,7 @@ export class PushPages {
             cursor,
             cells: (bank) =>
               listCells(sounds, bank, cursor, (sound) => ({
-                label: sound.kind ?? tab.label,
+                label: groupOf(sound) ?? tab.label,
                 name: sound.name,
                 ...(state.brushColours.has(sound.id) ? { color: brushScreenColor(state.brushColours.get(sound.id)) } : {}),
               })),
@@ -1277,7 +1322,7 @@ export class PushPages {
               else this.owner.say('Pick a sound first: the buttons under the display')
             },
             action: { label: 'Lay across', does: 'Lays the picked sound as one stroke across the whole piece' },
-            ...(byKind ? { group: groups(sounds, (sound) => sound.kind ?? '') } : {}),
+            ...(byKind ? { group: groups(sounds, (sound) => groupOf(sound) ?? '') } : {}),
             play: {
               label: playing ? 'Stop' : 'Hear',
               on: playing,
@@ -1306,7 +1351,7 @@ export class PushPages {
           const presets: readonly PresetPatch[] = [...PRESETS, ...page.made.snapshot.presets, ...packPresets()]
           const group = (preset: PresetPatch) =>
             (preset as { pack?: string }).pack ?? (preset as { category?: string }).category ?? 'Made'
-          const cursor = remembered('presets', presets.length, 0)
+          const cursor = rememberedOn('presets', presets)
           const picked = presets[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id
           return {
@@ -1321,6 +1366,7 @@ export class PushPages {
             move: (to) => {
               this.cursors.set('presets', clamp(to, 0, presets.length - 1))
               const next = presets[clamp(to, 0, presets.length - 1)]
+              if (next) this.cursorIds.set('presets', next.id)
               if (state.previewingId !== null && next) page.previewPreset(next)
             },
             enter: () => {
@@ -1345,8 +1391,11 @@ export class PushPages {
           }
         }
         case 'chains': {
-          const chains: readonly ChainPatch[] = [...CHAINS, ...page.made.snapshot.chains]
-          const cursor = remembered('chains', chains.length, 0)
+          // As the presets: the bank's, the made ones, then the packs' once they have arrived, a pack a group.
+          const chains: readonly ChainPatch[] = [...CHAINS, ...page.made.snapshot.chains, ...packChains()]
+          const group = (chain: ChainPatch) =>
+            (chain as { pack?: string }).pack ?? (chain as { category?: string }).category ?? 'Made'
+          const cursor = rememberedOn('chains', chains)
           const picked = chains[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id
           return {
@@ -1361,6 +1410,7 @@ export class PushPages {
             move: (to) => {
               this.cursors.set('chains', clamp(to, 0, chains.length - 1))
               const next = chains[clamp(to, 0, chains.length - 1)]
+              if (next) this.cursorIds.set('chains', next.id)
               if (state.previewingId !== null && next) page.previewChain(next)
             },
             enter: () => {
@@ -1388,7 +1438,7 @@ export class PushPages {
               does: 'Plays a phrase through the picked chain before it is loaded',
             },
             empty: 'No chains',
-            group: groups(chains, (chain) => (chain as { category?: string }).category ?? 'Made'),
+            group: groups(chains, group),
           }
         }
         case 'instruments': {

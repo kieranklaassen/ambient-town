@@ -15,6 +15,13 @@ export interface ExportFile {
   format: 'wav' | 'mp3'
   name: string
   blob: Blob
+  /**
+   * How far under the render this file was turned down, dB: an MP3 written
+   * afterwards from an export's WAV, where that stands closer to full scale
+   * than an MP3 is held (`mp3OfExport`). Left out of a file that is the
+   * render as it is.
+   */
+  heldDb?: number
 }
 
 /** A finished export: its files, and what was measured of the sound in them. */
@@ -31,6 +38,13 @@ export interface ExportResult {
   truePeak: number
   /** Loudness of the whole file, LUFS; -Infinity when too quiet to measure. */
   integratedLufs: number
+  /** The sound as a drawn wave: 120 heights from 0 to 100, the loudest part at 100 (`audio/envelope.ts`). */
+  wave: number[]
+  /**
+   * How far the Master limiter's Auto gain turned the whole file up, in dB;
+   * null when it is off (or the limiter is off, or not last on the master).
+   */
+  autoGainDb: number | null
   /** How long the export took, from the press to the files. */
   tookMs: number
   at: Date
@@ -39,21 +53,40 @@ export interface ExportResult {
    * no audio here, and why, in one line; null when none is.
    */
   silentNote: string | null
+  /**
+   * Where the files hold only what an effect takes away, because its Listen
+   * switch was on, in one line (`listen-note.ts`); null when it was nowhere.
+   */
+  listenNote: string | null
 }
 
 export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
 
-/** One file of an export with what was measured of its sound: what Upload sends on. */
+/** One file of an export with what was measured of its sound: what is uploaded or published. */
 export interface RenderedFile {
   blob: Blob
   name: string
   durationSec: number
   /** Highest sample of the render, linear; above 1 the file clips. */
   peak: number
+  /** The render as a drawn wave, as its export measured it: what a published piece is shown with. */
+  wave: number[]
 }
 
-export function renderedFile(result: Pick<ExportResult, 'durationSec' | 'peak'>, file: ExportFile): RenderedFile {
-  return { blob: file.blob, name: file.name, durationSec: result.durationSec, peak: result.peak }
+export function renderedFile(
+  result: Pick<ExportResult, 'durationSec' | 'peak' | 'wave'>,
+  file: ExportFile,
+): RenderedFile {
+  return { blob: file.blob, name: file.name, durationSec: result.durationSec, peak: result.peak, wave: result.wave }
+}
+
+/** The file of one kind an export wrote, with what was measured of its sound; null when it wrote none of that kind. */
+export function exportedFile(
+  result: Pick<ExportResult, 'files' | 'durationSec' | 'peak' | 'wave'>,
+  format: 'wav' | 'mp3',
+): RenderedFile | null {
+  const file = result.files.find((each) => each.format === format)
+  return file ? renderedFile(result, file) : null
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0')
@@ -127,15 +160,18 @@ export function overFullScaleDb(peak: number): number {
  * A file over full scale clips in any format. An MP3 is also told when its
  * peaks are within a decibel of full scale: encoding moves them, and what
  * goes over is clipped by whatever plays the file. A piece held at that
- * decibel by the master's limiter is not told.
+ * decibel by the master's limiter is not told, and where the limiter's Auto
+ * gain sets the file's level the export holds an MP3 there itself
+ * (`ceilingDb` in export-job.ts). Neither is an MP3 written afterwards from
+ * the export's WAV, which is turned down to that decibel as it is written.
  */
 export function levelWarning(
   result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
 ): string | null {
   const over = overFullScaleDb(result.peak)
   if (over > 0) return `Clips by ${over.toFixed(1)} dB: lower the master and export again.`
-  const lossy = result.files.some((file) => file.format === 'mp3')
-  if (lossy && overLossyCeiling(result.truePeak)) {
+  const mp3 = result.files.find((file) => file.format === 'mp3')
+  if (mp3 && overLossyCeiling(result.truePeak * 10 ** (-(mp3.heldDb ?? 0) / 20))) {
     return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. Lower the master a little.`
   }
   return null
@@ -143,12 +179,13 @@ export function levelWarning(
 
 /**
  * What is not as it should be in a written file, if anything, in one line:
- * its level (`levelWarning`), and the sounds that are silent in it.
+ * its level (`levelWarning`), the sounds that are silent in it, and where it
+ * holds only what an effect takes away.
  */
 export function exportWarning(
-  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote'>,
+  result: Pick<ExportResult, 'peak' | 'truePeak' | 'files' | 'silentNote' | 'listenNote'>,
 ): string | null {
-  const said = [levelWarning(result), result.silentNote].filter((line) => line !== null)
+  const said = [levelWarning(result), result.silentNote, result.listenNote].filter((line) => line !== null)
   return said.length > 0 ? said.join(' ') : null
 }
 
@@ -160,7 +197,12 @@ export interface ExportSummary {
   loudnessLufs: number | null
   /** The highest the wave goes between samples, dB below full scale; null for silence. */
   truePeakDb: number | null
-  /** What is wrong with the level, and which sounds are silent in the file, if anything; see `exportWarning`. */
+  /** How far the Master limiter's Auto gain turned the whole file up, dB; left out when it is off. */
+  autoGainDb?: number
+  /**
+   * What is wrong with the level, which sounds are silent in the file, and where it holds only
+   * what an effect with Listen on takes away, if anything; see `exportWarning`.
+   */
   warning: string | null
   tookSec: number
   /**
@@ -182,6 +224,7 @@ export function summarizeExport(result: ExportResult): ExportSummary {
     lengthSec: tenth(result.durationSec),
     loudnessLufs: Number.isFinite(result.integratedLufs) ? tenth(result.integratedLufs) : null,
     truePeakDb: Number.isFinite(peakDb) ? tenth(peakDb) : null,
+    ...(typeof result.autoGainDb === 'number' ? { autoGainDb: tenth(result.autoGainDb) } : {}),
     warning: exportWarning(result),
     tookSec: tenth(result.tookMs / 1000),
     ...(how === 'whole' || how === 'layers'

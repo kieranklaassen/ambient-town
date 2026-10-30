@@ -12,7 +12,7 @@ import type { LiveEngine } from '@/audio/live-engine'
 
 import type { Arrangement, ArrangementSound } from './arrangement'
 import { performDialMacro } from './map-targets'
-import { DialMacro, PERFORM_DIALS, PerformRig, followPiece, ladderOf, storableSet } from './perform'
+import { DialMacro, PERFORM_DIALS, PerformRig, followPiece, ladderOf, storableSet, type RigMain } from './perform'
 import { rigEngineOf } from './perform-engine'
 import { deckSounds, nextSceneName, sceneIdFor, silentTracks, type DeckSound } from './perform-view'
 
@@ -32,6 +32,8 @@ interface UsePerformOptions {
   kindOf: (sampleId: number) => SoundKind | null
   /** The surfaces a key or a controller is mapped on: each dial is a macro there. */
   surfaces: readonly ControlSurface[]
+  /** While this station is a remote: the main station's performance, and how a move is sent to it. */
+  main?: RigMain | null
 }
 
 export interface Perform {
@@ -56,6 +58,7 @@ export function usePerform({
   colours,
   kindOf,
   surfaces,
+  main = null,
 }: UsePerformOptions): Perform {
   const [rig] = useState(() => {
     const made = new PerformRig(arrangement.snapshot.perform, {
@@ -77,6 +80,10 @@ export function usePerform({
       rig.detach()
     }
   }, [started, engineRef, rig])
+  useEffect(() => {
+    rig.setMain(main)
+    return () => rig.setMain(null)
+  }, [rig, main])
   useEffect(() => () => rig.dispose(), [rig])
   // A controller's knob given to a dial turns it, whatever the bottom bar shows.
   useEffect(() => {
@@ -101,10 +108,13 @@ export function usePerform({
     const { set } = rig.snapshot
     const name = nextSceneName(set)
     const scene = rig.capture({ id: sceneIdFor(set, name), name })
+    // On a remote the piece is the main station's to write: it keeps what sounds there under the same
+    // name and id and goes to it, and the scene is in this piece when that edit arrives.
+    if (main?.send('capture_scene', {})) return scene
     change(withScene(set, scene), 'Capture scene')
     // It is what is sounding: the music is in it from now, with nothing to morph.
     rig.go(scene.id, { quantize: 'none', morphBars: 0 })
     return scene
-  }, [rig, change])
+  }, [rig, change, main])
   return { rig, sounds: deck, performing, silent, change, capture }
 }

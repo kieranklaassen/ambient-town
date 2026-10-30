@@ -9,14 +9,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 
-import { ACCOUNT_FILE, Account, DEFAULT_SERVER, multipart, serverName, serverOrigin } from '../account.mjs'
+import { ACCOUNT_FILE, Account, DEFAULT_SERVER, isAccountAudio, multipart, serverName, serverOrigin } from '../account.mjs'
 
 const EMAIL = 'owner@example.com'
+/** What the server says of that account: its address, the name other people see, an id that is not the address, and whether it makes invitations. */
+const ACCOUNT = { email: EMAIL, name: 'Sam', id: '5f2a9c0b7d1e4a36', invites: true }
+/** What the server says once a share of a piece has ended: piece 7 here. */
+const SHARE_ENDED = { error: 'This piece is no longer shared with you.', share: 'ended' }
 const PASSWORD = 'made-up-password'
 const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
 const OTHER_KEY = 'sk-ant-api03-made-up-for-the-tests-0002'
 /** Shaped as a Claude Code login is: the server keeps none of those. */
 const LOGIN = 'sk-ant-oat01-made-up-login-token-0003'
+/** An export the account keeps, by the id the page gave it, and the audio the server has of it and of a library sound. */
+const EXPORT = 'made-up-export-0001'
+const AUDIO = Buffer.from(Array.from({ length: 64 }, (_, at) => at))
 const NOT_A_KEY = 'A Claude Code login is not an API key. Create an API key in the Claude Console and send that.'
 
 /** A server that answers as the Rails app does for a device, and keeps what it was asked. */
@@ -24,15 +31,23 @@ function standIn() {
   const state = {
     tokens: new Set(),
     asked: [],
+    // What `/device` says of who is signed in.
+    account: { ...ACCOUNT },
     arrangements: [{ id: 1, name: 'Dusk', updated_at: '2026-10-02T21:00:00Z', revision: 0 }],
+    published: [{ uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11', title: 'Dusk', status: 'published' }],
     takes: new Map(),
     files: new Map(),
+    library: [],
     up: true,
     // The API key the account keeps, whether the server's model is Anthropic's
     // (it keeps no key otherwise), and where it sends a request for the key on to, if anywhere.
     agentKey: null,
     anthropic: true,
     moved: null,
+    // What the feed of newer builds says: a newer build, or null for nothing newer. And whether the
+    // site is its owner's alone, where the feed is behind the sign-in like everything else.
+    newer: null,
+    ownerOnly: false,
   }
   let issued = 0
   const server = createServer(async (request, response) => {
@@ -53,11 +68,17 @@ function standIn() {
       issued += 1
       const token = `made-up-token-${issued}`
       state.tokens.add(token)
-      return answer(201, { account: { email: EMAIL }, token })
+      return answer(201, { account: state.account, token })
     }
     const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
+    // The feed of newer builds answers anyone, signed in or not, unless the site is its owner's alone.
+    if (request.url.startsWith('/desktop_update') && request.method === 'GET' && (!state.ownerOnly || state.tokens.has(token))) {
+      if (state.newer) return answer(200, state.newer)
+      response.writeHead(204)
+      return response.end()
+    }
     if (!token || !state.tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
-    if (request.url === '/device' && request.method === 'GET') return answer(200, { account: { email: EMAIL } })
+    if (request.url === '/device' && request.method === 'GET') return answer(200, { account: state.account })
     if (request.url === '/device' && request.method === 'DELETE') {
       state.tokens.delete(token)
       response.writeHead(204)
@@ -88,6 +109,8 @@ function standIn() {
         return answer(200, kept())
       }
     }
+    // Piece 7 was shared with this account, and that share has ended.
+    if (request.url.startsWith('/arrangements/7')) return answer(403, SHARE_ENDED)
     if (request.url === '/arrangements' && request.method === 'GET') return answer(200, { arrangements: state.arrangements })
     if (request.url === '/arrangements' && request.method === 'POST') {
       const saved = { id: 2, name: JSON.parse(body.toString()).name, updated_at: '2026-10-02T22:00:00Z', revision: 0 }
@@ -111,6 +134,47 @@ function standIn() {
     }
     if (request.url === '/sound_files/9f86d081884c7d659a2feaa0c55ad015') {
       return answer(200, Buffer.from([0x49, 0x44, 0x33, 0, 255, 1]), 'application/octet-stream')
+    }
+    // What the account publishes: the server keeps what it was sent, and answers as the Rails app would.
+    if (request.url === '/published' && request.method === 'GET') return answer(200, { pieces: state.published })
+    if (request.url === '/published' && request.method === 'POST') return answer(201, { uid: 'announced', status: 'receiving' })
+    if (request.url === '/soundcloud/uploads' && request.method === 'POST') return answer(201, { uid: 'created', status: 'receiving' })
+    if (/^\/((published|soundcloud\/uploads)\/[^/]+\/audio|published\/[^/]+\/piece)\?offset=\d+$/.test(request.url) && request.method === 'PUT') {
+      return answer(200, { bytes_received: Number(new URL(request.url, 'http://x').searchParams.get('offset')) + body.length })
+    }
+    if (/^\/published\/[^/]+$/.test(request.url) && request.method === 'DELETE') return answer(200, { pieces: [] })
+    if (request.url.startsWith('/soundcloud/')) return answer(200, { configured: true })
+    // The account's library of sounds, and the exports it keeps.
+    if (request.url === '/library' && request.method === 'GET') return answer(200, { samples: state.library })
+    if (request.url === '/library' && request.method === 'POST') {
+      const sample = { id: 12, name: 'Rain', bytes: body.length, type: 'audio/wav', url: '/library/12/audio' }
+      state.library = [sample]
+      return answer(201, { sample, samples: state.library })
+    }
+    if (request.url === '/library/12' && request.method === 'DELETE') {
+      state.library = []
+      return answer(200, { samples: [] })
+    }
+    if (request.url === '/exports' && request.method === 'GET') return answer(200, { exports: [], limits: {}, used: {} })
+    if (request.url === '/exports' && request.method === 'POST') return answer(201, { ...JSON.parse(body.toString()), status: 'receiving', bytes_received: 0 })
+    if (request.url === `/exports/${EXPORT}/audio?offset=0` && request.method === 'PUT') {
+      return answer(200, { uid: EXPORT, status: 'kept', bytes_received: body.length })
+    }
+    if (request.url === `/exports/${EXPORT}` && request.method === 'DELETE') return answer(200, { exports: [] })
+    // A file the server sends a part of when a part is asked for, slowly enough to be seen arriving.
+    if ((request.url === '/library/12/audio' || request.url === `/exports/${EXPORT}/audio`) && request.method === 'GET') {
+      const part = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '')
+      const sent = part ? AUDIO.subarray(Number(part[1]), Number(part[2]) + 1) : AUDIO
+      response.writeHead(part ? 206 : 200, {
+        'Content-Type': 'audio/wav',
+        'Content-Length': sent.length,
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': 'attachment; filename="Rain.wav"',
+        'Set-Cookie': 'not=for-the-page',
+        ...(part ? { 'Content-Range': `bytes ${part[1]}-${part[2]}/${AUDIO.length}` } : {}),
+      })
+      response.write(sent.subarray(0, 4))
+      return setTimeout(() => response.end(sent.subarray(4)), 20)
     }
     return answer(404, { error: 'That saved session is gone.' })
   })
@@ -136,10 +200,14 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'ambient-town-account-'))
   rails.state.asked.length = 0
   rails.state.tokens.clear()
+  rails.state.account = { ...ACCOUNT }
   rails.state.up = true
+  rails.state.library = []
   rails.state.agentKey = null
   rails.state.anthropic = true
   rails.state.moved = null
+  rails.state.newer = null
+  rails.state.ownerOnly = false
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -201,8 +269,8 @@ describe('before anyone signs in', () => {
 describe('signing in', () => {
   it('sends the address and password once, and keeps the token and never the password', async () => {
     const account = make()
-    assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { account: { email: EMAIL } })
-    assert.deepEqual(account.status(), { server: new URL(url).host, address: url, available: true, account: { email: EMAIL } })
+    assert.deepEqual(await account.signIn(EMAIL, PASSWORD), { account: ACCOUNT })
+    assert.deepEqual(account.status(), { server: new URL(url).host, address: url, available: true, account: ACCOUNT })
 
     const [asked] = rails.state.asked
     assert.equal(`${asked.method} ${asked.path}`, 'POST /device')
@@ -216,6 +284,39 @@ describe('signing in', () => {
     if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
     // What the page is told has no token in it.
     assert.equal(JSON.stringify(account.status()).includes('made-up-token'), false)
+  })
+
+  it('tells the page four things of who is signed in, and nothing else the server says of them', async () => {
+    // A server that says more of an account than the page is to know.
+    rails.state.account = { ...ACCOUNT, sessions: 3 }
+    const account = make()
+    const told = [await account.signIn(EMAIL, PASSWORD), account.status(), await account.look(), make().status()]
+    assert.deepEqual(told[0], { account: ACCOUNT })
+    for (const status of told.slice(1)) assert.deepEqual(status.account, ACCOUNT)
+    // The token is the shell's: in none of it.
+    const [token] = rails.state.tokens
+    assert.equal(JSON.stringify(told).includes(token), false)
+  })
+
+  it('reads a sign-in kept before an account had a name with none, until the server is asked', async () => {
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ version: 1, server: url, seen: true, email: EMAIL, token: 'made-up-token-on-file' }),
+    )
+    rails.state.tokens.add('made-up-token-on-file')
+    const account = make()
+    assert.deepEqual(account.status().account, { email: EMAIL, name: null, id: null, invites: false })
+    assert.deepEqual((await account.look()).account, ACCOUNT)
+    // What the server said is kept: the next launch knows it without asking.
+    assert.deepEqual(make().status().account, ACCOUNT)
+  })
+
+  it('says no more of the account than the server does, once it is one from before accounts had names', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.account = { email: EMAIL }
+    assert.deepEqual((await account.look()).account, { email: EMAIL, name: null, id: null, invites: false })
+    assert.deepEqual(make().status().account, { email: EMAIL, name: null, id: null, invites: false })
   })
 
   it('says what the server said about a wrong password, and signs nobody in', async () => {
@@ -235,14 +336,14 @@ describe('signing in', () => {
 
   it('is still signed in at the next launch, and signed out when pointed at another server', async () => {
     await make().signIn(EMAIL, PASSWORD)
-    assert.deepEqual(make().status().account, { email: EMAIL })
+    assert.deepEqual(make().status().account, ACCOUNT)
     assert.equal(new Account({ dir, server: 'https://elsewhere.example' }).status().account, null)
   })
 
   it('finds out at a look that the sign-in was ended somewhere else', async () => {
     const account = make()
     await account.signIn(EMAIL, PASSWORD)
-    assert.deepEqual((await account.look()).account, { email: EMAIL })
+    assert.deepEqual((await account.look()).account, ACCOUNT)
     rails.state.tokens.clear()
     assert.equal((await account.look()).account, null)
     assert.equal(make().status().account, null)
@@ -257,9 +358,9 @@ describe('signing in', () => {
       JSON.stringify({ ...JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8')), server: 'http://127.0.0.1:9' }),
     )
     const offline = new Account({ dir, server: 'http://127.0.0.1:9' })
-    assert.deepEqual((await offline.look()).account, { email: EMAIL })
+    assert.deepEqual((await offline.look()).account, ACCOUNT)
     assert.equal((await offline.request({ method: 'GET', path: '/arrangements' })).status, 0)
-    assert.deepEqual(offline.status().account, { email: EMAIL })
+    assert.deepEqual(offline.status().account, ACCOUNT)
   })
 })
 
@@ -296,7 +397,7 @@ describe('signed in', () => {
     const sent = await account.request({
       method: 'POST',
       path: '/takes',
-      form: { fields: { uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11' }, file: { field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: audio } },
+      form: { fields: { uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11' }, files: [{ field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: audio }] },
     })
     assert.equal(sent.status, 201)
     const [asked] = rails.state.asked
@@ -313,7 +414,17 @@ describe('signed in', () => {
     assert.equal(fetched.type, 'audio/wav')
     assert.deepEqual(fetched.body, Uint8Array.from([82, 73, 70, 70, 0, 255, 1]))
 
-    assert.equal((await account.request({ method: 'POST', path: '/takes', form: { fields: {} } })).status, 422)
+    // A form of nothing, one whose file has no bytes and one whose field is no text are not sent.
+    for (const form of [
+      { fields: {} },
+      { fields: {}, files: [] },
+      { fields: { uid: 'x' }, files: [{ field: 'audio', name: 'take.wav', type: 'audio/wav', bytes: 'RIFF' }] },
+      { fields: { uid: { toString: () => 'x' } } },
+      { fields: { uid: ['x', 1] } },
+    ]) {
+      assert.equal((await account.request({ method: 'POST', path: '/takes', form })).status, 422)
+    }
+    assert.equal(rails.state.asked.length, 2)
   })
 
   it('sends an audio file as it is, lists the ones the account has, and brings one back as bytes', async () => {
@@ -322,7 +433,7 @@ describe('signed in', () => {
     const sent = await account.request({
       method: 'POST',
       path: '/sound_files',
-      form: { fields: { uid }, file: { field: 'audio', name: uid, type: 'audio/mpeg', bytes: mp3 } },
+      form: { fields: { uid }, files: [{ field: 'audio', name: uid, type: 'audio/mpeg', bytes: mp3 }] },
     })
     assert.equal(sent.status, 201)
     const [asked] = rails.state.asked
@@ -341,7 +452,259 @@ describe('signed in', () => {
     assert.equal((await account.request({ method: 'GET', path: `/takes/${uid}-2` })).status, 404)
   })
 
-  it('asks for nothing but the saved sessions, their takes and their audio files', async () => {
+  it('asks for a piece’s shares, its copy and its audio, the account’s name and the invitations, and for nothing beside each', async () => {
+    const take = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+    const file = '9f86d081884c7d659a2feaa0c55ad015'
+    // Each with the paths beside it that are not asked for: an id that is not all digits, a uid that is no uid.
+    const asks = [
+      ['GET', '/arrangements/1/shares', '/arrangements/1a/shares'],
+      ['POST', '/arrangements/1/shares', '/arrangements/1a/shares'],
+      ['DELETE', '/arrangements/1/shares/2', '/arrangements/1a/shares/2', '/arrangements/1/shares/2a'],
+      ['DELETE', '/arrangements/1/shares/mine', '/arrangements/1a/shares/mine'],
+      ['POST', '/arrangements/1/copy', '/arrangements/1a/copy'],
+      ['GET', '/arrangements/1/takes', '/arrangements/1a/takes'],
+      ['POST', '/arrangements/1/takes', '/arrangements/1a/takes'],
+      ['GET', `/arrangements/1/takes/${take}`, `/arrangements/1a/takes/${take}`, '/arrangements/1/takes/0B0E7F52'],
+      ['GET', '/arrangements/1/sound_files', '/arrangements/1a/sound_files'],
+      ['POST', '/arrangements/1/sound_files', '/arrangements/1a/sound_files'],
+      ['GET', `/arrangements/1/sound_files/${file}`, `/arrangements/1a/sound_files/${file}`, '/arrangements/1/sound_files/9F86D081'],
+      ['PATCH', '/account'],
+      ['GET', '/invitations'],
+      ['POST', '/invitations'],
+      ['DELETE', '/invitations/3', '/invitations/3a'],
+    ]
+
+    for (const [method, path] of asks) await account.request({ method, path })
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      asks.map(([method, path]) => `${method} ${path}`),
+    )
+    const [token] = rails.state.tokens
+    for (const asked of rails.state.asked) assert.equal(asked.headers.authorization, `Bearer ${token}`, `${asked.method} ${asked.path}`)
+
+    rails.state.asked.length = 0
+    for (const [method, path, ...beside] of asks) {
+      // With a query, with a slash after it, and with a segment more, which is no uid so that it is none after a list of takes either.
+      for (const other of [`${path}?x=1`, `${path}/`, `${path}/x.wav`, ...beside]) {
+        const answer = await account.request({ method, path: other })
+        assert.equal(answer.status, 403, `${method} ${other}`)
+        assert.equal(text(answer).error, 'The app does not ask the account for that.', `${method} ${other}`)
+      }
+    }
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('asks for the account’s published pieces and its SoundCloud, and for nothing beside each', async () => {
+    const uid = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+    // Each with the paths beside it that are not asked for: a uid that is no uid, an offset that is no count.
+    const asks = [
+      // Which pieces are the visitor's own is the Square's pages' to ask, in a browser.
+      ['GET', '/published', '/published/mine'],
+      ['POST', '/published'],
+      ['PUT', `/published/${uid}/audio?offset=0`, `/published/${uid}/audio?offset=`, `/published/a b/audio?offset=0`, `/published/${uid}/audio?offset=1e3`],
+      ['PUT', `/published/${uid}/audio?offset=8388608`],
+      // The file of a playable piece that has audio beside it, which then goes to the address above.
+      ['PUT', `/published/${uid}/piece?offset=0`, `/published/${uid}/piece?offset=`, `/published/${uid}/piece`, `/published/${uid}/cover?offset=0`],
+      ['PUT', `/published/${uid}/piece?offset=8388608`],
+      ['DELETE', `/published/${uid}`, '/published/short', `/published/${uid}%2Faudio`],
+      ['GET', '/soundcloud/connection'],
+      ['DELETE', '/soundcloud/connection'],
+      ['POST', '/soundcloud/draft'],
+      ['POST', '/soundcloud/uploads'],
+      ['GET', `/soundcloud/uploads/${uid}`, '/soundcloud/uploads/short'],
+      ['PUT', `/soundcloud/uploads/${uid}/audio?offset=0`, `/soundcloud/uploads/${uid}/audio?offset=x`],
+      ['POST', `/soundcloud/uploads/${uid}/retry`, `/soundcloud/uploads/short/retry`],
+    ]
+    const slice = Uint8Array.from([1])
+    for (const [method, path] of asks) await account.request({ method, path, ...(method === 'PUT' ? { bytes: slice } : {}) })
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      asks.map(([method, path]) => `${method} ${path}`),
+    )
+    const [token] = rails.state.tokens
+    for (const asked of rails.state.asked) assert.equal(asked.headers.authorization, `Bearer ${token}`, `${asked.method} ${asked.path}`)
+
+    rails.state.asked.length = 0
+    for (const [method, path, ...beside] of asks) {
+      // With something after it, with a slash after it, and with a segment more.
+      for (const other of [`${path}&x=1`, `${path}#x`, `${path}/`, `${path}/x`, ...beside]) {
+        const answer = await account.request({ method, path: other, bytes: slice })
+        assert.equal(answer.status, 403, `${method} ${other}`)
+        assert.equal(text(answer).error, 'The app does not ask the account for that.', `${method} ${other}`)
+      }
+    }
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('announces a piece as a form with its lists and both covers, and sends its audio as the bytes they are', async () => {
+    const uid = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+    const cover = Uint8Array.from([0xff, 0xd8, 0, 13, 10, 45, 45, 1])
+    const small = Uint8Array.from([0xff, 0xd8, 2])
+    const announced = await account.request({
+      method: 'POST',
+      path: '/published',
+      form: {
+        fields: { uid, kind: 'audio', title: 'Dusk, “again”', 'tags[]': ['ambient', 'rain'], 'wave[]': ['0', '50', '100'], byte_size: '9' },
+        files: [
+          { field: 'cover', name: 'cover.jpg', type: 'image/jpeg', bytes: cover },
+          { field: 'cover_small', name: 'cover-small.jpg', type: 'image/jpeg', bytes: small },
+        ],
+      },
+    })
+    assert.equal(announced.status, 201)
+    const [asked] = rails.state.asked
+    // As a browser's form: read back with the web's own parser.
+    const form = await new Response(asked.body, { headers: { 'Content-Type': asked.headers['content-type'] } }).formData()
+    assert.equal(form.get('title'), 'Dusk, “again”')
+    assert.deepEqual(form.getAll('tags[]'), ['ambient', 'rain'])
+    assert.deepEqual(form.getAll('wave[]'), ['0', '50', '100'])
+    assert.equal(form.get('cover').type, 'image/jpeg')
+    assert.deepEqual(new Uint8Array(await form.get('cover').arrayBuffer()), cover)
+    assert.equal(form.get('cover_small').name, 'cover-small.jpg')
+    assert.deepEqual(new Uint8Array(await form.get('cover_small').arrayBuffer()), small)
+
+    // A form of fields alone, as a piece with no cover and an upload's are.
+    rails.state.asked.length = 0
+    const plain = await account.request({ method: 'POST', path: '/soundcloud/uploads', form: { fields: { uid, 'tags[]': 'ambient' }, files: [] } })
+    assert.equal(plain.status, 201)
+    const fields = await new Response(rails.state.asked[0].body, { headers: { 'Content-Type': rails.state.asked[0].headers['content-type'] } }).formData()
+    assert.deepEqual([...fields.entries()], [['uid', uid], ['tags[]', 'ambient']])
+
+    // A slice goes as it is, to the byte, and is counted by the server.
+    rails.state.asked.length = 0
+    const audio = Uint8Array.from([0x49, 0x44, 0x33, 0, 13, 10, 255, 45, 45])
+    // A view into a larger buffer sends its own bytes and no others.
+    const within = new Uint8Array(Uint8Array.from([9, 9, ...audio, 9]).buffer, 2, audio.length)
+    const put = await account.request({ method: 'PUT', path: `/published/${uid}/audio?offset=4`, bytes: within })
+    assert.equal(text(put).bytes_received, 4 + audio.length)
+    assert.equal(rails.state.asked[0].headers['content-type'], 'application/octet-stream')
+    assert.equal(rails.state.asked[0].headers['content-length'], String(audio.length))
+    assert.deepEqual(new Uint8Array(rails.state.asked[0].body), audio)
+
+    // Nothing, or what is no bytes, is not sent.
+    rails.state.asked.length = 0
+    for (const bytes of [new Uint8Array(), 'ID3', [1, 2, 3]]) {
+      assert.equal((await account.request({ method: 'PUT', path: `/published/${uid}/audio?offset=0`, bytes })).status, 422)
+    }
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('signs out when a publish finds the sign-in ended somewhere else', async () => {
+    rails.state.tokens.clear()
+    const answer = await account.request({ method: 'GET', path: '/published' })
+    assert.equal(answer.status, 401)
+    assert.equal(account.status().account, null)
+  })
+
+  it('hands the page the server’s word that a share has ended, as it came', async () => {
+    for (const [method, path] of [
+      ['PATCH', '/arrangements/7'],
+      ['GET', '/arrangements/7/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'],
+      ['POST', '/arrangements/7/copy'],
+    ]) {
+      const answer = await account.request({ method, path })
+      assert.equal(answer.status, 403, `${method} ${path}`)
+      assert.match(answer.type, /^application\/json/)
+      assert.equal(Buffer.from(answer.body).toString(), JSON.stringify(SHARE_ENDED), `${method} ${path}`)
+    }
+    // The end of a share is not the end of the sign-in.
+    assert.deepEqual(account.status().account, ACCOUNT)
+  })
+
+  it('lists the library, adds a sound to it as a form and takes one out', async () => {
+    const audio = Uint8Array.from([82, 73, 70, 70, 0, 13, 10, 255])
+    const added = await account.request({
+      method: 'POST',
+      path: '/library',
+      form: { fields: { name: 'Rain' }, files: [{ field: 'audio', name: 'Rain.wav', type: 'audio/wav', bytes: audio }] },
+    })
+    assert.equal(added.status, 201)
+    const form = await new Response(rails.state.asked[0].body, { headers: { 'Content-Type': rails.state.asked[0].headers['content-type'] } }).formData()
+    assert.equal(form.get('name'), 'Rain')
+    assert.deepEqual(new Uint8Array(await form.get('audio').arrayBuffer()), audio)
+    assert.equal(text(await account.request({ method: 'GET', path: '/library' })).samples[0].url, '/library/12/audio')
+    assert.deepEqual(text(await account.request({ method: 'DELETE', path: '/library/12' })), { samples: [] })
+  })
+
+  it('announces an export, sends a slice of it as it is at its offset, lists the kept ones and deletes one', async () => {
+    const announced = await account.request({ method: 'POST', path: '/exports', json: { uid: EXPORT, name: 'Dusk.wav', content_type: 'audio/wav', byte_size: 6 } })
+    assert.equal(announced.status, 201)
+    const slice = Uint8Array.from([82, 73, 70, 70, 13, 10])
+    // A slice that is a part of a longer file: only its own bytes are sent.
+    const whole = new Uint8Array(12)
+    whole.set(slice, 3)
+    const sent = await account.request({ method: 'PUT', path: `/exports/${EXPORT}/audio?offset=0`, bytes: whole.subarray(3, 9) })
+    assert.equal(sent.status, 200)
+    assert.equal(text(sent).status, 'kept')
+    const asked = rails.state.asked[1]
+    assert.equal(asked.headers['content-type'], 'application/octet-stream')
+    assert.deepEqual(new Uint8Array(asked.body), slice)
+    assert.match(asked.headers.authorization, /^Bearer made-up-token-\d+$/)
+
+    assert.equal((await account.request({ method: 'GET', path: '/exports' })).status, 200)
+    assert.equal((await account.request({ method: 'DELETE', path: `/exports/${EXPORT}` })).status, 200)
+    // Nothing to send, and what is no slice of a file, are refused here.
+    rails.state.asked.length = 0
+    assert.equal((await account.request({ method: 'PUT', path: `/exports/${EXPORT}/audio?offset=0`, bytes: new Uint8Array(0) })).status, 422)
+    assert.equal((await account.request({ method: 'PUT', path: `/exports/${EXPORT}/audio?offset=0`, bytes: 'RIFF' })).status, 422)
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('fetches a library sound and a kept export for the page’s own request, whole or in part, as it arrives', async () => {
+    for (const path of ['/library/12/audio', `/exports/${EXPORT}/audio`]) {
+      assert.equal(isAccountAudio(path), true)
+      const whole = await account.audio(path)
+      assert.equal(whole.status, 200)
+      assert.equal(whole.headers.get('content-type'), 'audio/wav')
+      assert.equal(whole.headers.get('content-length'), '64')
+      assert.equal(whole.headers.get('accept-ranges'), 'bytes')
+      assert.match(whole.headers.get('content-disposition'), /Rain\.wav/)
+      // Nothing else the server said goes to the page with the file.
+      assert.equal(whole.headers.get('set-cookie'), null)
+      // The file is handed on as it comes: the first read has its first bytes only.
+      const reader = whole.body.getReader()
+      const first = await reader.read()
+      assert.equal(first.value.length < 64, true)
+      const rest = []
+      for (let next = await reader.read(); !next.done; next = await reader.read()) rest.push(...next.value)
+      assert.deepEqual([...first.value, ...rest], [...AUDIO])
+    }
+    assert.match(rails.state.asked[0].headers.authorization, /^Bearer made-up-token-\d+$/)
+    assert.equal(rails.state.asked[0].headers.range, undefined)
+
+    const part = await account.audio('/library/12/audio', 'bytes=8-15')
+    assert.equal(part.status, 206)
+    assert.equal(part.headers.get('content-range'), 'bytes 8-15/64')
+    assert.deepEqual([...new Uint8Array(await part.arrayBuffer())], [8, 9, 10, 11, 12, 13, 14, 15])
+    assert.equal(rails.state.asked.at(-1).headers.range, 'bytes=8-15')
+  })
+
+  it('fetches no other file that way, and none for a sign-in that has ended', async () => {
+    for (const path of ['/library/12', '/library/12/audio?x=1', '/library/../device', '/exports/short/audio', '/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11', '/agent/key', undefined]) {
+      assert.equal(isAccountAudio(path), false, String(path))
+      assert.equal((await account.audio(path)).status, 403, String(path))
+    }
+    assert.deepEqual(rails.state.asked, [])
+
+    rails.state.tokens.clear()
+    assert.equal((await account.audio('/library/12/audio')).status, 401)
+    assert.equal(account.status().account, null)
+    assert.equal((await account.audio('/library/12/audio')).status, 401)
+    assert.equal(rails.state.asked.length, 1)
+  })
+
+  it('says so when the server cannot be reached for a file, and stays signed in', async () => {
+    // The same sign-in, kept for a server nothing answers at.
+    writeFileSync(join(dir, ACCOUNT_FILE), readFileSync(join(dir, ACCOUNT_FILE), 'utf8').replace(url, 'http://127.0.0.1:9'))
+    const away = make({ server: 'http://127.0.0.1:9' })
+    assert.deepEqual(away.status().account, ACCOUNT)
+    const answer = await away.audio('/library/12/audio')
+    assert.equal(answer.status, 502)
+    assert.match((await answer.json()).error, /could not be reached/)
+    assert.deepEqual(away.status().account, ACCOUNT)
+  })
+
+  it('asks for nothing but the saved sessions, their audio and their shares, the account’s name, the invitations, what it publishes, its library and the exports it keeps', async () => {
     for (const [method, path] of [
       ['GET', '/'],
       ['GET', '/device'],
@@ -357,11 +720,51 @@ describe('signed in', () => {
       ['GET', '/sound_files/9F86D081'],
       ['DELETE', '/sound_files/9f86d081884c7d659a2feaa0c55ad015'],
       ['GET', '/sound_files?x=1'],
-      ['POST', '/soundcloud/uploads'],
+      // Connecting to SoundCloud is a browser's, on the site: SoundCloud sends the person back to a page there.
+      ['POST', '/soundcloud/connection'],
+      ['GET', '/soundcloud/callback'],
+      ['GET', '/soundcloud/callback?code=x&state=y'],
+      ['GET', '/soundcloud/uploads'],
+      ['DELETE', '/soundcloud/uploads/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'],
+      // What anyone sees of a published piece is a page of the site, not the account's to ask for.
+      ['GET', '/square'],
+      ['GET', '/radio/pieces'],
+      ['GET', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=-1'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0&x=1'],
+      ['PUT', '/published/../device/audio?offset=0'],
+      ['PUT', '/published/short/audio?offset=0'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=-1'],
+      ['POST', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=0'],
+      // An upload to SoundCloud is audio and nothing else.
+      ['PUT', '/soundcloud/uploads/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=0'],
+      ['POST', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0'],
+      // The library and the kept exports: nothing after a path but a slice's offset, and no file by this way.
+      ['GET', '/library?x=1'],
+      ['PATCH', '/library/12'],
+      ['DELETE', '/library/12/audio'],
+      ['GET', '/library/12/audio'],
+      ['GET', `/exports/${EXPORT}/audio`],
+      ['PUT', `/exports/${EXPORT}/audio`],
+      ['PUT', `/exports/${EXPORT}/audio?offset=0&x=1`],
+      ['PUT', `/exports/${EXPORT}/audio?offset=-1`],
+      ['PUT', '/exports/../device/audio?offset=0'],
+      ['DELETE', '/exports/short'],
       // The account's API key is the shell's to ask about, never the page's.
       ['GET', '/agent/key'],
       ['POST', '/agent/key'],
       ['DELETE', '/agent/key'],
+      // Whether there is a newer build of the app is the shell's to ask too.
+      ['GET', '/desktop_update'],
+      ['GET', '/desktop_update?platform=darwin&arch=arm64'],
+      // One invitation by itself, the page an invitation is accepted on, the sign-in of a page,
+      // a share changed, and a share ended under another word than the one for the person's own.
+      ['GET', '/invitations/1'],
+      ['POST', '/join'],
+      ['GET', '/session'],
+      ['PATCH', '/arrangements/1/shares/2'],
+      ['DELETE', '/arrangements/1/shares/yours'],
       [undefined, undefined],
     ]) {
       const answer = await account.request({ method, path })
@@ -429,7 +832,7 @@ describe('the API key the account keeps', () => {
     assert.deepEqual(await account.keepAgentKey(LOGIN), { error: NOT_A_KEY, status: 422 })
     assert.equal(rails.state.agentKey, null)
     // A refusal is not the end of the sign-in.
-    assert.deepEqual(account.status().account, { email: EMAIL })
+    assert.deepEqual(account.status().account, ACCOUNT)
     // Nothing to send is not sent.
     rails.state.asked.length = 0
     assert.deepEqual(await account.keepAgentKey(''), { error: 'There was no API key to send.', status: 422 })
@@ -474,7 +877,7 @@ describe('the API key the account keeps', () => {
     assert.deepEqual(await offline.agentKey(), unreached)
     assert.deepEqual(await offline.keepAgentKey(KEY), unreached)
     assert.deepEqual(await offline.forgetAgentKey(), unreached)
-    assert.deepEqual(offline.status().account, { email: EMAIL })
+    assert.deepEqual(offline.status().account, ACCOUNT)
   })
 
   it('does not take an answer that says nothing for an account that keeps no key', async () => {
@@ -532,7 +935,7 @@ describe('the API key the account keeps', () => {
     try {
       assert.deepEqual(await account.keepAgentKey(KEY), { error: `${new URL(url).host} could not be reached.`, status: 0 })
       assert.deepEqual(elsewhere.state.asked, [])
-      assert.deepEqual(account.status().account, { email: EMAIL })
+      assert.deepEqual(account.status().account, ACCOUNT)
     } finally {
       await elsewhere.stop()
     }
@@ -549,13 +952,159 @@ describe('the API key the account keeps', () => {
   })
 })
 
+describe('the feed of newer builds', () => {
+  /** What a copy says of itself, as `updater.mjs` gives it. */
+  const COPY = { platform: 'darwin', arch: 'arm64', built_at: '2026-10-12T19:30:00.000Z', compat: '4', commit: '975fef54f0165015c1358705dab446e733e3f907' }
+  const ASKED = '/desktop_update?platform=darwin&arch=arm64&built_at=2026-10-12T19%3A30%3A00.000Z&compat=4&commit=975fef54f0165015c1358705dab446e733e3f907'
+  const NEWER = { version: '0.2.0', page: 'https://ambient.town/download', needed: false }
+
+  it('is asked without a sign-in while nobody is signed in, and says nothing when there is nothing newer', async () => {
+    const account = make()
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 204, answer: null })
+    const [asked] = rails.state.asked
+    assert.equal(`${asked.method} ${asked.path}`, `GET ${ASKED}`)
+    assert.equal(asked.headers.authorization, undefined)
+    assert.equal(asked.headers.accept, 'application/json')
+    assert.equal(asked.body.length, 0)
+
+    rails.state.newer = NEWER
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 200, answer: NEWER })
+    // Asking it signed nobody in and kept nothing.
+    assert.equal(account.status().account, null)
+    assert.equal(existsSync(join(dir, ACCOUNT_FILE)), false)
+  })
+
+  it('is asked with the sign-in while someone is signed in', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.asked.length = 0
+    rails.state.newer = NEWER
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 200, answer: NEWER })
+    const [token] = rails.state.tokens
+    assert.equal(rails.state.asked[0].path, ASKED)
+    assert.equal(rails.state.asked[0].headers.authorization, `Bearer ${token}`)
+    // The token is in the request and not in what is answered.
+    assert.equal(JSON.stringify(await account.desktopUpdate(COPY)).includes(token), false)
+  })
+
+  it('says what a site that is its owner’s alone answers, and leaves the sign-in as it is', async () => {
+    rails.state.ownerOnly = true
+    const account = make()
+    assert.equal((await account.desktopUpdate(COPY)).status, 401)
+    await account.signIn(EMAIL, PASSWORD)
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 204, answer: null })
+    // A token the server no longer takes: the feed's answer is no word about who is signed in.
+    rails.state.tokens.clear()
+    assert.equal((await account.desktopUpdate(COPY)).status, 401)
+    assert.deepEqual(account.status().account, ACCOUNT)
+  })
+
+  it('says so when the server cannot be reached, signed in or not', async () => {
+    assert.deepEqual(await new Account({ dir, server: 'http://127.0.0.1:9' }).desktopUpdate(COPY), { status: 0, answer: null })
+    await make().signIn(EMAIL, PASSWORD)
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ ...JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8')), server: 'http://127.0.0.1:9' }),
+    )
+    const offline = new Account({ dir, server: 'http://127.0.0.1:9' })
+    assert.deepEqual(await offline.desktopUpdate(COPY), { status: 0, answer: null })
+    assert.deepEqual(offline.status().account, ACCOUNT)
+  })
+
+  it('is asked as every question of the shell’s is: followed nowhere, and not waited on for ever', async () => {
+    const asked = []
+    // What a network's own sign-in page puts where the answer should be.
+    const behindAPage = make({
+      fetch: async (input, init) => {
+        asked.push({ input, init })
+        return new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+      },
+    })
+    assert.deepEqual(await behindAPage.desktopUpdate({ platform: 'darwin' }), { status: 200, answer: null })
+    assert.equal(asked[0].input, `${url}/desktop_update?platform=darwin`)
+    assert.equal(asked[0].init.method, 'GET')
+    assert.equal(asked[0].init.redirect, 'error')
+    assert.ok(asked[0].init.signal instanceof AbortSignal)
+    // With nothing to say of the copy, the feed is asked bare; what is said is said as a query says it.
+    await behindAPage.desktopUpdate()
+    await behindAPage.desktopUpdate({ commit: 'a b&c=d' })
+    assert.deepEqual(asked.slice(1).map(({ input }) => input), [`${url}/desktop_update`, `${url}/desktop_update?commit=a+b%26c%3Dd`])
+  })
+})
+
+describe('the line to the account’s other stations', () => {
+  /** Signed in at `server` as an earlier launch left it: nothing asks that server. */
+  const signedInAt = (server) => {
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ version: 1, server, seen: true, email: EMAIL, token: 'made-up-token-on-file' }),
+    )
+    return new Account({ dir, server })
+  }
+
+  it('has an address for the page’s socket once someone is signed in, and none before', async () => {
+    const account = make()
+    const address = `${url.replace(/^http/, 'ws')}/cable`
+    assert.equal(account.cable(), null)
+    await account.signIn(EMAIL, PASSWORD)
+    assert.equal(account.cable(), address)
+    await account.signOut()
+    assert.equal(account.cable(), null)
+    // The shell watches that address whoever is signed in.
+    assert.equal(account.cableAddress, address)
+    // Asking for it asked the server nothing.
+    assert.deepEqual(
+      rails.state.asked.map(({ method, path }) => `${method} ${path}`),
+      ['POST /device', 'DELETE /device'],
+    )
+  })
+
+  it('is the server’s own address as a socket’s: secure where the server is', () => {
+    assert.equal(signedInAt('https://account.example').cable(), 'wss://account.example/cable')
+    assert.equal(signedInAt('https://account.example:8443').cable(), 'wss://account.example:8443/cable')
+    assert.equal(signedInAt('http://localhost:3000').cable(), 'ws://localhost:3000/cable')
+  })
+
+  it('adds the sign-in to a socket for that address, and to nothing else', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    const [token] = rails.state.tokens
+    const address = account.cable()
+    assert.deepEqual(account.cableSignIn(address), { Authorization: `Bearer ${token}` })
+    for (const other of [
+      `${address}?x=1`,
+      `${address}/`,
+      `${address}2`,
+      `${address}#x`,
+      // The same place asked as a page asks, and the cable of another server.
+      `${url}/cable`,
+      'ws://elsewhere.example/cable',
+      `${url}/arrangements`,
+      '',
+      undefined,
+    ]) {
+      assert.equal(account.cableSignIn(other), null, String(other))
+    }
+    // What the page is told has no token in it.
+    assert.equal(JSON.stringify([account.status(), account.cable()]).includes(token), false)
+  })
+
+  it('adds nothing while nobody is signed in', async () => {
+    const account = make()
+    assert.equal(account.cableSignIn(account.cableAddress), null)
+    await account.signIn(EMAIL, PASSWORD)
+    await account.signOut()
+    assert.equal(account.cableSignIn(account.cableAddress), null)
+  })
+})
+
 describe('what the menu bar is told', () => {
   it('hears of each change in who is signed in and whether there is a server, once, and of nothing else', async () => {
     const heard = []
     const account = make({ onChange: (status) => heard.push(status) })
     const server = new URL(url).host
     const out = { server, address: url, available: true, account: null }
-    const signedIn = { server, address: url, available: true, account: { email: EMAIL } }
+    const signedIn = { server, address: url, available: true, account: ACCOUNT }
 
     // The server answers for the first time; a second look finds nothing new.
     await account.look()
@@ -578,11 +1127,23 @@ describe('what the menu bar is told', () => {
     await account.request({ method: 'GET', path: '/arrangements' })
     assert.deepEqual(heard, [out, signedIn, out, signedIn, out])
   })
+
+  it('hears nothing of a name the account is given, which the page is told at the next look', async () => {
+    const heard = []
+    const account = make({ onChange: (status) => heard.push(status) })
+    await account.signIn(EMAIL, PASSWORD)
+    assert.equal(heard.length, 1)
+
+    rails.state.account = { ...ACCOUNT, name: 'Sam K' }
+    assert.deepEqual((await account.look()).account, { ...ACCOUNT, name: 'Sam K' })
+    // The same person, signed in as before: what the shell knew of them is not about someone else now.
+    assert.equal(heard.length, 1)
+  })
 })
 
 describe('a form', () => {
   it('keeps a name with quotes or line ends in it from breaking out of its header', () => {
-    const { body } = multipart({ uid: 'x' }, { field: 'audio', name: 'a"\r\nX-Evil: 1.wav', type: 'audio/wav', bytes: Uint8Array.from([1]) })
+    const { body } = multipart({ uid: 'x' }, [{ field: 'audio', name: 'a"\r\nX-Evil: 1.wav', type: 'audio/wav', bytes: Uint8Array.from([1]) }])
     assert.equal(body.toString('latin1').includes('X-Evil: 1.wav"\r\nContent-Type'), true)
     assert.equal(/\r\nX-Evil/.test(body.toString('latin1')), false)
   })

@@ -1,9 +1,13 @@
-# Stands in front of every page while EARLY_ACCESS_PASSWORD is set: a browser
-# that has not given the password is sent to the page that asks for it.
+# Stands in front of every page while EARLY_ACCESS_PASSWORD is set, the front
+# door and the landing page among them: a browser that has not given the
+# password is sent to the page that asks for it, and is shown nothing else of
+# the site. One that is signed in is not asked. What stands in front of it is
+# what someone who has no password uses instead of one: the sign-in, an
+# invitation's page, and what the Mac app asks with no browser behind it.
 module EarlyAccessGate
   extend ActiveSupport::Concern
 
-  LOCKED = "Ambient Town is in early access. Reload the page and enter the password."
+  LOCKED = "Ambient Town is in early access. Reload the page and enter the password, or sign in at /session/new."
 
   included do
     before_action :require_early_access
@@ -22,10 +26,17 @@ module EarlyAccessGate
       device_token? ? request_device_sign_in : request_early_access
     end
 
-    # The desktop app has no page to give the password on. It signs in as the
-    # owner instead (DevicesController), which says more than the password does.
+    # The desktop app has no page to give the password on. It signs in to an
+    # account instead (DevicesController), which says more than the password
+    # does, and so does a browser that is signed in.
     def early_access?
-      !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access]) || find_session_by_token.present?
+      !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access]) || find_session_by_token.present? || signed_in_browser?
+    end
+
+    # A site that is its owner's alone keeps the password in front of the
+    # sign-in, so there a browser gives it whoever it is signed in as.
+    def signed_in_browser?
+      !owner_only? && find_session_by_cookie.present?
     end
 
     # A page goes to the one that asks for the password. A fetch has no use for

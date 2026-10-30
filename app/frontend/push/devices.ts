@@ -26,10 +26,16 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import type { AgentHost } from '@/agent/host'
-import { INPUT_TRACK, SYNTH_TRACK, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
+import {
+  INPUT_TRACK,
+  SYNTH_TRACK,
+  addedEffectIndex,
+  freshDeviceId,
+  soundStripOwner,
+} from '@/audio/arrangement-score'
 import { describeFactoryDevice } from '@/audio/factory'
 import { STRIP_LEVEL_MAX, liveControl, type LiveControlId } from '@/audio/live-controls'
-import { brushTrackName, type LiveEngine } from '@/audio/live-engine'
+import type { LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import { CHANNEL_FITS, effectRows } from '@/pages/live/effect-picker'
 import { currentPreset } from '@/pages/live/instrument-presets'
@@ -100,7 +106,11 @@ function deviceParam(engine: LiveEngine, device: Device, key: string, name: stri
       const raw = denormalizeParam(spec, unit)
       const value = choice ? Math.round(raw) : raw
       if (id === undefined) device.setParam(name, value)
-      else engine.arbiter.apply({ type: 'device.setParam', device: id, param: name, value }, { gesture })
+      // An effect taken out with a finger still on its encoder (Delete, an undo) has nothing left to
+      // write to, and the arrangement refuses the edit by throwing.
+      else if (findDevice(engine.arbiter.score, id)) {
+        engine.arbiter.apply({ type: 'device.setParam', device: id, param: name, value }, { gesture })
+      }
     },
     ...(choice ? { steps: Math.round(spec.max - spec.min) + 1 } : {}),
     ...(target
@@ -220,7 +230,8 @@ const LEVEL_MAX = STRIP_LEVEL_MAX
 
 /** The level or pan of one painted sound: its row in the mixer. */
 export function soundParam(engine: LiveEngine, sampleId: number, param: 'level' | 'pan'): PushParam {
-  const owner = brushTrackName(sampleId)
+  // The channel the sound plays through, as it stands when the row is drawn.
+  const owner = soundStripOwner(engine.arbiter.score, sampleId)
   const target: ParamTarget = { kind: 'strip', owner, param }
   const strip = () => findStripHost(engine.arbiter.score, owner)?.strip
   const value = () => strip()?.[param] ?? (param === 'level' ? 1 : 0)
@@ -248,7 +259,7 @@ export function soundParam(engine: LiveEngine, sampleId: number, param: 'level' 
 
 /** Mute or solo of one painted sound, as the mixer row's buttons. */
 export function toggleSound(engine: LiveEngine, sampleId: number, what: 'mute' | 'solo'): void {
-  const owner = brushTrackName(sampleId)
+  const owner = soundStripOwner(engine.arbiter.score, sampleId)
   const strip = findStripHost(engine.arbiter.score, owner)?.strip
   if (!strip) return
   engine.arbiter.apply(
@@ -261,7 +272,7 @@ export function toggleSound(engine: LiveEngine, sampleId: number, what: 'mute' |
 
 /** The mixer row of one painted sound as the arrangement has it. */
 export function soundMix(engine: LiveEngine, sampleId: number): { mute: boolean; solo: boolean } {
-  const strip = findStripHost(engine.arbiter.score, brushTrackName(sampleId))?.strip
+  const strip = findStripHost(engine.arbiter.score, soundStripOwner(engine.arbiter.score, sampleId))?.strip
   return { mute: strip?.mute ?? false, solo: strip?.solo ?? false }
 }
 
@@ -326,16 +337,7 @@ export function channelDevices(page: AgentHost, channel: DeviceChannel): PushDev
     case 'master':
       return [
         { key: 'master:gain', title: 'Master', params: [controlParam(page, 'master.gain')] },
-        {
-          key: 'master:reverb',
-          title: 'Reverb',
-          params: [
-            controlParam(page, 'reverb.mix'),
-            controlParam(page, 'reverb.decay'),
-            controlParam(page, 'reverb.damping'),
-            controlParam(page, 'reverb.predelayMs'),
-          ],
-        },
+        // The plate is one of the effects, with a page of its own like any of them.
         ...effects,
       ]
   }
@@ -379,7 +381,11 @@ function channelOwner(page: AgentHost, channel: DeviceChannel): string | null {
   const sound = page.state().activeSound
   if (channel === 'sound' && !sound) return null
   const owner =
-    channel === 'instrument' ? SYNTH_TRACK : channel === 'input' ? INPUT_TRACK : brushTrackName(sound!.sampleId)
+    channel === 'instrument'
+      ? SYNTH_TRACK
+      : channel === 'input'
+        ? INPUT_TRACK
+        : soundStripOwner(engine.arbiter.score, sound!.sampleId)
   return findStripHost(engine.arbiter.score, owner) ? owner : null
 }
 

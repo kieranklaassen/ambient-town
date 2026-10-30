@@ -107,9 +107,9 @@ export const CONNECTION_PATH = '/soundcloud/connection'
 const DRAFT_PATH = '/soundcloud/draft'
 const UPLOADS_PATH = '/soundcloud/uploads'
 
-const text = (value: unknown): string => (typeof value === 'string' ? value : '')
-const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
-const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+export const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+export const textOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null)
+export const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 const words = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
 

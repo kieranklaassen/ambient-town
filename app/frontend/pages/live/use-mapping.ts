@@ -15,6 +15,7 @@ import { useControlSurface } from '@kieranklaassen/live-mix/react'
 
 import { isTypingTarget } from './keymap'
 import {
+  MAP_LABELS_STORAGE_KEY,
   fallbackTargetLabel,
   mappableKeyCode,
   markerJumpAction,
@@ -24,14 +25,14 @@ import {
   type MapTarget,
 } from './map-targets'
 
-// Key Map and MIDI Map, as Ableton Live has them. In a map mode a click on a
+// Key Map and MIDI Map. In a map mode a click on a
 // control picks it instead of working it, and the next key pressed (Key Map)
 // or the next thing moved on a controller (MIDI Map) is given to it. Out of
 // the mode, a key that was given to something does that and nothing else: it
 // is no longer its shortcut, and no longer a note of the computer keyboard.
 //
 // The keys and the controllers are two tables (two control surfaces over one
-// engine), because a control may have one of each, as in Live.
+// engine), because a control may have one of each.
 
 export interface MapSelection extends MapTarget {
   /** `controlTargetKey(target)`. */
@@ -51,6 +52,8 @@ export interface MappingModel {
   table: (kind: MapKind) => MappingTable
   /** What a control is called in the list: as it was called when it was picked, else by what it is. */
   labelFor: (target: ControlTarget) => string
+  /** Keeps what a control is called, so it can be named while it is not on the page. */
+  remember: (target: MapTarget) => void
   enter: (kind: MapKind) => void
   leave: () => void
   /** The mode's key and its header cell: into the mode, or out of it again. */
@@ -68,6 +71,12 @@ export interface MappingModel {
    * mapped key doing what it was given).
    */
   takeKey: (event: KeyboardEvent) => boolean
+  /**
+   * Every key coming up goes through here: a mapped key says so to its
+   * surface, which is how a button that is held down by a key (Freeze) hears
+   * that it was let go (`map-holds.ts`).
+   */
+  liftKey: (event: KeyboardEvent) => void
 }
 
 interface UseMappingOptions {
@@ -90,6 +99,15 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
   const [mode, setMode] = useState<MapKind | null>(null)
   const [selected, setSelected] = useState<MapSelection | null>(null)
   const [labels, setLabels] = useState(() => readMapLabels(storage))
+  // Another tab of the app keeps the same names, and each writes all it knows: one that did not hear of
+  // a name given there would not show it, and would write over it with the next one given here.
+  useEffect(() => {
+    const heard = (event: StorageEvent) => {
+      if (event.key === MAP_LABELS_STORAGE_KEY || event.key === null) setLabels(readMapLabels(storage))
+    }
+    window.addEventListener('storage', heard)
+    return () => window.removeEventListener('storage', heard)
+  }, [storage])
 
   // The key handler is one listener for the page's life: it reads these as they stand.
   const modeRef = useRef(mode)
@@ -176,6 +194,16 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
 
   const clear = useCallback((kind: MapKind) => surface(kind).clear(), [surface])
 
+  // In MIDI Map the picked control waits for the controller whenever it has none: its controller taken off
+  // (the × of its row, Clear all, a tool, another tab of the app) leaves it armed, as Delete does. Left idle
+  // it would still be marked as waiting in its row, and be called mapped in the line over the list. Whoever
+  // takes the controller off, the table says so, and that is what is gone by.
+  useEffect(() => {
+    const picked = selectedRef.current
+    if (mode !== 'midi' || !picked || learning !== null || mappingFor(midiTable, picked.key)) return
+    midi.beginLearn(picked.target, { inferMode: true })
+  }, [mode, midiTable, learning, midi])
+
   const mapDigitsToMarkers = useCallback(() => {
     for (let number = 1; number <= 9; number += 1) {
       map(
@@ -226,6 +254,15 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
     [keys, midi, leave, map, surface],
   )
 
+  const liftKey = useCallback(
+    (event: KeyboardEvent) => {
+      // Whatever has the keys by now (a field, a sheet that opened meanwhile): a key that went down as the mapping's comes up as the mapping's.
+      const lift = triggerEvent({ kind: 'key', code: event.code }, false)
+      if (isMapped(keys.table, lift)) keys.handle(lift)
+    },
+    [keys],
+  )
+
   return useMemo<MappingModel>(
     () => ({
       mode,
@@ -235,6 +272,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       waiting: learning !== null,
       table: (kind) => (kind === 'key' ? keyTable : midiTable),
       labelFor: (target) => labels[controlTargetKey(target)] ?? fallbackTargetLabel(target),
+      remember,
       enter,
       leave,
       toggle,
@@ -244,6 +282,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       clear,
       mapDigitsToMarkers,
       takeKey,
+      liftKey,
     }),
     [
       mode,
@@ -252,6 +291,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       midiTable,
       learning,
       labels,
+      remember,
       enter,
       leave,
       toggle,
@@ -261,6 +301,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       clear,
       mapDigitsToMarkers,
       takeKey,
+      liftKey,
     ],
   )
 }

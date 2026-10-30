@@ -6,15 +6,23 @@
 import { describe, expect, it } from 'vitest'
 
 import type { DeviceDescriptor, Patch, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
-import { FACTORY_PEAK_DB, SAMPLE_DEVICE_IDS, peakOf } from '@kieranklaassen/live-mix/dsp'
+import {
+  FACTORY_PEAK_DB,
+  SAMPLE_DEVICE_IDS,
+  generateSound,
+  peakOf,
+  renderGeneratedSound,
+} from '@kieranklaassen/live-mix/dsp'
 
 import { compileFromDisk } from '@/agent/testing'
 
 import { describeFactoryDevice } from './factory'
+import { generatedRecipe, recipeInKey } from './generated-sounds'
 import { BUILT_IN_INSTRUMENT } from './live-engine'
 import {
   MADE_DEFAULT_PEAK_DB,
   checkPatch,
+  generatedChordRoot,
   measureLevel,
   playsSample,
   renderMadeSound,
@@ -222,7 +230,7 @@ describe('checkPatch', () => {
 
 describe('playsSample', () => {
   it('is true for the instruments that play a loaded sound, and only for them', () => {
-    expect([...SAMPLE_DEVICE_IDS].sort()).toEqual(['grain-synth', 'sampler'])
+    expect([...SAMPLE_DEVICE_IDS].sort()).toEqual(['grain-synth', 'sampler', 'zone-sampler'])
     for (const deviceId of SAMPLE_DEVICE_IDS) expect(playsSample({ instrument: { deviceId } })).toBe(true)
     expect(playsSample({ instrument: { deviceId: BUILT_IN_INSTRUMENT } })).toBe(false)
     expect(playsSample({ instrument: { deviceId: 'string-machine' } })).toBe(false)
@@ -409,5 +417,41 @@ describe('renderMadeSound', () => {
     const pending = renderMadeSound(sound({ durationSec: 30 }), { ...context, signal: controller.signal })
     controller.abort()
     await expect(pending).rejects.toThrow()
+  })
+})
+
+describe('a generated sound in a tuning', () => {
+  const C_MAJOR = { root: 0, mode: 'major' } as const
+  const JUST = { tuning: 'just', root: 0 } as const
+
+  it('renders a drone of steady tones as the generator does, tuned and a whole number of cycles in its loop again', async () => {
+    // A drone of steady tones, found by its seed: the third of the first seeds is one.
+    const asked = { seed: 3, kind: 'drone' as const, key: C_MAJOR }
+    const drone = generateSound(asked)
+    expect(drone.steady).toBe(true)
+    const recipe = generatedRecipe(MADE_SAMPLE_ID_BASE + 40, asked, C_MAJOR)
+    const [made, generated, equal, plain] = await Promise.all([
+      renderMadeSound(recipe, { ...context, keyTuning: JUST }),
+      renderGeneratedSound(drone, { ...context, describe: describeFactoryDevice, keyTuning: JUST }),
+      renderMadeSound(recipe, { ...context, keyTuning: { tuning: 'equal', root: 0 } }),
+      renderMadeSound(recipe, context),
+    ])
+    expect(made.channels[0]).toEqual(generated.channels[0])
+    expect(made.channels[0]).not.toEqual(plain.channels[0])
+    // Under Equal it is the render it always was.
+    expect(equal.channels[0]).toEqual(plain.channels[0])
+  })
+
+  it('names the root of the chord it is played on, also where a change of key moved it off the diminished chord', () => {
+    const onIi = generatedRecipe(MADE_SAMPLE_ID_BASE + 41, { seed: 5, kind: 'pad', degree: 1 }, C_MAJOR)
+    expect(generatedChordRoot(onIi)).toBe(2)
+    // In A minor the chord numbered 1 is B diminished: the pad is made again on the D minor chord a third above.
+    const inAMinor = recipeInKey(onIi, { root: 9, mode: 'minor' })!
+    expect(inAMinor.generated).toMatchObject({ degree: 1, key: { root: 9, mode: 'minor' } })
+    expect(generatedChordRoot(inAMinor)).toBe(2)
+    // One asked for on the diminished chord stands on it.
+    const onB = generatedRecipe(MADE_SAMPLE_ID_BASE + 42, { seed: 5, kind: 'pad', degree: 6 }, C_MAJOR)
+    expect(generatedChordRoot(onB)).toBe(11)
+    expect(generatedChordRoot({ ...onIi, generated: undefined })).toBeNull()
   })
 })

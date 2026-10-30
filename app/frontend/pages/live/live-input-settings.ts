@@ -159,6 +159,8 @@ export function takeLatency(input: {
 const MICROPHONE_NOT_ALLOWED = 'The microphone is not allowed on this page.'
 const MICROPHONE_NOT_FOUND = 'No microphone was found.'
 const MICROPHONE_NOT_STARTED = 'The microphone is in use elsewhere or could not be started.'
+/** The browser has no way to ask for one at all: a page not served over https, or a page shown inside another app. */
+export const MICROPHONE_NONE = 'No audio input in this browser.'
 
 /** The browser's names for the ways a microphone is refused. */
 const NOT_ALLOWED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError'])
@@ -168,7 +170,9 @@ const NOT_STARTED = new Set(['NotReadableError', 'AbortError', 'TrackStartError'
 /**
  * Why a microphone could not be opened, in the app's own words: a browser's
  * own text ("Requested device not found") is not written for the person
- * playing. A message the app wrote itself passes through.
+ * playing. A message the app wrote itself passes through. A refusal the app
+ * has no words for keeps the browser's name for it: a picture of the line
+ * then says what it was.
  */
 export function microphoneRefusal(failure: unknown): string {
   const name = failure instanceof Error || failure instanceof DOMException ? failure.name : ''
@@ -176,15 +180,39 @@ export function microphoneRefusal(failure: unknown): string {
   if (NOT_FOUND.has(name)) return MICROPHONE_NOT_FOUND
   if (NOT_STARTED.has(name)) return MICROPHONE_NOT_STARTED
   if (name === 'Error' && failure instanceof Error && failure.message) return failure.message
-  return 'The microphone could not be opened.'
+  return name && name !== 'Error' ? `The microphone could not be opened (${name}).` : 'The microphone could not be opened.'
 }
 
-/** Where the app runs, as far as that decides who allows it a microphone. */
-export type MicrophonePlace = 'browser' | 'frame' | 'desktop'
+/**
+ * Where the app runs, as far as that decides who allows it a microphone.
+ * `touch` is a browser on a phone or a tablet: there is no cell beside the
+ * address to allow it in, the browser asks again once the page is loaded
+ * again, and the device's own settings can refuse the browser altogether.
+ */
+export type MicrophonePlace = 'browser' | 'touch' | 'frame' | 'desktop'
+
+/** A finger works the screen: a phone or a tablet, where the speaker stands beside the microphone. */
+function fingerScreen(page: { matchMedia?: (query: string) => { matches: boolean } }): boolean {
+  try {
+    return page.matchMedia?.('(pointer: coarse)').matches ?? false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether what the app plays is taken to reach its own microphone: on a
+ * phone or a tablet, where nobody can be assumed to wear headphones. The
+ * live input is then asked for with the browser's echo cancelling
+ * (`liveInputConstraints`).
+ */
+export function speakerBesideMicrophone(page: { matchMedia?: (query: string) => { matches: boolean } } = globalThis): boolean {
+  return fingerScreen(page)
+}
 
 /** A page inside another page is given a microphone only if that page passes one on. */
 export function microphonePlace(
-  page: { ambientLiveDesktop?: unknown; self?: unknown; top?: unknown } = globalThis,
+  page: { ambientLiveDesktop?: unknown; self?: unknown; top?: unknown; matchMedia?: (query: string) => { matches: boolean } } = globalThis,
 ): MicrophonePlace {
   if (page.ambientLiveDesktop) return 'desktop'
   try {
@@ -193,19 +221,25 @@ export function microphonePlace(
     // A page that may not look at the one round it is inside one.
     return 'frame'
   }
-  return 'browser'
+  return fingerScreen(page) ? 'touch' : 'browser'
 }
 
 /** What to do about an input that could not be opened. */
-function inputAdvice(reason: string | null, place: MicrophonePlace): string {
+function inputAdvice(reason: string | null, place: MicrophonePlace, again = 'press Record again'): string {
   if (reason === MICROPHONE_NOT_ALLOWED) {
     if (place === 'frame') {
       return 'It is shown inside another page, which does not pass a microphone on: open the app in a tab of its own, or in the desktop app.'
     }
     if (place === 'desktop') {
-      return 'Allow this app under System Settings, Privacy & Security, Microphone, then press Record again.'
+      return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}. In the Mac app, Permissions in Settings, General opens it there.`
     }
-    return 'Allow the microphone for this page in the browser, beside the address, then press Record again.'
+    if (place === 'touch') {
+      return `Load the page again and allow it when asked, or allow this browser the microphone in the device's settings, then ${again}.`
+    }
+    return `Allow the microphone for this page in the browser, beside the address, then ${again}.`
+  }
+  if (reason === MICROPHONE_NONE && place === 'touch') {
+    return 'Open the page in the phone\'s own browser, at an address that begins with https.'
   }
   if (reason === MICROPHONE_NOT_FOUND) {
     return 'Plug an input in or switch it on, then pick it under Device on the Input tab.'
@@ -223,6 +257,23 @@ function inputAdvice(reason: string | null, place: MicrophonePlace): string {
  */
 export function recordRefusal(reason: string | null, place: MicrophonePlace = microphonePlace()): string {
   return `Record needs the live input. ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place)}`
+}
+
+/**
+ * Why Sing was not switched on, when the live input could not be opened for
+ * it: said as Record says it, with the switch to press again.
+ */
+export function singRefusal(reason: string | null, place: MicrophonePlace = microphonePlace()): string {
+  return `Sing listens to the live input. ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place, 'switch Sing on again')}`
+}
+
+/**
+ * Why a way of recording that needs the live input did nothing, when the
+ * input could not be opened for it: `needs` says what it wanted the input
+ * for, `again` the press to make once the input can be had.
+ */
+export function modeInputRefusal(needs: string, again: string, reason: string | null, place: MicrophonePlace = microphonePlace()): string {
+  return `${needs} ${reason ?? 'It could not be opened.'} ${inputAdvice(reason, place, again)}`
 }
 
 /**

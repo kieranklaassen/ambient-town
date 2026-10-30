@@ -10,15 +10,21 @@ import { Stroke, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { levelReadout } from './paint-tools'
 import {
+  clipPhaseSec,
   clipRepeats,
   isClipLooping,
   levelWaveScale,
   passLengthSec,
   passSourceStartSec,
+  soundingPassSec,
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
+import { takesTurns } from './stroke-chords'
+import { stayOf } from './stroke-passes'
+import { wayMoves, wayName, waySentence } from './stroke-ways'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
+import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
 
 /** Hit marks closer together than this blur into a band, so the rest are dropped. */
@@ -40,6 +46,19 @@ interface TimelineClipProps {
   selected: boolean
   /** Left to chance, and the pass that is playing is one it sits out: it is drawn faint. */
   sitsOut?: boolean
+  /** The chord it is on in the pass that is playing, where it takes chords in turn: "F 2/4". */
+  chord?: string
+  /**
+   * How many different passes it has, where it is played from notes: 1 for one that plays the same every pass.
+   * Left out for a stroke of a recording, and for anything drawn as a stroke that is not one yet.
+   */
+  passes?: number
+  /** Which of its different passes sounds in the pass that is playing, from 0. */
+  passOn?: number
+  /** The wave of its next different pass, once that audio is read. */
+  nextPeaks?: WaveformPeaks | null
+  /** The visuals linked to it, by name: "Dot globe", or "Dot globe, Trails". */
+  visual?: string
   cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
@@ -110,18 +129,59 @@ export function gainTag(rows: number, gainDb = 0): string | null {
   return `${db > 0 ? '+' : ''}${db} dB`
 }
 
+/** The part of a sound's wave one pass of a stroke shows, or null where there is none to show. */
+function onePass(peaks: WaveformPeaks | null, fromSec: number, lengthSec: number, sourceDurationSec: number | null): WaveformPeaks | null {
+  if (!peaks || sourceDurationSec == null) return null
+  const sliced = slicePeaks(peaks, fromSec, lengthSec, sourceDurationSec)
+  return sliced.min.length === 0 ? null : sliced
+}
+
+/** What a stroke with one pip says of it. */
+export const PLAYS_THE_SAME = 'One pip: it plays the same every pass.'
+
+/** What a stroke with `count` different passes says of its pips and the line behind its wave. */
+export function passesDiffer(count: number): string {
+  return `It has ${count} different passes: the lit pip is the one sounding, the thin line the next.`
+}
+
 /**
  * What the marks on a stroke mean, for the info view: a sentence for each
  * thing it shows that not every stroke does. Empty for a plain stroke.
  */
 export function strokeNotes(
   clip: SampleRegion,
-  { crossfade = false, bpm = null }: { crossfade?: boolean; bpm?: number | null } = {},
+  { crossfade = false, bpm = null, passes }: { crossfade?: boolean; bpm?: number | null; passes?: number } = {},
 ): string {
   const notes: string[] = []
   if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
   if (clip.reversed) notes.push('It plays backwards.')
-  if (isClipLooping(clip)) notes.push('It is longer than its sound, so it repeats it.')
+  const stays = stayOf(clip) !== undefined
+  const turns = takesTurns(clip)
+  if (clip.chords) {
+    notes.push(
+      turns
+        ? stays
+          ? `It has ${clip.chords.steps.length} chords to take in turn and stays on one of them, on every pass; its tag says which. Stay in its menu (a right-click, or a finger held on it) lets it move again.`
+          : `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click, or a finger held on it, sets them.`
+        : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
+    )
+  }
+  const ways = wayMoves(clip)
+  if (stays && ways) {
+    notes.push('It stays on one of the different passes of its way, on every pass; its tag says which. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
+  } else if (stays && !turns) {
+    notes.push('It is left to chance and stays: it sounds on every pass. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
+  }
+  if (clip.way) notes.push(`${waySentence(clip)} Way in its menu (a right-click, or a finger held on it) sets it.`)
+  // Its pips, in words too: a stroke too low or too short for them still says what it is.
+  if (passes !== undefined) notes.push(passes > 1 ? passesDiffer(passes) : PLAYS_THE_SAME)
+  if (isClipLooping(clip)) {
+    notes.push(
+      clipPhaseSec(clip) > 0
+        ? 'It begins partway into a repeat of its sound, and comes round to the top of it.'
+        : 'It is longer than its sound, so it repeats it.',
+    )
+  }
   if (crossfade) notes.push('It crossfades with a stroke it overlaps.')
   if (bpm !== null) notes.push(`${bpm} bpm is the tempo found in its sound.`)
   const gain = gainTag(clip.rows, clip.gainDb)
@@ -145,6 +205,11 @@ export default memo(function TimelineClip({
   rowPx,
   selected,
   sitsOut = false,
+  chord,
+  passes,
+  passOn,
+  nextPeaks = null,
+  visual,
   cursor,
   onPointerDown,
   onPointerMove,
@@ -159,30 +224,43 @@ export default memo(function TimelineClip({
   const repeats = clipRepeats(clip)
   // Where in the source one pass lies; the stroke draws it mirrored when reversed.
   const from = passSourceStartSec(clip) ?? clip.offsetSec
+  // How much of a pass it plays: all of it once it repeats, however long the stroke is.
+  const audible = soundingPassSec(clip) ?? clip.durationSec
+  // How far into that pass it begins, as a share of it: the piece after a cut inside a repeat.
+  const phase = pass != null && isClipLooping(clip) ? clipPhaseSec(clip) / pass : 0
 
   // One pass of the audible slice, so a trim reveals a different part of the wave.
-  const passPeaks = useMemo(() => {
-    if (!peaks || clip.sourceDurationSec == null) return null
-    const audible = Math.min(clip.durationSec, pass ?? clip.durationSec)
-    const sliced = slicePeaks(peaks, from, audible, clip.sourceDurationSec)
-    return sliced.min.length === 0 ? null : sliced
-  }, [peaks, from, clip.durationSec, clip.sourceDurationSec, pass])
+  const passPeaks = useMemo(() => onePass(peaks, from, audible, clip.sourceDurationSec), [peaks, from, audible, clip.sourceDurationSec])
+
+  // The same slice of the next pass: every turn of a stroke is audio of its sound's length.
+  const nextPass = useMemo(() => onePass(nextPeaks, from, audible, clip.sourceDurationSec), [nextPeaks, from, audible, clip.sourceDurationSec])
 
   const hits = useMemo(() => {
     if (!analysis || pass == null) return undefined
-    const audible = Math.min(clip.durationSec, pass)
     return passHits(analysis.onsetsSec, from, audible, audible * pxPerSec)
-  }, [analysis, from, clip.durationSec, pass, pxPerSec])
+  }, [analysis, from, audible, pass, pxPerSec])
+
+  // The tempo found in its sound. A sound that keeps time says none: it is at the piece's.
+  const bpm = shownBpm(clip.sampleId, analysis?.tempo)
+  // Kept on one of its passes (stroke-passes.ts): it sounds on every pass, and its tag says what it stays on.
+  const stays = stayOf(clip) !== undefined
+  const way = clip.way ? wayName(clip.way.id) : undefined
 
   const tags = useMemo(() => {
     const list: string[] = []
-    if (analysis?.tempo) list.push(`${Math.round(analysis.tempo.bpm)} bpm`)
+    if (bpm !== null) list.push(`${bpm} bpm`)
     const gain = gainTag(clip.rows, clip.gainDb)
     if (gain) list.push(gain)
-    // A stroke left to chance says how often it sounds.
-    if (clip.chance < 1) list.push(chanceLabel(clip.chance))
+    // A stroke left to chance says how often it sounds, unless it stays: then it sounds on every pass.
+    if (clip.chance < 1 && !stays) list.push(chanceLabel(clip.chance))
+    // One that takes chords in turn says which it is on, and one that stays says that.
+    if (chord) list.push(chord)
+    // One played a way (stroke-ways.ts) names the way.
+    if (way) list.push(way)
+    // One that carries visuals names them.
+    if (visual) list.push(visual)
     return list
-  }, [analysis, clip.rows, clip.gainDb, clip.chance])
+  }, [bpm, clip.rows, clip.gainDb, clip.chance, stays, chord, way, visual])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -194,22 +272,28 @@ export default memo(function TimelineClip({
       data-region={clip.id}
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
+      data-chord={chord}
+      data-way={way}
+      data-passes={passes}
+      data-pass={passes !== undefined && passes > 1 ? (passOn ?? 0) + 1 : undefined}
+      data-visual={visual}
       {...infoProps(
         infoTitle ?? 'Stroke',
         // The marks are the whole stroke's: an entry about one part of it leaves them out.
         infoText(
           info,
           infoTitle === undefined &&
-            strokeNotes(clip, { crossfade, bpm: analysis?.tempo ? Math.round(analysis.tempo.bpm) : null }),
+            strokeNotes(clip, { crossfade, bpm, passes }),
+          infoTitle === undefined && visual && `Linked to it: ${visual}. A visual linked to a stroke shows while the stroke sounds, and goes with it when it is moved, cut or removed.`,
         ),
       )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
         clip.gainDb === 0 ? '' : ` · ${levelReadout(clip.gainDb)}`
       }${
-        clip.chance < 1
+        clip.chance < 1 && !stays
           ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
           : ''
-      }`}
+      }${chord ? (stays ? ` · ${chord}` : ` · on ${chord}`) : ''}${way ? ` · played ${way}` : ''}${visual ? ` · shows ${visual}` : ''}`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}
@@ -231,6 +315,7 @@ export default memo(function TimelineClip({
       kind={analysis?.kind}
       peaks={passPeaks}
       repeats={repeats}
+      phase={phase}
       fadeIn={clip.durationSec > 0 ? fades.fadeInSec / clip.durationSec : 0}
       fadeOut={clip.durationSec > 0 ? fades.fadeOutSec / clip.durationSec : 0}
       crossfade={crossfade}
@@ -242,6 +327,9 @@ export default memo(function TimelineClip({
       // The stroke's own level is how tall its wave stands.
       gain={levelWaveScale(clip.gainDb)}
       tags={tags}
+      turns={passes}
+      turn={passOn}
+      next={nextPass}
     />
   )
 })

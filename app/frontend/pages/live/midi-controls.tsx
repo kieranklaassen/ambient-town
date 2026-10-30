@@ -40,6 +40,8 @@ interface MidiControlsProps {
    * sound every pad twice from here).
    */
   hidePort?: (name: string) => boolean
+  /** How many keyboards and controllers play now: none until MIDI is connected. What the Play block says of MIDI. */
+  onInputsChange?: (count: number) => void
   /** Rendered under the input picker once MIDI is connected (the mapping table). */
   children?: ReactNode
 }
@@ -160,6 +162,7 @@ export default function MidiControls({
   onKeep,
   storage = null,
   hidePort,
+  onInputsChange,
   children,
 }: MidiControlsProps) {
   const [status, setStatus] = useState<MidiStatus>(() =>
@@ -184,6 +187,8 @@ export default function MidiControls({
   const awayRef = useRef<string | null>(null)
   const mountedRef = useRef(true)
   const refreshInputsRef = useRef<(access: MIDIAccess) => void>(() => {})
+  /** What is hidden now: the browser can take a while to hand MIDI over, and a Push can be connected meanwhile. */
+  const hidePortRef = useRef(hidePort)
 
   useEffect(() => {
     surfaceRef.current = surface
@@ -192,6 +197,19 @@ export default function MidiControls({
     onSustainRef.current = onSustain
     onKeepRef.current = onKeep
   }, [surface, onNoteOn, onNoteOff, onSustain, onKeep])
+
+  // Those that are listened to: every one with All inputs, the picked one while it is there, none with None.
+  const playing =
+    status.kind !== 'ready'
+      ? 0
+      : selectedId === ALL_INPUTS
+        ? inputs.length
+        : inputs.some((input) => input.id === selectedId)
+          ? 1
+          : 0
+  useEffect(() => {
+    onInputsChange?.(playing)
+  }, [onInputsChange, playing])
 
   const pedalDown = useCallback(() => [...holdsRef.current.values()].some((held) => held.pedal), [])
 
@@ -402,9 +420,10 @@ export default function MidiControls({
 
   useEffect(() => {
     refreshInputsRef.current = refreshInputs
+    hidePortRef.current = hidePort
     // What is hidden changed: a port that went is let go of, one that came back is offered.
     if (accessRef.current) refreshInputs(accessRef.current)
-  }, [refreshInputs])
+  }, [refreshInputs, hidePort])
 
   useEffect(() => {
     mountedRef.current = true
@@ -434,9 +453,10 @@ export default function MidiControls({
         if (!mountedRef.current || accessRef.current !== access) return
         refreshInputsRef.current(access)
       })
-      refreshInputs(access)
+      // Not the ones this press was made with: what is hidden may have changed while the browser was asked.
+      refreshInputsRef.current(access)
       setStatus({ kind: 'ready' })
-      const listed = listInputs(access, hidePort)
+      const listed = listInputs(access, hidePortRef.current)
       const wanted = readStored(storage).input
       const named = listed.find((entry) => entry.name === wanted)
       if (wanted === '') {
@@ -509,7 +529,7 @@ export default function MidiControls({
     'MIDI input',
     infoText(
       'Which keyboard plays the instrument. All inputs listens to whatever is plugged in, now or later; one name listens to that keyboard alone; None to nothing. The choice is kept for the next visit.',
-      hidePort && 'A Push connected in its own block is left out of this list, so its pads are not played twice.',
+      hidePort && 'A Push connected in its own part of this sheet is left out of this list, so its pads are not played twice.',
     ),
   )
 

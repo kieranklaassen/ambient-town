@@ -6,6 +6,7 @@
 // the eraser drops it. Either answer is kept in a short list, so the agent
 // that proposed can read what the person made of it.
 
+import { keepsTime } from '@/audio/factory-sounds'
 import { beatSecAt, roundBeat } from '@/audio/tempo'
 import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
@@ -107,6 +108,23 @@ export class Proposals {
     return taken
   }
 
+  /**
+   * Keeps the ghosts among `ids` that are on a piece `loopSec` long
+   * (`proposalOnField`), each as it was proposed. One that starts at the end
+   * or past it is not answered: it waits for a longer piece or a drop.
+   */
+  keep(ids: Iterable<string>, by: ProposalAnswerer, loopSec: number): Proposal[] {
+    const named = new Set(ids)
+    const onField = this.current.waiting.filter(
+      (proposal) => named.has(proposal.id) && proposalOnField(proposal, loopSec),
+    )
+    return this.answer(
+      onField.map((proposal) => proposal.id),
+      'kept',
+      by,
+    )
+  }
+
   /** A sound was decoded: its ghosts take its real length, as its strokes do. */
   sourceLoaded(sampleId: number, durationSec: number): void {
     let changed = false
@@ -118,17 +136,32 @@ export class Proposals {
     if (changed) this.set({ ...this.current, waiting })
   }
 
-  /** The field's tempo changed: a ghost stays on its beat, as a stroke does. */
+  /**
+   * The field's tempo changed: a ghost stays on its beat, as a stroke does,
+   * and one of a sound that keeps time is as many beats long as it was, as a
+   * stroke of it is (`Arrangement.setTempo`).
+   */
   tempoChanged(fromBpm: number, toBpm: number): void {
     if (fromBpm === toBpm || this.current.waiting.length === 0) return
     const beat = beatSecAt(toBpm)
-    const waiting = this.current.waiting.map((proposal) => ({
-      ...proposal,
-      stroke: {
-        ...proposal.stroke,
-        startSec: roundBeat(proposal.stroke.startSec / beatSecAt(fromBpm)) * beat,
-      },
-    }))
+    const by = fromBpm / toBpm
+    const waiting = this.current.waiting.map((proposal) => {
+      const { stroke } = proposal
+      const timed = keepsTime(stroke.sampleId)
+        ? {
+            durationSec: stroke.durationSec * by,
+            offsetSec: stroke.offsetSec * by,
+            ...(stroke.phaseSec !== undefined ? { phaseSec: stroke.phaseSec * by } : {}),
+            fadeInSec: stroke.fadeInSec * by,
+            fadeOutSec: stroke.fadeOutSec * by,
+            sourceDurationSec: stroke.sourceDurationSec == null ? stroke.sourceDurationSec : stroke.sourceDurationSec * by,
+          }
+        : {}
+      return {
+        ...proposal,
+        stroke: { ...stroke, ...timed, startSec: roundBeat(stroke.startSec / beatSecAt(fromBpm)) * beat },
+      }
+    })
     this.set({ ...this.current, waiting })
   }
 
@@ -165,6 +198,19 @@ export class Proposals {
   }
 }
 
+/**
+ * Whether a ghost is on the field while the piece is `loopSec` long: it is
+ * when it starts before the end. One that starts on the field and runs over
+ * the end is on it whole, as a stroke is that a faster tempo left ringing
+ * past the end (`Arrangement.setTempo`): kept, it is the stroke that was
+ * proposed, tail and fade out and all. As with a sketch, a shorter piece
+ * loses nothing of a ghost that starts past its end: made longer again, the
+ * piece has it as it was proposed.
+ */
+export function proposalOnField(proposal: Proposal, loopSec: number): boolean {
+  return proposal.stroke.startSec < loopSec
+}
+
 /** The ghost under a point of the field: the one drawn on top when several are. */
 export function proposalAt(waiting: readonly Proposal[], sec: number, row: number): Proposal | null {
   for (let index = waiting.length - 1; index >= 0; index -= 1) {
@@ -197,9 +243,18 @@ export function proposalsUnderErase(
   )
 }
 
-/** What the toolbar says while ghosts wait: "3 proposed". */
-export function proposedLabel(count: number): string {
-  return `${count} proposed`
+/**
+ * What the toolbar says while ghosts wait: "3 proposed". The ones a piece made
+ * shorter left past its end are not on the field, so the count says how many
+ * of its ghosts those are: "3 proposed, 1 past the end".
+ */
+export function proposedLabel(count: number, pastEnd = 0): string {
+  return pastEnd > 0 ? `${count} proposed, ${pastEnd} past the end` : `${count} proposed`
+}
+
+/** How many of the waiting ghosts start past the end of a piece `loopSec` long (`proposalOnField`). */
+export function proposalsPastEnd(waiting: readonly Proposal[], loopSec: number): number {
+  return waiting.filter((proposal) => !proposalOnField(proposal, loopSec)).length
 }
 
 /** The hint line over a ghost: who proposed it, why, and what the tool in hand does to it. */

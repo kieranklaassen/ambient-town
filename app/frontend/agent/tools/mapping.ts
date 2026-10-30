@@ -59,15 +59,19 @@ export function describeMap(host: AgentHost, options: { controls?: boolean } = {
 
 /**
  * The control a tool was told by its id: one on the page now, a marker, a
- * control of the performance, or one that is mapped already. The page lists
+ * control of the performance, or one that is mapped already (to a key, a
+ * controller or the voice). The page lists
  * the first scenes and cues of a performance; a key or a pad can be given to
  * any place up to the last one there is an action for.
  */
-function findControl(host: AgentHost, control: string): MapTarget {
+export function findControl(host: AgentHost, control: string): MapTarget {
   const known =
     host.mapTargets().find((item) => controlTargetKey(item.target) === control) ??
     performMapTargets(PERFORM_PLACES).find((item) => controlTargetKey(item.target) === control)
   if (known) return known
+  // A knob the voice moves (map_voice) is named as it was when it was given to it.
+  const moved = host.state().sing.moves.find((move) => move.key === control)
+  if (moved) return { target: moved.target, label: moved.label }
   for (const table of [host.keySurface.table, host.surface.table]) {
     const mapping = table.find((entry) => controlTargetKey(entry.target) === control)
     if (mapping) return { target: mapping.target, label: host.mapLabel(mapping.target) }
@@ -86,7 +90,7 @@ export function keyCodeFrom(key: string): string {
 
 const KIND = choice('Which map: the computer keyboard or the MIDI controllers.', ['key', 'midi'])
 const CONTROL = string(
-  'The control, by the id get_map gives it: "action:marker.jump.3" (marker 3), "action:ui:transport-loop" (a button), "strip:synth:level", "device:<id>:<parameter>", "action:perform.scene.2" (the second scene of the performance), "action:perform.cue.1", "action:perform.reset", "macro:perform.energy" (a dial: energy, space or tone).',
+  'The control, by the id get_map gives it: "action:marker.jump.3" (marker 3), "action:ui:transport-loop" (a button), "strip:synth:level", "device:<id>:<parameter>", "action:perform.scene.2" (the second scene of the performance), "action:perform.cue.1", "action:perform.reset", "macro:perform.energy" (a dial: energy, space or tone), "action:freeze.hold" (the Freeze cell, held).',
 )
 
 export const mappingTools: AgentTool[] = [
@@ -94,7 +98,7 @@ export const mappingTools: AgentTool[] = [
     name: 'get_map',
     title: 'Read the key and MIDI maps',
     description:
-      'Which key of the computer keyboard and which controller knob, fader or pad is given to which control, and whether Key Map or MIDI Map mode is on. With controls: true it also lists everything that can be mapped now: every button and mappable knob on the page as it stands (a control in a view that is not showing is not listed), the markers, which can be mapped before they are set, and the controls of the performance (get_perform), which work whatever the bottom bar shows: a scene and a cue by their place in the row, Reset, and the Energy, Space and Tone dials. A mapped key is no longer its shortcut or its note.',
+      'Which key of the computer keyboard and which controller knob, fader or pad is given to which control, and whether Key Map or MIDI Map mode is on. With controls: true it also lists everything that can be mapped now: every button and mappable knob on the page as it stands (a control in a view that is not showing is not listed), the markers, which can be mapped before they are set, the controls of the performance (get_perform), which work whatever the bottom bar shows: a scene and a cue by their place in the row, Reset, and the Energy, Space and Tone dials, and Freeze, held (action:freeze.hold), which works whatever the Record panel shows. A mapped key is no longer its shortcut or its note.',
     area: 'input',
     input: object({ controls: boolean('Also list every control that can be mapped now.') }),
     readOnly: true,
@@ -104,7 +108,7 @@ export const mappingTools: AgentTool[] = [
     name: 'set_map_mode',
     title: 'Key or MIDI Map mode',
     description:
-      'Turns Key Map mode (Mod+Shift+K, the Key cell) or MIDI Map mode (Mod+M, the MIDI cell) on, or both off, as in Ableton Live. In a mode every mappable control is boxed, a click picks a control instead of working it, and the next key the person presses (Key Map) or the next thing they move on their controller (MIDI Map) is given to it. With pick, a control is picked for them, so they only have to press or move. The mode is for a person learning from their own hands: an agent that knows the key or the message maps it outright with map_control and needs no mode.',
+      'Turns Key Map mode (Mod+Shift+K, the Key cell) or MIDI Map mode (Mod+M, the MIDI cell) on, or both off. In a mode every mappable control is boxed, a click picks a control instead of working it, and the next key the person presses (Key Map) or the next thing they move on their controller (MIDI Map) is given to it. With pick, a control is picked for them, so they only have to press or move. The mode is for a person learning from their own hands: an agent that knows the key or the message maps it outright with map_control and needs no mode.',
     area: 'input',
     input: object(
       {
@@ -129,7 +133,7 @@ export const mappingTools: AgentTool[] = [
     name: 'map_control',
     title: 'Map a key or controller',
     description:
-      'Gives a control a key of the computer keyboard (key: "1", "q", or a KeyboardEvent code such as "Digit1", "KeyQ", "F5", "Space") or a MIDI message (kind cc with a controller number, or note with a note number; channel 1 to 16, or 0 for any): what picking the control in a map mode and pressing the key or moving the controller does. The control is named by its id from get_map. A control has one key and one controller; a key or a controller may be given to several controls. On a button or a marker a press does what a click does; on a switch (mute, solo) it flips it; on a knob or fader a controller sets it, and a key or a pad goes between its two ends. For performing, a key or a pad is given to a scene or a cue by its place in the row ("action:perform.scene.2" goes to whichever scene is second, up to place 16), or to Reset ("action:perform.reset"), and a knob of a controller to a dial ("macro:perform.energy", "macro:perform.space", "macro:perform.tone"). A mapped key stops being a shortcut and a note: mapping "1" takes it from the select tool. Keys with Ctrl, Cmd, Alt or Shift held are never mapped.',
+      'Gives a control a key of the computer keyboard (key: "1", "q", or a KeyboardEvent code such as "Digit1", "KeyQ", "F5", "Space") or a MIDI message (kind cc with a controller number, or note with a note number; channel 1 to 16, or 0 for any): what picking the control in a map mode and pressing the key or moving the controller does. The control is named by its id from get_map. A control has one key and one controller; a key or a controller may be given to several controls. On a button or a marker a press does what a click does; on a switch (mute, solo) it flips it; on a knob or fader a controller sets it, and a key or a pad goes between its two ends. Freeze ("action:freeze.hold") is held, not pressed: it holds the moment for as long as the key, the pad or the pedal is down (a sustain pedal is kind cc, number 64, which then no longer sustains the keys), or with its Latch on from one press to the next. For performing, a key or a pad is given to a scene or a cue by its place in the row ("action:perform.scene.2" goes to whichever scene is second, up to place 16), or to Reset ("action:perform.reset"), and a knob of a controller to a dial ("macro:perform.energy", "macro:perform.space", "macro:perform.tone"). A mapped key stops being a shortcut and a note: mapping "1" takes it from the select tool. Keys with Ctrl, Cmd, Alt or Shift held are never mapped.',
     area: 'input',
     input: object(
       {

@@ -18,14 +18,17 @@ import { AGENT_AUTHOR, type Patch, type PlanarAudio } from '@kieranklaassen/live
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { FACTORY_CHAIN_CATEGORIES, FACTORY_PRESET_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 
-import { CHAINS, PRESETS, SINE_PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
-import { PACKS, PACK_PRESET_COUNT, loadPacks, packPresets } from '@/audio/factory-packs'
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { CHAINS, PRESETS, SINE_PRESETS, chainById, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
+import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { soundFamily } from '@/audio/families'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import {
   ALL_PACKS,
   CHAIN_GROUPS_FOR,
+  CHAIN_PACK_STORAGE_KEY,
   ChainBrowser,
   FACTORY_ONLY,
   FACTORY_SAMPLE_ITEMS,
@@ -36,7 +39,7 @@ import {
 import PatchBrowser, { ROWS_AT_A_TIME, ROWS_FOUND_AT_FIRST, groupPatches, patchSearchable, type PatchRow } from '@/pages/live/patch-browser'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, chainKey, resetPickPrefs, sampleKey, soundKey } from '@/pages/live/pick-prefs'
 import { searchScore } from '@/pages/live/pick-search'
-import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-browser'
+import SampleBrowser, { formatLength, groupByKind, sampleGroupOf } from '@/pages/live/sample-browser'
 import type { Renders } from '@/audio/renders'
 import { chainTargetKey, useFactory } from '@/pages/live/use-factory'
 import { useFactoryPreview, type FactoryPreview } from '@/pages/live/use-factory-preview'
@@ -50,21 +53,29 @@ vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 /** Rows a list of `count` shows before it is scrolled: it draws its first rows and the rest as they are reached. */
 const drawnAtFirst = (count: number) => Math.min(count, ROWS_AT_A_TIME)
 
-// The packs' presets are a script of their own, fetched once: here before any list is drawn.
+// The packs' presets and their chains are scripts of their own, each fetched once: here before any list is drawn.
 beforeAll(async () => {
   await loadPacks()
+  await loadPackChains()
 })
 
-// A list starts on the factory presets alone unless a test chooses otherwise: what most of these are about.
+// A list starts on the factory presets or the factory chains alone unless a test chooses otherwise: what most of these are about.
 beforeEach(() => {
   window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, FACTORY_ONLY)
+  window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, FACTORY_ONLY)
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   // Stars and recent picks are the page's own: each test starts with none.
   window.localStorage.clear()
   resetPickPrefs()
+  // Most tests here draw and read with no wait, so the file ran as one turn
+  // of the event loop: about a minute on a busy machine, in which the test
+  // runner's own messages went unread, and its call back to the runner then
+  // timed out ("Timeout calling onTaskUpdate") with every test passed. A turn
+  // of the loop after each test lets them through.
+  await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
 const patch = (id: string, category: string, name = id, description = `${name} described.`): Patch => ({
@@ -417,6 +428,29 @@ describe('PatchBrowser', () => {
   const chipCount = (id: string) => within(chip(id)).getByTestId('chip-count').textContent
   const ids = () => screen.queryAllByTestId('preset-row').map((item) => item.dataset.patchId)
 
+  it('lists every kind at the end of the line of kinds, for the ones the line has no room to show', () => {
+    setup()
+    const menu = screen.getByTestId('preset-jump-menu') as HTMLSelectElement
+    expect([...menu.options].map((option) => option.textContent)).toEqual(['Every kind', 'Pads · 2', 'Keys · 1'])
+    expect(menu.value).toBe('')
+    expect(menu.getAttribute('data-lm-info-title')).toBe('Every kind')
+
+    // A pick there is a press on that kind's chip.
+    fireEvent.change(menu, { target: { value: 'bank-keys' } })
+    expect(screen.getByTestId('preset-jump-bank-keys').getAttribute('aria-pressed')).toBe('true')
+    expect(ids()).toEqual(['felt'])
+    expect(menu.value).toBe('bank-keys')
+
+    fireEvent.change(menu, { target: { value: '' } })
+    expect(kindCells().every((cell) => cell.getAttribute('aria-pressed') === 'false')).toBe(true)
+    expect(ids()).toEqual(['warm', 'glass', 'felt'])
+
+    // The search, the pack, what narrows the list and the kinds are one head, as the Samples list has.
+    const head = screen.getByTestId('preset-head')
+    for (const id of ['patch-filter', 'preset-scope', 'preset-jump']) expect(within(head).getByTestId(id)).toBeTruthy()
+    expect(within(head).getByRole('group', { name: 'Show only' }).textContent).toContain('Press a kind to see it alone')
+  })
+
   it('has a cell per kind with its count: a click shows that kind alone, another click all again', () => {
     setup()
     expect(kindCounts()).toEqual(['Pads 2', 'Keys 1'])
@@ -627,6 +661,34 @@ describe('PatchBrowser', () => {
     fireEvent.keyDown(list, { key: 'ArrowDown' })
     expect(screen.getAllByTestId('preset-row').find((item) => item.dataset.picked)?.dataset.patchId).toBe(left[0])
     expect(onPreview).not.toHaveBeenCalled()
+  })
+
+  it('hears the picked row on Shift+Return, as Space does, and loads nothing', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      const { onPreview, onLoad, row } = setup({ previewMode: false })
+      const list = screen.getByTestId('preset-list')
+      fireEvent.click(within(row('glass')).getByTestId('preset-pick'))
+      fireEvent.keyDown(list, { key: 'Enter', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onPreview).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'glass' }))
+      // Held down, it is one press; and the page hears neither.
+      fireEvent.keyDown(list, { key: 'Enter', shiftKey: true, repeat: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onLoad).not.toHaveBeenCalled()
+      expect(page).not.toHaveBeenCalled()
+      // Every other shifted key is someone else's: Shift+Space is the transport's, and goes on to the page.
+      fireEvent.keyDown(list, { key: ' ', code: 'Space', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(page).toHaveBeenCalledTimes(1)
+      // On a cell reached with Tab the shifted Return is the cell's own, as its Space is.
+      fireEvent.keyDown(within(row('glass')).getByTestId('preset-star'), { key: 'Enter', shiftKey: true })
+      expect(onPreview).toHaveBeenCalledTimes(1)
+      expect(onLoad).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
   })
 
   it('plays and stops the picked row with Space in the list, loads it with Return, and keeps both from the page', () => {
@@ -840,7 +902,7 @@ describe('PatchBrowser', () => {
     expect(onPreview).toHaveBeenCalledWith(ROWS[1].patch)
   })
 
-  it('has the Preview cell beside the filter where the page holds the setting', () => {
+  it('has the Play on click switch beside the filter where the page holds the setting', () => {
     const without = setup()
     expect(screen.queryByTestId('preview-mode')).toBeNull()
     without.unmount()
@@ -1295,6 +1357,24 @@ describe('the packs in the Presets list', () => {
     expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
   })
 
+  it('offers every preset again in one press while the list is on one pack or on the factory ones', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    render(browser)
+    const every = PRESETS.length + packPresets().length
+    expect(screen.queryByTestId('preset-pack-all')).toBeNull()
+
+    choose(PACKS[0].id)
+    expect(screen.getByTestId('preset-pack-all').textContent).toBe(`All ${every}`)
+    fireEvent.click(screen.getByTestId('preset-pack-all'))
+    expect(chosen().value).toBe(ALL_PACKS)
+    expect(searchBox().placeholder).toBe(`Search ${every} sounds`)
+    expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(ALL_PACKS)
+    expect(screen.queryByTestId('preset-pack-all')).toBeNull()
+
+    choose(FACTORY_ONLY)
+    expect(resolveInfo(screen.getByTestId('preset-pack-all'))?.text).toContain(`${every} in all`)
+  })
+
   it('goes back to every pack when the stored choice is a pack the library no longer has', () => {
     window.localStorage.setItem(PACK_CHOICE_STORAGE_KEY, 'a-pack-that-was')
     render(browser)
@@ -1358,6 +1438,158 @@ describe('the packs in the Presets list', () => {
   }, 30_000)
 })
 
+describe('the packs in the Chains list', () => {
+  const browser = (channel: DeviceChannel = 'instrument', onLoad: (chain: ChainPatch) => void = () => {}) => (
+    <ChainBrowser
+      enabled
+      channel={channel}
+      onChannelChange={() => {}}
+      sound={null}
+      loadedOn={{}}
+      loadingId={null}
+      preview={IDLE_PREVIEW}
+      error={null}
+      onLoad={onLoad}
+      onPreview={() => {}}
+    />
+  )
+  const chosen = () => screen.getByTestId('chain-pack') as HTMLSelectElement
+  const choose = (pack: string) => fireEvent.change(chosen(), { target: { value: pack } })
+  const drawnRows = () => screen.queryAllByTestId('chain-row')
+  const searchBox = () => screen.getByTestId('patch-filter') as HTMLInputElement
+  // The first pack that has chains: which packs have them, and how many, is the library's to change.
+  const pack = CHAIN_PACKS[0]
+  const ofPack = () => packChains().filter((chain) => chain.pack === pack.id)
+
+  it('fetched the chains of every pack that has them, apart from the factory chains, each found by its id', () => {
+    expect(CHAIN_PACKS.length).toBeGreaterThan(0)
+    expect(CHAIN_PACKS).toEqual(PACKS.filter((one) => one.chains > 0))
+    expect(packChains()).toHaveLength(PACK_CHAIN_COUNT)
+    for (const one of PACKS) expect(packChains().filter((chain) => chain.pack === one.id)).toHaveLength(one.chains)
+    const bank = new Set(CHAINS.map((chain) => chain.id))
+    expect(packChains().some((chain) => bank.has(chain.id))).toBe(false)
+    for (const chain of packChains()) expect(chainById(chain.id)).toBe(chain)
+    expect(chainById(CHAINS[0].id)).toBe(CHAINS[0])
+  })
+
+  it('starts on every pack, offers the packs that have chains, counts them all, and draws only the first rows until more are asked for', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    render(browser())
+    const everything = CHAINS.length + PACK_CHAIN_COUNT
+    expect(chosen().value).toBe(ALL_PACKS)
+    // A pack with no chains is not offered.
+    expect([...chosen().options].map((option) => [option.value, option.textContent])).toEqual([
+      [ALL_PACKS, `All packs · ${everything}`],
+      [FACTORY_ONLY, `Factory · ${CHAINS.length}`],
+      ...CHAIN_PACKS.map((one) => [one.id, `${one.name} · ${one.chains}`]),
+    ])
+    expect(searchBox().placeholder).toBe(`Search ${everything} chains`)
+    // The cells count every chain of a kind, drawn or not.
+    const { id, label } = FACTORY_CHAIN_CATEGORIES[0]
+    const ofKind = [...CHAINS, ...packChains()].filter((chain) => chain.category === id).length
+    expect(screen.getByTestId(`chain-jump-bank-${id}`).textContent).toBe(`${label}${ofKind}`)
+
+    expect(drawnRows()).toHaveLength(drawnAtFirst(everything))
+    const rest = screen.getByTestId('chain-rest')
+    expect(rest.textContent).toContain(`${everything - ROWS_AT_A_TIME} more below`)
+    fireEvent.click(rest)
+    expect(drawnRows()).toHaveLength(Math.min(everything, ROWS_AT_A_TIME * 2))
+    // No note while no one pack is chosen.
+    expect(screen.queryByTestId('chain-pack-note')).toBeNull()
+    expect(screen.queryByTestId('chain-packs-waiting')).toBeNull()
+    // The Presets list's choice is its own.
+    expect(screen.getByTestId('chain-packs').dataset.pack).toBe(ALL_PACKS)
+    // jsdom takes a second or two for each few hundred rows it draws.
+  }, 30_000)
+
+  it('narrows to one pack, says what the pack is, and keeps the choice for the next visit under its own key', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    const view = render(browser())
+    const own = ofPack()
+    expect(own).toHaveLength(pack.chains)
+    choose(pack.id)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(own.length))
+    const listed = new Set(own.map((chain) => chain.id))
+    for (const row of drawnRows()) expect(listed.has(row.dataset.patchId!)).toBe(true)
+    expect(screen.getByTestId('chain-pack-note').textContent).toBe(pack.description)
+    expect(searchBox().placeholder).toBe(`Search ${own.length} chains`)
+    expect(screen.getByTestId('chain-packs').dataset.pack).toBe(pack.id)
+    expect(window.localStorage.getItem(CHAIN_PACK_STORAGE_KEY)).toBe(pack.id)
+    // The Presets list keeps the pack it was on.
+    expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
+
+    view.unmount()
+    render(browser())
+    expect(chosen().value).toBe(pack.id)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(own.length))
+
+    choose(FACTORY_ONLY)
+    expect(drawnRows()).toHaveLength(drawnAtFirst(CHAINS.length))
+    expect(searchBox().placeholder).toBe(`Search ${CHAINS.length} chains`)
+    expect(screen.queryByTestId('chain-pack-note')).toBeNull()
+    expect(window.localStorage.getItem(CHAIN_PACK_STORAGE_KEY)).toBe(FACTORY_ONLY)
+  })
+
+  it('goes back to every pack when the stored choice is no pack of the library, or one with no chains', () => {
+    window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, 'a-pack-that-was')
+    const view = render(browser())
+    expect(chosen().value).toBe(ALL_PACKS)
+    view.unmount()
+    // A pack that has presets and no chains, where the library has one, is no choice here either.
+    const without = PACKS.find((one) => one.chains === 0)
+    if (!without) return
+    window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, without.id)
+    render(browser())
+    expect(chosen().value).toBe(ALL_PACKS)
+    expect([...chosen().options].some((option) => option.value === without.id)).toBe(false)
+  })
+
+  it('finds a chain of any pack by its name, by its pack’s name, and says in the footer which pack it is of', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    const onLoad = vi.fn()
+    render(browser('instrument', onLoad))
+    const chain = ofPack()[ofPack().length - 1]
+
+    fireEvent.change(searchBox(), { target: { value: chain.name } })
+    const found = drawnRows().find((row) => row.dataset.patchId === chain.id)!
+    expect(found).toBeDefined()
+    fireEvent.click(within(found).getByTestId('chain-pick'))
+    expect(screen.getByTestId('chain-source').textContent).toBe(`Pack${pack.name}`)
+    // Its effects are spelt out at the foot like those of a factory chain.
+    expect(within(screen.getByTestId('chain-steps')).getAllByText(/./).map((step) => step.textContent)).toEqual(chainSteps(chain))
+    fireEvent.click(screen.getByTestId('chain-load'))
+    expect(onLoad).toHaveBeenCalledWith(chain)
+
+    // A pack's name finds its chains.
+    fireEvent.change(searchBox(), { target: { value: pack.name } })
+    const named = new Set(drawnRows().map((row) => row.dataset.patchId))
+    for (const one of ofPack().slice(0, ROWS_AT_A_TIME)) expect(named.has(one.id)).toBe(true)
+
+    // Inside the one pack every row is of it, and the footer does not repeat it.
+    fireEvent.change(searchBox(), { target: { value: '' } })
+    choose(pack.id)
+    fireEvent.click(within(drawnRows()[0]).getByTestId('chain-pick'))
+    expect(screen.queryByTestId('chain-source')).toBeNull()
+  }, 30_000)
+
+  it('counts the chains that suit the channel across the packs, and says something about every control of the Pack bar', () => {
+    window.localStorage.removeItem(CHAIN_PACK_STORAGE_KEY)
+    const view = render(browser('master'))
+    const everything = CHAINS.length + PACK_CHAIN_COUNT
+    const suits = [...CHAINS, ...packChains()].filter((chain) => CHAIN_GROUPS_FOR.master.includes(chain.category))
+    expect(screen.getByTestId('chain-scope-context').textContent).toBe(`For Master${suits.length}`)
+    expect(chosen().getAttribute('data-lm-info')).toContain(`${everything} in all`)
+    expect(undescribedControls(view.container)).toEqual([])
+    choose(pack.id)
+    expect(chosen().getAttribute('data-lm-info')).toContain(`the ${pack.chains} chains of ${pack.name}`)
+    expect(screen.getByTestId('chain-pack-note').getAttribute('data-lm-info-title')).toBe(pack.name)
+    expect(undescribedControls(view.container)).toEqual([])
+    choose(FACTORY_ONLY)
+    expect(chosen().getAttribute('data-lm-info')).toContain(`the ${CHAINS.length} factory chains alone`)
+    expect(undescribedControls(view.container)).toEqual([])
+  }, 30_000)
+})
+
 describe('PresetBrowser and ChainBrowser', () => {
   it('lists every preset under a category the bank names, with its instrument', () => {
     const onLoad = vi.fn()
@@ -1378,11 +1610,21 @@ describe('PresetBrowser and ChainBrowser', () => {
     const known = new Set(FACTORY_PRESET_CATEGORIES.map((category) => category.label))
     for (const heading of screen.getAllByRole('heading')) expect(known.has(heading.textContent!)).toBe(true)
 
-    const sine = view.container.querySelector<HTMLElement>(`[data-patch-id="${SINE_PRESETS[0].id}"]`)!
+    // The list draws its first rows and the rest as they are reached. The pads alone are more than
+    // those, and the sine's first preset is among the keys: the rows below are drawn until it is there.
+    const reached = (id: string): HTMLElement => {
+      for (;;) {
+        const row = view.container.querySelector<HTMLElement>(`[data-patch-id="${id}"]`)
+        const rest = screen.queryByTestId('preset-rest')
+        if (row || !rest) return row!
+        fireEvent.click(rest)
+      }
+    }
+    const sine = reached(SINE_PRESETS[0].id)
     expect(sine.getAttribute('aria-current')).toBe('true')
     expect(sine.textContent).toContain('Sine')
     const library = PRESETS[SINE_PRESETS.length]
-    const libraryRow = view.container.querySelector<HTMLElement>(`[data-patch-id="${library.id}"]`)!
+    const libraryRow = reached(library.id)
     expect(libraryRow.textContent).toContain(instrumentName(library.instrument.deviceId))
     // A preset is on Keys, and the row says so.
     expect(within(sine).getByTestId('preset-where').textContent).toBe('on Keys')
@@ -1534,9 +1776,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 
     const target = screen.getByTestId('chain-target')
     expect(target.textContent).toBe('OntoKeysStrokesMicMaster')
-    const cells = within(target).getAllByRole('radio')
+    // One choice of the kit's, as the source of the samples is: the lit option is the pressed one.
+    const cells = within(within(target).getByRole('group', { name: 'Onto' })).getAllByRole('button')
     expect(cells.map((cell) => cell.textContent)).toEqual(['Keys', 'Strokes', 'Mic', 'Master'])
-    expect(cells.map((cell) => cell.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+    expect(cells.map((cell) => cell.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false'])
     fireEvent.click(screen.getByTestId('chain-target-master'))
     expect(onChannelChange).toHaveBeenCalledWith('master')
     // Onto Keys, there is no sound to name.
@@ -1619,6 +1862,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   const chainHeadings = () => screen.getAllByRole('heading').map((heading) => heading.textContent)
   const labelOf = (id: string) => FACTORY_CHAIN_CATEGORIES.find((category) => category.id === id)!.label
+  /** The bank holds more chains than a list draws at first: press for the rest until every row is drawn. */
+  const drawEveryRow = () => {
+    for (let rest = screen.queryByTestId('chain-rest'); rest; rest = screen.queryByTestId('chain-rest')) fireEvent.click(rest)
+  }
 
   it('leads the chains with the groups that suit the channel lit in Onto, and hides none', () => {
     for (const channel of ['instrument', 'sound', 'input', 'master'] as const) {
@@ -1631,9 +1878,12 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(chip.textContent).toBe(`For Master${master.length}`)
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chainHeadings()[0]).toBe('Master')
-    expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
     expect(screen.getAllByTestId('chain-row')).toHaveLength(drawnAtFirst(CHAINS.length))
     expect(screen.queryByTestId('chain-more')).toBeNull()
+    // A group that begins past the rows drawn at first has its heading with them, further down.
+    drawEveryRow()
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length)
+    expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
     expect(screen.getByTestId('chain-scope-all').textContent).toBe(`All${CHAINS.length}`)
     expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${CHAINS.length} chains`)
     // The kind cells keep the bank's order and count every group.
@@ -1643,6 +1893,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
     // All puts the list back in the bank's order.
     fireEvent.click(screen.getByTestId('chain-scope-all'))
+    drawEveryRow()
     expect(chainHeadings()).toEqual(FACTORY_CHAIN_CATEGORIES.map((category) => category.label))
   })
 
@@ -1666,7 +1917,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   it('names the action after the channel lit in Onto, and the sound a chain goes onto', () => {
     chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound')
-    expect(screen.getByTestId('chain-target-sound').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('chain-target-sound').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('chain-onto-sound').textContent).toBe('Rain')
     fireEvent.click(screen.getAllByTestId('chain-pick')[0])
     expect(screen.getByTestId('chain-load').textContent).toBe('Load onto Strokes')
@@ -1889,12 +2140,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 describe('SampleBrowser with the factory bank', () => {
   const base = {
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: () => {},
     onStop: () => {},
-    onLocalSamplesChange: () => {},
     brushSampleId: null,
     brushColours: new Map<number, number>(),
     sampleInfo: new Map(),
@@ -1905,9 +2154,10 @@ describe('SampleBrowser with the factory bank', () => {
     render(
       <SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={onPickBrush} />,
     )
-    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-pressed')).toBe('true')
     const rows = screen.getAllByTestId('sample-row')
-    expect(rows).toHaveLength(FACTORY_SAMPLES.length)
+    // The bank is more than a list draws at first; the rest is drawn as the view nears it.
+    expect(rows).toHaveLength(drawnAtFirst(FACTORY_SAMPLES.length))
     const [first] = FACTORY_SAMPLE_ITEMS
     expect(rows[0].textContent).toContain(first.name)
     expect(rows[0].title).toContain(first.description)
@@ -1929,7 +2179,7 @@ describe('SampleBrowser with the factory bank', () => {
     render(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} {...overrides} />)
   const sampleRows = () => screen.getAllByTestId('sample-row')
 
-  it('leads each row with its play cell, which plays without picking the brush', () => {
+  it('leads each row with its play cell, which picks its row and plays it', () => {
     const onPlay = vi.fn()
     const onStop = vi.fn()
     const onPickBrush = vi.fn()
@@ -1944,9 +2194,12 @@ describe('SampleBrowser with the factory bank', () => {
     expect(sounding.getAttribute('aria-label')).toBe('Stop')
     fireEvent.click(idle)
     expect(onPlay).toHaveBeenCalledWith(first)
+    // What is heard is what is picked: the arrow keys go on from that row.
+    expect(onPickBrush).toHaveBeenCalledExactlyOnceWith(first)
     fireEvent.click(sounding)
     expect(onStop).toHaveBeenCalledTimes(1)
-    expect(onPickBrush).not.toHaveBeenCalled()
+    // Stopping a sound picks nothing.
+    expect(onPickBrush).toHaveBeenCalledTimes(1)
     // The row that sounds carries the line, as long as the sound is.
     const line = screen.getByTestId('row-progress')
     expect(sampleRows()[1].contains(line)).toBe(true)
@@ -1992,7 +2245,7 @@ describe('SampleBrowser with the factory bank', () => {
     expect(onPickBrush).toHaveBeenLastCalledWith(second)
     expect(onPlay).toHaveBeenLastCalledWith(second)
     // Walking the list is not painting with each: Recent stays empty.
-    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent0')
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent 0')
     view.rerender(<SampleBrowser {...props} brushSampleId={second.id} playingSampleId={second.id} />)
     fireEvent.keyDown(list, { key: ' ', code: 'Space' })
     expect(onStop).toHaveBeenCalledTimes(1)
@@ -2038,11 +2291,11 @@ describe('SampleBrowser with the factory bank', () => {
     expect(onPlay).not.toHaveBeenCalled()
   })
 
-  it('has the Preview cell beside the filter, lit while it is on', () => {
+  it('has the Play on click switch beside the filter, lit while it is on', () => {
     const onPreviewModeChange = vi.fn()
     const view = factory({ previewMode: true, onPreviewModeChange })
     const cell = () => screen.getByTestId('preview-mode')
-    expect(cell().textContent).toBe('Preview')
+    expect(cell().textContent).toBe('Play on click')
     expect(cell().getAttribute('aria-pressed')).toBe('true')
     expect(cell().title).toContain('a click on a row plays it')
     fireEvent.click(cell())
@@ -2057,18 +2310,27 @@ describe('SampleBrowser with the factory bank', () => {
 
   it('puts the factory sounds under their kind, each header counting its rows and folding', () => {
     factory()
-    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sample.kind)
+    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sampleGroupOf(sample, sample.kind))
     expect(groups.reduce((count, group) => count + group.rows.length, 0)).toBe(FACTORY_SAMPLE_ITEMS.length)
-    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(groups.map((group) => group.label))
-    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(groups.map((group) => String(group.rows.length)))
+    // A head shows once every group before it is drawn whole: the list draws so many rows at first, and the last groups wait past them.
+    const before = (index: number) => groups.slice(0, index).reduce((count, group) => count + group.rows.length, 0)
+    const reached = groups.filter((_, index) => index === 0 || before(index) <= drawnAtFirst(FACTORY_SAMPLE_ITEMS.length))
+    expect(reached.length).toBeGreaterThan(1)
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(reached.map((group) => group.label))
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(reached.map((group) => String(group.rows.length)))
     const search = screen.getByTestId('sample-filter') as HTMLInputElement
     expect(search.placeholder).toBe(`Search ${FACTORY_SAMPLE_ITEMS.length} samples`)
     expect(screen.queryByTestId('sample-count')).toBeNull()
 
     const [first] = screen.getAllByTestId('sample-group')
+    // The first group's rows lead the list until it is folded, and then the next group's do. The count alone
+    // cannot say so: a list draws so many rows at first, and the bank is more than that folded or not.
+    expect(groups[1].rows[0].name).not.toBe(groups[0].rows[0].name)
+    expect(sampleRows()[0].textContent).toContain(groups[0].rows[0].name)
     fireEvent.click(first)
     expect(first.getAttribute('aria-expanded')).toBe('false')
-    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length)
+    expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length))
+    expect(sampleRows()[0].textContent).toContain(groups[1].rows[0].name)
     // A search shows every match, folded or not, as one list with no heads.
     const name = groups[0].rows[0].name
     fireEvent.change(search, { target: { value: name } })
@@ -2078,7 +2340,7 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.getByTestId('sample-count').textContent).toBe(`${sampleRows().length} of ${FACTORY_SAMPLE_ITEMS.length}`)
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(search.value).toBe('')
-    expect(screen.getAllByTestId('sample-group')).toHaveLength(groups.length)
+    expect(screen.getAllByTestId('sample-group')).toHaveLength(reached.length)
   })
 
   const sampleChip = (id: string) => screen.getByTestId(`sample-scope-${id}`) as HTMLButtonElement
@@ -2086,7 +2348,7 @@ describe('SampleBrowser with the factory bank', () => {
 
   it('has a cell per kind of factory sound with its count, dim at none, that narrows the list', () => {
     factory()
-    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sample.kind)
+    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sampleGroupOf(sample, sample.kind))
     const cells = within(screen.getByTestId('sample-kinds')).getAllByRole('button') as HTMLButtonElement[]
     expect(cells.map((cell) => cell.textContent)).toEqual(groups.map((group) => `${group.label}${group.rows.length}`))
 
@@ -2094,7 +2356,7 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(screen.getByTestId(`sample-kind-${other.kind}`))
     expect(sampleNames()).toEqual(other.rows.map((sample) => sample.name))
     fireEvent.click(screen.getByTestId(`sample-kind-${other.kind}`))
-    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length)
+    expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length))
 
     // A name only one sound has leaves the other kinds with nothing: they dim.
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: one.rows[0].name } })
@@ -2105,9 +2367,51 @@ describe('SampleBrowser with the factory bank', () => {
     for (const cell of empty) expect(cell.disabled).toBe(true)
   })
 
+  it('has the drums, the glitches and the basses each in a group and a cell of their own, ahead of their kind', () => {
+    const drums = FACTORY_SAMPLE_ITEMS.filter((sample) => soundFamily(sample.id) === 'drums')
+    const glitch = FACTORY_SAMPLE_ITEMS.filter((sample) => soundFamily(sample.id) === 'glitch')
+    const bass = FACTORY_SAMPLE_ITEMS.filter((sample) => soundFamily(sample.id) === 'bass')
+    // Under the kind alone all three were beat loops, one-shots and drones among the others.
+    expect(drums.some((sample) => sample.kind === 'beat')).toBe(true)
+    expect(bass.some((sample) => sample.kind === 'oneshot')).toBe(true)
+
+    factory({ brushSampleId: drums[0].id })
+    const cell = (kind: string) => screen.getByTestId(`sample-kind-${kind}`)
+    expect(cell('drums').textContent).toBe(`Drums${drums.length}`)
+    expect(cell('glitch').textContent).toBe(`Glitch${glitch.length}`)
+    expect(cell('bass').textContent).toBe(`Bass${bass.length}`)
+    // What is left under Beat loop is no drum, glitch or bass: the pulses.
+    const pulses = FACTORY_SAMPLE_ITEMS.filter((sample) => sample.kind === 'beat' && soundFamily(sample.id) === undefined)
+    expect(cell('beat').textContent).toBe(`Beat loop${pulses.length}`)
+    // Each cell shows its family alone under one head of its name. (A head is drawn once the rows before it are, so the heads are not looked for in the whole list.)
+    for (const [kind, label, rows] of [['glitch', 'Glitch', glitch], ['bass', 'Bass', bass]] as const) {
+      fireEvent.click(cell(kind))
+      expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([label])
+      expect(sampleNames()).toEqual(rows.map((sample) => sample.name))
+      fireEvent.click(cell(kind))
+    }
+
+    // The Drums cell shows the drum loops alone, and each row keeps the mark of its kind.
+    fireEvent.click(cell('drums'))
+    expect(sampleNames()).toEqual(drums.map((sample) => sample.name))
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Drums'])
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual([String(drums.length)])
+    expect(resolveInfo(screen.getAllByTestId('sample-group')[0])?.text).toContain('Drum Kit')
+    // The brush is a drum loop: the foot names its group, as the head over it does.
+    expect(screen.getByTestId('sample-footer').textContent).toContain('Drums ·')
+    fireEvent.click(cell('drums'))
+
+    // "drums" finds them, though no name says so of most; "glitch" and "bass" find theirs.
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'drums' } })
+    expect(sampleNames()).toEqual(expect.arrayContaining(drums.map((sample) => sample.name)))
+    expect(cell('drums').textContent).toBe(`Drums${drums.length}`)
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'glitch' } })
+    expect(sampleNames()).toEqual(expect.arrayContaining(glitch.map((sample) => sample.name)))
+  })
+
   it('stars a local file under its name, since its id is new on every visit', () => {
     const local = [{ id: -1, name: 'rain.wav', url: 'blob:rain' }]
-    const view = render(<SampleBrowser {...base} samples={[]} localSamples={local} localFolderName="Field" onPickBrush={() => {}} />)
+    const view = render(<SampleBrowser {...base} samples={[]} localSamples={local} onPickBrush={() => {}} />)
     fireEvent.click(screen.getByTestId('browser-tab-local'))
     fireEvent.click(within(sampleRows()[0]).getByTestId('sample-star'))
     expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual(['sample:local:rain.wav'])
@@ -2115,7 +2419,7 @@ describe('SampleBrowser with the factory bank', () => {
 
     // The folder opened again: the same file under another id still has its star.
     resetPickPrefs()
-    render(<SampleBrowser {...base} samples={[]} localSamples={[{ id: -7, name: 'other.wav', url: 'blob:o' }, { id: -8, name: 'rain.wav', url: 'blob:r' }]} localFolderName="Field" onPickBrush={() => {}} />)
+    render(<SampleBrowser {...base} samples={[]} localSamples={[{ id: -7, name: 'other.wav', url: 'blob:o' }, { id: -8, name: 'rain.wav', url: 'blob:r' }]} onPickBrush={() => {}} />)
     fireEvent.click(screen.getByTestId('browser-tab-local'))
     expect(sampleRows().map((row) => within(row).getByTestId('sample-star').getAttribute('aria-pressed'))).toEqual(['false', 'true'])
   })
@@ -2173,7 +2477,7 @@ describe('SampleBrowser with the factory bank', () => {
     empty.unmount()
 
     factory({ inPiece: new Set([first.id, third.id]) })
-    expect(sampleChip('context').textContent).toBe('In this piece2')
+    expect(sampleChip('context').textContent).toBe('In this piece 2')
     expect(sampleChip('all').getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('sample-more')).toBeNull()
     fireEvent.click(sampleChip('context'))
@@ -2223,14 +2527,14 @@ describe('SampleBrowser with the factory bank', () => {
     const view = render(
       <SampleBrowser {...base} samples={[{ id: 1, name: 'Mine', url: '/a.wav' }]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} />,
     )
-    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getAllByTestId('sample-row')).toHaveLength(1)
     view.unmount()
 
     render(<SampleBrowser {...base} samples={[]} onPickBrush={() => {}} />)
     expect(screen.queryByTestId('browser-tab-factory')).toBeNull()
     expect(screen.queryByTestId('browser-mode-presets')).toBeNull()
-    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('switches between samples, presets and chains', () => {
@@ -2258,7 +2562,7 @@ describe('SampleBrowser with the factory bank', () => {
 
     // Back on the samples, the source tab is where it was left.
     fireEvent.click(screen.getByTestId('browser-mode-samples'))
-    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('says in the info view what every control does', () => {
@@ -2354,6 +2658,8 @@ describe('useFactoryPreview', () => {
     expect(render.mock.calls[0][0].sampleRate).toBe(44100)
     expect(engine.playPreview).toHaveBeenCalledTimes(1)
     expect(engine.playPreview.mock.calls[0][0]).toBe(audio)
+    // A row heard before it is used: at the preview volume, and it follows it.
+    expect(engine.playPreview.mock.calls[0][2]).toEqual({ atPreviewVolume: true })
     expect(onStart).toHaveBeenCalledTimes(1)
     expect(hook.result.current.previewingId).toBe('warm')
     expect(hook.result.current.renderingId).toBeNull()
@@ -2519,6 +2825,15 @@ describe('useFactory', () => {
     const listeners = new Set<() => void>()
     const renders = new Set<() => void>()
     const effects = new Map<string, string[]>()
+    // Each device as the piece names it: its kind and the first number no device on any channel has.
+    // One put on a channel is a new one; an id is given again once its device is gone.
+    const devices = new Map<string, string[]>()
+    const fresh = (kind: string, taken: Set<string>) => {
+      let n = 1
+      while (taken.has(`${kind}-${n}`)) n += 1
+      taken.add(`${kind}-${n}`)
+      return `${kind}-${n}`
+    }
     const key = (channel: string, sampleId: number | null = null) =>
       channel === 'sound' ? `sound:${sampleId}` : channel
     const engine = {
@@ -2546,9 +2861,23 @@ describe('useFactory', () => {
       }),
       effectIds: (channel: string, sampleId: number | null = null) =>
         effects.get(key(channel, sampleId)) ?? [],
-      /** What the device strip, a load or an undo does to a channel. */
+      effectDeviceIds: (channel: string, sampleId: number | null = null) =>
+        devices.get(key(channel, sampleId)) ?? [],
+      /** What the device strip or a load does to a channel. */
       setEffects(channel: string, ids: string[], sampleId: number | null = null) {
+        const taken = new Set([...devices.values()].flat())
         effects.set(key(channel, sampleId), ids)
+        devices.set(key(channel, sampleId), ids.map((id) => fresh(id, taken)))
+        for (const listener of [...listeners]) listener()
+      },
+      /** What a channel holds, for `putBack`. */
+      held(channel: string, sampleId: number | null = null) {
+        return { ids: effects.get(key(channel, sampleId)) ?? [], devices: devices.get(key(channel, sampleId)) ?? [] }
+      },
+      /** What an undo or a redo does to a channel: the devices it held come back, the same ones. */
+      putBack(channel: string, was: { ids: string[]; devices: string[] }, sampleId: number | null = null) {
+        effects.set(key(channel, sampleId), was.ids)
+        devices.set(key(channel, sampleId), was.devices)
         for (const listener of [...listeners]) listener()
       },
       loadChain: vi.fn(async (channel: string, loaded: Patch, sampleId: number | null = null) => {
@@ -2641,6 +2970,80 @@ describe('useFactory', () => {
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
   })
 
+  it('marks a chain on the Master, where the limiter of the piece stays after it', async () => {
+    const { engine, hook } = setup()
+    const own = chain.effects.map((effect) => effect.deviceId)
+    expect(own).not.toContain(MASTER_LIMITER)
+    // As the engine loads a chain there (`chainOps`): the chain, then the limiter the piece has.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      engine.setEffects(channel, [...loaded.effects.map((effect) => effect.deviceId), MASTER_LIMITER])
+      return true
+    })
+    await act(() => hook.result.current.loadChain(chain))
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
+    expect(hook.result.current.chainId).toBe(chain.id)
+
+    // An effect put in front of the limiter by hand: the chain is no longer what comes before it.
+    act(() => engine.setEffects('master', [...own, 'chorus', MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+
+    // On any other channel a limiter after the chain is an effect that was added to it.
+    await act(() => hook.result.current.loadChain(chain, { channel: 'instrument', sound: null }))
+    expect(hook.result.current.chainsOn).toEqual({ instrument: chain.id })
+    act(() => engine.setEffects('instrument', [...own, MASTER_LIMITER]))
+    expect(hook.result.current.chainsOn).toEqual({})
+  })
+
+  it('unmarks a chain whose load was undone, though the chain that comes back is made of the same effects', async () => {
+    // Two chains of the same effects in the same order: among the packs' chains most have such a twin.
+    const kinds = (patch: Patch) => patch.effects.map((effect) => effect.deviceId)
+    const first = CHAINS.find((one) => CHAINS.some((other) => other !== one && kinds(other).join() === kinds(one).join()))!
+    const second = CHAINS.find((other) => other !== first && kinds(other).join() === kinds(first).join())!
+    const { engine, hook } = setup({ channel: 'input' })
+    await act(() => hook.result.current.loadChain(first))
+    const before = engine.held('input')
+    await act(() => hook.result.current.loadChain(second))
+    const after = engine.held('input')
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // Undo: the first chain's devices are on the channel again, and the second is not loaded anywhere.
+    act(() => engine.putBack('input', before))
+    expect(hook.result.current.chainsOn).toEqual({})
+    // Redo: the second chain's own devices are back.
+    act(() => engine.putBack('input', after))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+
+    // A load undone while the graph was still catching up with it marks nothing new.
+    engine.loadChain.mockImplementationOnce(async (channel: string, loaded: Patch) => {
+      const was = engine.held(channel)
+      engine.setEffects(channel, kinds(loaded))
+      engine.putBack(channel, was)
+      return true
+    })
+    await act(() => hook.result.current.loadChain(first))
+    expect(hook.result.current.chainsOn).toEqual({ input: second.id })
+  })
+
+  it('unmarks a preset whose load was undone, though the preset that comes back is of the same instrument and effects', async () => {
+    const kinds = (patch: Patch) => [patch.instrument!.deviceId, ...patch.effects.map((effect) => effect.deviceId)].join()
+    const first = PRESETS.find(
+      (one) => one.effects.length > 0 && PRESETS.some((other) => other !== one && kinds(other) === kinds(one)),
+    )!
+    const second = PRESETS.find((other) => other !== first && kinds(other) === kinds(first))!
+    const { engine, hook } = setup({ channel: 'instrument' })
+    await act(() => hook.result.current.loadPreset(first))
+    const before = engine.held('instrument')
+    await act(() => hook.result.current.loadPreset(second))
+    const after = engine.held('instrument')
+    expect(hook.result.current.presetId).toBe(second.id)
+
+    // Undo: the first preset's effects are on Keys again, under the same instrument.
+    act(() => engine.putBack('instrument', before))
+    expect(hook.result.current.presetId).toBeNull()
+    act(() => engine.putBack('instrument', after))
+    expect(hook.result.current.presetId).toBe(second.id)
+  })
+
   it('says the effects on a channel one id each, a plug-in whose id has its two-word name in it too', () => {
     const { engine, hook } = setup()
     act(() => engine.setEffects('master', ['native:VST3-Far Room-0a0b-0c0d', 'tape-echo']))
@@ -2661,6 +3064,35 @@ describe('useFactory', () => {
     )
     expect(engine.loadChain).toHaveBeenCalledWith('sound', otherChain, 7, undefined)
     expect(hook.result.current.chainId).toBe(otherChain.id)
+  })
+
+  it('loads one chain at a time, and says whether a load started', async () => {
+    const { engine, hook } = setup()
+    let land = (_loaded: boolean) => {}
+    engine.loadChain.mockImplementationOnce(() => new Promise<boolean>((resolve) => (land = resolve)))
+    let first: Promise<boolean> | undefined
+    act(() => {
+      first = hook.result.current.loadChain(chain)
+    })
+    // Asked for while the first is still loading: it does not start, and its caller is told so.
+    let second: boolean | undefined
+    await act(async () => {
+      second = await hook.result.current.loadChain(otherChain, { channel: 'instrument', sound: null })
+    })
+    expect(second).toBe(false)
+    expect(engine.loadChain).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      land(true)
+      expect(await first).toBe(true)
+    })
+
+    // A chain the engine refuses did start: what went wrong is in `error`.
+    engine.loadChain.mockRejectedValueOnce(new Error('"Wash" cannot be loaded'))
+    let failed: boolean | undefined
+    await act(async () => {
+      failed = await hook.result.current.loadChain(chain)
+    })
+    expect(failed).toBe(true)
   })
 
   it('reports a chain that would not load and marks nothing', async () => {

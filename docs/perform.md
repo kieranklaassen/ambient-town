@@ -48,7 +48,7 @@ The first row:
 | Go on | The line a move waits for: **Now**, the next **Beat**, the next **Bar**, or the next fourth bar. Kept with the piece |
 | Morph over | How many bars a scene takes to come in: 0 (a cut), 1, 2, 4 or 8. A scene can have its own. Kept with the piece |
 | Follow rules | Scenes hand over to each other by their own rules while this is on |
-| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed |
+| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed. While Freeze holds a moment (`docs/freeze.md`) it says **Holding** after that, since the deck has no Mic place to say it |
 | Capture | Keeps what is sounding now as a new scene, at the end of the row |
 | Edit | Shows a scene's settings under the pads in place of going to it |
 | Reset | Everything back as composed, over half a second |
@@ -94,6 +94,33 @@ see below), and the row says so: see "A row longer than the bar".
   or stays; with a chance, and something else to do the rest of the time.
   The draws come from the piece's seed, so the same piece hands over the
   same way every time it is played from the start.
+
+### In a taller bar
+
+The deck was drawn for a bar ten rows tall, and the bar now starts at twenty
+(its divider still drags to any height, and Perform keeps its own). In a bar
+taller than ten rows the pads are larger, by whole cells, and more of them
+show before a list scrolls. The deck decides from the rows and columns the
+bar has (`perform-size.ts`), never from the window:
+
+- **Scenes**: a pad is a quarter of the rows its list has, from three cells
+  to six, so four rows of scenes and more show. At twenty rows a pad is four
+  cells (80px). A grown pad has its name in a larger hand, larger dots (a
+  second row of them for more sounds than one row holds), and twice the line
+  along its top while it waits. A name that does not fit on one line has two.
+- **Sounds in** and **Cues**: a cell is a sixth of the rows, a sound's up to
+  three cells and a cue up to four, so six rows show. At twenty rows both
+  are three cells (60px). In Edit a scene's sounds keep their two cells.
+- **Dials**: the pad is a square. Where the bar is wide enough it is as tall
+  as the block, up to twenty cells, with the three knobs together in a column
+  beside it. Where that would take the room of the other three blocks (the
+  scenes in three columns, the sounds in two, the cues in two), the knobs
+  stand in a row under the pad when that leaves the larger square. The knobs
+  are larger where three of them have the room (36 and 44px), and the puck is
+  larger.
+
+In ten rows and fewer, in a narrow bar and under a finger the deck is as it
+was drawn: none of this applies there.
 
 ### In a narrow bar, and under a finger
 
@@ -146,11 +173,11 @@ side. They are not a stop for the Tab key (a key reaches every cell of the
 row by itself) and the agent has no tool for them: it reads and sets a scene
 without a screen.
 
-On a phone the open bar is eleven rows (220px, 235px at the 125% a phone
-opens at). The deck's first row takes 40px of that and stays put; the 180 to
-190px under it show the scenes and about two rows of the sounds, and the
-rest (the dials, the cues, how moves land: 660px in all, about 1000px in
-Edit) is a drag away.
+On a phone the open bar asks for twenty-one rows (420px: the deck's twenty
+and the row of the bar's side) and has as many of them as leave the field
+its six. The deck's first row takes 40px of that and stays put; what does
+not fit under it (the scenes, the sounds, the dials, the cues, how moves
+land: 660px in all, about 1000px in Edit) is a drag away.
 
 ## In focus mode: the perform bar
 
@@ -167,6 +194,8 @@ On a phone the bar is two rows and has one slider, with a cell beside it
 that turns to the next dial. Under a finger on a phone it is three: the five
 cues have the middle row to themselves, each 40px tall and a fifth of the
 row wide (62px on a phone at 125%; they were 24px beside the slider).
+The line over the bar says where the performance stands, and **Holding**
+after it while Freeze holds a moment, as the deck's line does.
 
 With the perform bar up, **a press on a stroke takes its sound out**, and a
 press on it again brings it back. Nothing is selected, moved or erased while
@@ -174,6 +203,16 @@ the bar is up, a double press is two presses, and a press on the open field
 does nothing: the field is the instrument.
 
 Under a finger the Draw and Perform tab is two cells tall.
+
+## In the picture
+
+The piece's visuals follow the performance as a whole, with nothing to set
+up: with fewer sounds in, the picture thins out; Tone lies over it as the
+same filter; Space lets its light ring on; and it takes as long as the
+sound does. **Follow** in the browser's Visuals tab switches it off, and
+carries a dot while the performance moves the picture. The deck has no
+control for it. [visuals.md](visuals.md#following-a-performance) has what
+moves what, and what has been measured of it.
 
 ## What is kept, and what is not
 
@@ -200,7 +239,7 @@ dial takes a controller's knob or fader. The mappings work whatever the
 bottom bar shows.
 
 **On a Push.** An Ableton Push 2 or 3 has the performance laid out as a
-session: **Session** pressed twice puts the scenes down the pads and the
+grid: **Session** pressed twice puts the scenes down the pads and the
 sounds across, and shows this deck in the bottom bar. A pad is lit in its
 sound's colour where its scene brings the sound in and dim where it takes
 it out, and a press brings that one sound to where the scene has it. The
@@ -219,7 +258,8 @@ None of it has run on a real Push.
 one undo step. `set_layout` shows the deck (`stripView: "perform"`) and, in
 focus mode, picks the bar (`focusBar`). `get_state` carries a short line on
 the performance, so an agent that hears something other than the mix knows
-why.
+why. `get_visuals` says what the performance is doing to the picture
+(`performed`), and `show_visuals` with `perform` switches that link.
 
 `map_control` gives a key or a pad to a scene or a cue by its place in the
 row (`action:perform.scene.<n>`, `action:perform.cue.<n>`, places 1 to 16)

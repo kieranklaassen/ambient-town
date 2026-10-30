@@ -1,0 +1,176 @@
+{
+  "seconds": 32,
+  "overlap": 2,
+  "picture": {
+    "width": 1800,
+    "height": 1125
+  },
+  "field": {
+    "left": 0.194444,
+    "right": 1,
+    "top": 0.044444,
+    "bottom": 0.675556
+  },
+  "pieces": [
+    {
+      "n": 1,
+      "file": "piece-01.mp3",
+      "key": "A Minor",
+      "vibe": "Clean",
+      "space": "Hall",
+      "strokes": 8
+    },
+    {
+      "n": 2,
+      "file": "piece-02.mp3",
+      "key": "E♭ Major",
+      "vibe": "Clean",
+      "space": "Wash",
+      "strokes": 9
+    },
+    {
+      "n": 3,
+      "file": "piece-03.mp3",
+      "key": "D Major pentatonic",
+      "vibe": "Clean",
+      "space": "Hall",
+      "strokes": 12
+    },
+    {
+      "n": 4,
+      "file": "piece-04.mp3",
+      "key": "E Dorian",
+      "vibe": "Clean",
+      "space": "Hall",
+      "strokes": 8
+    },
+    {
+      "n": 5,
+      "file": "piece-05.mp3",
+      "key": "B♭ Lydian",
+      "vibe": "Clean",
+      "space": "Hall",
+      "strokes": 8
+    },
+    {
+      "n": 6,
+      "file": "piece-06.mp3",
+      "key": "G Minor",
+      "vibe": "Clean",
+      "space": "Wash",
+      "strokes": 8
+    },
+    {
+      "n": 7,
+      "file": "piece-07.mp3",
+      "key": "D Minor",
+      "vibe": "Grit",
+      "space": "Hall",
+      "strokes": 7
+    },
+    {
+      "n": 8,
+      "file": "piece-08.mp3",
+      "key": "G Mixolydian",
+      "vibe": "Grit",
+      "space": "Hall",
+      "strokes": 6
+    },
+    {
+      "n": 9,
+      "file": "piece-09.mp3",
+      "key": "A♭ Minor pentatonic",
+      "vibe": "Radio",
+      "space": "Hall",
+      "strokes": 8
+    },
+    {
+      "n": 10,
+      "file": "piece-10.mp3",
+      "key": "C Major",
+      "vibe": "Crunch",
+      "space": "Hall",
+      "strokes": 8
+    },
+    {
+      "n": 11,
+      "file": "piece-11.mp3",
+      "key": "E Lydian",
+      "vibe": "Crunch",
+      "space": "Wash",
+      "strokes": 9
+    },
+    {
+      "n": 12,
+      "file": "piece-12.mp3",
+      "key": "C Dorian",
+      "vibe": "Clean",
+      "space": "Hall",
+      "strokes": 10
+    },
+    {
+      "n": 13,
+      "file": "piece-13.mp3",
+      "key": "F♯ Major",
+      "vibe": "Clean",
+      "space": "Hall",
+      "strokes": 5
+    },
+    {
+      "n": 14,
+      "file": "piece-14.mp3",
+      "key": "B♭ Mixolydian",
+      "vibe": "Clean",
+      "space": "Cavern",
+      "strokes": 10
+    },
+    {
+      "n": 15,
+      "file": "piece-15.mp3",
+      "key": "B Minor",
+      "vibe": "Clean",
+      "space": "Wash",
+      "strokes": 9
+    },
+    {
+      "n": 16,
+      "file": "piece-16.mp3",
+      "key": "A Dorian",
+      "vibe": "Tape",
+      "space": "Plate",
+      "strokes": 9
+    },
+    {
+      "n": 17,
+      "file": "piece-17.mp3",
+      "key": "E Minor",
+      "vibe": "Cassette",
+      "space": "Tides",
+      "strokes": 8
+    },
+    {
+      "n": 18,
+      "file": "piece-18.mp3",
+      "key": "A♭ Lydian",
+      "vibe": "Dust",
+      "space": "Bloom",
+      "strokes": 8
+    },
+    {
+      "n": 19,
+      "file": "piece-19.mp3",
+      "key": "C Minor",
+      "vibe": "Fog",
+      "space": "Choir",
+      "strokes": 8
+    },
+    {
+      "n": 20,
+      "file": "piece-20.mp3",
+      "key": "A Major",
+      "vibe": "Glass",
+      "space": "Shimmer",
+      "strokes": 8
+    }
+  ]
+}

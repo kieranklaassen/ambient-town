@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// The shell's panes as the page keeps them: the bottom bar shows one of two
-// views, each with a height of its own, and the picked view is remembered in
-// the browser's storage; the agent docks at the right of the field or floats,
+// The shell's panes as the page keeps them: the bottom bar shows a chain, the
+// mix or the perform deck, the chain and the mix at one height between them
+// and the deck at its own, and the picked view is remembered in the
+// browser's storage; the agent docks at the right of the field or floats,
 // and that is remembered too. The hook measures the shell it is given, so
 // the test hands it one of a known size.
 
@@ -21,8 +22,10 @@ import {
   DEFAULT_PERFORM_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
+  RANDOMIZE_STORAGE_KEY,
   STATUS_ROWS,
   STRIP_VIEW_STORAGE_KEY,
+  defaultViewRows,
 } from '@/pages/live/workstation-layout'
 
 const SHELL = { width: 1440, height: 900 }
@@ -146,31 +149,52 @@ describe('the bottom bar’s view and its height', () => {
     expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
   })
 
-  it('gives the chain its own, lower height, and the mix keeps the one it had', () => {
+  it('gives the chain the mix’s height, so the bar does not jump from one to the other, dragged or not', () => {
     const shell = mount()
     act(() => shell.panes.setStripView('chain'))
     expect(shell.panes.stripView).toBe('chain')
-    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    // More than the least its effects stand upright in: they grow to fill it.
+    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+    expect(shell.rows).toBeGreaterThan(DEFAULT_DEVICE_ROWS)
     act(() => shell.panes.setStripView('mix'))
     expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+    // A height dragged on the mix is the chain's too,
+    shell.dragTo(16)
+    expect(shell.rows).toBe(16)
+    act(() => shell.panes.setStripView('chain'))
+    expect(shell.rows).toBe(16)
+    // and one dragged on the chain is the mix's.
+    shell.dragTo(21)
+    expect(shell.rows).toBe(21)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(21)
   })
 
-  it('remembers what each view was dragged to', () => {
+  it('remembers one height for the chain and the mix between them, and the perform deck’s own', () => {
     const shell = mount()
     act(() => shell.panes.setStripView('chain'))
     shell.dragTo(9)
     expect(shell.rows).toBe(9)
     act(() => shell.panes.setStripView('mix'))
-    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
+    expect(shell.rows).toBe(9)
+    // The deck was not dragged: it has its own height still, and a drag of it leaves the other two theirs.
+    act(() => shell.panes.setStripView('perform'))
+    expect(shell.rows).toBe(DEFAULT_PERFORM_ROWS)
+    shell.dragTo(12)
+    expect(shell.rows).toBe(12)
+    act(() => shell.panes.setStripView('mix'))
+    expect(shell.rows).toBe(9)
     shell.dragTo(16)
     expect(shell.rows).toBe(16)
+    act(() => shell.panes.setStripView('perform'))
+    expect(shell.rows).toBe(12)
     act(() => shell.panes.setStripView('chain'))
-    expect(shell.rows).toBe(9)
+    expect(shell.rows).toBe(16)
     act(() => shell.panes.setStripView('mix'))
     expect(shell.rows).toBe(16)
   })
 
-  it('sets the height of the view that shows when asked in rows, as an agent does', () => {
+  it('sets the bar’s height when asked in rows, as an agent does: the chain’s and the mix’s as one, the perform deck’s alone', () => {
     const shell = mount()
     act(() => {
       shell.panes.setStripView('mix')
@@ -178,12 +202,22 @@ describe('the bottom bar’s view and its height', () => {
     })
     expect(shell.rows).toBe(14)
     act(() => shell.panes.setStripView('chain'))
-    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    expect(shell.rows).toBe(14)
     act(() => shell.panes.setPanes({ deviceRows: 5, browserCols: 20 }))
     expect(shell.rows).toBe(5)
     expect(shell.panes.layout.browserCols).toBe(20)
     act(() => shell.panes.setStripView('mix'))
-    expect(shell.rows).toBe(14)
+    expect(shell.rows).toBe(5)
+    // Asked for on the perform deck, the rows are the deck's and the other two keep theirs.
+    act(() => {
+      shell.panes.setStripView('perform')
+      shell.panes.setPanes({ deviceRows: 11 })
+    })
+    expect(shell.rows).toBe(11)
+    act(() => shell.panes.setStripView('chain'))
+    expect(shell.rows).toBe(5)
+    act(() => shell.panes.setStripView('perform'))
+    expect(shell.rows).toBe(11)
   })
 
   it('keeps a view’s height within what the window leaves the timeline', () => {
@@ -204,7 +238,8 @@ describe('the bottom bar’s view and its height', () => {
 
     const next = mount(storage)
     expect(next.panes.stripView).toBe('chain')
-    expect(next.rows).toBe(DEFAULT_DEVICE_ROWS)
+    // The chain it comes back to is as tall as the mix.
+    expect(next.rows).toBe(DEFAULT_MIX_ROWS)
     act(() => next.panes.setStripView('mix'))
     expect(storage.items.get(STRIP_VIEW_STORAGE_KEY)).toBe('mix')
   })
@@ -221,7 +256,8 @@ describe('the bottom bar’s view and its height', () => {
     expect(shell.rows).toBe(12)
     act(() => shell.panes.setStripView('chain'))
     expect(shell.panes.barView).toBe('chain')
-    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS)
+    // The deck's drag was the deck's alone: the chain has the height it shares with the mix.
+    expect(shell.rows).toBe(DEFAULT_MIX_ROWS)
     act(() => shell.panes.setStripView('perform'))
     // From the chain, the chain is what the deck gives back.
     expect(shell.panes.barView).toBe('chain')
@@ -243,6 +279,24 @@ describe('the bottom bar’s view and its height', () => {
     expect(next.rows).toBe(DEFAULT_PERFORM_ROWS)
     // Which of the two showed before is not kept: the deck is over the mix.
     expect(next.panes.barView).toBe('mix')
+  })
+})
+
+describe('a window that is not a whole number of rows tall', () => {
+  afterEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(SHELL.height)
+  })
+
+  it('says what is left under the last row, for the panes over the bottom bar to take', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(913)
+    const seen = mount()
+    expect(seen.panes!.layout.rowCount).toBe(45)
+    expect(seen.panes!.footSparePx).toBe(13)
+  })
+
+  it('has nothing left over at a whole number of rows', () => {
+    const seen = mount()
+    expect(seen.panes!.footSparePx).toBe(0)
   })
 })
 
@@ -286,12 +340,14 @@ describe('the bottom bar in a narrow shell', () => {
     onAPhone()
     const shell = mount()
     expect(shell.panes.layout.narrow).toBe(true)
-    // A phone starts with the bar folded: opened, the chain has its seven rows under the side's row.
+    // A phone starts with the bar folded: opened, the chain has the rows the mix has in a window 37 rows high, sixteen, under the side's row.
     act(() => {
       shell.panes.setBarOpen(true)
       shell.panes.setStripView('chain')
     })
-    expect(shell.rows).toBe(DEFAULT_DEVICE_ROWS + BAR_SIDE_ROWS)
+    expect(shell.rows).toBe(16 + BAR_SIDE_ROWS)
+    expect(defaultViewRows('chain', 37)).toBe(16)
+    expect(defaultViewRows('mix', 37)).toBe(16)
 
     // Dragged to ten rows the bar is ten rows, nine of them the view's.
     const dragTo = (rows: number) => {
@@ -372,6 +428,32 @@ describe('the agent pane', () => {
     const next = mount(storage, true)
     expect(next.panes.agentPane).toBe('floating')
     expect(next.panes.layout.agentCols).toBe(0)
+  })
+})
+
+describe('Randomize at the head of a sound’s chain', () => {
+  it('starts open, and keeps whether it is folded in storage and comes back to it', () => {
+    const storage = memoryStorage()
+    const first = mount(storage)
+    expect(first.panes.randomizeOpen).toBe(true)
+    expect(storage.items.has(RANDOMIZE_STORAGE_KEY)).toBe(false)
+    act(() => first.panes.setRandomizeOpen(false))
+    expect(first.panes.randomizeOpen).toBe(false)
+    expect(storage.items.get(RANDOMIZE_STORAGE_KEY)).toBe('off')
+    cleanup()
+
+    const next = mount(storage)
+    expect(next.panes.randomizeOpen).toBe(false)
+    act(() => next.panes.setRandomizeOpen(true))
+    expect(storage.items.get(RANDOMIZE_STORAGE_KEY)).toBe('on')
+  })
+
+  it('is the browser’s alone: folding it changes nothing of the bar or the panes', () => {
+    const shell = mount()
+    const before = shell.panes.layout
+    act(() => shell.panes.setRandomizeOpen(false))
+    expect(shell.panes.layout).toEqual(before)
+    expect(shell.panes.barOpen).toBe(true)
   })
 })
 

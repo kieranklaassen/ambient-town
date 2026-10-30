@@ -78,6 +78,9 @@ function pumpFor(ctx: MockAudioContext, node: MockAudioWorkletNode) {
     goQuiet() {
       answers = false
     },
+    answerAgain() {
+      answers = true
+    },
   }
 }
 
@@ -119,6 +122,7 @@ async function build(
     loop?: { enabled: boolean; lengthSec: number }
     steady?: (transport: ReturnType<typeof fakeTransport>['transport']) => void
     beatSec?: () => number
+    latencySec?: () => number
   } = {},
 ) {
   const ctx = createMockContext({ sampleRate: RATE, currentTime: STARTED_AT })
@@ -142,7 +146,7 @@ async function build(
       },
     },
     recorder,
-    latencySec: () => LATENCY,
+    latencySec: options.latencySec ?? (() => LATENCY),
     bridgeOutput: (pass) => {
       bridged.push(pass)
       return plain(ctx, output)
@@ -422,6 +426,68 @@ describe('LoopRecorder', () => {
     }
   })
 
+  it('carries on with a layer of its own when what it listens to changes under a recording', async () => {
+    // The input, a round trip behind; then the Keys as a voice plays them, each note a moment after it was sung.
+    const SUNG = 0.1
+    let latency = LATENCY
+    const { ctx, recorder, looper, layers, ended, progress, runTo } = await build({ latencySec: () => latency })
+    // Nothing to go over while nothing is recorded.
+    looper.retake()
+    expect(looper.state).toBe('idle')
+    await runTo(STARTED_AT + 1)
+    looper.start()
+    await runTo(STARTED_AT + 2)
+    const changedAt = ctx.currentTime
+    latency = SUNG
+    looper.retake()
+    await settle()
+    // The layer in hand ended on the frame the change came on, placed by the first thing's delay, and it is not the last.
+    expect(layers).toHaveLength(1)
+    expect(layers[0]!.layer).toMatchObject({ pass: 0, wrapped: false })
+    expect(layers[0]!.layer.startSec).toBeCloseTo(1 - LATENCY, 4)
+    expect(layers[0]!.layer.durationSec).toBeCloseTo(1, 4)
+    expect(layers[0]!.layer.toFrame).toBe(Math.round(changedAt * RATE))
+    expect(layers[0]!.last).toBe(false)
+    expect(layers[0]!.bridge).toBeNull()
+    // Its round trip was not waited out: nothing of the first thing arrives any more.
+    expect(ctx.currentTime).toBe(changedAt)
+    // Record is still on, the capture never stopped, and nobody was told it had ended.
+    expect(looper.state).toBe('recording')
+    expect(recorder.recording).toBe(true)
+    expect(ended).toEqual([])
+    expect(progress.at(-2)).toBeNull()
+    expect(progress.at(-1)).toMatchObject({ pass: 1, startSec: expect.closeTo(2 - SUNG, 4) })
+
+    await runTo(changedAt + 1)
+    await looper.stop()
+    expect(layers).toHaveLength(2)
+    // What came in from the change on is a layer of its own, placed by the second thing's delay.
+    expect(layers[1]!.layer.pass).toBe(1)
+    expect(layers[1]!.layer.startSec).toBeCloseTo(2 - SUNG, 4)
+    expect(layers[1]!.layer.durationSec).toBeCloseTo(1 + SUNG, 2)
+    expect(layers[1]!.last).toBe(true)
+    // Not a frame is in both, and none is missing.
+    expect(layers[1]!.layer.fromFrame).toBe(layers[0]!.layer.toFrame)
+    expect(layers[1]!.audio.channels[0]![0]).toBe(Math.round(changedAt * RATE))
+    expect(layers[0]!.audio.channels[0]!.at(-1)).toBe(Math.round(changedAt * RATE) - 1)
+    expect(ended).toEqual([null])
+    expect(looper.state).toBe('idle')
+    expect(recorder.recording).toBe(false)
+
+    // Record pressed off while a layer was being cut: the recording ends there, and nothing carries on.
+    const off = await build()
+    await off.runTo(STARTED_AT + 1)
+    off.looper.start()
+    await off.runTo(STARTED_AT + 2)
+    off.looper.retake()
+    await off.looper.stop()
+    await settle()
+    expect(off.looper.state).toBe('idle')
+    expect(off.ended).toEqual([null])
+    expect(off.layers).toHaveLength(1)
+    expect(off.layers[0]!.last).toBe(true)
+  })
+
   it('hands a layer over on its beat when the tempo changed under it', async () => {
     // 120 bpm, then 100: every second of the timeline is 1.2 of the new ones.
     let beatSec = 0.5
@@ -662,6 +728,55 @@ describe('LoopRecorder', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('tells of one end when the flush at the loop\'s end and the stop after it both go unanswered', async () => {
+    const { looper, pump, ended, runTo } = await build()
+    looper.start()
+    pump.goQuiet()
+    // The loop comes round: the flush asked there is never answered.
+    await runTo(STARTED_AT + LOOP + 0.1)
+    // Each gives up two seconds after it was asked, the flush first.
+    await looper.stop()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(ended.map((error) => error?.message)).toEqual(['The recorder stopped answering.'])
+    expect(looper.state).toBe('idle')
+  })
+
+  it('leaves a later recording alone when a flush of the one before it fails at last', async () => {
+    const { looper, pump, layers, ended, runTo } = await build()
+    looper.start()
+    pump.goQuiet()
+    // The flush asked as the loop comes round is lost; the capture answers again after it.
+    await runTo(STARTED_AT + LOOP + 0.1)
+    pump.answerAgain()
+    await looper.stop()
+    expect(ended).toEqual([null])
+    const first = layers.length
+
+    // Record is pressed again, and the lost flush gives up two seconds after it was asked.
+    expect(looper.start()).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 2100))
+    expect(looper.state).toBe('recording')
+    expect(ended).toEqual([null])
+    await runTo(STARTED_AT + LOOP + 1.5)
+    await looper.stop()
+    expect(ended).toEqual([null, null])
+    expect(layers.length).toBeGreaterThan(first)
+  })
+
+  it('hands nothing over once it is disposed of, though a stop was under way', async () => {
+    const { looper, layers, progress, ended, runTo } = await build()
+    looper.start()
+    await runTo(STARTED_AT + 1)
+    const stopping = looper.stop()
+    looper.dispose()
+    const told = progress.length
+    await stopping
+    await settle()
+    expect(layers).toHaveLength(0)
+    expect(ended).toHaveLength(0)
+    expect(progress).toHaveLength(told)
   })
 
   it('dispose stops listening and silences what it set', async () => {

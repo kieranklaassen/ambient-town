@@ -5,12 +5,23 @@
 // module imports nothing from Inertia, pages, or server state.
 
 import { hasPreset, type DeviceDescriptor, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
-import { FACTORY_PEAK_DB, SAMPLE_DEVICE_IDS, renderPatch } from '@kieranklaassen/live-mix/dsp'
+import {
+  FACTORY_PEAK_DB,
+  SAMPLE_DEVICE_IDS,
+  generateSound,
+  isKitInstrument,
+  keyChord,
+  renderGeneratedSound,
+  renderPatch,
+  type GeneratedSound,
+  type KeyTuning,
+  type PhraseNote,
+} from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { describeFactoryDevice, sinePhrase, type FactoryRenderContext } from './factory'
 import type { MadeSound } from './made-sounds'
-import { ownKey } from './own-key'
+import { inheritedKey, ownKey } from './own-key'
 
 /** True for a patch whose instrument plays a sample: its recipe needs a `source`. */
 export function playsSample(patch: Pick<Patch, 'instrument'>): boolean {
@@ -56,7 +67,15 @@ function checkDevice(
   for (const [name, value] of Object.entries(device.params ?? {})) {
     // Its own parameters only: `constructor` is on every object.
     const spec = ownKey(descriptor.params, name) ? descriptor.params[name] : undefined
-    if (!spec) {
+    if (!spec && descriptor.dynamicParams) {
+      // A hosted plug-in's parameters are only known once it is loaded: there is no name or range
+      // to hold one to here, only that it is a number, under a name that is not every object's.
+      if (inheritedKey(name)) {
+        problems.push({ path: `${path}.params.${name}`, message: `"${name}" is not a name a parameter can have` })
+      } else if (!Number.isFinite(value)) {
+        problems.push({ path: `${path}.params.${name}`, message: `${value} is not a number` })
+      }
+    } else if (!spec) {
       problems.push({
         path: `${path}.params.${name}`,
         message: `"${device.deviceId}" has no parameter "${name}"; it has ${Object.keys(descriptor.params).join(', ')}`,
@@ -76,7 +95,10 @@ function checkDevice(
  * device, an effect where the instrument goes, a preset or parameter the
  * device does not have, a value outside its range. Empty when it will load.
  * `describe` is where devices are looked up: the ones the app ships unless a
- * caller has more (the engine's list, with the desktop app's plug-ins).
+ * caller has more (the engine's list, with the desktop app's plug-ins). A
+ * hosted plug-in's knobs pass as far as they can be held to anything here: a
+ * channel takes them, and a preset or chain that names one does not load,
+ * which is for its caller to refuse.
  */
 export function checkPatch(
   patch: Pick<Patch, 'instrument' | 'effects'>,
@@ -95,6 +117,63 @@ export function checkPatch(
 export type MadeRenderContext = FactoryRenderContext & {
   /** The decoded `source`, at the render's sample rate when a chain processes it. */
   source?: PlanarAudio
+  /** The piece's tuning its notes are played in (`madeKeyTuning`); absent or Equal, the notes as written. */
+  keyTuning?: KeyTuning
+}
+
+// The generated sound behind each recipe, worked out once for each.
+const generatedOf = new WeakMap<MadeSound, GeneratedSound | null>()
+
+/**
+ * The sound the generator gives for a generated recipe's seed, kind and key,
+ * on the chord it is played on: the one it is numbered by, or, where that is
+ * the key's diminished chord and the sound was made again in this key, the
+ * plain chord it was moved to (`plainDegree` in generated-sounds.ts, which
+ * keeps the number it had). The recipe's chord by name tells the two apart,
+ * and a pass of a way keeps it. Null for a recipe that was not generated, or
+ * plays another sound's audio.
+ */
+function generatedSoundOf(recipe: MadeSound): GeneratedSound | null {
+  const known = generatedOf.get(recipe)
+  if (known !== undefined) return known
+  const from = recipe.generated
+  let sound: GeneratedSound | null = null
+  if (from && recipe.source === null) {
+    const at = (degree: number) => generateSound({ seed: from.seed, kind: from.kind, degree, key: from.key })
+    const own = at(from.degree)
+    sound = keyChord(from.key, from.degree).fifth === 7 || own.chord === from.chord ? own : at((from.degree + 2) % 7)
+  }
+  generatedOf.set(recipe, sound)
+  return sound
+}
+
+/** The root of the chord a generated sound is played on, as a pitch class; null for a sound that was not generated. */
+export function generatedChordRoot(recipe: MadeSound): number | null {
+  const sound = generatedSoundOf(recipe)
+  return sound ? keyChord(sound.key, sound.degree).root : null
+}
+
+/**
+ * The tuning a made sound's notes are played in when the piece is in `piece`
+ * (its tuning and root): none where the tuning is Equal, or where the recipe
+ * has no notes it would change (effects alone, a kit, whose keys are drums,
+ * or weather with no pitch in it). Under By ear a generated sound is tuned
+ * against its own chord; a sound made by hand has none to name, and is tuned
+ * against the root of the piece.
+ */
+export function madeKeyTuning(recipe: MadeSound, piece: KeyTuning | undefined): KeyTuning | undefined {
+  if (!piece || piece.tuning === 'equal') return undefined
+  const { instrument } = recipe.patch
+  if (!instrument || isKitInstrument(instrument.deviceId) || recipe.notes.length === 0) return undefined
+  if (recipe.generated && !recipe.generated.pitched) return undefined
+  const plain = { tuning: piece.tuning, root: piece.root }
+  if (piece.tuning !== 'by-ear') return plain
+  const chordRoot = generatedChordRoot(recipe)
+  return chordRoot === null ? plain : { ...plain, chordRoot }
+}
+
+function sameNotes(a: readonly PhraseNote[], b: readonly PhraseNote[]): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
 }
 
 /**
@@ -102,7 +181,7 @@ export type MadeRenderContext = FactoryRenderContext & {
  * its effects, looped without a seam when the recipe asks for it.
  */
 export function renderMadeSound(sound: MadeSound, context: MadeRenderContext): Promise<PlanarAudio> {
-  const { source, ...render } = context
+  const { source, keyTuning, ...render } = context
   const { patch } = sound
   const shape = {
     ...render,
@@ -120,11 +199,36 @@ export function renderMadeSound(sound: MadeSound, context: MadeRenderContext): P
   if (playsSample(patch) && !source) {
     throw new Error(`"${sound.name}" has no sound for its ${patch.instrument.deviceId} to play`)
   }
+  const tuning = keyTuning && keyTuning.tuning !== 'equal' ? keyTuning : undefined
+  // A generated sound of steady tones is tuned as the generator renders it: each tone at its tuned
+  // pitch and then a whole number of cycles in its loop again, so it still loops whole.
+  const generated = tuning ? generatedSoundOf(sound) : null
+  if (
+    generated?.steady &&
+    !source &&
+    sound.peakDb === FACTORY_PEAK_DB &&
+    patch.instrument.deviceId !== BUILT_IN_INSTRUMENT &&
+    sameNotes(generated.phrase.notes, sound.notes)
+  ) {
+    return renderGeneratedSound(
+      {
+        ...generated,
+        patch,
+        phrase: { notes: sound.notes },
+        durationSec: sound.durationSec,
+        skipSec: sound.skipSec || undefined,
+        loopCrossfadeSec: sound.loopCrossfadeSec || undefined,
+        fadeOutSec: sound.fadeOutSec,
+      },
+      { ...render, describe: describeFactoryDevice, keyTuning: tuning },
+    )
+  }
   const phrase = { notes: sound.notes }
   return renderPatch(patch, {
     ...shape,
     sample: source,
     phrase: patch.instrument.deviceId === BUILT_IN_INSTRUMENT ? sinePhrase(phrase) : phrase,
+    ...(tuning ? { keyTuning: tuning } : {}),
   })
 }
 

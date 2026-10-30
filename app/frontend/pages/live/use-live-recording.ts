@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
+import { loopToSec, pieceSecOf } from '@/audio/loop-brace'
 import type {
   LoopRecorder,
   RecordedLayer,
@@ -15,7 +16,7 @@ import type { Arrangement } from './arrangement'
 import { layerFadeOps } from './layer-fade'
 import { regionToClip } from './regions-to-clips'
 import { TAKE_ROWS, takeRow } from './take-rows'
-import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from './timeline-model'
+import { createSampleRegion, type SampleRegion } from './timeline-model'
 import type { TransportState } from './transport'
 
 /**
@@ -112,6 +113,11 @@ interface UseLiveRecordingOptions {
   ensureSound: (sampleId: number, name: string, url: string) => void
   /** A take has been recorded and decoded: list it, keep it, show its waveform. */
   onTake: (summary: TakeSummary, audio: PlanarAudio, loaded: LoadedSample) => void
+  /**
+   * Whether this station is a remote, read as a layer lands. The piece on a remote's field is the
+   * main station's, which cannot play a take of this browser: the take is kept and no stroke is laid.
+   */
+  remote?: () => boolean
 }
 
 /**
@@ -178,7 +184,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       sampleId,
       name: takeName(sampleId),
       colour: colourSample(sampleId),
-      row: takeRow(taken, startSec, LOOP_LENGTH_SEC - startSec),
+      row: takeRow(taken, startSec, loopToSec() - startSec),
       rows: TAKE_ROWS,
       startSec,
       durationSec: 0,
@@ -232,7 +238,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         show()
       }
       // A layer that starts past the end has nowhere to go: the piece was made shorter under it.
-      const room = LOOP_LENGTH_SEC - layer.startSec
+      // (The end is the loop's that plays: under a loop brace a take runs to the brace's end, where it comes round.)
+      const room = loopToSec() - layer.startSec
       if (!engine || room < MIN_TAKE_SEC || !worthKeeping(layer.durationSec, audio)) {
         drop()
         return
@@ -285,6 +292,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
           kept,
           loaded,
         )
+        // Control mode was chosen while the layer was on its way: the take is on the list, and the field is not this station's to lay it on.
+        if (optionsRef.current.remote?.()) {
+          bridge?.stop()
+          return
+        }
         ensureSound(sampleId, name, takeUrl(sampleId))
         const region = createSampleRegion({
           sampleId,
@@ -314,6 +326,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         }
         if (left()) {
           // The take is made, and listed: its stroke was for the session that left.
+          bridge?.stop()
+          return
+        }
+        // The stand-in took a moment, and Control mode may have been chosen in it.
+        if (optionsRef.current.remote?.()) {
           bridge?.stop()
           return
         }
@@ -354,8 +371,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       name: stroke.name,
       url: takeUrl(stroke.sampleId),
       startSec: stroke.startSec,
-      durationSec: LOOP_LENGTH_SEC - stroke.startSec,
-      sourceDurationSec: LOOP_LENGTH_SEC - stroke.startSec,
+      durationSec: Math.max(0, loopToSec() - stroke.startSec),
+      sourceDurationSec: Math.max(0, loopToSec() - stroke.startSec),
       row: stroke.row,
       rows: stroke.rows,
       fixedLength: true,
@@ -397,11 +414,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         move('idle')
         return
       }
+      // The recorder counts with the transport, from the start of the loop that plays. Under a loop brace that is
+      // the brace's start (`audio/loop-brace.ts`): every time it says is put on the piece's timeline here, where
+      // it comes onto the field, and everything this hook does with one is a time of the timeline.
       const looper = await engine.loopRecorder({
         latencySec: () => optionsRef.current.latencySec(),
-        onLayer: (layer) => void handlersRef.current.land(layer),
-        onProgress: (progress) => handlersRef.current.onProgress(progress),
-        placeOf: (pass, startSec) => handlersRef.current.placeOf(pass, startSec),
+        onLayer: (recorded) => void handlersRef.current.land({ ...recorded, layer: { ...recorded.layer, startSec: pieceSecOf(recorded.layer.startSec) } }),
+        onProgress: (progress) => handlersRef.current.onProgress(progress && { ...progress, startSec: pieceSecOf(progress.startSec) }),
+        placeOf: (pass, startSec) => handlersRef.current.placeOf(pass, pieceSecOf(startSec)),
         onEnd: (failure) => {
           // The capture ended of itself: the take it was recording was cut short.
           if (failure) fail(failure.message, 'take')
@@ -461,6 +481,23 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     else void start()
   }, [start, stop])
 
+  /**
+   * The engine is going and the page stays (it was switched off): the recorder goes down with it and
+   * never says it ended, so Record is let go of here. The layer in hand is lost with its recorder; one
+   * already landing fails where it stands and says so. An engine built later records with its own.
+   */
+  const engineGone = useCallback(() => {
+    looperRef.current = null
+    for (const [pass, stroke] of passesRef.current) {
+      if (stroke.landing) continue
+      passesRef.current.delete(pass)
+      // No layer came of it: its number goes back, as a dropped layer's does.
+      optionsRef.current.takeIds.current.delete(stroke.sampleId)
+    }
+    show()
+    if (stateRef.current !== 'idle') move('idle')
+  }, [move, show])
+
   // The recorder goes down with the engine; nothing here outlives the page.
   useEffect(
     () => () => {
@@ -470,7 +507,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     [],
   )
 
-  return { state, strokes, error, fault, toggle, start, stop, clear, clearError, clearInputFault }
+  return { state, strokes, error, fault, toggle, start, stop, clear, engineGone, clearError, clearInputFault }
 }
 
 export type LiveRecording = ReturnType<typeof useLiveRecording>

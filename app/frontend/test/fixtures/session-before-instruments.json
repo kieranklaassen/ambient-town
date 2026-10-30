@@ -1,0 +1,748 @@
+{
+  "about": "A session as the build before made instruments saved it (main 23e940e with the engine pin moved, d3e0e3a), and what that build opened it as in a browser that had none of it, with its take coming in as take 9. Written by that build; do not regenerate it with a later one.",
+  "saved": {
+    "score": {
+      "format": 3,
+      "id": "ambient-live",
+      "name": "Ambient Town",
+      "transport": {
+        "loop": {
+          "enabled": true,
+          "lengthSec": 32
+        },
+        "quantize": "bar",
+        "seed": 1
+      },
+      "tempo": [
+        {
+          "atSec": 0,
+          "bpm": 120
+        }
+      ],
+      "master": {
+        "level": 0.8,
+        "inserts": [
+          {
+            "id": "ambient-limiter-1",
+            "deviceId": "ambient-limiter",
+            "params": {
+              "autoGain": 12,
+              "ceiling": -0.3,
+              "gain": 0,
+              "release": 1.5,
+              "ride": 1
+            },
+            "bypass": false
+          }
+        ]
+      },
+      "sources": [
+        {
+          "id": "7",
+          "url": "/rain.wav",
+          "durationSec": 10,
+          "meta": {
+            "name": "Rain"
+          }
+        },
+        {
+          "id": "2000000004",
+          "url": "made:2000000004",
+          "durationSec": 6,
+          "meta": {
+            "name": "Low drone"
+          }
+        },
+        {
+          "id": "3000000002",
+          "url": "take:2",
+          "durationSec": 4,
+          "meta": {
+            "name": "Input 2"
+          }
+        }
+      ],
+      "tracks": [
+        {
+          "kind": "instrument",
+          "id": "synth",
+          "name": "Instrument",
+          "destination": {
+            "kind": "master"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [],
+            "sends": []
+          },
+          "device": {
+            "id": "sampler-1",
+            "deviceId": "sampler",
+            "params": {
+              "tune": -12
+            },
+            "bypass": false
+          }
+        },
+        {
+          "kind": "live",
+          "id": "input",
+          "name": "Live input",
+          "destination": {
+            "kind": "master"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [],
+            "sends": []
+          }
+        },
+        {
+          "kind": "audio",
+          "id": "brush-7",
+          "name": "Rain",
+          "destination": {
+            "kind": "group",
+            "id": "clips"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [
+              {
+                "id": "brush-7-trim",
+                "deviceId": "utility",
+                "params": {},
+                "bypass": false
+              }
+            ],
+            "sends": []
+          },
+          "clips": [
+            {
+              "id": "a",
+              "sourceId": "7",
+              "startSec": 3,
+              "offsetSec": 0,
+              "durationSec": 10,
+              "fadeInSec": 0,
+              "fadeOutSec": 5,
+              "fadeCurve": "linear",
+              "gainDb": 0,
+              "pan": 0,
+              "meta": {
+                "paint": {
+                  "row": 0,
+                  "rows": 2,
+                  "z": 1
+                }
+              }
+            }
+          ],
+          "lookaheadSec": 0.2
+        },
+        {
+          "kind": "audio",
+          "id": "brush-2000000004",
+          "name": "Low drone",
+          "destination": {
+            "kind": "group",
+            "id": "clips"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [
+              {
+                "id": "brush-2000000004-trim",
+                "deviceId": "utility",
+                "params": {},
+                "bypass": false
+              }
+            ],
+            "sends": []
+          },
+          "clips": [
+            {
+              "id": "b",
+              "sourceId": "2000000004",
+              "startSec": 8,
+              "offsetSec": 0,
+              "durationSec": 6,
+              "fadeInSec": 5,
+              "fadeOutSec": 2,
+              "fadeCurve": "linear",
+              "gainDb": 0,
+              "pan": 0,
+              "meta": {
+                "paint": {
+                  "row": 0,
+                  "rows": 2,
+                  "z": 2
+                }
+              }
+            }
+          ],
+          "lookaheadSec": 0.2
+        },
+        {
+          "kind": "audio",
+          "id": "brush-3000000002",
+          "name": "Input 2",
+          "destination": {
+            "kind": "group",
+            "id": "clips"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [
+              {
+                "id": "brush-3000000002-trim",
+                "deviceId": "utility",
+                "params": {},
+                "bypass": false
+              }
+            ],
+            "sends": []
+          },
+          "clips": [
+            {
+              "id": "c",
+              "sourceId": "3000000002",
+              "startSec": 12,
+              "offsetSec": 0,
+              "durationSec": 4,
+              "fadeInSec": 2,
+              "fadeOutSec": 0,
+              "fadeCurve": "linear",
+              "gainDb": 0,
+              "pan": 0,
+              "meta": {
+                "paint": {
+                  "row": 0,
+                  "rows": 2,
+                  "z": 3
+                }
+              }
+            }
+          ],
+          "lookaheadSec": 0.2
+        }
+      ],
+      "elementTracks": [],
+      "groups": [
+        {
+          "id": "clips",
+          "name": "Clips",
+          "destination": {
+            "kind": "master"
+          },
+          "strip": {
+            "level": 1,
+            "pan": 0,
+            "inputGain": 1,
+            "mute": false,
+            "solo": false,
+            "soloSafe": false,
+            "inserts": [],
+            "sends": []
+          }
+        }
+      ],
+      "returns": [],
+      "lanes": [
+        {
+          "id": "brush-7-level",
+          "target": {
+            "kind": "device",
+            "device": "brush-7-trim",
+            "param": "gainDb"
+          },
+          "breakpoints": [],
+          "defaultValue": 0
+        },
+        {
+          "id": "brush-2000000004-level",
+          "target": {
+            "kind": "device",
+            "device": "brush-2000000004-trim",
+            "param": "gainDb"
+          },
+          "breakpoints": [],
+          "defaultValue": 0
+        },
+        {
+          "id": "brush-3000000002-level",
+          "target": {
+            "kind": "device",
+            "device": "brush-3000000002-trim",
+            "param": "gainDb"
+          },
+          "breakpoints": [],
+          "defaultValue": 0
+        }
+      ],
+      "modulators": [],
+      "routes": [],
+      "scenes": [],
+      "slots": [],
+      "meta": {
+        "beats": {
+          "a": 6,
+          "b": 16,
+          "c": 24
+        },
+        "key": {
+          "root": 2,
+          "scale": "dorian"
+        },
+        "masterLimiter": {
+          "given": true
+        },
+        "mix": {
+          "held": true
+        }
+      }
+    },
+    "made": [
+      {
+        "sampleId": 2000000004,
+        "name": "Low drone",
+        "kind": "drone",
+        "description": "A low drone.",
+        "patch": {
+          "id": "made-low-drone",
+          "name": "Low drone",
+          "category": "made",
+          "description": "A low drone.",
+          "instrument": {
+            "deviceId": "sine",
+            "params": {}
+          },
+          "effects": []
+        },
+        "notes": [
+          {
+            "atSec": 0,
+            "durSec": 4,
+            "note": 36,
+            "gain": 0.5
+          }
+        ],
+        "source": 3000000002,
+        "durationSec": 6,
+        "skipSec": 0,
+        "loopCrossfadeSec": 0.5,
+        "fadeOutSec": 0,
+        "peakDb": -6
+      }
+    ],
+    "takes": [
+      {
+        "sampleId": 3000000002,
+        "uid": "0b8f6d1e-52c4-4d5e-9a57-1f0c2e3d4a5b",
+        "name": "Input 2",
+        "durationSec": 4,
+        "channelCount": 1,
+        "sampleRate": 48000,
+        "createdAt": 1790000000000
+      }
+    ]
+  },
+  "moved": [
+    [
+      3000000002,
+      3000000009
+    ]
+  ],
+  "named": [
+    3000000002
+  ],
+  "opened": {
+    "format": 3,
+    "id": "ambient-live",
+    "name": "Ambient Town",
+    "transport": {
+      "loop": {
+        "enabled": true,
+        "lengthSec": 32
+      },
+      "quantize": "bar",
+      "seed": 1
+    },
+    "tempo": [
+      {
+        "atSec": 0,
+        "bpm": 120
+      }
+    ],
+    "master": {
+      "level": 0.8,
+      "inserts": [
+        {
+          "id": "ambient-limiter-1",
+          "deviceId": "ambient-limiter",
+          "params": {
+            "autoGain": 12,
+            "ceiling": -0.3,
+            "gain": 0,
+            "release": 1.5,
+            "ride": 1
+          },
+          "bypass": false
+        }
+      ]
+    },
+    "sources": [
+      {
+        "id": "7",
+        "url": "/rain.wav",
+        "durationSec": 10,
+        "meta": {
+          "name": "Rain"
+        }
+      },
+      {
+        "id": "2000000004",
+        "url": "made:2000000004",
+        "durationSec": 6,
+        "meta": {
+          "name": "Low drone"
+        }
+      },
+      {
+        "id": "3000000009",
+        "url": "take:9",
+        "durationSec": 4,
+        "meta": {
+          "name": "Input 2"
+        }
+      }
+    ],
+    "tracks": [
+      {
+        "kind": "instrument",
+        "id": "synth",
+        "name": "Instrument",
+        "destination": {
+          "kind": "master"
+        },
+        "strip": {
+          "level": 1,
+          "pan": 0,
+          "inputGain": 1,
+          "mute": false,
+          "solo": false,
+          "soloSafe": false,
+          "inserts": [],
+          "sends": []
+        },
+        "device": {
+          "id": "sampler-1",
+          "deviceId": "sampler",
+          "params": {
+            "tune": -12
+          },
+          "bypass": false
+        }
+      },
+      {
+        "kind": "live",
+        "id": "input",
+        "name": "Live input",
+        "destination": {
+          "kind": "master"
+        },
+        "strip": {
+          "level": 1,
+          "pan": 0,
+          "inputGain": 1,
+          "mute": false,
+          "solo": false,
+          "soloSafe": false,
+          "inserts": [],
+          "sends": []
+        }
+      },
+      {
+        "kind": "audio",
+        "id": "brush-7",
+        "name": "Rain",
+        "destination": {
+          "kind": "group",
+          "id": "clips"
+        },
+        "strip": {
+          "level": 1,
+          "pan": 0,
+          "inputGain": 1,
+          "mute": false,
+          "solo": false,
+          "soloSafe": false,
+          "inserts": [
+            {
+              "id": "brush-7-trim",
+              "deviceId": "utility",
+              "params": {},
+              "bypass": false
+            }
+          ],
+          "sends": []
+        },
+        "clips": [
+          {
+            "id": "a",
+            "sourceId": "7",
+            "startSec": 3,
+            "offsetSec": 0,
+            "durationSec": 10,
+            "fadeInSec": 0,
+            "fadeOutSec": 5,
+            "fadeCurve": "linear",
+            "gainDb": 0,
+            "pan": 0,
+            "meta": {
+              "paint": {
+                "row": 0,
+                "rows": 2,
+                "z": 1
+              }
+            }
+          }
+        ],
+        "lookaheadSec": 0.2
+      },
+      {
+        "kind": "audio",
+        "id": "brush-2000000004",
+        "name": "Low drone",
+        "destination": {
+          "kind": "group",
+          "id": "clips"
+        },
+        "strip": {
+          "level": 1,
+          "pan": 0,
+          "inputGain": 1,
+          "mute": false,
+          "solo": false,
+          "soloSafe": false,
+          "inserts": [
+            {
+              "id": "brush-2000000004-trim",
+              "deviceId": "utility",
+              "params": {},
+              "bypass": false
+            }
+          ],
+          "sends": []
+        },
+        "clips": [
+          {
+            "id": "b",
+            "sourceId": "2000000004",
+            "startSec": 8,
+            "offsetSec": 0,
+            "durationSec": 6,
+            "fadeInSec": 5,
+            "fadeOutSec": 2,
+            "fadeCurve": "linear",
+            "gainDb": 0,
+            "pan": 0,
+            "meta": {
+              "paint": {
+                "row": 0,
+                "rows": 2,
+                "z": 2
+              }
+            }
+          }
+        ],
+        "lookaheadSec": 0.2
+      },
+      {
+        "kind": "audio",
+        "id": "brush-3000000009",
+        "name": "Input 2",
+        "destination": {
+          "kind": "group",
+          "id": "clips"
+        },
+        "strip": {
+          "level": 1,
+          "pan": 0,
+          "inputGain": 1,
+          "mute": false,
+          "solo": false,
+          "soloSafe": false,
+          "inserts": [
+            {
+              "id": "brush-3000000009-trim",
+              "deviceId": "utility",
+              "params": {},
+              "bypass": false
+            }
+          ],
+          "sends": []
+        },
+        "clips": [
+          {
+            "id": "c",
+            "sourceId": "3000000009",
+            "startSec": 12,
+            "offsetSec": 0,
+            "durationSec": 4,
+            "fadeInSec": 2,
+            "fadeOutSec": 0,
+            "fadeCurve": "linear",
+            "gainDb": 0,
+            "pan": 0,
+            "meta": {
+              "paint": {
+                "row": 0,
+                "rows": 2,
+                "z": 3
+              }
+            }
+          }
+        ],
+        "lookaheadSec": 0.2
+      }
+    ],
+    "elementTracks": [],
+    "groups": [
+      {
+        "id": "clips",
+        "name": "Clips",
+        "destination": {
+          "kind": "master"
+        },
+        "strip": {
+          "level": 1,
+          "pan": 0,
+          "inputGain": 1,
+          "mute": false,
+          "solo": false,
+          "soloSafe": false,
+          "inserts": [],
+          "sends": []
+        }
+      }
+    ],
+    "returns": [],
+    "lanes": [
+      {
+        "id": "brush-7-level",
+        "target": {
+          "kind": "device",
+          "device": "brush-7-trim",
+          "param": "gainDb"
+        },
+        "breakpoints": [],
+        "defaultValue": 0
+      },
+      {
+        "id": "brush-2000000004-level",
+        "target": {
+          "kind": "device",
+          "device": "brush-2000000004-trim",
+          "param": "gainDb"
+        },
+        "breakpoints": [],
+        "defaultValue": 0
+      },
+      {
+        "id": "brush-3000000009-level",
+        "target": {
+          "kind": "device",
+          "device": "brush-3000000009-trim",
+          "param": "gainDb"
+        },
+        "breakpoints": [],
+        "defaultValue": 0
+      }
+    ],
+    "modulators": [],
+    "routes": [],
+    "scenes": [],
+    "slots": [],
+    "meta": {
+      "beats": {
+        "a": 6,
+        "b": 16,
+        "c": 24
+      },
+      "key": {
+        "root": 2,
+        "scale": "dorian"
+      },
+      "masterLimiter": {
+        "given": true
+      },
+      "mix": {
+        "held": true
+      }
+    }
+  },
+  "library": {
+    "sounds": [
+      {
+        "sampleId": 2000000004,
+        "name": "Low drone",
+        "kind": "drone",
+        "description": "A low drone.",
+        "patch": {
+          "id": "made-low-drone",
+          "name": "Low drone",
+          "category": "made",
+          "description": "A low drone.",
+          "instrument": {
+            "deviceId": "sine",
+            "params": {}
+          },
+          "effects": []
+        },
+        "notes": [
+          {
+            "atSec": 0,
+            "durSec": 4,
+            "note": 36,
+            "gain": 0.5
+          }
+        ],
+        "source": 3000000009,
+        "durationSec": 6,
+        "skipSec": 0,
+        "loopCrossfadeSec": 0.5,
+        "fadeOutSec": 0,
+        "peakDb": -6
+      }
+    ],
+    "presets": [],
+    "chains": [],
+    "effects": []
+  }
+}

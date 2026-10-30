@@ -41,6 +41,7 @@ import {
 import { PERFORM_DIALS, PerformRig, followPiece, soundTrack, storableSet } from '@/pages/live/perform'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from '@/pages/live/perform-strip'
 import { KEYS_SOUND, nextSceneName, sceneIdFor, type DeckSound } from '@/pages/live/perform-view'
+import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -238,10 +239,29 @@ describe('the perform bar of focus mode', () => {
     expect(cell('cue-oneshot').getAttribute('title')).toBe('Bowl: once, on the next beat')
     expect(info('dial-energy').text).toContain('to the left the sounds leave one after another')
     expect(info('dial-space').text).toContain('How much of the reverb the mix is given.')
-    expect(info('dial-tone').text).toContain('Drag along it. Pressed twice quickly, it goes back to rest.')
+    expect(info('dial-tone').text).toContain('Drag along it, or move it with the arrow keys. Pressed twice quickly, or with Delete while the keys are on it, it goes back to rest.')
     expect(info('reset').text).toBe('Nothing is being performed: the piece sounds as it was composed.')
     expect(info('leave').text).toContain('with the perform deck in its bottom bar')
     expect(info('leave').text).toContain(`${shortcutLabel('view.fullScreen')} twice`)
+  })
+
+  it('says in the line over the field that Freeze holds a moment, and only says it', () => {
+    const { props, rerender } = strip()
+    expect(screen.queryByTestId('perform-strip-holding')).toBeNull()
+    expect(cell('line').textContent).toBe('As composed')
+    rerender(<PerformStrip {...props} holding />)
+    const held = cell('holding')
+    expect(held.textContent).toBe('Holding')
+    // After where the performance stands, in the line that is read out when it changes; nothing to press.
+    expect(cell('line').contains(held)).toBe(true)
+    expect(cell('line').firstElementChild?.textContent).toBe('As composed')
+    expect(held.closest('button')).toBeNull()
+    expect(held.querySelector('i')?.getAttribute('aria-hidden')).toBe('true')
+    expect(info('holding').title).toBe('Holding')
+    expect(info('holding').text).toContain('A moment is held by Freeze')
+    expect(undescribedControls(document.body)).toEqual([])
+    rerender(<PerformStrip {...props} />)
+    expect(screen.queryByTestId('perform-strip-holding')).toBeNull()
   })
 
   it('says a line over the field, and has the top bar\'s notes and the tab beside it', () => {
@@ -331,6 +351,27 @@ describe('scenes on the perform bar', () => {
     sound.advance(0.7)
     expect(checked('scene-2')).toBe(true)
     expect(line()).toBe('Night')
+  })
+
+  it('says of the scene in play that waits to be set again that a press calls that off', () => {
+    const { props, rig } = strip({ set: { scenes: [DAWN, NIGHT] }, playing: true })
+    const sound = soundOn(rig)
+    sound.play()
+    press('scene-2')
+    // Past the bar it came in on, and 1.3 s short of the next.
+    sound.advance(2.7)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
+    // Set again, it waits for its line as any scene does, and the next press is the one that calls it off.
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: 'night' })
+    expect(info('scene-2').text).toContain('Waiting for its line. A press calls it off.')
+    expect(info('scene-2').text).not.toContain('A press sets it again')
+    press('scene-2')
+    expect(props.onGo).toHaveBeenCalledTimes(2)
+    expect(rig.snapshot).toMatchObject({ scene: 'night', queued: null })
+    expect(info('scene-2').text).toContain('The music is in this scene. A press sets it again')
   })
 
   it('keeps what is sounding as a new scene from +, and the music is in it', () => {
@@ -483,6 +524,11 @@ describe('the dials as bars', () => {
     fireEvent.doubleClick(cell('dial-tone'))
     expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
     expect(line()).toBe('As composed')
+    // Delete with the keys on a bar is that same press, handed over by the key map.
+    fireEvent.pointerDown(bar('tone'), along(0.25))
+    cell('dial-tone').focus()
+    expect(resetFocusedControl()).toBe(true)
+    expect(rig.snapshot.dials).toEqual({ energy: 1, space: 0.5, tone: 0.5 })
     const space = cell('dial-space')
     fireEvent.keyDown(space, { key: 'ArrowRight' })
     expect(rig.snapshot.dials.space).toBeCloseTo(0.52)
@@ -595,6 +641,29 @@ describe('Play, Reset and Leave', () => {
     press('leave')
     expect(props.onLeave).toHaveBeenCalledTimes(1)
     expect(rig.snapshot.scene).toBe('dawn')
+  })
+})
+
+describe('a key held down on this bar', () => {
+  it('presses a cell once for a Return that is held: the repeats are kept from the browser', () => {
+    strip({ set: { scenes: [DAWN] } })
+    // The browser presses the button in focus for every repeat of the key: a voice of the hand's sound each, a scene kept each.
+    for (const id of ['cue-drone', 'capture', 'scene-1', 'play', 'leave']) {
+      expect(fireEvent.keyDown(cell(id), { key: 'Enter', repeat: true }), id).toBe(false)
+    }
+    // Let go and pressed again, Return is the cell's own press. Space held is the browser's, which presses once as it comes up.
+    expect(fireEvent.keyDown(cell('cue-drone'), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(cell('cue-drone'), { key: ' ', repeat: true })).toBe(true)
+  })
+
+  it('goes on walking a dial with an arrow that is held', () => {
+    const { rig } = strip()
+    fireEvent.keyDown(cell('dial-energy'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(cell('dial-energy'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeLessThan(1)
+    const once = rig.snapshot.dials.energy
+    fireEvent.keyDown(cell('dial-energy'), { key: 'ArrowLeft', repeat: true })
+    expect(rig.snapshot.dials.energy).toBeLessThan(once)
   })
 })
 

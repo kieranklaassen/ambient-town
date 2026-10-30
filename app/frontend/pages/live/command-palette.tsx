@@ -28,6 +28,12 @@ interface CommandPaletteProps {
 /** A row of the list: something found, or the one that hands what is typed to the agent. */
 type Row = PaletteResult | { kind: 'ask'; words: string }
 
+/** What a row is, to find it again in a list that was made anew. */
+function rowKey(row: Row): string {
+  if (row.kind === 'ask') return 'ask'
+  return row.kind === 'command' ? `command ${row.command.id}` : `place ${row.place.action}\u0001${row.place.where}`
+}
+
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
 
@@ -101,6 +107,25 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
       if ((!active || active === document.body || active === field) && before instanceof HTMLElement) before.focus()
     }
   }, [])
+
+  // The light is on a row, not on a place in the list. The list can be made again under it with
+  // nothing typed (an agent merges two channels while Find is open): the light goes with its row
+  // where the row is still there, or Enter would do whichever row came to stand in its place.
+  const drawn = useRef<{ query: string; rows: Row[]; key: string | null; askLeads: boolean }>({ query, rows, key: null, askLeads })
+  useLayoutEffect(() => {
+    const before = drawn.current
+    const key = current ? rowKey(current) : null
+    // Where the agent's row came to lead or left the lead the light keeps its place: the first row, where the typing left it.
+    if (before.query === query && before.askLeads === askLeads && before.rows !== rows && before.key !== null && before.key !== key) {
+      const moved = rows.findIndex((row) => rowKey(row) === before.key)
+      // Drawn once more with the row lit, before anything is painted or a key can come.
+      if (moved !== -1) {
+        setLit(moved)
+        return
+      }
+    }
+    drawn.current = { query, rows, key, askLeads }
+  })
 
   // The lit row stays in view as the arrows move it.
   useLayoutEffect(() => {

@@ -87,6 +87,7 @@ function block(
     hidePort?: (name: string) => boolean
     enabled?: boolean
     surface?: ControlSurface
+    onInputsChange?: (count: number) => void
   } = {},
 ) {
   const surface = options.surface ?? createLiveControlSurface(() => null, { storage: null })
@@ -100,6 +101,7 @@ function block(
       onKeep={() => played.push('keep')}
       storage={options.storage}
       hidePort={options.hidePort}
+      onInputsChange={options.onInputsChange}
     />
   )
 }
@@ -314,6 +316,19 @@ describe('a MIDI keyboard', () => {
     expect(played.map((entry) => entry.slice(0, 5))).toEqual(['on 36'])
   })
 
+  it('counts the keyboards that are listened to: all of them, the picked one, none with None', async () => {
+    midi([port('1', 'Keystation 61'), port('2', 'Pads')])
+    const counts: number[] = []
+    render(block({ onInputsChange: (count) => counts.push(count) }))
+    expect(counts.at(-1)).toBe(0)
+    await connect()
+    expect(counts.at(-1)).toBe(2)
+    await pick('2')
+    expect(counts.at(-1)).toBe(1)
+    await pick('')
+    expect(counts.at(-1)).toBe(0)
+  })
+
   it('says in the info view what every control does, before and after MIDI is connected', async () => {
     const { unplug } = midi([port('1', 'Keystation 61')])
     const { container } = render(block())
@@ -463,6 +478,30 @@ describe('next to a Push', () => {
     await settle()
     expect(picker().value).toBe('1')
     expect(live.onmidimessage).not.toBeNull()
+  })
+
+  it('leaves out a Push that was connected while the browser was still being asked for MIDI', async () => {
+    const live = port('1', 'Ableton Push 3 Live Port')
+    const pads = port('3', 'Pads')
+    const { access } = midi([live, port('2', 'Ableton Push 3 User Port'), pads])
+    // The browser takes its time to hand MIDI over: a question to the person, a backend to start.
+    let hand!: () => void
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      value: () => new Promise((resolve) => (hand = () => resolve(access))),
+      configurable: true,
+    })
+    const { rerender } = render(block())
+    await connect()
+    // The Push's own block connected it meanwhile.
+    rerender(block({ hidePort: (name) => parsePushPortName(name) !== null }))
+    await act(async () => hand())
+    // Its pads are its own block's to play: here they are no keys, and it is not in the list.
+    send(live, 0x90, 36, 100)
+    send(pads, 0x90, 40, 100)
+    expect(played).toEqual(['on 40 0.63'])
+    expect(live.onmidimessage).toBeNull()
+    expect(options()).toEqual(['All inputs', 'Pads', 'None'])
+    expect(picker().value).toBe(ALL_INPUTS)
   })
 
   it('says in the info view what the picker does, and that a connected Push is left out of it', async () => {

@@ -24,8 +24,8 @@ export function startInfo(start: PieceStart | null): { title: string; text: stri
   return {
     title: 'This start',
     text: start
-      ? `This piece started in ${describeStart(start)}, with the Master's EQ and compressor on. A new piece starts somewhere else every time. All of it is the piece's own: change it at Key, Seed, the Reverb panel and the Master's chain.`
-      : 'This piece is on a plain start: the plate reverb as it always was, and only the limiter on the Master.',
+      ? `This piece started in ${describeStart(start)}, with the Master's EQ and compressor on. A new piece starts somewhere else every time. All of it is the piece's own: change it at Key, Seed and the Master's chain, where the reverb is.`
+      : 'This piece is on a plain start: the plate reverb first on the Master, as it always was, and only the limiter after it.',
   }
 }
 
@@ -47,14 +47,14 @@ export function StartNote({ start, pressable, onAnother, onPlain }: StartNotePro
   const entry = startInfo(start)
   return (
     <span
-      className={`flex max-w-full flex-wrap items-stretch justify-center pt-px pl-px ${pressable ? 'pointer-events-auto' : ''}`}
+      className={`al-start flex max-w-full flex-wrap items-stretch justify-center pt-px pl-px ${pressable ? 'pointer-events-auto' : ''}`}
       role="group"
       aria-label="This start"
       data-testid="start-note"
       data-space={start?.space ?? 'plain'}
     >
       <span
-        className="-mt-px -ml-px flex min-h-5 min-w-0 items-center border border-al-border bg-al-sunken px-2 text-center leading-[18px]"
+        className="al-start__line -mt-px -ml-px flex min-h-5 min-w-0 items-center border border-al-border bg-al-sunken px-2 text-center leading-[18px]"
         data-testid="start-line"
         {...infoProps(entry.title, entry.text)}
       >
@@ -62,7 +62,7 @@ export function StartNote({ start, pressable, onAnother, onPlain }: StartNotePro
       </span>
       {pressable && (
         // Taller under a finger, as the cells of the phone's top row are.
-        <span className="-mt-px -ml-px flex min-h-5 border border-al-border bg-al-sunken pointer-coarse:min-h-[30px]">
+        <span className="al-start__press -mt-px -ml-px flex min-h-5 border border-al-border bg-al-sunken pointer-coarse:min-h-[30px]">
           <button
             type="button"
             className={`al-cell px-2 ${start ? '' : 'border-r-0'}`}

@@ -11,7 +11,7 @@ import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, object, round, type AgentTool } from '../tool'
-import { SOUND_ID, findSound } from './shared'
+import { NOTHING_SOUNDS, SOUND_ID, isHeard, paintSound } from './shared'
 import { describeIn } from './strokes'
 
 const SLOT_WORDS = 'drone, pad, texture, oneshot (a single hit) or melodic (a short phrase)'
@@ -116,7 +116,7 @@ export const handTools: AgentTool[] = [
       if (args.slot !== undefined && args.held === undefined && args.soundId === undefined) {
         fail('slot names the slot that held or soundId is about: give one of them, or pick to make a slot the brush. Nothing was changed.')
       }
-      if (args.soundId !== undefined) findSound(host, args.soundId)
+      if (args.soundId !== undefined) paintSound(host, args.soundId)
       // Refused before anything is changed: skip is about Any, as the pick will stand once this call is done.
       if (args.skip && (args.pick ?? (hand.snapshot.pick === 'any' ? 'any' : 'slot')) !== 'any') {
         fail('skip passes over the sound Any has come to: it needs pick "any". Nothing was changed.')
@@ -146,7 +146,7 @@ export const handTools: AgentTool[] = [
     name: 'scatter_hand',
     title: 'Scatter the hand on the field',
     description:
-      'Throws the hand onto the field: Scatter on the bar of focus mode. Each sound of the hand lands as a few strokes placed by lot, shaped by its slot: the drone lies long at the back, the pad and the texture across some bars in the middle, the hit and the phrase near the front at their own length, more than once, the later ones on only some passes (their chance). All of it is on the beat grid of the piece as it is, nothing lands on a stroke that is there, and a throw that finds no room for a stroke leaves it out. One undo step; the loop starts if it was stopped. again first takes back the throw before this one, when that is still the last thing done, so the hand is thrown another way in place of it, as Scatter pressed twice does; without it the throw adds to what is there. throw names a throw: the same number with the same hand on the same field lays the same strokes. A first sketch to listen to and paint over, not a finished piece. Returns the strokes it laid.',
+      'Throws the hand onto the field: Scatter on the bar of focus mode. Each sound of the hand lands as a few strokes placed by lot, shaped by its slot: the drone lies long at the back, the pad and the texture across some bars in the middle, the hit and the phrase near the front at their own length, more than once, the later ones on only some passes (their chance). A factory sound that keeps time and ends (ends in list_sounds: a rise, a sweep) lands whole from a bar line whatever its slot, with no fade. All of it is on the beat grid of the piece as it is, nothing lands on a stroke that is there, and a throw that finds no room for a stroke leaves it out. One undo step; the loop starts if it was stopped. again first takes back the throw before this one, when that is still the last thing done, so the hand is thrown another way in place of it, as Scatter pressed twice does; without it the throw adds to what is there. throw names a throw: the same number with the same hand on the same field lays the same strokes. A first sketch to listen to and paint over, not a finished piece. Returns the strokes it laid.',
     area: 'strokes',
     input: object({
       again: boolean('Take back the throw before this one first, when it is still the last thing done.'),
@@ -157,7 +157,12 @@ export const handTools: AgentTool[] = [
       if (host.hand.hand().every((sound) => sound === null)) {
         fail('The hand is empty: there are no factory or made sounds to throw yet. Try again in a moment.')
       }
-      const thrown = host.scatterHand({ again: args.again === true, ...(args.throw === undefined ? {} : { throw: args.throw }) })
+      const asked = host.scatterHand({ again: args.again === true, ...(args.throw === undefined ? {} : { throw: args.throw }) })
+      // On a remote the throw before is the main station's to take back, and the hand is thrown once it has.
+      const thrown = asked.later ? await asked.later : asked
+      if (!thrown) {
+        fail('The throw before this one was not taken back: the main station has done something since, so it stays on the field. Call scatter_hand without again to throw on top of it.')
+      }
       await host.settle()
       const describe = describeIn(host)
       const laid = new Set(thrown.laid.map((stroke) => stroke.id))
@@ -171,7 +176,7 @@ export const handTools: AgentTool[] = [
         ...(thrown.laid.length === 0
           ? { note: 'Nothing was laid: the field has no room left where the hand\'s sounds fall. Remove some strokes (remove_strokes) or make the piece longer (set_length), and throw again.' }
           : {}),
-        ...(host.engine() ? {} : { audio: 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.' }),
+        ...(isHeard(host) ? {} : { audio: NOTHING_SOUNDS }),
       }
     },
   },

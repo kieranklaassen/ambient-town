@@ -3,7 +3,7 @@
 // The library renders an engine on an offline context from a virtual clock,
 // so a bounce is a function of the arrangement alone. This module reads what
 // the running engine is playing (strokes as clips, level lanes, the mixer, the
-// effect chains, the plate) and builds the same graph a second time with
+// effect chains, the master's plate among them) and builds the same graph a second time with
 // `LiveEngine.build`, the code that built the first: the strokes and lanes go
 // into the second engine's own score document, as they do in the first. The
 // timeline is rendered without the loop, the reverb rings out after the last
@@ -55,7 +55,10 @@
 // Not in a bounce: what is played by hand (the keys, MIDI, the live input).
 // A sound that has strokes and no audio stops a bounce while it is still
 // loading. One that is known to be gone (`BounceOptions.gone`) does not: its
-// strokes are silent in the file, as they are when the piece plays.
+// strokes are silent in the file, as they are when the piece plays. A variant
+// that strokes play stops one too while it is on its way
+// (`BounceOptions.loading`): with no audio and none coming, its strokes play
+// the sound as it is listed.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
@@ -64,10 +67,15 @@ import {
   ParamLane,
   ScoreDocument,
   canHoldRender,
+  clipSourceOnPass,
+  defaultStrip,
   encodeWav,
+  groupDestination,
   holdRenderAt,
   isAlignmentDelay,
+  isModulatedDevice,
   renderOffline,
+  scoreDeviceModulations,
   type Breakpoint,
   type ChannelStrip,
   type Clip,
@@ -76,10 +84,12 @@ import {
   type Engine,
   type OfflineContextFactory,
   type Operation,
+  type ParamModulation,
   type PlanarAudio,
   type Score,
   type WavBitDepth,
 } from '@kieranklaassen/live-mix'
+import { limitRendered } from '@kieranklaassen/live-mix/dsp'
 import {
   NativeDevice,
   isMissingNativeDevice,
@@ -104,27 +114,29 @@ import { lanePassesIn } from './realign'
 import {
   BRUSH_TRIM_DEVICE,
   BRUSH_TRIM_PARAM,
-  REVERB_META,
+  CLIPS_GROUP,
+  LIMITER_AUTO_GAIN,
+  MASTER_LIMITER,
   SYNTH_TRACK,
   brushLaneId,
   brushTrackName,
+  channelGroupName,
   createArrangementScore,
   instrumentOf,
   sampleSourceId,
   soundOps,
 } from './arrangement-score'
-import { REVERB_PARAMS } from './live-controls'
+import { isUnknownDevice, nameFromId } from './unknown-devices'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
   BRUSH_PINNED_INSERTS,
   LIVE_ENGINE_OPTIONS,
   LOOP_LENGTH_SEC,
   LiveEngine,
-  MASTER_PINNED_INSERTS,
-  PERFORM_SPACE_REST,
   SCHEDULE_TICK_MS,
   type BrushTrack,
   type LiveEngineDeviceOptions,
+  type ZoneInstrument,
 } from './live-engine'
 
 /** How long past the last stroke a render runs: the longest the mix may ring on. A tail still sounding there is faded. */
@@ -154,6 +166,12 @@ export interface DeviceState {
    * keeps besides its parameters (a loaded sample, a mode with no knob).
    */
   state?: string
+  /**
+   * The LFOs on its knobs, by parameter, as the effect's worklet works them
+   * out: `params` holds where each knob is set, and this what swings it. From
+   * the top of the clock, so the same piece exports the same every time.
+   */
+  modulations?: Record<string, ParamModulation>
 }
 
 export interface StripState {
@@ -172,27 +190,41 @@ export interface BrushVariant {
 
 /**
  * A sound's strokes as a render plays them, with the audio of the variants
- * they name. A stroke whose variant has no audio here (it is still being
- * rendered, or could not be) plays the sound as it is listed: a file has no
- * stroke that is silent for that.
+ * they name: the one a stroke plays, and for a stroke that takes chords in
+ * turn (`pages/live/stroke-chords.ts`) the one of each chord. A stroke whose
+ * variant has no audio here (it is still being rendered, or could not be)
+ * plays the sound as it is listed, and a chord that has none plays what the
+ * stroke starts on: a file has no stroke that is silent for that. `missing`
+ * is the variants that had none: a render waits for one that is on its way
+ * (`BounceOptions.loading`).
  */
 export function playedVariants(
   sampleId: number,
   clips: readonly Clip[],
   audio: (sampleId: number) => AudioBuffer | null,
-): { clips: Clip[]; variants: BrushVariant[] } {
+): { clips: Clip[]; variants: BrushVariant[]; missing: number[] } {
   const own = sampleSourceId(sampleId)
   const variants = new Map<string, BrushVariant | null>()
-  const played = clips.map((clip) => {
-    if (clip.sourceId === own) return { ...clip }
-    if (!variants.has(clip.sourceId)) {
-      const variant = Number(clip.sourceId)
+  /** The source as the render has it: itself where its audio is here, else `otherwise`. */
+  const had = (sourceId: string, otherwise: string): string => {
+    if (sourceId === own) return own
+    if (!variants.has(sourceId)) {
+      const variant = Number(sourceId)
       const buffer = Number.isSafeInteger(variant) ? audio(variant) : null
-      variants.set(clip.sourceId, buffer ? { sampleId: variant, buffer } : null)
+      variants.set(sourceId, buffer ? { sampleId: variant, buffer } : null)
     }
-    return variants.get(clip.sourceId) ? { ...clip } : { ...clip, sourceId: own }
+    return variants.get(sourceId) ? sourceId : otherwise
+  }
+  const played = clips.map((clip): Clip => {
+    const sourceId = had(clip.sourceId, own)
+    if (!clip.turns) return { ...clip, sourceId }
+    return { ...clip, sourceId, turns: { ...clip.turns, sourceIds: clip.turns.sourceIds.map((each) => had(each, sourceId)) } }
   })
-  return { clips: played, variants: [...variants.values()].filter((variant) => variant !== null) }
+  return {
+    clips: played,
+    variants: [...variants.values()].filter((variant) => variant !== null),
+    missing: [...variants].flatMap(([sourceId, variant]) => (variant === null ? [Number(sourceId)] : [])),
+  }
 }
 
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
@@ -208,11 +240,27 @@ export interface BrushState {
    * when every stroke plays the sound as it is listed.
    */
   variants?: BrushVariant[]
+  /** The variants its strokes name that have no audio here, so that those strokes play the sound as it is listed. Absent when there is none. */
+  missing?: number[]
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
+  /**
+   * The merged channel the sound plays through (`pages/live/channel-merge.ts`),
+   * as the sound that channel is named after: its track feeds that channel's
+   * bus (`MixState.channels`). Absent: it plays straight into the clips bus.
+   */
+  channel?: number
   /** The fade the sound comes in on, in a render that comes in by layer (`fade-in.ts`): a second level lane, over its own. */
   fadeIn?: FadeWindow
+}
+
+/** The bus of a merged channel: the mixer row and the effects every sound of the channel plays through. */
+export interface ChannelState {
+  /** The sound the channel is named after. */
+  sampleId: number
+  strip: StripState
+  effects: DeviceState[]
 }
 
 /** What the keys play: the instrument, its settings, its mixer strip and its effects. */
@@ -228,6 +276,8 @@ export interface InstrumentState {
   effects: DeviceState[]
   /** The sound a sample instrument plays, when it has one that is decoded. */
   sample: { id: number; buffer: AudioBuffer } | null
+  /** The made instrument the Zone Sampler plays, with its sounds; left out or null where it plays none. */
+  zones?: ZoneInstrument | null
   /** The fade it comes in on, in a render that comes in by layer: with the first band. */
   fadeIn?: FadeWindow
 }
@@ -236,15 +286,21 @@ export interface InstrumentState {
 export interface MixState {
   sampleRate: number
   masterLevel: number
-  plate: DeviceState
-  /** A bypassed plate is left in, bypassed: it is the master's pinned insert. */
-  plateBypass: boolean
+  /** The master's effects in order, its plate among them while that is on. */
   masterEffects: DeviceState[]
+  /**
+   * How many of `masterEffects` come before the vibe's medium, which stands
+   * right behind the master's plate (`master-stages.ts`). Left out or 0, the
+   * medium comes first, as on a master without a plate.
+   */
+  masterStagesAt?: number
   /** The vibe of the piece: its room and its medium (`vibes.ts`). */
   vibe: VibeSetting
   /** The bus all painted sound runs through. */
   clips: { strip: StripState; effects: DeviceState[] }
   brushes: BrushState[]
+  /** The buses of the merged channels; absent or empty when no two sounds share a channel. */
+  channels?: ChannelState[]
   instrument: InstrumentState
   /** The piece's seed: which passes a stroke with a chance sounds on. */
   seed: number
@@ -255,11 +311,35 @@ export type PluginStates = ReadonlyMap<Device, string>
 
 const NO_STATES: PluginStates = new Map()
 
-function deviceState(device: Device, states: PluginStates = NO_STATES): DeviceState {
+/** What moves a device's knobs in the arrangement, for the render to make it with; nothing for a device nothing moves. */
+type Moved = (device: Device) => Record<string, ParamModulation> | undefined
+
+const UNMOVED: Moved = () => undefined
+
+/** The LFOs the arrangement routes onto the knobs of the engine's devices. */
+function movedIn(live: LiveEngine): Moved {
+  const score = live.document.score
+  if (score.routes.length === 0) return UNMOVED
+  return (device) => {
+    const id = live.arbiter.deviceIdFor(device)
+    // Only what the device moves itself: the engine's matrix sends values from the page, which a render has no clock for.
+    if (id === undefined || !isModulatedDevice(device)) return undefined
+    const found = scoreDeviceModulations(score, id)
+    return Object.keys(found).length > 0 ? found : undefined
+  }
+}
+
+function deviceState(device: Device, states: PluginStates = NO_STATES, moved: Moved = UNMOVED): DeviceState {
   const params: Record<string, number> = {}
   for (const name of Object.keys(device.params)) params[name] = device.getParam(name)
   const state = states.get(device)
-  return state === undefined ? { id: device.id, params } : { id: device.id, params, state }
+  const modulations = moved(device)
+  return {
+    id: device.id,
+    params,
+    ...(state === undefined ? {} : { state }),
+    ...(modulations === undefined ? {} : { modulations }),
+  }
 }
 
 /**
@@ -272,13 +352,14 @@ function effectsOf(
   inserts: readonly Device[],
   pinned: number,
   states: PluginStates = NO_STATES,
+  moved: Moved = UNMOVED,
 ): DeviceState[] {
   return inserts
     .slice(pinned)
     .filter(
       (device) => !device.bypass && !isAlignmentDelay(device) && !isMissingNativeDevice(device),
     )
-    .map((device) => deviceState(device, states))
+    .map((device) => deviceState(device, states, moved))
 }
 
 /**
@@ -293,6 +374,7 @@ export async function capturePluginStates(live: LiveEngine): Promise<PluginState
     ...live.engine.master.inserts,
     ...live.clips.strip.inserts,
     ...live.brushTracks().flatMap(({ track }) => track.strip.inserts),
+    ...live.channelBuses().flatMap(({ bus }) => bus.strip.inserts),
   ].filter((device): device is NativeDevice => device instanceof NativeDevice)
   const states = new Map<Device, string>()
   await Promise.all(
@@ -317,7 +399,7 @@ function stripState(strip: ChannelStrip): StripState {
   }
 }
 
-function instrumentState(live: LiveEngine, states: PluginStates): InstrumentState {
+function instrumentState(live: LiveEngine, states: PluginStates, moved: Moved): InstrumentState {
   const sampleId = live.instrumentSample
   const buffer = sampleId === null ? null : (live.sample(sampleId)?.buffer ?? null)
   const device = deviceState(live.synth.device, states)
@@ -327,8 +409,20 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
     ...(device.state === undefined ? {} : { state: device.state }),
     keyGain: live.keyGain,
     strip: stripState(live.synth.strip),
-    effects: effectsOf(live.synth.strip.inserts, 0, states),
+    effects: effectsOf(live.synth.strip.inserts, 0, states, moved),
     sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
+    zones: live.zoneInstrument,
+  }
+}
+
+/** One sound's strokes, lane length and level line as the piece's own score has them (`LiveEngine.wholePiece`). */
+function brushInPiece(piece: Score, sampleId: number): { clips: readonly Clip[]; laneSec: number | null; breakpoints: readonly Breakpoint[] } {
+  const track = piece.tracks.find((candidate) => candidate.id === brushTrackName(sampleId))
+  const lane = piece.lanes.find((candidate) => candidate.id === brushLaneId(sampleId))
+  return {
+    clips: track?.kind === 'audio' ? track.clips : [],
+    laneSec: track?.kind === 'audio' ? (track.loopLengthSec ?? null) : null,
+    breakpoints: lane?.breakpoints ?? [],
   }
 }
 
@@ -337,40 +431,56 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
  * it; `states` is what `capturePluginStates` read just before.
  */
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
-  const master = live.engine.master
-  const plate = deviceState(live.plate)
-  // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
-  // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
-  if (live.performSpaceOnGraph !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
+  // The master's effects alone: the stages the engine keeps among them are built again by the render's own engine.
+  const master = live.masterEffects
+  const moved = movedIn(live)
+  // Under a loop brace the graph plays a part of the piece, cut out and laid from 0. A file is the piece:
+  // where each stroke lies, each sound's lane and its level line are then read off the piece itself.
+  const whole = live.wholePiece
+  // A performance is not the piece: with the Space dial turned, the plate still reads as the mix it was composed at.
+  const masterEffects = effectsOf(master.inserts, 0, states, moved)
+  // Where the vibe's medium stands among them: behind as many of the effects that go across as it is behind on the graph.
+  const all = live.engine.master.inserts
+  const ahead = all.slice(0, Math.max(0, all.indexOf(live.vibeStage))).filter((device) => device !== live.toneStage)
+  const masterStagesAt = effectsOf(ahead, 0).length
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,
-    plate,
-    plateBypass: live.plate.bypass,
-    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states),
+    masterEffects,
+    masterStagesAt,
     vibe: { ...live.vibe },
     clips: {
       strip: stripState(live.clips.strip),
-      effects: effectsOf(live.clips.strip.inserts, 0, states),
+      effects: effectsOf(live.clips.strip.inserts, 0, states, moved),
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
-      const { clips, variants } = playedVariants(
+      const scored = whole ? brushInPiece(whole, sampleId) : null
+      const { clips, variants, missing } = playedVariants(
         sampleId,
-        track.clips.all(),
+        scored ? scored.clips : track.clips.all(),
         (variant) => live.sample(variant)?.buffer ?? null,
       )
+      const channel = live.channelStrip(sampleId)
+      const laneSec = scored ? scored.laneSec : track.loopLengthSec
       return {
         sampleId,
-        ...(track.loopLengthSec != null ? { laneSec: track.loopLengthSec } : {}),
+        ...(laneSec != null ? { laneSec } : {}),
         buffer: live.sample(sampleId)?.buffer ?? null,
         clips,
         ...(variants.length > 0 ? { variants } : {}),
-        automation: automation.breakpoints.map((point) => ({ ...point })),
+        ...(missing.length > 0 ? { missing } : {}),
+        automation: (scored ? scored.breakpoints : automation.breakpoints).map((point) => ({ ...point })),
         strip: stripState(track.strip),
-        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
+        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved),
+        ...(channel?.shared ? { channel: channel.channel } : {}),
       }
     }),
-    instrument: instrumentState(live, states),
+    channels: live.channelBuses().map(({ sampleId, bus }) => ({
+      sampleId,
+      strip: stripState(bus.strip),
+      effects: effectsOf(bus.strip.inserts, 0, states, moved),
+    })),
+    instrument: instrumentState(live, states, moved),
     seed: seedOf(live.document.score),
   }
 }
@@ -526,7 +636,9 @@ export function loopLeadPasses(
 /**
  * The brushes with `passes` passes of the loop laid end to end: pass `n`
  * (from 0) has, `n` loops along, the strokes that sound on it with this
- * seed. No clip keeps a chance, so the render plays exactly what is laid out.
+ * seed, each on the audio it plays on that pass (a stroke that takes chords
+ * in turn plays another every so many). No clip keeps a chance or its turns,
+ * so the render plays exactly what is laid out.
  *
  * A sound whose lane loops at a length of its own is laid out at that length
  * for as long as the field's passes last, and its chances are drawn on its
@@ -567,7 +679,9 @@ export function unrollPasses(
         const startSec = clip.startSec + pass * laneSec
         if (own && startSec >= totalSec) continue
         if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
-        const { chance: _chance, ...played } = clip
+        const { chance: _chance, turns: _turns, ...laid } = clip
+        // The render's clock counts no passes: what the stroke plays on this one is written out.
+        const played = { ...laid, sourceId: clipSourceOnPass(clip, pass) }
         clips.push({
           ...played,
           id: passClipId(clip.id, pass),
@@ -647,6 +761,15 @@ export function undecodedSamples(mix: MixState): number[] {
     .map((brush) => brush.sampleId)
 }
 
+/**
+ * The variants that strokes name and that have no audio in the engine
+ * (`BrushState.missing`). The strokes of one play the sound as it is listed;
+ * one that is on its way (`BounceOptions.loading`) cannot be rendered yet.
+ */
+export function undecodedVariants(mix: MixState): number[] {
+  return mix.brushes.flatMap((brush) => (brush.clips.length > 0 ? (brush.missing ?? []) : []))
+}
+
 // A render starts at time zero, so a ramp from unity would be heard on the
 // first stroke (and a muted sound would leak its first milliseconds). A time
 // constant of zero makes every setting hold from the first frame.
@@ -674,6 +797,8 @@ async function createEffects(
       const device = await registry.create(effect.id, context, {
         params: effect.params,
         ...(effect.state === undefined ? {} : { state: effect.state }),
+        // Made moving: a message sent after it is made may reach its worklet when the render is over.
+        ...(effect.modulations === undefined ? {} : { modulations: effect.modulations }),
       })
       created.push(device)
       if (isMissingNativeDevice(device)) {
@@ -733,6 +858,7 @@ function fadeInOps(track: string, window: FadeWindow): Operation[] {
 async function arrange(
   offline: LiveEngine,
   brushes: readonly BrushState[],
+  channels: readonly ChannelState[],
   instrumentFadeIn?: FadeWindow,
 ): Promise<void> {
   const ops: Operation[] = []
@@ -766,6 +892,22 @@ async function arrange(
     }
     if (brush.fadeIn) ops.push(...fadeInOps(brushTrackName(brush.sampleId), brush.fadeIn))
   }
+  // The merged channels: a bus each, and every track of its sounds feeding it. A sound that
+  // comes in by layer has more tracks than one, and they all go where the sound went.
+  const routed = new Set<number>()
+  for (const channel of channels) {
+    const bus = channelGroupName(channel.sampleId)
+    const members = brushes.filter((brush) => brush.channel === channel.sampleId && !routed.has(brush.sampleId))
+    if (members.length === 0) continue
+    ops.push({
+      type: 'group.add',
+      group: { id: bus, name: bus, destination: groupDestination(CLIPS_GROUP), strip: defaultStrip() },
+    })
+    for (const brush of members) {
+      routed.add(brush.sampleId)
+      ops.push({ type: 'strip.route', id: brushTrackName(brush.sampleId), destination: groupDestination(bus) })
+    }
+  }
   if (ops.length === 0) return
   offline.document.apply({ type: 'batch', ops, label: 'Bounce' }, { history: false })
   await offline.whenRendered()
@@ -779,9 +921,10 @@ function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
 
 /**
  * Whether the captured instrument can be made again for the file. One the
- * registry no longer has, or a hosted plug-in that is not available, stops
- * the export before anything is built: the offline arrangement would mend
- * itself around it and render without a word.
+ * registry does not have, a hosted plug-in that is not available, or one of
+ * a later build that this one only keeps (`unknown-devices.ts`), stops the
+ * export before anything is built: the file would be without its notes, and
+ * nothing would say so.
  */
 function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void {
   const descriptor = registry.get(state.id)
@@ -789,7 +932,9 @@ function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void
   throw new Error(
     isNativeDeviceId(state.id)
       ? `The export stopped: the plug-in instrument ${descriptor?.name ?? nativePluginName(state.id)} is not available.`
-      : `The instrument "${state.id}" cannot be rendered to a file.`,
+      : isUnknownDevice(descriptor)
+        ? `The export stopped: this build does not have the instrument ${nameFromId(state.id)}, so the notes it plays would be missing from the file.`
+        : `The instrument "${state.id}" cannot be rendered to a file.`,
   )
 }
 
@@ -815,11 +960,12 @@ async function applyInstrument(
     await engine.samples.load(String(state.sample.id), state.sample.buffer)
     offline.setInstrumentSample(state.sample.id)
   }
+  if (state.zones) offline.setZoneInstrument(state.zones)
 }
 
 /**
  * Makes `offline`, a freshly built engine, the mix that was captured; the
- * plate's values and the Master fader go in when it is built, from its document. The instrument is set up only when
+ * Master fader goes in when it is built, from its document. The instrument is set up only when
  * `withInstrument` says something will play it.
  *
  * The effects are put on the strips by hand, and a strip does not dispose its
@@ -838,11 +984,14 @@ export async function applyMix(
     made.push(...devices)
     return devices
   }
-  offline.plate.bypass = mix.plateBypass
   // The document first: nothing changes it after this, so what is added to
   // the strips by hand below is not something a later render would take off.
-  await arrange(offline, mix.brushes, withInstrument ? mix.instrument.fadeIn : undefined)
-  for (const device of await make(mix.masterEffects)) engine.master.addInsert(device)
+  const channels = mix.channels ?? []
+  await arrange(offline, mix.brushes, channels, withInstrument ? mix.instrument.fadeIn : undefined)
+  const masterEffects = await make(mix.masterEffects)
+  for (const device of masterEffects) engine.master.addInsert(device)
+  // The vibe's medium and the Tone filter go where they stood among them: behind the plate.
+  offline.standStagesBehind(masterEffects[(mix.masterStagesAt ?? 0) - 1] ?? null)
   for (const device of await make(mix.clips.effects)) offline.clips.strip.addInsert(device)
   for (const brush of mix.brushes) {
     const { track } = brushOf(offline, brush.sampleId)
@@ -853,6 +1002,14 @@ export async function applyMix(
       await engine.samples.load(String(variant.sampleId), variant.buffer)
     }
   }
+  // A bus no sound of the render feeds was not made, and has nothing to play.
+  const buses = channels.flatMap((channel) => {
+    const bus = offline.channelBus(channel.sampleId)
+    return bus ? [{ channel, bus }] : []
+  })
+  for (const { channel, bus } of buses) {
+    for (const device of await make(channel.effects)) bus.strip.addInsert(device)
+  }
   if (withInstrument) await applyInstrument(offline, mix.instrument, made)
   // Mixer settings last: a strip that joins after a solo is gated with the
   // usual ramp, and every track exists by now.
@@ -861,6 +1018,7 @@ export async function applyMix(
   for (const brush of mix.brushes) {
     applyStrip(brushOf(offline, brush.sampleId).track.strip, brush.strip)
   }
+  for (const { channel, bus } of buses) applyStrip(bus.strip, channel.strip)
 }
 
 /** The highest sample of any channel, as a linear level. */
@@ -1054,9 +1212,26 @@ export interface BounceOptions {
    * audio is taken to be loading, and stops the render. Default: none is.
    */
   gone?: (sampleId: number) => boolean
+  /**
+   * True for a variant that is on its way into the engine: rendered now, its
+   * strokes would be in the file as the sound is listed, so it stops the
+   * render as a sound that is loading does. A variant without audio that is
+   * not on its way (its render failed) plays the sound as listed. Default:
+   * none is.
+   */
+  loading?: (sampleId: number) => boolean
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
+  /** How the Master's limiter is run over the finished render when its Auto gain is on. Default: live-mix's `limitRendered`. */
+  limit?: RenderLimit
+  /**
+   * The highest ceiling that limiter works to, dB: a render that will be an
+   * MP3 passes the one a lossy file keeps under, since encoding lifts peaks.
+   * A ceiling already lower stays. Only the limiter run over the finished
+   * render takes it; one left in the mix (Auto gain off) keeps its own.
+   */
+  ceilingDb?: number
   /** How a note is sent at its time in the render. Default: `holdRender`. */
   hold?: RenderHold
   /** Told how far the render is, every `BOUNCE_PROGRESS_MS` while it runs and once when it is done. */
@@ -1093,6 +1268,12 @@ export interface Rendered {
   fadeInLayers: number
   /** Highest sample in the file, linear; above 1 the file clips. */
   peak: number
+  /**
+   * How far the Master limiter's Auto gain turned the whole file up, in dB:
+   * one gain from the first sample to the last. Null when the file was not
+   * levelled that way (`wholeFileLimiter`).
+   */
+  autoGainDb: number | null
   /** The sounds whose strokes are silent in the file because they have no audio here (`BounceOptions.gone`). */
   silent: number[]
 }
@@ -1105,25 +1286,25 @@ export interface Bounce extends Rendered {
 /**
  * The document a render starts from. The engine takes its loop from the
  * score, so the one pass is declared there: no wrap, and no end for a stroke
- * that overhangs the loop to be cut at. Its master has no effects, and the
- * Master fader, the reverb's knobs and the vibe are declared there too, since
- * the engine takes all three from its document. With `instrument`, the keys
+ * that overhangs the loop to be cut at. Its master has no effects (the
+ * captured ones are put on by hand, the plate among them), and the Master
+ * fader and the vibe are declared there too, since the engine takes both
+ * from its document. With `instrument`, the keys
  * play the captured one from the first frame: it is made on its settings and
  * its state instead of gliding there from its defaults.
  */
-function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
+export function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
-  // The master's effects are the captured ones, the limiter among them when
-  // it is on: the one a new piece starts with would be a second.
+  // The master's effects are the captured ones, the plate and the limiter
+  // among them when they are on: the ones a new piece starts with would be seconds.
   score.master.inserts = []
   // Where the engine's own master is made, so the document asks for no move.
   score.master.level = mix.masterLevel
-  // The engine takes the reverb and the vibe from the document as it is
-  // built: the plate, the room and the medium are there before the first stroke.
+  // The engine takes the vibe from the document as it is built: the room
+  // and the medium are there before the first stroke.
   score.meta = {
     ...score.meta,
-    [REVERB_META]: Object.fromEntries(REVERB_PARAMS.map((param) => [param, mix.plate.params[param]])),
     [VIBE_META]: { id: mix.vibe.id, amount: mix.vibe.amount },
   }
   const device = instrumentOf(score)
@@ -1135,8 +1316,44 @@ function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
   return score
 }
 
-const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
+/** The offline context a render runs on in a browser; a test hands in its own. */
+export const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
   new OfflineAudioContext(numberOfChannels, length, sampleRate)
+
+/** Runs the limiter at `params` over finished audio where it lies, and says how far its auto gain turned it up. */
+export type RenderLimit = (
+  audio: PlanarAudio,
+  params: Readonly<Record<string, number>>,
+) => Promise<{ autoGainDb: number }>
+
+/**
+ * The Master's limiter, when a render runs it over the finished file and not
+ * in the mix: it is the last thing on the master and its Auto gain is on.
+ *
+ * Live, the auto gain finds its level as the piece plays and keeps it. A
+ * render starts from nothing: left in the mix, the limiter would turn the
+ * opening all the way up and come down over the first swell, and the file
+ * would not be the piece. So the mix is rendered without it, the limiter
+ * hears the whole of that, and the file gets the one gain it came down to,
+ * the level the piece has live once the limiter has heard it through.
+ *
+ * With anything after it on the master the limiter stays where it is: what
+ * follows has to hear what the limiter puts out.
+ */
+/** A limiter's values with its ceiling no higher than `ceilingDb`; as they are when none is given. */
+function heldTo(
+  params: Readonly<Record<string, number>>,
+  ceilingDb: number | undefined,
+): Readonly<Record<string, number>> {
+  if (ceilingDb === undefined) return params
+  return { ...params, ceiling: Math.min(params.ceiling ?? ceilingDb, ceilingDb) }
+}
+
+export function wholeFileLimiter(effects: readonly DeviceState[]): DeviceState | null {
+  const last = effects[effects.length - 1]
+  if (!last || last.id !== MASTER_LIMITER) return null
+  return (last.params[LIMITER_AUTO_GAIN] ?? 0) > 0 ? last : null
+}
 
 /**
  * Render what the engine is playing: the timeline from the piece's first
@@ -1153,7 +1370,12 @@ export async function renderBounce(
   live: LiveEngine,
   options: BounceOptions = {},
 ): Promise<Rendered> {
-  const captured = captureMix(live, await capturePluginStates(live))
+  const heard = captureMix(live, await capturePluginStates(live))
+  // With its Auto gain on, the Master's limiter is run over the finished render instead (below).
+  const limiter = wholeFileLimiter(heard.masterEffects)
+  const captured: MixState = limiter
+    ? { ...heard, masterEffects: heard.masterEffects.slice(0, -1) }
+    : heard
   const passes = clampExportPasses(options.passes ?? 1)
   const shape = options.shape ?? 'one-shot'
   const loop = shape === 'loop'
@@ -1210,7 +1432,12 @@ export async function renderBounce(
   // they are live. Any other without audio is on its way. Read before the
   // layers are cut: a band's own track goes by a number that is no sound's.
   const silent = undecodedSamples({ ...mix, brushes: laid })
-  if (silent.some((sampleId) => !options.gone?.(sampleId))) {
+  // A variant on its way is waited for as its sound is: the file would have the sound as listed under its strokes.
+  const awaited = undecodedVariants({ ...mix, brushes: laid })
+  if (
+    silent.some((sampleId) => !options.gone?.(sampleId)) ||
+    awaited.some((variant) => options.loading?.(variant) === true)
+  ) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
   // A loop is its passes and no more, behind its lead-in, and a fade-out is
@@ -1271,7 +1498,6 @@ export async function renderBounce(
       },
       build: async (engine: Engine): Promise<void> => {
         if (playing) checkInstrument(engine.devices, mix.instrument)
-        // The plate starts on the captured values, which the document carries, instead of gliding from its defaults.
         const offline = await LiveEngine.build(
           engine,
           devices,
@@ -1283,6 +1509,11 @@ export async function renderBounce(
       },
     })
     if (failure) throw failure
+    // The whole render, its lead-in and its tail too: the limiter hears what the mix would have fed it.
+    const autoGainDb = limiter
+      ? (await (options.limit ?? limitRendered)(rendered.audio, heldTo(limiter.params, options.ceilingDb)))
+          .autoGainDb
+      : null
     // The render's own copy, read by nothing else: cut where it lies.
     const audio = loop
       ? keepLoop(rendered.audio, leadSec, passSec)
@@ -1307,6 +1538,7 @@ export async function renderBounce(
       fadeInSec,
       fadeInLayers: layered?.layers.length ?? 0,
       peak,
+      autoGainDb,
       silent,
     }
   } finally {

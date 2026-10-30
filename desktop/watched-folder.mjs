@@ -21,9 +21,11 @@
 // class runs in a test with answers of the test's own.
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, watch as watchFolder, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, watch as watchFolder } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
+
+import { keepJsonSync } from './whole-file.mjs'
 
 /** Where the folder and the names its files have gone by are kept, in the app's own folder. */
 export const WATCHED_FILE = 'watched-folder.json'
@@ -57,8 +59,14 @@ export const MAX_FILES = 2000
 const MAX_DEPTH = 6
 /** How many names a file is remembered to have gone by. */
 const NAMES_KEPT = 6
+/** How many files are asked about their tags before the list is told again. */
+const TAGS_AT_ONCE = 400
+/** How many readings of the folder a file's tags are asked for at, when the system has no answer: after that it keeps the tags it had. */
+const TAG_TRIES = 3
 /** How long a title may be. */
 const TITLE_LENGTH = 120
+/** How the line begins that says a Mac keeps the app out of the folder: what tells that from a folder that is not there (mac-privacy.mjs). */
+export const KEPT_OUT = 'The Mac does not let the app read this folder.'
 
 /** A file is listed once it has been left alone this long: one still being recorded into is not audio yet. */
 const SETTLE_MS = 2000
@@ -66,6 +74,13 @@ const SETTLE_MS = 2000
 const QUIET_MS = 400
 /** And it is read this often whatever the system says: not every disk tells of its changes. */
 const POLL_MS = 10_000
+/**
+ * How many times as long as a reading took the folder is left alone before
+ * it is read again by itself. A folder of a few hundred files is read in
+ * a few milliseconds and is not held back by it; a whole drive that takes
+ * seconds to walk is walked once in a minute or two and not without end.
+ */
+const REST = 20
 
 const extensionOf = (name) => extname(name).slice(1).toLowerCase()
 const isAudioName = (name) => AUDIO_EXTENSIONS.includes(extensionOf(name))
@@ -171,6 +186,9 @@ function tidyTitle(title) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, TITLE_LENGTH)
+    // The cut may fall inside a character that takes two places (an emoji): half of one is no character,
+    // and the server refuses a save that names a sound so.
+    .replace(/[\uD800-\uDBFF]$/, '')
     .trim()
   return tidy === '' ? null : tidy
 }
@@ -233,15 +251,15 @@ export async function titleOf(path) {
 // The folder -----------------------------------------------------------------------
 
 /** Why the folder could not be read, in words for the person. */
-function whyUnread(error, platform) {
+function whyUnread(error, platform, holds) {
   switch (error?.code) {
     case 'ENOENT':
     case 'ENOTDIR':
-      return 'The folder is not there now. Its recordings are listed again when it is back.'
+      return `The folder is not there now. Its ${holds} are listed again when it is back.`
     case 'EPERM':
     case 'EACCES':
       return platform === 'darwin'
-        ? 'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
+        ? `${KEPT_OUT} Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.`
         : 'The system does not let the app read this folder.'
     default:
       return `The folder could not be read: ${error instanceof Error ? error.message : String(error)}.`
@@ -261,6 +279,18 @@ export class WatchedFolder {
   #listed = new Map()
   /** The title read from each file, kept while the file stays as it was. */
   #titles = new Map()
+  /** How long the last reading of the folder took, and when it was done. */
+  #took = 0
+  #ended = 0
+  /** The tags read from each file, by where it is under the folder, and what the file was like when they were read. */
+  #tags = new Map()
+  /** The files whose tags are still to be read. */
+  #untagged = new Map()
+  #tagging = false
+  #tagged = Promise.resolve()
+  #closed = false
+  /** Where each listed file is under the folder, by its key. */
+  #under = new Map()
 
   /**
    * @param {object} options
@@ -272,6 +302,16 @@ export class WatchedFolder {
    * @param {(status: object) => void} [options.onChange]  What the page is told changed.
    * @param {object} [options.fs]  `readdir` and `stat`, for a test to stand in for.
    * @param {typeof watchFolder} [options.watch]  The system's word that something changed in a folder.
+   * @param {{ read(): { folder?: unknown, names?: unknown } | null, write(kept: { folder: string | null, names: object }): void }} [options.kept]
+   *   Where the folder and its files' names are kept, in place of this folder's own file in `dir`: one of several
+   *   folders is kept in a file they share (`local-folders.mjs`).
+   * @param {string} [options.salt]  Goes into every key, so two folders that each hold `Kick.wav` hand out two keys.
+   * @param {boolean} [options.titles]  False lists every file under its own name and reads no title from it.
+   * @param {number} [options.maxFiles]  How many files are listed; a folder with more says how many were left out.
+   * @param {number} [options.maxDepth]  How far under the folder a file is looked for.
+   * @param {string} [options.holds]  What its audio files are called when a line speaks of them.
+   * @param {((paths: string[]) => Promise<(object[] | null)[]>) | null} [options.tags]
+   *   Reads the tags the system keeps on files (`file-tags.mjs`); null where there are none, and no file then has `tags`.
    */
   constructor({
     dir,
@@ -286,8 +326,22 @@ export class WatchedFolder {
     settleMs = SETTLE_MS,
     quietMs = QUIET_MS,
     pollMs = POLL_MS,
+    kept = null,
+    salt = '',
+    titles = true,
+    maxFiles = MAX_FILES,
+    maxDepth = MAX_DEPTH,
+    holds = 'recordings',
+    tags = null,
   }) {
-    this.keptIn = join(dir, WATCHED_FILE)
+    this.keptIn = kept ? null : join(dir, WATCHED_FILE)
+    this.kept = kept
+    this.salt = salt
+    this.titles = titles
+    this.maxFiles = maxFiles
+    this.maxDepth = maxDepth
+    this.holds = holds
+    this.tags = tags
     this.home = home
     this.suggestions = suggestions
     this.dialogs = dialogs
@@ -299,11 +353,11 @@ export class WatchedFolder {
     this.settleMs = settleMs
     this.quietMs = quietMs
     this.pollMs = pollMs
-    const kept = this.#read()
+    const before = this.#read()
     /** The folder watched, as the place it is; null while none is. */
-    this.folder = kept.folder
+    this.folder = before.folder
     /** The names each file has gone by, by where it is under the folder, the one it goes by now first. */
-    this.names = kept.names
+    this.names = before.names
     this.files = []
     this.error = null
     /** How many audio files were left out because the folder has more than are listed. */
@@ -312,7 +366,7 @@ export class WatchedFolder {
 
   #read() {
     try {
-      const kept = JSON.parse(readFileSync(this.keptIn, 'utf8'))
+      const kept = this.kept ? this.kept.read() : JSON.parse(readFileSync(this.keptIn, 'utf8'))
       const names = {}
       if (kept?.names && typeof kept.names === 'object') {
         for (const [relative, gone] of Object.entries(kept.names)) {
@@ -327,10 +381,14 @@ export class WatchedFolder {
   }
 
   #keep() {
+    if (this.kept) {
+      this.kept.write({ folder: this.folder, names: this.names })
+      return
+    }
     try {
       mkdirSync(dirname(this.keptIn), { recursive: true })
       // The names of somebody's recordings: for them alone to read, as the sign-in beside it is.
-      writeFileSync(this.keptIn, `${JSON.stringify({ folder: this.folder, names: this.names }, null, 2)}\n`, { mode: 0o600 })
+      keepJsonSync(this.keptIn, { folder: this.folder, names: this.names })
     } catch {
       // Not written down: the folder is watched until the app closes.
     }
@@ -378,6 +436,8 @@ export class WatchedFolder {
       // The names were another folder's files'.
       this.names = {}
       this.#titles.clear()
+      this.#tags.clear()
+      this.#untagged.clear()
       this.#keep()
       this.#watch()
     }
@@ -391,6 +451,8 @@ export class WatchedFolder {
     this.folder = null
     this.names = {}
     this.#titles.clear()
+    this.#tags.clear()
+    this.#untagged.clear()
     this.#keep()
     await this.look()
     return this.status()
@@ -408,24 +470,33 @@ export class WatchedFolder {
     return this.#next
   }
 
-  /** The app is closing. */
+  /** The app is closing, or the folder was taken off a list: nothing more is read of it. */
   close() {
+    this.#closed = true
+    this.#untagged.clear()
     this.#unwatch()
   }
 
   #watch() {
     this.#unwatch()
-    const folder = this.folder
-    if (folder === null) return
+    if (this.folder === null) return
+    this.#hear()
+    this.#poll = setInterval(() => {
+      if (this.#rest() === 0) void this.look()
+    }, this.pollMs)
+    this.#poll.unref?.()
+  }
+
+  /** Asks the system for word of changes in the folder, in place of what was asked before. */
+  #hear() {
+    this.#unhear()
     try {
-      this.#watcher = this.watch(folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
+      this.#watcher = this.watch(this.folder, { recursive: true, persistent: false }, () => this.#lookIn(this.quietMs))
       // A folder that went away, or a system that will not say: the reading every few seconds is left.
       this.#watcher.on?.('error', () => this.#unhear())
     } catch {
       this.#watcher = null
     }
-    this.#poll = setInterval(() => void this.look(), this.pollMs)
-    this.#poll.unref?.()
   }
 
   #unhear() {
@@ -445,9 +516,15 @@ export class WatchedFolder {
     this.#soon = null
   }
 
+  /** How long the folder is still left alone after its last reading: nothing, unless that reading took long. */
+  #rest() {
+    return Math.max(0, this.#ended + this.#took * REST - this.now())
+  }
+
+  /** Reads the folder in `ms`, or once it has been left alone long enough after the last reading. */
   #lookIn(ms) {
     clearTimeout(this.#soon)
-    this.#soon = setTimeout(() => void this.look(), ms)
+    this.#soon = setTimeout(() => void this.look(), Math.max(ms, this.#rest()))
     this.#soon.unref?.()
   }
 
@@ -465,16 +542,19 @@ export class WatchedFolder {
         const relative = prefix ? `${prefix}/${entry.name}` : entry.name
         if (entry.isDirectory()) {
           // A folder under it that cannot be read is passed over; the folder itself not being readable is said.
-          if (depth < MAX_DEPTH) await into(path, relative, depth + 1).catch(() => {})
+          if (depth < this.maxDepth) await into(path, relative, depth + 1).catch(() => {})
           continue
         }
         if (!entry.isFile() || !isAudioName(entry.name)) continue
-        if (found.length >= MAX_FILES) {
+        if (found.length >= this.maxFiles) {
           more += 1
           continue
         }
         const info = await this.fs.stat(path).catch(() => null)
-        if (info) found.push({ relative, path, size: info.size, modified: Math.round(info.mtimeMs) })
+        if (!info) continue
+        // A tag given to a file changes nothing in it: the system notes when anything about the file last changed.
+        const changed = Math.round(info.ctimeMs ?? info.mtimeMs)
+        found.push({ relative, path, size: info.size, modified: Math.round(info.mtimeMs), changed })
       }
     }
     await into(folder, '', 0)
@@ -483,7 +563,7 @@ export class WatchedFolder {
 
   /** A file's title, read once for as long as the file stays as it is. */
   async #title(file) {
-    if (extensionOf(file.relative) !== 'm4a') return null
+    if (!this.titles || extensionOf(file.relative) !== 'm4a') return null
     const held = this.#titles.get(file.relative)
     if (held && held.size === file.size && held.modified === file.modified) return held.title
     const title = await titleOf(file.path)
@@ -497,14 +577,19 @@ export class WatchedFolder {
     let more = 0
     let error = null
     if (folder !== null) {
+      const began = this.now()
       try {
         ;({ found, more } = await this.#walk(folder))
       } catch (failure) {
-        error = whyUnread(failure, this.platform)
+        error = whyUnread(failure, this.platform, this.holds)
       }
+      this.#ended = this.now()
+      this.#took = this.#ended - began
     }
     // Another folder was picked, or this one let go, while it was read.
     if (folder !== this.folder) return
+    // Back after it could not be read: the system's word was asked of a place that went, or could not be asked at all.
+    if (folder !== null && error === null && this.error !== null && this.#poll !== null) this.#hear()
 
     // A file written a moment ago may still be written: it is listed once it has been left alone.
     const now = this.now()
@@ -517,57 +602,161 @@ export class WatchedFolder {
     })
     if (soonest < Infinity && this.#poll !== null) this.#lookIn(soonest + 50)
 
-    const taken = new Set()
+    // The titles first, since each is a read of its file: what follows is then done in one go.
+    const titles = new Map()
+    for (const file of still) {
+      titles.set(file, await this.#title(file))
+      // Another folder was picked, or this one let go, while a title was read: these are not the watched folder's files.
+      if (folder !== this.folder) return
+    }
+
+    // A file with no title goes by its own name, which no other file has: a title that spells the same does not take it.
+    const taken = new Set(still.filter((file) => !titles.get(file)).map((file) => file.relative))
     const listed = new Map()
+    const places = new Map()
     const files = []
     let renamed = false
     for (const file of still) {
-      const title = await this.#title(file)
+      const title = titles.get(file)
       const slash = file.relative.lastIndexOf('/')
       const under = file.relative.slice(0, slash + 1)
       const fileName = file.relative.slice(slash + 1)
       const extension = extname(fileName)
       // Under its title where it has one, and with the file's own name beside it when another recording has that title.
-      let name = title ? `${under}${title}${extension}` : file.relative
-      if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
-      if (taken.has(name)) name = file.relative
+      let name = file.relative
+      if (title) {
+        name = `${under}${title}${extension}`
+        if (taken.has(name)) name = `${under}${title} (${basename(fileName, extension)})${extension}`
+        if (taken.has(name)) name = file.relative
+      }
       taken.add(name)
 
-      const gone = this.names[file.relative] ?? []
+      // A file that never goes by a title has had no other name: there is nothing to keep of it.
+      const gone = this.titles ? (this.names[file.relative] ?? []) : [name]
       if (gone[0] !== name) {
         this.names[file.relative] = [name, ...gone.filter((other) => other !== name)].slice(0, NAMES_KEPT)
         renamed = true
       }
-      const key = keyOf(file.relative)
+      const key = keyOf(this.salt + file.relative)
       listed.set(key, file.path)
-      files.push({
+      places.set(key, file.relative)
+      const entry = {
         key,
         name,
-        former: this.names[file.relative].slice(1),
+        former: this.titles ? this.names[file.relative].slice(1) : [],
         size: file.size,
         modified: file.modified,
-      })
+      }
+      if (this.tags) {
+        // Listed at once with the tags it had; they are read behind the list, and the list is told again with them.
+        const held = this.#tags.get(file.relative)
+        entry.tags = held?.tags ?? []
+        if (held?.changed !== file.changed) {
+          const waiting = this.#untagged.get(file.relative)
+          this.#untagged.set(file.relative, { path: file.path, changed: file.changed, tries: waiting?.changed === file.changed ? waiting.tries : 0 })
+        }
+      }
+      files.push(entry)
     }
     // What is known of a file that has gone goes with it, unless the folder itself could not be read just now.
     if (error === null) {
       const there = new Set(found.map((file) => file.relative))
-      for (const relative of [...this.#titles.keys()]) if (!there.has(relative)) this.#titles.delete(relative)
-      for (const relative of Object.keys(this.names)) {
-        if (there.has(relative)) continue
-        delete this.names[relative]
-        renamed = true
+      for (const relative of [...this.#tags.keys()]) if (!there.has(relative)) this.#tags.delete(relative)
+      for (const relative of [...this.#untagged.keys()]) if (!there.has(relative)) this.#untagged.delete(relative)
+      if (this.titles) {
+        for (const relative of [...this.#titles.keys()]) if (!there.has(relative)) this.#titles.delete(relative)
+        for (const relative of Object.keys(this.names)) {
+          if (there.has(relative)) continue
+          delete this.names[relative]
+          renamed = true
+        }
       }
     }
     if (renamed) this.#keep()
 
     this.#listed = listed
+    this.#under = places
     this.files = files
     this.error = error
     this.more = more
+    this.#tell()
+    if (this.#closed) this.#untagged.clear()
+    else if (this.#untagged.size > 0 && !this.#tagging) this.#tagged = this.#tag().catch(() => {})
+  }
+
+  /** Says what is listed, when it is not what was said last. */
+  #tell() {
     const status = this.status()
     const told = JSON.stringify(status)
     if (told === this.#told) return
     this.#told = told
     this.onChange(status)
+  }
+
+  /** Done once no file's tags are still being read: for whoever must have them before going on, as a test must. */
+  tagged() {
+    return this.#tagged
+  }
+
+  /**
+   * Reads the tags still to be read, some hundreds of files at a time, and
+   * says the list again when any turned out other than what was listed. One
+   * at a time, behind the list: a folder of thousands is listed at once and
+   * its colours come in after. The folder is not read again for it: the
+   * files listed are given what was read.
+   *
+   * A file the system had no answer for (it took too long, the file was not
+   * there just then) keeps the tags it had and is asked about again when the
+   * folder is next read, a few times and then no more until it changes.
+   */
+  async #tag() {
+    this.#tagging = true
+    // What this run asked about: a file left without an answer waits for the next reading of the folder.
+    const asked = new Set()
+    try {
+      for (;;) {
+        if (this.#closed) return
+        const folder = this.folder
+        const batch = [...this.#untagged].filter(([relative]) => !asked.has(relative)).slice(0, TAGS_AT_ONCE)
+        if (batch.length === 0) return
+        for (const [relative] of batch) asked.add(relative)
+        const answers = await this.tags(batch.map(([, file]) => file.path)).catch(() => [])
+        if (this.#closed) return
+        // Another folder was picked, or this one let go, while they were read: these are not its files.
+        if (folder !== this.folder) {
+          asked.clear()
+          continue
+        }
+        // The folder cannot be read just now: what came back says nothing of its files, which wait until it is back.
+        if (this.error !== null) return
+        let news = false
+        for (const [at, [relative, file]] of batch.entries()) {
+          const waiting = this.#untagged.get(relative)
+          const answer = answers[at]
+          if (!answer) {
+            if (waiting?.changed !== file.changed) continue
+            waiting.tries = (waiting.tries ?? 0) + 1
+            if (waiting.tries < TAG_TRIES) continue
+            // Asked enough: it keeps the tags it had until something about the file changes.
+            this.#untagged.delete(relative)
+            this.#tags.set(relative, { changed: file.changed, tags: this.#tags.get(relative)?.tags ?? [] })
+            continue
+          }
+          // A file that changed again while it was asked about is asked about once more.
+          if (waiting?.changed === file.changed) this.#untagged.delete(relative)
+          else asked.delete(relative)
+          if (JSON.stringify(this.#tags.get(relative)?.tags ?? []) !== JSON.stringify(answer)) news = true
+          this.#tags.set(relative, { changed: file.changed, tags: answer })
+        }
+        if (!news) continue
+        this.files = this.files.map((entry) => {
+          const tags = this.#tags.get(this.#under.get(entry.key))?.tags
+          return tags === undefined || JSON.stringify(tags) === JSON.stringify(entry.tags) ? entry : { ...entry, tags }
+        })
+        this.#tell()
+      }
+    } finally {
+      this.#tagging = false
+    }
   }
 }

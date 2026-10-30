@@ -14,10 +14,16 @@ class SoundFile < ApplicationRecord
   UNCLAIMED_FOR = 1.hour
 
   belongs_to :user
-  has_one_attached :audio
+  has_one_attached :audio, service: ObjectStore.for_attachment
 
   validates :uid, format: { with: UID, message: "is not a sound file's id" }, uniqueness: { scope: :user_id }
   validate :audio_must_be_attached
+
+  # The uid the page gives a file of these bytes where its browser hands it a hash
+  # (`soundFileUid`): the first half of their SHA-256, in hex.
+  def self.uid_of(path)
+    Digest::SHA256.file(path).hexdigest.first(32)
+  end
 
   # Uploaded a while ago and named by none of the account's saved sessions.
   def self.unclaimed_by(user)
@@ -25,8 +31,12 @@ class SoundFile < ApplicationRecord
     where(user: user, created_at: ...UNCLAIMED_FOR.ago).where.not(uid: claimed)
   end
 
+  # Which files are named is read inside the transaction that deletes, after a first look
+  # outside it that asks whether there is anything to prune, as it is for takes (Take.prune).
   def self.prune(user)
-    unclaimed_by(user).destroy_all
+    return unless unclaimed_by(user).exists?
+
+    transaction { uncached { unclaimed_by(user).destroy_all } }
   end
 
   private

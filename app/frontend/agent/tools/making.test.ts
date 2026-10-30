@@ -84,6 +84,7 @@ describe('list_devices', () => {
       deviceId: 'sine',
       name: 'Sine',
       category: 'instrument',
+      family: 'pad',
       description: 'Pure tones: the built-in sine voices.',
       parameters: 1,
       presets: [],
@@ -91,6 +92,20 @@ describe('list_devices', () => {
     const ids = devices.map((device: Result) => device.deviceId)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids.slice(1)).toEqual(STOCK_WASM_DEVICES.map((device) => device.id))
+
+    // Every instrument says its family, the group the picker lists it under; an effect has none.
+    for (const device of devices) expect('family' in device, device.deviceId).toBe(device.category === 'instrument')
+    const kits = await ok(host, 'list_devices', { family: 'drum' })
+    expect(kits.devices.map((device: Result) => [device.deviceId, device.family])).toEqual([
+      ['club-kit', 'drum'],
+      ['drum-kit', 'drum'],
+      ['glitch-kit', 'drum'],
+    ])
+    expect((await ok(host, 'list_devices', { family: 'drum', category: 'delay' })).total).toBe(0)
+    // The family is taken by its group's name as well: "drums" is the same three kits, and their rows still say the id.
+    expect((await ok(host, 'list_devices', { family: 'drums' })).devices).toEqual(kits.devices)
+    expect((await ok(host, 'list_devices', { family: 'pads' })).devices).toEqual((await ok(host, 'list_devices', { family: 'pad' })).devices)
+    expect(await refused(host, 'list_devices', { family: 'beat' })).toContain('family')
 
     const echo = devices.find((device: Result) => device.deviceId === 'tape-echo')
     expect(echo).toMatchObject({ name: 'Tape Echo', category: 'delay', parameters: 10 })
@@ -101,7 +116,7 @@ describe('list_devices', () => {
 
     // The instruments that play another sound say so; nothing here is a hosted plug-in.
     const sampled = devices.filter((device: Result) => device.playsSample).map((device: Result) => device.deviceId)
-    expect(sampled.sort()).toEqual(['grain-synth', 'sampler'])
+    expect(sampled.sort()).toEqual(['grain-synth', 'sampler', 'zone-sampler'])
     expect(devices.filter((device: Result) => device.plugin || device.unavailable)).toEqual([])
   })
 
@@ -304,7 +319,7 @@ describe('create_sound before audio has started', () => {
       level: { peakDb: -6, averageDb: -14.9 },
       loops: false,
       url: `made:${FIRST}`,
-      where: 'Browser, Samples, Made tab',
+      where: 'Browser, Samples, From: Made',
     })
     // The browser turns to where the sound is; nothing is painted or picked.
     expect(host.page.browser).toEqual({ mode: 'samples', tab: 'made' })
@@ -536,6 +551,11 @@ describe('create_sound before audio has started', () => {
       { name: 'S', durationSec: 1, effects: [{ deviceId: 'tape-echo' }], sourceSoundId: FIRST },
       'A sound cannot be its own source.',
     ],
+    [
+      'a name of spaces alone',
+      { name: '   ', durationSec: 2, instrument: SINE, notes: NOTES },
+      'A name of spaces alone would leave its row blank: give it a name.',
+    ],
   ])('refuses %s', async (_what, args, message) => {
     const host = createTestHost()
     expect(await refused(host, 'create_sound', args)).toBe(message)
@@ -634,6 +654,26 @@ describe('create_sound with audio running', () => {
     expect(read.level).toEqual(made.level)
   })
 
+  it('reads the spectrum of a sound by itself: the pitch it is tuned to, in the piece\'s key or out of it', async () => {
+    const { host } = await audioHost()
+    const rain = await ok(host, 'get_sound', { soundId: RAIN.id, analyze: true })
+    expect(rain.level).toEqual({ peakDb: -6, averageDb: -9 })
+    expect(rain.spectrum).toMatchObject({ mostIn: 'lowMid', lowMid: -9, tones: [{ note: 'A4', cents: 0, inKey: true }] })
+    expect(rain.spectrum.tones).toHaveLength(1)
+    // Nearly all of it is in the tone: the rest is where it begins and ends at once.
+    expect(rain.spectrum.tones[0].db).toBeCloseTo(-9, 0)
+    expect(rain.spectrum.tones[0].hz).toBeCloseTo(440, 0)
+    expect(rain.stereo).toEqual({ widthDb: null, correlation: 1, balanceDb: 0 })
+    expect(rain.spectrumOfSec).toBeUndefined()
+
+    // A third of a semitone sharp of F sharp, which C major has no place for.
+    const other = await createAudioTestHost({ library: [RAIN] })
+    engines.push(other.engine)
+    await other.engine.adoptSample(RAIN.id, tone(1, 377))
+    const sharp = await ok(other.host, 'get_sound', { soundId: RAIN.id, analyze: true })
+    expect(sharp.spectrum.tones[0]).toMatchObject({ note: 'F♯4', cents: 32, inKey: false })
+  })
+
   it('runs an existing sound through an effect chain', async () => {
     const { host, engine } = await audioHost()
     const made = await ok(host, 'create_sound', {
@@ -708,6 +748,24 @@ describe('update_sound', () => {
     expect(engine.sample(FIRST)?.durationSec).toBe(2)
     expect((await ok(host, 'list_sounds', { source: 'made' })).sounds.map((sound: Result) => sound.name)).toEqual(['A fifth'])
     expect(host.made.nextSampleId()).toBe(FIRST + 1)
+  })
+
+  it('keeps both changes when one sound is changed twice at once', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'create_sound', TWO_SINES)
+    // Two calls side by side, each of another part of the recipe: the second starts from what the first keeps.
+    const [described, shortened] = await Promise.all([
+      ok(host, 'update_sound', { soundId: FIRST, description: 'C and G.', peakDb: -9 }),
+      ok(host, 'update_sound', { soundId: FIRST, durationSec: 1, notes: [{ note: 72, atSec: 0, durSec: 0.5 }] }),
+    ])
+    expect(described).toMatchObject({ description: 'C and G.', durationSec: 2 })
+    expect(shortened).toMatchObject({ description: 'C and G.', durationSec: 1 })
+    expect(shortened.level.peakDb).toBe(-9)
+    expect(await ok(host, 'get_sound', { soundId: FIRST })).toMatchObject({
+      description: 'C and G.',
+      durationSec: 1,
+      recipe: { peakDb: -9, notes: [{ note: 72, atSec: 0, durSec: 0.5 }] },
+    })
   })
 
   it('replaces the audio when the recipe changes, and leaves what was not named', async () => {
@@ -862,6 +920,15 @@ describe('update_sound', () => {
     )
   })
 
+  it('refuses a new name of spaces alone, and the sound keeps the one it has', async () => {
+    const host = createTestHost()
+    const made = await ok(host, 'create_sound', TWO_SINES)
+    expect(await refused(host, 'update_sound', { soundId: made.soundId, name: '  ' })).toBe(
+      'A name of spaces alone would leave its row blank: give it a name.',
+    )
+    expect(host.made.sound(made.soundId)?.name).toBe('Two sines')
+  })
+
   it('refuses a sound that has no recipe: a factory sound, an upload, one there is not', async () => {
     const { host } = await audioHost()
     for (const soundId of [FACTORY_SAMPLES[0].id, RAIN.id, FIRST]) {
@@ -904,6 +971,35 @@ describe('update_sound', () => {
     // Down the line is fine: the third may as well be made from the first.
     await ok(host, 'update_sound', { soundId: third.soundId, sourceSoundId: first.soundId })
     expect(host.made.sound(third.soundId)?.source).toBe(first.soundId)
+  })
+
+  it('keeps no two sounds each made from the other, when both changes render at the same time', async () => {
+    const { host } = await audioHost()
+    const first = await ok(host, 'create_sound', TWO_SINES)
+    const second = await ok(host, 'create_sound', { ...TWO_SINES, name: 'Two more sines' })
+    // Both renders are held until each change has looked at what its new source is made from: nothing, so far.
+    let rendering = 0
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    host.renderMade = () => {
+      rendering += 1
+      return held.then(() => tone(2, 220))
+    }
+    const changes = [
+      runTool(host, 'update_sound', { soundId: first.soundId, sourceSoundId: second.soundId }, 'script'),
+      runTool(host, 'update_sound', { soundId: second.soundId, sourceSoundId: first.soundId }, 'script'),
+    ]
+    await vi.waitFor(() => expect(rendering).toBe(2))
+    release()
+    const outcomes = await Promise.all(changes)
+
+    // The one that ends first is kept. The other would close the ring, and neither could be loaded again.
+    expect(outcomes.map((outcome) => (outcome.ok ? 'kept' : outcome.error))).toEqual([
+      'kept',
+      '"Two sines" was made from "Two more sines" while it rendered, so it cannot be its source: nothing was kept.',
+    ])
+    expect(host.made.sound(first.soundId)?.source).toBe(second.soundId)
+    expect(host.made.sound(second.soundId)?.source).toBeNull()
   })
 
   it('keeps no sound whose source was deleted while it rendered', async () => {

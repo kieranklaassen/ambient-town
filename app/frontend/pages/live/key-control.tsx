@@ -1,10 +1,16 @@
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
+import { BarGroup, Dropdown, infoProps } from '@kieranklaassen/live-mix/react'
+
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
+
+import { tuningInfo } from './tuning-info'
 
 interface KeyControlProps {
   scale: ScaleLock
   onScaleChange: (scale: ScaleLock) => void
+  tuning: KeyTuningId
+  onTuningChange: (tuning: KeyTuningId) => void
 }
 
 const REACH =
@@ -13,22 +19,18 @@ const REACH =
 /**
  * The key of the piece, in the header: the one key the chords are in, the
  * scale lock snaps to, new sounds are generated in and the factory sounds
- * are moved to. The same two fields as the Play block of the bottom bar.
+ * are moved to, and the tuning its keys sound in. The same three fields as
+ * the Play block of the bottom bar.
  */
-export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
+export default function KeyControl({ scale, onScaleChange, tuning, onTuningChange }: KeyControlProps) {
   const title = `The key of the piece. ${REACH}`
   return (
-    <div
-      className="al-bar al-gap flex shrink-0 items-stretch border-r border-al-border"
-      title={title}
-      data-testid="master-key"
-    >
-      <span className="flex items-center px-1.5 text-al-muted">Key</span>
-      <select
-        aria-label="Key of the piece"
+    <BarGroup low name="Key" className="al-gap" title={title} data-testid="master-key">
+      <Dropdown
+        label="Key of the piece"
         value={scale.root}
         onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
-        className="al-field w-10 border-l border-al-border"
+        className="al-key-control__root"
         data-testid="master-key-root"
         {...infoProps('Key', `The note the piece is in. ${REACH}`)}
       >
@@ -37,12 +39,12 @@ export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
             {name}
           </option>
         ))}
-      </select>
-      <select
-        aria-label="Scale of the piece"
+      </Dropdown>
+      <Dropdown
+        label="Scale of the piece"
         value={scale.scale}
         onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
-        className="al-field w-[100px] border-l border-al-border"
+        className="al-key-control__scale"
         data-testid="master-key-scale"
         {...infoProps('Scale', `The scale of the key. ${REACH}`)}
       >
@@ -51,7 +53,21 @@ export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
             {label}
           </option>
         ))}
-      </select>
-    </div>
+      </Dropdown>
+      <Dropdown
+        label="Tuning of the piece"
+        value={tuning}
+        onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
+        className="al-key-control__tuning"
+        data-testid="master-key-tuning"
+        {...infoProps('Tuning', tuningInfo(tuning))}
+      >
+        {KEY_TUNINGS.map((id) => (
+          <option key={id} value={id}>
+            {KEY_TUNING_LABELS[id]}
+          </option>
+        ))}
+      </Dropdown>
+    </BarGroup>
   )
 }

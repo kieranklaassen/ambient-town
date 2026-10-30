@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
+import { closeMicrophone, openMicrophone } from '@/audio/audio-session'
 import type { InputMode } from '@/audio/input-format'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
@@ -28,6 +29,8 @@ import {
   type InputSettings,
   type LinkInputStanding,
   type TakeLatency,
+  MICROPHONE_NONE,
+  speakerBesideMicrophone,
 } from './live-input-settings'
 
 /** The capture side of the live input; its level, pan and monitor are controls of the mix. */
@@ -80,13 +83,19 @@ export interface InputDevice {
   id: string
   label: string
   /**
+   * What the browser groups the device under, where it says: two entries of
+   * one piece of hardware (the system's default beside the device it stands
+   * for) share it, which is how a second input stays off the first's device.
+   */
+  groupId?: string
+  /**
    * Set for a Link Audio channel another program sends, which is listed
    * after the browser's own inputs: the names it is known by.
    */
   link?: LinkChannelName
 }
 
-/** A Link channel as the device lists show it: "Link: Main (Live)", under an id that outlasts the session. */
+/** A Link channel as the device lists show it: "Link: Main (Studio)", under an id that outlasts the session. */
 export function linkInputDevice({ name, peerName }: LinkChannelName): InputDevice {
   return { id: linkInputId({ name, peerName }), label: linkInputLabel({ name, peerName }), link: { name, peerName } }
 }
@@ -139,6 +148,7 @@ export function inputDevices(listed: readonly MediaDeviceInfo[]): InputDevice[] 
   return inputs.map((device, index) => ({
     id: device.deviceId,
     label: device.label || `Input ${index + 1}`,
+    ...(device.groupId ? { groupId: device.groupId } : {}),
   }))
 }
 
@@ -179,6 +189,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
   const askedRef = useRef<{ deviceId: string | null } | 'off' | null>(null)
   // `enable`, for the device that was asked for meanwhile.
   const reopenRef = useRef<(deviceId: string | null) => void>(() => {})
+  // Record, waiting to hear what comes of a device the browser was already opening when it asked.
+  const openedRef = useRef<((attached: boolean) => void)[]>([])
   const [hardware, setDevices] = useState<InputDevice[]>([])
   const sync = link?.sync ?? null
   const hosted = link?.hosted ?? false
@@ -234,10 +246,14 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
     [storage],
   )
 
+  // Counts the asks for the list: the browser may answer an earlier one after a later one.
+  const listAsksRef = useRef(0)
   const refreshDevices = useCallback(async () => {
+    const ask = ++listAsksRef.current
     try {
       const listed = await navigator.mediaDevices?.enumerateDevices?.()
-      if (listed) setDevices(inputDevices(listed))
+      // Only the last ask's answer is the list as it stands: an older one names what has been unplugged since.
+      if (listed && ask === listAsksRef.current) setDevices(inputDevices(listed))
     } catch {
       // No list: the picker shows the device in use and nothing else.
     }
@@ -433,31 +449,40 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       }
       leaveLink()
       if (!navigator.mediaDevices?.getUserMedia) {
-        refusalRef.current = 'No audio input in this browser.'
+        refusalRef.current = MICROPHONE_NONE
         setCapture({ ...IDLE_CAPTURE, error: refusalRef.current })
         return false
       }
       busyRef.current = true
       setCapture((previous) => ({ ...previous, kind: 'device', busy: true, error: null }))
+      let attached = false
       try {
         let stream: MediaStream
         try {
-          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(deviceId))
+          stream = await openMicrophone(liveInputConstraints(deviceId, speakerBesideMicrophone()))
         } catch (error) {
           if (deviceId === null || !deviceMissing(error)) throw error
           // Unless another was picked meanwhile: that one is remembered now.
           if (settingsRef.current.deviceId === deviceId) change({ deviceId: null })
-          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(null))
+          stream = await openMicrophone(liveInputConstraints(null, speakerBesideMicrophone()))
         }
         const current = engineRef.current
         // The engine went, or a Link channel was chosen or the input switched off while the browser was asking.
         if (!current || linkWantedRef.current || askedRef.current === 'off') {
-          for (const track of stream.getTracks()) track.stop()
+          closeMicrophone(stream)
           setCapture(IDLE_CAPTURE)
           return false
         }
         current.setRecordWet(settingsRef.current.recordWet)
-        current.enableLiveInput(stream, settingsRef.current.mode)
+        try {
+          current.enableLiveInput(stream, settingsRef.current.mode)
+        } catch (error) {
+          // The engine could not take it (a browser that plays no device running at another rate than its own):
+          // the device is let go of, so that none stays open with nothing listening to it.
+          current.disableLiveInput()
+          closeMicrophone(stream)
+          throw error
+        }
         const [track] = stream.getAudioTracks()
         track?.addEventListener('ended', () => {
           // The device went away (unplugged, revoked): mirror that in the UI,
@@ -483,6 +508,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         setLatency(current.latency())
         // Device names are readable now that the microphone is allowed.
         void refreshDevices()
+        attached = true
         return true
       } catch (error) {
         refusalRef.current = microphoneRefusal(error)
@@ -497,6 +523,8 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
         askedRef.current = null
         // Another device was picked meanwhile: it is the one wanted.
         if (asked && asked !== 'off' && asked.deviceId !== deviceId) reopenRef.current(asked.deviceId)
+        // Whoever waited to hear what came of it is told, unless that other device is being opened now.
+        if (!busyRef.current) for (const answer of openedRef.current.splice(0)) answer(attached)
       }
     },
     [engineRef, change, refreshDevices, enableLink, leaveLink],
@@ -508,12 +536,21 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
    * A Link channel that is on and waited for is left listening, since asking
    * for it again would only start the wait over, and what it waits for is
    * thrown in the notice's words. Anything else is opened as `enable` opens it.
+   * A device the browser is already opening (its question about the microphone
+   * may still be open) is waited for: nothing has been refused yet.
    */
   const ensure = useCallback(async (): Promise<boolean> => {
     if (captureRef.current.enabled) return true
     const standing = () => (linkWantedRef.current ? linkStandingRef.current.status : null)
     const before = standing()
-    if ((before === null || before === 'opening') && (await enable())) return true
+    if (before === null || before === 'opening') {
+      const opening = busyRef.current
+        ? new Promise<boolean>((answer) => openedRef.current.push(answer))
+        : null
+      if (await enable()) return true
+      // `enable` only noted the asking, since one device is opened at a time: what comes of that one is the answer.
+      if (opening && linkWantedRef.current === null && (await opening)) return true
+    }
     if (standing() === 'playing') return true
     const wanted = linkWantedRef.current
     const notice = wanted ? linkInputNotice(wanted, linkStandingRef.current) : null

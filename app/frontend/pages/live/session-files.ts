@@ -71,6 +71,8 @@ export type DesktopFileRequest =
   | { action: 'sign-in' | 'open-account' | 'save-account' | 'sign-out' }
   /** A file to open: one picked under Open Recent, or opened from the file browser. */
   | { action: 'open-file'; path: string }
+  /** Check for Updates…, in the app's own menu: the settings open where the update's rows are, and the site is asked now. */
+  | { action: 'updates' }
 
 interface DesktopShell {
   files?: Partial<DesktopFiles>

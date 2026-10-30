@@ -20,31 +20,32 @@ import { takeSampleId, takeUrl } from '@/audio/takes'
 import { Arrangement } from '@/pages/live/arrangement'
 import type { SaveState } from '@/pages/live/arrangement-storage'
 import { MadeLibrary } from '@/pages/live/made-library'
-import {
-  SESSION_LINK_KEY,
-  ServerError,
-  SessionConflict,
-  packSession,
-  readSessionLink,
-  type Account,
-  type SavedSession,
-  type SessionDraft,
-  type SessionServer,
-  type TakeShelf,
-} from '@/pages/live/saved-sessions'
+import { ServerError, packSession, type Account, type SessionServer, type TakeShelf } from '@/pages/live/saved-sessions'
 import { decodeSoundFile, soundFileUid, type SoundFileHost } from '@/pages/live/session-audio-files'
 import SessionControls, {
+  ShareEndedNote,
   SignInCell,
   SilentSoundsNote,
+  sessionFailure,
+  useShareEndedPanel,
   useSilentSoundsPanel,
   type SessionPanel,
 } from '@/pages/live/session-controls'
 import { readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
+import { SESSION_LINK_KEY, readSessionLink } from '@/pages/live/session-link'
+import { SharedNote, useSharedNote } from '@/pages/live/shared-note'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
-import { useSavedSessions, type SavedSessions } from '@/pages/live/use-saved-sessions'
+import {
+  noAudioFor,
+  noRecordingFor,
+  useSavedSessions,
+  type PieceFile,
+  type SavedSessions,
+} from '@/pages/live/use-saved-sessions'
 import { unzip, zipFiles } from '@/pages/live/zip'
 
+import { OWNER, PASSWORD, fakeServer } from './fake-session-server'
 import { undescribedControls } from './info-coverage'
 import { memoryTakeShelf, tone } from './take-shelf'
 
@@ -53,120 +54,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const OWNER = { email: 'kieran@example.com' }
-const PASSWORD = 'ambient-live'
 const MADE = MADE_SAMPLE_ID_BASE
-
-/** The account as the Rails app keeps it: sessions by id, a name used once, a sign-in that can lapse. */
-function fakeServer({ signedIn = true }: { signedIn?: boolean } = {}) {
-  const kept = new Map<number, SavedSession>()
-  // The audio of takes, by uid, as it was uploaded.
-  const audio = new Map<string, ArrayBuffer>()
-  // The audio files of Local and Library sounds, by uid, as they were uploaded.
-  const soundFiles = new Map<string, Uint8Array>()
-  let lastId = 0
-  let clock = 0
-  // `keepsSoundFiles` false is a server from before it kept audio files.
-  const state = { signedIn, down: false, keepsSoundFiles: true }
-  const calls: string[] = []
-
-  const reach = (call: string) => {
-    calls.push(call)
-    if (state.down) throw new ServerError('The server could not be reached.', 0)
-  }
-  const account = (call: string) => {
-    reach(call)
-    if (!state.signedIn) throw new ServerError('Sign in to save sessions and open them again.', 401)
-  }
-  const summary = ({ id, name, updatedAt, revision }: SavedSession) => ({ id, name, updatedAt, revision })
-
-  const server: SessionServer = {
-    async signIn(email, password) {
-      reach('signIn')
-      if (email !== OWNER.email || password !== PASSWORD) {
-        throw new ServerError('Try another email address or password.', 401)
-      }
-      state.signedIn = true
-      return OWNER
-    },
-    async signOut() {
-      reach('signOut')
-      state.signedIn = false
-    },
-    async list() {
-      account('list')
-      return [...kept.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(summary)
-    },
-    async open(id) {
-      account(`open ${id}`)
-      const saved = kept.get(id)
-      if (!saved) throw new ServerError('That saved session is gone.', 404)
-      return JSON.parse(JSON.stringify(saved)) as SavedSession
-    },
-    async save({ id, revision, name, score, made, takes, files = [] }: SessionDraft) {
-      account(id === undefined ? 'create' : `update ${id}`)
-      const before = id === undefined ? undefined : kept.get(id)
-      if (id !== undefined && !before) throw new ServerError('That saved session is gone.', 404)
-      // Saved from somewhere else since the revision this save started from: refused, as the Rails app does.
-      if (before && revision !== undefined && revision !== before.revision) {
-        throw new SessionConflict('This session was saved from somewhere else since it was opened here.', summary(before))
-      }
-      const missing = takes.filter((take) => !audio.has(take.uid)).length
-      if (missing > 0) throw new ServerError(`The audio of ${missing} recorded take was not uploaded`, 422)
-      const lacking = files.filter((file) => !soundFiles.has(file.uid)).length
-      if (lacking > 0) throw new ServerError(`${lacking} audio file was not uploaded`, 422)
-      if ([...kept.values()].some((other) => other.name === name && other.id !== id)) {
-        throw new ServerError('Name is already the name of a saved session', 422)
-      }
-      const saved: SavedSession = {
-        id: id ?? ++lastId,
-        name,
-        updatedAt: new Date(Date.UTC(2026, 9, 2, 4, 0, ++clock)).toISOString(),
-        revision: before ? (before.revision ?? 0) + 1 : 0,
-        score: JSON.parse(JSON.stringify(score)) as unknown,
-        made: JSON.parse(JSON.stringify(made)) as unknown[],
-        takes: JSON.parse(JSON.stringify(takes)) as unknown[],
-        // A save that says nothing of audio files leaves none behind.
-        files: JSON.parse(JSON.stringify(files)) as unknown[],
-      }
-      kept.set(saved.id, saved)
-      return summary(saved)
-    },
-    async remove(id) {
-      account(`remove ${id}`)
-      if (!kept.delete(id)) throw new ServerError('That saved session is gone.', 404)
-    },
-    async takes() {
-      account('takes')
-      return [...audio.keys()]
-    },
-    async uploadTake(uid, wav) {
-      account(`upload ${uid}`)
-      if (!audio.has(uid)) audio.set(uid, await wav.arrayBuffer())
-    },
-    async takeAudio(uid) {
-      account(`fetch ${uid}`)
-      const wav = audio.get(uid)
-      if (!wav) throw new ServerError('The audio of that take is not in your account.', 404)
-      return wav
-    },
-    async soundFiles() {
-      account('files')
-      return state.keepsSoundFiles ? [...soundFiles.keys()] : null
-    },
-    async uploadSoundFile(uid, file) {
-      account(`upload file ${uid}`)
-      if (!soundFiles.has(uid)) soundFiles.set(uid, new Uint8Array(await file.arrayBuffer()))
-    },
-    async soundFile(uid) {
-      account(`fetch file ${uid}`)
-      const file = soundFiles.get(uid)
-      if (!file) throw new ServerError("That sound's file is not in your account.", 404)
-      return file.slice().buffer
-    },
-  }
-  return { server, kept, audio, soundFiles, state, calls }
-}
 
 function stroke(id: string, sampleId = 7, url = '/rain.wav'): SampleRegion {
   return {
@@ -384,7 +272,7 @@ function setup({
       soundFiles,
     })
     held.sessions = sessions
-    const failed = (failure: Error) => setError(failure.message)
+    const failed = (failure: unknown) => setError(sessionFailure(failure, sessions.current))
     // As the live page does each of these.
     const saveFile = (as: boolean, toAccount = false) => {
       setError(null)
@@ -407,6 +295,9 @@ function setup({
     }, [newerId])
     // The session just opened carries sounds that could not be read: the panel says which and why.
     useSilentSoundsPanel(sessions.silent, setPanelState)
+    // The piece on the field is no longer shared with the account: Save asks under what name it is kept.
+    useShareEndedPanel(sessions.ended, setPanelState)
+    const sharedNote = useSharedNote(sessions.unopened)
     const openFile = (path?: string) => {
       setPanel(null)
       setError(null)
@@ -451,8 +342,19 @@ function setup({
             serverName={menu ? 'ambient.town' : null}
             onSaveToAccount={saveToAccount}
           />
+          <SharedNote
+            showing={sharedNote.showing}
+            waits={error !== null || sessions.ended !== null}
+            onShow={() => setPanel(menu ? 'account' : 'open')}
+            onDismiss={sharedNote.dismiss}
+          />
           {error && <span data-testid="session-error">{error}</span>}
-          {!error && <SilentSoundsNote sessions={sessions} onShow={() => setPanel('silent')} />}
+          {!error &&
+            (sessions.ended ? (
+              <ShareEndedNote ended={sessions.ended} />
+            ) : (
+              <SilentSoundsNote sessions={sessions} onShow={() => setPanel('silent')} />
+            ))}
           {!menu && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
         </header>
         <button type="button" data-testid="elsewhere">
@@ -553,6 +455,11 @@ describe('saved sessions, without a server', () => {
     // With nowhere to save to, New is the File cell's one line.
     expect(screen.getByTestId('session-menu-lines').querySelectorAll('button')).toHaveLength(1)
     expect(screen.queryByTestId('sign-in')).toBeNull()
+    // Nor is there anything of sharing: no list to share from, none of what is shared, and no note of it.
+    expect(page.sessions.shared).toBeNull()
+    for (const testId of ['saved-session-share', 'shared-sessions', 'shared-note', 'share-ended-note']) {
+      expect(screen.queryByTestId(testId), testId).toBeNull()
+    }
     expect(screen.getByTestId('save-state').textContent).toBe('Saved')
   })
 
@@ -1299,7 +1206,9 @@ describe('recorded takes', () => {
     type('save-session-name', 'With a take')
     fireEvent.submit(screen.getByTestId('save-session-form'))
     await waitFor(() =>
-      expect(screen.getByTestId('save-session-error').textContent).toBe('Audio must be smaller than 96MB'),
+      expect(screen.getByTestId('save-session-error').textContent).toBe(
+        '“Take 1” could not be stored. Audio must be smaller than 96MB',
+      ),
     )
     expect(kept.size).toBe(0)
     expect(page.sessions.current).toBeNull()
@@ -1790,6 +1699,82 @@ describe('a session in a file, in the desktop app', () => {
       expect(mine.summaries.size).toBe(1)
     })
 
+    it('puts the piece together as its file for a publish, with its audio files, and saves nothing', async () => {
+      const disk = fakeDisk()
+      const theirs = withBoth()
+      const page = setup({ files: disk.files, soundFiles: theirs.host })
+      act(() => page.arrangement.commit([kick(), stroke('rain')], 'Paint'))
+      const mark = page.arrangement.changeMark
+      let file: PieceFile | null = null
+      await act(async () => void (file = await page.sessions.pieceFile()))
+      // The piece as it stood when it was asked for, and which piece it was.
+      expect(file!.mark).toBe(mark)
+      expect(file!.field).toBe(page.arrangement.piece)
+      const entries = await unzip(file!.bytes)
+      expect([...entries.keys()]).toEqual([
+        'session.json',
+        `audio/files/${await soundFileUid(MP3)}.mp3`,
+        `audio/files/${await soundFileUid(WAV)}.wav`,
+      ])
+      const read = await readSessionFile(file!.bytes)
+      expect(read.name).toBe('Untitled')
+      expect(strokesOf(read.score)).toEqual(['kick', 'rain'])
+      // No dialog, no file on the disk, and the session is as unsaved as it was.
+      expect(disk.state.dialogs).toEqual([])
+      expect(disk.kept.size).toBe(0)
+      expect(page.sessions.current).toBeNull()
+      expect(page.sessions.unsaved).toBe(true)
+      expect(page.sessions.busy).toBeNull()
+
+      // Changed, the piece has another mark: a file put together before is not the piece any more.
+      act(() => page.arrangement.commit([kick()], 'Paint'))
+      let next: PieceFile | null = null
+      await act(async () => void (next = await page.sessions.pieceFile()))
+      expect(next!.mark).not.toBe(mark)
+      expect([...(await unzip(next!.bytes)).keys()]).toEqual(['session.json', `audio/files/${await soundFileUid(MP3)}.mp3`])
+    })
+
+    it('does not put a piece together whose sounds have no audio here, and names them', async () => {
+      // After a reload the folder is not open: the Local sound is listed nowhere. The Library sound's address answers 404.
+      const theirs = fakeSoundFiles({ at: { '/wind.wav': { bytes: WAV, type: 'audio/wav' } } })
+      const page = setup({ soundFiles: theirs.host })
+      act(() => page.arrangement.commit([kick(), stroke('rain'), stroke('wind', 9, '/wind.wav')], 'Paint'))
+      const refused = await refusal(() => page.sessions.pieceFile())
+      expect(refused.message).toBe(noAudioFor(['drums/kick.mp3', 'Rain']))
+      expect(refused.message).toBe(
+        "The piece's file carries the audio of its sounds, and “drums/kick.mp3” and “Rain” have none here. Open the folder they are in, or take them out of the piece, and try again.",
+      )
+      expect(noAudioFor(['a', 'b', 'c', 'd', 'e'])).toContain('and “a”, “b”, “c” and 2 more have none here.')
+      expect(noAudioFor(['a', 'b', 'c'])).toContain('and “a”, “b” and “c” have none here.')
+      expect(noAudioFor(['Rain'])).toBe(
+        "The piece's file carries the audio of its sounds, and “Rain” has none here. Open the folder it is in, or take it out of the piece, and try again.",
+      )
+    })
+
+    it('does not put a piece together whose recording is not in this browser any more, where a save leaves it out', async () => {
+      const disk = fakeDisk()
+      // A take the piece plays that this browser's shelf does not have: opened from an account whose audio could not be fetched.
+      const lost = takeSampleId(5)
+      const page = setup({ files: disk.files, takes: memoryTakeShelf([], 'mine').shelf })
+      act(() =>
+        page.arrangement.commit(
+          [{ ...createSampleRegion({ sampleId: lost, name: 'Keys 5', url: takeUrl(lost), startSec: 0, sourceDurationSec: 2 }), id: 'keys' }],
+          'Paint',
+        ),
+      )
+      const refused = await refusal(() => page.sessions.pieceFile())
+      expect(refused.message).toBe(noRecordingFor(['Keys 5']))
+      expect(refused.message).toBe(
+        "The piece's file carries its recordings, and “Keys 5” is not in this browser any more. Take it out of the piece and try again.",
+      )
+      expect(noRecordingFor(['a', 'b'])).toContain('and “a” and “b” are not in this browser any more. Take them out of the piece')
+
+      // A save to a file writes the piece all the same, without that take.
+      disk.pick(PLACE)
+      await act(async () => void (await page.sessions.saveFile()))
+      expect((await readSessionFile(disk.kept.get(PLACE)!)).takes).toEqual([])
+    })
+
     it('opens all the same when a file it carries cannot be decoded, with those strokes as they were', async () => {
       const { disk, uids } = await savedWithBoth()
       const mine = memoryTakeShelf([], 'mine')
@@ -2149,6 +2134,9 @@ describe('a session in a file and in the account, in the desktop app', () => {
       edited: false,
       revision: 0,
       behind: false,
+      account: null,
+      shared: null,
+      mark: null,
     })
     // It is in the account under the file's name, with what the file has.
     expect(account.kept.get(1)?.name).toBe('Rain study')
@@ -2222,6 +2210,9 @@ describe('a session in a file and in the account, in the desktop app', () => {
       edited: false,
       revision: 1,
       behind: false,
+      account: null,
+      shared: null,
+      mark: null,
     })
     expect(page.sessions.newer).toBeNull()
     expect(await inFile(disk)).toHaveLength(2)
@@ -2970,11 +2961,14 @@ describe('a newer save, in the Rails app', () => {
     expect(screen.getByTestId('session-save-panel').contains(screen.getByTestId('session-newer'))).toBe(true)
     expect(page.sessions.current).toMatchObject({ edited: true, revision: 0 })
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'desktop'])
+    // The panel is where it is asked: no line beside it says the same and stays once it is answered.
+    expect(screen.queryByTestId('session-error')).toBeNull()
 
     fireEvent.click(screen.getByTestId('session-newer-keep'))
     await waitFor(() => expect(page.sessions.current).toMatchObject({ edited: false, revision: 2 }))
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'browser'])
     expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(screen.queryByTestId('session-error')).toBeNull()
   })
 })
 
@@ -3353,6 +3347,71 @@ describe('Save, pressed again before the first save has landed', () => {
     expect(strokesOf(kept.get(1)!.score)).toEqual(['a', 'b'])
     expect(page.sessions.current).toMatchObject({ id: 1, edited: false })
   })
+
+  it('saves in turn where it is pressed twice more: each save starts from what the one before left', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('a')], 'Paint')
+    await act(async () => void (await page.sessions.save('Rain study')))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The revision each save says it started from, in the order the server was asked.
+    const from: (number | undefined)[] = []
+    const more: Promise<unknown>[] = []
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementation(async (draft) => {
+      from.push(draft.revision)
+      if (from.length > 1) return save(draft)
+      // Mod+S twice more while the request is out.
+      more.push(page.sessions.save(), page.sessions.save())
+      // What the server answers with after both presses have had their turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    await act(async () => {
+      await page.sessions.save()
+      await Promise.all(more)
+    })
+    expect(from).toEqual([0, 1, 2])
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(kept.get(1)).toMatchObject({ revision: 3 })
+    expect(page.sessions.current).toMatchObject({ id: 1, edited: false, revision: 3 })
+  })
+
+  it('saves nothing of a session that took the field while the second save waited its turn', async () => {
+    const { server, kept } = fakeServer()
+    const page = setup({ server, account: OWNER })
+    page.arrangement.commit([stroke('one')], 'Paint')
+    await act(async () => void (await page.sessions.save('One')))
+    page.arrangement.commit([stroke('one'), stroke('two')], 'Paint')
+    await act(async () => void (await page.sessions.save('Two', { copy: true })))
+    act(() => page.arrangement.commit([stroke('one'), stroke('two'), stroke('three')], 'Paint'))
+
+    let second: Promise<unknown> = Promise.resolve()
+    const save = server.save.bind(server)
+    vi.spyOn(server, 'save').mockImplementationOnce(async (draft) => {
+      // An agent asks for a copy of this session while the person's Save is out, and the other session is opened.
+      second = page.sessions.save('Evening', { copy: true }).then(
+        () => null,
+        (error: unknown) => error,
+      )
+      await page.sessions.open(1)
+      return save(draft)
+    })
+    let said: unknown = null
+    await act(async () => {
+      await page.sessions.save()
+      said = await second
+    })
+    // The copy was asked of the session that has left: the one opened meanwhile is not saved under its name.
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+    expect([...kept.values()].map((saved) => saved.name).sort()).toEqual(['One', 'Two'])
+    expect(strokesOf(kept.get(2)!.score)).toEqual(['one', 'two', 'three'])
+    // And it stays the session it is: its next Save goes over itself.
+    expect(page.arrangement.strokes.map((each) => each.id)).toEqual(['one'])
+    expect(page.sessions.current).toMatchObject({ id: 1, name: 'One', edited: false })
+  })
 })
 
 describe('another session takes the field while the account is given a save it was owed', () => {
@@ -3421,6 +3480,121 @@ describe('Save to the file, asked for again before the first save has landed', (
     })
     expect(page.sessions.newer).toBeNull()
     expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
+  })
+
+  it('gives the account each save in turn where it is asked for twice more', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    // The revision each save says it started from, in the order the server was asked.
+    const from: (number | undefined)[] = []
+    const more: Promise<unknown>[] = []
+    const save = account.server.save.bind(account.server)
+    vi.spyOn(account.server, 'save').mockImplementation(async (draft) => {
+      from.push(draft.revision)
+      if (from.length > 1) return save(draft)
+      // An agent's save_session_file twice while the person's Save is giving the account its own.
+      more.push(page.sessions.saveFile(), page.sessions.saveFile())
+      // What the server answers with after both have had their turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    await act(async () => {
+      await page.sessions.saveFile()
+      await Promise.all(more)
+    })
+    expect(from).toEqual([0, 1, 2])
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(account.kept.get(1)).toMatchObject({ revision: 3 })
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 3, behind: false })
+  })
+
+  it('writes nothing of a session that took the field while the second save waited its turn', async () => {
+    const OTHER = '/music/Dusk.ambient'
+    const COPY = '/music/Rain study 2.ambient'
+    const disk = fakeDisk()
+    const page = setup({ files: disk.files, menu: true })
+    // Another session, in a file of its own.
+    act(() => page.arrangement.commit([stroke('dusk')], 'Paint'))
+    disk.pick(OTHER)
+    await act(async () => void (await page.sessions.saveFile()))
+    // The one this is about.
+    act(() => page.sessions.startNew())
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile()))
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+
+    let second: Promise<unknown> = Promise.resolve()
+    const write = disk.files.save.bind(disk.files)
+    vi.spyOn(disk.files, 'save').mockImplementationOnce(async (request) => {
+      // An agent asks for this session under another name while the person's Save is out, and the other file is opened.
+      second = page.sessions.saveFile({ as: true }).then(
+        () => null,
+        (error: unknown) => error,
+      )
+      await page.sessions.openFile(OTHER)
+      return write(request)
+    })
+    disk.pick(COPY)
+    let said: unknown = null
+    await act(async () => {
+      await page.sessions.saveFile()
+      said = await second
+    })
+    // Save As was asked of the session that has left: the one opened meanwhile is not written under that name.
+    expect(said).toMatchObject({ message: 'The session was not saved: another took its place on the field first.' })
+    expect(disk.kept.has(COPY)).toBe(false)
+    expect(strokesOf((await readSessionFile(disk.kept.get(PLACE)!)).score)).toEqual(['a', 'b'])
+    // And it stays on its own file.
+    expect(page.sessions.current).toMatchObject({ file: OTHER, name: 'Dusk', edited: false })
+  })
+})
+
+describe('Save to the file, asked for while the account is given a save it was owed', () => {
+  const PLACE = '/music/Rain study.ambient'
+
+  it('gives the account that save over the owed one, and asks nothing about a newer save', async () => {
+    const account = fakeServer()
+    const disk = fakeDisk()
+    const page = setup({ server: account.server, files: disk.files, account: OWNER, menu: true })
+    await settle()
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    disk.pick(PLACE)
+    await act(async () => void (await page.sessions.saveFile({ account: true })))
+    // A save the file has and the account could not be given.
+    account.state.down = true
+    act(() => page.arrangement.commit([stroke('a'), stroke('b')], 'Paint'))
+    await act(async () => void (await page.sessions.saveFile()))
+    expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, revision: 0, edited: false, behind: true })
+    account.state.down = false
+
+    let second: Promise<unknown> = Promise.resolve()
+    const save = account.server.save.bind(account.server)
+    vi.spyOn(account.server, 'save').mockImplementationOnce(async (draft) => {
+      // An agent's save_session_file while a look at the account is giving it the save it was owed.
+      second = page.sessions.saveFile()
+      // What the server answers with after that save has had its turn.
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return save(draft)
+    })
+    let did: unknown
+    await act(async () => {
+      did = await page.sessions.sync()
+      await second
+    })
+    expect(page.sessions.newer).toBeNull()
+    expect(screen.queryByTestId('session-newer')).toBeNull()
+    expect(did).toBe('pushed')
     expect(strokesOf(account.kept.get(1)!.score)).toEqual(['a', 'b'])
     expect(page.sessions.current).toMatchObject({ id: 1, file: PLACE, edited: false, revision: 2, behind: false })
   })

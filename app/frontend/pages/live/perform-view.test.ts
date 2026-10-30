@@ -1,7 +1,7 @@
 // What the perform deck and the perform bar of focus mode draw from: the
 // words, the cells and the dots worked out from where a performance stands.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   DEFAULT_MORPH_BARS,
@@ -344,6 +344,36 @@ describe('names and ids for what is added to a set', () => {
     expect(freeName(['Dusk 2', 'Dusk 3'], 'dusk 2')).toBe('dusk 4')
     expect(freeName(['DUSK', 'dusk 2'], 'Dusk')).toBe('Dusk 3')
     expect(freeName(['Dusk'], 'dusk')).toBe('dusk 2')
+  })
+
+  it('takes a number too long to count on from as part of the name', () => {
+    // Past 2^53 one more is the same number again: the count stood still on a name that was taken, and
+    // the page with it. The guard makes a count that never ends a failure and not a hang.
+    const has = Set.prototype.has
+    let asked = 0
+    const guard = vi.spyOn(Set.prototype, 'has').mockImplementation(function (this: Set<unknown>, value: unknown) {
+      asked += 1
+      if (asked > 1000) throw new Error('freeName is still counting after a thousand names')
+      return has.call(this, value)
+    })
+    try {
+      expect(freeName(['Dusk 10000000000000000'], 'Dusk 10000000000000000')).toBe('Dusk 10000000000000000 2')
+      expect(freeName(['Dusk 10000000000000000', 'Dusk 10000000000000000 2'], 'dusk 10000000000000000')).toBe(
+        'dusk 10000000000000000 3',
+      )
+      // A date and a time to the millisecond, as a scene might be named: no number a count can hold, so
+      // its copy was numbered one out (…124), and the copy of that one was the name that never ended.
+      expect(freeName(['Dusk 20261005123045123'], 'Dusk 20261005123045123')).toBe('Dusk 20261005123045123 2')
+      // Every number a count can hold is counted on from as it always was: sixteen figures, noughts in front.
+      expect(freeName(['Dusk 999999999999999'], 'Dusk 999999999999999')).toBe('Dusk 1000000000000000')
+      expect(freeName(['Dusk 2026100512304512'], 'Dusk 2026100512304512')).toBe('Dusk 2026100512304513')
+      expect(freeName(['Dusk 00000000000000000007'], 'Dusk 00000000000000000007')).toBe('Dusk 8')
+      // The last one a count can hold, 2^53 - 1: the number after it cannot be told from the one after that.
+      expect(freeName(['Dusk 9007199254740990'], 'Dusk 9007199254740990')).toBe('Dusk 9007199254740991')
+      expect(freeName(['Dusk 9007199254740991'], 'Dusk 9007199254740991')).toBe('Dusk 9007199254740991 2')
+    } finally {
+      guard.mockRestore()
+    }
   })
 
   it('makes an id from a scene’s name that no scene has', () => {

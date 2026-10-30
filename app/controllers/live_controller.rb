@@ -17,16 +17,20 @@ class LiveController < InertiaController
   end
 
   private
-    # Where the desktop app is downloaded, when the site has one to offer.
+    # Where the desktop app is downloaded, when the site has one to offer: a disk image, which
+    # is what the page hands a person. The archive a copy of the app updates from is no download.
     def desktop_app
-      { url: download_path } if DesktopBuild.published.exists?
+      { url: download_path } if DesktopBuild.latest
     end
 
+    # Each sound's audio is asked for at the account's own library (LibrarySoundsController),
+    # which answers the sign-in and sends the file from wherever it is kept. The desktop app
+    # asks for the same list there.
     def library
       return [] unless Current.user
 
       Current.user.samples.with_attached_audio_file.order(created_at: :desc).map do |sample|
-        { id: sample.id, name: sample.name, url: url_for(sample.audio_file) }
+        sample.summary.merge(url: audio_library_sound_path(sample))
       end
     end
 end

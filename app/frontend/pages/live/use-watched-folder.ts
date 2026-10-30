@@ -30,6 +30,8 @@ export function useWatchedFolder(find: () => DesktopWatchedFolder | null = findD
   const [note, setNote] = useState<string | null>(null)
   // Counts what the shell has said: an answer to something asked before a later word of its is stale.
   const said = useRef(0)
+  // Counts the asks under way: an agent's look can be answered while the person's folder panel is still up.
+  const asks = useRef(0)
 
   useEffect(() => {
     if (!shell) return
@@ -50,6 +52,7 @@ export function useWatchedFolder(find: () => DesktopWatchedFolder | null = findD
   const ask = useCallback(
     (request: (shell: DesktopWatchedFolder) => Promise<WatchedFolderStatus | null>): Promise<void> => {
       if (!shell) return Promise.resolve()
+      asks.current += 1
       setBusy(true)
       setNote(null)
       const before = said.current
@@ -63,7 +66,10 @@ export function useWatchedFolder(find: () => DesktopWatchedFolder | null = findD
           },
           () => setNote('The app did not answer. Try again.'),
         )
-        .finally(() => setBusy(false))
+        .finally(() => {
+          asks.current -= 1
+          setBusy(asks.current > 0)
+        })
     },
     [shell],
   )

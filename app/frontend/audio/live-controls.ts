@@ -1,9 +1,12 @@
 // The workstation's controllable parameters, described once as live-mix
 // `ControlTarget`s with what the knobs need (label, group, range, default).
 // Where each one stands is the arrangement's: the levels, pans and the
-// monitor switch are their strips' own in the document, and the master
-// reverb's knobs an entry of its `meta`. Turning one is an edit of the
-// arrangement, saved with it and one undo step for the whole turn.
+// monitor switch are their strips' own in the document, and the Reverb
+// controls are the knobs of the master's plate, an effect of its chain
+// (`MASTER_REVERB` in `arrangement-score.ts`). Turning one is an edit of the
+// arrangement, saved with it and one undo step for the whole turn. A piece
+// whose plate was taken off has nothing for them to turn, but for Mix:
+// turned up, it puts the plate back, first on the master.
 // The mapping layer — table, learn, resolution, persistence — is the library's
 // `ControlSurface` (U36); this module maps U27's control ids onto targets so
 // stored format-1 tables keep working, and builds the surface over the engine.
@@ -17,28 +20,50 @@ import {
   ambientLiveMidiMapMigration,
   arbitratedControlWriter,
   controlTargetKey,
+  controlWriteToOperation,
   findStripHost,
   isActionTarget,
   isBooleanTarget,
   loadMappingTable,
+  patchDeviceParams,
   resolveStripHost,
   saveMappingTable,
   type ControlSource,
   type ControlTarget,
+  type ControlWrite,
   type ControlWriteHook,
   type Device,
-  type JsonObject,
   type MappingMode,
   type MappingRange,
   type MappingTable,
   type Operation,
   type Score,
+  type ScoreDevice,
+  type ScoreDocument,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
+import { PLATE_REVERB_DESCRIPTOR, PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
 
-import { DEFAULT_MASTER_GAIN, REVERB_META } from './arrangement-score'
+import {
+  DEFAULT_MASTER_GAIN,
+  MASTER_REVERB,
+  PLATE_DEFAULTS,
+  PLATE_FEEDBACK_MAX,
+  REVERB_PARAMS,
+  brushSampleId,
+  brushTracksOf,
+  brushTrimId,
+  channelSampleId,
+  masterReverb,
+  masterReverbIdHeld,
+  masterReverbOf,
+  soundStripOwner,
+  type ReverbParam,
+  type ReverbValues,
+} from './arrangement-score'
 import type { LiveEngine } from './live-engine'
+
+export { REVERB_PARAMS, type ReverbParam, type ReverbValues }
 
 export type LiveControlId =
   | 'reverb.mix'
@@ -75,8 +100,8 @@ export interface LiveControlSpec {
 
 /** Fader range shared by every strip level control (unity = 1). */
 export const STRIP_LEVEL_MAX = DEFAULT_LEVEL_MAX
-/** The plate's instance id on the surface: `{ kind: 'device', device: 'reverb', param }`. */
-export const REVERB_DEVICE_ID = 'reverb'
+/** The plate's instance id on the surface, which is its id in the arrangement: `{ kind: 'device', device: 'reverb', param }`. */
+export const REVERB_DEVICE_ID = MASTER_REVERB
 /** Where U27 stored its table; the surface keeps the key and migrates format 1. */
 export const MIDI_MAP_STORAGE_KEY = 'ambient-live:midi-map'
 /** Where the keys of the computer keyboard that were given a control are kept. */
@@ -91,9 +116,6 @@ const PLACED_DEVICE = /^@(.+)#(\d+)$/
 export function placedDeviceId(strip: string, index: number): string {
   return `@${strip}#${index}`
 }
-
-/** Decay and damping stop short of 1 (an endless tail); the plate's own spec allows it. */
-const PLATE_FEEDBACK_MAX = 0.99
 
 const plate = (
   id: LiveControlId,
@@ -214,39 +236,65 @@ function clampUnit(value: number): number {
 
 // Where the arrangement keeps them ------------------------------------------------
 
-/** The master reverb's knobs, by the plate's own parameter names. */
-export const REVERB_PARAMS = ['mix', 'decay', 'damping', 'predelayMs'] as const
-export type ReverbParam = (typeof REVERB_PARAMS)[number]
-export type ReverbValues = Readonly<Record<ReverbParam, number>>
-
 const REVERB_CONTROL: Readonly<Record<ReverbParam, LiveControlSpec>> = Object.fromEntries(
   LIVE_CONTROLS.flatMap((spec) =>
     spec.target.kind === 'device' ? [[spec.target.param as ReverbParam, spec] as const] : [],
   ),
 ) as Record<ReverbParam, LiveControlSpec>
 
-function reverbEntry(score: Score): JsonObject {
-  const entry = score.meta?.[REVERB_META]
-  return typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+/** The knobs a device of the document stands on: its preset's, with its own over them. */
+function platedParams(device: ScoreDevice): Readonly<Record<string, number>> {
+  try {
+    return patchDeviceParams(PLATE_REVERB_DESCRIPTOR, device)
+  } catch {
+    // A preset this build's plate does not have: what the device itself names is all there is to read.
+    return device.params
+  }
 }
 
-/** Where the document puts the master reverb's knobs; one it does not name is at the plate's default. */
+/**
+ * Where the master's plate has its knobs (`masterReverbOf`), as the Reverb
+ * controls read them. A piece whose plate was taken off has no reverb of the
+ * master's own: Mix reads 0, and the other knobs read where the plate comes
+ * in when Mix brings it back.
+ */
 export function reverbOf(score: Score): ReverbValues {
-  const entry = reverbEntry(score)
+  const device = masterReverbOf(score)
+  if (!device) return { ...PLATE_DEFAULTS, mix: 0 }
+  const set = platedParams(device)
   const values = {} as Record<ReverbParam, number>
   for (const param of REVERB_PARAMS) {
     const spec = REVERB_CONTROL[param]
-    const value = entry[param]
+    const value = set[param]
     values[param] = typeof value === 'number' ? clampLiveControl(spec, value) : spec.default
   }
   return values
 }
 
-/** The edit that turns one knob of the master reverb, or none when it already stands there. */
+/**
+ * The edit that turns one knob of the master's plate, or none when it
+ * already stands there. On a piece without the plate, Mix turned up puts the
+ * plate back, first on the master and otherwise as a plain piece has it; no
+ * other knob has anything to turn there. A plate that is switched off is
+ * turned all the same and stays off.
+ */
 export function reverbOps(score: Score, param: ReverbParam, value: number): Operation[] {
   const next = clampLiveControl(REVERB_CONTROL[param], value)
+  const device = masterReverbOf(score)
+  if (!device) {
+    // Its id on another device: there is no place for the plate to come back to.
+    if (param !== 'mix' || next <= 0 || masterReverbIdHeld(score)) return []
+    return [
+      {
+        type: 'device.add',
+        owner: MASTER_OWNER,
+        device: masterReverb(score, { ...PLATE_DEFAULTS, mix: next }),
+        index: 0,
+      },
+    ]
+  }
   if (reverbOf(score)[param] === next) return []
-  return [{ type: 'score.setMeta', patch: { [REVERB_META]: { ...reverbEntry(score), [param]: next } } }]
+  return [{ type: 'device.setParam', device: device.id, param, value: next }]
 }
 
 /** Where the document puts a control. A strip it does not have yet (an older save, before audio) reads as the default. */
@@ -389,25 +437,61 @@ export interface LiveControlSurfaceOptions {
   key?: string
   /** What the page does for an action id (a marker to jump to, a button to press); read at every press. */
   action?: (id: string) => (() => void) | undefined
+  /**
+   * What every table of this surface is made to be before it is held and
+   * saved: the workstation's own reading of a key or a controller unless
+   * said otherwise (the voice's map has its own, `voice-map.ts`).
+   */
+  semantics?: (table: MappingTable) => MappingTable
+  /**
+   * False when what this surface writes is no step for undo to take and
+   * leaves redo alone: a source that never rests (a voice says where it is
+   * forty times a second) would fill the history and push every edit made by
+   * hand out of it. The value is still an edit of the arrangement: saved with
+   * it and shown by the knob. Default true.
+   */
+  history?: boolean
 }
 
-/** The device behind a surface id: the plate, one the arrangement holds, or one named by its place on a strip. */
+/** The device behind a surface id: one the arrangement holds (the master's plate among them), or one named by its place on a strip. */
 function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
   if (!engine) return undefined
-  if (id === REVERB_DEVICE_ID) return engine.plate
   const placed = PLACED_DEVICE.exec(id)
   if (placed) {
     const [, strip, index] = placed
-    const master = engine.engine.master
+    // A place on the master is a place among its effects, as its chain is drawn.
+    const master = engine.masterEffects
     const inserts = master.name === strip ? master.inserts : resolveStripHost(engine.engine, strip)?.strip.inserts
     return inserts?.[Number(index)]
   }
   try {
     return engine.renderer.device(id)
   } catch {
+    // The master's plate, taken off: its controls answer all the same, so that Mix turned up brings it back.
+    if (id === REVERB_DEVICE_ID) return absentPlate(engine.arbiter.score)
     // The arrangement has no such device (any more): the mapping waits for it.
     return undefined
   }
+}
+
+/**
+ * What answers for the master's plate while the graph has none: its knobs
+ * where `reverbOf` reads them (Mix at 0 in a piece without it), and nothing
+ * to write to. A turn of one is the arrangement's to make (`reverbOps` in
+ * `arrangementWriter`), and the surface asks for a device before it hands a
+ * turn over. That goes for a plate the piece has and the graph is still
+ * making too: a knob swept up from nothing brings the plate back with its
+ * first step, and the rest of the sweep is not to be lost while it is made.
+ * Nothing where the plate has no place to come back to.
+ */
+function absentPlate(score: Score): Device | undefined {
+  if (!masterReverbOf(score) && masterReverbIdHeld(score)) return undefined
+  const absent: Pick<Device, 'params' | 'getParam' | 'setParam'> = {
+    params: PLATE_REVERB_PARAMS,
+    getParam: (param) => reverbOf(score)[param as ReverbParam],
+    setParam: () => {},
+  }
+  return absent as Device
 }
 
 /**
@@ -415,16 +499,19 @@ function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
  * screen is: saved with it, shown by the knob and undone in one step. That
  * goes for a painted sound's strip and an effect's knob, and for the
  * workstation's own controls too: its levels are strips of the document, and
- * the master reverb's knobs an entry of its `meta`, which the engine follows.
+ * its Reverb controls the knobs of the master's plate, an effect of its chain.
  */
-function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
+function arrangementWriter(live: () => LiveEngine | null, history = true): ControlWriteHook {
   const writers = new WeakMap<LiveEngine, ControlWriteHook>()
+  const unkept = history ? {} : { history: false }
   return (write) => {
     const engine = live()
     if (!engine) return false
     const spec = liveControlFor(write.target)
-    if (spec && spec.target.kind === 'device') {
-      // The plate is the engine's own device: the document keeps its knobs in `meta`.
+    // Another effect going by the plate's id is written as any effect is: its knob of that name is its own.
+    const plated = masterReverbOf(engine.arbiter.score) !== null || !masterReverbIdHeld(engine.arbiter.score)
+    if (spec && spec.target.kind === 'device' && plated) {
+      // The workstation's own range (Decay stops short of an endless tail), and Mix brings back a plate that was taken off.
       const param = spec.target.param as ReverbParam
       const ops = reverbOps(engine.arbiter.score, param, write.value)
       if (ops.length > 0) {
@@ -432,8 +519,18 @@ function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
           author: CONTROLLER_AUTHOR,
           gesture: write.gesture,
           label: liveControlLabel(spec.id),
+          ...unkept,
         })
       }
+      return true
+    }
+    const { target } = write
+    const mapped: ControlWrite =
+      target.kind === 'strip' ? { ...write, target: { ...target, track: mappedStrip(engine, target.track) } } : write
+    if (!history) {
+      const op = controlWriteToOperation(engine.arbiter.score, mapped)
+      if (!op) return false
+      engine.arbiter.apply(op, { author: CONTROLLER_AUTHOR, ...unkept })
       return true
     }
     let writer = writers.get(engine)
@@ -441,8 +538,20 @@ function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
       writer = arbitratedControlWriter(engine.arbiter)
       writers.set(engine, writer)
     }
-    return writer(write)
+    return writer(mapped)
   }
+}
+
+/**
+ * The strip a mapping to `track` moves. A painted sound's is the strip of the
+ * channel it plays through: its own track's, or the one it shares once its
+ * channel is merged with another (`pages/live/channel-merge.ts`). A mapping
+ * names the sound's track either way, so it follows the sound through a
+ * merge and back out of one.
+ */
+function mappedStrip(engine: LiveEngine, track: string): string {
+  const sampleId = brushSampleId(track)
+  return sampleId === null ? track : soundStripOwner(engine.arbiter.score, sampleId)
 }
 
 /**
@@ -458,28 +567,28 @@ function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
  */
 export function createLiveControlSurface(
   live: () => LiveEngine | null,
-  { storage = null, key = MIDI_MAP_STORAGE_KEY, action }: LiveControlSurfaceOptions = {},
+  { storage = null, key = MIDI_MAP_STORAGE_KEY, action, semantics = withLiveControlSemantics, history = true }: LiveControlSurfaceOptions = {},
 ): ControlSurface {
   const migrations = [liveMidiMapMigration]
   const surface = new ControlSurface({
     resolve: {
       strip: (track) => {
-        const engine = live()?.engine
-        return engine ? resolveStripHost(engine, track)?.strip : undefined
+        const engine = live()
+        return engine ? resolveStripHost(engine.engine, mappedStrip(engine, track))?.strip : undefined
       },
       master: () => live()?.engine.master,
       device: (id) => deviceFor(live(), id),
       ...(action ? { action } : {}),
     },
-    write: arrangementWriter(live),
+    write: arrangementWriter(live, history),
     now: () => live()?.currentTime ?? 0,
     migrations,
   })
   const loaded = loadMappingTable(storage, { key, migrations })
-  if (loaded.length > 0) surface.replace(withLiveControlSemantics(loaded))
+  if (loaded.length > 0) surface.replace(semantics(loaded))
   surface.onChange((change) => {
     if (change.type !== 'table') return
-    const normalized = withLiveControlSemantics(change.table)
+    const normalized = semantics(change.table)
     if (normalized !== change.table) {
       // Re-emits with the normalised table; that emission is the one saved.
       surface.replace(normalized)
@@ -488,4 +597,138 @@ export function createLiveControlSurface(
     saveMappingTable(storage, change.table, { key })
   })
   return surface
+}
+
+// Effects that change strip ---------------------------------------------------------
+
+/** The effects of every painted sound's channel: on its own track after the trim, or on the bus of a merged channel. */
+function soundEffects(score: Score): ScoreDevice[] {
+  return [
+    ...brushTracksOf(score).flatMap(({ sampleId, track }) =>
+      track.strip.inserts.filter((device) => device.id !== brushTrimId(sampleId)),
+    ),
+    ...score.groups.filter((group) => channelSampleId(group.id) !== null).flatMap((group) => group.strip.inserts),
+  ]
+}
+
+/** What tells one effect from another besides its id: its kind, whether it is on, its preset and its knobs. */
+function settingsOf({ deviceId, bypass, preset, params }: ScoreDevice): string {
+  const knobs = Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return JSON.stringify([deviceId, bypass, preset ?? null, knobs])
+}
+
+/**
+ * The effects of painted sounds that changed strip in one edit, by the id
+ * each had: the ids it may have now, likeliest first. Merging two channels
+ * of the mix, or splitting one, takes a chain off one strip and puts it on
+ * another, and there each effect is a device with an id of its own
+ * (`pages/live/channel-merge.ts`); undoing either does the same the other
+ * way round. An effect that left the arrangement in the same edit as one of
+ * its kind with its settings arrived is that effect, moved.
+ *
+ * As many arrived as left: each is the one in its place. Fewer arrived (two
+ * channels with the same echo merged, and one echo kept): nothing in the
+ * arrangement says which of them it was, and nothing can be heard of it
+ * either, so each that left may be any that arrived.
+ */
+export function movedDevices(previous: Score, score: Score): Map<string, readonly string[]> {
+  const moved = new Map<string, readonly string[]>()
+  const before = soundEffects(previous)
+  const after = soundEffects(score)
+  if (before.length === 0 || after.length === 0) return moved
+  const here = new Set(after.map((device) => device.id))
+  const was = new Set(before.map((device) => device.id))
+  const arrived = new Map<string, string[]>()
+  for (const device of after) {
+    if (was.has(device.id)) continue
+    const settings = settingsOf(device)
+    arrived.set(settings, [...(arrived.get(settings) ?? []), device.id])
+  }
+  if (arrived.size === 0) return moved
+  const left = new Map<string, string[]>()
+  for (const device of before) {
+    if (here.has(device.id)) continue
+    const settings = settingsOf(device)
+    left.set(settings, [...(left.get(settings) ?? []), device.id])
+  }
+  for (const [settings, ids] of left) {
+    const now = arrived.get(settings)
+    if (!now) continue
+    ids.forEach((id, index) => moved.set(id, ids.length === now.length ? [now[index]] : now))
+  }
+  return moved
+}
+
+/**
+ * Keeps what a key or a controller is mapped to on an effect that changes
+ * strip (`movedDevices`): the mapping names the effect by its id, which a
+ * merge or a split of its channel changes, and left alone it would go dead
+ * there and wake on whatever effect was given the old id later. A table has
+ * one mapping to a knob, so of two that would land on one knob the first
+ * does; and a mapping that followed an effect one way goes back the way it
+ * came on an undo, where two effects alike come back and either could be it.
+ * Opening another piece moves nothing. Returns what stops it.
+ */
+export function followMovedDevices(document: ScoreDocument, surfaces: readonly ControlSurface[]): () => void {
+  // By the id a mapping was moved to, the id it was moved from.
+  const cameFrom = new Map<string, string>()
+  return document.onChange(({ kind, previous, score }) => {
+    if (kind === 'load') return
+    const moved = movedDevices(previous, score)
+    if (moved.size === 0) return
+    for (const surface of surfaces) {
+      const { table } = surface
+      const named = table.some(({ target }) => target.kind === 'device' && moved.has(target.device))
+      if (!named) continue
+      const taken = new Set(table.map(({ target }) => controlTargetKey(target)))
+      surface.replace(
+        table.map((mapping) => {
+          const { target } = mapping
+          if (target.kind !== 'device') return mapping
+          const back = cameFrom.get(target.device)
+          const free = [...(moved.get(target.device) ?? [])]
+            .sort((a, b) => Number(b === back) - Number(a === back))
+            .map((device) => ({ ...target, device }))
+            .find((candidate) => !taken.has(controlTargetKey(candidate)))
+          if (!free) return mapping
+          taken.add(controlTargetKey(free))
+          cameFrom.set(free.device, target.device)
+          return { ...mapping, target: free }
+        }),
+      )
+    }
+  })
+}
+
+/** What tells of a write to storage from another tab: the window. */
+interface StorageEvents {
+  addEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
+  removeEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
+}
+
+/**
+ * Keeps a surface's table in step with the other tabs of the app: each
+ * writes the whole of its table, so a tab that did not hear of what another
+ * mapped would write over it with its next mapping. A storage event comes
+ * only from another tab, with the key that was written, or none when
+ * everything was cleared. `storage` and `key` are the ones the surface was
+ * made with. Returns what stops it.
+ */
+export function followMapOfOtherTabs(
+  surface: ControlSurface,
+  events: StorageEvents,
+  {
+    storage = null,
+    key = MIDI_MAP_STORAGE_KEY,
+    semantics = withLiveControlSemantics,
+  }: Pick<LiveControlSurfaceOptions, 'storage' | 'key' | 'semantics'> = {},
+): () => void {
+  const heard = (event: { key: string | null }) => {
+    // A table that is kept nowhere has no other tab to follow.
+    if (!storage || (event.key !== key && event.key !== null)) return
+    const loaded = loadMappingTable(storage, { key, migrations: [liveMidiMapMigration] })
+    surface.replace(semantics(loaded))
+  }
+  events.addEventListener('storage', heard)
+  return () => events.removeEventListener('storage', heard)
 }

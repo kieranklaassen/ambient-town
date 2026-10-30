@@ -28,7 +28,7 @@ const AUDIO = 'audio'
 /** How long after a read the store writes down that the render was used, in milliseconds. */
 const USES_WRITTEN_AFTER_MS = 2000
 
-/** What is kept on disk before the least recently used renders go: the hundred factory sounds in about three keys. */
+/** What is kept on disk before the least recently used renders go: the factory bank in one key, and about two thirds of it in a second. */
 export const RENDER_STORE_BUDGET_BYTES = 1024 * 1024 * 1024
 
 export interface RenderEntry {

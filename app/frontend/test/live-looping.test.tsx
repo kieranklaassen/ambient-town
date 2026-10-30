@@ -16,6 +16,7 @@ import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { brushTrackName } from '@/audio/arrangement-score'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { LoopRecordingHandlers } from '@/audio/live-engine'
+import { setPlayedLoop } from '@/audio/loop-brace'
 import type { RecordedLayer, TakeBridge } from '@/audio/loop-recorder'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -134,7 +135,7 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     for (const mode of ['stereo', 'mono', 'left', 'right'] as const) {
       const cell = screen.getByTestId(`live-input-mode-${mode}`)
       expect(cell.textContent).toBe(INPUT_MODE_LABELS[mode].label)
-      expect(cell.getAttribute('aria-checked')).toBe(String(mode === 'left'))
+      expect(cell.getAttribute('aria-pressed')).toBe(String(mode === 'left'))
     }
     fireEvent.click(screen.getByTestId('live-input-mode-mono'))
     expect(onModeChange).toHaveBeenCalledWith('mono')
@@ -142,17 +143,21 @@ describe('the input panel: device, channels and how takes are recorded', () => {
 
   it('says whether takes carry the effects, and flips it', () => {
     const { onRecordWetChange } = renderPanel({ recordWet: false })
-    const toggle = screen.getByTestId('live-input-record-wet')
-    expect(toggle.textContent).toBe('Rec: dry')
-    fireEvent.click(toggle)
-    expect(onRecordWetChange).toHaveBeenCalledWith(true)
+    const wet = screen.getByTestId('live-input-record-wet')
+    const dry = screen.getByTestId('live-input-record-dry')
+    expect([wet.textContent, dry.textContent]).toEqual(['With effects', 'Dry'])
+    expect([wet.getAttribute('aria-pressed'), dry.getAttribute('aria-pressed')]).toEqual(['false', 'true'])
+    fireEvent.click(wet)
+    expect(onRecordWetChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(dry)
+    expect(onRecordWetChange).toHaveBeenLastCalledWith(false)
   })
 
   it('sets how far the layers of a recording sink back each pass', () => {
     const { onLayerFadeChange } = renderPanel({ layerFadeDb: 3 })
     expect(screen.getByTestId('live-input-layer-fade-0').textContent).toBe('Keep')
-    expect(screen.getByTestId('live-input-layer-fade-3').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('live-input-layer-fade-0').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByTestId('live-input-layer-fade-3').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('live-input-layer-fade-0').getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(screen.getByTestId('live-input-layer-fade-6'))
     expect(onLayerFadeChange).toHaveBeenCalledWith(6)
   })
@@ -163,6 +168,64 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     expect(Number(takes.getAttribute('data-seconds'))).toBeCloseTo(0.0184, 9)
     expect(takes.getAttribute('data-source')).toBe('measured')
     expect(takes.textContent).toContain('18.4')
+  })
+
+  it('says the timing in words along the foot, and every figure in the info view of the line', () => {
+    renderPanel({ compensation: { sec: 0.0219, source: 'estimated' } })
+    expect(screen.getByTestId('latency-takes').textContent).toBe('Takes move 21.9 ms earlier, an estimate')
+    cleanup()
+    renderPanel()
+    expect(screen.getByTestId('latency-takes').textContent).toBe('Takes move 18.4 ms earlier, measured')
+    // The line shows as many figures as it has room for: the info view has them all.
+    expect(resolveInfo(screen.getByTestId('latency-readout'))?.text).toContain(
+      'Now: input 4.0 ms, output —, base —, round trip not measured.',
+    )
+    for (const figure of ['input', 'output', 'base', 'round-trip']) {
+      expect(screen.getByTestId(`latency-${figure}`)).toBeTruthy()
+    }
+  })
+
+  it('says in the head whether the input is on and what it hears, and off what the switch does', () => {
+    renderPanel()
+    expect(screen.getByTestId('live-input-state').textContent).toBe('On, hearing Scarlett 2i2')
+    cleanup()
+    renderPanel({}, { enabled: false, deviceLabel: null })
+    expect(screen.getByTestId('live-input-state').textContent).toBe('Off. The switch opens the input, and so does Record.')
+    expect(screen.getByTestId('live-input-device').textContent).toBe('Off')
+  })
+
+  it('says under a choice what the chosen one means', () => {
+    renderPanel({ mode: 'left', layerFadeDb: 3 })
+    const group = (name: string) => screen.getByRole('group', { name })
+    expect(screen.getByTestId('live-input-mode-hint').textContent).toBe(INPUT_MODE_LABELS.left.title)
+    expect(group('A new layer').textContent).toContain('Turns the earlier layers of a recording down by 3 dB')
+    expect(group('A take keeps').textContent).toContain('The channel as it sounds, with its effects and level')
+    expect(group('Monitor').textContent).toContain('Use headphones')
+  })
+
+  it('writes the held peak beside the meter as a number, outside React', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    try {
+      let level = 0.5
+      renderPanel({ readLevel: () => level })
+      const peak = screen.getByTestId('live-input-meter-peak')
+      const mark = screen.getByTestId('live-input-meter').querySelector<HTMLElement>('.al-input-meter__mark')!
+      expect(peak.textContent).toBe('−∞ dB')
+      frames.shift()?.(1000)
+      expect(peak.textContent).toBe('−6.0 dB')
+      expect(mark.hidden).toBe(false)
+      expect(mark.style.insetInlineStart).toBe('90%')
+      // A lower level does not take the held one's place until it has stood two seconds.
+      level = 0.1
+      frames.shift()?.(1500)
+      expect(peak.textContent).toBe('−6.0 dB')
+      frames.shift()?.(3200)
+      expect(peak.textContent).toBe('−20.0 dB')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows the meter on a decibel scale', () => {
@@ -387,12 +450,10 @@ describe('the Takes list', () => {
   const base = {
     samples: [],
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: () => {},
     onStop: () => {},
-    onLocalSamplesChange: () => {},
     brushSampleId: null,
     brushColours: new Map<number, number>(),
     sampleInfo: new Map(),
@@ -511,6 +572,7 @@ describe('useLiveRecording', () => {
       depth?: number
       loopStarting?: () => boolean
       refusal?: string
+      remote?: () => boolean
     } = {},
   ) {
     const order: string[] = []
@@ -571,6 +633,7 @@ describe('useLiveRecording', () => {
         transportRef,
         changeTransport,
         loopStarting: options.loopStarting,
+        remote: options.remote,
         takeIds,
         takesReady: async () => {},
         colourSample: () => 1,
@@ -717,10 +780,10 @@ describe('useLiveRecording', () => {
 
   it('says in the input\'s own words what it waits for, and records nothing', async () => {
     const { hook, engine, ensureInput, changeTransport } = setup()
-    ensureInput.mockRejectedValueOnce(new Error('Nothing to record yet. Waiting for 1-Audio from Live on Link.'))
+    ensureInput.mockRejectedValueOnce(new Error('Nothing to record yet. Waiting for 1-Audio from Studio on Link.'))
     await act(() => hook.result.current.start())
     expect(hook.result.current.state).toBe('idle')
-    expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Live on Link.')
+    expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Studio on Link.')
     expect(hook.result.current.fault).toBe('input')
     expect(engine.loopRecorder).not.toHaveBeenCalled()
     expect(changeTransport).not.toHaveBeenCalled()
@@ -1055,5 +1118,89 @@ describe('useLiveRecording', () => {
     expect(hook.result.current.error).toBe('Out of memory')
     act(() => hook.result.current.clearError())
     expect(hook.result.current.error).toBeNull()
+  })
+
+  it('keeps a layer that lands once the station is a remote as a take here, and lays nothing in the main station\'s piece', async () => {
+    // Control mode was chosen while the layer was on its way: the piece on the field is the main station's now.
+    const station = { follows: false }
+    const { hook, arrangement, ensureSound, onTake, takeIds, layer, land } = setup({ remote: () => station.follows })
+    await act(() => hook.result.current.start())
+    station.follows = true
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    // The take is this browser's, on its Takes list under its number.
+    expect(onTake).toHaveBeenCalledTimes(1)
+    expect([...takeIds.current]).toEqual([takeSampleId(1)])
+    // It is no sound and no stroke of a piece the main station plays, which could not play it.
+    expect(ensureSound).not.toHaveBeenCalled()
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
+    expect(hook.result.current.error).toBeNull()
+  })
+
+  it('lays nothing either when the station became a remote while the layer was handed to its stand-in', async () => {
+    const station = { follows: false }
+    const { hook, arrangement, engine, layer, land } = setup({ remote: () => station.follows })
+    await act(() => hook.result.current.start())
+    engine.standInFor.mockImplementationOnce(async () => {
+      station.follows = true
+    })
+    const stop = vi.fn()
+    await land(layer(0, 4, 28, 0.5, { stop } as unknown as TakeBridge))
+    expect(arrangement.commit).not.toHaveBeenCalled()
+    expect(engine.takeLaid).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.strokes).toEqual([])
+  })
+
+  // The recorder counts with the transport, from the start of the loop that plays: under a loop brace
+  // (`audio/loop-brace.ts`) that is the brace's start, and a take comes onto the field that much further along.
+  describe('under a loop brace', () => {
+    afterEach(() => setPlayedLoop(null))
+
+    it('lays a take on the piece\'s timeline: the brace\'s start further on than where the recorder heard it in the loop', async () => {
+      setPlayedLoop({ startSec: 8, endSec: 16 })
+      const { hook, arrangement, onTake, layer, land } = setup({ transport: 'playing' })
+      await act(() => hook.result.current.start())
+      // Three seconds, recorded from two seconds into the brace.
+      await land(layer(0, 2, 3))
+      expect(arrangement.commit).toHaveBeenCalledTimes(1)
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.strokes[0]).toMatchObject({ sampleId: takeSampleId(1), name: 'Take 1', startSec: 10, durationSec: 3, row: 0 })
+      // The take itself is as long as it was played.
+      expect(onTake.mock.calls[0][0]).toMatchObject({ name: 'Take 1', durationSec: 3 })
+    })
+
+    it('draws the take being recorded where it is on the piece, and lands it on the line it was drawn on', async () => {
+      setPlayedLoop({ startSec: 8, endSec: 16 })
+      const { hook, arrangement, layer, land, progress } = setup({ transport: 'playing' })
+      await act(() => hook.result.current.start())
+      // A stroke painted from 9 to 13 s on the piece, on the first line: where the take is being played.
+      arrangement.strokes = [
+        createSampleRegion({ sampleId: 99, name: 'Rain', url: '/rain.wav', startSec: 9, durationSec: 4, row: 0, rows: TAKE_ROWS }),
+      ]
+      await progress(0, 2, 1)
+      expect(hook.result.current.strokes).toHaveLength(1)
+      expect(hook.result.current.strokes[0]).toMatchObject({ startSec: 10, durationSec: 1, row: TAKE_ROWS })
+      await land(layer(0, 2, 3))
+      expect(arrangement.strokes[1]).toMatchObject({ sampleId: takeSampleId(1), startSec: 10, durationSec: 3, row: TAKE_ROWS })
+    })
+
+    it('cuts a take at the brace\'s end, where the loop comes round, and drops one that starts past it', async () => {
+      setPlayedLoop({ startSec: 8, endSec: 16 })
+      const { hook, arrangement, layer, land } = setup({ transport: 'playing' })
+      await act(() => hook.result.current.start())
+      // Seven seconds into the 8 s brace, and three long: one of them is before the brace's end.
+      await land(layer(0, 7, 3))
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.strokes[0]!.startSec).toBe(15)
+      expect(arrangement.strokes[0]!.durationSec).toBeCloseTo(1, 6)
+      // The brace was made shorter under the next: it starts past the end of the loop that plays.
+      setPlayedLoop({ startSec: 8, endSec: 12 })
+      await land(layer(1, 5, 2))
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(hook.result.current.strokes).toEqual([])
+    })
   })
 })

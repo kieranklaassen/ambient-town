@@ -249,7 +249,8 @@ describe('a call that names an effect by the id it had', () => {
     expect(added.effects.map((effect: Result) => effect.deviceId)).toEqual(['plate-reverb'])
     expect(reference.effects[1].params).toEqual(added.effects[0].params)
     const written = allDevices(engine.arbiter.score).filter(({ device }) => device.deviceId === 'plate-reverb')
-    expect(written.map(({ device }) => device.id)).toEqual(['plate-reverb-1', 'plate-reverb-2'])
+    // The plate the piece starts with on its master, and the two that were added.
+    expect(written.map(({ device }) => device.id)).toEqual(['reverb', 'plate-reverb-1', 'plate-reverb-2'])
     expect(JSON.stringify(engine.arbiter.score)).not.toContain('dattorro')
   })
 
@@ -285,6 +286,24 @@ describe('a call that names an effect by the id it had', () => {
     // The same recipe as the build before the rename wrote, and the same audio.
     const audio = await renderMadeSound(sound, { sampleRate: 48_000, compile: compileFromDisk })
     expect(sha256(audio.channels)).toBe(fixture.madeSoundSha256)
+  })
+
+  it('gives a made sound other effects, kept under the id of today', async () => {
+    const { host } = await audioHost()
+    const made = await ok(host, 'create_sound', {
+      name: 'Old bell',
+      instrument: { deviceId: 'sine' },
+      notes: [{ note: 60, atSec: 0, durSec: 1 }],
+      durationSec: 2,
+    })
+    // Effects alone keep the instrument that is there: the other way through update_sound.
+    await ok(host, 'update_sound', {
+      soundId: made.soundId,
+      effects: [{ deviceId: 'zita-rev1', preset: 'Hall' }, { deviceId: 'limiter-1176' }],
+    })
+    const sound = host.made.sound(made.soundId)!
+    expect(sound.patch.instrument?.deviceId).toBe('sine')
+    expect(sound.patch.effects).toEqual([{ deviceId: 'hall-reverb', preset: 'Hall' }, { deviceId: 'fet-limiter' }])
   })
 
   it('stars it, and its preset, where its rows look', async () => {

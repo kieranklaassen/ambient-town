@@ -4,9 +4,9 @@
 // in, drawn from the reverbs the app has and from a small one to a large one;
 // the Master's EQ and compressor, on and set gently, in front of the limiter;
 // a key; and a seed. None of it is more than a place to begin: every part is
-// an ordinary setting of the piece, changed where it always was (the Reverb
-// panel and the Master's chain, the Key cell, the Seed field), saved with the
-// piece and undone like anything else.
+// an ordinary setting of the piece, changed where it always was (the
+// Master's chain, the Key cell, the Seed field), saved with the piece and
+// undone like anything else.
 //
 // What was drawn is kept in the document's `meta.start`, so the field can say
 // what the piece started on, a press can draw again or go back to a plain
@@ -14,11 +14,11 @@
 // one that was worked on (`isUntouchedStart`): the first is drawn again the
 // next time the app opens, the second is left as it is.
 //
-// The plate is the reverb every piece has, on the master in front of
-// everything (`live-engine.ts`); its knobs are `meta.reverb`. A draw of the
-// plate sets those knobs. A draw of any other reverb puts that one on the
-// master's chain, in front of the EQ, and turns the plate's Mix to 0, so there
-// is one reverb and not two.
+// The plate is the reverb a plain piece has: the first effect of the
+// master's chain (`MASTER_REVERB` in `arrangement-score.ts`). A draw of the
+// plate sets its knobs, and puts it back where the piece has none. A draw of
+// any other reverb puts that one on the master's chain, in front of the EQ,
+// and takes the plate off, so there is one reverb and not two.
 //
 // In the desktop app the draw can also land on a hosted plug-in reverb
 // (`StartPlugin`): only ones the page has loaded once and found a Mix
@@ -32,7 +32,6 @@
 import {
   MASTER_OWNER,
   ScoreDocument,
-  allDevices,
   patchDeviceParams,
   type JsonObject,
   type JsonValue,
@@ -41,16 +40,29 @@ import {
   type Score,
   type ScoreDevice,
 } from '@kieranklaassen/live-mix'
-import { PLATE_REVERB_PARAMS, STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import {
   KEY_META,
+  LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
+  MASTER_REVERB_DEVICE,
+  PLATE_DEFAULTS,
   REVERB_META,
+  REVERB_PARAMS,
   createArrangementScore,
+  masterReverb,
+  masterReverbIdHeld,
+  masterReverbOf,
+  mixUpgradeOps,
+  takenDeviceIds,
+  type ReverbValues,
 } from './arrangement-score'
+import { reverbOf } from './live-controls'
+import { withCurrentSettings } from './device-versions'
+import { withPanOfToday } from './one-channel'
 import { SEED_MAX, SEED_MIN, clampSeed, seedOf } from './passes'
 import { startChance } from './start-chance'
 import { NOTE_NAMES, SCALES, scaleLockFrom, type ScaleId, type ScaleLock } from './play-tools'
@@ -70,7 +82,7 @@ export interface StartSpace {
   id: string
   /** What the field calls it. */
   name: string
-  /** The registry device, or null for the plate every piece has. */
+  /** The registry device, or null for the master's own plate. */
   deviceId: string | null
   /** How often it comes up beside the others. */
   weight: number
@@ -295,7 +307,10 @@ export function drawStart(random: () => number = Math.random, options: DrawOptio
   const before = options.after ?? null
   // Drawn whether or not it is used, so the numbers after it do not depend on what is installed.
   const hosted = random() < PLUGIN_CHANCE
-  const others = plugins.filter((plugin) => plugin.id !== before?.plugin?.id)
+  const apart = plugins.filter((plugin) => plugin.id !== before?.plugin?.id)
+  // Asked for by name, a hosted reverb is landed on like any named space: the one the piece
+  // has, where there is no other.
+  const others = options.space === PLUGIN_SPACE && apart.length === 0 ? plugins : apart
   if ((hosted || options.space === PLUGIN_SPACE) && others.length > 0) {
     const plugin = others[Math.min(others.length - 1, Math.floor(random() * others.length))]
     return { space: PLUGIN_SPACE, size, key, seed, plugin: { ...plugin } }
@@ -355,23 +370,26 @@ export function startDeviceOf(score: Score): ScoreDevice | null {
   return score.master.inserts.find((device) => device.id === entry.device) ?? null
 }
 
-/** The plate's knobs as the document keeps them, with one or more turned. */
-function reverbEntry(score: Score, change: Params): JsonObject {
-  const entry = score.meta?.[REVERB_META]
-  return { ...(isObject(entry) ? entry : {}), ...change }
-}
-
-const PLATE_DEFAULTS: Params = Object.fromEntries(
-  Object.entries(PLATE_REVERB_PARAMS).map(([name, spec]) => [name, spec.default]),
-)
-
-/** Whether every knob of the plate stands where a piece without a start has it: one the document does not name does. */
-function plateAtDefaults(score: Score): boolean {
-  const entry = score.meta?.[REVERB_META]
-  if (!isObject(entry)) return true
-  return Object.entries(PLATE_DEFAULTS).every(
-    ([name, value]) => typeof entry[name] !== 'number' || entry[name] === value,
-  )
+/**
+ * The edits that leave the master with its plate on these knobs: turned
+ * where the piece has one (and switched on), put first in the chain where it
+ * has none. Nothing for a plate that stands so already, and nothing where
+ * another device has the plate's id: a plate under any other id would not be
+ * the master's own, and the next start would add one more.
+ */
+function plateOps(score: Score, knobs: ReverbValues): Operation[] {
+  const plate = masterReverbOf(score)
+  if (!plate) {
+    if (masterReverbIdHeld(score)) return []
+    return [{ type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, knobs), index: 0 }]
+  }
+  const ops: Operation[] = []
+  const stands = reverbOf(score)
+  if (REVERB_PARAMS.some((param) => stands[param] !== knobs[param])) {
+    ops.push({ type: 'device.setParams', device: plate.id, params: { ...knobs } })
+  }
+  if (plate.bypass) ops.push({ type: 'device.bypass', device: plate.id, bypass: false })
+  return ops
 }
 
 /** The Master's tools a start switches on, in signal order, and the device preset each is set to. */
@@ -403,9 +421,9 @@ export interface StartOpsOptions {
   spaceOnly?: boolean
 }
 
-/** An instance id nothing in `score` has, nor any device these edits have already made. */
+/** An instance id nothing in `score` has or still names (`takenDeviceIds`), nor any device these edits have already made. */
 function freshId(score: Score, deviceId: string, taken: Set<string>): string {
-  const used = new Set([...allDevices(score).map(({ device }) => device.id), ...taken])
+  const used = new Set([...takenDeviceIds(score), ...taken])
   let n = 1
   while (used.has(`${deviceId}-${n}`)) n += 1
   taken.add(`${deviceId}-${n}`)
@@ -422,10 +440,15 @@ export function startOps(score: Score, start: PieceStart, options: StartOpsOptio
   const ops: Operation[] = []
   const inserts = score.master.inserts
   const old = startDeviceOf(score)
+  const device = spaceDevice(start)
+  // Another reverb than the plate is the piece's one reverb: the plate comes off.
+  const plate = device ? masterReverbOf(score) : null
   // The chain as it will stand, by registry id, to find where things go.
-  const chain = inserts.filter((device) => device !== old).map((device) => device.deviceId)
+  const staying = inserts.filter((insert) => insert !== old && insert !== plate)
+  const chain = staying.map((insert) => insert.deviceId)
   const taken = new Set<string>()
   if (old) ops.push({ type: 'device.remove', id: old.id })
+  if (plate && plate !== old) ops.push({ type: 'device.remove', id: plate.id })
 
   const tools = START_TOOLS.map((tool) => tool.deviceId)
   const firstTool = () => {
@@ -433,12 +456,10 @@ export function startOps(score: Score, start: PieceStart, options: StartOpsOptio
     return at >= 0 ? at : chain.length
   }
 
-  const device = spaceDevice(start)
   let added: string | null = null
   if (device) {
     // Where the last one stood, or else in front of the Master's tools: what a reverb builds up can still be turned down.
-    const was = old ? inserts.indexOf(old) : -1
-    const index = was >= 0 ? Math.min(was, chain.length) : firstTool()
+    const index = old ? staying.filter((insert) => inserts.indexOf(insert) < inserts.indexOf(old)).length : firstTool()
     added = freshId(score, device.deviceId, taken)
     chain.splice(index, 0, device.deviceId)
     ops.push({
@@ -447,18 +468,13 @@ export function startOps(score: Score, start: PieceStart, options: StartOpsOptio
       device: { id: added, deviceId: device.deviceId, params: { ...device.params }, bypass: false },
       index,
     })
-    // The plate as it always was, turned all the way down: what the piece
-    // was on before leaves nothing behind, and turning the plate's Mix up
-    // brings the plate everybody knows.
-    ops.push({ type: 'score.setMeta', patch: { [REVERB_META]: reverbEntry(score, { ...PLATE_DEFAULTS, mix: 0 }) } })
   } else {
     const space = startSpace(start.space)
-    ops.push({
-      type: 'score.setMeta',
-      patch: {
-        [REVERB_META]: reverbEntry(score, { ...PLATE_DEFAULTS, ...(space ? spaceParams(space, start.size) : {}) }),
-      },
-    })
+    const knobs = { ...PLATE_DEFAULTS, ...(space ? spaceParams(space, start.size) : {}) }
+    const plated = plateOps(score, knobs)
+    // A plate put back is first in the chain.
+    if (plated.some((op) => op.type === 'device.add')) chain.unshift(MASTER_REVERB_DEVICE)
+    ops.push(...plated)
   }
 
   // A piece with no start yet (a plain one, or one put back to plain) is
@@ -501,18 +517,16 @@ export function startOps(score: Score, start: PieceStart, options: StartOpsOptio
 }
 
 /**
- * The edits that put a piece back on a plain start: the plate as every piece
- * had it, the reverb a start put on the chain gone, and the Master's EQ and
- * compressor switched off (kept, with their settings). The key and the seed
- * stay: they are the piece's by now.
+ * The edits that put a piece back on a plain start: the plate as a plain
+ * piece has it, the reverb a start put on the chain gone, and the Master's
+ * EQ and compressor switched off (kept, with their settings). The key and
+ * the seed stay: they are the piece's by now.
  */
 export function plainOps(score: Score): Operation[] {
   const ops: Operation[] = []
   const old = startDeviceOf(score)
   if (old) ops.push({ type: 'device.remove', id: old.id })
-  if (!plateAtDefaults(score)) {
-    ops.push({ type: 'score.setMeta', patch: { [REVERB_META]: reverbEntry(score, PLATE_DEFAULTS) } })
-  }
+  ops.push(...plateOps(score, PLATE_DEFAULTS))
   for (const tool of START_TOOLS) {
     for (const device of score.master.inserts) {
       if (device.deviceId === tool.deviceId && !device.bypass) {
@@ -558,6 +572,19 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * A piece with what the page gives it as it takes it in (`mixUpgradeOps`):
+ * the plate a build from before it was an effect kept in `meta.reverb`, on
+ * the master's chain.
+ */
+function takenIn(score: Score): Score {
+  const ops = mixUpgradeOps(score)
+  if (ops.length === 0) return score
+  const document = new ScoreDocument(score)
+  document.apply({ type: 'batch', ops, label: 'Mix' }, { history: false })
+  return document.score
+}
+
+/**
  * True for a piece that is exactly what its start made it: nothing painted,
  * no knob turned, no setting changed since. Such a piece is nobody's work
  * yet, so opening the app again may draw another in its place.
@@ -566,15 +593,24 @@ export function isUntouchedStart(score: Score): boolean {
   const start = startOf(score)
   if (!start) return false
   const fresh = startedScore(start)
+  // A start kept by a build from before a device changed what its numbers mean, or from before a pan
+  // took one channel as it takes two, does not say so yet: not an edit either. Nor is the plate of one
+  // kept by a build from before it was an effect, which is in `meta.reverb` still: this is asked of a
+  // piece as the browser kept it, ahead of the page taking it in, so the plate is carried over here as
+  // it is there, and a knob of it turned in that build is the edit it was.
+  const current = takenIn(withPanOfToday(withCurrentSettings(score)))
   // What a hosted reverb holds besides its knobs is read into the piece when the app closes: not an edit.
-  const device = startDeviceOf(score)
-  const inserts = score.master.inserts.map((insert) => {
+  const device = startDeviceOf(current)
+  const inserts = current.master.inserts.map((insert) => {
     if (insert !== device || insert.state === undefined) return insert
     const { state: _state, ...rest } = insert
     return rest
   })
+  // Where a build from before the plate was an effect kept its knobs: left in the piece for
+  // that build to read (`carriedReverbOps`), and no setting of this one.
+  const meta = { ...current.meta, [REVERB_META]: fresh.meta?.[REVERB_META] }
   // The name is not the piece: a session can be named before anything is on it.
-  return sameJson({ ...score, name: fresh.name, master: { ...score.master, inserts } }, fresh)
+  return sameJson({ ...current, name: fresh.name, meta, master: { ...current.master, inserts } }, fresh)
 }
 
 /**
@@ -615,7 +651,12 @@ export function describeStart(start: PieceStart): string {
   return `${keyName(start.key)}, ${spaceName(start)}, seed ${start.seed}`
 }
 
-/** A start's chain as a patch, for measuring it: the reverb, the Master's tools and the limiter, as a new piece has them. */
+/**
+ * A start's chain as a patch, for measuring it: the reverb, the Master's
+ * tools and the limiter, as a new piece has them, but for the limiter's Auto
+ * gain, which is left off. What is measured is how far a space and the tools
+ * move the level, and the auto gain would make all of it up.
+ */
 export function startChain(space: StartSpace, size: number): Patch {
   const params = spaceParams(space, size)
   return {
@@ -624,9 +665,9 @@ export function startChain(space: StartSpace, size: number): Patch {
     category: 'start',
     description: 'What a new piece has on its master.',
     effects: [
-      { deviceId: space.deviceId ?? 'plate-reverb', params },
+      { deviceId: space.deviceId ?? MASTER_REVERB_DEVICE, params },
       ...START_TOOLS.map((tool) => ({ deviceId: tool.deviceId, params: startToolParams(tool.deviceId, tool.preset) })),
-      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS } },
+      { deviceId: MASTER_LIMITER, params: { ...MASTER_LIMITER_PARAMS, [LIMITER_AUTO_GAIN]: 0 } },
     ],
   }
 }

@@ -5,7 +5,7 @@
 // Nothing here keeps a length: each is worked out from the tempo and the bars
 // it is handed, or from the field's live ones where it is handed none.
 
-import { BEATS_PER_BAR, FIELD_BARS, MAX_BARS, MIN_BARS, TEMPO_BPM, beatSecAt, clampBars, loopLengthAt } from '@/audio/tempo'
+import { BEATS_PER_BAR, FIELD_BARS, MIN_BARS, TEMPO_BPM, barsLabel, beatSecAt, clampBars, loopLengthAt, maxBars } from '@/audio/tempo'
 
 /** Seconds as a figure: whole when they are, to a tenth otherwise. "32", "49", "2.4". */
 export function secondsFigure(sec: number): string {
@@ -46,17 +46,47 @@ export function pieceSec(bars: number = FIELD_BARS, bpm: number = TEMPO_BPM): nu
   return loopLengthAt(bpm, bars)
 }
 
+/** How long a piece of `bars` bars is, as a person reads it: in bars where the piece is read by tempo, in seconds otherwise. */
+export function pieceWords(bars: number = FIELD_BARS, byTempo = false, bpm: number = TEMPO_BPM): string {
+  return byTempo ? barsLabel(bars) : secondsWords(pieceSec(bars, bpm))
+}
+
+/** The step a piece's length moves by, as a person reads it: a bar, or what a bar comes to in seconds. */
+export function barWords(byTempo = false, bpm: number = TEMPO_BPM): string {
+  return byTempo ? barsLabel(1) : secondsShort(barSecAt(bpm))
+}
+
 /** The shortest and the longest a piece can be at `bpm`, in seconds. */
 export function pieceSecRange(bpm: number = TEMPO_BPM): { min: number; max: number } {
-  return { min: loopLengthAt(bpm, MIN_BARS), max: loopLengthAt(bpm, MAX_BARS) }
+  return { min: loopLengthAt(bpm, MIN_BARS), max: loopLengthAt(bpm, maxBars()) }
 }
 
 /**
- * The seconds a typed length means: a number of seconds ("45", "48.9") or a
- * clock ("1:30"). NaN for anything else, an empty field among them.
+ * A figure typed on a keyboard whose decimal key is a comma: "45,5" is 45.5.
+ * A comma is read as the point only where the text has no point and one
+ * comma; anything else is left as it was typed.
+ */
+export function commaAsPoint(text: string): string {
+  return !text.includes('.') && text.split(',').length === 2 ? text.replace(',', '.') : text
+}
+
+/**
+ * What the Length field keeps of what is typed into it: figures, a point, a
+ * colon, and one comma where there is no point, which is then the decimal
+ * mark. Commas beside a point, or several of them, go as any other sign does.
+ */
+export function lengthTyped(text: string): string {
+  const kept = text.replace(/[^0-9.,:]/g, '')
+  return kept.includes('.') || kept.split(',').length > 2 ? kept.replace(/,/g, '') : kept
+}
+
+/**
+ * The seconds a typed length means: a number of seconds ("45", "48.9", or
+ * "48,9" with a comma for the point) or a clock ("1:30"). NaN for anything
+ * else, an empty field among them.
  */
 export function typedSeconds(text: string): number {
-  const typed = text.trim()
+  const typed = commaAsPoint(text.trim())
   const clock = /^(\d+):(\d{1,2}(?:\.\d*)?)$/.exec(typed)
   if (clock) return Number(clock[1]) * 60 + Number(clock[2])
   return /^(\d+\.?\d*|\.\d+)$/.test(typed) ? Number(typed) : Number.NaN

@@ -7,7 +7,7 @@ artifact_contract: ce-unified-plan/v1
 artifact_readiness: implementation-ready
 product_contract_source: ce-plan-bootstrap
 execution: code
-origin: docs/plans/2026-08-07-001-feat-ableton-workstation-shell-plan.md
+origin: docs/plans/2026-08-07-001-feat-workstation-shell-plan.md
 ---
 
 # Timeline Sample Clips - Plan
@@ -15,7 +15,7 @@ origin: docs/plans/2026-08-07-001-feat-ableton-workstation-shell-plan.md
 ## Goal Capsule
 
 - **Objective:** Turn timeline regions into editable audio clips — real waveform, real decoded length, drag to reposition, trim from the edges, fade in/out handles, and crossfades where clips overlap — with the audio matching what the clip draws.
-- **Product authority:** Kieran Klaassen — sole user and product owner. Paint-timeline identity carries from `docs/plans/2026-08-07-001-feat-ableton-workstation-shell-plan.md` (origin R7–R10, KTD5). Ableton informs clip affordances only; the surface stays a single paint lane, not a Session-view grid.
+- **Product authority:** Kieran Klaassen — sole user and product owner. Paint-timeline identity carries from `docs/plans/2026-08-07-001-feat-workstation-shell-plan.md` (origin R7–R10, KTD5). Clips bring their affordances only; the surface stays a single paint lane, not a clip grid.
 - **Stop conditions:** stop and report if honoring a clip edit in audio would require abandoning the plate reverb path for clips, or if the WASM artifact cannot be rebuilt locally.
 - **Open blockers:** None.
 - **Execution profile:** code on `feat/timeline-sample-clips`, which already carries two unrelated commits (resizable panes, local-folder fallback) that ship in the same PR. Unit-test the pure clip/scheduling math; smoke-verify the visual and audio behavior in the running dev server at `http://localhost:3100`.
@@ -31,11 +31,11 @@ Timeline regions today are fixed-width teal rectangles with a name label. They a
 
 ### Problem Frame
 
-The paint timeline can place sound but not shape it. A dropped sample is an opaque block: the user cannot see what is in it, cannot tell how long it is, cannot correct a misplaced drop except by re-dropping, and cannot control how it enters or leaves. Ableton solved this with the clip — waveform, edges, fade handles — and that vocabulary is what the user is asking for. The obstacle is that the current audio path can only hold one decoded sample and can only fire it whole from its start, so any clip edit would be a lie the moment it is drawn.
+The paint timeline can place sound but not shape it. A dropped sample is an opaque block: the user cannot see what is in it, cannot tell how long it is, cannot correct a misplaced drop except by re-dropping, and cannot control how it enters or leaves. A clip solves this — waveform, edges, fade handles — and that vocabulary is what the user is asking for. The obstacle is that the current audio path can only hold one decoded sample and can only fire it whole from its start, so any clip edit would be a lie the moment it is drawn.
 
 ### Key Decisions
 
-- **Clips are edited in place on the single paint lane; the surface stays a paint timeline, not a clip grid.** (session-settled: user-directed — chosen over adding Session-view slots or multi-track lanes: the request is Ableton's clip *vocabulary* on an Ambient-native surface.) Governs R1, R9, R10.
+- **Clips are edited in place on the single paint lane; the surface stays a paint timeline, not a clip grid.** (session-settled: user-directed — chosen over adding clip slots or multi-track lanes: the request is the clip *vocabulary* on an Ambient-native surface.) Governs R1, R9, R10.
 - **Every visible clip edit is audible.** (session-settled: user-directed — chosen over a visual-only editing layer over the existing single-shot trigger: fades and crossfades that do nothing are a broken product.) Governs R5, R6, R7, R8.
 - **Clip playback moves to Web Audio while the WASM core keeps the reverb.** (session-settled: user-approved — chosen over building a multi-slot sampler in C++: the browser sampler is sample-accurate and polyphonic today, and the portable core keeps every DSP device.) Governs R7, R8, R11.
 
@@ -91,7 +91,7 @@ R-IDs are plan-local. Citations into the workstation shell plan use the `origin 
 
 ### Success Criteria
 
-- A dropped sample reads as an Ableton-style clip: waveform, correct length, editable edges.
+- A dropped sample reads as a clip: waveform, correct length, editable edges.
 - What the clip draws is what the clip plays — trim, fades, and crossfade all audible.
 - No new chrome on the paint surface beyond the clip itself.
 - `npm run check`, `npm test`, and `script/test-engine` pass; the committed `engine.wasm` is rebuilt from the changed C++.
@@ -109,7 +109,7 @@ R-IDs are plan-local. Citations into the workstation shell plan use the `origin 
 
 **Out of scope / Outside this product's identity**
 
-- Session-view clip slots, scene launching, or multi-track lanes
+- Clip slots, scene launching, or multi-track lanes
 - MIDI piano-roll or automation-envelope editing
 - Clip warping, pitch/tempo stretch, reverse, or gain per clip
 - Timeline persistence to the server
@@ -137,7 +137,7 @@ R-IDs are plan-local. Citations into the workstation shell plan use the `origin 
 Pipeline defaults for open areas (unvalidated agent bets — correct in review if wrong):
 
 - **Fade shape:** linear, so the drawn triangle is the applied gain (KTD5).
-- **Crossfade authoring:** derived from overlap rather than a separate crossfade object the user drags (KTD6). Ableton's arrangement crossfade is edge-derived too.
+- **Crossfade authoring:** derived from overlap rather than a separate crossfade object the user drags (KTD6).
 - **Edit resolution:** free (unquantized) dragging, matching the paint identity; no snapping in this slice.
 - **Deletion:** not added here; a mis-dropped clip is fixed by dragging it, per the request's list.
 - **Placeholder clips:** a clip whose source has not decoded is movable but not trimmable, since its source bounds are unknown.
@@ -149,7 +149,7 @@ Pipeline defaults for open areas (unvalidated agent bets — correct in review i
 - KTD2. **Waveform peaks are computed once, at decode time, inside the audio layer, and returned with the duration.** `decodeAndLoadSample` already holds the decoded `AudioBuffer` at the engine's sample rate; bucket it to min/max peaks there before the PCM copy is transferred. Rejected: a second decode in the page — it doubles work and risks a sample-rate mismatch against the engine's context.
 - KTD3. **Timeline clips play through Web Audio (`AudioBufferSourceNode` + `GainNode`) scheduled on the audio clock; the WASM core gains a stereo input bus so clip audio still enters the plate reverb.** (session-settled: user-approved — chosen over a multi-slot sampler in C++: `start(when, offset, duration)` plus gain automation gives exact trim, fades, and crossfade today, while a C++ arena plus voice pool is a much larger change for the same audible result.) Instantiates Product Key Decision Governs R7, R8, R11. The portable core keeps every DSP device; only clip scheduling is browser-side, and the C++ sampler stays for a future native shell.
 - KTD4. **Decoded `AudioBuffer`s are cached per sample id in the audio layer and shared by the clip player and the audition path.** One decode feeds peaks, the WASM audition voice, and clip playback.
-- KTD5. **Fades are linear and the drawn triangle equals the applied gain.** A single `clipGainAt` function serves rendering and audio automation. Rejected for v1: constant-power crossfade curves — they would make the drawing lie about the gain, and linear is Ableton's default clip fade shape.
+- KTD5. **Fades are linear and the drawn triangle equals the applied gain.** A single `clipGainAt` function serves rendering and audio automation. Rejected for v1: constant-power crossfade curves — they would make the drawing lie about the gain.
 - KTD6. **Crossfades are derived from overlap, not stored.** When a clip's audible span overlaps the next clip's, both get an effective fade covering the overlap; an explicit user fade wins when it is longer. Nothing new is persisted, so a move or trim recomputes the crossfade for free.
 - KTD7. **Pointer editing uses native pointer events with pointer capture, mirroring `app/frontend/pages/live/pane-splitter.tsx`.** Hit zones: clip body moves, an edge strip on each side trims, a handle in each top corner sets a fade. The drag hook converts pixel deltas to seconds through the existing `xToTime` scale and hands seconds to the pure edit functions.
 - KTD8. **The audio clock is authoritative for transport while the engine is running.** Anchor `playheadSec` to `AudioContext.currentTime` on play so scheduled clip starts and the drawn playhead cannot drift; keep the existing rAF accumulation as the fallback when no engine exists. Supersedes origin KTD9 (rAF rising-edge triggering) for clips — the rAF loop still drives the drawn playhead, but it no longer decides when audio fires.
@@ -301,7 +301,7 @@ Edit-state ownership: `index.tsx` owns the clip array; `timeline.tsx` owns hit-t
 
 ### U3. Clip rendering
 
-**Goal:** A clip that looks like an Ableton clip and reads at a glance — waveform, real width, fade shapes, crossfade.
+**Goal:** A clip that reads at a glance — waveform, real width, fade shapes, crossfade.
 
 **Requirements:** R1, R2, R3, R4, R8.
 

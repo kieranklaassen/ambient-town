@@ -101,7 +101,7 @@ function channel(id: string, name: string, peerName: string) {
   return { id, name, peer: `peer-of-${peerName}`, peerName }
 }
 
-const LIVE_MAIN = channel('ch-1', 'Main', 'Live')
+const STUDIO_MAIN = channel('ch-1', 'Main', 'Studio')
 
 async function open(options: Setup = {}) {
   const w = world()
@@ -198,7 +198,7 @@ async function open(options: Setup = {}) {
     return state.beat + ((localMs * 1000 + 7_000_000 - state.micros) * state.bpm) / 60e6
   }
   /** Listens to a channel as the live input does, keeping everything it is told. */
-  const listen = (name = 'Main', peerName = 'Live') => {
+  const listen = (name = 'Main', peerName = 'Studio') => {
     const heard: LinkReceiveState[] = []
     const stop = sync.listen({ name, peerName }, (state) => heard.push(state))
     return { heard, stop, statuses: () => heard.map((state) => state.status) }
@@ -444,6 +444,29 @@ describe('LinkSync', () => {
     expect(sync.play(transport)).toBe(true)
     await settle()
     expect(transport.anchor!.contextTime - context.currentTime).toBeLessThan(0.08)
+  })
+
+  it('starts at once, out of step, when the host answers Play with no time to start at', async () => {
+    const { sync, host, client, transport, context, time, settle } = await open()
+    await sync.setEnabled(true)
+    host.link.peerJoins({ beatShift: 1.3 })
+    // A host that says how the session stands and leaves out when the bar comes round.
+    const call = client.call.bind(client)
+    vi.spyOn(client, 'call').mockImplementation(async (method: string, params?: unknown) => {
+      const answer = await (call as (method: string, params?: unknown) => Promise<unknown>)(method, params)
+      if (method !== 'linkStart') return answer
+      const { atMicros: _atMicros, ...rest } = answer as Record<string, unknown>
+      return rest
+    })
+    expect(sync.play(transport)).toBe(true)
+    await settle()
+    expect(transport.state).toBe('playing')
+    expect(transport.anchor!.contextTime - context.currentTime).toBeLessThan(0.08)
+    // And Play no longer reads as waiting for its bar.
+    time.ms += 500
+    sync.correct()
+    expect(sync.state.waiting).toBe(false)
+    expect(Number.isFinite(transport.position().positionSec)).toBe(true)
   })
 
   it('leaves Play to the caller while Link is off or audio has not started', async () => {
@@ -707,6 +730,23 @@ describe('LinkSync', () => {
     expect(setup.sync.state.audio).toBe('open')
   })
 
+  it('closes its channel when the engine goes with the page left up, and sends again from the next engine', async () => {
+    const setup = await open()
+    await setup.sync.setEnabled(true)
+    await setup.sync.setAudio(true)
+    expect(setup.senders).toHaveLength(1)
+    setup.field.hasEngine = false
+    setup.sync.engineStopped()
+    expect(setup.senders[0].disposed).toBe(true)
+    expect(setup.sync.state.audio).toBe('waiting')
+    setup.field.hasEngine = true
+    setup.sync.engineStarted()
+    await setup.settle()
+    expect(setup.senders).toHaveLength(2)
+    expect(setup.senders[1].disposed).toBe(false)
+    expect(setup.sync.state.audio).toBe('open')
+  })
+
   it('stops sending when Link is switched off, and remembers to send again', async () => {
     const { sync, senders, storage } = await open()
     await sync.setEnabled(true)
@@ -774,15 +814,15 @@ describe('LinkSync', () => {
     expect(sync.state).toMatchObject({ canReceive: true, channels: [] })
     await sync.setEnabled(true)
     host.link.peerJoins()
-    host.link.setChannels([LIVE_MAIN, channel('ch-2', 'Drums', 'Live')])
+    host.link.setChannels([STUDIO_MAIN, channel('ch-2', 'Drums', 'Studio')])
     expect(sync.state.channels).toEqual([
-      { id: 'ch-1', name: 'Main', peerName: 'Live' },
-      { id: 'ch-2', name: 'Drums', peerName: 'Live' },
+      { id: 'ch-1', name: 'Main', peerName: 'Studio' },
+      { id: 'ch-2', name: 'Drums', peerName: 'Studio' },
     ])
     // Every peer gone, or Link off: nothing to listen to.
     host.link.peersLeave()
     expect(sync.state.channels).toBe(NO_LINK_CHANNELS)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     await sync.setEnabled(false)
     expect(sync.state.channels).toBe(NO_LINK_CHANNELS)
   })
@@ -792,7 +832,7 @@ describe('LinkSync', () => {
     await sync.setEnabled(true)
     // The host lists peers' channels only, so "Main" from "Ambient Town" is another machine's master.
     const elsewhere = channel('ch-elsewhere', 'Main', 'Ambient Town')
-    host.link.setChannels([elsewhere, LIVE_MAIN, channel('ch-twin', 'Main', 'Live')])
+    host.link.setChannels([elsewhere, STUDIO_MAIN, channel('ch-twin', 'Main', 'Studio')])
     expect(sync.state.channels.map((each) => each.id)).toEqual(['ch-elsewhere', 'ch-1'])
     // Sending its own master changes nothing in what it can hear.
     await sync.setAudio(true)
@@ -803,12 +843,12 @@ describe('LinkSync', () => {
     const { sync, host } = await open()
     await sync.setEnabled(true)
     host.link.peerJoins()
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     const state = sync.state
     let told = 0
     sync.onChange(() => (told += 1))
     // The host describes the session anew, with the same channels in it.
-    host.link.setChannels([{ ...LIVE_MAIN }])
+    host.link.setChannels([{ ...STUDIO_MAIN }])
     expect(told).toBe(0)
     expect(sync.state).toBe(state)
     // A tempo is a change; the list it comes with is still the one array.
@@ -816,15 +856,15 @@ describe('LinkSync', () => {
     expect(sync.state).not.toBe(state)
     expect(sync.state.channels).toBe(state.channels)
     // Another session, the same names: the id is news.
-    host.link.setChannels([{ ...LIVE_MAIN, id: 'ch-9' }])
+    host.link.setChannels([{ ...STUDIO_MAIN, id: 'ch-9' }])
     expect(sync.state.channels).not.toBe(state.channels)
-    expect(sync.state.channels).toEqual([{ id: 'ch-9', name: 'Main', peerName: 'Live' }])
+    expect(sync.state.channels).toEqual([{ id: 'ch-9', name: 'Main', peerName: 'Studio' }])
   })
 
   it('opens a receiver for a channel that is there, and hands over where its sound comes out', async () => {
     const { sync, host, receivers, listen, settle } = await open()
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     const { heard, statuses } = listen()
     expect(statuses()).toEqual(['opening'])
     await settle()
@@ -849,11 +889,11 @@ describe('LinkSync', () => {
     const { statuses } = listen()
     expect(statuses()).toEqual(['waiting'])
     // Another channel is not the one.
-    host.link.setChannels([channel('ch-2', 'Drums', 'Live')])
+    host.link.setChannels([channel('ch-2', 'Drums', 'Studio')])
     await settle()
     expect(statuses()).toEqual(['waiting'])
     expect(receivers).toHaveLength(0)
-    host.link.setChannels([channel('ch-2', 'Drums', 'Live'), LIVE_MAIN])
+    host.link.setChannels([channel('ch-2', 'Drums', 'Studio'), STUDIO_MAIN])
     await settle()
     expect(statuses()).toEqual(['waiting', 'opening', 'playing'])
     expect(receivers).toHaveLength(1)
@@ -861,7 +901,7 @@ describe('LinkSync', () => {
 
   it('says Link is off while it is, and opens the channel once Link is on', async () => {
     const { sync, host, receivers, listen, settle } = await open()
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     const { statuses } = listen()
     expect(statuses()).toEqual(['link-off'])
     await sync.setEnabled(true)
@@ -876,22 +916,22 @@ describe('LinkSync', () => {
   it('waits again when the channel goes, and takes the same two names back under a new id', async () => {
     const { sync, host, receivers, listen, settle } = await open()
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     const { heard, statuses } = listen()
     await settle()
     host.link.setChannels([])
     expect(statuses().at(-1)).toBe('waiting')
     expect(receivers[0].disposed).toBe(true)
 
-    // Live was started again: the channel is back, and its id is another.
-    host.link.setChannels([{ ...LIVE_MAIN, id: 'ch-7' }])
+    // The program was started again: the channel is back, and its id is another.
+    host.link.setChannels([{ ...STUDIO_MAIN, id: 'ch-7' }])
     await settle()
     expect(receivers).toHaveLength(2)
     expect(receivers[1].channel).toBe('ch-7')
     expect(heard.at(-1)).toEqual({ status: 'playing', output: receivers[1].output, delaySec: null })
 
     // A new id without a gap in between is the same channel too.
-    host.link.setChannels([{ ...LIVE_MAIN, id: 'ch-8' }])
+    host.link.setChannels([{ ...STUDIO_MAIN, id: 'ch-8' }])
     await settle()
     expect(receivers[1].disposed).toBe(true)
     expect(receivers[2].channel).toBe('ch-8')
@@ -901,7 +941,7 @@ describe('LinkSync', () => {
   it('lets the receiver go when listening stops, and tells nothing more', async () => {
     const { sync, host, receivers, listen, settle } = await open()
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     const { heard, stop } = listen()
     await settle()
     const told = heard.length
@@ -910,7 +950,7 @@ describe('LinkSync', () => {
     expect(receivers[0].onStatus).toBeNull()
     expect(receivers[0].onDelay).toBeNull()
     host.link.setChannels([])
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     await settle()
     expect(heard).toHaveLength(told)
     expect(receivers).toHaveLength(1)
@@ -919,7 +959,7 @@ describe('LinkSync', () => {
   it('disposes a receiver that was still being made when listening stopped or moved on', async () => {
     const { sync, host, receivers, receiving, listen, settle } = await open()
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN, channel('ch-2', 'Drums', 'Live')])
+    host.link.setChannels([STUDIO_MAIN, channel('ch-2', 'Drums', 'Studio')])
     let unlock = () => {}
     receiving.gate = new Promise<void>((resolve) => (unlock = resolve))
     const first = listen()
@@ -943,7 +983,7 @@ describe('LinkSync', () => {
   it('says when a receiver cannot be made, and tries again once the channel has come back', async () => {
     const { sync, host, receivers, receiving, listen, settle } = await open()
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     receiving.fails = 'no socket'
     const { heard, statuses } = listen()
     await settle()
@@ -955,7 +995,7 @@ describe('LinkSync', () => {
 
     receiving.fails = null
     host.link.setChannels([])
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     await settle()
     expect(statuses()).toEqual(['opening', 'failed', 'waiting', 'opening', 'playing'])
     expect(receivers).toHaveLength(1)
@@ -964,7 +1004,7 @@ describe('LinkSync', () => {
   it('waits for the channel again when a receiver closes under it', async () => {
     const { sync, host, receivers, listen, settle } = await open()
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     const { heard, statuses } = listen()
     await settle()
     receivers[0].closes('the sender went away')
@@ -972,7 +1012,7 @@ describe('LinkSync', () => {
     expect(receivers[0].disposed).toBe(true)
     // The channel leaves the list a moment later, and comes back under a new id.
     host.link.setChannels([])
-    host.link.setChannels([{ ...LIVE_MAIN, id: 'ch-2' }])
+    host.link.setChannels([{ ...STUDIO_MAIN, id: 'ch-2' }])
     await settle()
     expect(statuses().slice(-3)).toEqual(['waiting', 'opening', 'playing'])
     expect(receivers[1].channel).toBe('ch-2')
@@ -981,7 +1021,7 @@ describe('LinkSync', () => {
   it('opens a channel that was waiting for the audio engine once there is one', async () => {
     const setup = await open({ engine: false })
     await setup.sync.setEnabled(true)
-    setup.host.link.setChannels([LIVE_MAIN])
+    setup.host.link.setChannels([STUDIO_MAIN])
     const { statuses } = setup.listen()
     await setup.settle()
     expect(statuses()).toEqual(['opening'])
@@ -993,10 +1033,27 @@ describe('LinkSync', () => {
     expect(setup.receivers).toHaveLength(1)
   })
 
+  it('lets a channel it plays go with the engine, and opens it again on the next one', async () => {
+    const setup = await open()
+    await setup.sync.setEnabled(true)
+    setup.host.link.setChannels([STUDIO_MAIN])
+    const { statuses } = setup.listen()
+    await setup.settle()
+    expect(statuses()).toEqual(['opening', 'playing'])
+    setup.field.hasEngine = false
+    setup.sync.engineStopped()
+    expect(statuses()).toEqual(['opening', 'playing', 'opening'])
+    setup.field.hasEngine = true
+    setup.sync.engineStarted()
+    await setup.settle()
+    expect(statuses().at(-1)).toBe('playing')
+    expect(setup.receivers).toHaveLength(2)
+  })
+
   it('offers nothing to listen through when the host was built before it could receive', async () => {
     const { sync, host, receivers, listen, settle } = await open({ receives: false })
     await sync.setEnabled(true)
-    host.link.setChannels([LIVE_MAIN])
+    host.link.setChannels([STUDIO_MAIN])
     expect(sync.state.canReceive).toBe(false)
     const { statuses } = listen()
     await settle()

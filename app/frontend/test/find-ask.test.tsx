@@ -291,15 +291,67 @@ describe('Find hands what no command does to the agent', () => {
     expect(screen.getByTestId('tool-hint')).toBeTruthy()
   })
 
-  it('lets the line go on a change that leaves no undo step: the tempo', async () => {
+  it('lets the line go on a change that leaves no undo step: a tempo from a Link session', async () => {
     const view = setup({ send: fakeSend(says('The piece is in C major.')).send })
     ask('what key is this in')
     await ended('said')
     const steps = view.page.arrangement.undoSteps.length
-    act(() => void view.page.arrangement.setTempo(view.page.arrangement.bpm + 10))
+    act(() => void view.page.arrangement.setTempo(view.page.arrangement.bpm + 10, 'session'))
     // The history is as long as it was, and the piece is not the one the agent spoke of.
     expect(view.page.arrangement.undoSteps.length).toBe(steps)
     expect(line()).toBeNull()
+  })
+
+  // A tempo the agent set is a step in the piece's history like any other: Undo beside the line takes it back.
+  it('takes a tempo the agent set back with Undo beside the line', async () => {
+    const { send } = fakeSend(calls('', through('c1', 'set_tempo', { bpm: 90 })), says('The tempo is 90 now.'))
+    const view = setup({ send })
+    const before = view.page.arrangement.bpm
+    ask('slow it down to ninety')
+    await ended('done')
+    expect(view.page.arrangement.bpm).toBe(90)
+    expect(resolveInfo(screen.getByTestId('agent-line-text'), document.body)?.text).toContain('Undo beside this takes it back')
+    fireEvent.click(screen.getByTestId('agent-line-undo'))
+    expect(view.page.arrangement.bpm).toBe(before)
+    expect(line()?.dataset.state).toBe('undone')
+  })
+
+  // The line notes the piece's edit mark in an effect, which runs a moment after the line is drawn. Undo pressed
+  // in that moment is pressed before the effect has run: the line still stays, and is not let go as if the
+  // person had changed the piece. No hand is that fast; a test on a busy machine is.
+  it('keeps the line when Undo is pressed in the moment the line first says what was done', async () => {
+    const { send } = fakeSend(calls('', through('c1', 'set_tempo', { bpm: 90 })), says('The tempo is 90 now.'))
+    const view = setup({ send })
+    const before = view.page.arrangement.bpm
+    let after: string | null | undefined
+    const drawn = new MutationObserver(() => {
+      if (line()?.dataset.state !== 'done') return
+      drawn.disconnect()
+      fireEvent.click(screen.getByTestId('agent-line-undo'))
+      after = line()?.dataset.state ?? null
+    })
+    drawn.observe(document.body, { subtree: true, childList: true, attributes: true })
+    ask('slow it down to ninety')
+    await waitFor(() => expect(after).not.toBeUndefined(), { timeout: 10_000 })
+    drawn.disconnect()
+    expect(view.page.arrangement.bpm).toBe(before)
+    expect(after).toBe('undone')
+  })
+
+  // Not all the agent does is a step in the piece's history: the latch is a
+  // switch of the keyboard. The line then has no Undo, and its info spoke of one beside it.
+  it('does not speak of an Undo beside the line when what the agent did left none', async () => {
+    const { send } = fakeSend(calls('', through('c1', 'set_play_tools', { latch: true })), says('The latch is on now.'))
+    const view = setup({ send })
+    const steps = view.page.arrangement.undoSteps.length
+    ask('hold the notes I play')
+    await ended('done')
+    expect(view.page.arrangement.undoSteps.length).toBe(steps)
+    expect(screen.queryByTestId('agent-line-undo')).toBeNull()
+    const info = resolveInfo(screen.getByTestId('agent-line-text'), document.body)?.text
+    expect(info).not.toContain('Undo beside this takes it back')
+    expect(info).toContain('What the agent did with the words Find handed it.')
+    expect(info).toContain('None of it is a step in the piece’s history, so there is no Undo beside this.')
   })
 
   it('stops on Stop, and says that nothing was changed', async () => {

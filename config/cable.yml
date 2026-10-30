@@ -8,10 +8,22 @@ development:
 test:
   adapter: test
 
+# The stations of an account hear each other inside the one Puma process that
+# serves the site (config/puma.rb starts no workers, and
+# test/integration/cable_one_process_test.rb holds it to that): a message is
+# handed from one socket to the next in memory,
+# and a server with no stations open does no work for them. Measured against
+# solid_cable polled every 20 ms (docs/stations.md has the numbers): that took
+# 9 % of a core while two silent stations were open and 6 % from then on, and
+# wrote every message, whole pieces among them, to a database for ten minutes.
+# What it gives up: a second process is not heard. Signing out in the app
+# hangs that session's socket up at once (Session#hang_up runs in the web
+# process); a session ended from a console, as a new password ends every one,
+# is not heard to end. So the line looks for itself, every thirty seconds,
+# whether the session behind each open socket is still there, and closes the
+# socket of one that is not (StationChannel): up to half a minute late, and
+# with no deploy. Before Puma is given workers, or a second server, this goes
+# back to solid_cable; the cable database in config/database.yml is kept,
+# empty, for that day.
 production:
-  adapter: solid_cable
-  connects_to:
-    database:
-      writing: cable
-  polling_interval: 0.1.seconds
-  message_retention: 1.day
+  adapter: async

@@ -5,14 +5,17 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { LiveEngine } from '@/audio/live-engine'
-import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { madeRecipeAt, madeWayTakeSound, wayTakeSampleId, wayTakeUrl, wayTakeUrlOf } from '@/audio/way-takes'
 import { MADE_LIBRARY_KEY, MadeLibrary } from '@/pages/live/made-library'
+import { strokeAudioIds } from '@/pages/live/stroke-chords'
 
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
 import { createTestHost, memoryStorage } from '../testing'
 import { createAudioTestHost } from '../testing-engine'
 import { followKey } from './generating'
+import { renderRecipe } from './making'
 
 // A tool's result is plain JSON; a test reads into it where it asserts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -59,7 +62,7 @@ describe('generate_sound', () => {
       chordNumber: 1,
       followsKey: true,
       url: madeSoundUrl(FIRST),
-      where: 'Browser, Samples, Made tab',
+      where: 'Browser, Samples, From: Made',
       strokes: 0,
     })
     expect(made.name.endsWith(' C')).toBe(true)
@@ -179,6 +182,18 @@ describe('generate_sound', () => {
     expect(host.made.nextSampleId()).toBe(FIRST + 2)
   })
 
+  it('gives two sounds of one name made at the same time a name each', async () => {
+    const host = createTestHost()
+    // The same seed, kind and chord twice: one name, as two seeds on the same instrument and chord have too.
+    const [one, two] = await Promise.all([
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 9, chord: 5 }),
+      ok(host, 'generate_sound', { kind: 'oneshot', seed: 9, chord: 5 }),
+    ])
+    // As when they are made one after the other: the second is numbered, so the Made tab can tell them apart.
+    expect(two.name).toBe(`${one.name} 2`)
+    expect(host.made.snapshot.sounds.map((sound) => sound.name).sort()).toEqual([one.name, two.name])
+  })
+
   it('refuses to put one in the place of a sound that was not generated', async () => {
     const host = createTestHost()
     await ok(host, 'create_sound', {
@@ -223,6 +238,50 @@ describe('update_sound on a generated sound', () => {
     expect(await followKey(host)).toBe(0)
     expect(host.made.sound(FIRST)!.name).toBe('My bell')
     expect(await refused(host, 'generate_sound', { soundId: FIRST })).toContain('was not generated')
+  })
+
+  // Each render ends after the wait it is given, in the order the test names.
+  function rendersTaking(host: AgentHost, waits: number[]): void {
+    host.renderMade = () => {
+      const wait = waits.shift() ?? 0
+      return new Promise((resolve) =>
+        setTimeout(() => resolve({ sampleRate: 48_000, channels: [new Float32Array(4_800).fill(0.5)] }), wait),
+      )
+    }
+  }
+
+  it('is kept when another is asked for in its place while the change renders', async () => {
+    const host = createTestHost()
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 3 })
+    // The change is asked for first and its render ends first: the other like it would land on top of it.
+    rendersTaking(host, [5, 30])
+    const [changed, another] = await Promise.all([
+      runTool(host, 'update_sound', { soundId: FIRST, name: 'My bell', description: 'By hand.' }, 'script'),
+      runTool(host, 'generate_sound', { soundId: FIRST, seed: 4 }, 'script'),
+    ])
+    expect(changed.ok && changed.result).toMatchObject({ name: 'My bell', description: 'By hand.' })
+    // What the change was answered it kept is what is there, and the sound is one made by hand.
+    expect(host.made.sound(FIRST)).toMatchObject({ name: 'My bell', description: 'By hand.' })
+    expect(host.made.sound(FIRST)!.generated).toBeUndefined()
+    expect(another.ok ? 'made' : another.error).toContain('was not generated')
+  })
+
+  it('changes the one that took its place when the change is asked for while that one renders', async () => {
+    const host = createTestHost()
+    await ok(host, 'generate_sound', { kind: 'oneshot', seed: 3 })
+    const first = host.made.sound(FIRST)!
+    // The other like it is asked for first and renders for longer than the change would.
+    rendersTaking(host, [30, 5])
+    const [another, changed] = await Promise.all([
+      ok(host, 'generate_sound', { soundId: FIRST, seed: 4 }),
+      ok(host, 'update_sound', { soundId: FIRST, description: 'By hand.' }),
+    ])
+    expect(another.seed).toBe(4)
+    // The change starts from the sound of seed 4, which the first call was answered is in its place.
+    const kept = host.made.sound(FIRST)!
+    expect(kept.description).toBe('By hand.')
+    expect(changed.name).toBe(another.name)
+    expect({ patch: kept.patch, notes: kept.notes }).not.toEqual({ patch: first.patch, notes: first.notes })
   })
 })
 
@@ -324,5 +383,130 @@ describe('followKey', () => {
     await ok(host, 'set_play_tools', E_MINOR)
     expect(await followKey(host)).toBe(0)
     expect(host.made.sound(weather!.soundId)).toEqual(kept)
+  })
+})
+
+describe('a generated sound played a way', () => {
+  /** A level that says which notes a render is of, so a loaded sample can be told from one of other notes. */
+  const levelOf = (recipe: MadeSound): number => {
+    let mixed = 7
+    for (const note of recipe.notes) mixed = (mixed * 31 + Math.round(note.note * 100) + Math.round(note.atSec * 1000) + Math.round(note.durSec * 1000)) % 9973
+    return Math.fround((mixed + 1000) / 20_000)
+  }
+  /** Renders that take no time and are as loud as `levelOf` says. */
+  function levelled(host: AgentHost): void {
+    host.renderMade = async (recipe) => ({ sampleRate: 48_000, channels: [new Float32Array(480).fill(levelOf(recipe))] })
+  }
+  const loudness = (engine: LiveEngine, sampleId: number): number | undefined => engine.sample(sampleId)?.buffer.getChannelData(0)[0]
+
+  /** A phrase on the field, played a way, with the audio of each of its passes in the engine as the page would have loaded it. */
+  async function playedAWay() {
+    const { host, engine } = await audioHost()
+    levelled(host)
+    await ok(host, 'generate_sound', { kind: 'melodic', seed: 1, chord: 1 })
+    const laid = await ok(host, 'add_strokes', { strokes: [{ soundId: FIRST, startSec: 0 }] })
+    const strokeId: string = laid.painted[0].strokeId
+    const set = await ok(host, 'set_stroke_way', { strokeIds: [strokeId], way: 'rising' })
+    expect(set.unchanged).toEqual([])
+    const stroke = () => host.arrangement.strokes.find((each) => each.id === strokeId)!
+    const passes = [...new Set(strokeAudioIds(stroke()))]
+    const load = async (passId: number) => {
+      const audio = await renderRecipe(host, madeRecipeAt(wayTakeUrlOf(passId)!, host.made.sound(FIRST)!))
+      await host.adoptSample(passId, audio, false)
+    }
+    for (const passId of passes) await load(passId)
+    // And a pass of another way, loaded while that way was tried, that no stroke plays now.
+    const tried = wayTakeSampleId(wayTakeUrl(madeSoundUrl(FIRST), { way: 'outside-in', seed: 1, far: 50, take: 1 }))!
+    await load(tried)
+    /** Whether each pass the stroke plays is loaded as the sound's recipe of now has it. */
+    const asKept = () => passes.map((passId) => loudness(engine, passId) === levelOf(madeRecipeAt(wayTakeUrlOf(passId)!, host.made.sound(FIRST)!)))
+    return { host, engine, strokeId, stroke, passes, tried, asKept }
+  }
+
+  it('lists the ways of a generated sound and sets one, and says of a sound made by hand why it has none', async () => {
+    const host = createTestHost()
+    await ok(host, 'generate_sound', { kind: 'melodic', seed: 1, chord: 1 })
+    const made = await ok(host, 'create_sound', { name: 'By hand', instrument: { deviceId: 'sine' }, notes: [{ note: 60, atSec: 0, durSec: 1 }, { note: 64, atSec: 1, durSec: 1 }, { note: 67, atSec: 2, durSec: 1 }], durationSec: 4 })
+    const laid = await ok(host, 'add_strokes', { strokes: [{ soundId: FIRST, startSec: 0 }, { soundId: made.soundId, startSec: 8 }] })
+    const [line, hand] = laid.painted.map((stroke: Result) => stroke.strokeId as string)
+    const listed = await ok(host, 'list_stroke_ways', { strokeId: line })
+    const ways: string[] = listed.families.flatMap((family: Result) => family.ways.map((way: Result) => way.way))
+    expect(ways).toContain('rising')
+    expect(listed.why).toBeUndefined()
+    const none = await ok(host, 'list_stroke_ways', { strokeId: hand })
+    expect(none.families).toEqual([])
+    expect(none.why).toContain('made by hand')
+
+    const set = await ok(host, 'set_stroke_way', { strokeIds: [line, hand], way: 'rising' })
+    expect(set.strokes.map((stroke: Result) => [stroke.strokeId, stroke.way.way])).toEqual([[line, 'rising']])
+    expect(set.unchanged).toEqual([{ strokeId: hand, name: 'By hand', why: none.why }])
+    const stroke = host.arrangement.strokes.find((each) => each.id === line)!
+    // Each pass is audio of the made sound, named from its url.
+    for (const passId of strokeAudioIds(stroke)) expect(madeWayTakeSound(wayTakeUrlOf(passId)!)).toBe(FIRST)
+    expect((await ok(host, 'list_stroke_ways', { strokeId: line })).nowPasses).toBe(stroke.way!.takes)
+    // The stroke is still a stroke of its sound, though its clip names a pass: the sound cannot be deleted from under it.
+    expect((await ok(host, 'get_sound', { soundId: FIRST })).strokes).toBe(1)
+    expect(await refused(host, 'delete_sound', { soundId: FIRST })).toContain('has 1 stroke on the timeline')
+    // One undo takes the way off again.
+    await ok(host, 'undo')
+    expect(host.arrangement.strokes.find((each) => each.id === line)!.way).toBeUndefined()
+  })
+
+  it('makes the passes its strokes play again where the key moves, lets go of one nothing plays, and keeps the word and the turns', async () => {
+    const { host, engine, stroke, passes, tried, asKept } = await playedAWay()
+    expect(passes.length).toBeGreaterThanOrEqual(2)
+    expect(asKept()).toEqual(passes.map(() => true))
+    const before = { way: stroke().way, turns: strokeAudioIds(stroke()), levels: passes.map((passId) => loudness(engine, passId)) }
+
+    await ok(host, 'set_play_tools', E_MINOR)
+    expect(await followKey(host)).toBe(1)
+    expect(host.made.sound(FIRST)!.generated!.key).toEqual({ root: 4, mode: 'minor' })
+    // Every pass that is loaded is of the notes the sound has in the new key, and none is what it was.
+    expect(asKept()).toEqual(passes.map(() => true))
+    expect(passes.map((passId) => loudness(engine, passId))).not.toEqual(before.levels)
+    expect(engine.sample(tried)).toBeUndefined()
+    // The stroke keeps the word it had and plays the same list of passes.
+    expect(stroke().way).toEqual(before.way)
+    expect(strokeAudioIds(stroke())).toEqual(before.turns)
+
+    // The passes are made again where the sound's own audio is not in the engine: a stroke with a way plays its passes alone.
+    engine.forgetSample(FIRST)
+    await ok(host, 'set_play_tools', { root: 0, scale: 'major' })
+    expect(await followKey(host)).toBe(1)
+    expect(engine.sample(FIRST)).toBeUndefined()
+    expect(asKept()).toEqual(passes.map(() => true))
+    expect(passes.map((passId) => loudness(engine, passId))).toEqual(before.levels)
+  })
+
+  it('leaves no loaded pass of the notes it had after another is generated in its place', async () => {
+    const { host, engine, stroke, passes, asKept } = await playedAWay()
+    const before = { way: stroke().way, levels: passes.map((passId) => loudness(engine, passId)) }
+    await ok(host, 'generate_sound', { soundId: FIRST, seed: 4 })
+    expect(host.made.sound(FIRST)!.generated!.seed).toBe(4)
+    expect(asKept()).toEqual(passes.map(() => true))
+    for (const [n, passId] of passes.entries()) expect(loudness(engine, passId)).not.toBe(before.levels[n])
+    expect(stroke().way).toEqual(before.way)
+  })
+
+  it('plays the sound itself on every pass once it was changed by hand, with no loaded pass of the notes it had', async () => {
+    const { host, engine, stroke, passes } = await playedAWay()
+    const way = stroke().way
+    await ok(host, 'update_sound', { soundId: FIRST, notes: [{ note: 50, atSec: 0, durSec: 2 }, { note: 57, atSec: 2, durSec: 2 }] })
+    const kept = host.made.sound(FIRST)!
+    expect(kept.generated).toBeUndefined()
+    for (const passId of passes) {
+      expect(madeRecipeAt(wayTakeUrlOf(passId)!, kept)).toBe(kept)
+      expect(loudness(engine, passId)).toBe(levelOf(kept))
+    }
+    expect(loudness(engine, FIRST)).toBe(levelOf(kept))
+    // The stroke keeps its word; asked now, the sound has no way, and the answer says the stroke plays as it does without one.
+    expect(stroke().way).toEqual(way)
+    const listed = await ok(host, 'list_stroke_ways', { strokeId: stroke().id })
+    expect(listed.families).toEqual([])
+    expect(listed.why).toContain('made by hand')
+    expect(listed.way.passes).toBe(way!.takes)
+    expect(listed.nowPasses).toBe(0)
+    expect(listed.says).toContain('made by hand')
+    expect(listed.says).toContain('It plays as it does without the way.')
   })
 })

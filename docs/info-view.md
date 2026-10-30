@@ -1,8 +1,8 @@
 # The info view
 
-The box in the bottom left corner says what the control under the pointer is and does, as the Info View of Ableton Live does. **?** shows and hides it, as does **Info** in the status bar (in the top bar's menu on a small screen) and the × in the box; the choice is kept in the browser (`ambient-live.info-view`). An agent turns it on and off with `set_layout { infoView }`.
+The box in the bottom left corner says what the control under the pointer is and does. **?** shows and hides it, as does **Info** in the status bar (in the top bar's menu on a small screen) and the × in the box; the choice is kept in the browser (`ambient-live.info-view`). An agent turns it on and off with `set_layout { infoView }`.
 
-It takes the corner under the browser, as wide as the browser up to 14 cells, and as tall as the bottom bar. The bottom bar starts to its right.
+It takes the corner under the browser, as wide as the browser up to 14 cells. Under a browser of its own width it is at most ten rows tall, at the foot of the corner, and the browser comes down beside the bottom bar to meet it, so a tall bar costs the lists nothing more than those ten rows; the bar's own top edge is then the one that is dragged. Beside a wider browser, or with the browser put away, it is as tall as the bottom bar. The bottom bar starts to its right.
 
 ## How a control gets its text
 
@@ -26,7 +26,7 @@ import { keyLine } from './info-keys'
 - The **title** is what is printed on the control, or what a musician would call it.
 - The **text** is one to three sentences on what it does to the music or the page, in the first paragraph. Where a press does something different by state (on or off, playing or stopped, disabled), the text follows the state.
 - A **key** goes in a last paragraph of its own: `keyLine(action)` takes it from the keymap, so it follows the map when a key moves; `keysLine('Enter')` is for a key the keymap has no action for.
-- The kit's controls take the text as a prop: `<Knob info="…">`, `<Fader info="…">`, `<Meter info="…">`, `<DeviceFrame info="…">`. A knob or a fader adds how it is worked (drag, scroll, Shift, double-click) by itself.
+- The kit's controls take the text as a prop: `<Knob info="…">`, `<Fader info="…">`, `<Meter info="…">`, `<DeviceFrame info="…">`. A knob or a fader adds how it is worked (drag, scroll, Shift, double-click) by itself; a knob of two places, a switch, says a press or Enter switches it and Delete puts it back.
 - A device's own knobs are described in live-mix: `description` on each parameter of its `device.json`.
 
 An entry on a pane is what its empty space says; each control inside still needs its own.

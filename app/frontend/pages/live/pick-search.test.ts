@@ -91,4 +91,14 @@ describe('pick-search', () => {
     // With nothing typed the list is as it stands.
     expect(searchRows(rows, '  ')).toEqual(rows)
   })
+
+  it('finds a row by a word it is asked for by only from the word\'s start, ranked as the rest', () => {
+    const row = { name: 'Binaural', more: ['Drones'], words: ['brainwave', 'theta'] }
+    expect(searchScore(row, 'theta')).toBe(2)
+    expect(searchScore(row, 'brain')).toBe(2)
+    expect(searchScore(row, 'binaural theta')).toBe(2)
+    expect(searchScore(row, 'rain')).toBeNull()
+    expect(searchScore(row, 'wave')).toBeNull()
+    expect(searchScore(row, 'theta piano')).toBeNull()
+  })
 })

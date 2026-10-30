@@ -234,6 +234,25 @@ describe('scatter_hand', () => {
     expect(later.tookBackTheLast).toBe(false)
   })
 
+  // On a remote the throw before is the main station's to take back: the page answers at once with nothing laid and with the throw that follows.
+  it('waits for the throw that follows a take-back made elsewhere, and answers with that one', async () => {
+    const host = createTestHost()
+    const own = host.scatterHand.bind(host)
+    host.scatterHand = (options) => ({ laid: [], again: false, throw: 0, later: Promise.resolve().then(() => ({ ...own({ ...options, again: false }), again: true })) })
+    const thrown = await call(host, 'scatter_hand', { throw: 5, again: true })
+    expect(thrown.scattered.length).toBeGreaterThan(0)
+    expect(thrown.throw).toBe(5)
+    expect(thrown.tookBackTheLast).toBe(true)
+    expect(thrown.note).toBeUndefined()
+  })
+
+  it('says so when the throw before was not taken back there, and lays nothing', async () => {
+    const host = createTestHost()
+    host.scatterHand = () => ({ laid: [], again: false, throw: 0, later: Promise.resolve(null) })
+    expect(await refusal(host, 'scatter_hand', { again: true })).toMatch(/was not taken back/)
+    expect(host.arrangement.strokes).toHaveLength(0)
+  })
+
   it('takes back only its own throw: one that was undone leaves what came after it alone', async () => {
     const host = createTestHost()
     await call(host, 'scatter_hand', { throw: 1 })

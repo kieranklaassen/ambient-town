@@ -43,6 +43,15 @@ export type InstrumentDevice = WasmDevice<InstrumentParams>
 export const AUDITION_MAX_FRAMES = 1 << 21
 
 /**
+ * How long the audition voice sounds for: the length of the sound, or as much
+ * of it as the voice holds. The voice does not say when it is done, so
+ * whatever waits for its end counts this long.
+ */
+export function auditionSeconds(audioBuffer: AudioBuffer): number {
+  return Math.min(audioBuffer.duration, AUDITION_MAX_FRAMES / audioBuffer.sampleRate)
+}
+
+/**
  * Ships decoded PCM to the core's single audition voice (codec-free core,
  * plan KTD-6 / R17): as much of the sound as the voice holds. A long file is
  * not gone through to its end on the calling thread, nor handed to the audio
@@ -71,8 +80,14 @@ export function loadSampleIntoInstrument(device: InstrumentDevice, audioBuffer: 
   )
 }
 
-export function playInstrumentSample(device: InstrumentDevice): void {
-  device.postMessage({ type: 'play-sample' } satisfies InstrumentMessage)
+/** Plays the loaded sample from its start, at `level` (a gain; 1 is the sound as it is) from its first frame. */
+export function playInstrumentSample(device: InstrumentDevice, level = 1): void {
+  device.postMessage((level === 1 ? { type: 'play-sample' } : { type: 'play-sample', level }) satisfies InstrumentMessage)
+}
+
+/** Takes the sample that is playing to `level`, quickly and without a step. With none playing it does nothing. */
+export function setInstrumentSampleLevel(device: InstrumentDevice, level: number): void {
+  device.postMessage({ type: 'sample-level', level } satisfies InstrumentMessage)
 }
 
 export function stopInstrumentSample(device: InstrumentDevice): void {

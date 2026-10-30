@@ -47,6 +47,8 @@ describe('searchTools', () => {
     expect(found('upload to soundcloud')[0]).toBe('upload_to_soundcloud')
     expect(found('export an mp3')[0]).toBe('export_audio')
     expect(found('color scheme')[0]).toBe('set_theme')
+    expect(found('3D stomp boxes')[0]).toBe('set_plate_look')
+    expect(found('flat effects')[0]).toBe('set_plate_look')
     expect(found('ableton link')[0]).toBe('set_link')
     expect(found('zoom the timeline')[0]).toBe('set_timeline_view')
     expect(found('the key, D minor')[0]).toBe('set_play_tools')
@@ -55,6 +57,17 @@ describe('searchTools', () => {
     expect(found('how much CPU')[0]).toBe('get_performance')
     expect(found('map a midi knob').slice(0, 4)).toContain('map_control')
     expect(found('plugins').slice(0, 3)).toEqual(['get_plugins', 'scan_plugins', 'stop_plugin_scan'])
+  })
+
+  it('finds the picture in a window of its own by the words a person has for it', () => {
+    expect(found('second screen')[0]).toBe('show_visuals')
+    expect(found('picture in its own window')[0]).toBe('show_visuals')
+    expect(found('share the visuals in a call')[0]).toBe('show_visuals')
+  })
+
+  it('finds the switch that has the picture follow the performance', () => {
+    expect(found('picture follow the performance').slice(0, 3)).toContain('show_visuals')
+    expect(found('visuals react to perform').slice(0, 3)).toContain('show_visuals')
   })
 
   it('finds focus mode and the hand by the words a person has for them', () => {
@@ -69,6 +82,25 @@ describe('searchTools', () => {
     // And what was found before is found still.
     expect(found('draw a sound')[0]).toBe('sketch_sound')
     expect(found('paint a stroke')[0]).toBe('add_strokes')
+  })
+
+  it('finds the stations by the words a person has for them', () => {
+    expect(found('control mode')[0]).toBe('set_station')
+    expect(found('leave control mode')[0]).toBe('set_station')
+    expect(found('play here')[0]).toBe('set_station')
+    expect(found('main station').slice(0, 2)).toEqual(['get_stations', 'set_station'])
+    expect(found('stations').slice(0, 2)).toEqual(['get_stations', 'set_station'])
+  })
+
+  it('finds the app\'s update by the words a person has for it', () => {
+    expect(found('update the app')[0]).toBe('set_app_update')
+    expect(found('check for a newer version')[0]).toBe('set_app_update')
+    expect(found('check for updates')[0]).toBe('set_app_update')
+    expect(found('restart to update')[0]).toBe('set_app_update')
+    expect(found('which version is this')[0]).toBe('set_app_update')
+    // And what was found before is found still: a sound is updated by its own tool, the Mac app is found in the state.
+    expect(found('update the sound')[0]).toBe('update_sound')
+    expect(found('get the mac app')[0]).toBe('get_state')
   })
 
   it('puts a tool named whole first', () => {
@@ -104,7 +136,15 @@ describe('searchTools', () => {
 describe('find_tools', () => {
   it('answers a query with the best tools in full, and names the next ones', async () => {
     const result = await find({ query: 'soundcloud' })
-    expect(result.tools.map((tool: Row) => tool.name)).toEqual(['get_soundcloud', 'set_soundcloud', 'upload_to_soundcloud'])
+    // The three tools of SoundCloud, then the one that reads the other side of the page they share:
+    // its description and its rows of the matrix name them.
+    expect(result.tools.map((tool: Row) => tool.name)).toEqual([
+      'get_soundcloud',
+      'set_soundcloud',
+      'upload_to_soundcloud',
+      'get_published',
+    ])
+    expect(result.more).toBeUndefined()
     const upload = agentTool('upload_to_soundcloud')!
     expect(result.tools[2]).toEqual({
       name: 'upload_to_soundcloud',
@@ -166,6 +206,13 @@ describe('find_tools', () => {
     const result = await find({ query: 'level', area: 'mix' })
     expect(result.tools.length).toBeGreaterThan(0)
     expect(result.tools.every((tool: Row) => tool.area === 'mix')).toBe(true)
+  })
+
+  it('finds the ways a stroke can be played by the words a person may have for them', async () => {
+    for (const query of ['arpeggio', 'note generator', 'pattern for a stroke']) {
+      const names = (await find({ query })).tools.map((tool: Row) => tool.name)
+      expect(names, query).toContain('list_stroke_ways')
+    }
   })
 
   it('says so when nothing is found, and how to look instead', async () => {

@@ -79,18 +79,21 @@ describe('findEffects', () => {
     const { named } = findEffects(ROWS, 'tape')
     // The name that is the word leads, then the names that start with it, in the list's order.
     expect(ids(named).slice(0, 3)).toEqual(['tape', 'tape-echo', 'tape-loop'])
-    const reverbs = ids(ROWS.filter((row) => row.kind === 'Reverb'))
+    // Every reverb, and De-reverb, which takes one out and has the word in its name.
+    const reverbs = ids(ROWS.filter((row) => row.kind === 'Reverb' || row.id === 'de-reverb'))
     expect(ids(findEffects(ROWS, 'reverb').named).sort()).toEqual([...reverbs].sort())
   })
 
   it('finds an effect by a control or a preset of its own, and says which', () => {
     const { named, deep } = findEffects(ROWS, 'feedback')
     expect(named).toEqual([])
-    expect(deep.length).toBeGreaterThan(0)
+    // Most have a Feedback control. One with none is found by a preset named for it, as Haze is.
+    expect(deep.some(({ found }) => found!.where === 'control')).toBe(true)
     for (const { row, found } of deep) {
-      expect(found!.where, row.id).toBe('control')
       expect(found!.text.toLowerCase()).toContain('feedback')
-      expect(row.controls).toContain(found!.text)
+      expect(found!.where === 'control' ? row.controls : row.presets, row.id).toContain(found!.text)
+      // A control leads: a preset is named only where no control answers.
+      if (found!.where === 'preset') expect(row.controls.join(' ').toLowerCase(), row.id).not.toContain('feedback')
     }
     const byPreset = findEffects(ROWS, 'three heads').deep.find((entry) => entry.row.id === 'tape-echo')
     expect(byPreset?.found).toEqual({ where: 'preset', text: 'Three heads' })
@@ -160,7 +163,12 @@ describe('effectResults', () => {
   it('keeps what only a control or preset answers in a group of its own, last', () => {
     const { groups } = results({ query: 'feedback' })
     expect(groups.map((group) => group.key)).toEqual(['deep'])
-    expect(groups[0].label).toBe('Found in a control')
+    // The group says where its rows were found: the one place when it is one, both when it is both.
+    const byControl = ROWS.filter((row) => row.controls.some((control) => control.toLowerCase().includes('feedback')))
+    const byPreset = ROWS.filter((row) => !byControl.includes(row))
+    expect(results({ query: 'feedback', rows: byControl }).groups[0].label).toBe('Found in a control')
+    expect(results({ query: 'feedback', rows: byPreset }).groups[0].label).toBe('Found in a preset')
+    expect(groups[0].label).toBe('Found in a control or preset')
   })
 
   it('narrows to what the piece uses, what is starred and what was picked lately', () => {

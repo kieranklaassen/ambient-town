@@ -21,7 +21,7 @@ in the browser of whoever hears it.
 |---|---|
 | `player.html` | The player's page, in the static build (`npm run standalone` writes it to `standalone/dist`). It is what goes in a frame |
 | `player-client.js` | The few lines a host page needs, as one module with nothing to install (`npm run player:client`; `player-client.iife.js` is the same as a plain script that leaves `AmbientTownPlayer` on the page) |
-| `demo.html` | A small game that uses both: a town to walk through, where each place is a scene. Its piece is inside its own script, so it plays on a host that serves no archives |
+| `demo.html` | A small game that uses both: a town to walk through, where each place is a scene. Its piece is inside its own script, so it plays on a host that serves no archives. `demo.html?frame` is the town alone, for another page to hold in a frame |
 | `town.ambient` | The same piece as a file, for a page of your own: four sounds, four scenes, one cue |
 
 Serve `standalone/dist` from any file host and open `demo.html`.
@@ -135,7 +135,11 @@ Save the piece from the app as a file (File, then Save; Save As in the desktop
 app). The file carries the
 score, the scenes and cues, the recipes of made sounds, the audio of recorded
 takes and the audio files of Local and Library sounds on the field. Factory
-and generated sounds are made again in the player, from their names.
+and generated sounds are made again in the player, from their names, and so
+is what a stroke's paint says of them: the variant it plays, its chords in
+turn, and the different passes of the way it is played
+(`docs/stroke-ways.md`), whose turns the player lays from the stroke's word
+as the app does.
 
 A cue's sound travels with the file as a painted sound's does, whether or not
 it is also on the field. A file saved before that was so carries a cue's made
@@ -183,8 +187,63 @@ Tone come in as written. That follows from the code; it has not been seen.
 | `app/frontend/player/piece.ts` | From the bytes of a file to an engine that plays it and a rig to perform it with |
 | `app/frontend/player/shelf.ts`, `worker-clock.ts` | Takes held in memory; a clock from a worker |
 | `app/frontend/player/view.ts` | The field as the shown frame draws it |
+| `app/frontend/player/stage.ts`, `wander.ts` | A playable piece on the Square: see below |
 | `standalone/player.html`, `player.ts` | The page |
 | `standalone/demo.html`, `demo.ts`, `public/town.ambient` | The demo and its piece |
+| `vite.town-piece.ts` | Hands the piece to the demo's script, in both builds |
 
-The player is in the static build only. The site at ambient.town does not
-serve it.
+## On the site
+
+The site serves both pages of the static build, with the script its own build
+makes of them (`app/controllers/concerns/standalone_page.rb`,
+`app/frontend/entrypoints/town.ts` and `player.ts`):
+
+| | |
+|---|---|
+| `/town` | The demo. It asks for its player beside itself, as the static build does |
+| `/player.html` | The player |
+
+Both ask for no sign-in and are sent with no cookie. While the site asks for
+an early access code both are behind it, as the landing page is: the code
+leads back to the one that was asked for. The landing page holds the town in
+a frame once a visitor presses for it: `/town?frame&play`. `frame` leaves the
+town and its two bars alone on the page, with the player in it and not seen.
+`play` starts the piece as soon as it is open, since the press was made on
+the page that holds it;
+where a browser wants the press in the frame, Start is left to be pressed.
+
+The site lets its own pages hold these in a frame and no other site's: a game
+somewhere else still serves the static build from a host of its own.
+
+## A playable piece on the Square
+
+A piece published to the Square as playable ([publishing.md](publishing.md),
+"A playable piece") is played by the same code, with no frame and no messages:
+the piece's page calls it directly.
+
+`openStage` (`app/frontend/player/stage.ts`) fetches the piece from its
+address, opens it with `openPiece` and stands a bridge on it that no window
+speaks to. What it hands the page is a stage: where the piece stands (its
+scenes, dials, sounds and cues, whether it plays, whether it plays by itself),
+the moves a visitor has (play and stop, a scene, a dial, a sound in or out, a
+cue, reset), and `show`, which draws the field on a canvas and takes a press
+on a stroke. Three things are the stage's own:
+
+- **The audio context is made before anything is waited for**, so that called
+  from a press the browser lets it sound. `openPiece` takes it as `context`.
+- **By itself** (`wander.ts`). Told of each bar by the rig, it goes from scene
+  to scene and drifts the dials no scene sets, through the rig's own `go` and
+  `dial`, so where a dial reads is where it is. It knows nothing of an engine
+  and is tested against a stand-in. A piece whose maker wrote follow rules is
+  left to them (`PerformRig.follow`).
+- **A hand takes the piece.** Any move but a cue turns By itself off, and
+  `byItself(true)` resets over two seconds and goes on from the scene the
+  music was in.
+
+The stage is a script of its own, `app/frontend/entrypoints/playable.ts`. The
+Square's page is given its address by the server and asks for it with
+`import()` (`pages/public-pieces/stage-engine.ts`), so neither the Square's
+own script nor the process that renders its pages on the server carries the
+engine. The build keeps what an entry exports for this
+(`preserveEntrySignatures` in `vite.config.ts`): without it that file is built
+empty.

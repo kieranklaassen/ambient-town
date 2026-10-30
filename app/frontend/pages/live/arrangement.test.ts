@@ -11,21 +11,33 @@ import {
   type ScoreAudioTrack,
 } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, createArrangementScore, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
+import { brushLaneId, createArrangementScore, sampleSourceId, soundMeta, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
 import {
+  BEATS_PER_BAR,
   DEFAULT_BARS,
   DEFAULT_BPM,
+  DEFAULT_SIGNATURE,
   FIELD_BARS,
   FIELD_BEATS,
   LOOP_LENGTH_SEC,
   MAX_BPM,
   MIN_BPM,
+  SIGNATURE,
   SNAP_SEC,
+  TEMPO_TURN_MS,
+  TIME_BASE,
+  defaultGrid,
   setFieldBars,
+  setFieldGrid,
   setFieldTempo,
+  setFieldTime,
+  type TimeBase,
+  type TimeSignature,
 } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
-import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
+import { chordMoves } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
 import { defaultLiveControls, liveControlsOf } from '@/audio/live-controls'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
@@ -47,6 +59,7 @@ import {
 import { strokePlace } from './paint-depth'
 import { playableSet, soundTrack, storableSet } from './perform'
 import { automationBreakpoints } from './regions-to-clips'
+import { strokeAudioIds } from './stroke-chords'
 import { effectiveFades, eraseSpan, reverseClip, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 
@@ -547,9 +560,9 @@ describe('Arrangement', () => {
     arrangement.ensureSound({ sampleId: 7, name: 'Other', colour: 5 })
     arrangement.ensureSound({ sampleId: -1, name: 'kick.wav', url: 'blob:abc', colour: 1 })
     expect(soundsOf(arrangement.score)).toEqual([
-      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0, laneSec: 32 },
+      { sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 3, local: false, durationSec: null, strokes: 0, channel: 7, carries: 0, laneSec: 32 },
       // A local file's object URL means nothing after a reload, so it is not kept.
-      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, laneSec: 32 },
+      { sampleId: -1, name: 'kick.wav', url: '', colour: 1, local: true, durationSec: null, strokes: 0, channel: -1, carries: 0, laneSec: 32 },
     ])
     // After the instrument's own track and the live input's, which every arrangement starts with.
     expect(arrangement.score.tracks.map((item) => item.id)).toEqual(['synth', 'input', 'brush-7', 'brush--1'])
@@ -593,6 +606,101 @@ describe('Arrangement', () => {
     )
     expect(arrangement.undoSince(before)).toBe(false)
     expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'c'])
+  })
+
+  describe('a figure typed into a field', () => {
+    const fadeOut = (arrangement: Arrangement, sec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((item) => ({ ...item, fadeOutSec: sec })),
+        'Edit stroke',
+      )
+    /** The keys of "2.25", each handing on what the field reads so far. */
+    function type(arrangement: Arrangement) {
+      for (const sec of [2, 2.2, 2.25]) {
+        arrangement.beginTyping()
+        fadeOut(arrangement, sec)
+      }
+    }
+
+    it('is one undo step from its first key until the field is left, however many keys', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      arrangement.endTyping()
+      expect(arrangement.strokes[0].fadeOutSec).toBe(2.25)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes[0].fadeOutSec).toBe(0)
+      expect(arrangement.undoSteps).toEqual(before)
+
+      // The next figure is a step of its own, and so is an edit made after the field was left.
+      type(arrangement)
+      arrangement.endTyping()
+      fadeOut(arrangement, 3)
+      fadeOut(arrangement, 1)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 3)
+    })
+
+    it('leaves no step when Escape gives it up, and puts back what was there', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke({ fadeOutSec: 1 })], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      arrangement.endTyping(false)
+      expect(arrangement.strokes[0].fadeOutSec).toBe(1)
+      expect(arrangement.undoSteps).toEqual(before)
+      expect(arrangement.snapshot.canRedo).toBe(false)
+      // Escape in a field nothing was typed into takes nothing back.
+      arrangement.endTyping(false)
+      expect(arrangement.undoSteps).toEqual(before)
+    })
+
+    it('takes an undo made while the field has the keys, and goes on as one step after it', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes[0].fadeOutSec).toBe(0)
+      type(arrangement)
+      arrangement.endTyping()
+      expect(arrangement.strokes[0].fadeOutSec).toBe(2.25)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+      // The field was left: what is done next is not part of the figure.
+      fadeOut(arrangement, 3)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+    })
+
+    it('leaves a drag begun meanwhile its own step, and does not end it when the field is left', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      type(arrangement)
+      // A press on the field begins a drag before the browser takes the keys from the number.
+      arrangement.beginGesture()
+      arrangement.endTyping()
+      for (const startSec of [4, 5, 6]) {
+        arrangement.commit(
+          arrangement.strokes.map((item) => ({ ...item, startSec })),
+          'Edit stroke',
+        )
+      }
+      arrangement.endGesture()
+      expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+      // Escape after the drag took over is not the drag's to take back.
+      arrangement.endTyping(false)
+      expect(arrangement.strokes[0].startSec).toBe(6)
+
+      // A figure handed on under a drag that is open (a number dragged) is part of the drag.
+      const steps = arrangement.undoSteps.length
+      arrangement.beginGesture()
+      type(arrangement)
+      arrangement.endTyping()
+      fadeOut(arrangement, 1)
+      arrangement.endGesture()
+      expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    })
   })
 
   it('does not bring a step that was taken back for good back with redo', () => {
@@ -648,6 +756,62 @@ describe('Arrangement', () => {
     expect(arrangement.redo()).toBe(false)
   })
 
+  it('reads a stroke that begins partway into a repeat back as it was written, forwards and reversed, through a save', () => {
+    const arrangement = new Arrangement()
+    // Each repeats 8.5 s of the 10 s sound and begins 3 s into a repeat: the piece after a cut inside one.
+    const strokes = [
+      stroke({ durationSec: 20, phaseSec: 3, fixedLength: true }),
+      stroke({ id: 'b', startSec: 30, durationSec: 20, phaseSec: 3, reversed: true, fixedLength: true }),
+      // Shorter than a repeat, across the top of the sound.
+      stroke({ id: 'c', startSec: 60, durationSec: 6, phaseSec: 3, fixedLength: true }),
+    ]
+    arrangement.commit(strokes, 'Split stroke')
+    expect(arrangement.strokes).toEqual(strokes)
+    const [a, b, c] = track(arrangement.score, 7).clips
+    // The clip enters the part it repeats that far in; where the part starts, and the phase, ride in its meta.
+    expect(a).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    expect(a.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(b).toMatchObject({ reversed: true, offsetSec: 3, loop: true, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(c).toMatchObject({ offsetSec: 4.5, durationSec: 6, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.serialize()).toBe(arrangement.serialize())
+    // A clip that says its phase and not where its part starts is read by the part it loops.
+    const bare = parseScore(arrangement.serialize())
+    delete (track(bare, 7).clips[0].meta!.paint as Record<string, unknown>).off
+    expect(new Arrangement(bare).strokes[0]).toMatchObject({ offsetSec: 1.5, phaseSec: 3 })
+    // A stroke with no phase carries neither word, as before.
+    const plain = new Arrangement()
+    plain.commit([stroke({ durationSec: 20 })], 'Paint')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('phase')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('off')
+  })
+
+  it('keeps a phase only on a stroke that comes round: one committed that does not enters the sound there instead', () => {
+    const arrangement = new Arrangement()
+    // 5.5 s are left of its first repeat: 4 s of stroke end before the sound comes round.
+    arrangement.commit([stroke({ durationSec: 4, phaseSec: 3 })], 'Paint')
+    expect(arrangement.strokes[0]).toMatchObject({ offsetSec: 4.5, durationSec: 4 })
+    expect('phaseSec' in arrangement.strokes[0]).toBe(false)
+    const [clip] = track(arrangement.score, 7).clips
+    expect(clip).toMatchObject({ offsetSec: 4.5 })
+    expect(clip).not.toHaveProperty('loop')
+    expect(clip.meta?.paint).not.toHaveProperty('phase')
+    // Committing the same stroke again is no step: the phase is part of what a stroke is.
+    const repeating = stroke({ durationSec: 20, phaseSec: 3, fixedLength: true })
+    arrangement.commit([repeating], 'Split stroke')
+    const steps = arrangement.snapshot.canUndo
+    arrangement.commit([{ ...repeating }], 'Split stroke')
+    expect(arrangement.strokes[0]).toEqual(repeating)
+    arrangement.commit([{ ...repeating, phaseSec: 2 }], 'Edit')
+    expect(arrangement.strokes[0].phaseSec).toBe(2)
+    expect(steps).toBe(true)
+    arrangement.undo()
+    expect(arrangement.strokes[0].phaseSec).toBe(3)
+  })
+
   it('reversing a stroke is one undo step, and turning it back leaves the clip as it was', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke(), stroke({ id: 'b', startSec: 10, durationSec: 20 })], 'Paint')
@@ -658,8 +822,10 @@ describe('Arrangement', () => {
     // The one that plays once keeps its part of the source: seconds 1.5 to 5.5.
     expect(a).toMatchObject({ reversed: true, offsetSec: 1.5 })
     expect(a.meta?.paint).toMatchObject({ off: 4.5 })
-    // The one that repeats now cycles over the first 8.5 s instead of the last.
-    expect(b).toMatchObject({ reversed: true, offsetSec: 0, loopStartSec: 0, loopEndSec: 8.5 })
+    // The one that repeats now cycles over the first 8.5 s instead of the last. It ended 3 s into a repeat
+    // (20 s over repeats of 8.5), so it begins 3 s short of the top: 5.5 s into the part, played the other way.
+    expect(b).toMatchObject({ reversed: true, offsetSec: 5.5, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 5.5 })
 
     arrangement.undo()
     expect(arrangement.serialize()).toBe(before)
@@ -696,6 +862,58 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.canUndo).toBe(false)
     arrangement.redo()
     expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
+  })
+
+  it('keeps the folder a local sound’s file is in when the sound is first painted with, and not after', () => {
+    const arrangement = new Arrangement()
+    // The page says which folder added each local sound is a file of.
+    const folders = new Map([[-2, 'Pack two'], [7, 'Pack two']])
+    arrangement.placeWith((sampleId) => folders.get(sampleId))
+    arrangement.commit([stroke({ sampleId: -2, name: 'Kick.wav', url: '' }), stroke({ id: 'b' })], 'Paint')
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)).toMatchObject({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+    expect(arrangement.score.sources.find((source) => source.id === sampleSourceId(-2))?.meta).toMatchObject({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+    // A sound that is no local file is in no such folder, whatever the page would say of its number.
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === 7)).not.toHaveProperty('folder')
+    // One given its place by itself, as an agent's stroke has it, is asked of the page too.
+    folders.set(-5, 'Pack three')
+    arrangement.ensureSound({ sampleId: -5, name: 'Hat.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -5)).toMatchObject({ name: 'Hat.wav', local: true, folder: 'Pack three' })
+
+    // Painted with again on a day a file of its name in another folder stands in for it: the folder it was painted from stays its own.
+    folders.set(-2, 'Pack one')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', sampleId: -2, name: 'Kick.wav', url: '', startSec: 9 })], 'Paint')
+    arrangement.ensureSound({ sampleId: -2, name: 'Kick.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)?.folder).toBe('Pack two')
+
+    // Undo takes the strokes back and not the sound: its folder is there on redo.
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    arrangement.redo()
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)?.folder).toBe('Pack two')
+  })
+
+  it('keeps no folder for a local sound that is in none, or where no page says', () => {
+    const arrangement = new Arrangement()
+    // A recording of the watched folder, or a file picked by itself: the page knows no folder for it.
+    arrangement.placeWith(() => undefined)
+    arrangement.ensureSound({ sampleId: -1, name: 'Rain.m4a' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -1)).toMatchObject({ local: true })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -1)).not.toHaveProperty('folder')
+    // No page at all, as in a test or a bounce.
+    arrangement.placeWith(null)
+    arrangement.ensureSound({ sampleId: -3, name: 'Kick.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -3)).not.toHaveProperty('folder')
+    // What the caller says of a sound's folder is kept as said.
+    arrangement.ensureSound({ sampleId: -4, name: 'Snare.wav', folder: 'Pack one' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -4)?.folder).toBe('Pack one')
+  })
+
+  it('reads a folder only off a local sound, and only a name', () => {
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: 'Pack two' } })).toMatchObject({ local: true, folder: 'Pack two' })
+    expect(soundMeta({ meta: { name: 'Rain', folder: 'Pack two' } }).folder).toBeUndefined()
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: '' } }).folder).toBeUndefined()
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: 3 } }).folder).toBeUndefined()
   })
 
   it('a reversed stroke laid down before its sound decoded settles once the length arrives', () => {
@@ -799,6 +1017,81 @@ describe('Arrangement', () => {
     expect(arrangement.undoSteps).toHaveLength(3)
     arrangement.undo()
     expect(arrangement.strokes[0].startSec).toBe(4)
+  })
+
+  describe('a step the document refuses to replay', () => {
+    // Two strokes painted, and the second one's clip gone behind the history's
+    // back: the step that painted it can no longer be taken back.
+    function refusing() {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint a')
+      const before = arrangement.undoSteps
+      arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint b')
+      const clip = track(arrangement.score, 7).clips.find((candidate) => candidate.id === 'b')!
+      arrangement.document.apply({ type: 'clip.remove', track: 'brush-7', id: 'b' }, { history: false })
+      const mend = () =>
+        arrangement.document.apply({ type: 'clip.add', track: 'brush-7', clip }, { history: false })
+      return { arrangement, before, mend }
+    }
+
+    it('leaves a step that could not be taken back as the next to undo, with nothing to redo', () => {
+      const { arrangement, mend } = refusing()
+      const steps = arrangement.undoSteps
+      expect(() => arrangement.undo()).toThrow(/no clip "b"/)
+      // Nothing was taken back: the step is where it was, and redo has nothing to bring back.
+      expect(arrangement.undoSteps).toEqual(steps)
+      expect(arrangement.undoLabel).toBe('Paint b')
+      expect(arrangement.snapshot.canRedo).toBe(false)
+      expect(arrangement.redo()).toBe(false)
+      // Once it fits again it is taken back and brought back as any step.
+      mend()
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+    })
+
+    it('leaves a step that could not be brought back as the next to redo', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint a')
+      arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint b')
+      const clip = track(arrangement.score, 7).clips.find((candidate) => candidate.id === 'b')!
+      arrangement.undo()
+      // The clip is there again behind the history's back: the step cannot add it a second time.
+      arrangement.document.apply({ type: 'clip.add', track: 'brush-7', clip }, { history: false })
+      const steps = arrangement.undoSteps
+      expect(() => arrangement.redo()).toThrow()
+      expect(arrangement.undoSteps).toEqual(steps)
+      expect(arrangement.undoLabel).toBe('Paint a')
+      expect(arrangement.redoLabel).toBe('Paint b')
+    })
+
+    it('keeps the rest of a drag one step when the undo pressed under it was refused', () => {
+      const { arrangement } = refusing()
+      const move = (startSec: number) =>
+        arrangement.commit(
+          arrangement.strokes.map((item) => ({ ...item, startSec })),
+          'Move stroke',
+        )
+      arrangement.beginGesture()
+      expect(() => arrangement.undo()).toThrow()
+      for (const startSec of [4, 5, 6]) move(startSec)
+      arrangement.endGesture()
+      // The two paints and the drag: not a step for each move.
+      expect(arrangement.undoSteps).toHaveLength(3)
+    })
+
+    it('does not count a step as taken back for good when taking it back was refused', () => {
+      const { arrangement, before, mend } = refusing()
+      expect(() => arrangement.undoSince(before)).toThrow()
+      mend()
+      // It is still the last thing done, and an ordinary undo of it can be redone.
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a'])
+      expect(arrangement.snapshot.canRedo).toBe(true)
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+    })
   })
 
   it('a painted stroke is one step: laid down, stretched and let go', () => {
@@ -1092,14 +1385,14 @@ describe('Arrangement', () => {
         arrangement.setRealign('10m')
         const steps = arrangement.undoSteps.length
         // Sixteen bars at 96 bpm are 40 s: fifteen passes of the field in ten minutes.
-        arrangement.setTempo(96)
+        arrangement.setTempo(96, 'session')
         expect(LOOP_LENGTH_SEC).toBe(40)
         expect(lanes(arrangement)).toEqual(realignPlan('10m', 3, 40).lengthsSec)
         expect(lanes(arrangement)[0]).toBe(40)
         expect(track(arrangement.score, 7).loopLengthSec).toBeUndefined()
         expect(track(arrangement.score, 8).loopLengthSec).toBeGreaterThan(40)
         expect(arrangement.snapshot.meetsEverySec).toBe(600)
-        // The tempo is not an undo step, and neither is what it did to the lanes.
+        // A Link session's tempo is not an undo step, and neither is what it did to the lanes.
         expect(arrangement.undoSteps).toHaveLength(steps)
       })
 
@@ -1124,11 +1417,11 @@ describe('Arrangement', () => {
         expect(arrangement.snapshot.meetsEverySec).toBe(64)
       })
 
-      it('puts lanes an undo brings back from another tempo on the field as it is now', () => {
+      it('puts lanes an undo brings back from a tempo the Link session has left on the field as it is now', () => {
         const arrangement = painted(7, 8, 9)
         arrangement.setRealign('10m')
         arrangement.setRealign('8h')
-        arrangement.setTempo(96)
+        arrangement.setTempo(96, 'session')
         // Back to ten minutes, which was set when the field was 32 s.
         expect(arrangement.undo()).toBe(true)
         expect(arrangement.snapshot.realign).toBe('10m')
@@ -1159,11 +1452,16 @@ describe('Arrangement', () => {
 
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
-    // Beside the marks every piece carries: that it was given its master limiter, and that it holds the Master fader.
+    // Beside the marks every piece carries: that it was given its master limiter, that it holds the Master fader,
+    // which version of a device, and which pan, its numbers are written for, and that its reverb is on the
+    // master's chain (the mix an earlier build would read is 0).
     expect(arrangement.score.meta).toEqual({
       depth: { amount: 0.5 },
       masterLimiter: { given: true },
       mix: { held: true },
+      deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
       beats: { a: 6 },
     })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
@@ -1313,8 +1611,16 @@ describe('Arrangement', () => {
     const arrangement = new Arrangement()
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
-    // Neither is written until it is set: a new piece's meta says only that it has its master limiter and holds the Master fader.
-    expect(arrangement.score.meta).toEqual({ masterLimiter: { given: true }, mix: { held: true } })
+    // Neither is written until it is set: a new piece's meta says only that it has its master limiter, that it
+    // holds the Master fader, which version of a device, and which pan, its numbers are written for, and that
+    // its reverb is on the master's chain.
+    expect(arrangement.score.meta).toEqual({
+      masterLimiter: { given: true },
+      mix: { held: true },
+      deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
+    })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
     arrangement.commit([stroke()], 'Paint')
@@ -1523,6 +1829,48 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.canRedo).toBe(true)
   })
 
+  it('numbers the steps on as well when the engine loads an empty piece over one it cannot play', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setDepth(0.5)
+    const before = arrangement.undoSteps
+    expect(before).toHaveLength(2)
+
+    // Past `replace`, as `makePlayable` does when audio starts on a piece this build cannot render.
+    arrangement.document.load(createArrangementScore())
+    expect(arrangement.undoSteps).toEqual([])
+    arrangement.commit([stroke({ id: 'b' })], 'Paint')
+    arrangement.setDepth(0.25)
+    expect(arrangement.undoSteps).toHaveLength(2)
+    expect(arrangement.undoSteps.filter((step) => before.includes(step))).toEqual([])
+
+    // And a piece opened after that is numbered on from both.
+    const second = arrangement.undoSteps
+    arrangement.replace()
+    arrangement.commit([stroke({ id: 'c' })], 'Paint')
+    arrangement.setDepth(0.75)
+    expect(arrangement.undoSteps).toHaveLength(2)
+    expect(arrangement.undoSteps.filter((step) => before.includes(step) || second.includes(step))).toEqual([])
+  })
+
+  it('counts the pieces that take the field, and nothing else', () => {
+    const arrangement = new Arrangement()
+    const first = arrangement.piece
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.undo()
+    arrangement.redo()
+    arrangement.setDepth(0.5)
+    expect(arrangement.piece).toBe(first)
+
+    arrangement.replace()
+    const second = arrangement.piece
+    expect(second).not.toBe(first)
+    // Past `replace` as well, as the engine loads an empty piece over one it cannot play.
+    arrangement.document.load(createArrangementScore())
+    expect(arrangement.piece).not.toBe(second)
+    expect(arrangement.piece).not.toBe(first)
+  })
+
   it('is empty again after a new one takes its place, even mid-gesture', () => {
     const arrangement = new Arrangement()
     arrangement.setDepth(0.5)
@@ -1567,6 +1915,29 @@ describe('Arrangement', () => {
     arrangement.commit([stroke({ startSec: 20 })], 'Paint')
     expect(arrangement.editMark).not.toBe(painted)
     expect(arrangement.editMark).not.toBe(moved)
+  })
+
+  it('names the score with a change mark that moves with every change, an undo and another station\'s edit included', () => {
+    const arrangement = new Arrangement()
+    const empty = arrangement.changeMark
+    // Read again with nothing changed, it is the same.
+    expect(arrangement.changeMark).toBe(empty)
+
+    arrangement.commit([stroke()], 'Paint')
+    const painted = arrangement.changeMark
+    expect(painted).not.toBe(empty)
+
+    // Undone, the edit mark comes back and this one goes on: it never names two scores alike.
+    arrangement.undo()
+    expect(arrangement.editMark).toBe(0)
+    const undone = arrangement.changeMark
+    expect(undone).not.toBe(painted)
+    expect(undone).not.toBe(empty)
+
+    // What another station sends is outside the undo history: the edit mark stays, and this one moves.
+    arrangement.applyForeign({ type: 'score.setMeta', patch: { age: { rows: 2 } } })
+    expect(arrangement.editMark).toBe(0)
+    expect(arrangement.changeMark).not.toBe(undone)
   })
 
   it('leaves the mark alone for what the app works out itself, and starts it over with a new arrangement', () => {
@@ -2114,10 +2485,29 @@ describe('strokes that age', () => {
     expect(track(arrangement.score, 7).clips.map((item) => item.id)).toEqual(['a', 'b'])
   })
 
-  it('brings a stroke that aged away back on its beat when the tempo changed meanwhile', () => {
+  it('does not take a tempo that is taken back for a touch: every stroke goes on ageing', () => {
+    const arrangement = aging()
+    arrangement.setTempo(60)
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 2],
+      ['b', 6],
+    ])
+    // The undo moves every stroke to where its beat was, and handles none of them.
+    arrangement.undo()
+    expect(arrangement.bpm).toBe(120)
+    arrangement.age()
+    expect(rowsOf(arrangement)).toEqual([
+      ['a', 4],
+      ['b', 8],
+    ])
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  it('brings a stroke that aged away back on its beat when the Link session changed the tempo meanwhile', () => {
     const arrangement = agedAway()
     const [beat] = [arrangement.score.meta?.beats].map((beats) => (beats as { a: number }).a)
-    arrangement.setTempo(60)
+    arrangement.setTempo(60, 'session')
     // Its clip is off the field and keeps its beat.
     expect(arrangement.score.meta?.beats).toMatchObject({ a: beat })
     arrangement.undo()
@@ -2466,6 +2856,65 @@ describe('the workstation’s own controls', () => {
     expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
     expect(arrangement.snapshot.canUndo).toBe(false)
   })
+
+  it('opens a piece saved before the master’s plate was an effect with the plate on the master’s chain, on the knobs it kept', () => {
+    const saved = () => {
+      const old = parseScore(new Arrangement().serialize())
+      old.master.inserts = old.master.inserts.filter((device) => device.id !== 'reverb')
+      old.meta = { ...old.meta, reverb: { mix: 0.6, decay: 0.8 } }
+      return old
+    }
+    const arrangement = new Arrangement(saved())
+    expect(arrangement.score.master.inserts).toEqual([
+      { id: 'reverb', deviceId: 'plate-reverb', params: { mix: 0.6, decay: 0.8, damping: 0.3, predelayMs: 20 }, bypass: false },
+      expect.objectContaining({ id: 'ambient-limiter-1' }),
+    ])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    // The entry it was kept in says there is nothing left to carry, and the earlier build's own plate is all the way down.
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    // The plate is there before the audio is: nothing is left for the engine to carry, and a knob turned by then turns it.
+    expect(upgradeOps(arrangement.score)).toEqual([])
+    arrangement.setControl('reverb.mix', 0.2)
+    expect(arrangement.score.master.inserts[0].params).toEqual({ mix: 0.2, decay: 0.8, damping: 0.3, predelayMs: 20 })
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+
+    // The same for one opened over what is there.
+    arrangement.replace(saved())
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('puts the plate back when the reverb’s Mix is turned up on a piece without it, the whole turn one undo step', () => {
+    const bare = createArrangementScore()
+    bare.master.inserts = bare.master.inserts.filter((device) => device.id !== 'reverb')
+    const arrangement = new Arrangement(bare)
+    const masterIds = () => arrangement.score.master.inserts.map((device) => device.id)
+    // Taken off, it is not carried in again, and reads as no reverb.
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0 })
+    // No other knob has a plate to turn.
+    let now = 1000
+    arrangement.setControl('reverb.decay', 0.9, (now += 16))
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    for (const mix of [0.2, 0.4, 0.6]) arrangement.setControl('reverb.mix', mix, (now += 16))
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6 })
+    arrangement.undo()
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0.6)
+
+    // Turned all the way down again, the plate stays on the chain at 0, and is saved so.
+    arrangement.setControl('reverb.mix', 0, (now += CONTROL_TURN_MS + 1))
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(reopened.snapshot.controls['reverb.mix']).toBe(0)
+  })
 })
 
 describe('tempo', () => {
@@ -2476,24 +2925,24 @@ describe('tempo', () => {
   it('keeps a marker on its bar and beat when the tempo changes', () => {
     const arrangement = new Arrangement()
     arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'Intro' }, { id: 'm2', sec: 12.25, name: '' }], 'Set marker')
-    arrangement.setTempo(60)
+    arrangement.setTempo(60, 'session')
     // Bar 3 and a half-beat into bar 7, where they stood: twice as far along in seconds.
     expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([8, 24.5])
     expect(arrangement.snapshot.markers[0].name).toBe('Intro')
-    arrangement.setTempo(97)
-    arrangement.setTempo(120)
+    arrangement.setTempo(97, 'session')
+    arrangement.setTempo(120, 'session')
     expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([4, 12.25])
-    // The tempo is not an undo step, and neither is what it did to the markers.
+    // A Link session's tempo is not an undo step, and neither is what it did to the markers.
     arrangement.undo()
     expect(arrangement.snapshot.markers).toEqual([])
   })
 
-  it('puts markers that undo brings back from another tempo on their beats', () => {
+  it('puts markers that undo brings back from a tempo the Link session has left on their beats', () => {
     const arrangement = new Arrangement()
     const intro = { id: 'm1', sec: 4, name: 'Intro' }
     arrangement.setMarkers([intro], 'Set marker')
     arrangement.setMarkers([intro, { id: 'm2', sec: 12, name: '' }], 'Set marker')
-    arrangement.setTempo(60)
+    arrangement.setTempo(60, 'session')
     arrangement.undo()
     expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 8, name: 'Intro' }])
     arrangement.redo()
@@ -2587,14 +3036,14 @@ describe('tempo', () => {
     expect(SNAP_SEC).toBe(0.5)
   })
 
-  it('is an edit, though not one undo takes back', () => {
+  it('is an edit when it comes from a Link session, though not one undo takes back', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')
     const mark = arrangement.editMark
-    arrangement.setTempo(100)
+    arrangement.setTempo(100, 'session')
     expect(arrangement.editMark).not.toBe(mark)
     const changed = arrangement.editMark
-    arrangement.setTempo(100)
+    arrangement.setTempo(100, 'session')
     expect(arrangement.editMark).toBe(changed)
     // The stroke's undo step is still the one it was.
     arrangement.undo()
@@ -2634,13 +3083,13 @@ describe('tempo', () => {
     expect(arrangement.strokes.map((item) => item.startSec)).toEqual([1.3, 12])
   })
 
-  it('is not an undo step, and an undo across it puts the stroke on its beat', () => {
+  it('is not an undo step when it comes from a Link session, and an undo across it puts the stroke on its beat', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')
     arrangement.commit([stroke({ startSec: 8 })], 'Move')
     const steps = arrangement.undoSteps.length
 
-    arrangement.setTempo(60)
+    arrangement.setTempo(60, 'session')
     expect(arrangement.undoSteps).toHaveLength(steps)
     expect(arrangement.strokes[0].startSec).toBe(16)
 
@@ -2657,6 +3106,338 @@ describe('tempo', () => {
     expect(arrangement.strokes).toEqual([])
     arrangement.redo()
     expect(arrangement.strokes[0].startSec).toBe(6)
+  })
+
+  describe('set here', () => {
+    const intro = { id: 'm1', sec: 4, name: 'Intro' }
+    /** A stroke on beat 6 and a marker on beat 8, at 120. */
+    function piece(): Arrangement {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      arrangement.setMarkers([intro], 'Set marker')
+      return arrangement
+    }
+
+    it('is one undo step: taking it back puts the tempo, the loop, every stroke and every marker where they were', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps
+      const mark = arrangement.editMark
+      const was = structuredClone(arrangement.score)
+
+      expect(arrangement.setTempo(60)).toBe(60)
+      expect(arrangement.undoSteps).toHaveLength(steps.length + 1)
+      expect(arrangement.undoLabel).toBe('Change tempo')
+      expect(arrangement.editMark).not.toBe(mark)
+      expect(arrangement.strokes[0].startSec).toBe(6)
+      expect(arrangement.snapshot.markers[0].sec).toBe(8)
+      expect(LOOP_LENGTH_SEC).toBe(64)
+
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.bpm).toBe(120)
+      // The field is read at it too: the loop and the beat strokes snap to.
+      expect(LOOP_LENGTH_SEC).toBe(32)
+      expect(SNAP_SEC).toBe(0.5)
+      expect(arrangement.strokes).toEqual([stroke()])
+      expect(arrangement.snapshot.markers).toEqual([intro])
+      // The whole document is as it was, and so is what there is to undo: the mark says nothing was changed.
+      expect(arrangement.score).toEqual(was)
+      expect(arrangement.undoSteps).toEqual(steps)
+      expect(arrangement.editMark).toBe(mark)
+      expect(arrangement.redoLabel).toBe('Change tempo')
+
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.bpm).toBe(60)
+      expect(LOOP_LENGTH_SEC).toBe(64)
+      expect(arrangement.strokes[0].startSec).toBe(6)
+      expect(track(arrangement.score, 7).clips[0].startSec).toBe(6)
+      expect(arrangement.snapshot.markers[0].sec).toBe(8)
+    })
+
+    it('is what the first undo after it takes back, and the stroke painted before it is the second', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      arrangement.setTempo(96)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      expect(arrangement.strokes).toEqual([stroke()])
+      arrangement.undo()
+      expect(arrangement.strokes).toEqual([])
+      expect(arrangement.snapshot.canUndo).toBe(false)
+    })
+
+    it('writes nothing, and makes no step, when the tempo is what it already was', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps
+      const score = arrangement.score
+      expect(arrangement.setTempo(120)).toBe(120)
+      expect(arrangement.score).toBe(score)
+      expect(arrangement.undoSteps).toEqual(steps)
+    })
+
+    it('is a step of its own each time it is set, however close two are: two tempos typed in Find are two steps', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps.length
+      arrangement.setTempo(100, 'here', 0, 1000)
+      arrangement.setTempo(90, 'here', 0, 1001)
+      expect(arrangement.undoSteps).toHaveLength(steps + 2)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(100)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      // Nor does it join a run that was going on, or a run that starts after it.
+      arrangement.setTempo(119, 'here', TEMPO_TURN_MS, 2000)
+      arrangement.setTempo(100, 'here', 0, 2001)
+      arrangement.setTempo(99, 'here', TEMPO_TURN_MS, 2002)
+      expect(arrangement.undoSteps).toHaveLength(steps + 3)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(100)
+    })
+
+    it('makes one step of the tempos of a run, as a knob’s turn is one: an encoder’s clicks, each within the time a turn is given', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps.length
+      arrangement.setTempo(119, 'here', TEMPO_TURN_MS, 1000)
+      arrangement.setTempo(118, 'here', TEMPO_TURN_MS, 1000 + TEMPO_TURN_MS)
+      arrangement.setTempo(117, 'here', TEMPO_TURN_MS, 1000 + 2 * TEMPO_TURN_MS)
+      expect(arrangement.undoSteps).toHaveLength(steps + 1)
+      // Left alone for longer than that, the next one is a step of its own.
+      arrangement.setTempo(90, 'here', TEMPO_TURN_MS, 1001 + 3 * TEMPO_TURN_MS)
+      expect(arrangement.undoSteps).toHaveLength(steps + 2)
+
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(117)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      expect(arrangement.strokes).toEqual([stroke()])
+      arrangement.redo()
+      expect(arrangement.bpm).toBe(117)
+      expect(arrangement.strokes[0].startSec).toBeCloseTo((6 * 60) / 117, 12)
+      arrangement.redo()
+      expect(arrangement.bpm).toBe(90)
+    })
+
+    it('makes one step of a tempo that is tapped, however slowly: a run is as long as the control that makes it says', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps.length
+      const gap = 2000
+      // Taps at 50 a minute, each well over an encoder's time after the last, settling on a figure.
+      arrangement.setTempo(52, 'here', gap, 1000)
+      arrangement.setTempo(50, 'here', gap, 2200)
+      // One that leaves the figure where it is writes nothing, and the run goes on from it…
+      const score = arrangement.score
+      arrangement.setTempo(50, 'here', gap, 3400)
+      expect(arrangement.score).toBe(score)
+      // …so the next is within its gap, which it would not be of the last tap that moved the figure.
+      arrangement.setTempo(51, 'here', gap, 4600)
+      expect(arrangement.undoSteps).toHaveLength(steps + 1)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      arrangement.redo()
+      expect(arrangement.bpm).toBe(51)
+      // Tapped again after the gap: another tempo, another step.
+      arrangement.setTempo(70, 'here', gap, 4600 + gap + 1)
+      expect(arrangement.undoSteps).toHaveLength(steps + 2)
+    })
+
+    it('does not join a run across another edit, or across an undo, however close the two are', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps.length
+      arrangement.setTempo(100, 'here', TEMPO_TURN_MS, 1000)
+      arrangement.setKey({ root: 2, scale: 'minor' })
+      arrangement.setTempo(90, 'here', TEMPO_TURN_MS, 1010)
+      expect(arrangement.undoSteps).toHaveLength(steps + 3)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(100)
+      // Set again straight after the undo: its own step, not more of the one before the key.
+      arrangement.setTempo(80, 'here', TEMPO_TURN_MS, 1020)
+      expect(arrangement.undoSteps).toHaveLength(steps + 3)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(100)
+    })
+
+    it('is a step of its own under a gesture that is open, and what the gesture goes on to do is another', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps.length
+      arrangement.beginGesture()
+      arrangement.commit([stroke({ startSec: 8 })], 'Move')
+      arrangement.commit([stroke({ startSec: 9 })], 'Move')
+      arrangement.setTempo(60)
+      // Beat 18 at 120, so 18 s at 60.
+      expect(arrangement.strokes[0].startSec).toBe(18)
+      arrangement.commit([stroke({ startSec: 20 })], 'Move')
+      arrangement.commit([stroke({ startSec: 21 })], 'Move')
+      arrangement.endGesture()
+      // The drag up to the tempo, the tempo, and the drag from there on.
+      expect(arrangement.undoSteps).toHaveLength(steps + 3)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(60)
+      expect(arrangement.strokes[0].startSec).toBe(18)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      expect(arrangement.strokes[0].startSec).toBe(9)
+      arrangement.undo()
+      expect(arrangement.strokes).toEqual([stroke()])
+      arrangement.redo()
+      arrangement.redo()
+      arrangement.redo()
+      expect(arrangement.bpm).toBe(60)
+      expect(arrangement.strokes[0].startSec).toBe(21)
+    })
+
+    it('is not taken back with a figure being typed when Escape takes the figure back', () => {
+      const arrangement = piece()
+      // The figure and nothing else: Escape takes it back and leaves no step.
+      arrangement.beginTyping()
+      arrangement.commit([stroke({ startSec: 8 })], 'Type start')
+      arrangement.endTyping(false)
+      expect(arrangement.strokes).toEqual([stroke()])
+      // A tempo set meanwhile (the agent's, a controller's) is not the field's to take back.
+      arrangement.beginTyping()
+      arrangement.commit([stroke({ startSec: 8 })], 'Type start')
+      arrangement.setTempo(60)
+      arrangement.endTyping(false)
+      expect(arrangement.bpm).toBe(60)
+      // More was done since the first key than the figure: it stays, a step that undo takes back after the tempo.
+      expect(arrangement.strokes[0].startSec).toBe(16)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      expect(arrangement.snapshot.canRedo).toBe(true)
+      arrangement.undo()
+      expect(arrangement.strokes).toEqual([stroke()])
+    })
+
+    it('leaves a stroke that an undo brings back sitting the next pass of age out, where a tempo was set under the same gesture', () => {
+      const arrangement = new Arrangement()
+      arrangement.setAge(2)
+      arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12, row: 4 })], 'Paint')
+      arrangement.age()
+      arrangement.beginGesture()
+      arrangement.commit([stroke()], 'Erase')
+      arrangement.setTempo(60)
+      arrangement.endGesture()
+      arrangement.undo()
+      arrangement.age()
+      const rows = () => arrangement.strokes.map((item) => [item.id, item.row])
+      expect(rows()).toEqual([['a', 2]])
+      // The erased stroke is back in hand, and sits the pass after out.
+      arrangement.undo()
+      expect(rows()).toEqual([
+        ['a', 2],
+        ['b', 4],
+      ])
+      arrangement.age()
+      expect(rows()).toEqual([
+        ['a', 4],
+        ['b', 4],
+      ])
+    })
+
+    it('goes back to the tempo before it when a Link session has moved the tempo since, strokes on their beats', () => {
+      const arrangement = piece()
+      arrangement.setTempo(90)
+      arrangement.setTempo(100, 'session')
+      // Painted at 100, on beat 20.
+      arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 12 })], 'Paint')
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(100)
+      // The step set 90 over 120, and 120 is what it leaves: not the 90 it made, nor the session's 100.
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      expect(arrangement.strokes).toEqual([stroke()])
+      expect(arrangement.snapshot.markers).toEqual([intro])
+      arrangement.redo()
+      expect(arrangement.bpm).toBe(90)
+      expect(arrangement.strokes[0].startSec).toBe(4)
+      // The stroke painted at the session's tempo comes back on its beat at this one.
+      arrangement.redo()
+      expect(arrangement.strokes.find((item) => item.id === 'b')?.startSec).toBeCloseTo((20 * 60) / 90, 12)
+    })
+
+    it('leaves the session’s tempo an edit that undo steps over, beside it', () => {
+      const arrangement = piece()
+      const steps = arrangement.undoSteps
+      arrangement.setTempo(100, 'session')
+      expect(arrangement.undoSteps).toEqual(steps)
+      // The next undo is the marker, and the tempo stays the session's.
+      arrangement.undo()
+      expect(arrangement.snapshot.markers).toEqual([])
+      expect(arrangement.bpm).toBe(100)
+    })
+
+    it('plans the lanes of a realign again over the field an undo brings back', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit(
+        [7, 8, 9].map((sampleId, index) => stroke({ id: `s${index}`, sampleId, startSec: index * 4 })),
+        'Paint',
+      )
+      arrangement.setRealign('10m')
+      const lanes = () => soundsOf(arrangement.score).map((sound) => sound.laneSec)
+      const at120 = lanes()
+      arrangement.setTempo(96)
+      expect(lanes()).toEqual(realignPlan('10m', 3, 40).lengthsSec)
+      arrangement.undo()
+      expect(lanes()).toEqual(at120)
+      expect(arrangement.snapshot.meetsEverySec).toBe(realignHorizonSec('10m', 32))
+      arrangement.redo()
+      expect(lanes()).toEqual(realignPlan('10m', 3, 40).lengthsSec)
+    })
+
+    it('hands a tempo an undo or a redo brings back to the page, and the field is at it before the document says it changed', () => {
+      const arrangement = piece()
+      arrangement.setTempo(60)
+      const carried: number[][] = []
+      const heardAt: number[] = []
+      arrangement.document.onChange(() => heardAt.push(SNAP_SEC))
+      arrangement.onTempoReplayed((from, to, change) => {
+        expect(arrangement.bpm).toBe(from)
+        change()
+        expect(arrangement.bpm).toBe(to)
+        carried.push([from, to])
+      })
+
+      arrangement.undo()
+      expect(carried).toEqual([[60, 120]])
+      // Whoever heard the document change, at the step or as it settled, read the field at 120 already.
+      expect(heardAt.length).toBeGreaterThan(0)
+      expect(new Set(heardAt)).toEqual(new Set([0.5]))
+      arrangement.redo()
+      expect(carried).toEqual([
+        [60, 120],
+        [120, 60],
+      ])
+      // A step with no tempo in it is taken without the page, and so is a tempo that is set.
+      arrangement.undo()
+      arrangement.undo()
+      expect(arrangement.snapshot.markers).toEqual([])
+      arrangement.setTempo(96)
+      expect(carried).toHaveLength(3)
+      // With the page's word taken away the step is taken alone.
+      arrangement.onTempoReplayed(null)
+      arrangement.undo()
+      expect(arrangement.bpm).toBe(120)
+      expect(carried).toHaveLength(3)
+    })
+
+    it('leaves the field at the tempo the document has when the step could not be taken back', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12 })], 'Paint')
+      arrangement.setTempo(60)
+      // The second stroke's clip goes behind the history's back: the step that moved it cannot be taken back.
+      arrangement.document.apply({ type: 'clip.remove', track: 'brush-7', id: 'b' }, { history: false })
+      const carried: number[][] = []
+      arrangement.onTempoReplayed((from, to, change) => {
+        change()
+        carried.push([from, to])
+      })
+      expect(() => arrangement.undo()).toThrow(/no clip "b"/)
+      expect(arrangement.bpm).toBe(60)
+      expect(SNAP_SEC).toBe(1)
+      expect(LOOP_LENGTH_SEC).toBe(64)
+      // The page was not told a tempo had come back, and the step is still the next to undo.
+      expect(carried).toEqual([])
+      expect(arrangement.undoLabel).toBe('Change tempo')
+      expect(arrangement.snapshot.canRedo).toBe(false)
+    })
   })
 
   it('is saved with the arrangement, and the field is read at it when the save is opened', () => {
@@ -2928,6 +3709,37 @@ describe('the length of the piece', () => {
     expect(arrangement.snapshot.markers.map((marker) => marker.sec)).toEqual([48])
   })
 
+  it('keeps the length a sound decoded to while the end was held, and gives back all of it', () => {
+    const arrangement = new Arrangement()
+    // Laid before their sound was decoded: two seconds each, for now. The second starts at bar 10.
+    const waiting = { sourceDurationSec: null, offsetSec: 0, durationSec: 2 }
+    arrangement.commit(
+      [stroke({ id: 'near', startSec: 3, ...waiting }), stroke({ id: 'far', startSec: 18, ...waiting })],
+      'Paint',
+    )
+    arrangement.beginGesture()
+    arrangement.setBars(8)
+    expect(spans(arrangement)).toEqual([[3, 2]])
+    // The sound arrives with the end still held: ten seconds of it.
+    arrangement.sourceLoaded(7, 10)
+    expect(spans(arrangement)).toEqual([[3, 10]])
+    arrangement.setBars(12)
+    // The next length does not write the stroke back as it was before its sound arrived.
+    expect(arrangement.strokes.map((kept) => [kept.id, kept.durationSec, kept.sourceDurationSec])).toEqual([
+      ['near', 10, 10],
+      // Cut at the new end, bar 12: six seconds of its ten.
+      ['far', 6, 10],
+    ])
+    arrangement.setBars(16)
+    arrangement.endGesture()
+    // Back at sixteen bars each has the length it would have taken had the end not been held.
+    expect(spans(arrangement)).toEqual([
+      [3, 10],
+      [18, 10],
+    ])
+    expect(arrangementOps(arrangement.score, settledStrokes(arrangement.score))).toEqual([])
+  })
+
   it('duplicates the strokes as a pass that came round under the pointer left them', () => {
     const arrangement = new Arrangement()
     arrangement.setAge(2)
@@ -3015,16 +3827,16 @@ describe('the length of the piece', () => {
     expect(arrangement.undoSteps).toHaveLength(steps)
   })
 
-  it('keeps its bars when the tempo changes, and an undo across a tempo change brings bars back, not seconds', () => {
+  it('keeps its bars when the tempo changes, and an undo across a Link session’s tempo change brings bars back, not seconds', () => {
     const arrangement = painted(3)
     arrangement.setBars(8)
-    arrangement.setTempo(60)
+    arrangement.setTempo(60, 'session')
     expect(arrangement.bars).toBe(8)
     expect(LOOP_LENGTH_SEC).toBe(32)
     expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
     arrangement.setBars(24)
     expect(LOOP_LENGTH_SEC).toBe(96)
-    arrangement.setTempo(120)
+    arrangement.setTempo(120, 'session')
     expect(LOOP_LENGTH_SEC).toBe(48)
     // Back to eight bars, which were set at another tempo: 16 s at this one.
     expect(arrangement.undo()).toBe(true)
@@ -3521,5 +4333,1679 @@ describe('a stroke that plays a variant of its sound', () => {
     expect(saved).not.toContain('variant')
     expect(saved).toBe(serializeScore(arrangement.score))
     expect(new Arrangement(parseScore(saved)).serialize()).toBe(saved)
+  })
+})
+
+describe('strokes of a sound that keeps time and ends', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+  /** A stroke of a sound of the bank from the start of the piece, on rows of its own, with the sound as long as it is at 120. */
+  const of = (number: number, id: string, row: number, overrides: Partial<SampleRegion> = {}): SampleRegion => {
+    const sample = banked(number)
+    return stroke({ sampleId: sample.id, name: sample.name, url: sample.url, id, row, startSec: 0, offsetSec: 0, sourceDurationSec: sample.sound.durationSec, durationSec: sample.sound.durationSec, fadeInSec: 0, fadeOutSec: 0, ...overrides })
+  }
+  const byId = (arrangement: Arrangement, id: string) => arrangement.strokes.find((each) => each.id === id)!
+  const clipOf = (arrangement: Arrangement, number: number, id: string) => track(arrangement.score, banked(number).id).clips.find((clip) => clip.id === id)!
+  /** A fill of one bar, a rise of eight, a groove of two that comes round, and a single hit. */
+  const [FILL, RISE, GROOVE, HIT] = [437, 474, 401, 451]
+
+  it('end with the sound however long they were laid: a rise painted for sixteen bars plays once and stops', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { durationSec: 16 }), of(RISE, 'r', 4, { durationSec: 32 }), of(GROOVE, 'g', 8, { durationSec: 16 }), of(HIT, 'h', 12, { durationSec: 16 })], 'Paint')
+    // The fill is one bar and the rise eight, as the sounds are: neither starts again.
+    expect(byId(arrangement, 'f')).toMatchObject({ startSec: 0, durationSec: 2, sourceDurationSec: 2 })
+    expect(byId(arrangement, 'r')).toMatchObject({ startSec: 0, durationSec: 16, sourceDurationSec: 16 })
+    expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 0, durationSec: 2, offsetSec: 0 })
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    expect(clipOf(arrangement, RISE, 'r').loop ?? false).toBe(false)
+    // The groove comes round under them for as long as it was painted, and a single hit is still repeated as any sound is.
+    expect(byId(arrangement, 'g').durationSec).toBe(16)
+    expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+    expect(byId(arrangement, 'h').durationSec).toBe(16)
+    expect(clipOf(arrangement, HIT, 'h')).toMatchObject({ loop: true })
+  })
+
+  it('stay as many beats long at any tempo, and still end with the sound there', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 6 }), of(RISE, 'r', 4), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const before = arrangement.strokes
+    for (const bpm of [96, 126, 60, 174]) {
+      arrangement.setTempo(bpm)
+      const beat = 60 / bpm
+      const fill = byId(arrangement, 'f')
+      const rise = byId(arrangement, 'r')
+      // A bar and eight bars, from beat twelve and from the start, with the sound as long as the stroke.
+      expect(fill.startSec / beat, String(bpm)).toBeCloseTo(12, 9)
+      expect(fill.durationSec / beat, String(bpm)).toBeCloseTo(4, 9)
+      expect(rise.durationSec / beat, String(bpm)).toBeCloseTo(32, 9)
+      expect(fill.sourceDurationSec, String(bpm)).toBeCloseTo(fill.durationSec, 9)
+      expect(rise.sourceDurationSec, String(bpm)).toBeCloseTo(rise.durationSec, 9)
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false, String(bpm)).toBe(false)
+      expect(clipOf(arrangement, RISE, 'r').loop ?? false, String(bpm)).toBe(false)
+      // The groove is still eight bars of a loop of two.
+      expect(byId(arrangement, 'g').durationSec / beat, String(bpm)).toBeCloseTo(32, 9)
+      expect(clipOf(arrangement, GROOVE, 'g').loop, String(bpm)).toBe(true)
+      // Another stroke painted at this tempo is a step that writes every stroke: the fill is not cut by the float dust of its beats.
+      arrangement.commit([...arrangement.strokes, stroke({ id: `n${bpm}`, row: 16 })], 'Paint')
+      expect(byId(arrangement, 'f'), String(bpm)).toEqual(fill)
+      expect(byId(arrangement, 'r'), String(bpm)).toEqual(rise)
+      arrangement.undo()
+    }
+    // Made longer at 96, the fill ends with the sound as it is there: a bar of 2.5 seconds.
+    arrangement.setTempo(96)
+    arrangement.commit(arrangement.strokes.map((each) => (each.id === 'f' ? { ...each, durationSec: 10 } : each)), 'Trim')
+    expect(byId(arrangement, 'f').durationSec).toBeCloseTo(2.5, 9)
+    arrangement.undo()
+    arrangement.setTempo(120)
+    expect(arrangement.strokes).toEqual(before)
+  })
+
+  it('laid before the sound was rendered end with it once it is', () => {
+    const arrangement = new Arrangement()
+    const sample = banked(FILL)
+    arrangement.ensureSound({ sampleId: sample.id, name: sample.name, url: sample.url })
+    arrangement.commit([of(FILL, 'f', 0, { sourceDurationSec: null, durationSec: 16, fixedLength: true })], 'Paint')
+    // Nothing to hold it to yet: it lies as it was painted.
+    expect(byId(arrangement, 'f').durationSec).toBe(16)
+    arrangement.sourceLoaded(sample.id, 2)
+    expect(byId(arrangement, 'f')).toMatchObject({ durationSec: 2, sourceDurationSec: 2 })
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  /** A piece as another hand wrote it: the fill's clip seven bars long and repeating its one bar, as the groove's clip does its two. */
+  const writtenLong = (): Score => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 2 }), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const score = structuredClone(arrangement.score)
+    const clip = track(score, banked(FILL).id).clips.find((each) => each.id === 'f')!
+    Object.assign(clip, { durationSec: 14, loop: true, loopStartSec: 0, loopEndSec: 2 })
+    return score
+  }
+
+  it('end with the sound in a piece that is opened, which no step here wrote: the clip is not left repeating', () => {
+    // As the page finds it when it loads, and as a session file, a town piece or a saved one comes in.
+    const loaded = new Arrangement(writtenLong())
+    const opened = new Arrangement()
+    opened.replace(writtenLong())
+    for (const arrangement of [loaded, opened]) {
+      expect(byId(arrangement, 'f')).toMatchObject({ startSec: 2, durationSec: 2, sourceDurationSec: 2 })
+      expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 2, durationSec: 2, offsetSec: 0 })
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+      // The groove beside it comes round as it was written to.
+      expect(byId(arrangement, 'g').durationSec).toBe(16)
+      expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+      // Opening is no step: there is nothing to undo, and the piece opened whole is the same piece again.
+      expect(arrangement.snapshot.canUndo).toBe(false)
+      const again = new Arrangement(structuredClone(arrangement.score))
+      expect(again.strokes).toEqual(arrangement.strokes)
+    }
+  })
+
+  it('are held again by an undo that brings back a step where one was longer', () => {
+    const arrangement = new Arrangement(writtenLong())
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'n', row: 16 })], 'Paint')
+    arrangement.undo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    arrangement.redo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  it('leave every other sound as it was laid: an upload, a made sound, a take and a pack\u2019s sound repeat under a longer stroke', () => {
+    // A file of the library, a made sound, a take, and a number in a pack's range (no pack is fetched here).
+    const others = [41, 2_000_000_003, 3_000_000_001, 1_000_001_001]
+    const long = others.map((sampleId, index) =>
+      stroke({ sampleId, name: `Other ${sampleId}`, url: `/other-${sampleId}.wav`, id: `o${index}`, row: index * 2, startSec: 0, offsetSec: 0, sourceDurationSec: 2, durationSec: 16, fadeInSec: 0, fadeOutSec: 0 }),
+    )
+    const arrangement = new Arrangement()
+    arrangement.commit(long, 'Paint')
+    const reopened = new Arrangement(structuredClone(arrangement.score))
+    for (const each of [arrangement, reopened]) {
+      for (const [index, sampleId] of others.entries()) {
+        expect(byId(each, `o${index}`), String(sampleId)).toMatchObject({ durationSec: 16, sourceDurationSec: 2 })
+        expect(track(each.score, sampleId).clips[0], String(sampleId)).toMatchObject({ durationSec: 16, loop: true, loopStartSec: 0, loopEndSec: 2 })
+      }
+    }
+  })
+})
+
+describe('strokes of a sound that keeps time', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  // Found by what it is: the bank's sounds that keep time (a pulse, a drum loop) are still being written.
+  const pulse = FACTORY_SAMPLES.find((sample) => sample.sound.bpm !== undefined)!
+  /** How long the pulse is at the tempo it is written at, which is the tempo of a new piece. */
+  const LENGTH = pulse.sound.durationSec
+  const sound = { sampleId: pulse.id, name: pulse.name, url: pulse.url }
+  /** From beat 6, half the pulse from a quarter of the way in, with fades of its own: every length a stroke holds in seconds. */
+  const timed = (overrides: Partial<SampleRegion> = {}): SampleRegion =>
+    stroke({
+      ...sound,
+      id: 'p',
+      // On rows of its own: a stroke that lies over another takes a fade from it, and these are the stroke's own.
+      row: 12,
+      sourceDurationSec: LENGTH,
+      offsetSec: LENGTH / 4,
+      durationSec: LENGTH / 2,
+      fadeInSec: LENGTH / 16,
+      fadeOutSec: LENGTH / 8,
+      ...overrides,
+    })
+  /** The same stroke as it is `by` times slower: as many beats long, from the same beat. */
+  const slower = (painted: SampleRegion, by: number): SampleRegion => ({
+    ...painted,
+    startSec: painted.startSec * by,
+    durationSec: painted.durationSec * by,
+    offsetSec: painted.offsetSec * by,
+    fadeInSec: painted.fadeInSec * by,
+    fadeOutSec: painted.fadeOutSec * by,
+    sourceDurationSec: painted.sourceDurationSec! * by,
+  })
+  const byId = (arrangement: Arrangement, id: string) => arrangement.strokes.find((each) => each.id === id)!
+  const clipOf = (arrangement: Arrangement, sampleId: number, id: string) =>
+    track(arrangement.score, sampleId).clips.find((clip) => clip.id === id)!
+  const sourceSec = (arrangement: Arrangement, sampleId: number) =>
+    arrangement.score.sources.find((source) => source.id === String(sampleId))?.durationSec
+
+  it('are as many beats long at any tempo: length, place in the sound and fades go with it, and so does the sound’s length', () => {
+    expect(pulse.sound.bpm).toBe(DEFAULT_BPM)
+    const arrangement = new Arrangement()
+    arrangement.commit([timed(), stroke()], 'Paint')
+    const before = arrangement.strokes
+    const saved = arrangement.serialize()
+    expect(byId(arrangement, 'p')).toEqual(timed())
+    // Its clip says which tempo its seconds are at; the clip of a sound with no beat to it says nothing, as it always did.
+    expect(clipOf(arrangement, pulse.id, 'p').meta?.paint).toMatchObject({ bpm: 120 })
+    expect(clipOf(arrangement, 7, 'a').meta?.paint).toEqual({ row: 0, rows: 2, z: expect.any(Number) })
+
+    expect(arrangement.setTempo(60)).toBe(60)
+    // Beat 6 is twice as many seconds in, and everything the stroke holds in seconds is twice what it was.
+    expect(byId(arrangement, 'p')).toEqual(slower(timed(), 2))
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    // What the engine plays says the same, and still plays the sound through once.
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      startSec: 6,
+      durationSec: LENGTH,
+      offsetSec: LENGTH / 2,
+      fadeInSec: LENGTH / 8,
+      fadeOutSec: LENGTH / 4,
+      meta: { paint: { bpm: 60, fadeIn: LENGTH / 8, fadeOut: LENGTH / 4 } },
+    })
+    expect(clipOf(arrangement, pulse.id, 'p').loop ?? false).toBe(false)
+    // The stroke beside it plays a sound at its own speed: on its beat, and as long in seconds as it was.
+    expect(byId(arrangement, 'a')).toEqual(stroke({ startSec: 6 }))
+    expect(sourceSec(arrangement, 7)).toBe(10)
+    expect(clipOf(arrangement, 7, 'a').meta?.paint).toEqual({ row: 0, rows: 2, z: expect.any(Number) })
+    expect(arrangement.score.meta?.beats).toEqual({ p: 6, a: 6 })
+
+    // Back where it was, everything is exactly what it was: the strokes, and the document down to the last figure.
+    arrangement.setTempo(120)
+    expect(arrangement.strokes).toEqual(before)
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('go faster as well as slower, and by way of tempos in between', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([timed()], 'Paint')
+    arrangement.setTempo(240)
+    expect(byId(arrangement, 'p')).toEqual(slower(timed(), 0.5))
+    expect(sourceSec(arrangement, pulse.id)).toBe(LENGTH / 2)
+    arrangement.setTempo(96)
+    const at96 = byId(arrangement, 'p')
+    expect(at96.durationSec).toBeCloseTo((LENGTH / 2) * (120 / 96), 9)
+    expect(at96.offsetSec).toBeCloseTo((LENGTH / 4) * (120 / 96), 9)
+    expect(at96.sourceDurationSec).toBeCloseTo(LENGTH * (120 / 96), 9)
+    expect(at96.startSec).toBeCloseTo(3 * (120 / 96), 9)
+  })
+
+  it('repeat their sound as many times as they did: the part a looping clip repeats is the sound at its new length', () => {
+    const arrangement = new Arrangement()
+    // Two and a half times round the pulse, and a rain that goes round its ten seconds two and a half times too.
+    arrangement.commit(
+      [
+        timed({ offsetSec: 0, durationSec: 2.5 * LENGTH, fadeInSec: 0, fadeOutSec: 0 }),
+        stroke({ offsetSec: 0, durationSec: 25 }),
+      ],
+      'Paint',
+    )
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: LENGTH })
+    arrangement.setTempo(60)
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      durationSec: 5 * LENGTH,
+      loop: true,
+      loopStartSec: 0,
+      loopEndSec: 2 * LENGTH,
+    })
+    // The rain is ten seconds at any tempo, and its stroke repeats the same ten.
+    expect(clipOf(arrangement, 7, 'a')).toMatchObject({ durationSec: 25, loop: true, loopStartSec: 0, loopEndSec: 10 })
+  })
+
+  it('keep the part they play when they are reversed', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([timed({ reversed: true })], 'Paint')
+    const before = clipOf(arrangement, pulse.id, 'p')
+    // A reversed stroke counts its offset from the sound's end: the clip names the part by where it starts.
+    expect(before.offsetSec).toBe(LENGTH - LENGTH / 4 - LENGTH / 2)
+    arrangement.setTempo(60)
+    expect(byId(arrangement, 'p')).toEqual(slower(timed({ reversed: true }), 2))
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      reversed: true,
+      offsetSec: 2 * before.offsetSec,
+      durationSec: LENGTH,
+      meta: { paint: { off: LENGTH / 2, bpm: 60 } },
+    })
+  })
+
+  it('take a phase along with the tempo, as they take an offset', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    // Twice round the last three quarters of the pulse, beginning a quarter of it into a repeat.
+    const round = timed({ durationSec: 2 * LENGTH, phaseSec: LENGTH / 4, fadeInSec: 0, fadeOutSec: 0 })
+    arrangement.commit([round], 'Split stroke')
+    expect(byId(arrangement, 'p')).toEqual(round)
+    arrangement.setTempo(60)
+    expect(byId(arrangement, 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      offsetSec: LENGTH,
+      loopStartSec: LENGTH / 2,
+      loopEndSec: 2 * LENGTH,
+      meta: { paint: { off: LENGTH / 2, phase: LENGTH / 2, bpm: 60 } },
+    })
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes.find((each) => each.id === 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
+  })
+
+  it('take every variant of the sound along: its length goes with the tempo as the sound’s does', () => {
+    const variant = variantSampleId(pulse.sound, 471, { touch: 25 })
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.commit([timed({ variant })], 'Paint')
+    expect(sourceSec(arrangement, variant)).toBe(LENGTH)
+    arrangement.setTempo(60)
+    expect(sourceSec(arrangement, variant)).toBe(2 * LENGTH)
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    expect(byId(arrangement, 'p')).toEqual(slower(timed({ variant }), 2))
+    expect(clipOf(arrangement, pulse.id, 'p').sourceId).toBe(String(variant))
+  })
+
+  it('are as they were, and so is the sound’s length, when a tempo set here is taken back', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([timed(), stroke()], 'Paint')
+    const was = arrangement.strokes
+    arrangement.setTempo(60)
+    expect(byId(arrangement, 'p')).toEqual(slower(timed(), 2))
+    // The page renders the sound at the tempo of the piece and says how long it came out.
+    arrangement.sourceLoaded(pulse.id, 2 * LENGTH)
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bpm).toBe(120)
+    expect(arrangement.strokes).toEqual(was)
+    // The sound is as long as it is at 120 again, which the page renders it at next, and the clip says its tempo.
+    expect(sourceSec(arrangement, pulse.id)).toBe(LENGTH)
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      startSec: 3,
+      durationSec: LENGTH / 2,
+      meta: { paint: { bpm: 120 } },
+    })
+    expect(arrangement.redo()).toBe(true)
+    expect(byId(arrangement, 'p')).toEqual(slower(timed(), 2))
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    expect(clipOf(arrangement, pulse.id, 'p').meta?.paint).toMatchObject({ bpm: 60 })
+  })
+
+  it('are as old as they had grown when a tempo is taken back or brought back, as every other stroke is', () => {
+    const arrangement = new Arrangement()
+    arrangement.setAge(2)
+    arrangement.commit([timed({ row: 2 }), stroke({ id: 'n', startSec: 12, row: 2 })], 'Paint')
+    arrangement.age()
+    const rows = () => arrangement.strokes.map((each) => [each.id, each.row])
+    arrangement.setTempo(60)
+    arrangement.age(3)
+    expect(rows()).toEqual([
+      ['p', 8],
+      ['n', 8],
+    ])
+    // The step wrote the stroke whole, with the row it was on then: the stroke keeps the one it has sunk to.
+    arrangement.undo()
+    expect(arrangement.bpm).toBe(120)
+    expect(rows()).toEqual([
+      ['p', 8],
+      ['n', 8],
+    ])
+    expect(byId(arrangement, 'p')).toEqual(timed({ row: 8 }))
+    // And it was not handled: it sinks with the next pass, as the other does.
+    arrangement.age()
+    expect(rows()).toEqual([
+      ['p', 10],
+      ['n', 10],
+    ])
+    arrangement.redo()
+    expect(arrangement.bpm).toBe(60)
+    expect(rows()).toEqual([
+      ['p', 10],
+      ['n', 10],
+    ])
+    expect(byId(arrangement, 'p')).toEqual(slower(timed({ row: 10 }), 2))
+    expect(clipOf(arrangement, pulse.id, 'p').meta?.paint).toMatchObject({ bpm: 60, row: 10 })
+  })
+
+  it('keep what they have faded by at the back wall when a tempo is taken back or brought back', () => {
+    const wall = ROOM_ROWS - 2
+    const arrangement = new Arrangement()
+    arrangement.setAge(4)
+    arrangement.commit([timed({ row: wall })], 'Paint')
+    arrangement.age()
+    arrangement.setTempo(60)
+    arrangement.age()
+    expect(byId(arrangement, 'p')).toMatchObject({ row: wall, gainDb: -12 })
+    const level = clipOf(arrangement, pulse.id, 'p').gainDb
+    arrangement.undo()
+    expect(byId(arrangement, 'p')).toEqual(timed({ row: wall, gainDb: -12 }))
+    expect(clipOf(arrangement, pulse.id, 'p').gainDb).toBe(level)
+    arrangement.age()
+    expect(byId(arrangement, 'p').gainDb).toBe(-24)
+    arrangement.redo()
+    expect(byId(arrangement, 'p')).toEqual(slower(timed({ row: wall, gainDb: -24 }), 2))
+  })
+
+  it('stay off the field when they aged away after a tempo that is then taken back, and when it is brought back', () => {
+    const arrangement = new Arrangement()
+    arrangement.setAge(4)
+    arrangement.commit([timed({ row: 2 }), stroke({ id: 'n', startSec: 12, row: 2 })], 'Paint')
+    arrangement.age()
+    arrangement.setTempo(60)
+    arrangement.age(40)
+    expect(arrangement.strokes).toEqual([])
+    arrangement.undo()
+    expect(arrangement.bpm).toBe(120)
+    expect(arrangement.strokes).toEqual([])
+    // Its clip is as `age` left it: silent, marked, and in seconds of the tempo it names.
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      muted: true,
+      durationSec: LENGTH / 2,
+      meta: { paint: { gone: true, bpm: 120 } },
+    })
+    arrangement.redo()
+    expect(arrangement.bpm).toBe(60)
+    expect(arrangement.strokes).toEqual([])
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      muted: true,
+      meta: { paint: { gone: true, bpm: 60 } },
+    })
+    // The step before it still finds both: the strokes it painted go.
+    arrangement.undo()
+    arrangement.undo()
+    expect(track(arrangement.score, pulse.id).clips).toEqual([])
+    expect(track(arrangement.score, 7).clips).toEqual([])
+  })
+
+  it('take the length their sound has at the tempo of the piece when it was decoded after a tempo that is then taken back', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    // Laid down before its sound was rendered: the document does not know how long the sound is.
+    const waiting = timed({ sourceDurationSec: null, offsetSec: 0, durationSec: 2, fadeInSec: 0, fadeOutSec: 0 })
+    arrangement.commit([waiting], 'Paint')
+    expect(sourceSec(arrangement, pulse.id)).toBeUndefined()
+    arrangement.setTempo(60)
+    // The page renders it at 60, and says how long it came out.
+    arrangement.sourceLoaded(pulse.id, 2 * LENGTH)
+    expect(byId(arrangement, 'p').sourceDurationSec).toBe(2 * LENGTH)
+    const at60 = byId(arrangement, 'p')
+
+    // The step gave the sound no length, having none to go by: it is as long at 120 as it is rendered there.
+    arrangement.undo()
+    expect(arrangement.bpm).toBe(120)
+    expect(sourceSec(arrangement, pulse.id)).toBe(LENGTH)
+    expect(byId(arrangement, 'p')).toMatchObject({
+      startSec: 3,
+      sourceDurationSec: LENGTH,
+      durationSec: at60.durationSec / 2,
+    })
+    // Which is what the page's render at 120 says too, to the sample.
+    arrangement.sourceLoaded(pulse.id, LENGTH)
+    expect(byId(arrangement, 'p').sourceDurationSec).toBe(LENGTH)
+    arrangement.redo()
+    expect(arrangement.bpm).toBe(60)
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    expect(byId(arrangement, 'p')).toEqual(at60)
+  })
+
+  it('find their sound as long as it is at the tempo of the piece when it was first used after a tempo that is then taken back', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setTempo(60)
+    arrangement.ensureSound(sound)
+    arrangement.commit([...arrangement.strokes, slower(timed(), 2)], 'Paint')
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.bpm).toBe(120)
+    // The sound stays in the piece with no stroke of it, and a stroke painted now reads its length off it.
+    expect(sourceSec(arrangement, pulse.id)).toBe(LENGTH)
+    expect(arrangement.snapshot.sounds.find((each) => each.sampleId === pulse.id)?.durationSec).toBe(LENGTH)
+    arrangement.redo()
+    expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    arrangement.redo()
+    expect(byId(arrangement, 'p')).toEqual(slower(timed(), 2))
+  })
+
+  describe('and undo across a change of tempo that a Link session made', () => {
+    /** Painted and then cut to half its length at 120: two steps, the second of which changes nothing but lengths. */
+    function paintedAndCut(): Arrangement {
+      const arrangement = new Arrangement()
+      arrangement.commit([timed({ fixedLength: true }), stroke()], 'Paint')
+      arrangement.commit([timed({ fixedLength: true, durationSec: LENGTH / 4 }), stroke()], 'Trim')
+      return arrangement
+    }
+    const whole = timed({ fixedLength: true })
+    const cut = timed({ fixedLength: true, durationSec: LENGTH / 4 })
+
+    it('bring a stroke back as many beats long as it was, at the tempo the piece has now', () => {
+      const arrangement = paintedAndCut()
+      arrangement.setTempo(60, 'session')
+      expect(byId(arrangement, 'p')).toEqual(slower(cut, 2))
+
+      // The cut is taken back: the stroke was half the pulse then, which is twice as many seconds at 60.
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.bpm).toBe(60)
+      expect(byId(arrangement, 'p')).toEqual(slower(whole, 2))
+      // The document is brought in line: its clip is in seconds of the tempo the piece has now.
+      expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+        startSec: 6,
+        durationSec: LENGTH,
+        offsetSec: LENGTH / 2,
+        meta: { paint: { bpm: 60 } },
+      })
+      expect(arrangement.redo()).toBe(true)
+      expect(byId(arrangement, 'p')).toEqual(slower(cut, 2))
+      expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({ durationSec: LENGTH / 2, meta: { paint: { bpm: 60 } } })
+      // The rain beside it was never touched by any of it.
+      expect(byId(arrangement, 'a')).toEqual(stroke({ startSec: 6 }))
+    })
+
+    it('bring a stroke back whole when the step changed nothing it holds in seconds: its level, its row, its start', () => {
+      for (const change of [{ gainDb: -6 }, { row: 5 }, { muted: true }, { startSec: 8 }] as Partial<SampleRegion>[]) {
+        const arrangement = new Arrangement()
+        arrangement.commit([whole, stroke()], 'Paint')
+        arrangement.commit([{ ...whole, ...change }, stroke()], 'Edit')
+        arrangement.setTempo(60, 'session')
+        const edited = slower({ ...whole, ...change }, 2)
+        expect(byId(arrangement, 'p'), JSON.stringify(change)).toEqual(edited)
+        // Taken back, the stroke is what it was before the edit, as long in beats as it is now: nothing is stretched twice.
+        arrangement.undo()
+        expect(byId(arrangement, 'p'), JSON.stringify(change)).toEqual(slower(whole, 2))
+        expect(clipOf(arrangement, pulse.id, 'p'), JSON.stringify(change)).toMatchObject({
+          durationSec: LENGTH,
+          offsetSec: LENGTH / 2,
+          meta: { paint: { bpm: 60, fadeIn: LENGTH / 8, fadeOut: LENGTH / 4 } },
+        })
+        arrangement.redo()
+        expect(byId(arrangement, 'p'), JSON.stringify(change)).toEqual(edited)
+        // And back at the tempo it was all done at, it is as it was then.
+        arrangement.setTempo(120, 'session')
+        expect(byId(arrangement, 'p'), JSON.stringify(change)).toEqual({ ...whole, ...change })
+      }
+    })
+
+    it('bring a stroke back when only where it starts in its sound changed, or only a fade', () => {
+      for (const change of [{ offsetSec: LENGTH / 8 }, { fadeInSec: LENGTH / 32 }, { fadeOutSec: 0 }] as Partial<SampleRegion>[]) {
+        const arrangement = new Arrangement()
+        arrangement.commit([whole, stroke()], 'Paint')
+        arrangement.commit([{ ...whole, ...change }, stroke()], 'Edit')
+        arrangement.setTempo(60, 'session')
+        arrangement.undo()
+        expect(byId(arrangement, 'p'), JSON.stringify(change)).toEqual(slower(whole, 2))
+        arrangement.redo()
+        expect(byId(arrangement, 'p'), JSON.stringify(change)).toEqual(slower({ ...whole, ...change }, 2))
+      }
+    })
+
+    it('redo a step taken back before the tempo changed', () => {
+      const arrangement = paintedAndCut()
+      arrangement.undo()
+      expect(byId(arrangement, 'p')).toEqual(whole)
+      arrangement.setTempo(60, 'session')
+      expect(byId(arrangement, 'p')).toEqual(slower(whole, 2))
+      // The cut is made again: a quarter of the pulse at 120, which is twice as many seconds at 60.
+      expect(arrangement.redo()).toBe(true)
+      expect(byId(arrangement, 'p')).toEqual(slower(cut, 2))
+      expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({ durationSec: LENGTH / 2, meta: { paint: { bpm: 60 } } })
+      expect(arrangement.undo()).toBe(true)
+      expect(byId(arrangement, 'p')).toEqual(slower(whole, 2))
+    })
+
+    it('bring back a stroke that was painted, and one that was erased, at another tempo', () => {
+      const arrangement = paintedAndCut()
+      arrangement.commit([stroke()], 'Erase')
+      arrangement.setTempo(60, 'session')
+      expect(arrangement.strokes.map((each) => each.id)).toEqual(['a'])
+      // The erased stroke comes back as its clip was written at 120, and is read at 60.
+      arrangement.undo()
+      expect(byId(arrangement, 'p')).toEqual(slower(cut, 2))
+      expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({ durationSec: LENGTH / 2, meta: { paint: { bpm: 60 } } })
+      // All the way back to nothing, and forward again to the stroke as it was first painted.
+      arrangement.undo()
+      arrangement.undo()
+      expect(arrangement.strokes).toEqual([])
+      arrangement.redo()
+      expect(byId(arrangement, 'p')).toEqual(slower(whole, 2))
+      expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+    })
+
+    it('go the other way too: steps made at a slower tempo, taken back and made again at a faster one', () => {
+      const arrangement = new Arrangement()
+      arrangement.setTempo(60, 'session')
+      // Painted at 60, where the pulse is twice as long as it is written.
+      const wholeAt60 = slower(whole, 2)
+      const cutAt60 = slower(cut, 2)
+      arrangement.commit([wholeAt60], 'Paint')
+      // The page learns the sound's length when it is rendered at the tempo of the piece.
+      expect(sourceSec(arrangement, pulse.id)).toBe(2 * LENGTH)
+      arrangement.commit([cutAt60], 'Trim')
+      arrangement.setTempo(120, 'session')
+      expect(byId(arrangement, 'p')).toEqual(cut)
+      arrangement.undo()
+      expect(byId(arrangement, 'p')).toEqual(whole)
+      expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({ durationSec: LENGTH / 2, meta: { paint: { bpm: 120 } } })
+      arrangement.redo()
+      expect(byId(arrangement, 'p')).toEqual(cut)
+      arrangement.setTempo(60, 'session')
+      expect(byId(arrangement, 'p')).toEqual(cutAt60)
+    })
+
+    it('leave a stroke of a sound with no beat to it as long in seconds as the step it goes back to left it', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      arrangement.commit([stroke({ durationSec: 2 })], 'Trim')
+      arrangement.setTempo(60, 'session')
+      arrangement.undo()
+      expect(byId(arrangement, 'a')).toEqual(stroke({ startSec: 6 }))
+      arrangement.redo()
+      expect(byId(arrangement, 'a')).toEqual(stroke({ startSec: 6, durationSec: 2 }))
+    })
+  })
+
+  it('come back through a save at a tempo of its own exactly as they were', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([timed(), stroke()], 'Paint')
+    arrangement.setTempo(90)
+    // And one painted at 90, in seconds of 90.
+    const at90 = slower(timed({ id: 'q', startSec: 6 }), 120 / 90)
+    arrangement.commit([...arrangement.strokes, at90], 'Paint')
+    const strokes = arrangement.strokes
+    expect(byId(arrangement, 'q')).toEqual(at90)
+    const saved = arrangement.serialize()
+    setFieldTempo(DEFAULT_BPM)
+
+    const opened = new Arrangement(parseScore(saved))
+    expect(opened.bpm).toBe(90)
+    expect(opened.strokes).toEqual(strokes)
+    // Nothing needed fixing up on the way in, and it has nothing to undo.
+    expect(opened.serialize()).toBe(saved)
+    expect(opened.snapshot.canUndo).toBe(false)
+
+    // Put in the place of another piece, as the page opens a saved one, it is the same again.
+    setFieldTempo(DEFAULT_BPM)
+    const other = new Arrangement()
+    other.replace(parseScore(saved))
+    expect(other.strokes).toEqual(strokes)
+    expect(other.serialize()).toBe(saved)
+  })
+
+  it('read a clip that says no tempo exactly as it is written: every piece saved before sounds kept time', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([timed(), stroke()], 'Paint')
+    arrangement.setTempo(90)
+    const strokes = arrangement.strokes
+    // The piece as a build before this one would have saved it: no clip says which tempo its seconds are at.
+    const saved = JSON.parse(arrangement.serialize()) as Score
+    for (const each of saved.tracks) {
+      if (each.kind !== 'audio') continue
+      for (const clip of each.clips) {
+        const paint = clip.meta?.paint as JsonObject | undefined
+        if (paint) delete paint.bpm
+      }
+    }
+    expect(JSON.stringify(saved.tracks)).not.toContain('"bpm"')
+    setFieldTempo(DEFAULT_BPM)
+
+    const opened = new Arrangement(parseScore(JSON.stringify(saved)))
+    // Its seconds are taken as seconds of the tempo the piece has: nothing is stretched.
+    expect(opened.strokes).toEqual(strokes)
+    // From here on the pulse's clip says its tempo, and the rain's still says none.
+    expect(clipOf(opened, pulse.id, 'p').meta?.paint).toMatchObject({ bpm: 90 })
+    expect(clipOf(opened, 7, 'a').meta?.paint).not.toHaveProperty('bpm')
+    expect(opened.serialize()).toBe(arrangement.serialize())
+  })
+
+  it('leave a piece with none exactly as it was saved before sounds kept time, at any tempo', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke(), stroke({ id: 'b', startSec: 12, fadeInSec: 0.25 })], 'Paint')
+    arrangement.setTempo(90)
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', startSec: 20 })], 'Paint')
+    const saved = arrangement.serialize()
+    // The tempo of the piece is the document's own; no clip carries one.
+    expect(JSON.stringify(parseScore(saved).tracks)).not.toContain('"bpm"')
+    setFieldTempo(DEFAULT_BPM)
+    expect(new Arrangement(parseScore(saved)).serialize()).toBe(saved)
+  })
+
+  it('keep what a length drag cut off through a tempo change under it, as many beats long as it was', () => {
+    const arrangement = new Arrangement()
+    // The pulse at bar 8, past the four bars the piece is about to be cut to; the rain at bar 2.
+    arrangement.commit([timed({ startSec: 14 }), stroke()], 'Paint')
+    arrangement.beginGesture()
+    arrangement.setBars(4)
+    expect(arrangement.strokes.map((each) => each.id)).toEqual(['a'])
+    // A Link session moves the tempo while the end of the brace is held.
+    arrangement.setTempo(60)
+    arrangement.setBars(16)
+    arrangement.endGesture()
+    expect(byId(arrangement, 'p')).toEqual(slower(timed({ startSec: 14 }), 2))
+    expect(byId(arrangement, 'a')).toEqual(stroke({ startSec: 6 }))
+    expect(clipOf(arrangement, pulse.id, 'p').loop ?? false).toBe(false)
+  })
+})
+
+describe('a stroke that takes chords in turn', () => {
+  const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 3) ?? FACTORY_SAMPLES[0]
+  const [one, two, three] = chordMoves(bank.sound)
+  const variant = variantSampleId(bank.sound, 471, { pattern: 35, touch: 25 })
+  const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
+  const laid = (overrides: Partial<SampleRegion> = {}) =>
+    stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
+  const chords = { steps: [0, one, two], every: 4 }
+  const onChord = (step: number, of?: number) => String(variantOnChord(bank.id, of, step))
+
+  function painted(strokes: SampleRegion[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.commit(strokes, 'Paint')
+    return arrangement
+  }
+
+  it('stays one clip on its sound\u2019s track, which names the audio of each chord and has a source for each', () => {
+    const arrangement = painted([laid({ id: 'plain' }), laid({ id: 'turning', startSec: 8, chords })])
+    const [plain, turning] = track(arrangement.score, bank.id).clips
+    expect('turns' in plain).toBe(false)
+    expect((plain.meta?.paint as JsonObject).chords).toBeUndefined()
+    expect(turning.sourceId).toBe(String(bank.id))
+    expect(turning.turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 })
+    expect((turning.meta?.paint as JsonObject).chords).toEqual(chords)
+    // One track, one sound on the mixer: a chord is not a sound of its own.
+    expect(arrangement.score.tracks.filter((each) => each.kind === 'audio' && each.clips.length > 0)).toHaveLength(1)
+    const sources = arrangement.score.sources.filter((source) => [onChord(one), onChord(two)].includes(source.id))
+    expect(sources.map((source) => source.url)).toEqual([`${bank.url}~1~0-0-0-0~${one}`, `${bank.url}~1~0-0-0-0~${two}`])
+    for (const source of sources) expect(source.meta).toEqual({ of: bank.id })
+    expect(arrangement.strokes.map((each) => each.chords)).toEqual([undefined, chords])
+  })
+
+  it('is given chords, other chords and none by an edit: one step back each, and the clip is the same clip', () => {
+    const arrangement = painted([laid({ id: 'a' })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    arrangement.commit([laid({ id: 'a', chords })], 'Set chords')
+    expect(clipOf().id).toBe('a')
+    expect(clipOf().turns?.sourceIds).toHaveLength(3)
+    // How long a chord lasts, and which chords: the turns follow the paint.
+    arrangement.commit([laid({ id: 'a', chords: { steps: [0, one, two], every: 2 } })], 'Set chords')
+    expect(clipOf().turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 2 })
+    arrangement.commit([laid({ id: 'a', chords: { steps: [three, 0], every: 1 } })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(three))
+    expect(clipOf().turns).toEqual({ sourceIds: [onChord(three), String(bank.id)] })
+    expect(arrangement.score.sources.map((source) => source.id)).toContain(onChord(three))
+    // Held on one chord it plays that chord's audio and takes no turns.
+    arrangement.commit([laid({ id: 'a', chords: { steps: [two], every: 1 } })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect('turns' in clipOf()).toBe(false)
+    expect(arrangement.strokes[0].chords).toEqual({ steps: [two], every: 1 })
+    arrangement.commit([laid({ id: 'a' })], 'Take chords off')
+    expect(clipOf().sourceId).toBe(String(bank.id))
+    expect('turns' in clipOf()).toBe(false)
+    expect((clipOf().meta?.paint as JsonObject).chords).toBeUndefined()
+    expect(arrangement.strokes).toEqual([laid({ id: 'a' })])
+    // Back through every step, and forward again.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].chords).toEqual({ steps: [two], every: 1 })
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].chords).toEqual({ steps: [three, 0], every: 1 })
+    expect(clipOf().turns).toEqual({ sourceIds: [onChord(three), String(bank.id)] })
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].chords).toEqual(chords)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a' })])
+    expect('turns' in clipOf()).toBe(false)
+    expect(arrangement.redo()).toBe(true)
+    expect(clipOf().turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 })
+  })
+
+  it('that varies plays its variant on each chord, and keeps its chords when it is given another variant', () => {
+    const arrangement = painted([laid({ id: 'a', variant, chords })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    expect(clipOf().turns?.sourceIds).toEqual([onChord(0, variant), onChord(one, variant), onChord(two, variant)])
+    expect(clipOf().sourceId).toBe(onChord(0, variant))
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', variant, chords })])
+    const other = variantSampleId(bank.sound, 9, { speed: 60, pattern: 30 })
+    arrangement.commit([laid({ id: 'a', variant: other, chords })], 'Again')
+    expect(clipOf().turns?.sourceIds).toEqual([onChord(0, other), onChord(one, other), onChord(two, other)])
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', variant: other, chords })])
+    for (const id of strokeAudioIds(arrangement.strokes[0])) expect(arrangement.score.sources.map((source) => source.id)).toContain(String(id))
+  })
+
+  it('comes back through a save exactly as it was, saved on its sound with no turns and no source for a chord', () => {
+    const strokes = [
+      laid({ id: 'a', chords }),
+      laid({ id: 'b', startSec: 8, variant, chords: { steps: [one, 0], every: 2 } }),
+      laid({ id: 'c', startSec: 16, chords: { steps: [two], every: 1 } }),
+      laid({ id: 'd', startSec: 24, variant }),
+      laid({ id: 'e', startSec: 32 }),
+    ]
+    const arrangement = painted(strokes)
+    expect(arrangement.strokes).toEqual(strokes)
+    const text = arrangement.serialize()
+    const saved = parseScore(text)
+    expect(saved.sources.map((source) => source.id)).toEqual([String(bank.id)])
+    expect(text).not.toContain('"turns"')
+    expect(track(saved, bank.id).clips.map((clip) => [clip.id, clip.sourceId, (clip.meta?.paint as JsonObject).variant, (clip.meta?.paint as JsonObject).chords])).toEqual([
+      ['a', String(bank.id), undefined, chords],
+      ['b', String(bank.id), String(variant), { steps: [one, 0], every: 2 }],
+      ['c', String(bank.id), undefined, { steps: [two], every: 1 }],
+      ['d', String(bank.id), String(variant), undefined],
+      ['e', String(bank.id), undefined, undefined],
+    ])
+    const restored = new Arrangement(parseScore(text))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.score).toEqual(arrangement.score)
+    expect(restored.serialize()).toBe(text)
+    // And put in place of another piece, as a saved session opened is.
+    const opened = painted([laid({ id: 'z' })])
+    opened.replace(parseScore(text))
+    expect(opened.strokes).toEqual(strokes)
+    expect(opened.serialize()).toBe(text)
+    // A piece saved as the document holds it opens the same, and is saved on its sound.
+    const held = new Arrangement(parseScore(serializeScore(arrangement.score)))
+    expect(held.strokes).toEqual(strokes)
+    expect(held.serialize()).toBe(text)
+  })
+
+  it('is a stroke of its sound, or of its variant, to a build from before there were chords', () => {
+    const saved = parseScore(
+      painted([laid({ id: 'a', chords }), laid({ id: 'b', startSec: 8, variant, chords: { steps: [one, 0], every: 2 } })]).serialize(),
+    )
+    // Such a build reads a stroke by the words of the paint it knows: without the chords they say what they said before.
+    const plain = parseScore(painted([laid({ id: 'a' }), laid({ id: 'b', startSec: 8, variant })]).serialize())
+    const without = (score: Score) =>
+      track(score, bank.id).clips.map((clip) => {
+        const { chords: _, ...paint } = clip.meta?.paint as JsonObject
+        return { ...clip, meta: { ...clip.meta, paint } }
+      })
+    expect(without(saved)).toEqual(track(plain, bank.id).clips)
+    expect(saved.sources).toEqual(plain.sources)
+    // And the piece it saves again has lost nothing but the chords it never read.
+    expect(new Arrangement(plain).strokes).toEqual([laid({ id: 'a' }), laid({ id: 'b', startSec: 8, variant })])
+  })
+
+  it('reads no chords on a stroke of what is no factory sound, and none it cannot keep', () => {
+    const take = new Arrangement()
+    take.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    take.commit([{ ...stroke({ id: 'r' }), chords }], 'Paint')
+    expect('turns' in track(take.score, 7).clips[0]).toBe(false)
+    expect(take.strokes[0].chords).toBeUndefined()
+    const saved = JSON.parse(painted([laid({ id: 'a', chords })]).serialize())
+    for (const odd of [null, 4, [], { steps: [] }, { steps: ['a', 1] }]) {
+      ;(track(saved, bank.id).clips[0].meta?.paint as JsonObject).chords = odd as never
+      const opened = new Arrangement(parseScore(saved))
+      expect(opened.strokes, JSON.stringify(odd)).toEqual([laid({ id: 'a' })])
+      expect(opened.score.sources.map((source) => source.id)).toEqual([String(bank.id)])
+    }
+    // Steps out of reach are kept inside it, as the stroke would keep them.
+    ;(track(saved, bank.id).clips[0].meta?.paint as JsonObject).chords = { steps: [0, 40], every: 500 }
+    expect(new Arrangement(parseScore(saved)).strokes[0].chords).toEqual({ steps: [0, 3], every: 64 })
+  })
+
+  it('of a sound that keeps time keeps its chords across a tempo change, and the audio of each chord is as long as the sound is there', () => {
+    const pulse = FACTORY_SAMPLES.find((each) => each.sound.bpm !== undefined && !each.sound.kit && chordMoves(each.sound).length >= 2)!
+    const [up, down] = chordMoves(pulse.sound)
+    const LENGTH = pulse.sound.durationSec
+    const turns = { steps: [0, up, down], every: 2 }
+    const arrangement = new Arrangement()
+    arrangement.ensureSound({ sampleId: pulse.id, name: pulse.name, url: pulse.url })
+    // Twice round the pulse, from the top of the piece.
+    arrangement.commit(
+      [stroke({ sampleId: pulse.id, name: pulse.name, url: pulse.url, id: 'p', startSec: 0, sourceDurationSec: LENGTH, offsetSec: 0, durationSec: 2 * LENGTH, chords: turns })],
+      'Paint',
+    )
+    const ids = [String(pulse.id), String(variantOnChord(pulse.id, undefined, up)), String(variantOnChord(pulse.id, undefined, down))]
+    const lengths = () => ids.map((id) => arrangement.score.sources.find((source) => source.id === id)?.durationSec)
+    const clipOf = () => track(arrangement.score, pulse.id).clips[0]
+    expect(lengths()).toEqual([LENGTH, LENGTH, LENGTH])
+    expect(clipOf().turns).toEqual({ sourceIds: ids, every: 2 })
+    const saved = arrangement.serialize()
+
+    arrangement.setTempo(60)
+    // The same chords in the same turns, twice round a sound that is twice as long, and every chord's audio with it.
+    expect(clipOf().turns).toEqual({ sourceIds: ids, every: 2 })
+    expect(clipOf()).toMatchObject({ durationSec: 4 * LENGTH, loop: true, loopEndSec: 2 * LENGTH, meta: { paint: { bpm: 60, chords: turns } } })
+    expect(lengths()).toEqual([2 * LENGTH, 2 * LENGTH, 2 * LENGTH])
+    expect(arrangement.strokes[0]).toMatchObject({ chords: turns, durationSec: 4 * LENGTH, sourceDurationSec: 2 * LENGTH })
+
+    arrangement.setTempo(120)
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('leaves a piece with none exactly as it was saved before there were chords', () => {
+    const arrangement = painted([laid({ id: 'a' }), laid({ id: 'b', startSec: 8 })])
+    const saved = arrangement.serialize()
+    expect(saved).not.toContain('chords":{"steps')
+    expect(saved).not.toContain('"turns"')
+    expect(saved).toBe(serializeScore(arrangement.score))
+    expect(arrangement.strokes.every((each) => !('chords' in each))).toBe(true)
+  })
+})
+
+describe('a stroke that stays on a pass', () => {
+  const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 3) ?? FACTORY_SAMPLES[0]
+  const [one, two] = chordMoves(bank.sound)
+  const variant = variantSampleId(bank.sound, 471, { pattern: 35, touch: 25 })
+  const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
+  const laid = (overrides: Partial<SampleRegion> = {}) =>
+    stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
+  const chords = { steps: [0, one, two], every: 4 }
+  const onChord = (step: number, of?: number) => String(variantOnChord(bank.id, of, step))
+  const paintOf = (clip: { meta?: JsonObject }) => clip.meta?.paint as JsonObject
+
+  function painted(strokes: SampleRegion[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    arrangement.commit(strokes, 'Paint')
+    return arrangement
+  }
+
+  it('is held as a clip that plays the kept pass alone: its audio, no turns and no chance, with its chance in its paint', () => {
+    // Pass 5 is on the second chord, pass 9 on the third.
+    const arrangement = painted([
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ])
+    const [a, b] = track(arrangement.score, bank.id).clips
+    expect(a.sourceId).toBe(onChord(one))
+    expect('turns' in a).toBe(false)
+    expect(paintOf(a)).toMatchObject({ chords, stay: 5 })
+    expect('chance' in paintOf(a)).toBe(false)
+    expect(b.sourceId).toBe(onChord(two, variant))
+    expect('turns' in b).toBe(false)
+    expect('chance' in b).toBe(false)
+    expect(paintOf(b)).toMatchObject({ chords, stay: 9, chance: 0.5 })
+    // A stroke of a take that is left to chance: it has one audio, and now sounds on every pass.
+    const [r] = track(arrangement.score, 7).clips
+    expect(r.sourceId).toBe('7')
+    expect('chance' in r).toBe(false)
+    expect(paintOf(r)).toMatchObject({ stay: 0, chance: 0.25 })
+    // The strokes are what was laid, their chance and their chords with them.
+    expect(arrangement.strokes).toEqual([
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ])
+    // The piece has a source for the audio each plays, and none for the chords they would take in turn.
+    const sources = arrangement.score.sources.map((each) => each.id)
+    expect(sources).toEqual(expect.arrayContaining([onChord(one), onChord(two, variant)]))
+    expect(sources).not.toContain(onChord(two))
+    expect(sources).not.toContain(onChord(one, variant))
+  })
+
+  it('is kept, kept elsewhere and let move by an edit: one step back each, and the clip is the same clip', () => {
+    const arrangement = painted([laid({ id: 'a', chords, chance: 0.5 })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    const moving = { sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 }
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().chance).toBe(0.5)
+    const steps = arrangement.undoSteps.length
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 5 })], 'Stay')
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    expect(clipOf().id).toBe('a')
+    expect(clipOf().sourceId).toBe(onChord(one))
+    expect(clipOf().turns).toBeUndefined()
+    // Every pass: the engine is told no chance, or that of every pass.
+    expect(clipOf().chance ?? 1).toBe(1)
+    // The same again is no step.
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 5 })], 'Stay')
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 9 })], 'Stay')
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect(arrangement.strokes[0].stay).toBe(9)
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5 })], 'Let it move')
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().sourceId).toBe(String(bank.id))
+    expect(clipOf().chance).toBe(0.5)
+    expect('stay' in paintOf(clipOf())).toBe(false)
+    expect('chance' in paintOf(clipOf())).toBe(false)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+    // Back through every step, and forward again.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].stay).toBe(9)
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect(clipOf().turns).toBeUndefined()
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', chords, chance: 0.5, stay: 5 }))
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().chance).toBe(0.5)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes[0].stay).toBe(5)
+    expect(clipOf().sourceId).toBe(onChord(one))
+  })
+
+  it('keeps its stay through another variant and other chords, and loses it once nothing about it moves', () => {
+    const arrangement = painted([laid({ id: 'a', chords, stay: 5 })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    arrangement.commit([laid({ id: 'a', variant, chords, stay: 5 })], 'Again')
+    expect(clipOf().sourceId).toBe(onChord(one, variant))
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', variant, chords, stay: 5 }))
+    // Other chords: the pass kept is on whatever chord those have there.
+    arrangement.commit([laid({ id: 'a', variant, chords: { steps: [two, 0], every: 4 }, stay: 5 })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(0, variant))
+    expect(arrangement.strokes[0].stay).toBe(5)
+    // Held on one chord it has no pass to stay on: the word goes with the edit.
+    arrangement.commit([laid({ id: 'a', variant, chords: { steps: [two], every: 1 }, stay: 5 })], 'Set chords')
+    expect('stay' in paintOf(clipOf())).toBe(false)
+    expect('stay' in arrangement.strokes[0]).toBe(false)
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', variant, chords: { steps: [two], every: 1 } }))
+    // And a stroke left to chance alone, once it is asked to sound on every pass.
+    const take = painted([stroke({ id: 'r', chance: 0.25, stay: 0 })])
+    take.commit([stroke({ id: 'r', chance: 1, stay: 0 })], 'Chance')
+    expect(take.strokes).toEqual([stroke({ id: 'r' })])
+    expect(Object.keys(paintOf(track(take.score, 7).clips[0])).sort()).toEqual(['row', 'rows', 'z'])
+    // A stroke that never moved takes no stay at all.
+    const still = painted([stroke({ id: 'r', stay: 3 }), laid({ id: 'a', stay: 3 })])
+    expect(still.strokes).toEqual([laid({ id: 'a' }), stroke({ id: 'r' })])
+    expect(still.serialize()).not.toContain('"stay"')
+  })
+
+  it('is saved as the stroke that moves and one word more, and comes back through a save exactly as it was', () => {
+    const strokes = [
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      laid({ id: 'c', startSec: 16, chance: 0.75, stay: 0 }),
+      laid({ id: 'd', startSec: 24, chords }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ]
+    const arrangement = painted(strokes)
+    expect(arrangement.strokes).toEqual(strokes)
+    const text = arrangement.serialize()
+    const saved = parseScore(text)
+    // Every clip on its sound, with its chance, no turns, and no source for a chord.
+    expect(saved.sources.map((source) => source.id).sort()).toEqual(['7', String(bank.id)].sort())
+    expect(text).not.toContain('"turns"')
+    expect(track(saved, bank.id).clips.map((clip) => [clip.id, clip.sourceId, clip.chance, paintOf(clip).variant, paintOf(clip).chords, paintOf(clip).stay])).toEqual([
+      ['a', String(bank.id), undefined, undefined, chords, 5],
+      ['b', String(bank.id), 0.5, String(variant), chords, 9],
+      ['c', String(bank.id), 0.75, undefined, undefined, 0],
+      ['d', String(bank.id), undefined, undefined, chords, undefined],
+    ])
+    expect(track(saved, 7).clips.map((clip) => [clip.sourceId, clip.chance, paintOf(clip).stay])).toEqual([['7', 0.25, 0]])
+    // The chance is the clip's in a saved piece, never the paint's.
+    for (const each of [...track(saved, bank.id).clips, ...track(saved, 7).clips]) expect('chance' in paintOf(each)).toBe(false)
+    const restored = new Arrangement(parseScore(text))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.score).toEqual(arrangement.score)
+    expect(restored.serialize()).toBe(text)
+    // And put in place of another piece, as a saved session opened is.
+    const opened = painted([laid({ id: 'z' })])
+    opened.replace(parseScore(text))
+    expect(opened.strokes).toEqual(strokes)
+    expect(opened.serialize()).toBe(text)
+    // A piece saved as the document holds it opens the same, and is saved the same.
+    const held = new Arrangement(parseScore(serializeScore(arrangement.score)))
+    expect(held.strokes).toEqual(strokes)
+    expect(held.score).toEqual(arrangement.score)
+    expect(held.serialize()).toBe(text)
+  })
+
+  it('is the stroke as it moves to a build from before there was Stay', () => {
+    const kept = [
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      laid({ id: 'c', startSec: 16, chance: 0.75, stay: 0 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ]
+    const free = kept.map(({ stay: _stay, ...each }) => each)
+    const saved = parseScore(painted(kept).serialize())
+    // Such a build reads a stroke by the words it knows: without the one it does not, the piece is the one saved with no Stay.
+    const plain = parseScore(painted(free).serialize())
+    const without = (score: Score, sampleId: number) =>
+      track(score, sampleId).clips.map((clip) => {
+        const { stay: _, ...paint } = paintOf(clip)
+        return { ...clip, meta: { ...clip.meta, paint } }
+      })
+    expect(without(saved, bank.id)).toEqual(track(plain, bank.id).clips)
+    expect(without(saved, 7)).toEqual(track(plain, 7).clips)
+    expect(saved.sources).toEqual(plain.sources)
+    // And the piece it saves again has lost nothing but the word it never read: the strokes move, with their chance.
+    expect(new Arrangement(plain).strokes).toEqual(free)
+  })
+
+  it('reads a pass it cannot keep as none, and leaves the stroke as it moves', () => {
+    const saved = JSON.parse(painted([laid({ id: 'a', chords, chance: 0.5, stay: 5 })]).serialize())
+    const clip = track(saved, bank.id).clips[0]
+    for (const odd of [null, -1, 1.5, '5', [], {}]) {
+      ;(clip.meta?.paint as JsonObject).stay = odd as never
+      const opened = new Arrangement(parseScore(saved))
+      expect(opened.strokes, JSON.stringify(odd)).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+      const read = track(opened.score, bank.id).clips[0]
+      expect(read.turns?.sourceIds).toHaveLength(3)
+      expect(read.chance).toBe(0.5)
+    }
+    // A pass far past the round is on the chord that pass is on.
+    ;(clip.meta?.paint as JsonObject).stay = 4 + 12 * 50
+    const far = new Arrangement(parseScore(saved))
+    expect(track(far.score, bank.id).clips[0].sourceId).toBe(onChord(one))
+    expect(far.strokes[0].chance).toBe(0.5)
+  })
+
+  it('leaves a piece with none exactly as it was saved before there was Stay', () => {
+    const arrangement = painted([
+      laid({ id: 'a', chords }),
+      laid({ id: 'b', startSec: 8, variant, chance: 0.5 }),
+      laid({ id: 'c', startSec: 16 }),
+      stroke({ id: 'r', chance: 0.25 }),
+    ])
+    const saved = arrangement.serialize()
+    expect(saved).not.toContain('"stay"')
+    // A chance is the clip's own word, as it was: no paint says one.
+    for (const each of [...track(parseScore(saved), bank.id).clips, ...track(parseScore(saved), 7).clips]) expect('chance' in paintOf(each)).toBe(false)
+    expect(track(parseScore(saved), bank.id).clips[1].chance).toBe(0.5)
+    expect(arrangement.strokes.every((each) => !('stay' in each))).toBe(true)
+    // Read and written again it is the same text.
+    expect(new Arrangement(parseScore(saved)).serialize()).toBe(saved)
+  })
+})
+
+describe('how the piece is read, and its time signature', () => {
+  afterEach(() => {
+    // The signature first: the bars are counted in bars of it.
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldGrid(defaultGrid())
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const THREE_FOUR: TimeSignature = { beats: 3, unit: 4 }
+
+  /** A stroke per start time, each 4 s of one sound. */
+  function painted(...starts: number[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      starts.map((startSec, index) => stroke({ id: `s${index}`, startSec })),
+      'Paint',
+    )
+    return arrangement
+  }
+  const spans = (arrangement: Arrangement) =>
+    arrangement.strokes.map((kept) => [kept.startSec, kept.durationSec])
+  /** Everything of the piece that sounds, and how long it is. */
+  const sounding = (arrangement: Arrangement) => ({
+    bpm: arrangement.bpm,
+    bars: arrangement.bars,
+    loop: arrangement.score.transport.loop,
+    fieldSec: LOOP_LENGTH_SEC,
+    strokes: arrangement.strokes,
+    markers: arrangement.snapshot.markers,
+    tracks: arrangement.score.tracks,
+    lanes: arrangement.score.lanes,
+  })
+
+  it('is by time and in four four until it is told otherwise, and is saved with no word of either', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.snapshot.time).toBe(arrangement.time)
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    // An ordinary edit or two later it still says nothing of how it is read.
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setBars(24)
+    arrangement.setTempo(96)
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(parseScore(arrangement.serialize()).meta).not.toHaveProperty('time')
+    expect(arrangement.serialize()).not.toContain('"time"')
+  })
+
+  it('read by tempo and then by time again, is saved exactly as it was before', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    const saved = arrangement.serialize()
+
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.score.meta?.time).toEqual({ by: 'bpm' })
+    expect(arrangement.serialize()).not.toBe(saved)
+    expect(parseScore(arrangement.serialize()).meta?.time).toEqual({ by: 'bpm' })
+
+    arrangement.setTimeBase('time')
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('is saved exactly as it was when the change is undone, of the reading and of the signature', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    const saved = arrangement.serialize()
+
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.serialize()).toBe(saved)
+
+    arrangement.setSignature(THREE_FOUR, 'bpm')
+    expect(arrangement.serialize()).not.toBe(saved)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.serialize()).toBe(saved)
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(arrangement.score.meta).not.toHaveProperty('length')
+  })
+
+  it('is read by tempo in one undo step that changes nothing that sounds', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    arrangement.setBars(24)
+    arrangement.setTempo(60)
+    const before = sounding(arrangement)
+    expect(before).toMatchObject({ bpm: 60, bars: 24, fieldSec: 96 })
+    const steps = arrangement.undoSteps.length
+
+    expect(arrangement.setTimeBase('bpm')).toBe('bpm')
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(TIME_BASE).toBe('bpm')
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Read the piece in bars')
+    // The tempo, the bars, the loop and every stroke, marker, clip and lane are what they were.
+    expect(sounding(arrangement)).toEqual(before)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 24 })
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time.by).toBe('time')
+    expect(TIME_BASE).toBe('time')
+    expect(sounding(arrangement)).toEqual(before)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.time.by).toBe('bpm')
+    expect(TIME_BASE).toBe('bpm')
+
+    // And back by time, a step of its own.
+    expect(arrangement.setTimeBase('time')).toBe('time')
+    expect(arrangement.undoSteps).toHaveLength(steps + 2)
+    expect(arrangement.undoLabel).toBe('Read the piece in seconds')
+    expect(sounding(arrangement)).toEqual(before)
+  })
+
+  it('adds no step when it is told to be read the way it already is, or a way there is none of', () => {
+    const arrangement = painted(3)
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setTimeBase('time')).toBe('time')
+    expect(arrangement.setTimeBase('bars' as TimeBase)).toBe('time')
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(listener).not.toHaveBeenCalled()
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.setTimeBase('bpm')).toBe('bpm')
+    expect(arrangement.setTimeBase('bars' as TimeBase)).toBe('bpm')
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
+  it('keeps its sixteen bars in three four when nothing is painted: 24 seconds at 120, and one undo brings four four back', () => {
+    const arrangement = new Arrangement()
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature(THREE_FOUR)).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.snapshot.bars).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 24 })
+    // The field is read in the new bars at once.
+    expect(SIGNATURE).toEqual({ beats: 3, unit: 4 })
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(FIELD_BARS).toBe(16)
+    expect(FIELD_BEATS).toBe(48)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+    // Written so a build from before signatures comes to the same 24 s: twelve bars of four.
+    expect(arrangement.score.meta?.length).toEqual({ bars: 12 })
+    expect(arrangement.score.meta?.time).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Change time signature')
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(FIELD_BEATS).toBe(64)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.time.signature).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.bars).toBe(16)
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+  })
+
+  it('keeps its count of bars where that cuts nothing off', () => {
+    // The last stroke ends at 24 s, beat 48: just what sixteen bars of three hold.
+    const arrangement = painted(3, 20)
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+    // Longer bars leave room to spare: sixteen of six beats are 48 s.
+    arrangement.setSignature({ beats: 12, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 24 })
+    // And back in four four it is the sixteen bars it started as.
+    arrangement.setSignature({ beats: 4, unit: 4 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 16 })
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+  })
+
+  it('takes as many bars as hold what is painted, where its own count of them would end sooner', () => {
+    // The last stroke ends at 30 s, beat 60: twenty bars of three, where sixteen hold only 48 beats.
+    const arrangement = painted(3, 26)
+    const steps = arrangement.undoSteps.length
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(20)
+    expect(FIELD_BARS).toBe(20)
+    expect(LOOP_LENGTH_SEC).toBe(30)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 30 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 15 })
+    // Every stroke stays where it is and as long as it is.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [26, 4],
+    ])
+    // The signature and the length are the one step.
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [26, 4],
+    ])
+  })
+
+  it('takes a bar more for a stroke that ends part of the way into one', () => {
+    // Ends at 25 s, beat 50: sixteen bars of three and two beats, so seventeen.
+    const arrangement = painted(21)
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(17)
+    expect(LOOP_LENGTH_SEC).toBe(25.5)
+    expect(spans(arrangement)).toEqual([[21, 4]])
+  })
+
+  it('counts a marker as it counts a stroke', () => {
+    const arrangement = new Arrangement()
+    // At 28 s, beat 56: in the nineteenth bar of three.
+    arrangement.setMarkers([{ id: 'm1', sec: 28, name: 'Late' }], 'Set marker')
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(19)
+    expect(LOOP_LENGTH_SEC).toBe(28.5)
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 28, name: 'Late' }])
+  })
+
+  it('takes the signature and the reading in one undo step when it is handed both', () => {
+    const arrangement = painted(3)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature(THREE_FOUR, 'bpm')).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.score.meta?.time).toEqual({ by: 'bpm', beats: 3, unit: 4 })
+    expect(TIME_BASE).toBe('bpm')
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+  })
+
+  it('keeps how it is read when it is handed a signature alone', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTimeBase('bpm')
+    arrangement.setSignature({ beats: 6, unit: 8 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 6, unit: 8 } })
+    arrangement.setSignature({ beats: 5, unit: 4 }, 'time')
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 5, unit: 4 } })
+    expect(arrangement.score.meta?.time).toEqual({ beats: 5, unit: 4 })
+  })
+
+  it('only changes how it is read when it is handed the signature it has', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    const before = sounding(arrangement)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Read the piece in bars')
+    expect(sounding(arrangement)).toEqual(before)
+    // The signature and the reading it has: no step at all.
+    arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')
+    arrangement.setSignature({ beats: 3, unit: 4 })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
+  it('changes nothing for a signature the field cannot be in, not even how it is read', () => {
+    const arrangement = painted(3)
+    const saved = arrangement.serialize()
+    const steps = arrangement.undoSteps.length
+    for (const signature of [
+      { beats: 0, unit: 4 },
+      { beats: 3, unit: 3 },
+      { beats: 3.5, unit: 4 },
+      { beats: 33, unit: 16 },
+      { beats: 17, unit: 4 },
+    ]) {
+      expect(arrangement.setSignature(signature, 'bpm')).toEqual({ beats: 4, unit: 4 })
+    }
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(arrangement.serialize()).toBe(saved)
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(TIME_BASE).toBe('time')
+  })
+
+  it('is made longer and shorter in bars of its signature, up to the most of them it can hold', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setSignature(THREE_FOUR)
+    // Eight bars of three are 12 s: the stroke at 14 starts past the end.
+    expect(arrangement.setBars(8)).toBe(8)
+    expect(LOOP_LENGTH_SEC).toBe(12)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 6 })
+    expect(spans(arrangement)).toEqual([[3, 4]])
+    // 341 bars of three are 1023 beats: 511.5 s at 120.
+    expect(arrangement.setBars(1000)).toBe(341)
+    expect(arrangement.bars).toBe(341)
+    expect(FIELD_BARS).toBe(341)
+    expect(LOOP_LENGTH_SEC).toBe(511.5)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 255.75 })
+    expect(arrangement.setBars(0)).toBe(1)
+    expect(LOOP_LENGTH_SEC).toBe(1.5)
+  })
+
+  it('does not duplicate a piece in three four past the 341 bars it can hold', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.setBars(171)
+    const steps = arrangement.undoSteps.length
+    // Twice 171 is one bar too many.
+    expect(arrangement.duplicateBars()).toBe(false)
+    expect(arrangement.bars).toBe(171)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    arrangement.setBars(170)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(340)
+    expect(LOOP_LENGTH_SEC).toBe(510)
+    // The copy stands one length of the piece later: 170 bars of three are 255 s.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [258, 4],
+    ])
+    expect(arrangement.duplicateBars()).toBe(false)
+  })
+
+  it('duplicates a piece in four four that one in three four could not: its bars are counted, not the field’s before', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(128)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    expect(arrangement.duplicateBars()).toBe(false)
+  })
+
+  it('is cut only where it is already as long as a piece can be', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(256)
+    // The last four of its 512 seconds.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'late', startSec: 508 })], 'Paint')
+    const steps = arrangement.undoSteps.length
+    // 256 bars of six beats would be 1536 beats; a piece holds 1024, so 170 bars: 510 s.
+    arrangement.setSignature({ beats: 12, unit: 8 })
+    expect(arrangement.bars).toBe(170)
+    expect(LOOP_LENGTH_SEC).toBe(510)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [508, 2],
+    ])
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [508, 4],
+    ])
+  })
+
+  it('keeps its bars of three when the tempo changes, with every stroke on its beat', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.setTempo(60)
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.time.signature).toEqual({ beats: 3, unit: 4 })
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 48 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 12 })
+    // Beat 6 is at 6 s now.
+    expect(spans(arrangement)).toEqual([[6, 4]])
+  })
+
+  it('hands the same snapshot entry back until how it is read or its signature changes', () => {
+    const arrangement = new Arrangement()
+    arrangement.setSignature(THREE_FOUR, 'bpm')
+    const time = arrangement.snapshot.time
+    expect(arrangement.time).toBe(time)
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setBars(8)
+    arrangement.setTempo(96)
+    arrangement.setMarkers([{ id: 'm1', sec: 2, name: '' }], 'Set marker')
+    expect(arrangement.snapshot.time).toBe(time)
+    arrangement.setTimeBase('time')
+    expect(arrangement.snapshot.time).not.toBe(time)
+    expect(arrangement.snapshot.time).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    // Back as it was, the entry is the one that came with the change.
+    arrangement.undo()
+    expect(arrangement.snapshot.time).toEqual(time)
+  })
+
+  it('gives a new snapshot when only how the piece is read changed', () => {
+    const arrangement = new Arrangement()
+    const before = arrangement.snapshot
+    arrangement.setTimeBase('bpm')
+    const after = arrangement.snapshot
+    expect(after).not.toBe(before)
+    expect(after.time).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(after.strokes).toBe(before.strokes)
+    expect(after.bars).toBe(before.bars)
+    expect(after.bpm).toBe(before.bpm)
+  })
+
+  it('is saved with the piece and read back by whoever opens it', () => {
+    const other = painted(3)
+    other.setSignature(THREE_FOUR, 'bpm')
+    other.setBars(20)
+    const saved = parseScore(other.serialize())
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+
+    const reopened = new Arrangement(saved)
+    expect(reopened.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(reopened.bars).toBe(20)
+    expect(TIME_BASE).toBe('bpm')
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(FIELD_BARS).toBe(20)
+    expect(LOOP_LENGTH_SEC).toBe(30)
+    expect(spans(reopened)).toEqual([[3, 4]])
+    // Opening it wrote nothing: it is saved as it was.
+    expect(reopened.serialize()).toBe(other.serialize())
+
+    // Another piece put in its place is read by time, in four four.
+    reopened.replace()
+    expect(reopened.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(reopened.bars).toBe(16)
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(reopened.score.transport.loop).toMatchObject({ lengthSec: 32 })
+  })
+
+  it('tells whoever listens after the field already has the new bars', () => {
+    const arrangement = painted(3)
+    const seen: [number, number][] = []
+    arrangement.onChange(() => seen.push([BEATS_PER_BAR, LOOP_LENGTH_SEC]))
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.undo()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen[0]).toEqual([3, 24])
+    expect(seen[seen.length - 1]).toEqual([4, 32])
+  })
+
+  it('takes a bar more for a marker that would stand on the new end, where a marker never stands', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([{ id: 'm1', sec: 24, name: 'Out' }], 'Set marker')
+    arrangement.setSignature(THREE_FOUR)
+    // Sixteen bars of three end at 24 s, on the marker: seventeen have it inside them.
+    expect(arrangement.bars).toBe(17)
+    expect(LOOP_LENGTH_SEC).toBe(25.5)
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+    // Saved and opened again it is on the same beat.
+    const saved = parseScore(arrangement.serialize())
+    expect(new Arrangement(saved).snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+
+    arrangement.undo()
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.time.signature).toEqual({ beats: 4, unit: 4 })
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+  })
+
+  it('keeps its bars for a marker that is inside them, and takes as many as hold one further on', () => {
+    const inside = new Arrangement()
+    inside.setMarkers([{ id: 'm1', sec: 23.5, name: '' }], 'Set marker')
+    inside.setSignature(THREE_FOUR)
+    expect(inside.bars).toBe(16)
+
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+    const further = new Arrangement()
+    further.setMarkers([{ id: 'm1', sec: 30, name: '' }], 'Set marker')
+    further.setSignature(THREE_FOUR)
+    // Beat 60 is the first of bar 21.
+    expect(further.bars).toBe(21)
+    expect(LOOP_LENGTH_SEC).toBe(31.5)
+  })
+
+  it('takes no bars for the part of a stroke that hangs over the end as the piece stands', () => {
+    // A stroke of two seconds from 30 s; at twice the tempo it starts at 15 s of 16 and keeps its length.
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 's0', startSec: 30, durationSec: 2 })], 'Paint')
+    arrangement.setTempo(240)
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Eight eighths are a bar as long as four quarters: nothing about the length changes.
+    arrangement.setSignature({ beats: 8, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Two four: twice the bars hold what is painted up to the end, and none are added for what hangs over it.
+    arrangement.setSignature({ beats: 2, unit: 4 })
+    expect(arrangement.bars).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // The stroke is whole through all of it, the part past the end too: back at the tempo it was laid at it is as it was.
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    arrangement.setTempo(120)
+    expect(spans(arrangement)).toEqual([[30, 2]])
+  })
+})
+
+describe('the tuning the keys play in', () => {
+  it('is Equal until it is told otherwise, and a piece in Equal is saved as it always was', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setKey({ root: 2, scale: 'minor' })
+    const saved = arrangement.serialize()
+    expect(arrangement.snapshot.tuning).toBe('equal')
+    expect(saved).not.toContain('"tuning"')
+
+    // Opened and saved again, it is the same file.
+    const opened = new Arrangement(parseScore(saved))
+    expect(opened.snapshot.tuning).toBe('equal')
+    expect(opened.serialize()).toBe(saved)
+
+    arrangement.setTuning('just')
+    expect(arrangement.score.meta?.tuning).toEqual({ name: 'just' })
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.tuning).toBe('just')
+    arrangement.setTuning('equal')
+    expect(arrangement.score.meta).not.toHaveProperty('tuning')
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('reads a tuning it does not know as Equal', () => {
+    const arrangement = new Arrangement()
+    const saved = JSON.parse(arrangement.serialize())
+    saved.meta.tuning = { name: 'nineteen-equal' }
+    expect(new Arrangement(parseScore(JSON.stringify(saved))).snapshot.tuning).toBe('equal')
+  })
+
+  it('leaves the scale where it is for a tuning that fixes all twelve keys', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 9, scale: 'dorian' })
+    arrangement.setTuning('just')
+    expect(arrangement.snapshot.key).toEqual({ root: 9, scale: 'dorian' })
+  })
+
+  it('puts the key in the scale a gamelan tuning is laid on, in the one step an undo takes back', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 0, scale: 'minor' })
+    arrangement.setTuning('slendro')
+    expect(arrangement.snapshot.key).toEqual({ root: 0, scale: 'major-pentatonic' })
+    expect(arrangement.snapshot.tuning).toBe('slendro')
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.snapshot.key).toEqual({ root: 0, scale: 'minor' })
+    expect(arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('names the scale each maqam and gamelan tuning sets', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 2, scale: 'lydian' })
+    arrangement.setTuning('pelog')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+    arrangement.setTuning('rast')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'major' })
+    arrangement.setTuning('bayati')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+  })
+
+  it('keeps its tuning when another scale is picked under it', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTuning('pelog')
+    arrangement.setKey({ root: 0, scale: 'dorian' })
+    expect(arrangement.snapshot.tuning).toBe('pelog')
   })
 })

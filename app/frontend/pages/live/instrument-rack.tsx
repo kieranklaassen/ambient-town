@@ -1,13 +1,24 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
-import { DevicePanel, infoProps } from '@kieranklaassen/live-mix/react'
+import {
+  DEVICE_SKINS,
+  DevicePanel,
+  DevicePlate,
+  deviceSkin,
+  infoProps,
+  type DeviceSkin,
+} from '@kieranklaassen/live-mix/react'
 
+import { instrumentOf } from '@/audio/arrangement-score'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { isUnknownDevice } from '@/audio/unknown-devices'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import InstrumentBlock, { type PresetPreview } from './instrument-picker'
+import { SINE_SKIN } from './sine-display'
+import { useUprightPlates } from './upright-plates'
 import { useRenderCount } from './use-render-count'
 
 export interface InstrumentChoice {
@@ -43,6 +54,12 @@ export function instrumentChoices(
   return [SINE, ...listed]
 }
 
+/** The library's skins and the sine core's own (`sine-display.ts`): the first thing a new piece plays is a plate like the rest. */
+export const INSTRUMENT_SKINS: Readonly<Record<string, DeviceSkin>> = {
+  ...DEVICE_SKINS,
+  [BUILT_IN_INSTRUMENT]: SINE_SKIN,
+}
+
 /** Knob size every generated panel in the strip uses: two rows of knobs in the default height. */
 export const STRIP_KNOB_SIZE = 28
 
@@ -62,11 +79,11 @@ interface InstrumentRackProps {
   /** The instrument being loaded, while its module compiles. */
   loadingId: string | null
   error: string | null
+  /** The made instrument the piece plays: what to say of it, and whether it is missing here. Null where it plays none. */
+  made?: { line: string; missing: boolean } | null
   onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
-  /** Drawn between the instrument and its effects: the strip's audio connector. */
-  between?: ReactNode
   /** The channel as the person knows it, for the pickers' words. */
   channelLabel?: string
   /** Hearing a preset before it is loaded; left out, the picker's preset rows have no play cell. */
@@ -84,9 +101,9 @@ export default function InstrumentRack({
   instrumentId,
   loadingId,
   error,
+  made = null,
   onInstrumentChange,
   pluginCount = 0,
-  between = null,
   channelLabel = 'Keys',
   preview = null,
   effectPreview = null,
@@ -108,6 +125,13 @@ export default function InstrumentRack({
   // with the arrangement: a swap, a load or an undo can put another device there.
   useRenderCount(live)
   const device = live?.synth.device ?? null
+  // The instrument stands as the effects after it do: upright where the bar has the rows, flat where it has not.
+  const upright = useUprightPlates()
+  // A plug-in that is not here has no plate: its panel says why it is silent.
+  const skin = device ? deviceSkin(device, INSTRUMENT_SKINS) : null
+  // An instrument this build does not have, kept in the piece: the block names the preset the piece keeps for it.
+  const notHere =
+    live && isUnknownDevice(named) ? { preset: instrumentOf(live.document.score)?.preset ?? null } : null
 
   return (
     <>
@@ -120,21 +144,37 @@ export default function InstrumentRack({
         onInstrumentChange={onInstrumentChange}
         channelLabel={channelLabel}
         preview={preview}
+        notHere={notHere}
       />
       {live && device ? (
         <>
-          <DevicePanel
-            key={instrumentId}
-            device={device}
-            title={current.name}
-            showBypass={false}
-            // The instrument's presets are picked in the Instrument block, with the instrument.
-            showPresets={false}
-            knobSize={STRIP_KNOB_SIZE}
-            className="lm-device--rack shrink-0"
-            data-testid="instrument-panel"
-          />
-          {between}
+          {skin ? (
+            <DevicePlate
+              key={instrumentId}
+              device={device}
+              skin={skin}
+              title={current.name}
+              upright={upright}
+              // An instrument's knobs are all played: every one is on the plate, with no cell to open the rest.
+              spread
+              showBypass={false}
+              // The instrument's presets are picked in the Instrument block, with the instrument.
+              showPresets={false}
+              className="shrink-0"
+              data-testid="instrument-panel"
+            />
+          ) : (
+            <DevicePanel
+              key={instrumentId}
+              device={device}
+              title={current.name}
+              showBypass={false}
+              showPresets={false}
+              knobSize={STRIP_KNOB_SIZE}
+              className="lm-device--rack shrink-0"
+              data-testid="instrument-panel"
+            />
+          )}
           <EffectChain
             strip={live.synth}
             live={live}
@@ -147,6 +187,22 @@ export default function InstrumentRack({
           />
         </>
       ) : null}
+      {made && (
+        <p
+          className={`w-40 shrink-0 overflow-y-auto p-1.5 text-[10px] leading-4 ${made.missing ? 'text-al-danger' : 'text-al-muted'}`}
+          data-testid="instrument-made"
+          data-missing={made.missing ? '' : undefined}
+          role={made.missing ? 'status' : undefined}
+          {...infoProps(
+            'Made instrument',
+            made.missing
+              ? 'The piece plays an instrument of your own making that is not here. The piece is whole all the same: the keys play the Zone Sampler\'s own tones until the instrument is back, or another is picked.'
+              : 'The piece plays an instrument of your own making through the Zone Sampler: its name, and how much of the sampler\'s memory its sounds take. The knobs beside it shape it; the instrument itself is at the head of Presets, under Made, where Edit sounds trims and fades its sounds. An edit made there while this piece plays it stays in this piece until it is saved to the instrument, and the line says when the piece keeps edits of its own.',
+          )}
+        >
+          {made.line}
+        </p>
+      )}
       {error && (
         <p
           className="w-40 shrink-0 p-1.5 text-[10px] leading-4 text-al-danger"

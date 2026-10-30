@@ -98,11 +98,6 @@ export function formatFiles(format: ExportFormat): ('wav' | 'mp3')[] {
   return format === 'both' ? ['wav', 'mp3'] : [format]
 }
 
-/** The one kind of file an upload sends: where an export writes both, the WAV, since the MP3 is a copy of it. */
-export function uploadFormat(format: ExportFormat): 'wav' | 'mp3' {
-  return format === 'mp3' ? 'mp3' : 'wav'
-}
-
 /** How long the passes of an export are, without a one shot's tail or a fade-out's fade. */
 export function exportLengthSec(passes: number): number {
   return clampExportPasses(passes) * LOOP_LENGTH_SEC

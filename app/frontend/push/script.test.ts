@@ -170,13 +170,17 @@ describe('the transport and the field', () => {
 
   it('sets the tempo with the tempo encoder, a beat a minute a click, and leaves the playhead alone', async () => {
     const { push, host, script } = await rig({ model: 2 })
+    const steps = host.arrangement.undoSteps.length
     push.turn('tempo', 4)
     expect(host.arrangement.bpm).toBe(124)
     expect(host.page.playheadSec).toBe(0)
     expect(script.render()?.message).toBe('Tempo 124 bpm')
     push.turn('tempo', -500)
     expect(host.arrangement.bpm).toBe(40)
+    // The whole turn is one undo step, as a knob's is.
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
     host.arrangement.undo()
+    expect(host.arrangement.bpm).toBe(120)
     host.arrangement.undo()
   })
 
@@ -313,36 +317,82 @@ describe('the device page', () => {
   })
 
   it('follows the strip to another channel, and takes it there', async () => {
-    const { push, host, script } = await rig()
+    const { push, host, engine, script } = await rig()
     push.tap('lower4')
     expect(host.page.deviceChannel).toBe('master')
     const screen = script.render()
     expect(screen?.title).toBe('Master · Master')
-    // The master's own page, its reverb, and the limiter every piece starts with.
+    // The master's own page, then its effects: the plate and the limiter every piece starts with.
     expect(screen?.top.slice(0, 4).map((button) => button?.label ?? null)).toEqual([
       'Master',
-      'Reverb',
+      'Plate Reverb',
       'Ambient Limiter',
       null,
     ])
     expect(screen?.cells[0]).toMatchObject({ label: 'Gain', value: '-1.9 dB' })
     push.tap('upper2')
     const reverb = script.render()
-    expect(reverb?.title).toBe('Master · Reverb')
+    // The plate is an effect of the chain: its page says the device's own name and the preset its knobs are on.
+    expect(reverb?.title).toBe('Master · Plate Reverb · Medium plate')
     expect(reverb?.cells.slice(0, 4).map((cell) => cell?.label)).toEqual([
       'Mix',
       'Decay',
       'Damping',
-      'Predelay',
+      'Pre delay',
     ])
-    push.turn('track1', 140)
-    expect(host.page.controls['reverb.mix']).toBeGreaterThan(0.5)
+    // An effect's knob is turned from where its device stands, and the device follows the arrangement:
+    // one message of the encoder, then the graph catches up, as between two messages of a real turn.
+    push.turn('track1', PUSH_STEPS_PER_RANGE / 5)
+    // Its Mix is the one the Reverb control reads.
+    expect(host.page.controls['reverb.mix']).toBeCloseTo(0.55, 5)
+    await engine.whenRendered()
+    expect(engine.masterPlate()?.getParam('mix')).toBeCloseTo(0.55, 5)
+    push.turn('track1', PUSH_STEPS_PER_RANGE / 5)
+    expect(host.page.controls['reverb.mix']).toBeCloseTo(0.75, 5)
     // The Master button goes there from anywhere, and back.
     push.tap('lower1')
     push.tap('master')
     expect(host.page.deviceChannel).toBe('master')
     push.tap('master')
     expect(host.page.deviceChannel).toBe('instrument')
+  })
+
+  it('has the plate as one of the master\'s effects: switched off and taken out like any, and the touch strip brings it back', async () => {
+    const { push, host, engine, script } = await rig()
+    const pages = () => script.render()?.top.slice(0, 4).map((button) => button?.label ?? null)
+    push.tap('master')
+    push.tap('upper2')
+    expect(script.render()?.bottom[7]).toMatchObject({ label: 'On', on: true })
+    push.tap('lower8')
+    await engine.whenRendered()
+    expect(script.render()?.bottom[7]).toMatchObject({ label: 'Off', on: false })
+    expect(engine.masterPlate()?.bypass).toBe(true)
+    // Switched off it is still the piece's plate, and the Reverb control reads its knob.
+    expect(host.page.controls['reverb.mix']).toBe(0.35)
+    // Delete held, and its button over the display: the plate comes off the chain, and there is no reverb to read.
+    push.press('delete')
+    push.tap('upper2')
+    push.release('delete')
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Ambient Limiter', null, null])
+    expect(engine.masterPlate()).toBeNull()
+    expect(host.page.controls['reverb.mix']).toBe(0)
+    // The touch strip is the reverb's mix still: slid up, it puts the plate back, first on the master and switched on.
+    push.touch('strip', true)
+    push.slide(1)
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Plate Reverb', 'Ambient Limiter', null])
+    expect(host.page.controls['reverb.mix']).toBe(1)
+    expect(engine.masterPlate()?.bypass).toBe(false)
+    expect(engine.masterPlate()?.getParam('mix')).toBe(1)
+    // Each was an edit of the arrangement: undo takes the plate off again, then puts back the one that was switched off.
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Ambient Limiter', null, null])
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Plate Reverb', 'Ambient Limiter', null])
+    expect(engine.masterPlate()?.bypass).toBe(true)
   })
 
   it('turns an effect on the master through the arrangement: one touch, one undo', async () => {
@@ -385,6 +435,31 @@ describe('the device page', () => {
     push.tap('lower8')
     await engine.whenRendered()
     expect(script.render()?.bottom[7]).toMatchObject({ label: 'Off', on: false })
+  })
+
+  it('writes nothing to an effect taken out while a finger is still on its encoder', async () => {
+    const { push, host, engine, context, script } = await rig()
+    standIn(engine, context, 'tape-echo')
+    const added = await runTool(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' }, 'script')
+    expect(added.ok).toBe(true)
+    push.tap('master')
+    push.tap('upper3')
+    expect(script.render()?.title).toMatch(/^Master · Tape Echo/)
+    push.touch('track1', true)
+    push.turn('track1', 30)
+    // The other hand takes the echo out: Delete held, and its button over the display.
+    push.press('delete')
+    push.tap('upper3')
+    push.release('delete')
+    await engine.whenRendered()
+    expect(script.render()?.top.map((button) => button?.label ?? null)).not.toContain('Tape Echo')
+    // The encoder is still the echo's while the finger stays. A turn now is no edit, and nothing is thrown at the device.
+    expect(() => push.turn('track1', 30)).not.toThrow()
+    push.touch('track1', false)
+    // Undo is still the taking out, and puts the echo back as it was turned.
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(script.render()?.top[2]?.label).toBe('Tape Echo')
   })
 
   it('steps a parameter with named values one at a time', async () => {
@@ -472,6 +547,32 @@ describe('the mix page', () => {
     expect(strip()?.mute).toBe(false)
   })
 
+  it('shows a sound no list holds any more by one of its strokes, as the mixer row does', async () => {
+    const made = await rig()
+    const { push, host, engine, script } = made
+    // A file of a folder that is not open: the piece has its strokes, and no list has the sound.
+    const gone = { id: 4242, name: 'Away', url: '' }
+    host.ensureSound(RAIN.id, RAIN.name, RAIN.url)
+    host.ensureSound(gone.id, gone.name, gone.url)
+    const lost = stroke(gone, 4)
+    host.arrangement.commit([stroke(RAIN), lost], 'Paint stroke')
+    await engine.whenRendered()
+    push.tap('mix')
+    expect(script.render()?.bottom.slice(0, 2).map((button) => button?.label)).toEqual(['Rain', 'Away'])
+    // What each button says it does is what its press does: only a sound a list holds becomes the brush.
+    const says = (button: string) => script.describe().find((entry) => entry.button === button)?.does
+    expect([says('lower1'), says('lower2')]).toEqual([
+      'Picks Rain: it becomes the brush, and the sound Mute and Solo act on',
+      'Picks Away: one of its strokes is selected, and it is the sound Mute and Solo act on. No list holds it, so the brush stays as it is',
+    ])
+    push.tap('lower1')
+    expect(host.page.brush?.id).toBe(RAIN.id)
+    push.tap('lower2')
+    // Not the brush, which is still the sound picked before: its stroke is selected, so Mute and Solo act on it.
+    expect(host.page.brush?.id).toBe(RAIN.id)
+    expect(host.page.selectedId).toBe(lost.id)
+  })
+
   it('says so when nothing is painted', async () => {
     const { push, script } = await rig()
     push.tap('mix')
@@ -552,6 +653,18 @@ describe('the chords', () => {
     push.tap('stopClip')
     expect(host.page.chordsPlaying).toBe(false)
   })
+
+  it('steps the rhythm on twice in one touch of its encoder', async () => {
+    const { push, host, script } = await rig()
+    push.tap('note')
+    push.touch('track2', true)
+    push.turn('track2', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.chords.rhythm).toBe(1)
+    push.turn('track2', PUSH_STEPS_PER_CHOICE)
+    push.touch('track2', false)
+    expect(host.arrangement.snapshot.chords.rhythm).toBe(2)
+    expect(script.render()?.cells[1]?.value).toBe('Quarters')
+  })
 })
 
 describe('the scale page', () => {
@@ -599,6 +712,24 @@ describe('the scale page', () => {
     push.tap('scale')
     expect(script.settings.page).toBe('device')
   })
+
+  it('goes on from value to value under a finger: a Push says the touch before every turn', async () => {
+    const { push, host, script } = await rig()
+    push.tap('scale')
+    push.touch('track1', true)
+    push.turn('track1', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.key.scale).toBe('minor')
+    // The second sixteen clicks of the same touch are one more, not the same one again.
+    push.turn('track1', PUSH_STEPS_PER_CHOICE)
+    expect(host.arrangement.snapshot.key.scale).toBe('dorian')
+    push.touch('track1', false)
+    // The pads' octave is the device's own setting, and goes on the same way.
+    push.touch('track8', true)
+    push.turn('track8', PUSH_STEPS_PER_CHOICE)
+    push.turn('track8', PUSH_STEPS_PER_CHOICE)
+    push.touch('track8', false)
+    expect(script.settings.octave).toBe(4)
+  })
 })
 
 describe('the touch strip and the pedal', () => {
@@ -626,6 +757,48 @@ describe('the touch strip and the pedal', () => {
     device.receive([0xb0, 64, 0])
     expect(host.noteRouter.sustain).toBe(false)
     expect(host.log).toEqual(['note on 36', 'note on 40', 'note off 36', 'note off 40'])
+  })
+
+  it('is the control a pedal was given in MIDI Map, in place of the sustain: Freeze under a foot', async () => {
+    const { device, push, host } = await rig()
+    host.surface.map({ source: { kind: 'cc', channel: 1, controller: 64 }, target: { kind: 'action', id: 'freeze.hold' } })
+    device.receive([0xb0, 64, 127])
+    expect(host.page.freeze.held).toBe(true)
+    expect(host.noteRouter.sustain).toBe(false)
+    push.tapPad(0, 0)
+    expect(host.log).toEqual(['action freeze.hold', 'note on 36', 'note off 36'])
+    device.receive([0xb0, 64, 0])
+    expect(host.page.freeze.held).toBe(false)
+    // Taken off, it is the sustain again.
+    host.surface.clear()
+    device.receive([0xb0, 64, 127])
+    expect(host.noteRouter.sustain).toBe(true)
+    expect(host.page.freeze.held).toBe(false)
+  })
+
+  it('is given to the control that waits for a controller, and lets go of what it sustained', async () => {
+    const { device, push, host } = await rig()
+    device.receive([0xb0, 64, 127])
+    push.tapPad(0, 0)
+    expect(host.noteRouter.sustain).toBe(true)
+    // The pedal comes up with a control picked in MIDI Map: that move is the mapping.
+    host.surface.beginLearn({ kind: 'action', id: 'freeze.hold' }, { inferMode: true })
+    device.receive([0xb0, 64, 0])
+    expect(host.surface.table).toMatchObject([{ source: { kind: 'cc', channel: 1, controller: 64 } }])
+    expect(host.noteRouter.sustain).toBe(false)
+    expect(host.log).toEqual(['note on 36', 'note off 36'])
+  })
+
+  it('gives the second pedal to a control the same way, which is then not Record', async () => {
+    const { device, host } = await rig()
+    host.page.input = { ...host.page.input, enabled: true }
+    host.surface.map({ source: { kind: 'cc', channel: 1, controller: 69 }, target: { kind: 'action', id: 'freeze.hold' } })
+    device.receive([0xb0, 69, 127])
+    await Promise.resolve()
+    expect(host.page.freeze.held).toBe(true)
+    expect(host.page.recording.state).toBe('idle')
+    device.receive([0xb0, 69, 0])
+    expect(host.page.freeze.held).toBe(false)
   })
 
   it('lets go of the pedal when the Push goes', async () => {

@@ -98,15 +98,50 @@ const LOCAL_RECORD = 0x04034b50
 /** The end record is 22 bytes and a comment of at most 65,535 may follow it. */
 const END_SEARCH = 22 + 0xffff
 
-/** What `DecompressionStream` hands back for the raw deflate a zip entry holds. */
+const WRONG_LENGTH = 'The file is damaged: an entry is not the length it says.'
+
+/**
+ * What `DecompressionStream` hands back for the raw deflate a zip entry
+ * holds: `size` bytes, which is what the entry says it unpacks to. It is read
+ * as it comes and given up the moment it is longer than that, so an entry
+ * unpacks to no more than it said, however much is packed into it.
+ */
 async function inflate(bytes: Uint8Array, size: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new ZipError('This file is compressed, and this browser cannot unpack it.')
   }
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-  const out = new Uint8Array(await new Response(stream).arrayBuffer())
-  if (out.length !== size) throw new ZipError('The file is damaged: an entry is not the length it says.')
+  let out: Uint8Array
+  try {
+    out = new Uint8Array(size)
+  } catch {
+    throw new ZipError(TOO_MUCH)
+  }
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader()
+  let at = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (at + value.length > size) {
+      void reader.cancel().catch(() => {})
+      throw new ZipError(WRONG_LENGTH)
+    }
+    out.set(value, at)
+    at += value.length
+  }
+  if (at !== size) throw new ZipError(WRONG_LENGTH)
   return out
+}
+
+const TOO_MUCH = 'It unpacks to more than can be opened here.'
+
+export interface UnzipOptions {
+  /**
+   * The most its entries may come to in all, in bytes. A zip says how large
+   * each entry is unpacked, and a small file can say a great deal: one from
+   * anybody is given a limit, and is refused before an entry that would pass
+   * it is unpacked.
+   */
+  most?: number
 }
 
 /**
@@ -114,7 +149,7 @@ async function inflate(bytes: Uint8Array, size: number): Promise<Uint8Array> {
  * Folders are left out. Throws a `ZipError` for anything that is not a whole
  * zip of stored or deflated entries.
  */
-export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+export async function unzip(bytes: Uint8Array, { most }: UnzipOptions = {}): Promise<Map<string, Uint8Array>> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let end = -1
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - END_SEARCH); at -= 1) {
@@ -128,6 +163,7 @@ export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>>
   let at = view.getUint32(end + 16, true)
   const text = new TextDecoder()
   const entries = new Map<string, Uint8Array>()
+  let total = 0
   for (let n = 0; n < count; n += 1) {
     if (at + 46 > bytes.length || view.getUint32(at, true) !== DIRECTORY_RECORD) {
       throw new ZipError('The file is damaged: its list of contents cannot be read.')
@@ -149,6 +185,8 @@ export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>>
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
     if (start + packed > bytes.length) throw new ZipError('The file is cut short.')
     const body = bytes.subarray(start, start + packed)
+    total += method === 0 ? packed : size
+    if (most !== undefined && total > most) throw new ZipError(TOO_MUCH)
     if (method === 0) entries.set(name, body)
     else if (method === 8) entries.set(name, await inflate(body, size))
     else throw new ZipError('The file is packed in a way the app cannot read.')

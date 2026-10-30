@@ -60,12 +60,10 @@ function propsOf(overrides: Partial<Props> = {}) {
     soundPacks: PACKS,
     onFetchSoundPacks: vi.fn(() => Promise.resolve()),
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: vi.fn<Props['onPlay']>(),
     onStop: vi.fn<Props['onStop']>(),
-    onLocalSamplesChange: vi.fn<Props['onLocalSamplesChange']>(),
     brushSampleId: null,
     onPickBrush: vi.fn<Props['onPickBrush']>(),
     brushColours: new Map<number, number>(),
@@ -113,6 +111,15 @@ describe('the Pack bar of the Factory tab', () => {
     expect(names().sort()).toEqual(BANK.map((item) => item.name).sort())
     expect(screen.queryByTestId('sound-pack-note')).toBeNull()
 
+    // On one pack or the bank alone, a cell with the whole count goes back to every sound.
+    expect(screen.getByTestId('sound-pack-all').textContent).toBe(`All ${EVERY.length}`)
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(screen.getByTestId('sound-pack-all'))
+    expect(bar().value).toBe(ALL_SOUND_PACKS)
+    expect(screen.queryByTestId('sound-pack-all')).toBeNull()
+    expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe(`Search ${EVERY.length} samples`)
+
+    choose(ATTIC.id)
     choose(ALL_SOUND_PACKS)
     expect(screen.getByTestId('sample-filter').getAttribute('placeholder')).toBe(`Search ${EVERY.length} samples`)
   })
@@ -189,7 +196,7 @@ describe('the Pack bar of the Factory tab', () => {
     expect(bar().options[0].textContent).toBe(`All packs · ${BANK.length}`)
     // The words say what a press does, so they are not cut to one row: in a narrow pane they take a second.
     expect(retry.querySelector('.truncate')).toBeNull()
-    expect(retry.className).toContain('whitespace-normal')
+    expect(retry.className).toBe('al-head__retry')
     expect(undescribedControls(failed.container)).toEqual([])
     // Offline, a press is what there is to try: it asks again, and the line stays one to press.
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
@@ -211,7 +218,7 @@ describe('the Pack bar of the Factory tab', () => {
   it('ends a pack and its count in dots where the field is too narrow for them', () => {
     show()
     // Cut plainly at the field's edge, "· 100" read "· 10" in a phone's drawer.
-    expect(bar().classList.contains('text-ellipsis')).toBe(true)
+    expect(bar().classList.contains('lm-dropdown')).toBe(true)
   })
 
   it('does not ask for the packs again once their sounds are listed', () => {

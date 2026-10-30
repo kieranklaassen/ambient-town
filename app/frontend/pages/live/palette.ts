@@ -86,6 +86,8 @@ export const NOT_COMMANDS = [
   // Steps of a held key: one step off a list is no use.
   'nudge.left',
   'nudge.right',
+  'range.shorter',
+  'range.longer',
   'chord.nudgeDown',
   'chord.nudgeUp',
   // The on-screen keyboard reads these two keys itself; the action does nothing.
@@ -93,7 +95,9 @@ export const NOT_COMMANDS = [
   'keyboard.octaveUp',
   // It needs a marker selected, and the list cannot select one.
   'marker.rename',
-  // Live's two mode keys: the paint and automate tools are in the list as themselves.
+  // It is about the knob the keys are on, and the list has the keys while it is open.
+  'control.reset',
+  // The two mode keys: the paint and automate tools are in the list as themselves.
   'tool.drawMode',
   'tool.automationMode',
 ] as const satisfies readonly ShortcutAction[]
@@ -123,17 +127,23 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'transport.home': { title: 'Playhead to the start', group: TRANSPORT, words: 'beginning rewind' },
   'transport.record': { title: 'Record, or stop recording', group: TRANSPORT, words: 'input microphone take' },
   'transport.keep': { title: 'Keep what was just played', group: TRANSPORT, words: 'capture' },
-  'loop.toggle': { title: 'Loop on or off', group: TRANSPORT },
+  'loop.toggle': { title: 'Loop the selection, or the loop on or off', group: TRANSPORT, words: 'brace around stroke part region sample section cycle repeat' },
   'marker.set': { title: 'Set a marker at the playhead, or remove it', group: MARKERS },
   'marker.previous': { title: 'Previous marker', group: MARKERS, words: 'playhead back' },
   'marker.next': { title: 'Next marker', group: MARKERS, words: 'playhead forward' },
   'stroke.mute': { title: 'Mute or unmute the selected stroke', group: EDITING },
   'stroke.reverse': { title: 'Reverse the selected stroke', group: EDITING, words: 'backwards' },
+  'stroke.quantize': { title: 'Quantize the selected stroke to the grid', group: EDITING, words: 'snap beat bar line tighten in time' },
+  'stroke.vary': { title: 'Again: vary the stroke once more', group: EDITING, words: 'another variant refresh reroll different take randomize random new' },
   'stroke.duplicate': { title: 'Duplicate the selected stroke, or the loop with none', group: EDITING },
   'loop.duplicate': { title: 'Duplicate the loop', group: EDITING, words: 'double twice longer length' },
-  'stroke.copy': { title: 'Copy the selected stroke', group: EDITING },
-  'stroke.cut': { title: 'Cut the selected stroke', group: EDITING },
-  'stroke.paste': { title: 'Paste the copied stroke', group: EDITING },
+  'stroke.copy': { title: 'Copy the selected strokes, or the selected part', group: EDITING },
+  'stroke.cut': { title: 'Cut the selected strokes, or the selected part', group: EDITING },
+  'stroke.paste': { title: 'Paste what was copied at the playhead', group: EDITING },
+  'stroke.selectAll': { title: 'Select every stroke', group: EDITING, words: 'all field whole' },
+  'stroke.merge': { title: 'Merge the selected strokes into one', group: EDITING, words: 'consolidate join combine glue bounce render audio take' },
+  'stroke.split': { title: 'Split strokes at the playhead', group: EDITING, words: 'cut divide slice chop razor scissors two pieces sample clip' },
+  'stroke.crop': { title: 'Crop to the selected part', group: EDITING, words: 'trim keep rest away cut down sample clip time selection range' },
   'stroke.delete': { title: 'Delete the selected stroke or marker', group: EDITING, words: 'remove' },
   'history.undo': { title: 'Undo', group: EDITING, words: 'back' },
   'history.redo': { title: 'Redo', group: EDITING, words: 'again' },
@@ -151,6 +161,10 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'view.zoomIn': { title: 'Zoom in', group: VIEW, words: 'timeline closer' },
   'view.zoomOut': { title: 'Zoom out', group: VIEW, words: 'timeline further' },
   'view.zoomAll': { title: 'Show the whole loop', group: VIEW, words: 'zoom fit all' },
+  'grid.narrow': { title: 'Narrower grid', group: VIEW, words: 'finer smaller halve lines snap bpm' },
+  'grid.widen': { title: 'Wider grid', group: VIEW, words: 'coarser larger double lines snap bpm' },
+  'grid.triplet': { title: 'Triplet grid on or off', group: VIEW, words: 'triplets threes swing lines bpm' },
+  'grid.snap': { title: 'Snap to grid on or off', group: VIEW, words: 'quantize land free lines bpm' },
   'view.mixer': { title: 'Show the mixer, or put it away', group: VIEW, words: 'mix' },
   'view.fullScreen': { title: 'Full screen, or back to the window', group: VIEW, words: 'fullscreen whole display' },
   'view.perform': { title: 'Perform: scenes, dials and cues', group: VIEW, words: 'play live set scene cue dial energy' },

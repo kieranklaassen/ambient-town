@@ -22,6 +22,7 @@ import {
   type ClipDragTarget,
   type ClipShape,
 } from './use-clip-drag'
+import { trimClipEnd, trimClipStart } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
@@ -75,6 +76,27 @@ describe('resolveClipDragTarget', () => {
     expect(
       resolveClipDragTarget(hit({ offsetXPx: 70, offsetYPx: 4, fadeInPx: 70, capPx: 40 })),
     ).toBe('fade-in')
+  })
+
+  it('takes the nearer of two fade handles that stand within reach of one press', () => {
+    // Two fades that all but meet: the knobs are drawn 8 px apart, side by side.
+    const close = { fadeInPx: 96, fadeOutPx: 96 }
+    expect(clipHandles({ widthPx: 200, ...close })).toMatchObject({ fadeInX: 96, fadeOutX: 104 })
+    expect(resolveClipDragTarget(hit({ offsetXPx: 96, offsetYPx: 4, ...close }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 104, offsetYPx: 4, ...close }))).toBe('fade-out')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 99, offsetYPx: 4, ...close }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 101, offsetYPx: 4, ...close }))).toBe('fade-out')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 112, offsetYPx: 4, ...close }))).toBe('fade-out')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 88, offsetYPx: 4, ...close }))).toBe('fade-in')
+  })
+
+  it('takes either fade on a stroke shorter than its two rounded ends, by the side of the one spot the press is on', () => {
+    // Both handles stand in the middle (`clipHandles`): left of it is the fade in, right of it the fade out.
+    const short = { widthPx: 30, capPx: 20 }
+    expect(clipHandles({ fadeInPx: 0, fadeOutPx: 0, ...short })).toMatchObject({ fadeInX: 15, fadeOutX: 15 })
+    expect(resolveClipDragTarget(hit({ offsetXPx: 12, offsetYPx: 4, ...short }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 15, offsetYPx: 4, ...short }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 18, offsetYPx: 4, ...short }))).toBe('fade-out')
   })
 
   it('keeps an interior grab on a clip narrower than the hit zones', () => {
@@ -132,6 +154,12 @@ describe('a finger on a stroke', () => {
     expect(
       resolveClipDragTarget(hit({ offsetXPx: (level?.x ?? 0) - 4, offsetYPx: level?.y ?? 0, ...low, ...finger })),
     ).toBe('gain')
+  })
+
+  it('takes either fade of a short stroke whose handles stand on one spot, as a mouse does', () => {
+    const short = { widthPx: 30, capPx: 20 }
+    expect(resolveClipDragTarget(hit({ offsetXPx: 12, offsetYPx: 4, ...short, ...finger }))).toBe('fade-in')
+    expect(resolveClipDragTarget(hit({ offsetXPx: 18, offsetYPx: 4, ...short, ...finger }))).toBe('fade-out')
   })
 
   it('leaves a third of a short stroke to move it by', () => {
@@ -682,6 +710,34 @@ describe('heldStroke', () => {
   it('is the stroke as it is when nothing has changed under the drag', () => {
     for (const target of ['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
       expect(heldStroke(origin, origin, target), target).toEqual(origin)
+    }
+  })
+
+  it('holds where a stroke began in its repeat with either end: an end dragged in short of the repeat gives it back dragged out again', () => {
+    // 4..13 s of the 6 s sound entered 1 s in, beginning 2 s into a repeat: it comes round at 7 and 12 s.
+    const partway: SampleRegion = { ...origin, durationSec: 9, offsetSec: 1, phaseSec: 2 }
+    // Its end dragged in to 6 s: it plays the sound once from 3 s in, and has no phase.
+    const short = trimClipEnd(partway, -7, 60)
+    expect(short).toMatchObject({ durationSec: 2, offsetSec: 3 })
+    expect('phaseSec' in short).toBe(false)
+    // The next move starts from the stroke as it was pressed, whatever the field made of it meanwhile.
+    expect(heldStroke({ ...short, muted: true }, partway, 'trim-end')).toEqual({ ...partway, muted: true })
+    expect(trimClipEnd(heldStroke(short, partway, 'trim-end'), -1, 60)).toMatchObject({ durationSec: 8, offsetSec: 1, phaseSec: 2 })
+    // Its start dragged in begins later in the repeat (`trimClipStart`), and the press has where it began back.
+    const later = trimClipStart(partway, 1)
+    expect(later).toMatchObject({ startSec: 5, durationSec: 8, offsetSec: 1, phaseSec: 3 })
+    expect(heldStroke(later, partway, 'trim-start')).toEqual(partway)
+    // Dragged in to where nothing of it comes round any more, it has no phase, and the press has that back too.
+    const last = trimClipStart(partway, 8.5)
+    expect('phaseSec' in last).toBe(false)
+    expect(heldStroke(last, partway, 'trim-start')).toEqual(partway)
+    // A stroke that had none takes none from a stroke that has one now.
+    const plain: SampleRegion = { ...origin, durationSec: 9, offsetSec: 1 }
+    expect('phaseSec' in heldStroke(partway, plain, 'trim-start')).toBe(false)
+    expect(heldStroke(partway, plain, 'trim-start')).toEqual(plain)
+    // The other parts of a drag leave a phase as it is on the field.
+    for (const target of ['move', 'fade-in', 'fade-out', 'gain'] as const) {
+      expect(heldStroke(partway, plain, target).phaseSec, target).toBe(2)
     }
   })
 })

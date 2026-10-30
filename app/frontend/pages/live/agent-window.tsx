@@ -59,6 +59,8 @@ const CALLER_LABELS: Record<ToolCaller, string | null> = {
   webmcp: 'WebMCP',
   script: 'script',
   bridge: 'outside',
+  // A call from a station goes by that station's name.
+  station: 'station',
 }
 
 interface Place {
@@ -178,7 +180,9 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
                   ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
                   : activity.caller === 'bridge'
                     ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
-                    : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
+                    : activity.caller === 'station'
+                      ? 'Asked for by an agent on another station of this account, one in control mode: what it asks for is done here, where the sound is. It goes by that station\'s name.'
+                      : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
               )}
             >
               {caller}
@@ -197,7 +201,19 @@ function ToolRow({ activity, model, flush }: ToolRowProps) {
             Undone
           </span>
         )}
-        {undo !== null && undo !== 'undone' && (
+        {undo === 'gone' && (
+          <span
+            className="flex shrink-0 items-center px-1.5 text-al-dim"
+            data-testid="agent-gone"
+            {...infoProps(
+              'Earlier piece',
+              'This step was made in the piece that was here before: a new session, or one that was opened, took its place. It was not taken back, and nothing in this piece undoes it.',
+            )}
+          >
+            Earlier piece
+          </span>
+        )}
+        {undo !== null && undo !== 'undone' && undo !== 'gone' && (
           <button
             type="button"
             onClick={() => model.undo(activity)}
@@ -487,11 +503,23 @@ export default function AgentWindow({
   // A docked pane that comes back open with the page leaves the keys to the instrument.
   const wasOpen = useRef(docked && model.open)
 
+  // Whether the list stood at its end when it was last scrolled, by a row coming or by hand.
+  const atEnd = useRef(true)
   // The newest row stays in view.
   useLayoutEffect(() => {
     const list = transcript.current
     if (list) list.scrollTop = list.scrollHeight
+    // Also while it is away and has no height to scroll: the rows that came are what it comes back to.
+    atEnd.current = true
   }, [model.entries, model.busy, model.progress, model.open])
+  // A pane that focus mode had put away has no height to scroll while it is away, and comes back where it stood
+  // before the rows that came meanwhile; a pane popped out as a window is shorter than it was docked. Neither
+  // brings a row with it. So back from focus mode, or popped out or docked, the list is at its end again if that
+  // is where it stood, and left where it is read if the person had scrolled up.
+  useLayoutEffect(() => {
+    const list = transcript.current
+    if (list && atEnd.current) list.scrollTop = list.scrollHeight
+  }, [away, docked])
 
   useEffect(() => {
     if (model.open && canTalk && !wasOpen.current) composer.current?.focus()
@@ -682,6 +710,11 @@ export default function AgentWindow({
       </div>
       <div
         ref={transcript}
+        onScroll={(event) => {
+          const list = event.currentTarget
+          // Put away it has no height, and says nothing of where it stood.
+          if (list.clientHeight > 0) atEnd.current = list.scrollHeight - list.scrollTop - list.clientHeight < 2
+        }}
         className="min-h-0 flex-1 overflow-y-auto"
         aria-live="polite"
         data-testid="agent-transcript"

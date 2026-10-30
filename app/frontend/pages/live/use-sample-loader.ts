@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { UnreadableAudio } from '@/audio/audio-file'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, lookAsListed } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { isLocalFileUrl } from '@/audio/local-file-url'
 import type { MadeSound } from '@/audio/made-sounds'
+import { EQUAL_TUNING } from '@/audio/play-tools'
+import { sameJobTuning, soundJob } from '@/audio/render-jobs'
 import { createRenderRunner, type RenderRunner } from '@/audio/render-pool'
 import { renderPrefix, rendersAreKept } from '@/audio/render-stamp'
 import { NullRenderStore, openRenderStore } from '@/audio/render-store'
 import { Renders } from '@/audio/renders'
-import { SampleLoader, lookOf, predictedBudgetBytes } from '@/audio/sample-loader'
+import { SampleLoader, factoryTuning, lookOf, predictedBudgetBytes } from '@/audio/sample-loader'
 import { Warmer, type Urgency } from '@/audio/warmer'
 import { isAllowedSampleUrl } from './sample-drag'
 import { withFault, withoutFaults, type SampleFaults } from './sample-faults'
@@ -38,12 +41,28 @@ interface UseSampleLoaderOptions {
   setSampleFaults: Dispatch<SetStateAction<SampleFaults>>
   /** Strokes of a sound were skipped while it had no audio: queue them now. */
   onAudio: () => void
+  /** A sound's audio is in the engine, with this many channels (audio/one-channel.ts). */
+  onHeard?: (sampleId: number, channels: number) => void
   /** How far the factory sounds are moved to sit in the key of the piece, in semitones (generated-sounds.ts). */
   factoryShift: number
   /** The shift the factory sound now in the engine was rendered at, where that was noted (use-generate.ts). */
   factoryShiftOf: (sampleId: number) => number | undefined
-  /** A factory sound rendered at this shift is in the engine now. */
-  factoryRendered: (sampleId: number, shift: number) => void
+  /**
+   * A factory sound rendered at this shift, and for one that keeps time at this tempo, is in the engine now;
+   * `keyTuning` is the tuning it was rendered in, none under Equal.
+   */
+  factoryRendered: (sampleId: number, shift: number, bpm?: number, keyTuning?: KeyTuning) => void
+  /** The tempo factory sounds that keep time are played at: the piece's, once it has stood still a moment (use-generate.ts). */
+  factoryTempo: number
+  /** The tempo the factory sound now in the engine was played at, as `factoryRendered` was told it. */
+  factoryTempoOf: (sampleId: number) => number | undefined
+  /**
+   * The piece's tuning and the root of its key, as a pitch class: the factory sounds and the made sounds
+   * that play notes are rendered in it. Equal when left out.
+   */
+  tuning?: KeyTuning
+  /** The tuning the factory sound now in the engine was rendered in, as `factoryRendered` was told it (use-generate.ts). */
+  factoryTuningOf?: (sampleId: number) => KeyTuning | undefined
 }
 
 export interface SampleLoading {
@@ -57,6 +76,8 @@ export interface SampleLoading {
   retryFailed: () => void
   /** What tells a sound's audio from any other, when its recipe can (a factory sound, a made sound). */
   audioKey: (sampleId: number) => string | null
+  /** True while the sound is on its way into the engine. */
+  isLoading: (sampleId: number) => boolean
 }
 
 function spareMoment(): Promise<void> {
@@ -85,7 +106,13 @@ export async function fetchBytes(url: string): Promise<ArrayBuffer> {
     if (ofAFolder) throw new UnreadableAudio(GONE)
     throw new Error(`Sample fetch failed (${response.status})`)
   }
-  return response.arrayBuffer()
+  try {
+    return await response.arrayBuffer()
+  } catch (failure) {
+    // It went while its bytes were read: the answer began and its body broke off.
+    if (ofAFolder) throw new UnreadableAudio(GONE)
+    throw failure
+  }
 }
 
 /**
@@ -106,12 +133,17 @@ export function useSampleLoader({
   setSampleInfo,
   setSampleFaults,
   onAudio,
+  onHeard,
   factoryShift,
   factoryShiftOf,
   factoryRendered,
+  factoryTempo,
+  factoryTempoOf,
+  tuning,
+  factoryTuningOf,
 }: UseSampleLoaderOptions): SampleLoading {
-  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered })
-  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered }
+  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf, tuning, factoryTuningOf })
+  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf, tuning, factoryTuningOf }
 
   // One set of render workers for the page; the renders around them belong to an engine, since they are at its rate.
   const runnerRef = useRef<RenderRunner | null>(null)
@@ -173,12 +205,22 @@ export function useSampleLoader({
           spare: spareMoment,
           factoryShift: () => host.current.factoryShift,
           factoryShiftOf: (sampleId) => host.current.factoryShiftOf(sampleId),
-          factoryRendered: (sampleId, shift) => host.current.factoryRendered(sampleId, shift),
+          factoryRendered: (sampleId, shift, bpm, keyTuning) =>
+            keyTuning === undefined
+              ? host.current.factoryRendered(sampleId, shift, bpm)
+              : host.current.factoryRendered(sampleId, shift, bpm, keyTuning),
+          factoryTempo: () => host.current.factoryTempo,
+          factoryTempoOf: (sampleId) => host.current.factoryTempoOf(sampleId),
+          tuning: () => host.current.tuning ?? EQUAL_TUNING,
+          factoryTuningOf: (sampleId) => host.current.factoryTuningOf?.(sampleId),
           unreadable: (sampleId, reason) => setSampleFaults((faults) => withFault(faults, sampleId, reason)),
           loaded: (sampleId, sample, asked) => {
+            // Before its strokes are queued: a sound of an older piece may be due its fader's turn down.
+            host.current.onHeard?.(sampleId, sample.buffer.numberOfChannels)
             // It was refused before and reads now: a file put right, or a take brought back.
             setSampleFaults((faults) => withoutFaults(faults, [sampleId]))
-            pendingLooks.current.set(sampleId, lookOf(sample))
+            // A factory sound that keeps time is shown as the kind its recipe names, whatever was read from this render.
+            pendingLooks.current.set(sampleId, lookAsListed(sampleId, lookOf(sample)))
             if (asked || host.current.inUse(sampleId)) {
               // Somebody waits for it, or its strokes do: they are queued and it is shown now.
               host.current.onAudio()
@@ -217,12 +259,9 @@ export function useSampleLoader({
       if (gone) return
       const known = new Map<number, SampleInfo>()
       for (const sample of FACTORY_SAMPLES) {
-        const look = renders.look({
-          kind: 'sound',
-          soundId: sample.sound.id,
-          transpose: host.current.factoryShift,
-        })
-        if (look) known.set(sample.id, look)
+        const { factoryShift: shift, factoryTempo: tempo, tuning: piece } = host.current
+        const look = renders.look(soundJob(sample.sound, shift, tempo, factoryTuning(sample.url, shift, piece)))
+        if (look) known.set(sample.id, lookAsListed(sample.id, look))
       }
       if (known.size > 0) {
         // What is loaded says more than what was kept: it is not overwritten.
@@ -236,8 +275,19 @@ export function useSampleLoader({
     })
     return () => {
       gone = true
+      // The engine these renders were for is going and the page may stay (it was switched off): what was
+      // still waiting to be prepared for it is dropped, or the workers would go on rendering every factory
+      // sound for an engine that is not there. What a worker is on runs to its end and is kept. The next
+      // engine gets renders of its own, at its own rate.
+      if (rendersRef.current?.renders === renders) {
+        renders.warmer.dispose()
+        rendersRef.current = null
+      }
+      // What was loaded and waits to be shown is shown now: its wave is all the field has of it while there is no engine.
+      showLooks()
+      loader.engineGone()
     }
-  }, [started, rendersOf, loader, setSampleInfo])
+  }, [started, rendersOf, loader, setSampleInfo, showLooks])
 
   // The key of the piece moved: what was made ready for the old key is made ready again for the new.
   const shiftBefore = useRef(factoryShift)
@@ -246,6 +296,23 @@ export function useSampleLoader({
     shiftBefore.current = factoryShift
     loader.keyMoved()
   }, [factoryShift, loader])
+
+  // So did its tempo: the sounds that keep time are made ready again where it is now.
+  const tempoBefore = useRef(factoryTempo)
+  useEffect(() => {
+    if (tempoBefore.current === factoryTempo) return
+    tempoBefore.current = factoryTempo
+    loader.tempoMoved()
+  }, [factoryTempo, loader])
+
+  // And so did its tuning, or the root a tuning other than Equal stands on: what was made ready for the one
+  // before is made ready again in the one it has now. A change of root under Equal moves no render.
+  const tunedBefore = useRef(tuning)
+  useEffect(() => {
+    if (sameJobTuning(tunedBefore.current, tuning)) return
+    tunedBefore.current = tuning
+    loader.tuningMoved()
+  }, [tuning, loader])
 
   const ensureSampleLoaded = useCallback(
     (sampleId: number, url: string) => loader.load(sampleId, url),
@@ -258,6 +325,7 @@ export function useSampleLoader({
   )
   const retryFailed = useCallback(() => loader.retryFailed(), [loader])
   const audioKey = useCallback((sampleId: number) => loader.audioKey(sampleId), [loader])
+  const isLoading = useCallback((sampleId: number) => loader.isLoading(sampleId), [loader])
 
-  return { ensureSampleLoaded, preloadSample, renders: rendersOf, retryFailed, audioKey }
+  return { ensureSampleLoaded, preloadSample, renders: rendersOf, retryFailed, audioKey, isLoading }
 }

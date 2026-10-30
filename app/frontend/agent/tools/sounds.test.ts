@@ -4,13 +4,16 @@ import type { SoundAnalysis } from '@kieranklaassen/live-mix'
 
 import { PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
+import type { LocalFolderView } from '@/pages/live/local-folders'
 
 import type { SoundEntry } from '../host'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
 import { AUDIO_OFF } from './shared'
+import { soundTools } from './sounds'
 
 type Row = Record<string, any>
 
@@ -102,9 +105,17 @@ function ids(result: Row): number[] {
 
 describe('list_sounds', () => {
   it('lists the factory sounds with id, kind, length and how many strokes each has', async () => {
-    const result = await call(createTestHost(), 'list_sounds', { limit: 200 })
+    const host = createTestHost()
+    const result = await call(host, 'list_sounds', { limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length)
-    expect(ids(result)).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
+    // However many the bank holds: one call gives at most 200, and the rest is read on with offset.
+    const listed = ids(result)
+    while (listed.length < result.total) {
+      const more = ids(await call(host, 'list_sounds', { offset: listed.length, limit: 200 }))
+      expect(more.length).toBeGreaterThan(0)
+      listed.push(...more)
+    }
+    expect(listed).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
     const [first] = FACTORY_SAMPLES
     expect(result.sounds[0]).toEqual({
       soundId: first.id,
@@ -114,6 +125,10 @@ describe('list_sounds', () => {
       durationSec: first.sound.durationSec,
       description: first.sound.description,
       strokes: 0,
+      // A way has passes to play on it: the pip beside its kind in the list.
+      takesWay: true,
+      // It has chords to stand on, so a stroke of it can take them in turn.
+      passesCanDiffer: true,
     })
   })
 
@@ -122,21 +137,46 @@ describe('list_sounds', () => {
     expect(FACTORY_SAMPLES.length).toBeGreaterThan(60)
     expect(result.total).toBe(FACTORY_SAMPLES.length)
     expect(ids(result)).toEqual(FACTORY_SAMPLES.slice(0, 60).map((sample) => sample.id))
-    // A kind is short enough to come back whole.
+    // A kind of sixty or fewer comes back whole. A longer one (the one-shots, since the single hits of the Club Kit)
+    // gives its first sixty, says how many there are, and comes back whole with a limit that holds it.
     for (const kind of ['drone', 'pad', 'texture', 'oneshot', 'melodic']) {
+      const own = FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length
       const ofKind = await call(createTestHost(), 'list_sounds', { kind })
-      expect(ofKind.total, kind).toBe(FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length)
-      expect(ofKind.sounds, kind).toHaveLength(ofKind.total)
+      expect(ofKind.total, kind).toBe(own)
+      expect(ofKind.sounds, kind).toHaveLength(Math.min(own, 60))
+      expect((await call(createTestHost(), 'list_sounds', { kind, limit: 200 })).sounds, kind).toHaveLength(own)
     }
+  })
+
+  it('says which factory sounds are basses, drum loops and glitch loops, and lists a family alone', async () => {
+    const host = createTestHost()
+    for (const family of SOUND_FAMILIES) {
+      const own = FACTORY_SAMPLES.filter((sample) => soundFamily(sample.id) === family)
+      expect(own.length, family).toBeGreaterThan(0)
+      const listed = await call(host, 'list_sounds', { family, limit: 200 })
+      expect(ids(listed), family).toEqual(own.map((sample) => sample.id))
+      expect(listed.sounds.every((sound: Row) => sound.family === family), family).toBe(true)
+    }
+    // The drum loops are not every beat: a pulse on a marimba is a beat of no family, and its row has none.
+    const beats = (await call(host, 'list_sounds', { kind: 'beat', limit: 200 })).sounds
+    expect(beats.some((sound: Row) => sound.family === 'drums')).toBe(true)
+    expect(beats.some((sound: Row) => !('family' in sound))).toBe(true)
+    // "drum", the word list_devices has for the kits' family, lists the drum loops too, and their rows still say drums.
+    const byDrum = await call(host, 'list_sounds', { family: 'drum', limit: 200 })
+    expect(byDrum.sounds).toEqual((await call(host, 'list_sounds', { family: 'drums', limit: 200 })).sounds)
+    expect(byDrum.sounds.length).toBeGreaterThan(0)
+    expect(byDrum.sounds.every((sound: Row) => sound.family === 'drums')).toBe(true)
+    expect(await refusal(host, 'list_sounds', { family: 'strings' })).toContain('family')
   })
 
   it('lists made sounds, library uploads and local files after them, each with where it is from', async () => {
     const host = createTestHost({ library: [FERRY] })
     host.made.saveSound(MADE)
     const [file] = withLocalFiles(host, 'field-recording.wav')
-    const result = await call(host, 'list_sounds', { limit: 200 })
+    // Read from where the bank ends, whatever its size: one call may not reach that far.
+    const result = await call(host, 'list_sounds', { offset: FACTORY_SAMPLES.length, limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length + 3)
-    expect(result.sounds.slice(-3)).toEqual([
+    expect(result.sounds).toEqual([
       {
         soundId: MADE.sampleId,
         name: 'Quay pad',
@@ -209,10 +249,108 @@ describe('list_sounds', () => {
       tempo: { bpm: 120.04, confidence: 0.9, beatSec: 0.5 },
       loop: true,
     }
+    // The first sound of the bank is no beat as its recipe has it: only the measurement makes it one.
+    const before = await call(host, 'list_sounds', { kind: 'beat', limit: 200 })
+    expect(ids(before)).not.toContain(first.id)
     host.page.sampleInfo = new Map([[first.id, { peaks: null, durationSec: 9.5, analysis }]])
-    const result = await call(host, 'list_sounds', { kind: 'beat' })
-    expect(result.total).toBe(1)
-    expect(result.sounds[0]).toMatchObject({ soundId: first.id, kind: 'beat', durationSec: 9.5, bpm: 120 })
+    const result = await call(host, 'list_sounds', { kind: 'beat', limit: 200 })
+    expect(result.total).toBe(before.total + 1)
+    expect(result.sounds.find((each: { soundId: string }) => each.soundId === first.id)).toMatchObject({
+      soundId: first.id,
+      kind: 'beat',
+      durationSec: 9.5,
+      bpm: 120,
+    })
+  })
+
+  describe('of a sound that keeps time', () => {
+    // Found by what they are: the bank's sounds that keep time are still being written.
+    const TIMED = FACTORY_SAMPLES.filter((sample) => sample.sound.bpm !== undefined)
+    const PLAIN = FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined)!
+    /** Every factory sound as list_sounds has it, read on with offset: the bank may hold more than one call gives. */
+    async function listed(host: TestHost): Promise<Row[]> {
+      const rows: Row[] = []
+      for (;;) {
+        const page = await call(host, 'list_sounds', { source: 'factory', offset: rows.length, limit: 200 })
+        rows.push(...page.sounds)
+        if (rows.length >= page.total || page.sounds.length === 0) return rows
+      }
+    }
+    const row = async (host: TestHost, soundId: number): Promise<Row> =>
+      (await listed(host)).find((sound) => sound.soundId === soundId)!
+
+    /** The page lists `soundId` with this length: its length at the tempo the piece has now. */
+    function listedAt(host: TestHost, soundId: number, durationSec: number | undefined): void {
+      const state = host.state
+      host.state = () => {
+        const now = state()
+        return { ...now, sounds: now.sounds.map((sound) => (sound.id === soundId ? { ...sound, durationSec } : sound)) }
+      }
+    }
+
+    it('says so of each one, and says nothing of the kind of any other', async () => {
+      expect(TIMED.length).toBeGreaterThan(0)
+      const rows = await listed(createTestHost())
+      expect(rows).toHaveLength(FACTORY_SAMPLES.length)
+      const keeping = rows.filter((sound) => 'keepsTime' in sound)
+      expect(keeping.map((sound) => sound.soundId)).toEqual(TIMED.map((sample) => sample.id))
+      expect(keeping.every((sound) => sound.keepsTime === true)).toBe(true)
+      // Read one at a time it says the same.
+      const host = createTestHost()
+      expect((await call(host, 'get_sound', { soundId: TIMED[0].id })).keepsTime).toBe(true)
+      expect('keepsTime' in (await call(host, 'get_sound', { soundId: PLAIN.id }))).toBe(false)
+    })
+
+    it('says which of them end: a fill or a rise, and never a loop or a sound with no beat to it', async () => {
+      const ENDING = TIMED.filter((sample) => sample.sound.loopCrossfadeSec === undefined)
+      expect(ENDING.length).toBeGreaterThan(0)
+      expect(ENDING.length).toBeLessThan(TIMED.length)
+      const rows = await listed(createTestHost())
+      const ending = rows.filter((sound) => 'ends' in sound)
+      expect(ending.map((sound) => sound.soundId)).toEqual(ENDING.map((sample) => sample.id))
+      // Each says both: it keeps time, and it ends.
+      expect(ending.every((sound) => sound.ends === true && sound.keepsTime === true)).toBe(true)
+      // A fill is a drum sound that ends; a rise is a texture of no family. A single hit of the kit keeps no time, and says neither.
+      const fill = ending.find((sound) => sound.name === 'Snare roll fill')
+      const rise = ending.find((sound) => sound.name === 'Noise riser, one bar')
+      expect(fill).toMatchObject({ kind: 'beat', family: 'drums', durationSec: 2 })
+      expect(rise).toMatchObject({ kind: 'texture', durationSec: 2 })
+      expect('family' in rise!).toBe(false)
+      const hit = rows.find((sound) => sound.name === 'Club kick')!
+      expect(hit).toMatchObject({ kind: 'oneshot', family: 'drums' })
+      expect('keepsTime' in hit || 'ends' in hit).toBe(false)
+      // Read one at a time it says the same.
+      const host = createTestHost()
+      expect(await call(host, 'get_sound', { soundId: ENDING[0].id })).toMatchObject({ keepsTime: true, ends: true })
+      expect('ends' in (await call(host, 'get_sound', { soundId: TIMED.find((sample) => sample.sound.loopCrossfadeSec !== undefined)!.id }))).toBe(false)
+      expect('ends' in (await call(host, 'get_sound', { soundId: PLAIN.id }))).toBe(false)
+    })
+
+    it('gives the length it is listed with, where the audio that is loaded is still the tempo before’s', async () => {
+      const host = createTestHost()
+      const [timed] = TIMED
+      // The piece went to two thirds of the tempo: the list has the sound half as long again, the engine the render before.
+      const atTempo = Math.round(timed.sound.durationSec * 150) / 100
+      listedAt(host, timed.id, atTempo)
+      host.page.sampleInfo = new Map([
+        [timed.id, { peaks: null, durationSec: timed.sound.durationSec, analysis: null }],
+        [PLAIN.id, { peaks: null, durationSec: 9.5, analysis: null }],
+      ])
+      expect((await row(host, timed.id)).durationSec).toBe(atTempo)
+      expect((await call(host, 'get_sound', { soundId: timed.id })).durationSec).toBe(atTempo)
+      // A sound with no beat to it is as long as its audio, whatever the list says, as it always was.
+      expect(PLAIN.sound.durationSec).not.toBe(9.5)
+      expect((await row(host, PLAIN.id)).durationSec).toBe(9.5)
+    })
+
+    it('gives the length of the audio that is loaded where the list has none', async () => {
+      const host = createTestHost()
+      const [timed] = TIMED
+      listedAt(host, timed.id, undefined)
+      expect((await row(host, timed.id)).durationSec).toBeNull()
+      host.page.sampleInfo = new Map([[timed.id, { peaks: null, durationSec: 9.5, analysis: null }]])
+      expect(await row(host, timed.id)).toMatchObject({ durationSec: 9.5, keepsTime: true })
+    })
   })
 
   it('filters by words in the name or the description, whatever their case or order', async () => {
@@ -222,8 +360,8 @@ describe('list_sounds', () => {
     expect(ids(await call(host, 'list_sounds', { query: 'ferry' }))).toEqual([FERRY.id])
     expect(ids(await call(host, 'list_sounds', { query: 'HORN quay' }))).toEqual([FERRY.id])
     expect(ids(await call(host, 'list_sounds', { query: 'quay' }))).toEqual([MADE.sampleId, FERRY.id, GULLS.id])
-    // "tide" is only in the made sound's description.
-    expect(ids(await call(host, 'list_sounds', { query: 'tide' }))).toEqual([MADE.sampleId])
+    // "quayside" is only in the made sound's description.
+    expect(ids(await call(host, 'list_sounds', { query: 'quayside' }))).toEqual([MADE.sampleId])
   })
 
   it('wants every word of the query, not any of them', async () => {
@@ -404,6 +542,58 @@ describe('audition_sound', () => {
     expect(host.page.playingSampleId).toBe(second.id)
   })
 
+  it('plays it from a place in the sound, moves the play when asked again, and says where it stands', async () => {
+    const [first] = FACTORY_SAMPLES
+    const host = createTestHost({ engine: engineWith(first.id) })
+    const lengthSec = host.engine()!.sample(first.id)!.durationSec
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0.25 })).toEqual({ playing: first.name, soundId: first.id, fromSec: 0.25, lengthSec })
+    expect(host.state().auditionAt).toEqual({ sec: 0.25, lengthSec })
+    // Again while it sounds: the play is put there.
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0.4 })).toMatchObject({ fromSec: 0.4 })
+    expect(host.page.auditionAt).toEqual({ sec: 0.4, lengthSec })
+    // Its start, said outright, is answered as a place too.
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0 })).toEqual({ playing: first.name, soundId: first.id, fromSec: 0, lengthSec })
+    // Stopped, there is no place any more.
+    await call(host, 'stop_audition')
+    expect(host.state().auditionAt).toBeNull()
+  })
+
+  it('says in get_state where the play stands and how long the sound is, while one sounds here', async () => {
+    const host = createTestHost()
+    host.page.playingSampleId = FACTORY_SAMPLES[0].id
+    host.page.auditionAt = { sec: 62.504, lengthSec: 200.25 }
+    expect((await call(host, 'get_state')).auditioning).toEqual({ soundId: FACTORY_SAMPLES[0].id, patchId: null, atSec: 62.5, lengthSec: 200.25 })
+    // A sound heard on another station, or the brush heard while painting, has no place to say.
+    host.page.auditionAt = null
+    expect((await call(host, 'get_state')).auditioning).toEqual({ soundId: FACTORY_SAMPLES[0].id, patchId: null })
+  })
+
+  it('says so when the sound is heard where its play cannot be put: the main station of a remote plays a row from its start', async () => {
+    const [first] = FACTORY_SAMPLES
+    const host = createTestHost({ engine: engineWith(first.id) })
+    host.playSample = async (sample) => {
+      host.page.playingSampleId = sample.id
+    }
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0.25 })).toEqual({
+      playing: first.name,
+      soundId: first.id,
+      note: 'It plays from its start: where this sound is heard, its play cannot be put somewhere from here.',
+    })
+    // Asked for from its start, there is nothing to say.
+    expect(await call(host, 'audition_sound', { soundId: first.id })).toEqual({ playing: first.name, soundId: first.id })
+  })
+
+  it('refuses a place at or past the end of the sound, and one before its start', async () => {
+    const [first] = FACTORY_SAMPLES
+    const host = createTestHost({ engine: engineWith(first.id) })
+    const lengthSec = host.engine()!.sample(first.id)!.durationSec
+    expect(await refusal(host, 'audition_sound', { soundId: first.id, fromSec: lengthSec })).toBe(`"${first.name}" is ${lengthSec} seconds long: fromSec has to be less than that.`)
+    expect(await refusal(host, 'audition_sound', { soundId: first.id, fromSec: lengthSec + 30 })).toContain('fromSec has to be less than that')
+    expect(host.page.playingSampleId).toBeNull()
+    expect(await refusal(host, 'audition_sound', { soundId: first.id, fromSec: -1 })).toContain('fromSec')
+    expect(host.page.playingSampleId).toBeNull()
+  })
+
   it('refuses a sound that is not there', async () => {
     const host = createTestHost({ engine: engineWith() })
     expect(await refusal(host, 'audition_sound', { soundId: 12345 })).toContain('There is no sound 12345')
@@ -577,31 +767,216 @@ describe('delete_library_sound', () => {
   })
 })
 
+/** A folder the person added under Local, with files of these names, as the page hands it to the agent. */
+function addedFolder(id: string, name: string, files: SoundEntry[], more: Partial<LocalFolderView> = {}): LocalFolderView {
+  return { id, kind: 'added', name, path: null, samples: files.map(({ id: sampleId, name: fileName, url }) => ({ id: sampleId, name: fileName, url })), error: null, more: 0, asks: false, reading: false, again: false, ...more }
+}
+
+/** The voice memos folder of the desktop app. */
+function memosFolder(files: SoundEntry[]): LocalFolderView {
+  return { id: 'memos', kind: 'memos', name: 'Recordings', path: '/Users/someone/Recordings', samples: files.map(({ id, name, url }) => ({ id, name, url })), error: null, more: 0, asks: false, reading: false, again: false }
+}
+
+describe('the colour tags on a local sound', () => {
+  const RED = { name: 'Red', colour: 'red' as const }
+  const KEEP = { name: 'Keepers', colour: 'blue' as const }
+  const PLAIN = { name: 'To sort', colour: null }
+
+  function tagged() {
+    const host = createTestHost()
+    const [kick, snare, bell] = withLocalFiles(host, 'Kick.wav', 'Snare.wav', 'Bell.wav')
+    host.page.localFolders = {
+      way: 'app',
+      kept: true,
+      folders: [addedFolder('a1b2c3d4e5f6', 'Drums', [kick, snare, bell])],
+      tags: new Map([
+        [kick.id, [RED, KEEP]],
+        [bell.id, [PLAIN]],
+      ]),
+    }
+    return { host, kick, snare, bell }
+  }
+  const named = (answer: { sounds: { name: string }[] }) => answer.sounds.map((sound) => sound.name)
+
+  it('are on the sound as list_sounds and get_sound have it: each tag\'s name and colour, and nothing for a file with none', async () => {
+    const { host, kick, snare } = tagged()
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds.find((sound: { name: string }) => sound.name === 'Kick.wav').tags).toEqual([RED, KEEP])
+    expect(sounds.find((sound: { name: string }) => sound.name === 'Bell.wav').tags).toEqual([PLAIN])
+    expect('tags' in sounds.find((sound: { name: string }) => sound.name === 'Snare.wav')).toBe(false)
+    expect((await call(host, 'get_sound', { soundId: kick.id })).tags).toEqual([RED, KEEP])
+    expect('tags' in (await call(host, 'get_sound', { soundId: snare.id }))).toBe(false)
+  })
+
+  it('narrow list_sounds by a colour or by a tag\'s own name, whatever the case', async () => {
+    const { host } = tagged()
+    expect(named(await call(host, 'list_sounds', { tag: 'red' }))).toEqual(['Kick.wav'])
+    expect(named(await call(host, 'list_sounds', { tag: 'Blue' }))).toEqual(['Kick.wav'])
+    expect(named(await call(host, 'list_sounds', { tag: 'keepers' }))).toEqual(['Kick.wav'])
+    expect(named(await call(host, 'list_sounds', { tag: 'To sort' }))).toEqual(['Bell.wav'])
+    const none = await call(host, 'list_sounds', { tag: 'green' })
+    expect(none).toMatchObject({ total: 0, sounds: [] })
+    // No tag said is no narrowing, as with the other filters.
+    expect(named(await call(host, 'list_sounds', { source: 'local', tag: ' ' }))).toEqual(named(await call(host, 'list_sounds', { source: 'local' })))
+    expect(host.log).toEqual([])
+  })
+
+  it('are on no sound where none are read, and a tag then finds nothing', async () => {
+    const host = createTestHost()
+    withLocalFiles(host, 'Kick.wav')
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds.every((sound: object) => !('tags' in sound))).toBe(true)
+    expect((await call(host, 'list_sounds', { tag: 'red' })).total).toBe(0)
+  })
+})
+
+describe('the folder a local sound of the piece is from', () => {
+  it('is on the sound as list_sounds and get_sound have it, where the piece keeps one, and on no other', async () => {
+    const host = createTestHost()
+    const [kick, snare] = withLocalFiles(host, 'Kick.wav', 'Snare.wav')
+    // The piece keeps the folder a local sound's file is in when the sound is first painted with; the snare is a file picked by itself.
+    host.arrangement.ensureSound({ sampleId: kick.id, name: kick.name, url: kick.url, folder: 'Pack two' })
+    host.arrangement.ensureSound({ sampleId: snare.id, name: snare.name, url: snare.url })
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds.find((sound: { name: string }) => sound.name === 'Kick.wav').folder).toBe('Pack two')
+    expect('folder' in sounds.find((sound: { name: string }) => sound.name === 'Snare.wav')).toBe(false)
+    expect((await call(host, 'get_sound', { soundId: kick.id })).folder).toBe('Pack two')
+    // A sound that is no local file has none.
+    expect((await call(host, 'list_sounds', { source: 'factory', limit: 5 })).sounds.every((sound: object) => !('folder' in sound))).toBe(true)
+  })
+})
+
+describe('list_local_folders', () => {
+  it('lists none in a browser that adds none, and says how one is added there', async () => {
+    const host = createTestHost()
+    const answer = await call(host, 'list_local_folders')
+    expect(answer.folders).toEqual([])
+    expect(answer.kept).toBe(false)
+    expect(answer.note).toContain('Add files under Local')
+    expect(host.log).toEqual([])
+  })
+
+  it('lists the voice memos folder first and then each folder added, with what stands in the way', async () => {
+    const host = createTestHost()
+    const recordings = withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
+    const drums = withLocalFiles(host, 'Kick.wav', 'Deep/Sub.aif')
+    host.page.localFolders = {
+      way: 'app',
+      kept: true,
+      folders: [
+        memosFolder(recordings),
+        addedFolder('a1b2c3d4e5f6', 'Drums', drums, { path: '/Users/someone/Sounds/Drums', more: 12 }),
+        addedFolder('0f0f0f0f0f0f', 'Gone', [], { path: '/Volumes/Card/Gone', error: 'The folder is not there now.' }),
+      ],
+    }
+    const answer = await call(host, 'list_local_folders')
+    expect(answer.folders).toEqual([
+      { folderId: 'memos', kind: 'voice memos', name: 'Recordings', path: '/Users/someone/Recordings', files: 2 },
+      { folderId: 'a1b2c3d4e5f6', kind: 'added', name: 'Drums', path: '/Users/someone/Sounds/Drums', files: 2, more: 12 },
+      { folderId: '0f0f0f0f0f0f', kind: 'added', name: 'Gone', path: '/Volumes/Card/Gone', files: 0, error: 'The folder is not there now.' },
+    ])
+    expect(answer.kept).toBe(true)
+    expect(answer.note).toContain('keeps it listed from launch to launch and watches it')
+    expect(host.log).toEqual([])
+  })
+
+  it('says of a folder a browser kept that it waits for the person, and of a voice memos folder not picked yet', async () => {
+    const host = createTestHost()
+    host.page.localFolders = { way: 'directory-picker', kept: true, folders: [addedFolder('f1', 'Field', [], { asks: true })] }
+    const [waits] = (await call(host, 'list_local_folders')).folders
+    expect(waits.waitsForPerson).toContain('Allow on the folder\'s head')
+    host.page.localFolders = { way: 'app', kept: true, folders: [{ ...memosFolder([]), name: null, path: null }] }
+    const [memos] = (await call(host, 'list_local_folders')).folders
+    expect(memos).toMatchObject({ folderId: 'memos', kind: 'voice memos', name: null, files: 0 })
+    expect(memos.note).toContain('The person picks one with Choose')
+  })
+
+  it('reads the added folders again first when asked, every one or the one named by id or by name', async () => {
+    const host = createTestHost()
+    host.page.localFolders = { way: 'directory-picker', kept: true, folders: [addedFolder('f1', 'Field', []), addedFolder('d1', 'Drums', [])] }
+    await call(host, 'list_local_folders', { lookAgain: true })
+    await call(host, 'list_local_folders', { lookAgain: true, folder: 'd1' })
+    await call(host, 'list_local_folders', { lookAgain: true, folder: 'Field' })
+    expect(host.log).toEqual(['look at local folders', 'look at local folder d1', 'look at local folder f1'])
+    expect(await refusal(host, 'list_local_folders', { lookAgain: true, folder: 'Nowhere' })).toContain('There is no folder "Nowhere" under Local')
+    expect(host.log).toHaveLength(3)
+  })
+})
+
+describe('remove_local_folder', () => {
+  it('takes one added folder off the list, by its id or by its name, and says nothing in it was touched', async () => {
+    const host = createTestHost()
+    const drums = withLocalFiles(host, 'Kick.wav', 'Snare.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', drums), addedFolder('f1', 'Field', [])] }
+    expect(await call(host, 'remove_local_folder', { folder: 'd1' })).toEqual({
+      removed: 'Drums',
+      files: 2,
+      folders: [{ folderId: 'f1', kind: 'added', name: 'Field', files: 0 }],
+    })
+    expect(await call(host, 'remove_local_folder', { folder: 'Field' })).toMatchObject({ removed: 'Field', folders: [] })
+    expect(host.log).toEqual(['remove local folder d1', 'remove local folder f1'])
+    const tool = soundTools.find((candidate) => candidate.name === 'remove_local_folder')!
+    expect(tool.description).toContain('no file is deleted')
+  })
+
+  it('refuses the voice memos folder, a folder there is not, and a name two folders share', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Drums' })).toContain('No folder has been added under Local')
+    host.page.localFolders = {
+      way: 'app',
+      kept: true,
+      folders: [memosFolder([]), addedFolder('d1', 'Drums', []), addedFolder('d2', 'Drums', [])],
+    }
+    expect(await refusal(host, 'remove_local_folder', { folder: 'memos' })).toContain('That is the voice memos folder')
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Recordings' })).toContain('set_watched_folder')
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Drums' })).toContain('More than one folder is called "Drums"')
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Field' })).toContain('There is no folder "Field" under Local')
+    expect(await refusal(host, 'remove_local_folder', {})).toContain('folder is required')
+    expect(host.log).toEqual([])
+    expect(await call(host, 'remove_local_folder', { folder: 'd2' })).toMatchObject({ removed: 'Drums' })
+  })
+
+  it('leaves the strokes of the folder’s files on the timeline', async () => {
+    const host = createTestHost()
+    const [file] = withLocalFiles(host, 'a.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', [file])] }
+    await call(host, 'add_strokes', { strokes: [{ soundId: file.id, startSec: 0 }] })
+    await call(host, 'remove_local_folder', { folder: 'd1' })
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(host.arrangement.snapshot.strokes[0].sampleId).toBe(file.id)
+  })
+})
+
 describe('clear_local_sounds', () => {
-  it('forgets the files of the local folder and says how many there were', async () => {
+  it('takes every folder added off the list and says how many files and folders there were', async () => {
     const host = createTestHost()
-    withLocalFiles(host, 'a.wav', 'b.wav', 'c.wav')
-    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 3 })
+    const [a, b, c] = withLocalFiles(host, 'a.wav', 'b.wav', 'c.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', [a, b]), addedFolder('f1', 'Field', [c])] }
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 3, folders: 2 })
     expect(host.log).toEqual(['clear local'])
+    expect((await call(host, 'list_local_folders')).folders).toEqual([])
   })
 
-  it('leaves the watched folder’s files, which are not the opened folder’s', async () => {
+  it('leaves the voice memos folder’s files, which are not an added folder’s', async () => {
     const host = createTestHost()
-    withLocalFiles(host, 'a.wav')
-    withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
-    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 1 })
+    const [a] = withLocalFiles(host, 'a.wav')
+    const recordings = withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
+    host.page.localFolders = { way: 'app', kept: true, folders: [memosFolder(recordings), addedFolder('d1', 'Drums', [a])] }
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 1, folders: 1 })
     expect(host.log).toEqual(['clear local'])
+    expect((await call(host, 'list_local_folders')).folders.map((folder: Row) => folder.folderId)).toEqual(['memos'])
   })
 
-  it('with no folder open clears nothing', async () => {
+  it('with no folder added clears nothing', async () => {
     const host = createTestHost({ library: [FERRY] })
-    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 0 })
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 0, folders: 0 })
     expect(ids(await call(host, 'list_sounds', { source: 'library' }))).toEqual([FERRY.id])
   })
 
   it('leaves the strokes of local files on the timeline', async () => {
     const host = createTestHost()
     const [file] = withLocalFiles(host, 'a.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', [file])] }
     await call(host, 'add_strokes', { strokes: [{ soundId: file.id, startSec: 0 }] })
     await call(host, 'clear_local_sounds')
     expect(host.arrangement.snapshot.strokes).toHaveLength(1)
@@ -618,7 +993,7 @@ describe('set_watched_folder', () => {
     const host = createTestHost()
     expect(await call(host, 'set_watched_folder')).toEqual({
       desktop: false,
-      note: 'Only the desktop app watches a folder. In a browser the person opens one under Local, with Open folder, each visit.',
+      note: 'Only the desktop app watches a folder for voice memos. In a browser the person adds folders under Local, with Add folder.',
     })
     expect(await refusal(host, 'set_watched_folder', { watching: false })).toContain('Only the desktop app watches a folder')
     expect(await refusal(host, 'set_watched_folder', { lookAgain: true })).toContain('Nothing was changed')

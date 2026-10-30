@@ -21,6 +21,11 @@
 // read does: it is never given the amounts Vary was at before, or a variant
 // that was laid a moment ago, for being quick.
 //
+// A stroke that is on the field can be given another variant: Again
+// (`variantAgain`). It is the next of its sound after the one it plays, and
+// one whose notes are not the same where the sound has one near, so a press
+// is heard and not only a touch that is a shade different.
+//
 // Pure, so the choice is tested without audio; `index.tsx` holds what is
 // being made ready and asks the loader for it.
 
@@ -35,6 +40,8 @@ import {
   factorySampleId,
   isVariantSampleId,
   sameVary,
+  variantChanges,
+  variantNotes,
   variantOf,
   variantSampleId,
   variesAtAll,
@@ -46,12 +53,15 @@ import type { SampleRegion } from './timeline-model'
 /** Where Vary is kept from one visit to the next: an amount for each kind, whole per cent. */
 export const VARY_STORAGE_KEY = 'ambient-live.vary'
 /**
- * How far a new stroke is from its sound until somebody says otherwise: its
- * touch a quarter of the way, so no two strokes are quite the same, and a
- * little of each other kind, so now and then one comes on another chord, a
- * shade faster or slower, or with a note resting.
+ * How far a new stroke is from its sound until somebody says otherwise: far
+ * enough to hear. Nearly every stroke of a phrase has notes resting or
+ * changing places, about one stroke in three is on another chord of the key,
+ * one in eight of a phrase that comes round is at double or half time, and
+ * the touch is half of the way. (At 10, 10, 10 and 25, where this stood
+ * first, nine strokes in ten of a held sound and four in ten of a phrase
+ * played the very notes of the sound as listed.)
  */
-export const DEFAULT_VARY: VaryAmounts = { chords: 10, speed: 10, pattern: 10, touch: 25 }
+export const DEFAULT_VARY: VaryAmounts = { chords: 40, speed: 25, pattern: 50, touch: 50 }
 /** How many variants of one sound, at one setting of Vary, a piece holds before new strokes share them. */
 export const MAX_VARIANTS_PER_SOUND = 8
 /** How many variants a piece holds in all. */
@@ -221,4 +231,155 @@ export function variantToLay(
   const next = nextVariant(strokes, sound, pieceSeed, amounts)
   if (next !== null && !lost(next)) return next
   return variantToShare(strokes, sampleId, amounts, (variant) => !lost(variant))
+}
+
+/** How many variants on from the one a stroke plays Again looks for one with other notes, before it takes the next whatever it plays. */
+const AGAIN_LOOKS = 24
+
+/**
+ * The amounts Again varies a stroke by: the ones Vary is at. With every kind
+ * at 0 new strokes are laid as listed, but Again is asked for by name: it
+ * takes the amounts the stroke's own variant has, and for a stroke that
+ * plays its sound as listed the ones Vary opens at.
+ */
+export function amountsAgain(stroke: Pick<SampleRegion, 'variant'>, amounts: VaryAmounts): VaryAmounts {
+  const kept = clampVaryAmounts(amounts)
+  if (variesAtAll(kept)) return kept
+  return (stroke.variant === undefined ? null : variantOf(stroke.variant))?.amounts ?? DEFAULT_VARY
+}
+
+/**
+ * Another variant for a stroke that is on the field: the next of its sound
+ * after the one it plays, in the order the piece's seed gives them, at the
+ * amounts of `amountsAgain`. One whose notes differ from what the stroke
+ * plays now is taken before one that differs by its touch alone, so a press
+ * can be heard; a sound that has no other notes near takes the next all the
+ * same. Never the one it plays, and none another stroke of the piece plays
+ * while the piece may hold more: once it is full, the stroke shares the one
+ * the fewest others play. Undefined where there is nothing to give: a sound
+ * that is not a factory sound, or a full piece with no other variant of it.
+ * `strokes` are the piece's, with the stroke or without it; `lost` names a
+ * variant whose audio could not be had.
+ */
+export function variantAgain(
+  strokes: readonly SampleRegion[],
+  stroke: SampleRegion,
+  pieceSeed: number,
+  amounts: VaryAmounts,
+  lost: (variant: number) => boolean = () => false,
+): number | undefined {
+  if (isVariantSampleId(stroke.sampleId)) return undefined
+  const sound = factorySample(stroke.sampleId)?.sound
+  if (!sound) return undefined
+  const kept = amountsAgain(stroke, amounts)
+  const others = strokes.filter((other) => other.id !== stroke.id)
+  const taken = variantsInUse(others, stroke.sampleId)
+  const full =
+    taken.filter((variant) => {
+      const of = variantOf(variant)
+      return of !== null && sameVary(of.amounts, kept)
+    }).length >= MAX_VARIANTS_PER_SOUND || variantsInUse(others).length >= MAX_VARIANTS_PER_PIECE
+  if (full) return variantToShare(others, stroke.sampleId, kept, (variant) => variant !== stroke.variant && !lost(variant))
+  // Where the one it plays stands among its sound's variants: the next ones come after it, so a press never gives back the one before.
+  const playing = stroke.variant === undefined ? null : variantOf(stroke.variant)
+  let from = -1
+  for (let n = 0; playing && n < VARIANT_SEEDS; n += 1) {
+    if (variantSeed(pieceSeed, sound.number, n) !== playing.seed) continue
+    from = n
+    break
+  }
+  const notes = variantNotes(stroke.variant ?? stroke.sampleId)
+  let next: number | undefined
+  let looked = 0
+  for (let n = from + 1; n <= from + VARIANT_SEEDS && looked < AGAIN_LOOKS; n += 1) {
+    const id = variantSampleId(sound, variantSeed(pieceSeed, sound.number, n), kept)
+    if (id === stroke.variant || taken.includes(id) || lost(id)) continue
+    looked += 1
+    next ??= id
+    if (variantNotes(id) !== notes) return id
+  }
+  return next
+}
+
+/** A stroke Again gave another variant, with the one it played before. */
+export interface VariedAgain {
+  id: string
+  /** The variant it played, or undefined for its sound as listed. */
+  was: number | undefined
+  variant: number
+}
+
+/**
+ * Again for several strokes at once, in the order they are named: each takes
+ * its own, with the ones before it counted as they now stand, so two strokes
+ * of one sound are not given the same one. A stroke that is not on the field
+ * or has nothing to take is left out. `offered` are the ghosts that wait,
+ * which count as strokes do wherever a variant is chosen.
+ */
+export function strokesVariedAgain(
+  strokes: readonly SampleRegion[],
+  ids: readonly string[],
+  pieceSeed: number,
+  amounts: VaryAmounts,
+  offered: readonly SampleRegion[] = [],
+  lost: (variant: number) => boolean = () => false,
+): VariedAgain[] {
+  let now = [...strokes]
+  const varied: VariedAgain[] = []
+  for (const id of new Set(ids)) {
+    const stroke = now.find((each) => each.id === id)
+    if (!stroke) continue
+    const variant = variantAgain([...now, ...offered], stroke, pieceSeed, amounts, lost)
+    if (variant === undefined) continue
+    varied.push({ id, was: stroke.variant, variant })
+    now = now.map((each) => (each.id === id ? { ...each, variant } : each))
+  }
+  return varied
+}
+
+const CHORD_MOVES: Readonly<Record<number, string>> = {
+  [-3]: 'a fourth down',
+  [-2]: 'a third down',
+  [-1]: 'a step down',
+  1: 'a step up',
+  2: 'a third up',
+  3: 'a fourth up',
+}
+
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/** What a variant does to its sound, in a few words for a line that passes: the chord, the speed, the rests. Empty for one that differs by its touch alone. */
+export function variantWords(variant: number): string[] {
+  const does = variantChanges(variant)
+  if (!does) return []
+  return [
+    ...(does.chordSteps !== 0 ? [`on a chord ${CHORD_MOVES[does.chordSteps] ?? `${Math.abs(does.chordSteps)} steps ${does.chordSteps > 0 ? 'up' : 'down'}`}`] : []),
+    ...(does.rate === 2 ? ['at double time'] : does.rate === 0.5 ? ['at half time'] : does.rate !== 1 ? [`at ${Math.round(does.rate * 100)} % of its speed`] : []),
+    ...(does.rests > 0 ? [count(does.rests, 'note resting', 'notes resting')] : []),
+    ...(does.swaps > 0 ? [count(does.swaps, 'pair of notes changed places', 'pairs of notes changed places')] : []),
+    ...(does.octaves > 0 ? [count(does.octaves, 'note an octave away', 'notes an octave away')] : []),
+    ...(does.laterSec > 0 ? [`taken up ${Math.round(does.laterSec * 10) / 10} s later`] : []),
+  ]
+}
+
+/**
+ * What Again says of a press, in one line: what the one stroke it varied now
+ * plays, or how many it varied, and why it varied none. `asked` are the
+ * strokes it was asked for, `varied` the ones that took another variant.
+ */
+export function againLine(asked: readonly Pick<SampleRegion, 'name' | 'sampleId'>[], varied: readonly VariedAgain[]): string {
+  if (asked.length === 0) return 'Again has no stroke to vary: select one, or draw one first.'
+  if (varied.length === 0) {
+    const varies = asked.some((stroke) => factorySample(stroke.sampleId) !== undefined)
+    if (varies) return 'Again found no other variant: the piece holds as many as it may.'
+    return asked.length === 1
+      ? `"${asked[0].name}" plays as it is: only factory sounds vary.`
+      : 'These strokes play as they are: only factory sounds vary.'
+  }
+  if (asked.length === 1) {
+    const words = variantWords(varied[0].variant)
+    return `Again: "${asked[0].name}" ${words.length > 0 ? words.join(', ') : 'with another touch'}.`
+  }
+  const rest = asked.length - varied.length
+  return `Again: ${count(varied.length, 'stroke', 'strokes')} varied${rest > 0 ? `, ${count(rest, 'plays', 'play')} as ${rest === 1 ? 'it is' : 'they are'}` : ''}.`
 }

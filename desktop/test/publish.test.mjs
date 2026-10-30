@@ -1,9 +1,10 @@
 // Publishing the packaged app, against a stand-in for the Rails app on this
-// machine: nothing here reaches a real server, the "disk images" are a few
-// thousand made-up bytes, and the password and tokens are made up.
+// machine: nothing here reaches a real server, the "disk images" and "update
+// archives" are a few thousand made-up bytes, and the password and tokens are
+// made up.
 
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -15,21 +16,29 @@ import { fileURLToPath } from 'node:url'
 import { Account } from '../account.mjs'
 import {
   BUILD_MANIFEST,
+  ELECTRON_FUSES,
+  KINDS,
   PublishError,
   SLICE_BYTES,
   accountFolders,
   archOf,
+  buildVersion,
   builtFile,
   gitCommit,
+  gitCommitCount,
   keptSignIn,
   manifestFor,
+  packagedFiles,
   progressLine,
   publishBuild,
   readBuildManifest,
   sha256Of,
   signIn,
   signOut,
+  stationCompat,
+  updateArchiveFor,
   writeBuildManifest,
+  writeBuildStamp,
 } from '../publish.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -39,18 +48,23 @@ const OWNER = 'owner@example.com'
 const SOMEONE = 'someone@example.com'
 const PASSWORD = 'made-up-password'
 const DMG = 'Ambient-Town-mac-universal.dmg'
+const ZIP = 'Ambient-Town-mac-universal.zip'
+const BUILT_AT = '2026-10-12T19:30:00.000Z'
 const MANIFEST = { version: '0.1.0', commit: 'c'.repeat(40), arch: 'universal', notarized: false }
 
 const NOT_SIGNED_IN = 'Sign in to save sessions and open them again.'
 const OWNER_ONLY = "Only the owner's account can publish the app."
 const NOT_THE_FILE = 'The bytes that arrived are not the file that was announced, so the server has thrown them away. Publish it again.'
+const NOT_A_DISK_IMAGE = 'Filename must be the name of a .dmg file'
+const NOT_AN_ARCHIVE = 'Filename must be the name of a .zip file'
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 /**
  * A server that keeps one build as the Rails app does: a file is announced
  * with a form, its bytes follow in slices at their offsets, and the last
- * slice publishes it when the whole is the file that was announced.
+ * slice publishes it when the whole is the file that was announced. It keeps
+ * one published file of each kind, the disk image and the update archive.
  */
 function standIn() {
   const state = {
@@ -58,6 +72,8 @@ function standIn() {
     tokens: new Map(),
     builds: new Map(),
     asked: [],
+    /** False for the site from before it kept an update archive: it knows of disk images alone and reads past `kind`. */
+    takesUpdates: true,
     /** Things to go wrong, one for each slice that arrives, first first. */
     faults: [],
     /** Run once before the next slice is looked at: another run getting in between. */
@@ -69,6 +85,7 @@ function standIn() {
   const summary = (build) => ({
     id: build.id,
     status: build.published_at ? 'published' : 'receiving',
+    kind: build.kind,
     filename: build.filename,
     byte_size: build.byte_size,
     bytes_received: build.bytes.length,
@@ -77,6 +94,8 @@ function standIn() {
     commit: build.commit,
     arch: build.arch,
     notarized: build.notarized,
+    built_at: build.built_at ?? null,
+    compat: build.compat ?? null,
     published_at: build.published_at,
     url: `/desktop_builds/${build.id}`,
   })
@@ -123,10 +142,15 @@ function standIn() {
       if (known) return answer(200, summary(known))
       if (!/^[0-9a-f]{64}$/.test(sent.sha256)) return answer(422, { error: 'Sha256 must be the SHA-256 of the file, in hex' })
       if (!['universal', 'arm64', 'x64'].includes(sent.arch)) return answer(422, { error: 'Arch must be universal, arm64 or x64' })
-      // A new build takes the place of any that is still arriving.
-      for (const [id, build] of state.builds) if (!build.published_at) state.builds.delete(id)
+      const kind = state.takesUpdates ? (sent.kind ?? 'image') : 'image'
+      if (!KINDS.includes(kind)) return answer(422, { error: 'Kind must be image or update' })
+      if (!sent.filename.endsWith(kind === 'update' ? '.zip' : '.dmg')) {
+        return answer(422, { error: kind === 'update' ? NOT_AN_ARCHIVE : NOT_A_DISK_IMAGE })
+      }
+      // A new build takes the place of any of its kind that is still arriving.
+      for (const [id, build] of state.builds) if (!build.published_at && build.kind === kind) state.builds.delete(id)
       made += 1
-      const build = { ...sent, id: made, bytes: Buffer.alloc(0), published_at: null }
+      const build = { ...sent, kind, id: made, bytes: Buffer.alloc(0), published_at: null }
       state.builds.set(build.id, build)
       return answer(201, summary(build))
     }
@@ -150,7 +174,8 @@ function standIn() {
         if (build.bytes.length === build.byte_size) {
           if (sha256(build.bytes) === build.sha256) {
             build.published_at = '2026-10-03T09:00:00Z'
-            for (const other of state.builds.keys()) if (other !== build.id) state.builds.delete(other)
+            // It takes the place of the published file of its own kind, and leaves the other kind alone.
+            for (const [other, kept] of state.builds) if (other !== build.id && kept.kind === build.kind) state.builds.delete(other)
           } else {
             state.builds.delete(build.id)
             return answer(422, { error: NOT_THE_FILE })
@@ -178,12 +203,13 @@ function standIn() {
       return token
     },
     /** A build the server already holds some of, as an earlier run would have left it. */
-    hold: (bytes, upTo, published = false) => {
+    hold: (bytes, upTo, published = false, kind = 'image') => {
       made += 1
       const build = {
         ...MANIFEST,
         id: made,
-        filename: DMG,
+        kind,
+        filename: kind === 'update' ? ZIP : DMG,
         byte_size: bytes.length,
         sha256: sha256(bytes),
         bytes: Buffer.from(bytes.subarray(0, upTo)),
@@ -227,6 +253,7 @@ beforeEach(() => {
   rails.state.asked.length = 0
   rails.state.faults.length = 0
   rails.state.beforeSlice = null
+  rails.state.takesUpdates = true
   rails.state.builds.clear()
   rails.state.tokens.clear()
   token = rails.token()
@@ -256,6 +283,7 @@ describe('publishing a file', () => {
       commit: 'c'.repeat(40),
       arch: 'universal',
       notarized: false,
+      kind: 'image',
     })
     assert.deepEqual(
       sent.map((asked) => `${asked.method} ${asked.path}`),
@@ -348,6 +376,126 @@ describe('publishing a file', () => {
   })
 })
 
+describe('the two files of a build', () => {
+  /** What `build.json` says of a signed build, as it is handed to a publish. */
+  const SIGNED = { ...MANIFEST, notarized: true, built_at: BUILT_AT, compat: 4, signed: 'developer-id' }
+  const announcement = () => JSON.parse(rails.state.asked.find((asked) => asked.method === 'POST').body.toString())
+
+  it('says which of the two a file is, when the build was made, its compat and how it is signed', async () => {
+    const { file, bytes } = image(2500, ZIP)
+    const build = await publish(file, { kind: 'update', manifest: SIGNED })
+
+    assert.deepEqual(announcement(), {
+      filename: ZIP,
+      byte_size: 2500,
+      sha256: sha256(bytes),
+      version: '0.1.0',
+      commit: 'c'.repeat(40),
+      arch: 'universal',
+      notarized: true,
+      kind: 'update',
+      built_at: BUILT_AT,
+      compat: 4,
+      signed: 'developer-id',
+    })
+    assert.deepEqual([build.status, build.kind, build.built_at, build.compat], ['published', 'update', BUILT_AT, 4])
+    assert.deepEqual(offsets(), [0, 1000, 2000])
+  })
+
+  it('is a disk image unless it is said to be the archive', async () => {
+    const { file } = image(100)
+    const build = await publish(file, { manifest: { ...SIGNED, signed: 'ad-hoc' } })
+    assert.equal(build.kind, 'image')
+    assert.deepEqual([announcement().kind, announcement().signed], ['image', 'ad-hoc'])
+  })
+
+  it('leaves unsaid what the manifest does not say, or says in a way the site has no word for', async () => {
+    const { file } = image(100)
+    const said = ['filename', 'byte_size', 'sha256', 'version', 'commit', 'arch', 'notarized', 'kind']
+    await publish(file, { manifest: { ...MANIFEST, built_at: 'the other day', compat: '4', signed: 'none' } })
+    assert.deepEqual(Object.keys(announcement()), said)
+
+    // A time is said the way `build.json` writes one, or not at all: the site reads no other.
+    rails.state.asked.length = 0
+    rails.state.builds.clear()
+    await publish(file, { manifest: { ...MANIFEST, built_at: 'October 12, 2026 19:30:00', compat: 4.5 } })
+    assert.deepEqual(Object.keys(announcement()), said)
+    rails.state.asked.length = 0
+    rails.state.builds.clear()
+    await publish(file, { manifest: { ...MANIFEST, built_at: '2026-10-12T21:30:00+02:00' } })
+    assert.equal(announcement().built_at, '2026-10-12T21:30:00+02:00')
+  })
+
+  it('is kept one of each kind: an image replaces the image, an archive the archive', async () => {
+    const first = { dmg: image(1500), zip: image(1200, ZIP) }
+    await publish(first.dmg.file)
+    await publish(first.zip.file, { kind: 'update' })
+    assert.deepEqual(published().map((kept) => kept.kind), ['image', 'update'])
+
+    const next = image(1700, ZIP)
+    await publish(next.file, { kind: 'update' })
+    assert.deepEqual(
+      published().map((kept) => [kept.kind, kept.bytes.length]),
+      [['image', 1500], ['update', 1700]],
+    )
+
+    const newer = image(2500)
+    await publish(newer.file)
+    assert.deepEqual(
+      published().map((kept) => [kept.kind, kept.bytes.length]).sort(),
+      [['image', 2500], ['update', 1700]],
+    )
+  })
+
+  it('carries on with an archive that was cut off, and leaves an image that is still arriving alone', async () => {
+    const dmg = image(3000)
+    const arriving = rails.hold(dmg.bytes, 1000)
+    const zip = image(2500, ZIP)
+    const held = rails.hold(zip.bytes, 1200, false, 'update')
+
+    const build = await publish(zip.file, { kind: 'update' })
+    assert.deepEqual([build.id, build.status], [held.id, 'published'])
+    assert.deepEqual(offsets(), [1200, 2200])
+    // The image is given up only for a newer image.
+    assert.equal(rails.state.builds.get(arriving.id).bytes.length, 1000)
+  })
+
+  it('sends nothing for an archive the site already has', async () => {
+    const { file, bytes } = image(2500, ZIP)
+    rails.hold(bytes, 2500, true, 'update')
+    assert.equal((await publish(file, { kind: 'update' })).status, 'published')
+    assert.deepEqual(slices(), [])
+  })
+
+  it('says what the server said when it takes no archive under that name, or none at all yet', async () => {
+    const dmg = image(1500)
+    await publish(dmg.file)
+    const wrong = image(100, 'Ambient-Town-mac-universal.tar')
+    await assert.rejects(publish(wrong.file, { kind: 'update' }), (error) => {
+      assert.deepEqual([error.status, error.message], [422, NOT_AN_ARCHIVE])
+      return true
+    })
+
+    // The site from before it kept one: it knows a disk image and nothing else, and keeps the one it has.
+    rails.state.takesUpdates = false
+    const zip = image(1200, ZIP)
+    await assert.rejects(publish(zip.file, { kind: 'update' }), (error) => {
+      assert.equal(error instanceof PublishError, true)
+      assert.deepEqual([error.status, error.message], [422, NOT_A_DISK_IMAGE])
+      return true
+    })
+    assert.deepEqual(slices().length, 2)
+    assert.deepEqual(published().map((kept) => kept.bytes.equals(dmg.bytes)), [true])
+  })
+
+  it('is one of the two kinds, or nobody is asked', async () => {
+    assert.deepEqual(KINDS, ['image', 'update'])
+    const { file } = image(100)
+    await assert.rejects(publish(file, { kind: 'patch' }), { message: 'A file is published as image or update, not as patch.' })
+    assert.deepEqual(rails.state.asked, [])
+  })
+})
+
 describe('when the network or the server lets go', () => {
   it('sends a slice again when it never arrived, when its answer was lost, and when the server stumbled', async () => {
     const { file, bytes } = image(4500)
@@ -392,6 +540,23 @@ describe('when the network or the server lets go', () => {
     assert.deepEqual(offsets(), [0])
     assert.equal((await publish(file)).status, 'published')
     assert.deepEqual(offsets(), [0, 1000, 2000])
+  })
+
+  it('says it was stopped, and not that the server answered badly, when the stop comes while an answer is still coming in', async () => {
+    const { file } = image(2500)
+    const stop = new AbortController()
+    // The first slice is there and the head of its answer is back; its body has not been read yet.
+    const stoppedMidAnswer = async (input, init) => {
+      const response = await fetch(input, init)
+      if (init.method === 'PUT') stop.abort()
+      return response
+    }
+    await assert.rejects(publish(file, { fetch: stoppedMidAnswer, signal: stop.signal }), (error) => {
+      assert.match(error.message, /^Stopped\. Run it again/)
+      assert.equal(error.stopped, true)
+      return true
+    })
+    assert.deepEqual(offsets(), [0])
   })
 })
 
@@ -447,37 +612,190 @@ describe('when the server refuses', () => {
   })
 })
 
+describe('the version a build carries', () => {
+  it('takes the major and the minor from the file and the patch from the number of commits', () => {
+    assert.equal(buildVersion('0.1.0', 573), '0.1.573')
+    assert.equal(buildVersion('1.4.9', 12), '1.4.12')
+    // A build of a later commit is a higher version than the one before it.
+    assert.ok(Number(buildVersion('0.1.0', 574).split('.')[2]) > Number(buildVersion('0.1.0', 573).split('.')[2]))
+  })
+
+  it('leaves the file’s version as it is where the count or its form says nothing', () => {
+    assert.equal(buildVersion('0.1.0', null), '0.1.0')
+    assert.equal(buildVersion('0.1.0', 0), '0.1.0')
+    assert.equal(buildVersion('0.1.0', 2.5), '0.1.0')
+    assert.equal(buildVersion('0.1.0-beta', 5), '0.1.0-beta')
+    assert.equal(buildVersion(undefined, 5), '')
+  })
+
+  describe('counting a checkout’s commits', () => {
+    let folder
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: folder, stdio: 'ignore' })
+    beforeEach(() => {
+      folder = mkdtempSync(join(tmpdir(), 'ambient-live-count-'))
+    })
+    afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+    it('counts the commits that lead to the one it is at', () => {
+      git('init', '-q')
+      // No commit yet: nothing to count.
+      assert.equal(gitCommitCount(folder), null)
+      git('commit', '-q', '--allow-empty', '-m', 'one')
+      assert.equal(gitCommitCount(folder), 1)
+      git('commit', '-q', '--allow-empty', '-m', 'two')
+      git('commit', '-q', '--allow-empty', '-m', 'three')
+      assert.equal(gitCommitCount(folder), 3)
+    })
+
+    it('says nothing of a folder that is not a checkout', () => {
+      assert.equal(gitCommitCount(folder), null)
+    })
+
+    it('says nothing of a shallow checkout, which would count too few', () => {
+      git('init', '-q')
+      for (const name of ['one', 'two', 'three']) git('commit', '-q', '--allow-empty', '-m', name)
+      const shallow = mkdtempSync(join(tmpdir(), 'ambient-live-shallow-'))
+      try {
+        execFileSync('git', ['clone', '-q', '--depth', '1', `file://${folder}`, shallow], { stdio: 'ignore' })
+        assert.equal(gitCommitCount(shallow), null)
+      } finally {
+        rmSync(shallow, { recursive: true, force: true })
+      }
+    })
+  })
+})
+
 describe('the build’s manifest', () => {
   it('is written beside the build and read back', () => {
     const dist = join(dir, 'dist')
     const path = writeBuildManifest(dist, {
       file: join(dist, DMG),
+      updateFile: join(dist, ZIP),
       version: '0.1.0',
       commit: 'a'.repeat(40),
       arch: 'universal',
+      platform: 'darwin',
       notarized: true,
       signed: 'developer-id',
+      compat: 4,
       builtAt: new Date('2026-10-03T08:00:00Z'),
     })
     assert.equal(path, join(dist, BUILD_MANIFEST))
     assert.equal(readFileSync(path, 'utf8').endsWith('}\n'), true)
     assert.deepEqual(readBuildManifest(dist), {
       file: DMG,
+      update_file: ZIP,
       version: '0.1.0',
       commit: 'a'.repeat(40),
       arch: 'universal',
+      platform: 'darwin',
       notarized: true,
       signed: 'developer-id',
+      compat: 4,
       built_at: '2026-10-03T08:00:00.000Z',
     })
+  })
+
+  it('has a stamp to go inside the app that says the same instant, and how the build is being signed', () => {
+    const stage = join(dir, 'app')
+    const builtAt = new Date(BUILT_AT)
+    const facts = { version: '0.1.0', commit: '975fef54f0165015c1358705dab446e733e3f907', arch: 'universal', platform: 'darwin', compat: 4, builtAt }
+    const path = writeBuildStamp(stage, { ...facts, signed: 'developer-id' })
+
+    // Beside `main.mjs` in the folder that is packed, under the name the shell looks for.
+    assert.equal(path, join(stage, 'build.json'))
+    assert.equal(readFileSync(path, 'utf8').endsWith('}\n'), true)
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), {
+      version: '0.1.0',
+      commit: '975fef54f0165015c1358705dab446e733e3f907',
+      arch: 'universal',
+      platform: 'darwin',
+      signed: 'developer-id',
+      compat: 4,
+      built_at: BUILT_AT,
+    })
+    writeBuildManifest(dir, { ...facts, file: DMG, signed: 'developer-id' })
+    assert.equal(readBuildManifest(dir).built_at, readBuildManifest(stage).built_at)
+
+    // Outside a checkout, with a page whose number could not be read, on a machine that is no Mac.
+    writeBuildStamp(stage, { version: '0.1.0', arch: 'x64', compat: undefined })
+    const bare = readBuildManifest(stage)
+    assert.deepEqual([bare.commit, bare.platform, bare.signed, bare.compat], ['', process.platform, 'none', null])
+    assert.match(bare.built_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+  })
+
+  it('reads the number stations pair on out of the page’s source, and holds to the real file', () => {
+    // The real file, read another way: the line that sets the number, and what follows its `=`.
+    const source = readFileSync(join(desktop, '..', 'app', 'frontend', 'station', 'compat.ts'), 'utf8')
+    const line = source.split('\n').find((text) => text.startsWith('export const STATION_COMPAT'))
+    const real = Number(line.split('=')[1])
+    assert.equal(Number.isInteger(real) && real > 0, true)
+    assert.equal(stationCompat(), real)
+
+    const file = join(dir, 'compat.ts')
+    writeFileSync(file, '// STATION_COMPAT = 9 was the old one\n/** Raised by hand. */\nexport const STATION_COMPAT = 12\n')
+    assert.equal(stationCompat(file), 12)
+    writeFileSync(file, 'export const STATION_COMPAT: number = 7;\n')
+    assert.equal(stationCompat(file), 7)
+    // Not a plain number on that line: nothing is said, rather than something wrong.
+    writeFileSync(file, 'export const STATION_COMPAT = BASE + 1\n')
+    assert.equal(stationCompat(file), null)
+    writeFileSync(file, 'export const OTHER = 4\n')
+    assert.equal(stationCompat(file), null)
+    assert.equal(stationCompat(join(dir, 'nowhere.ts')), null)
+  })
+
+  it('tells what the packager made apart by ending, whatever order it lists them in', () => {
+    // What electron-builder writes for a zip and a disk image on a Mac, by its sources: the blockmap comes with the zip.
+    const out = '/somewhere/dist'
+    const dmg = join(out, DMG)
+    const zip = join(out, ZIP)
+    const blockmap = `${zip}.blockmap`
+    for (const made of [[zip, blockmap, dmg], [dmg, blockmap, zip], [blockmap, dmg, zip]]) {
+      assert.deepEqual(packagedFiles(made, { platform: 'darwin', developerId: true }), { file: dmg, updateFile: zip, unwanted: [blockmap] })
+    }
+    // With somewhere to publish to it would write these too.
+    const feed = join(out, 'latest-mac.yml')
+    assert.deepEqual(packagedFiles([zip, blockmap, feed, dmg, `${dmg}.blockmap`], { platform: 'darwin', developerId: true }), {
+      file: dmg,
+      updateFile: zip,
+      unwanted: [blockmap, feed, `${dmg}.blockmap`],
+    })
+
+    // An ad-hoc build is the disk image alone, and a zip that is there all the same is not its update archive.
+    assert.deepEqual(packagedFiles([dmg], { platform: 'darwin' }), { file: dmg, updateFile: null, unwanted: [] })
+    assert.equal(packagedFiles([zip, dmg], { platform: 'darwin', developerId: false }).updateFile, null)
+    // Signed, and the zip did not come out: package.mjs stops on that.
+    assert.equal(packagedFiles([dmg], { platform: 'darwin', developerId: true }).updateFile, null)
+    // Only the app in a folder.
+    assert.deepEqual(packagedFiles([], { platform: 'darwin', developerId: true }), { file: null, updateFile: null, unwanted: [] })
+
+    // Elsewhere the one archive is the build, and nothing updates itself.
+    const tar = join(out, 'Ambient-Town-linux-x64.tar.gz')
+    assert.deepEqual(packagedFiles([tar], { platform: 'linux', developerId: true }), { file: tar, updateFile: null, unwanted: [] })
+    const win = join(out, 'Ambient-Town-win-x64.zip')
+    assert.deepEqual(packagedFiles([win], { platform: 'win32' }), { file: win, updateFile: null, unwanted: [] })
+  })
+
+  it('turns off the two fuses that let another program run a script as the app, and names no other', () => {
+    // `--inspect` is not among them: the launch test drives a packaged app with it (desktop.test.mjs).
+    assert.deepEqual(ELECTRON_FUSES, { runAsNode: false, enableNodeOptionsEnvironmentVariable: false })
+
+    // Each is a fuse the packager that is installed knows by that name: it stops a build over one it does not.
+    const known = JSON.parse(readFileSync(join(desktop, 'node_modules', 'app-builder-lib', 'scheme.json'), 'utf8')).definitions.FuseOptionsV1
+    assert.equal(known.additionalProperties, false)
+    for (const fuse of Object.keys(ELECTRON_FUSES)) assert.equal(known.properties[fuse]?.type, 'boolean', fuse)
+
+    // package.mjs builds when it is imported, so it is read here, not run: the packager is handed these.
+    assert.match(readFileSync(join(desktop, 'package.mjs'), 'utf8'), /^\s*electronFuses: ELECTRON_FUSES,$/m)
   })
 
   it('says a build is notarized only when it was told exactly that, and names no file when none was made', () => {
     writeBuildManifest(dir, { version: '0.1.0', arch: 'x64', notarized: 'yes' })
     const manifest = readBuildManifest(dir)
     assert.deepEqual(
-      [manifest.file, manifest.commit, manifest.notarized, manifest.signed],
-      [null, '', false, 'none'],
+      [manifest.file, manifest.update_file, manifest.commit, manifest.notarized, manifest.signed, manifest.compat, manifest.platform],
+      [null, null, '', false, 'none', null, process.platform],
     )
     assert.match(manifest.built_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
     assert.equal(readBuildManifest(join(dir, 'nowhere')), null)
@@ -505,11 +823,21 @@ describe('the build’s manifest', () => {
 
   it('is what is announced when it names the file, and is worked out when it does not', () => {
     const file = join(dir, DMG)
-    writeBuildManifest(dir, { file, version: '0.2.0', commit: 'b'.repeat(40), arch: 'universal', notarized: true, signed: 'developer-id' })
+    const built = { version: '0.2.0', commit: 'b'.repeat(40), arch: 'universal', notarized: true, signed: 'developer-id' }
+    writeBuildManifest(dir, { ...built, file, updateFile: join(dir, ZIP), compat: 4, builtAt: new Date(BUILT_AT) })
+    assert.deepEqual(manifestFor(file), { ...built, built_at: BUILT_AT, compat: 4 })
+    // The archive is the same build, and is announced with the same.
+    assert.deepEqual(manifestFor(join(dir, ZIP)), manifestFor(file))
+
+    // A page whose number could not be read, and a `build.json` from before there was more to say.
+    writeBuildManifest(dir, { ...built, file, builtAt: new Date(BUILT_AT) })
+    assert.deepEqual(manifestFor(file), { ...built, built_at: BUILT_AT })
+    writeFileSync(join(dir, BUILD_MANIFEST), JSON.stringify({ file: DMG, version: '0.2.0', commit: 'b'.repeat(40), arch: 'universal', notarized: true }))
     assert.deepEqual(manifestFor(file), { version: '0.2.0', commit: 'b'.repeat(40), arch: 'universal', notarized: true })
 
     // Another file than the one the manifest is about: nothing in it is said of this one.
     const other = manifestFor(join(dir, 'Ambient-Town-mac-arm64.dmg'))
+    assert.deepEqual(Object.keys(other), ['version', 'commit', 'arch', 'notarized'])
     assert.equal(other.version, JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')).version)
     assert.equal(other.arch, 'arm64')
     assert.equal(other.notarized, false)
@@ -517,6 +845,34 @@ describe('the build’s manifest', () => {
     assert.equal(other.commit, gitCommit(desktop))
     // Not a checkout: no commit, and no error.
     assert.equal(manifestFor(join(dir, 'Ambient-Town-mac-x64.dmg'), { repo: dir }).commit, '')
+  })
+
+  it('names the update archive that goes with a disk image, for a build signed with a Developer ID alone', () => {
+    const file = join(dir, DMG)
+    const zip = join(dir, ZIP)
+    const built = { file, updateFile: zip, version: '0.2.0', arch: 'universal', signed: 'developer-id' }
+    // No `build.json`, so nothing says there is one.
+    writeFileSync(zip, 'a')
+    assert.equal(updateArchiveFor(file), null)
+
+    writeBuildManifest(dir, built)
+    assert.deepEqual(updateArchiveFor(file), { file: zip })
+    // Named and not there.
+    rmSync(zip)
+    assert.deepEqual(updateArchiveFor(file), { missing: ZIP })
+
+    // An ad-hoc build cannot put a newer one in, so a zip beside it is nobody's update.
+    writeFileSync(zip, 'a')
+    writeBuildManifest(dir, { ...built, signed: 'ad-hoc' })
+    assert.equal(updateArchiveFor(file), null)
+    writeBuildManifest(dir, { ...built, updateFile: null })
+    assert.equal(updateArchiveFor(file), null)
+    // The manifest is about another disk image.
+    writeBuildManifest(dir, built)
+    assert.equal(updateArchiveFor(join(dir, 'Ambient-Town-mac-arm64.dmg')), null)
+    // Only a file beside the image is ever named.
+    writeFileSync(join(dir, BUILD_MANIFEST), JSON.stringify({ file: DMG, update_file: `../${ZIP}`, signed: 'developer-id' }))
+    assert.deepEqual(updateArchiveFor(file), { file: zip })
   })
 
   it('reads the chips from a file’s name', () => {
@@ -677,6 +1033,161 @@ describe('run as a program', () => {
     assert.equal(stdout.includes('not notarized'), false)
   })
 
+  /** A build folder as package.mjs leaves a signed build: the disk image, the zip of the app, and the `build.json` that names both. */
+  const signedBuild = (says = {}) => {
+    const dmg = image(40_000)
+    const zip = image(30_000, ZIP)
+    writeBuildManifest(dir, {
+      file: dmg.file,
+      updateFile: zip.file,
+      version: '0.9.0',
+      commit: 'd'.repeat(40),
+      arch: 'universal',
+      platform: 'darwin',
+      notarized: true,
+      signed: 'developer-id',
+      compat: 4,
+      builtAt: new Date(BUILT_AT),
+      ...says,
+    })
+    return { dmg, zip }
+  }
+  const host = () => new URL(url).host
+
+  it('publishes the disk image and then the update archive of a build signed with a Developer ID', async () => {
+    const { dmg, zip } = signedBuild()
+    const folder = await appSignedIn()
+    const { code, stdout, stderr } = await run([dmg.file, '--account', folder])
+
+    assert.equal(stderr, '')
+    assert.equal(code, 0)
+    const kept = published()
+    assert.deepEqual(kept.map((build) => [build.kind, build.filename]), [['image', DMG], ['update', ZIP]])
+    assert.deepEqual(kept.map((build) => build.bytes.equals(build.kind === 'image' ? dmg.bytes : zip.bytes)), [true, true])
+    // Both are the one build, and say so.
+    for (const build of kept) {
+      assert.deepEqual(
+        [build.version, build.commit, build.arch, build.notarized, build.built_at, build.compat, build.signed],
+        ['0.9.0', 'd'.repeat(40), 'universal', true, BUILT_AT, 4, 'developer-id'],
+      )
+    }
+    assert.deepEqual(stdout.trimEnd().split('\n'), [
+      `Publishing ${DMG} (0.9.0, universal, 0.0 MB) to ${host()} as ${OWNER}.`,
+      'Sent 0.0 of 0.0 MB (0%)',
+      'Sent 0.0 of 0.0 MB (100%)',
+      `Published ${DMG}.`,
+      `Publishing ${ZIP} (0.0 MB), the archive the app updates itself from.`,
+      'Sent 0.0 of 0.0 MB (0%)',
+      'Sent 0.0 of 0.0 MB (100%)',
+      `Published ${ZIP}.`,
+      'Both files are published: the disk image for the download, and the archive the app updates itself from.',
+      `It can be downloaded at ${url}/download`,
+    ])
+    assert.equal(stdout.includes('made-up-token'), false)
+
+    // Again: the site has both, and nothing is sent.
+    rails.state.asked.length = 0
+    const again = await run([dmg.file, '--account', folder])
+    assert.equal(again.code, 0)
+    assert.equal(again.stderr, '')
+    assert.deepEqual(slices(), [])
+    assert.deepEqual(again.stdout.trimEnd().split('\n'), [
+      `Publishing ${DMG} (0.9.0, universal, 0.0 MB) to ${host()} as ${OWNER}.`,
+      `${host()} has exactly this file already: nothing was sent.`,
+      `Publishing ${ZIP} (0.0 MB), the archive the app updates itself from.`,
+      `${host()} has exactly this file already: nothing was sent.`,
+      'Both files were there already: there was nothing to send.',
+      `It can be downloaded at ${url}/download`,
+    ])
+  })
+
+  it('says the image is published and the archive was refused, and why, at a site that takes no archive yet', async () => {
+    const { dmg, zip } = signedBuild()
+    const folder = await appSignedIn()
+    rails.state.takesUpdates = false
+    const { code, stdout, stderr } = await run([dmg.file, '--account', folder])
+
+    assert.equal(code, 1)
+    assert.deepEqual(published().map((build) => build.bytes.equals(dmg.bytes)), [true])
+    assert.deepEqual(stderr.trimEnd().split('\n'), [
+      `The disk image is published. ${host()} refused the update archive: ${NOT_A_DISK_IMAGE}`,
+      'If the site does not take update archives yet, that is why. Until one is published the app says where this build is and cannot fetch it by itself. ' +
+        'Run this again once the site takes them: only the archive is sent then.',
+    ])
+    const lines = stdout.trimEnd().split('\n')
+    assert.equal(lines.includes(`Published ${DMG}.`), true)
+    assert.equal(lines.includes(`Published ${ZIP}.`), false)
+    assert.equal(lines.at(-1), `It can be downloaded at ${url}/download`)
+
+    // The site is deployed and takes them: the same command sends the archive alone.
+    rails.state.takesUpdates = true
+    rails.state.asked.length = 0
+    const again = await run([dmg.file, '--account', folder])
+    assert.equal(again.code, 0)
+    assert.equal(again.stderr, '')
+    const archive = published().find((build) => build.kind === 'update')
+    assert.equal(archive.bytes.equals(zip.bytes), true)
+    assert.deepEqual(slices().map((asked) => new URL(asked.path, url).pathname), [`/desktop_builds/${archive.id}/file`])
+    assert.deepEqual(again.stdout.trimEnd().split('\n').slice(1, 2), [`${host()} has exactly this file already: nothing was sent.`])
+    assert.match(again.stdout, /\nBoth files are published: /)
+  })
+
+  it('sends the disk image alone for an ad-hoc build, and when the archive that is named is not there', async () => {
+    // Ad-hoc: a zip that lies beside it is nobody's update.
+    const { dmg } = signedBuild({ signed: 'ad-hoc', notarized: false, updateFile: null })
+    const folder = await appSignedIn()
+    const adhoc = await run([dmg.file, '--account', folder])
+    assert.equal(adhoc.code, 0)
+    assert.equal(adhoc.stderr, '')
+    assert.deepEqual(published().map((build) => [build.kind, build.signed]), [['image', 'ad-hoc']])
+    const lines = adhoc.stdout.trimEnd().split('\n')
+    assert.deepEqual(lines.slice(-3), [
+      'No update archive was sent: only a build signed with a Developer ID has one.',
+      `It can be downloaded at ${url}/download`,
+      'This build is not notarized: a Mac asks its owner to allow it once. docs/desktop-download.md says how.',
+    ])
+
+    // Signed, and its zip has gone from the folder.
+    const signed = signedBuild()
+    rmSync(signed.zip.file)
+    const gone = await run([signed.dmg.file, '--account', folder])
+    assert.equal(gone.code, 0)
+    assert.deepEqual(published().map((build) => build.kind), ['image'])
+    assert.equal(
+      gone.stdout.includes(`build.json names the update archive ${ZIP}, and it is not beside the disk image: only the disk image was sent. Build again to have both.`),
+      true,
+    )
+  })
+
+  it('says the image is published when the archive fails for another reason', async () => {
+    const { dmg } = signedBuild()
+    const folder = await appSignedIn()
+    // The archive arrives damaged: the server took its announcement and throws the bytes away.
+    rails.state.faults.push(undefined, 'damaged')
+    const damaged = await run([dmg.file, '--account', folder])
+    assert.equal(damaged.code, 1)
+    assert.deepEqual(published().map((build) => build.kind), ['image'])
+    assert.deepEqual(damaged.stderr.trimEnd().split('\n'), ['The disk image is published. The update archive is not:', NOT_THE_FILE])
+
+    // The sign-in ends between the two files.
+    rails.state.builds.clear()
+    rails.state.beforeSlice = () => rails.state.tokens.clear()
+    const ended = await run([dmg.file, '--account', folder])
+    assert.equal(ended.code, 1)
+    const said = ended.stderr.trimEnd().split('\n')
+    assert.equal(said[0], 'The disk image is published. The update archive is not:')
+    assert.match(said[1], /^The sign-in to .+ has ended\. /)
+  })
+
+  it('takes the disk image for the file to name, not the archive', async () => {
+    const { zip } = signedBuild()
+    const { code, stdout, stderr } = await run([zip.file])
+    assert.equal(code, 1)
+    assert.equal(stdout, '')
+    assert.equal(stderr.trim(), `${zip.file} is an update archive, not a disk image. Name the disk image: the archive its build.json names goes with it.`)
+    assert.deepEqual(rails.state.asked, [])
+  })
+
   it('says how to sign in when the app is not signed in and there is no terminal to ask in', async () => {
     const { file } = image(3000)
     const { code, stdout, stderr } = await run([file])
@@ -716,6 +1227,19 @@ describe('run as a program', () => {
     const unnamed = await run([image(10, 'Ambient-Town.dmg').file])
     assert.equal(unnamed.code, 1)
     assert.match(unnamed.stderr, /does not say which chips it is for/)
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('says so when a folder is named in place of the file, and asks the server nothing', async () => {
+    // The folder the packager leaves the app in, beside the disk image: its name says the chips too.
+    const folder = join(dir, 'mac-arm64')
+    mkdirSync(folder)
+    const account = await appSignedIn()
+    rails.state.asked.length = 0
+    const { code, stdout, stderr } = await run([folder, '--account', account])
+    assert.equal(stderr.trim(), `${folder} is a folder, not a disk image.`)
+    assert.equal(stdout, '')
+    assert.equal(code, 1)
     assert.deepEqual(rails.state.asked, [])
   })
 })

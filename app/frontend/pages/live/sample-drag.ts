@@ -1,10 +1,22 @@
-import { factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
-import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
+import { endsInTime, factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
+import { isMadeUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
+import { TIME_BASE } from '@/audio/tempo'
+import { madeSoundAt } from '@/audio/way-takes'
 
 import { paintRow } from './paint-tools'
 import { MIN_CLIP_SEC, applySourceDuration, openRow, rowLimit } from './timeline-clips'
-import { LOOP_LENGTH_SEC, SNAP_SEC, clampRows, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
+import {
+  LOOP_LENGTH_SEC,
+  SNAP_SEC,
+  clampRows,
+  createSampleRegion,
+  gridSec,
+  lastLineSec,
+  snapDropSec,
+  snapSec,
+  type SampleRegion,
+} from './timeline-model'
 
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
@@ -25,16 +37,40 @@ export function isAllowedSampleUrl(url: string, origin: string = defaultOrigin()
   if (url.startsWith('blob:')) return true
   // Until the packs' sounds have arrived, a name nobody knows may be one of theirs: the loader waits to see, and loads nothing if it is not.
   if (isFactoryUrl(url)) return factorySoundFromUrl(url) !== undefined || !soundPacksArrived()
-  // A made sound is rendered from its recipe; a url that names none simply loads nothing.
-  if (isMadeUrl(url)) return madeSampleIdFromUrl(url) !== null
+  // A made sound is rendered from its recipe, and so is a pass of it played a way; a url that names neither simply loads nothing.
+  if (isMadeUrl(url)) return madeSoundAt(url) !== null
   if (isTakeUrl(url)) return takeSampleIdFromUrl(url) !== null
-  // Root-relative same-origin path (reject protocol-relative //evil.example)
-  if (url.startsWith('/') && !url.startsWith('//')) return true
+  // A path from the root is this site's own only where a browser reads it so.
+  if (url.startsWith('/')) return staysOnSite(url, origin)
   try {
     const parsed = new URL(url)
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
     if (!origin) return false
     return parsed.origin === origin
+  } catch {
+    return false
+  }
+}
+
+/** What a path is read against where the page has no address of its own: a site that is nowhere. */
+const NO_SITE = 'http://nowhere.invalid'
+
+/**
+ * Whether a url that begins with a slash is still this site's once a browser
+ * has read it. To a browser a backslash is a slash, and a tab or a line break
+ * is not there at all: `/\host`, like `//host`, names another site, and a
+ * fetch of it goes there.
+ */
+function staysOnSite(path: string, origin: string): boolean {
+  let site: URL
+  try {
+    site = new URL(origin)
+  } catch {
+    site = new URL(NO_SITE)
+  }
+  try {
+    const read = new URL(path, site)
+    return read.protocol === site.protocol && read.host === site.host
   } catch {
     return false
   }
@@ -153,10 +189,12 @@ export function dropPlace(
   }
   const x = Math.min(right, Math.max(left, point.clientX))
   const y = Math.min(bottom, Math.max(top, point.clientY))
-  const startSec = snapSec(((x - lane.left) / lane.width) * LOOP_LENGTH_SEC)
+  const startSec = snapDropSec(((x - lane.left) / lane.width) * LOOP_LENGTH_SEC)
+  // Past the end there is no room for a stroke: one let go beyond it lands on the last step before it, which
+  // on a grid is its last line inside the piece.
+  const last = TIME_BASE === 'bpm' && gridSec() > 0 ? lastLineSec() : Math.max(0, snapSec(LOOP_LENGTH_SEC - SNAP_SEC))
   return {
-    // Past the end there is no room for a stroke: one let go beyond it lands on the last step before it.
-    startSec: point.clientX > right ? Math.min(startSec, snapSec(LOOP_LENGTH_SEC - SNAP_SEC)) : startSec,
+    startSec: point.clientX > right ? Math.min(startSec, last) : startSec,
     row: paintRow(y - lane.top, rows, rowPx),
   }
 }
@@ -194,6 +232,8 @@ export function droppedStroke(
  * lies on over that stretch, so it does not land on a stroke that is there,
  * and it keeps that length whatever its sound's own turns out to be: a
  * shorter sound comes round again inside it, a longer one is cut at the end.
+ * A sound that keeps time and ends (a fill, a rise) is not played again: it
+ * is laid once, from the start, on the first rows free for as long as it is.
  * Null when no rows of that height are free the whole way: it is not put on
  * top of a stroke that is there.
  */
@@ -205,14 +245,15 @@ export function strokeAcross(
   id?: string,
 ): SampleRegion | null {
   const tall = clampRows(rows)
-  const row = openRow(strokes, 0, LOOP_LENGTH_SEC, tall, rowLimit(tall))
+  const durationSec = decodedSec != null && endsInTime(sample.sampleId) ? Math.min(decodedSec, LOOP_LENGTH_SEC) : LOOP_LENGTH_SEC
+  const row = openRow(strokes, 0, durationSec, tall, rowLimit(tall))
   if (row === null) return null
   return createSampleRegion({
     sampleId: sample.sampleId,
     name: sample.name,
     url: sample.url,
     startSec: 0,
-    durationSec: LOOP_LENGTH_SEC,
+    durationSec,
     ...(decodedSec == null ? {} : { sourceDurationSec: decodedSec }),
     row,
     rows: tall,

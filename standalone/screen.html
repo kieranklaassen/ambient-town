@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <title>Ambient Town visuals</title>
+    <!-- No icon to ask the server for: the page is one picture. -->
+    <link rel="icon" href="data:,">
+    <!-- The picture of a piece in a window of its own, for a second screen or a call (docs/visuals.md). -->
+    <style>
+      :root {
+        --ink: #e2e7e4;
+        font: 13px/1.4 'Jost Variable', 'Jost', 'Futura', 'Futura PT', 'Century Gothic', ui-sans-serif, system-ui, sans-serif;
+      }
+      html, body { block-size: 100%; margin: 0; }
+      body {
+        position: relative;
+        background: #000;
+        color: var(--ink);
+        overflow: hidden;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      /* Nothing moved for a while: the pointer is not part of the picture. */
+      body[data-rest] { cursor: none; }
+      canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
+      /* A picture that no longer comes stays where it stopped, dimmed under what the page says of it. */
+      body:not([data-standing='live']) canvas { opacity: 0.2; }
+      /* What lies on the picture (the pedals) is drawn here by the page with the piece, and goes when that page does. */
+      #pedals { position: absolute; inset: 0; }
+      body:not([data-standing='live']) #pedals { display: none; }
+      .say {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        padding: 24px;
+        text-align: center;
+        color: var(--ink);
+        text-shadow: 0 0 6px #000, 0 0 2px #000;
+        max-inline-size: 44ch;
+        margin-inline: auto;
+      }
+      .say:empty { display: none; }
+      .hint {
+        position: absolute;
+        inset-inline: 0;
+        inset-block-end: max(12px, env(safe-area-inset-bottom));
+        text-align: center;
+        color: var(--ink);
+        text-shadow: 0 0 6px #000, 0 0 2px #000;
+        transition: opacity 0.4s;
+        pointer-events: none;
+      }
+      body[data-rest] .hint { opacity: 0; }
+      @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
+    </style>
+  </head>
+  <body data-rest>
+    <canvas id="picture" role="img" aria-label="The picture of the piece"></canvas>
+    <div id="pedals"></div>
+    <div class="say" id="say" role="status"></div>
+    <div class="hint" id="hint" aria-hidden="true"></div>
+    <script type="module" src="./screen.ts"></script>
+  </body>
+</html>

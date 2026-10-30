@@ -2,7 +2,7 @@
 // home folder and made-up keys: nothing here reads the real one.
 
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -182,6 +182,19 @@ describe('a login shell', () => {
     assert.deepEqual(found, { ANTHROPIC_API_KEY: KEY })
   })
 
+  it('finds it after a shell file that prints something and does not end the line', async (t) => {
+    if (!existsSync('/bin/bash')) return t.skip('no bash here')
+    // The terminal's title, set the way many shell files set it: nothing ends that line.
+    writeFileSync(
+      join(home, '.bash_profile'),
+      `printf '\\033]0;%s\\007' "at home"\nexport ANTHROPIC_API_KEY=${KEY}\n`,
+    )
+    const found = await readShellEnvironment(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'], {
+      env: { SHELL: '/bin/bash', HOME: home, PATH: process.env.PATH },
+    })
+    assert.deepEqual(found, { ANTHROPIC_API_KEY: KEY })
+  })
+
   it('still answers in a shell whose own files turn on nounset', async (t) => {
     if (!existsSync('/bin/bash')) return t.skip('no bash here')
     writeFileSync(join(home, '.bash_profile'), `set -u\nexport ANTHROPIC_API_KEY=${KEY}\n`)
@@ -213,6 +226,19 @@ describe('what the person tells the app', () => {
     assert.deepEqual(readGiven(stateDir), { key: KEY, automatic: true, model: null })
     assert.equal(statSync(join(stateDir, 'agent.json')).mode & 0o777, 0o600)
     assert.equal(statSync(stateDir).mode & 0o777, 0o700)
+  })
+
+  it('moves a file with a slip in it aside when it next writes, and does not write over it', () => {
+    // The file is the person's to edit: a comma too many, and it reads as nothing given.
+    mkdirSync(stateDir, { recursive: true })
+    const typed = `{ "version": 1, "key": "${KEY}", }`
+    writeFileSync(join(stateDir, 'agent.json'), typed)
+    assert.deepEqual(readGiven(stateDir), { key: null, automatic: true, model: null })
+    assert.equal(readFileSync(join(stateDir, 'agent.json'), 'utf8'), typed)
+    writeGiven(stateDir, { automatic: false })
+    assert.deepEqual(readGiven(stateDir), { key: null, automatic: false, model: null })
+    const [aside] = readdirSync(stateDir).filter((name) => name.startsWith('agent.json.unread-'))
+    assert.equal(readFileSync(join(stateDir, aside), 'utf8'), typed)
   })
 
   it('uses a given key ahead of any it finds, and with looking switched off', async () => {

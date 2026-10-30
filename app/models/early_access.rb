@@ -1,6 +1,7 @@
 # One password in front of the whole site while it is in early access. It is not
 # an account: it decides who reaches the page at all, and what the server keeps
-# is still the owner's alone.
+# still takes a sign-in. A sign-in says more than the password does, so a
+# browser that is signed in is not asked for it.
 module EarlyAccess
   class << self
     def required?
@@ -19,12 +20,6 @@ module EarlyAccess
 
     def pass?(value)
       required? && ActiveSupport::SecurityUtils.secure_compare(value.to_s, pass)
-    end
-
-    # A browser at the front door that has not been let in. A request that signs itself is
-    # a device, not a visitor, and is the gate's to answer.
-    def stranger?(request)
-      required? && !pass?(request.cookie_jar.signed[:early_access]) && request.authorization.blank?
     end
 
     private

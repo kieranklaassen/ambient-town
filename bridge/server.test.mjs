@@ -161,6 +161,30 @@ describe('who may ask', () => {
     expect(page.headers.get('access-control-allow-origin')).toBe('https://someone.github.io')
   })
 
+  it('takes the address of the page for the origin it is on', async () => {
+    // What a person copies from the address bar has a path, and a browser names the page without it.
+    const bridge = await test.bridge({ origins: ['https://someone.github.io/ambient-live/', 'https://ambient.example/'] })
+    for (const origin of ['https://someone.github.io', 'https://ambient.example']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(204)
+      expect(preflight.headers.get('access-control-allow-origin')).toBe(origin)
+    }
+    // Still that origin and no other.
+    for (const origin of ['http://someone.github.io', 'https://someone.github.io.example', 'https://github.io']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(403)
+    }
+  })
+
+  it('lets no page in for an address with a name before an @', async () => {
+    // A browser opening such an address lands on the host after the @, which is not the one its text begins with.
+    const bridge = await test.bridge({ origins: ['https://ambient.example@other.example/', 'http://localhost:pw@other.example'] })
+    for (const origin of ['https://other.example', 'http://other.example', 'https://ambient.example']) {
+      const preflight = await fetch(`${bridge.url}/page/hello`, { method: 'OPTIONS', headers: { Origin: origin } })
+      expect(preflight.status, origin).toBe(403)
+    }
+  })
+
   it('has nothing elsewhere', async () => {
     const bridge = await test.bridge()
     expect((await fetch(`${bridge.url}/`)).status).toBe(404)
@@ -473,6 +497,55 @@ describe('more than one page, and pages that go', () => {
     const outcome = await waiting
     if (!(outcome instanceof Error)) expect(outcome.body.result.isError).toBe(true)
     await expect(fetch(bridge.mcpUrl)).rejects.toThrow()
+  })
+
+  it('tells a waiting agent why before its connection goes', async () => {
+    for (const pingMs of [15_000, 10]) {
+      const bridge = await test.bridge({ pingMs })
+      const page = await test.page(bridge)
+      await page.sayHello(TOOLS)
+      const waiting = rpc(bridge, call('get_arrangement', {})).catch((error) => error)
+      await page.next('request')
+      // Long enough for the keep-alive to have begun the answer, where there is one that soon.
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      await bridge.close()
+      const outcome = await waiting
+      expect(outcome, `pingMs ${pingMs}`).not.toBeInstanceOf(Error)
+      expect(outcome.body.result).toEqual({
+        content: [{ type: 'text', text: 'Ambient Town was closed before it answered.' }],
+        isError: true,
+      })
+    }
+  })
+
+  it('answers the rest of a batch when it closes under its first call, and writes to no stream it has ended', async () => {
+    const closed = { content: [{ type: 'text', text: 'Ambient Town was closed before it answered.' }], isError: true }
+    const thrown = []
+    const caught = (error) => thrown.push(String(error))
+    process.on('uncaughtException', caught)
+    try {
+      // The second message is the one that used to be written to the page's stream after its end:
+      // a call as a request, an initialize as the list of agents.
+      for (const second of [call('set_tempo', { bpm: 90 }, 8), initialize('Late')]) {
+        const bridge = await test.bridge()
+        const page = await test.page(bridge)
+        await page.sayHello(TOOLS)
+        const waiting = rpc(bridge, [call('get_arrangement', {}, 7), second]).catch((error) => error)
+        await page.next('request')
+        await bridge.close()
+        const outcome = await waiting
+        expect(outcome).not.toBeInstanceOf(Error)
+        expect(outcome.body.map((answer) => answer.id)).toEqual([7, second.id])
+        expect(outcome.body[0].result).toEqual(closed)
+        if (second.method === 'tools/call') expect(outcome.body[1].result).toEqual(closed)
+        else expect(outcome.body[1].result.serverInfo.name).toBe('ambient-live')
+      }
+      // A write after the end is thrown a tick later, with nobody to catch it.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(thrown).toEqual([])
+    } finally {
+      process.off('uncaughtException', caught)
+    }
   })
 })
 

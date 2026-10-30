@@ -11,6 +11,7 @@ import {
   type OutputDevice,
   type OutputOptions,
 } from '@/audio/audio-output'
+import { closeMicrophone, openMicrophone } from '@/audio/audio-session'
 import type { LiveEngine } from '@/audio/live-engine'
 import { readOutputSettings, storeOutputSettings, type OutputSettings } from './audio-output-settings'
 import { microphoneRefusal } from './live-input-settings'
@@ -52,8 +53,7 @@ export const BROWSER_OUTPUT: OutputEnvironment = {
   askForNames: async () => {
     const media = mediaDevices()
     if (!media?.getUserMedia) throw new Error('No audio input in this browser.')
-    const stream = await media.getUserMedia({ audio: true })
-    for (const track of stream.getTracks()) track.stop()
+    closeMicrophone(await openMicrophone({ audio: true }, media))
   },
   sampleRateOf: (sinkId) => deviceSampleRate(sinkId),
   restart: () => window.location.reload(),
@@ -128,7 +128,12 @@ export function useAudioOutput({
     (deviceId: string | null): Promise<boolean> => {
       const moved = movingRef.current.then(async () => {
         const engine = engineRef.current
-        if (!engine || activeRef.current === deviceId) return engine !== null
+        if (!engine) return false
+        if (activeRef.current === deviceId) {
+          // The sound is where it is asked to be: an output that would not open before is no longer the choice.
+          if (mountedRef.current) setError(null)
+          return true
+        }
         try {
           await engine.setOutputDevice(deviceId)
         } catch (failure) {
@@ -161,9 +166,15 @@ export function useAudioOutput({
       : null
   }, [])
 
+  // Counts the asks for the list: the browser may answer an earlier one after a later one.
+  const listAsksRef = useRef(0)
+
   const refresh = useCallback(async () => {
+    const ask = ++listAsksRef.current
     const devices = await environment.listDevices()
-    if (!mountedRef.current) return devices
+    // Only the last ask's answer is the list as it stands: an older one names what has been unplugged since,
+    // and the sound is not moved by it.
+    if (!mountedRef.current || ask !== listAsksRef.current) return devices
     setListed(devices)
     const engine = engineRef.current
     // Where the context really plays: a device it was opened on and could not reach left it on the system's.
@@ -192,8 +203,9 @@ export function useAudioOutput({
    * chosen, on the device chosen if it is there now.
    */
   const open = useCallback(async (): Promise<OutputOptions> => {
+    const ask = ++listAsksRef.current
     const devices = await environment.listDevices()
-    if (mountedRef.current) setListed(devices)
+    if (mountedRef.current && ask === listAsksRef.current) setListed(devices)
     const { buffer } = settingsRef.current
     const sinkId = environment.supported ? wanted(devices) : null
     // A size in frames is asked for as a length of time, which takes the device's rate; the smallest needs none.

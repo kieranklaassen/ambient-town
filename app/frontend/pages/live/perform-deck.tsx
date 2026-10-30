@@ -23,6 +23,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { Knob, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { familyHueClass } from './family-hue'
 import { bringIntoSight, showsSomeOf } from './in-sight'
 import { keyLine } from './info-keys'
 import {
@@ -49,6 +50,7 @@ import {
   MORPH_CHOICES,
   QUANTIZE_CHOICES,
   cueIdFor,
+  cueSampleId,
   followBars,
   followTargetKey,
   followTargetOf,
@@ -64,6 +66,7 @@ import {
   standingLine,
   type DeckSound,
 } from './perform-view'
+import { DECK_CELL_PX, PLAIN_DECK_ROWS, deckSize } from './perform-size'
 import { NUMBER_DRAG_INFO } from './number-drag'
 import { BarFoldCell } from './shell-cells'
 import { useValue } from './value-store'
@@ -99,6 +102,12 @@ interface PerformDeckProps {
    * how moves land is then a block of its own under the cues, and the head keeps one row.
    */
   narrow?: boolean
+  /**
+   * The rows and the columns the bar has, in cells of the module. In a bar taller than the ten rows the deck was
+   * drawn for, its pads are larger and more of them show (`perform-size.ts`). Left out, the deck is as it was drawn.
+   */
+  rows?: number
+  cols?: number
   rig: PerformRig
   /** The painted sounds in the order they were first used, then the keys. */
   sounds: readonly DeckSound[]
@@ -114,6 +123,8 @@ interface PerformDeckProps {
   /** The sample in hand, which Add makes a cue of; null with no brush. */
   brush: { id: number; name: string } | null
   playing: boolean
+  /** Freeze holds a moment now: the deck has no places to say it, so its head does. */
+  holding?: boolean
   /** Back to the Mix: the performance goes on as it is. */
   onLeave: () => void
 }
@@ -180,6 +191,28 @@ function useAside() {
   return { well, row, before, after, turn }
 }
 
+const FINGER_QUERY = '(pointer: coarse)'
+
+function watchFinger(changed: () => void): () => void {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const query = window.matchMedia(FINGER_QUERY)
+  query.addEventListener?.('change', changed)
+  return () => query.removeEventListener?.('change', changed)
+}
+
+function isFinger(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia?.(FINGER_QUERY).matches === true
+  } catch {
+    return false
+  }
+}
+
+/** The screen is worked with a finger: there the stylesheet gives every cell of the deck 40px, and the deck keeps those. */
+function useFinger(): boolean {
+  return useSyncExternalStore(watchFinger, isFinger, () => false)
+}
+
 function usePerformState(rig: PerformRig): PerformSnapshot {
   return useSyncExternalStore(rig.subscribe, () => rig.snapshot)
 }
@@ -230,6 +263,8 @@ export default function PerformDeck({
   open = true,
   onOpenChange,
   narrow = false,
+  rows = PLAIN_DECK_ROWS,
+  cols = 0,
   rig,
   sounds,
   onSetChange,
@@ -239,12 +274,16 @@ export default function PerformDeck({
   cueLook,
   brush,
   playing,
+  holding = false,
   onLeave,
 }: PerformDeckProps) {
   const state = usePerformState(rig)
   const clock = useValue(rig.clock)
   const hit = useFlash(rig)
   const aside = useAside()
+  const finger = useFinger()
+  // Larger pads in a taller bar: null where the deck is as it was drawn (ten rows or fewer, stacked, under a finger).
+  const size = open && !narrow ? deckSize(rows, cols, finger) : null
   const { set } = state
   const [editing, setEditing] = useState(false)
   const [pickedId, setPickedId] = useState<string | null>(null)
@@ -274,8 +313,9 @@ export default function PerformDeck({
     const body = aside.row.current
     if (body && getComputedStyle(body).flexDirection === 'column' && showsSomeOf(body, list))
       bringIntoSight(body, pad, 'down')
-    // Edit and a narrow bar lay the list out anew, in fewer columns, which moves the scene as well.
-  }, [sightId, sightAt, open, editing, narrow])
+    // Edit and a narrow bar lay the list out anew, in fewer columns, which moves the scene as well; so does a bar
+    // dragged taller or lower, whose pads change their height.
+  }, [sightId, sightAt, open, editing, narrow, size?.scene])
 
   const change = (next: PerformSet, label: string) => onSetChange(storableSet(next), label)
 
@@ -369,11 +409,26 @@ export default function PerformDeck({
   return (
     <section
       className={`workstation-region lm-pane al-bottom al-deck ${className}`}
-      style={style}
+      style={size ? { ...style, ...sizeVars(size, editing) } : style}
       data-testid="perform-deck"
       data-fill-block-end={fillsFoot ? '' : undefined}
       data-narrow={narrow ? '' : undefined}
+      // A taller bar: how many cells a scene pad, a sound's cell and a cue are tall, and where the knobs stand.
+      data-tall={size ? '' : undefined}
+      data-scene={size?.scene}
+      // In Edit the cells under Sounds are a scene's settings, as its form's rows are, and keep their two cells.
+      data-sound={size ? (editing ? 2 : size.sound) : undefined}
+      data-cue={size?.cue}
+      data-knobs={size?.knobs}
       aria-label="Perform"
+      // Return held down comes again and again, and the browser presses the cell in focus for each one. A cue pad
+      // then played a voice for every repeat, all of them on the one beat; Capture kept a scene for each; and a
+      // scene pad went and was called off in turn. A press is one press: its repeats are kept from the browser.
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.repeat && (event.target as Element).closest('button') !== null) {
+          event.preventDefault()
+        }
+      }}
       {...infoProps(
         'Perform',
         'The bottom bar while the piece is performed. Scenes to go to, the sounds that are in, three dials and the cues. What is played here rides on top of the piece and is not written to it: Reset gives it back as it was composed, and an export is the piece as composed.',
@@ -393,7 +448,10 @@ export default function PerformDeck({
               'The bottom bar, folded to this row to leave the field the room. A press opens it on Perform: the scenes, the sounds that are in, the dials and the cues.',
             )}
           >
-            <span className="min-w-0 flex-1 truncate">Perform · {line}</span>
+            <span className="min-w-0 flex-1 truncate">
+              Perform · {line}
+              {holding && ' · Holding'}
+            </span>
           </button>
           {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="al-deck__fold border-l border-r-0" />}
         </div>
@@ -456,6 +514,20 @@ export default function PerformDeck({
           )}
         >
           <span className="truncate">{line}</span>
+          {holding && (
+            <span
+              className="al-deck__held"
+              title="Freeze holds a moment: its pad is in Record, in the Mic place"
+              data-testid="perform-holding"
+              {...infoProps(
+                'Holding',
+                'A moment is held by Freeze and goes on sounding under the performance. It is let go where it was held: on the pad in Record, in the Mic place of the bottom bar, or with the pedal or the key that holds it. This only says so.',
+              )}
+            >
+              <i aria-hidden="true" />
+              Holding
+            </span>
+          )}
         </p>
         <button
           type="button"
@@ -547,12 +619,13 @@ export default function PerformDeck({
                     {...infoProps(
                       `Scene ${index + 1}: ${scene.name}`,
                       infoText(
+                        // The scene in play waits as well once it is set again: the press is then the one that calls that off.
                         editing
                           ? 'A press picks this scene for the blocks at the right.'
-                          : here
-                            ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
-                            : next
-                              ? 'Waiting for its line. A press calls it off.'
+                          : next
+                            ? 'Waiting for its line. A press calls it off.'
+                            : here
+                              ? 'The music is in this scene. A press sets it again, which undoes what was moved by hand since.'
                               : `Goes to this scene ${lands}, ${morphWords(morphOf(scene, set))}.`,
                         'The dots are the sounds: filled for one the scene brings in, hollow for one it takes out, faint for one it leaves as it is.',
                         then && `Then: ${then}.`,
@@ -561,7 +634,7 @@ export default function PerformDeck({
                   >
                     <span className="al-pad__top">
                       <span className="al-pad__n">{index + 1}</span>
-                      <span className="truncate">{scene.name}</span>
+                      <span className="al-pad__title truncate">{scene.name}</span>
                     </span>
                     <span className="al-pad__dots" aria-hidden="true">
                       {sceneDots(scene, sounds).map((dot) => (
@@ -648,7 +721,7 @@ export default function PerformDeck({
                             color: cell.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${cell.colour})`,
                           }}
                         />
-                        {cell.kind && <SoundIcon kind={cell.kind} className="shrink-0" />}
+                        {cell.kind && <SoundIcon kind={cell.kind} className={`shrink-0 ${familyHueClass(cell.sampleId)}`} />}
                         <span className="al-pad__name min-w-0 flex-1">{cell.name}</span>
                         <span className="al-pad__sub">{cell.word}</span>
                       </button>
@@ -659,7 +732,7 @@ export default function PerformDeck({
               <div className="al-deck__block al-deck__dials">
                 <h3 className="al-deck__label">Dials</h3>
                 <div className="al-deck__dialrow">
-                  <DialPad rig={rig} state={state} />
+                  <DialPad rig={rig} state={state} inset={size?.puckInsetPx ?? PUCK_INSET} />
                   <div className="al-deck__knobs">
                     {PERFORM_DIALS.map((dial) => (
                       <div key={dial.id} data-map-macro={performDialMacro(dial.id)} aria-label={`${dial.name} dial`}>
@@ -670,10 +743,10 @@ export default function PerformDeck({
                           min={0}
                           max={100}
                           step={1}
-                          size={28}
+                          size={size?.knobPx ?? 28}
                           hideValue
                           bipolar={dial.rest === 0.5}
-                          info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click puts it back at rest.')}
+                          info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click, or Delete with the keys on it, puts it back at rest.')}
                           onChange={(value) => rig.dial(dial.id, value / 100)}
                           data-testid={`perform-dial-${dial.id}`}
                         />
@@ -710,7 +783,7 @@ export default function PerformDeck({
                       )}
                     >
                       <span className="al-pad__top">
-                        {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
+                        {look.kind && <SoundIcon kind={look.kind} className={`shrink-0 ${familyHueClass(cueSampleId(cue))}`} />}
                         <span className="al-pad__name min-w-0">{cue.name}</span>
                       </span>
                     </button>
@@ -742,7 +815,7 @@ export default function PerformDeck({
                 {...infoProps(
                   'Add a cue',
                   brush
-                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once on the next beat. One undo step.`
+                    ? `Makes ${brush.name}, the sample in hand, a cue: a pad that plays it once ${lineWords(set.cueQuantize)}. One undo step.`
                     : 'Makes the sample in hand a cue. Pick one as the brush first.',
                 )}
               >
@@ -792,8 +865,24 @@ export default function PerformDeck({
 /** How far in from the pad's edges the ends of its two dials are, in pixels: half the puck and a little air. */
 const PUCK_INSET = 8
 
-/** Energy across and Tone up: one finger on both. */
-function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
+/** The deck's sizes for the stylesheet: the heights of its pads and the square of its dial pad. */
+function sizeVars(size: NonNullable<ReturnType<typeof deckSize>>, editing: boolean): CSSProperties {
+  const vars: CSSProperties & Record<string, string> = {
+    '--deck-scene': `${size.scene * DECK_CELL_PX}px`,
+    '--deck-scene-col': `${size.sceneColPx}px`,
+    '--deck-sound': `${(editing ? 2 : size.sound) * DECK_CELL_PX}px`,
+    '--deck-cue': `${size.cue * DECK_CELL_PX}px`,
+    '--deck-cue-col': `${size.cueColPx}px`,
+    '--deck-xy': `${size.padPx}px`,
+    // The column the knobs have beside the pad: wider for a larger knob.
+    '--deck-knobs': `${size.knobPx > 28 ? 80 : 64}px`,
+    '--deck-knob-gap': `${size.knobGapPx}px`,
+  }
+  return vars
+}
+
+/** Energy across and Tone up: one finger on both. `inset` is how far in from the pad's edges the dials end. */
+function DialPad({ rig, state, inset }: { rig: PerformRig; state: PerformSnapshot; inset: number }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const held = useRef<number | null>(null)
   const energy = state.dials[ENERGY_DIAL] ?? 1
@@ -801,10 +890,10 @@ function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
 
   function put(event: ReactPointerEvent) {
     const box = ref.current?.getBoundingClientRect()
-    if (!box || box.width <= 2 * PUCK_INSET || box.height <= 2 * PUCK_INSET) return
+    if (!box || box.width <= 2 * inset || box.height <= 2 * inset) return
     // The puck stays whole inside the pad, so the ends of each dial are that far in from its edges.
-    rig.dial(ENERGY_DIAL, (event.clientX - box.left - PUCK_INSET) / (box.width - 2 * PUCK_INSET))
-    rig.dial(TONE_DIAL, 1 - (event.clientY - box.top - PUCK_INSET) / (box.height - 2 * PUCK_INSET))
+    rig.dial(ENERGY_DIAL, (event.clientX - box.left - inset) / (box.width - 2 * inset))
+    rig.dial(TONE_DIAL, 1 - (event.clientY - box.top - inset) / (box.height - 2 * inset))
   }
 
   function step(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
@@ -855,7 +944,7 @@ function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
       onKeyDown={step}
       {...infoProps(
         'Energy and Tone',
-        'Two dials under one finger. Across is Energy: to the left the sounds leave one by one, at the right all of them are in. Up and down is Tone: the middle is the mix as it is, down closes a filter over it, up takes the low end away. A double click puts both back at rest. The arrow keys move it.',
+        'Two dials under one finger. Across is Energy: to the left the sounds leave one by one, at the right all of them are in. Up and down is Tone: the middle is the mix as it is, down closes a filter over it, up takes the low end away. A double click, or Delete with the keys on it, puts both back at rest. The arrow keys move it.',
       )}
     >
       <i className="al-deck__xy-rest" aria-hidden="true" />
@@ -869,8 +958,8 @@ function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
         className="al-deck__puck"
         aria-hidden="true"
         style={{
-          insetInlineStart: `calc(${PUCK_INSET}px + (100% - ${2 * PUCK_INSET}px) * ${energy})`,
-          insetBlockStart: `calc(${PUCK_INSET}px + (100% - ${2 * PUCK_INSET}px) * ${1 - tone})`,
+          insetInlineStart: `calc(${inset}px + (100% - ${2 * inset}px) * ${energy})`,
+          insetBlockStart: `calc(${inset}px + (100% - ${2 * inset}px) * ${1 - tone})`,
         }}
       />
     </div>
@@ -1120,7 +1209,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
                   data-in={stand === 'in' ? '' : undefined}
                   style={{ color: sound.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${sound.colour})` }}
                 />
-                {sound.kind && <SoundIcon kind={sound.kind} className="shrink-0" />}
+                {sound.kind && <SoundIcon kind={sound.kind} className={`shrink-0 ${familyHueClass(sound.sampleId)}`} />}
                 <span className="al-pad__name min-w-0 flex-1">{sound.name}</span>
                 <span className="al-pad__sub">{{ in: 'In', out: 'Out', leaves: 'Leaves' }[stand]}</span>
               </button>
@@ -1292,9 +1381,13 @@ interface FollowTargetProps {
 }
 
 function FollowTarget({ value, disabled, set, scene, testId, info, onChange }: FollowTargetProps) {
+  const others = set.scenes.filter((other) => other.id !== scene.id)
+  // A rule can name a scene that has since been deleted, or the scene itself: the music stays then, and the pad says
+  // so. The list has no line for either and would show its first one, Next, so it shows Stay as well.
+  const named = typeof value === 'string' || others.some((other) => other.id === value.scene)
   return (
     <select
-      value={followTargetKey(value)}
+      value={named ? followTargetKey(value) : 'stay'}
       disabled={disabled}
       onChange={(event) => onChange(followTargetOf(event.target.value))}
       className="al-field al-deck__select"
@@ -1306,13 +1399,11 @@ function FollowTarget({ value, disabled, set, scene, testId, info, onChange }: F
           {target.label}
         </option>
       ))}
-      {set.scenes
-        .filter((other) => other.id !== scene.id)
-        .map((other) => (
-          <option key={other.id} value={`scene:${other.id}`}>
-            {other.name}
-          </option>
-        ))}
+      {others.map((other) => (
+        <option key={other.id} value={`scene:${other.id}`}>
+          {other.name}
+        </option>
+      ))}
     </select>
   )
 }

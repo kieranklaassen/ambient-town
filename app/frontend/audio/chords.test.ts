@@ -29,6 +29,8 @@ import { scales, voiceChords } from './lilt/music'
 import { SCALES, inScale, type ScaleLock } from './play-tools'
 
 const C_MAJOR: ScaleLock = { root: 0, scale: 'major' }
+/** The twelve notes as a chord's detail spells them. */
+const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
 
 /** The generator of Lilt's own tests: repeatable, so a failure can be found again. */
 function seeded(seed = 42): () => number {
@@ -116,7 +118,7 @@ describe('chordParameters', () => {
     expect(CHORD_FEELS.map(({ id, label }) => [id, label])).toEqual([
       [0, 'House'],
       [1, 'Open'],
-      [2, 'Arvo Pärt'],
+      [2, 'Steps'],
     ])
   })
 })
@@ -206,7 +208,7 @@ describe('generateChords', () => {
     }
   })
 
-  it('stays away from the diminished chord outside the Pärt feel', () => {
+  it('stays away from the diminished chord outside the Steps feel', () => {
     const random = seeded(11)
     // The degree whose triad is diminished, per scale row.
     const diminished = [1, 6, 5, 3, 2, 4]
@@ -230,7 +232,7 @@ describe('chordNames', () => {
     for (const { detail } of names) expect(detail).toMatch(/^\S+: (\S+ ){2}\S+$/)
   })
 
-  it('colours the names, and names the Pärt feel by its two notes', () => {
+  it('colours the names, and names the Steps feel by its two notes', () => {
     expect(chordNames(withColour(DEFAULT_CHORDS, null, 2), C_MAJOR).map(({ label }) => label)).toEqual([
       'Cmaj7',
       'Em7',
@@ -239,6 +241,22 @@ describe('chordNames', () => {
     ])
     const part = chordNames({ ...withFeel(DEFAULT_CHORDS, 2), degrees: [0, 1, 2, 3] }, { root: 2, scale: 'minor' })
     expect(part.map(({ label }) => label)).toEqual(['D · A', 'E · D', 'F · D', 'G · F'])
+  })
+
+  it('names a place of a held loop with the notes it sounds with while the loop stays on it', () => {
+    const sevenths = withColour(DEFAULT_CHORDS, null, 2)
+    const looped = chordNames(sevenths, C_MAJOR)
+    for (const hold of [0, 1, 2, 3]) {
+      const held = chordNames(sevenths, C_MAJOR, hold)
+      // The chords are the same four; only how each one sits is another.
+      expect(held.map(({ label }) => label)).toEqual(looped.map(({ label }) => label))
+      const sounding = voiceChords(chordParameters(sevenths, C_MAJOR, hold))[0]
+      const [, notes] = held[hold].detail.split(': ')
+      expect(notes).toBe(sounding.map((note) => `${NAMES[note % 12]}${Math.floor(note / 12) - 1}`).join(' '))
+    }
+    // Em7 in the loop is led to from Cmaj7 and sits on its seventh; held, it sits on its fifth.
+    expect(looped[1].detail).toBe('Em7/D: D2 E3 G4 B4')
+    expect(chordNames(sevenths, C_MAJOR, 1)[1].detail).toBe('Em7/B: B1 E3 G4 D5')
   })
 })
 
@@ -250,7 +268,7 @@ describe('withFeel', () => {
       rhythm: 0,
       colours: [2, 2, 2, 2],
     })
-    // Add 9 and sus 2 are not among the Pärt feel's three; the seventh and the ninth are.
+    // Add 9 and sus 2 are not among the Steps feel's three; the seventh and the ninth are.
     expect(withFeel({ ...DEFAULT_CHORDS, colours: [1, 2, 3, 4] }, 2).colours).toEqual([0, 2, 3, 0])
     expect(chordColours(2).map(({ label }) => label)).toEqual(['Spare', 'Full', 'Bells'])
     expect(chordColours(1)).toHaveLength(6)
@@ -338,7 +356,7 @@ describe('swapping a chord by hand', () => {
     expect(nudgeChord(nudgeChord(DEFAULT_CHORDS, 3, -1), 3, 1)).toEqual(DEFAULT_CHORDS)
   })
 
-  it('steps through the scale in the Pärt feel, named by the note that moves', () => {
+  it('steps through the scale in the Steps feel, named by the note that moves', () => {
     const part = withFeel(DEFAULT_CHORDS, 2)
     expect(chordRing(2)).toEqual([0, 1, 2, 3, 4, 5, 6])
     const choices = chordPalette(part, { root: 2, scale: 'minor' }, 0)

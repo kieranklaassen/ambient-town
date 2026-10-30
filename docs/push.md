@@ -1,9 +1,9 @@
 # Ableton Push 2 and Push 3
 
-An Ableton Push plugged in over USB plays and controls Ambient Town the way
-it does Live: the pads play the instrument in the key of the arrangement and
+An Ableton Push plugged in over USB plays and controls Ambient Town:
+the pads play the instrument in the key of the arrangement and
 light the scale, show the paint field with every stroke on it, or lay the
-performance out as a session, scenes down and sounds across; the eight
+performance out as a grid, scenes down and sounds across; the eight
 encoders turn whatever the display shows above them; the buttons around the
 display pick devices, channels, strokes, sounds and sessions; and the display
 itself shows names, values, bars and lists in the app's own look. Every
@@ -41,7 +41,7 @@ there).
 
 Two things have to be out of the way first:
 
-- **Quit Ableton Live**, or switch its Push control surface off. Live holds
+- **Quit the Push's own software**, or switch its Push control surface off. It holds
   the display, and on Windows the MIDI ports too.
 - A **Push 3 standalone** has to be in controller mode, on the USB-C port
   that goes to the computer.
@@ -52,7 +52,8 @@ been checked; if **Connect screen** fails there, that is the first suspect.
 
 ## Connecting
 
-1. Open the **Keys** channel in the bottom bar. Next to **MIDI** is a
+1. Open **Keys** in the bottom bar and press **Set up inputs** in its Play
+   block: the sheet of what plays the Keys opens. Next to **MIDI** in it is a
    **Push** block.
 2. **Connect Push**. The browser asks for MIDI with sysex the first time
    (sysex is how the pad colours get there). The pads light up.
@@ -145,7 +146,7 @@ What a press came to is written across the title line for a moment.
 | Chords | **Note** twice | Play, Hold, Drift, New, Another | Feel, Rhythm, Length, Octave, Colour, the picked chord | The four chords by name; the chord before and after on the ring |
 | Scale | **Scale** | In key, and six roots | Scale, Root, Pad octave | Lock keys, and the other six roots |
 | Perform | **Session** twice | Dials, Sounds, Follow, Capture, Update, Reset | Energy, Space, Tone, Go on, Morph over, Follow rules; with Sounds, how far each sound is let through | The sounds of the pads' columns: a press takes one out or brings it back |
-| Piece | **Session display** (Push 3); Setup, then Piece | Loop, Follow, Link, Reseed, Another, Plain, × 2, Marker | Tempo, Length, Depth, Seed, Comes round, Strokes age, Vibe, Vibe amount; then Zoom, Brush height, Keep hears | Marker before, Marker after, To start, Select, Paint, Erase, Automate, Sketch |
+| Piece | **Session display** (Push 3); Setup, then Piece | Loop, Follow, Link, New seed, Another, Plain, Double, Marker | Tempo, Length, Depth, Seed, Comes round, Strokes age, Vibe, Vibe amount; then Zoom, Brush height, Keep hears | Marker before, Marker after, To start, Select, Paint, Erase, Automate, Sketch |
 | Browse | **Add**, **Swap** (Push 3); **Browse**, **Add Track**, **Add Device** (Push 2) | Sounds, Presets, Chains, Instruments, Effects, Its presets; Hear; and what the list is for: Lay across, Load, Add | Any of them walks the list, a row every four clicks | The eight rows shown: a press picks one, another does what the list is for |
 | Setup | **Setup** | Input on and off, Rec with FX, Measure, Beat light, Keys play, Info view | Input device, Channels, Input level, Monitor, Layers fade, Keep hears, Pad lights, Display | Sessions, Export, Piece |
 | Sessions | **Sets** (Push 3), Setup then Sessions | Save, New, Refresh, Open | Any of them walks the list | The sessions shown: a press picks one, another opens it |
@@ -160,8 +161,9 @@ before them when their button is pressed again.
 In the browser, **Sounds** pressed again goes round its tabs (Factory, Made,
 Library, Local, Takes), and the row the cursor comes to is the brush. The
 factory sounds are in the order of the browser on screen, by kind (drones,
-pads and so on), with the kind written over each name; **Shift** and
-**Page left** or **right** go to the kind before and after. Presets
+pads and so on, with the basses, the drums and the glitches each a group of
+their own), with the group written over each name; **Shift** and
+**Page left** or **right** go to the group before and after. Presets
 and instruments go on the keys and chains and effects on the channel in
 view, as the person's own hand: nothing an agent is holding is refused, and
 each is one undo step. **Its presets** lists the presets of the device the
@@ -178,7 +180,7 @@ seconds does it.
 | **Play** | Play and stop; with Shift, pause and continue |
 | **Record** | Records the live input onto the field from the playhead, and ends the take; with Shift, Keep |
 | **Capture** (Push 3) | Keep: what was just played becomes strokes on the field. Lit while there is something to keep. With Perform on the pads, keeps what sounds now as a scene |
-| **Tap Tempo** | Tapped in time, sets the tempo. Blinks on the beat while the beat light is on |
+| **Tap Tempo** | Tapped in time, sets the tempo: the taps of one tempo are one undo step. Blinks on the beat while the beat light is on |
 | **Metronome** | The beat light, on and off: nothing is heard. With Shift, joins and leaves Link |
 | **Fixed Length** | Tapped, the loop on and off. Held, the upper buttons set the piece to 1, 2, 4 ... 128 bars. A shorter piece says how many strokes past its end went; Undo brings them back |
 | **Double Loop** | Doubles the piece, with everything painted again in the second half |
@@ -186,7 +188,7 @@ seconds does it.
 | **Undo** | Undo, and says what it took back; with Shift, redo |
 | **Delete** | The selected stroke or marker. Held: a pad of the field, a scene button, a device button. With Perform on the pads, held: a scene button deletes its scene, a cue pad takes its cue away; pressed by itself it does nothing there |
 | **Duplicate** | The selected stroke. Held: a pad of the field. With Perform on the pads, held: a scene button copies its scene |
-| **Quantize** | The selected stroke onto the beat; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
+| **Quantize** | The selected stroke onto the beat, or onto the grid in a piece read by BPM; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
 | **Automate** | The Automate tool on screen, on and off; with Shift, clears the selected stroke's level curve |
 | **New** | A new piece (asked twice when this one is not saved); with Shift, another start for this piece |
 | **Save** (Push 3) | Saves: in this browser, and over the session's file or saved session where it has one |
@@ -201,7 +203,7 @@ seconds does it.
 | Arrows up and down | The stroke before and after on the field, said by name. On a list, eight rows. With Perform on the pads, the scenes before and after |
 | D-pad centre (Push 3) | Sends the playhead to the selected stroke; with none, selects the one under the playhead. On a list, Return |
 | Scene buttons | Markers 1 to 8: a lit one sends the playhead there, the dim one after them sets the next where the playhead is, and Delete held removes one. Beside the chord grid: the four places, then Play, Hold, Drift, New. With Perform on the pads: the scenes, and Reset |
-| Tempo encoder | The tempo, a beat a minute a click |
+| Tempo encoder | The tempo, a beat a minute a click. A turn is one undo step |
 | Swing encoder (Push 2) | The tape: pushed or pulled while it is held, back at its own speed when let go |
 | Tempo encoder press (Push 3) | Switches that encoder between the tempo and the tape |
 | Jog wheel (Push 3) | Moves the playhead a beat a click; on a list, walks it. Its press sets or removes a marker (on a list, Return); its sides go to the marker before and after (on a list, the tab before and after). With Perform on the pads it walks the scenes, its press goes to the one shown, and its sides go to the scene before and after the one in play |
@@ -209,6 +211,7 @@ seconds does it.
 | Touch strip | Reverb mix, with its LEDs as a bar; the display says the value. With Perform on the pads, the Energy dial |
 | Sustain pedal | Holds what the pads and keys play while it is down |
 | Second pedal | Record, under a foot |
+| Either pedal, given to a control in MIDI Map | That control in place of its job here: on Freeze it holds the moment while it is down (`docs/markers-and-mapping.md`). The map knows them as controllers 64 and 69 |
 
 A button that does one thing tapped and another held (**Delete**,
 **Duplicate**, **Fixed Length**) does the tapped thing only when it is let
@@ -225,7 +228,7 @@ have jobs here in case it sends them.
 ## Perform
 
 The piece's performance (`docs/perform.md`: scenes, three dials, cues) laid
-out as Live lays out a session: the sounds across, the scenes down, the
+out as a grid: the sounds across, the scenes down, the
 scene buttons beside their rows. What is played rides on top of the piece
 and is never written to it; a change to the set (a scene kept, a cue added,
 what a scene does with a sound) is one undo step, as on the deck.

@@ -8,6 +8,9 @@ import type { LiveEngine } from '@/audio/live-engine'
 import type { AgentHost } from '@/agent/host'
 import { runTool } from '@/agent/run'
 import { createAudioTestHost } from '@/agent/testing-engine'
+import { soundStripOwner } from '@/audio/arrangement-score'
+
+import { mergeOps } from './channel-merge'
 
 import { toggleStrip } from './mix-keys'
 
@@ -22,11 +25,12 @@ async function ok(host: AgentHost, name: string, args: unknown = {}): Promise<Re
 }
 
 const RAIN = { id: 7, name: 'Rain', url: '/rain.wav' }
+const SEA = { id: 9, name: 'Sea', url: '/sea.wav' }
 
 const engines: LiveEngine[] = []
 
 async function audioHost() {
-  const made = await createAudioTestHost({ library: [RAIN] })
+  const made = await createAudioTestHost({ library: [RAIN, SEA] })
   engines.push(made.engine)
   return made
 }
@@ -76,6 +80,27 @@ describe('toggleStrip', () => {
     expect((await ok(host, 'get_mix')).sounds[0].mute).toBe(false)
   })
 
+  it('goes to the strip the arrangement names: a press right after a merge mutes the channel, not the track from before', async () => {
+    const { host, engine } = await audioHost()
+    await ok(host, 'set_sound_mix', { soundId: RAIN.id, level: 1 })
+    await ok(host, 'set_sound_mix', { soundId: SEA.id, level: 1 })
+    const before = engine.channelStrip(SEA.id)!.strip
+    // The merge is in the arrangement and the engine has not built its bus: the strip at hand is the sea's track's.
+    engine.document.apply({ type: 'batch', ops: mergeOps(engine.document.score, RAIN.id, SEA.id, 'into'), label: 'Merge' })
+    expect(engine.channelStrip(SEA.id)!.strip).toBe(before)
+    const owner = soundStripOwner(engine.arbiter.score, SEA.id)
+    expect([before.name, owner]).toEqual(['brush-9', 'channel-9'])
+
+    toggleStrip(engine, before, 'mute', owner)
+    await engine.whenRendered()
+    const strips = Object.fromEntries(
+      [...engine.document.score.tracks, ...engine.document.score.groups].map((host) => [host.id, host.strip.mute]),
+    )
+    expect(strips).toMatchObject({ 'channel-9': true, 'brush-9': false, 'brush-7': false })
+    expect(engine.channelStrip(SEA.id)!.strip.mute).toBe(true)
+    expect((await ok(host, 'get_mix')).sounds.map((sound: Result) => sound.mute)).toEqual([true, true])
+  })
+
   it('mutes the keys and solos the mic through the arrangement too, each press one undo step', async () => {
     const { host, engine } = await audioHost()
     toggleStrip(engine, engine.synth.strip, 'mute')
@@ -88,6 +113,7 @@ describe('toggleStrip', () => {
     expect(engine.input.strip.solo).toBe(true)
 
     await ok(host, 'undo')
+    await engine.whenRendered()
     expect(engine.input.strip.solo).toBe(false)
     expect(engine.synth.strip.mute).toBe(true)
     await ok(host, 'undo')
