@@ -114,9 +114,12 @@ In a Linux container, on 30 October 2026:
   organ: the third over C in Just sits within 2 cents of 5/4, where Equal's
   is 14 cents wide, and a kit, the Felt piano, a sound made from it and a
   render in Equal come out sample for sample as before.
-- **The app's tests.** `npm test`: 545 files and 13,408 tests passed, with the
-  engine built from this change laid over the pinned one. `npm run check` and
-  `npm run standalone` passed.
+- **The app's tests.** On a fresh `npm ci` of the pin, live-mix
+  `d0f6e4e` (the merge of its tuning change): `npm test` passed 545 files and
+  13,414 tests and exited 0, and `npm run check` and `npm run standalone`
+  passed. The plug-in host was not built here: the container has no X11
+  headers for it. live-mix's own checks built it on macOS and on Ubuntu at the
+  head of that change, which touched no file of the host.
 - **Heard in headless Chromium**, on the standalone build, through the
   agent's `listen` with a sine on the keys playing C4 and E4
   (`/mnt/project-files/ambient-live/tuning/check-tuning.mjs`). The E sat this
@@ -130,5 +133,6 @@ In a Linux container, on 30 October 2026:
 
 Not tried: listening on a Mac, through a real sound card or in the Mac app;
 By ear following a playing chord loop in the browser (the chord engine's
-tests cover it); Push and MIDI hardware; a station pairing between builds
+and the bounce's tests cover it, at each feel's gate); Answer and the grains
+in the tuning, which no test drives either; Push and MIDI hardware; a station pairing between builds
 with the old and the new compat number.
