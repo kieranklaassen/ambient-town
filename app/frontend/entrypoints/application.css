@@ -7231,6 +7231,11 @@ html.al-number-dragging * {
   flex: 1 1 0;
 }
 
+/* The tuning shares the key's line: a fixed width, a little narrower than what the line leaves the scale in the Play frame. */
+.al-play__tuning {
+  flex: 0 0 54px;
+}
+
 /* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
 @container play (max-height: 170px) {
   .al-play {
@@ -9934,6 +9939,10 @@ html.al-number-dragging * {
 
 .al-key-control__scale {
   inline-size: 100px;
+}
+
+.al-key-control__tuning {
+  inline-size: 90px;
 }
 
 /*
