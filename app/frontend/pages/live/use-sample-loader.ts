@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { UnreadableAudio } from '@/audio/audio-file'
 import { FACTORY_SAMPLES, lookAsListed } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { isLocalFileUrl } from '@/audio/local-file-url'
 import type { MadeSound } from '@/audio/made-sounds'
-import { soundJob } from '@/audio/render-jobs'
+import { sameJobTuning, soundJob } from '@/audio/render-jobs'
 import { createRenderRunner, type RenderRunner } from '@/audio/render-pool'
 import { renderPrefix, rendersAreKept } from '@/audio/render-stamp'
 import { NullRenderStore, openRenderStore } from '@/audio/render-store'
 import { Renders } from '@/audio/renders'
-import { SampleLoader, lookOf, predictedBudgetBytes } from '@/audio/sample-loader'
+import { SampleLoader, factoryTuning, lookOf, predictedBudgetBytes } from '@/audio/sample-loader'
 import { Warmer, type Urgency } from '@/audio/warmer'
 import { isAllowedSampleUrl } from './sample-drag'
 import { withFault, withoutFaults, type SampleFaults } from './sample-faults'
@@ -20,6 +21,8 @@ import type { SampleInfo } from './timeline'
 
 /** The engine's own devices take this share of real time before background preparation waits. */
 export const CALM_LOAD = 0.6
+/** The tuning of a piece that names none. */
+const EQUAL: KeyTuning = { tuning: 'equal', root: 0 }
 /** How long sounds loaded on a prediction wait to be shown together, in milliseconds: one redraw for a burst of them. */
 const LOOK_BATCH_MS = 80
 
@@ -45,12 +48,22 @@ interface UseSampleLoaderOptions {
   factoryShift: number
   /** The shift the factory sound now in the engine was rendered at, where that was noted (use-generate.ts). */
   factoryShiftOf: (sampleId: number) => number | undefined
-  /** A factory sound rendered at this shift, and for one that keeps time at this tempo, is in the engine now. */
-  factoryRendered: (sampleId: number, shift: number, bpm?: number) => void
+  /**
+   * A factory sound rendered at this shift, and for one that keeps time at this tempo, is in the engine now;
+   * `keyTuning` is the tuning it was rendered in, none under Equal.
+   */
+  factoryRendered: (sampleId: number, shift: number, bpm?: number, keyTuning?: KeyTuning) => void
   /** The tempo factory sounds that keep time are played at: the piece's, once it has stood still a moment (use-generate.ts). */
   factoryTempo: number
   /** The tempo the factory sound now in the engine was played at, as `factoryRendered` was told it. */
   factoryTempoOf: (sampleId: number) => number | undefined
+  /**
+   * The piece's tuning and the root of its key, as a pitch class: the factory sounds and the made sounds
+   * that play notes are rendered in it. Equal when left out.
+   */
+  tuning?: KeyTuning
+  /** The tuning the factory sound now in the engine was rendered in, as `factoryRendered` was told it (use-generate.ts). */
+  factoryTuningOf?: (sampleId: number) => KeyTuning | undefined
 }
 
 export interface SampleLoading {
@@ -127,9 +140,11 @@ export function useSampleLoader({
   factoryRendered,
   factoryTempo,
   factoryTempoOf,
+  tuning,
+  factoryTuningOf,
 }: UseSampleLoaderOptions): SampleLoading {
-  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf })
-  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf }
+  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf, tuning, factoryTuningOf })
+  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf, tuning, factoryTuningOf }
 
   // One set of render workers for the page; the renders around them belong to an engine, since they are at its rate.
   const runnerRef = useRef<RenderRunner | null>(null)
@@ -191,9 +206,14 @@ export function useSampleLoader({
           spare: spareMoment,
           factoryShift: () => host.current.factoryShift,
           factoryShiftOf: (sampleId) => host.current.factoryShiftOf(sampleId),
-          factoryRendered: (sampleId, shift, bpm) => host.current.factoryRendered(sampleId, shift, bpm),
+          factoryRendered: (sampleId, shift, bpm, keyTuning) =>
+            keyTuning === undefined
+              ? host.current.factoryRendered(sampleId, shift, bpm)
+              : host.current.factoryRendered(sampleId, shift, bpm, keyTuning),
           factoryTempo: () => host.current.factoryTempo,
           factoryTempoOf: (sampleId) => host.current.factoryTempoOf(sampleId),
+          tuning: () => host.current.tuning ?? EQUAL,
+          factoryTuningOf: (sampleId) => host.current.factoryTuningOf?.(sampleId),
           unreadable: (sampleId, reason) => setSampleFaults((faults) => withFault(faults, sampleId, reason)),
           loaded: (sampleId, sample, asked) => {
             // Before its strokes are queued: a sound of an older piece may be due its fader's turn down.
@@ -240,7 +260,8 @@ export function useSampleLoader({
       if (gone) return
       const known = new Map<number, SampleInfo>()
       for (const sample of FACTORY_SAMPLES) {
-        const look = renders.look(soundJob(sample.sound, host.current.factoryShift, host.current.factoryTempo))
+        const { factoryShift: shift, factoryTempo: tempo, tuning: piece } = host.current
+        const look = renders.look(soundJob(sample.sound, shift, tempo, factoryTuning(sample.url, shift, piece)))
         if (look) known.set(sample.id, lookAsListed(sample.id, look))
       }
       if (known.size > 0) {
@@ -284,6 +305,15 @@ export function useSampleLoader({
     tempoBefore.current = factoryTempo
     loader.tempoMoved()
   }, [factoryTempo, loader])
+
+  // And so did its tuning, or the root a tuning other than Equal stands on: what was made ready for the one
+  // before is made ready again in the one it has now. A change of root under Equal moves no render.
+  const tunedBefore = useRef(tuning)
+  useEffect(() => {
+    if (sameJobTuning(tunedBefore.current, tuning)) return
+    tunedBefore.current = tuning
+    loader.tuningMoved()
+  }, [tuning, loader])
 
   const ensureSampleLoaded = useCallback(
     (sampleId: number, url: string) => loader.load(sampleId, url),

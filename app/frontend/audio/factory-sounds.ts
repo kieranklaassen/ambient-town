@@ -31,8 +31,10 @@ import {
   FACTORY_SOUNDS,
   VARIATION_KINDS,
   describeVariant,
+  keyChord,
   loadFactoryPackSounds,
   soundAtTempo,
+  soundDegree,
   varySound,
   type FactoryPack,
   type FactorySound,
@@ -372,6 +374,25 @@ export function variantChanges(sampleId: number): VariantChanges | null {
   const variant = variantOf(sampleId)
   const of = variant ? samplesById.get(FACTORY_SAMPLE_ID_BASE + variant.number) : undefined
   return variant && of ? describeVariant(of.sound, variation(variant.seed, variant.amounts, variant.chord)) : null
+}
+
+/**
+ * The root of the chord a factory sound or a variant of one stands on in the
+ * piece, as a pitch class: the chord the sound is written on (`soundDegree`),
+ * moved along the key as far as the variant moves it, in the key the bank is
+ * moved into by `shift`, as `chordNameOf` (pages/live/stroke-chords.ts) names
+ * it. What By ear tunes its notes against. Null for a sound with no chord (a
+ * kit, one made of another sound's audio, one with no notes), and for one
+ * that is not known.
+ */
+export function soundChordRoot(sampleId: number, shift: number): number | null {
+  const variant = variantOf(sampleId)
+  const of = samplesById.get(variant ? FACTORY_SAMPLE_ID_BASE + variant.number : sampleId)
+  const degree = of ? soundDegree(of.sound) : null
+  if (degree === null) return null
+  const steps = variant ? (variantChanges(sampleId)?.chordSteps ?? 0) : 0
+  const root = ((Math.round(shift) % 12) + 12) % 12
+  return keyChord({ root, mode: 'major' }, degree + steps).root
 }
 
 /** The notes a sound plays and when, as one string: two sounds with the same one play the same notes. */

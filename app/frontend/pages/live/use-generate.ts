@@ -3,23 +3,29 @@
 // changes, and a factory sound is rendered and named where the key puts it.
 // The tempo of the piece is followed the same way by the factory sounds that
 // keep time (a drum loop, a pulse): each is rendered again at the tempo once
-// it has stood still a moment, and swapped under its strokes.
+// it has stood still a moment, and swapped under its strokes. So is the
+// piece's tuning, by the factory sounds and by every made sound that plays
+// notes: a change of tuning, or of the root a tuning other than Equal stands
+// on, renders each again in it and swaps it under its strokes.
 // The page's Generate row calls what the agent's generate_sound tool calls.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
-import { chordName, keyChord, type FactorySound } from '@kieranklaassen/live-mix/dsp'
+import { chordName, keyChord, type FactorySound, type KeyTuning, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import type { AgentHost } from '@/agent/host'
 import { followKey, generateAndKeep, type GenerateArguments } from '@/agent/tools/generating'
+import { passesMadeAgain } from '@/agent/tools/making'
 import { chordKeyName, keyMode } from '@/audio/chords'
-import { renderSound } from '@/audio/factory'
+import { planarFromSample, renderSound } from '@/audio/factory'
 import { factorySample } from '@/audio/factory-sounds'
 import { factoryShift, pieceKey, type GeneratedKind } from '@/audio/generated-sounds'
+import { madeKeyTuning, renderMadeSound } from '@/audio/made-render'
 import type { MadeSound } from '@/audio/made-sounds'
 import type { ScaleLock } from '@/audio/play-tools'
-import { soundTempo } from '@/audio/render-jobs'
+import { sameJobTuning, soundJob, soundTempo } from '@/audio/render-jobs'
+import { factoryTuning } from '@/audio/sample-loader'
 import { DEFAULT_BPM } from '@/audio/tempo'
 
 import { factorySampleItems, factorySoundName, packSampleItems } from './factory-browser'
@@ -42,17 +48,20 @@ export interface Generate {
    */
   tempo: number
   /**
-   * A factory sound was rendered at this shift, and at this tempo as its job
-   * names it (`soundTempo`): it is rendered again when the key moves on, or
-   * the tempo where it keeps time.
+   * A factory sound was rendered at this shift, at this tempo as its job
+   * names it (`soundTempo`), and in this tuning as its job carries it (none
+   * under Equal): it is rendered again when the key moves on, the tempo
+   * where it keeps time, or the tuning.
    */
-  noteFactoryRender: (sampleId: number, shift: number, bpm?: number) => void
+  noteFactoryRender: (sampleId: number, shift: number, bpm?: number, keyTuning?: KeyTuning) => void
   /** The shift a factory sound's audio was last rendered at, where one was noted. */
   renderedShift: (sampleId: number) => number | undefined
   /** The tempo it was rendered at, as its job named it, where its shift was noted. */
   renderedTempo: (sampleId: number) => number | undefined
+  /** The tuning it was rendered in, as its job carried it (none under Equal), where its shift was noted. */
+  renderedTuning: (sampleId: number) => KeyTuning | undefined
   /**
-   * Resolves once the key and the tempo the piece has now have been followed:
+   * Resolves once the key, the tempo and the tuning the piece has now have been followed:
    * the tempo has settled, and every sound in use that had to be rendered
    * again for it is under its strokes. What an export, or a tool that has
    * just set the tempo, waits for.
@@ -108,10 +117,21 @@ function useSettled<T>(value: T, ms: number): T {
  */
 export const FOLLOWED_WAIT_MS = 5000
 
-/** Where a factory sound's audio was rendered: the shift, and the tempo as its job names it. */
+/** Where a factory sound's audio was rendered: the shift, the tempo as its job names it, and the tuning it carries. */
 interface Rendered {
   shift: number
   bpm: number | undefined
+  tuning?: KeyTuning
+}
+
+/**
+ * The tuning a factory sound's render is in where the bank is moved `shift`
+ * and the piece is in `piece`, as its job carries it: none under Equal, and
+ * none for a kit, whose notes are never tuned.
+ */
+function factoryTuningAt(sampleId: number, shift: number, piece: KeyTuning): KeyTuning | undefined {
+  const sample = factorySample(sampleId)
+  return sample ? soundJob(sample.sound, shift, undefined, factoryTuning(sample.url, shift, piece)).keyTuning : undefined
 }
 
 /**
@@ -126,6 +146,8 @@ export type FactoryRenderer = (
   signal: AbortSignal,
   /** The tempo of the piece: what a sound that keeps time is played at. */
   bpm: number,
+  /** The tuning it is rendered in (`factoryTuning`), none under Equal. */
+  keyTuning?: KeyTuning,
 ) => Promise<PlanarAudio> | null | undefined
 
 /**
@@ -140,6 +162,8 @@ export function useGenerate(
   renderFactory?: FactoryRenderer,
   /** The tempo of the piece. */
   bpm: number = DEFAULT_BPM,
+  /** The piece's tuning, anchored on the root of `scale`. */
+  tuning: KeyTuningId = 'equal',
 ): Generate {
   const renderFactoryRef = useRef(renderFactory)
   renderFactoryRef.current = renderFactory
@@ -153,6 +177,10 @@ export function useGenerate(
   tempoRef.current = tempo
   const bpmRef = useRef(bpm)
   bpmRef.current = bpm
+  const pieceTuningRef = useRef<KeyTuning>({ tuning, root })
+  pieceTuningRef.current = { tuning, root }
+  // The tuning the made sounds in the engine were last followed to: they were rendered in it.
+  const madeTunedAt = useRef<KeyTuning>(pieceTuningRef.current)
 
   const [busy, setBusy] = useState<GeneratedKind | number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -174,8 +202,51 @@ export function useGenerate(
     [host],
   )
 
-  // The sounds whose audio was rendered for a key and a tempo: sample id, and where it was rendered.
+  // The sounds whose audio was rendered for a key, a tempo and a tuning: sample id, and where it was rendered.
   const factoryRenders = useRef(new Map<number, Rendered>())
+
+  /**
+   * Renders every made sound in the engine that plays notes again in the
+   * tuning the piece has now, where that is not the one it was rendered in,
+   * and swaps it under its strokes, with the passes of it that strokes play
+   * a way. A generated sound that following the key has just made again was
+   * rendered in that tuning already (`before` is what each sound was before
+   * then). Stops when the tuning moves on meanwhile: the next change in line
+   * follows from where this one was.
+   */
+  const followTuning = useCallback(async (page: AgentHost, before: ReadonlyMap<number, MadeSound | undefined>) => {
+    const was = madeTunedAt.current
+    const now = pieceTuningRef.current
+    if (sameJobTuning(was, now)) return
+    const movedOn = () => !sameJobTuning(pieceTuningRef.current, now)
+    for (const { sampleId } of page.made.snapshot.sounds) {
+      if (movedOn()) return
+      // Read again each time: an earlier render took a while, and the list may have changed under it.
+      const recipe = page.made.sound(sampleId)
+      const engine = page.engine()
+      if (!recipe || recipe !== before.get(sampleId) || !engine?.sample(sampleId)) continue
+      if (sameJobTuning(madeKeyTuning(recipe, was), madeKeyTuning(recipe, now))) continue
+      // One that plays another sound's audio plays it as it is loaded now.
+      const from = recipe.source === null ? undefined : engine.sample(recipe.source)
+      if (recipe.source !== null && !from) continue
+      const source = from && planarFromSample(from.buffer)
+      let audio: PlanarAudio
+      try {
+        // Off the page's thread where the page can, and kept; here, in the tuning, where it cannot.
+        audio = await (page.renderMade?.(recipe, source) ??
+          renderMadeSound(recipe, { ...page.renderContext(), source, keyTuning: madeKeyTuning(recipe, now) }))
+      } catch {
+        // A render that fails leaves the sound as it was.
+        continue
+      }
+      if (movedOn()) return
+      // The sound was deleted, or changed, meanwhile: this render is of a sound that is no longer there.
+      if (page.made.sound(sampleId) !== recipe) continue
+      await page.adoptSample(sampleId, audio, true)
+      await passesMadeAgain(page, sampleId, audio)
+    }
+    madeTunedAt.current = now
+  }, [])
   // One change of key or tempo is followed at a time, in the order the changes came.
   const following = useRef<Promise<void>>(Promise.resolve())
   // What stops the wait for the renders of the key and tempo being followed now.
@@ -185,6 +256,7 @@ export function useGenerate(
       .then(async () => {
         const page = host()
         if (!page) return
+        const before = new Map(page.made.snapshot.sounds.map(({ sampleId }) => [sampleId, page.made.sound(sampleId)]))
         await followKey(page)
         // Strokes painted with a factory sound go by its name in the key of the piece.
         for (const item of factorySampleItems(shiftRef.current, bpmRef.current)) {
@@ -203,14 +275,21 @@ export function useGenerate(
           const ahead = new Map<number, Promise<PlanarAudio>>()
           const started = shiftRef.current
           const startedAt = tempoRef.current
-          const movedOn = () => shiftRef.current !== started || tempoRef.current !== startedAt
-          // A sound with no beat to it is in the same place at every tempo, so only the key moves it.
-          const behind = (sound: FactorySound, renderedAt: Rendered) =>
-            renderedAt.shift !== started || renderedAt.bpm !== soundTempo(sound, startedAt)
+          const tunedIn = pieceTuningRef.current
+          const movedOn = () =>
+            shiftRef.current !== started ||
+            tempoRef.current !== startedAt ||
+            !sameJobTuning(pieceTuningRef.current, tunedIn)
+          const tuningOf = (sampleId: number) => factoryTuningAt(sampleId, started, tunedIn)
+          // A sound with no beat to it is in the same place at every tempo, so only the key and the tuning move it.
+          const behind = (sampleId: number, sound: FactorySound, renderedAt: Rendered) =>
+            renderedAt.shift !== started ||
+            renderedAt.bpm !== soundTempo(sound, startedAt) ||
+            !sameJobTuning(renderedAt.tuning, tuningOf(sampleId))
           for (const [sampleId, renderedAt] of factoryRenders.current) {
             const sound = factorySample(sampleId)?.sound
-            if (!sound || !behind(sound, renderedAt) || !page.engine()?.sample(sampleId)) continue
-            const rendering = renderFactoryRef.current?.(sound, started, key.signal, startedAt)
+            if (!sound || !behind(sampleId, sound, renderedAt) || !page.engine()?.sample(sampleId)) continue
+            const rendering = renderFactoryRef.current?.(sound, started, key.signal, startedAt, tuningOf(sampleId))
             if (!rendering) continue
             // One that is given up on below (the key or the tempo moved again) fails or lands unheard.
             rendering.catch(() => {})
@@ -221,27 +300,31 @@ export function useGenerate(
             if (movedOn()) break
             const engine = page.engine()
             const sound = factorySample(sampleId)?.sound
-            if (!sound || !behind(sound, renderedAt) || !engine?.sample(sampleId)) continue
+            if (!sound || !behind(sampleId, sound, renderedAt) || !engine?.sample(sampleId)) continue
+            const keyTuning = tuningOf(sampleId)
             const audio = await (ahead.get(sampleId) ??
-              renderFactoryRef.current?.(sound, started, key.signal, startedAt) ??
-              renderSound(sound, page.renderContext(), started, startedAt))
+              renderFactoryRef.current?.(sound, started, key.signal, startedAt, keyTuning) ??
+              renderSound(sound, page.renderContext(), started, startedAt, keyTuning))
             // It moved on while this rendered: the next change in line renders it there.
             if (movedOn()) break
             await page.adoptSample(sampleId, audio, true)
-            factoryRenders.current.set(sampleId, { shift: started, bpm: soundTempo(sound, startedAt) })
+            factoryRenders.current.set(sampleId, { shift: started, bpm: soundTempo(sound, startedAt), tuning: keyTuning })
           }
         } finally {
           key.abort()
         }
+        // The made sounds that play notes follow the tuning, or the root under a tuning, as the generated ones follow
+        // the key: once the factory sounds have, so one that plays a factory sound's audio plays it as it is now.
+        await followTuning(page, before)
       })
       // A render that fails leaves the sound as it was; the next key change tries again.
       .catch(() => {})
-  }, [host])
+  }, [host, followTuning])
   useEffect(() => {
-    // The key or the tempo moved: whatever is still rendering for the one before is not waited for.
+    // The key, the tempo or the tuning moved: whatever is still rendering for the one before is not waited for.
     followed.current?.abort()
     follow()
-  }, [root, mode, tempo, follow])
+  }, [root, mode, tempo, tuning, follow])
 
   const controls = useMemo<GenerateControls>(() => {
     const key = pieceKey({ root, scale: scale.scale })
@@ -280,6 +363,7 @@ export function useGenerate(
     tempo,
     renderedShift: useCallback((sampleId: number) => factoryRenders.current.get(sampleId)?.shift, []),
     renderedTempo: useCallback((sampleId: number) => factoryRenders.current.get(sampleId)?.bpm, []),
+    renderedTuning: useCallback((sampleId: number) => factoryRenders.current.get(sampleId)?.tuning, []),
     followed: useCallback(async () => {
       // The tempo is taken up once it has stood still, and following it is queued a render of the page after that.
       const deadline = Date.now() + FOLLOWED_WAIT_MS
@@ -305,13 +389,15 @@ export function useGenerate(
       clearTimeout(late)
     }, []),
     noteFactoryRender: useCallback(
-      (sampleId: number, renderedAt: number, renderedBpm?: number) => {
-        factoryRenders.current.set(sampleId, { shift: renderedAt, bpm: renderedBpm })
+      (sampleId: number, renderedAt: number, renderedBpm?: number, renderedTuning?: KeyTuning) => {
+        factoryRenders.current.set(sampleId, { shift: renderedAt, bpm: renderedBpm, tuning: renderedTuning })
         const sound = factorySample(sampleId)?.sound
-        // The key or the tempo moved on while it rendered, and the change was followed before this sound was there to follow it.
+        // The key, the tempo or the tuning moved on while it rendered, and the change was followed before this sound
+        // was there to follow it.
         if (
           renderedAt !== shiftRef.current ||
-          (sound && renderedBpm !== soundTempo(sound, tempoRef.current))
+          (sound && renderedBpm !== soundTempo(sound, tempoRef.current)) ||
+          (sound && !sameJobTuning(renderedTuning, factoryTuningAt(sampleId, shiftRef.current, pieceTuningRef.current)))
         ) {
           follow()
         }

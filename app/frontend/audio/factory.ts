@@ -23,6 +23,7 @@ import {
   type FactoryPreset,
   type FactoryPresetCategory,
   type FactorySound,
+  type KeyTuning,
   type Phrase,
   type RenderPatchOptions,
 } from '@kieranklaassen/live-mix/dsp'
@@ -246,14 +247,18 @@ export function renderChain(
  * generated-sounds.ts). One that keeps time (a drum loop, a pulse) is played
  * at `bpm`, the tempo of the piece, in place of the tempo it is written at:
  * its notes come closer together or further apart, and nothing is stretched.
+ * In `keyTuning` (the piece's tuning, see render-jobs.ts) its notes are tuned
+ * once they are in the key; absent or Equal, it renders as it always did.
  */
 export function renderSound(
   sound: FactorySound,
   context: FactoryRenderContext,
   transpose = 0,
   bpm?: number,
+  keyTuning?: KeyTuning,
 ): Promise<PlanarAudio> {
-  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose, bpm })
+  const tuned = keyTuning && keyTuning.tuning !== 'equal' ? { keyTuning } : {}
+  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose, bpm, ...tuned })
 }
 
 /** The start of a decoded sample (all of it without `seconds`) as planar audio; the buffer is not copied. */

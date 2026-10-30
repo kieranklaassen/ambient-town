@@ -8,7 +8,7 @@
 // server state, and nothing that needs a window: it also runs in a worker.
 
 import type { Patch, PlanarAudio } from '@kieranklaassen/live-mix'
-import { FACTORY_SOUNDS, type FactorySound } from '@kieranklaassen/live-mix/dsp'
+import { FACTORY_SOUNDS, type FactorySound, type KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import {
   patchStamp,
@@ -19,7 +19,7 @@ import {
   type FactoryRenderContext,
   type PresetPatch,
 } from './factory'
-import { renderMadeSound } from './made-render'
+import { madeKeyTuning, renderMadeSound } from './made-render'
 import type { MadeSound } from './made-sounds'
 import { renderTrial } from './patch-meter'
 
@@ -38,14 +38,18 @@ export type RenderJob =
    * (see `soundTempo`); every other job has none. A sound of the bank goes by
    * its id alone. A pack's sound brings its recipe as `sound`: the packs are a
    * script of their own that a render worker never fetches (see `soundJob`).
+   * `keyTuning` is the piece's tuning, where it is not Equal (see `jobTuning`).
    */
-  | { kind: 'sound'; soundId: string; transpose?: number; bpm?: number; sound?: FactorySound }
+  | { kind: 'sound'; soundId: string; transpose?: number; bpm?: number; sound?: FactorySound; keyTuning?: KeyTuning }
   /** Eight seconds of a preset; `sample` is what a sample instrument plays. */
   | { kind: 'preset'; patch: PresetPatch; sample?: JobAudio }
   /** Eight seconds of a chain, on `input` or on the library's dry electric piano. */
   | { kind: 'chain'; patch: ChainPatch; input?: JobAudio }
-  /** A sound made in the app; `source` is the sound it plays or processes. */
-  | { kind: 'made'; recipe: MadeSound; source?: JobAudio }
+  /**
+   * A sound made in the app; `source` is the sound it plays or processes, and
+   * `keyTuning` the piece's tuning where its notes are played in one (see `madeJob`).
+   */
+  | { kind: 'made'; recipe: MadeSound; source?: JobAudio; keyTuning?: KeyTuning }
   /**
    * Twelve seconds of a patch as it leaves the patch, to be measured
    * (patch-meter.ts); `feed` is what a sample instrument plays, or what a
@@ -73,25 +77,79 @@ export function soundTempo(sound: FactorySound, bpm: number | undefined): number
 }
 
 /**
+ * The tuning a job is rendered in, as it is written into the job and named by
+ * its key: nothing under Equal, which is every render as it was before there
+ * were tunings, and the chord's root under By ear alone, the only tuning that
+ * hears it. The root is a pitch class.
+ */
+export function jobTuning(keyTuning: KeyTuning | undefined): KeyTuning | undefined {
+  if (!keyTuning || keyTuning.tuning === 'equal') return undefined
+  const root = pitchClass(keyTuning.root)
+  if (keyTuning.tuning !== 'by-ear' || keyTuning.chordRoot === undefined) return { tuning: keyTuning.tuning, root }
+  return { tuning: keyTuning.tuning, root, chordRoot: pitchClass(keyTuning.chordRoot) }
+}
+
+function pitchClass(note: number): number {
+  return ((Math.round(note) % 12) + 12) % 12
+}
+
+/**
+ * What a job's key says of its tuning: nothing under Equal, so every key of
+ * then is the key it always was, and otherwise the tuning, the piece's root
+ * and, under By ear, the chord's root. A chord nobody named is the root's
+ * own, which By ear plays the same.
+ */
+function tuningName(keyTuning: KeyTuning | undefined): string {
+  const tuned = jobTuning(keyTuning)
+  if (!tuned) return ''
+  const chord = tuned.tuning === 'by-ear' ? `/${tuned.chordRoot ?? tuned.root}` : ''
+  return `:${tuned.tuning}@${tuned.root}${chord}`
+}
+
+/** True when two tunings render the same audio: both Equal, or the same tuning on the same root (and chord, under By ear). */
+export function sameJobTuning(a: KeyTuning | undefined, b: KeyTuning | undefined): boolean {
+  return tuningName(a) === tuningName(b)
+}
+
+/**
  * The job that renders a factory sound `transpose` semitones from the bank's
- * own key, with the piece at `bpm`. A sound of a pack takes its recipe along,
- * so the job can be keyed and run where the packs have not been fetched; a
- * sound of the bank is found by its id wherever the job goes, and its key is
- * what it always was.
+ * own key, with the piece at `bpm` and in `keyTuning`. A sound of a pack
+ * takes its recipe along, so the job can be keyed and run where the packs
+ * have not been fetched; a sound of the bank is found by its id wherever the
+ * job goes, and its key is what it always was. A kit's notes pick drums and
+ * are never tuned, so its job carries no tuning.
  */
 export function soundJob(
   sound: FactorySound,
   transpose: number,
   bpm?: number,
+  keyTuning?: KeyTuning,
 ): Extract<RenderJob, { kind: 'sound' }> {
   const tempo = soundTempo(sound, bpm)
+  const tuned = sound.kit ? undefined : jobTuning(keyTuning)
   return {
     kind: 'sound',
     soundId: sound.id,
     transpose,
     ...(tempo === undefined ? {} : { bpm: tempo }),
     ...(soundsById.has(sound.id) ? {} : { sound }),
+    ...(tuned ? { keyTuning: tuned } : {}),
   }
+}
+
+/**
+ * The job that renders a made sound with the piece in `piece` (its tuning and
+ * its root). The tuning goes with it only where the recipe plays notes that
+ * it changes (`madeKeyTuning`): effects alone, a kit, or weather with no pitch
+ * in it render as they would under Equal, under the key they always had.
+ */
+export function madeJob(
+  recipe: MadeSound,
+  piece: KeyTuning | undefined,
+  source?: JobAudio,
+): Extract<RenderJob, { kind: 'made' }> {
+  const tuned = jobTuning(madeKeyTuning(recipe, piece))
+  return { kind: 'made', recipe, ...(source ? { source } : {}), ...(tuned ? { keyTuning: tuned } : {}) }
 }
 
 /** A short stamp of anything that can be written as JSON: two values with the same stamp are taken to be the same. */
@@ -140,7 +198,8 @@ export function renderJobKey(job: RenderJob): string | null {
       if (!sound) return null
       // A tempo is named only where the render is played at one: every other key is what it was before sounds kept time.
       const tempo = job.bpm === undefined ? '' : `:${job.bpm}bpm`
-      return `sound:${sound.id}:${soundStamp(sound)}:${job.transpose ?? 0}${tempo}`
+      // So is a tuning, where it is not Equal: every key of a piece on Equal is what it was before tunings.
+      return `sound:${sound.id}:${soundStamp(sound)}:${job.transpose ?? 0}${tempo}${tuningName(job.keyTuning)}`
     }
     case 'preset':
       if (job.sample && job.sample.key === null) return null
@@ -150,7 +209,7 @@ export function renderJobKey(job: RenderJob): string | null {
       return `chain:${patchStamp(job.patch)}:${job.input?.key ?? 'piano'}`
     case 'made':
       if (job.source && job.source.key === null) return null
-      return `made:${recipeStamp(job.recipe)}:${job.source?.key ?? 'none'}`
+      return `made:${recipeStamp(job.recipe)}:${job.source?.key ?? 'none'}${tuningName(job.keyTuning)}`
     case 'trial':
       if (job.feed && job.feed.key === null) return null
       return `trial:${trialStamp(job.patch)}:${job.feed?.key ?? 'none'}`
@@ -177,14 +236,14 @@ function startRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<
     case 'sound': {
       const sound = soundOf(job)
       if (!sound) return Promise.reject(new Error(`There is no factory sound "${job.soundId}".`))
-      return renderSound(sound, context, job.transpose ?? 0, job.bpm)
+      return renderSound(sound, context, job.transpose ?? 0, job.bpm, jobTuning(job.keyTuning))
     }
     case 'preset':
       return renderPreset(job.patch, context, job.sample?.audio)
     case 'chain':
       return renderChain(job.patch, context, job.input?.audio)
     case 'made':
-      return renderMadeSound(job.recipe, { ...context, source: job.source?.audio })
+      return renderMadeSound(job.recipe, { ...context, source: job.source?.audio, keyTuning: jobTuning(job.keyTuning) })
     case 'trial':
       return renderTrial(
         job.patch,
