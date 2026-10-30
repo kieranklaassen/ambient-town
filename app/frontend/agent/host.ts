@@ -1223,15 +1223,25 @@ export interface AgentHost {
   /**
    * The tuning the keys play in (`arrangement.snapshot.tuning`), as the
    * picker beside the key sets it: an undo step. Slendro, Pelog, Rast and
-   * Bayati set the key's scale in the same step.
+   * Bayati set the key's scale in the same step; a key given beside it is
+   * set in that step instead.
    */
-  setTuning(tuning: KeyTuningId): void
+  setTuning(tuning: KeyTuningId, key?: ScaleLock): void
   /**
    * What a key is tuned against now, as the note router has it: the piece's
    * tuning on its root, against the root of the chord the loop plays; Equal
-   * while a kit is under the keys. What listening judges pitch by.
+   * while a kit is under the keys. What listening to the keys judges pitch by.
    */
   keyTuning(): KeyTuning
+  /**
+   * What the rest of what sounds is judged by. With no sound, the piece's
+   * tuning on its root against the chord the loop plays, whatever is under
+   * the keys. For one sound, the tuning its audio was rendered in: a factory
+   * sound under By ear against its own chord, a generated one against the
+   * chord it was generated on, one never rendered (an upload, a take, a
+   * factory sound still in Equal) as it is.
+   */
+  soundTuning(sampleId?: number): KeyTuning
   /**
    * The chord loop, as an undo step named `label`. `state().chords` is the
    * loop as it sounds: with Drift on, where it has drifted to. An edit is

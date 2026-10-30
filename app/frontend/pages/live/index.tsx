@@ -94,6 +94,7 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { madeJob, soundJob } from '@/audio/render-jobs'
+import { madeKeyTuning } from '@/audio/made-render'
 import { isWayTakeSampleId, strokeAudio, wayTakeUrlOf } from '@/audio/way-takes'
 import { VOICE_MAP_STORAGE_KEY, markGone, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
 import {
@@ -127,7 +128,7 @@ import {
   desktopMetricsSource,
   watchBrowserPressure,
 } from '@/audio/performance'
-import { NoteRouter, TUNED_NOTE_BASE, keysTuning } from '@/audio/play-tools'
+import { EQUAL_TUNING, NoteRouter, TUNED_NOTE_BASE, keysTuning, pieceTuning } from '@/audio/play-tools'
 import { hzToMidi } from '@/audio/pitch'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
 import { NO_LINK_CHANNELS } from '@/audio/link-sync'
@@ -6973,8 +6974,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
-    setTuning: (next) => arrangement.setTuning(next),
+    setTuning: (next, key) => arrangement.setTuning(next, key),
     keyTuning: () => noteRouter.tuning(),
+    soundTuning: (sampleId) => {
+      const piece = pieceTuning(tuning, scale.root, chordRootRef.current())
+      if (sampleId === undefined) return piece
+      const plain = { tuning, root: scale.root }
+      const recipe = made.sound(sampleId)
+      if (recipe) return madeKeyTuning(recipe, plain) ?? plain
+      return factorySample(sampleId) ? (generate.renderedTuning(sampleId) ?? EQUAL_TUNING) : plain
+    },
     setChords: chords.commit,
     setChordsPlaying: chords.tools.onPlayingChange,
     pickChord: chords.tools.onPick,

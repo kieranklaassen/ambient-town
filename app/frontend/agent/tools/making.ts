@@ -14,6 +14,7 @@ import { planarFromSample } from '@/audio/factory'
 import {
   MADE_DEFAULT_PEAK_DB,
   checkPatch,
+  madeKeyTuning,
   measureLevel,
   playsSample,
   renderMadeSound,
@@ -212,9 +213,10 @@ function soundThere(host: AgentHost, soundId: number): boolean {
   )
 }
 
-/** A recipe's audio: rendered off the page's own thread where the page can, here where it cannot. */
+/** A recipe's audio, in the piece's tuning: rendered off the page's own thread where the page can, here where it cannot. */
 export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> {
-  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source })
+  const piece = { tuning: host.arrangement.snapshot.tuning, root: host.state().scale.root }
+  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source, keyTuning: madeKeyTuning(recipe, piece) })
 }
 
 /**

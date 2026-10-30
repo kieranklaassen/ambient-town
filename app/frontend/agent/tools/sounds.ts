@@ -277,7 +277,7 @@ export const soundTools: AgentTool[] = [
           : null
         out.level = { peakDb: round(level.peakDb, 1), averageDb: round(level.rmsDb, 1) }
         if (!heard.silent) {
-          out.spectrum = spectrumOf(heard, host.state().scale, host.keyTuning())
+          out.spectrum = spectrumOf(heard, host.state().scale, host.soundTuning(sound.id))
           out.stereo = stereoOf(heard)
           if (loaded.durationSec > HEARD_MAX_SEC) out.spectrumOfSec = HEARD_MAX_SEC
         }

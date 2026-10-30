@@ -84,7 +84,12 @@ export const EQUAL_TUNING: KeyTuning = { tuning: 'equal', root: 0 }
  * loop plays (null with no chord playing). A kit's keys pick drums, so a kit is never tuned.
  */
 export function keysTuning(instrumentId: string, tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
-  return isKitInstrument(instrumentId) ? EQUAL_TUNING : { tuning, root, chordRoot: chordRoot ?? undefined }
+  return isKitInstrument(instrumentId) ? EQUAL_TUNING : pieceTuning(tuning, root, chordRoot)
+}
+
+/** The piece's tuning on its root, against the root of the chord the loop plays, whatever is under the keys. */
+export function pieceTuning(tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
+  return { tuning, root, chordRoot: chordRoot ?? undefined }
 }
 
 /** The first name of a note that sounds between two keys: past every key there is. */

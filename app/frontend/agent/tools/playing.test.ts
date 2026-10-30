@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { KIT_INSTRUMENTS, isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 
 import { CHORD_FEELS, DEFAULT_CHORDS, chordColours, chordRing } from '@/audio/chords'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 
 import { runTool } from '../run'
@@ -586,6 +587,11 @@ describe('set_play_tools', () => {
       scale: 'dorian',
       tuning: 'rast',
     })
+    // Each of those calls was one undo step: tuning, root and scale go back together.
+    await call(host, 'undo')
+    expect((await call(host, 'get_state')).playing.scaleLock).toMatchObject({ root: 7, scale: 'minor', tuning: 'bayati' })
+    await call(host, 'undo')
+    expect((await call(host, 'get_state')).playing.scaleLock).toMatchObject({ root: 2, scale: 'major-pentatonic', tuning: 'slendro' })
   })
 
   it('tunes against the chord the loop plays, and never on a kit', async () => {
@@ -597,6 +603,11 @@ describe('set_play_tools', () => {
     const kit = KIT_INSTRUMENTS[0]
     host.page.instrumentId = kit
     expect(host.keyTuning()).toEqual({ tuning: 'equal', root: 0 })
+    // What else sounds is still judged in the piece's tuning, against the loop's chord, kit or not.
+    expect(host.soundTuning()).toEqual({ tuning: 'by-ear', root: 0, chordRoot: 2 })
+    // A factory sound here plays as written; a sound only uploaded is judged against the piece's root.
+    expect(host.soundTuning(FACTORY_SAMPLES[0].id)).toEqual({ tuning: 'equal', root: 0 })
+    expect(host.soundTuning(999_999)).toEqual({ tuning: 'by-ear', root: 0 })
     expect((await call(host, 'set_play_tools', { latch: false })).scaleLock).toMatchObject({ tuning: 'by-ear' })
   })
 })

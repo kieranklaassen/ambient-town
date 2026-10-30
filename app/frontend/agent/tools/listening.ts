@@ -122,8 +122,9 @@ function levelOf(heard: Heard) {
 
 /**
  * The spectrum of what was heard as a tool says it: each band, where the weight is, and the pitches that
- * stand out. Each tone is judged against the key whose pitch in the piece's tuning is nearest it, as the
- * keys tune it now (`AgentHost.keyTuning`), so a pure third under Just reads in tune and not 14 cents flat.
+ * stand out. Each tone is judged against the key whose pitch in the piece's tuning is nearest it, as what
+ * was heard is tuned (`AgentHost.keyTuning`, `soundTuning`), so a pure third under Just reads in tune and
+ * not 14 cents flat.
  */
 export function spectrumOf(heard: Heard, key: ScaleLock, tuning: KeyTuning = EQUAL_TUNING) {
   const inKey = (note: number) => inScale(note, key)
@@ -736,8 +737,9 @@ export const listeningTools: AgentTool[] = [
 
         const heard = out.read()
         const key = host.state().scale
-        // What the keys are tuned against as the listen ends: under By ear, the chord the loop plays then.
-        const tuning = host.keyTuning()
+        // What was heard is judged in the tuning it plays in as the listen ends: the keys' own (Equal under a kit),
+        // one sound's as its audio was rendered, or the piece's, with the chord the loop plays then under By ear.
+        const tuning = channel === 'instrument' ? host.keyTuning() : host.soundTuning(sound?.id)
         // What the master's limiter added over the stretch, where its Auto gain is on: the last of them is the piece's.
         const lifting = (channel === 'master' ? watched : []).filter(
           ({ device }) => device.id === MASTER_LIMITER && LIMITER_AUTO_GAIN in device.params && device.getParam(LIMITER_AUTO_GAIN) > 0,

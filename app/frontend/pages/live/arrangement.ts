@@ -2072,15 +2072,16 @@ export class Arrangement {
   /**
    * The tuning the keys play in: an undo step. A gamelan or maqam tuning
    * puts the key in the scale it is laid on in the same step, on the same
-   * root; another scale picked afterwards leaves the tuning as it is.
+   * root; another scale picked afterwards leaves the tuning as it is. A key
+   * given beside it is set in the same step instead.
    */
-  setTuning(tuning: KeyTuningId): void {
+  setTuning(tuning: KeyTuningId, key?: ScaleLock): void {
     const score = this.document.score
     const patch: JsonObject = {}
     if (this.tuningEntry.of(score) !== tuning) patch[TUNING_META] = tuningEntry(tuning)
-    const key = this.keyEntry.of(score)
-    const scale = KEY_TUNING_SCALES[tuning]
-    if (scale && key.scale !== scale) patch[KEY_META] = { root: key.root, scale }
+    const now = this.keyEntry.of(score)
+    const next = key ?? { root: now.root, scale: KEY_TUNING_SCALES[tuning] ?? now.scale }
+    if (next.root !== now.root || next.scale !== now.scale) patch[KEY_META] = { root: next.root, scale: next.scale }
     if (Object.keys(patch).length > 0) this.step({ type: 'score.setMeta', patch }, 'Change tuning')
   }
 
