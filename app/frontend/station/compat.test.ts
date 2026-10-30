@@ -57,7 +57,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 8,
+  compat: 9,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -107,6 +107,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       reverb: ['mix'],
       start: ['device', 'key', 'plugin', 'seed', 'size', 'space'],
       time: ['beats', 'by', 'unit'],
+      tuning: ['name'],
       vibe: ['amount', 'id'],
       visuals: ['grain', 'list', 'palette'],
     },
@@ -167,6 +168,7 @@ function fullPiece(): Score {
     'Paint',
   )
   arrangement.setKey({ root: 2, scale: 'dorian' })
+  arrangement.setTuning('just')
   arrangement.setChords({ ...DEFAULT_CHORDS, degrees: [0, 3, 4, 5], drift: true }, 'Chords')
   arrangement.setSeed(5)
   arrangement.setDepth(0.5)

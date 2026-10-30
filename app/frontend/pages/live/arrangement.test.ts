@@ -5942,3 +5942,70 @@ describe('how the piece is read, and its time signature', () => {
     expect(spans(arrangement)).toEqual([[30, 2]])
   })
 })
+
+describe('the tuning the keys play in', () => {
+  it('is Equal until it is told otherwise, and a piece in Equal is saved as it always was', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setKey({ root: 2, scale: 'minor' })
+    const saved = arrangement.serialize()
+    expect(arrangement.snapshot.tuning).toBe('equal')
+    expect(saved).not.toContain('"tuning"')
+
+    // Opened and saved again, it is the same file.
+    const opened = new Arrangement(parseScore(saved))
+    expect(opened.snapshot.tuning).toBe('equal')
+    expect(opened.serialize()).toBe(saved)
+
+    arrangement.setTuning('just')
+    expect(arrangement.score.meta?.tuning).toEqual({ name: 'just' })
+    expect(new Arrangement(parseScore(arrangement.serialize())).snapshot.tuning).toBe('just')
+    arrangement.setTuning('equal')
+    expect(arrangement.score.meta).not.toHaveProperty('tuning')
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('reads a tuning it does not know as Equal', () => {
+    const arrangement = new Arrangement()
+    const saved = JSON.parse(arrangement.serialize())
+    saved.meta.tuning = { name: 'nineteen-equal' }
+    expect(new Arrangement(parseScore(JSON.stringify(saved))).snapshot.tuning).toBe('equal')
+  })
+
+  it('leaves the scale where it is for a tuning that fixes all twelve keys', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 9, scale: 'dorian' })
+    arrangement.setTuning('just')
+    expect(arrangement.snapshot.key).toEqual({ root: 9, scale: 'dorian' })
+  })
+
+  it('puts the key in the scale a gamelan tuning is laid on, in the one step an undo takes back', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 0, scale: 'minor' })
+    arrangement.setTuning('slendro')
+    expect(arrangement.snapshot.key).toEqual({ root: 0, scale: 'major-pentatonic' })
+    expect(arrangement.snapshot.tuning).toBe('slendro')
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.snapshot.key).toEqual({ root: 0, scale: 'minor' })
+    expect(arrangement.snapshot.tuning).toBe('equal')
+  })
+
+  it('names the scale each maqam and gamelan tuning sets', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 2, scale: 'lydian' })
+    arrangement.setTuning('pelog')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+    arrangement.setTuning('rast')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'major' })
+    arrangement.setTuning('bayati')
+    expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+  })
+
+  it('keeps its tuning when another scale is picked under it', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTuning('pelog')
+    arrangement.setKey({ root: 0, scale: 'dorian' })
+    expect(arrangement.snapshot.tuning).toBe('pelog')
+  })
+})
