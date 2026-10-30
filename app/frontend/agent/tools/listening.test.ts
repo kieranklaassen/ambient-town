@@ -1368,6 +1368,33 @@ describe('listen', () => {
   })
 })
 
+describe('listen in the piece\'s tuning', () => {
+  // Middle C, and a pure major third above it: the E of a C major triad held in Just.
+  const C4 = 440 * 2 ** (-9 / 12)
+  const PURE_THIRD = C4 * (5 / 4)
+
+  it('reads a pure third under Just as in the key and in tune, where Equal reads it 14 cents flat', async () => {
+    const made = await audioHost()
+    const equal = await hear(made, {}, tone(PURE_THIRD, -12))
+    expect(equal.spectrum.tones[0]).toMatchObject({ note: 'E4', inKey: true })
+    expect(equal.spectrum.tones[0].cents).toBeGreaterThanOrEqual(-16)
+    expect(equal.spectrum.tones[0].cents).toBeLessThanOrEqual(-12)
+
+    await ok(made.host, 'set_play_tools', { tuning: 'just' })
+    const just = await hear(made, {}, tone(PURE_THIRD, -12))
+    expect(just.spectrum.tones[0]).toMatchObject({ note: 'E4', inKey: true })
+    expect(Math.abs(just.spectrum.tones[0].cents)).toBeLessThanOrEqual(2)
+  })
+
+  it('reads a quarter tone of Rast as its own key', async () => {
+    const made = await audioHost()
+    await ok(made.host, 'set_play_tools', { tuning: 'rast' })
+    const heard = await hear(made, {}, tone(C4 * 2 ** (350 / 1200), -12))
+    expect(heard.spectrum.tones[0]).toMatchObject({ note: 'E4', inKey: true })
+    expect(Math.abs(heard.spectrum.tones[0].cents)).toBeLessThanOrEqual(2)
+  })
+})
+
 describe('openEars', () => {
   /** A node of the stand-in context, which knows what it feeds. */
   const feeds = (from: AudioNode, ear: TakeRecorder) =>

@@ -230,7 +230,7 @@ export const soundTools: AgentTool[] = [
     name: 'get_sound',
     title: 'Read a sound',
     description:
-      'Everything about one sound: where it is from, its kind and length, its strokes, and for a made sound the recipe it is rendered from (patch, notes, source), which update_sound can change. With analyze (audio must be running) the sound is decoded or rendered and measured: detected kind, number of hits, tempo of a beat, whether it loops cleanly, peak and average level, and its spectrum and stereo as listen gives them. spectrum.tones are the pitches in it, each with its note and how many cents it is off: how to tell what a sample is tuned to. That is the sound by itself; listen measures it in the piece.',
+      'Everything about one sound: where it is from, its kind and length, its strokes, and for a made sound the recipe it is rendered from (patch, notes, source), which update_sound can change. With analyze (audio must be running) the sound is decoded or rendered and measured: detected kind, number of hits, tempo of a beat, whether it loops cleanly, peak and average level, and its spectrum and stereo as listen gives them. spectrum.tones are its pitches, each with its note and cents off, in the piece\'s tuning: how to tell what a sample is tuned to. That is the sound by itself; listen measures it in the piece.',
     area: 'sounds',
     input: object(
       {
@@ -277,7 +277,7 @@ export const soundTools: AgentTool[] = [
           : null
         out.level = { peakDb: round(level.peakDb, 1), averageDb: round(level.rmsDb, 1) }
         if (!heard.silent) {
-          out.spectrum = spectrumOf(heard, host.state().scale)
+          out.spectrum = spectrumOf(heard, host.state().scale, host.soundTuning(sound.id))
           out.stereo = stereoOf(heard)
           if (loaded.durationSec > HEARD_MAX_SEC) out.spectrumOfSec = HEARD_MAX_SEC
         }

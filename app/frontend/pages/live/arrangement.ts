@@ -126,6 +126,7 @@ import {
   visualsFromJson,
   visualsToJson,
 } from '@kieranklaassen/live-mix/visuals'
+import { KEY_TUNING_SCALES, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import {
   AGE_META,
@@ -155,6 +156,9 @@ import {
   lengthOps,
   timeOf,
   timeOps,
+  TUNING_META,
+  tuningEntry,
+  tuningFrom,
   type PieceTime,
   tempoOps,
   type SoundSpec,
@@ -1174,6 +1178,8 @@ export interface ArrangementSnapshot {
   bpm: number
   /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
   time: PieceTime
+  /** The tuning the piece's keys play in, set above the root of `key` (live-mix's `tuneKey`). */
+  tuning: KeyTuningId
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
   /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
@@ -1523,6 +1529,7 @@ export class Arrangement {
   private snapshotValue: ArrangementSnapshot | null = null
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
+  private readonly tuningEntry = new MetaEntry(TUNING_META, tuningFrom)
   private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
   private readonly startEntry = new MetaEntry(START_META, readStart)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
@@ -1635,6 +1642,7 @@ export class Arrangement {
       instrument: this.instrumentEntry.of(score),
       bars: barsOf(score),
       time: this.timeEntry.of(score) ?? timeOf(score),
+      tuning: this.tuningEntry.of(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
       canRedo,
@@ -1662,6 +1670,7 @@ export class Arrangement {
       previous.instrument === next.instrument &&
       previous.bars === next.bars &&
       previous.time === next.time &&
+      previous.tuning === next.tuning &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
@@ -2058,6 +2067,22 @@ export class Arrangement {
     const current = this.keyEntry.of(this.document.score)
     if (current.root === key.root && current.scale === key.scale) return
     this.setMeta(KEY_META, { root: key.root, scale: key.scale }, 'Change key')
+  }
+
+  /**
+   * The tuning the keys play in: an undo step. A gamelan or maqam tuning
+   * puts the key in the scale it is laid on in the same step, on the same
+   * root; another scale picked afterwards leaves the tuning as it is. A key
+   * given beside it is set in the same step instead.
+   */
+  setTuning(tuning: KeyTuningId, key?: ScaleLock): void {
+    const score = this.document.score
+    const patch: JsonObject = {}
+    if (this.tuningEntry.of(score) !== tuning) patch[TUNING_META] = tuningEntry(tuning)
+    const now = this.keyEntry.of(score)
+    const next = key ?? { root: now.root, scale: KEY_TUNING_SCALES[tuning] ?? now.scale }
+    if (next.root !== now.root || next.scale !== now.scale) patch[KEY_META] = { root: next.root, scale: next.scale }
+    if (Object.keys(patch).length > 0) this.step({ type: 'score.setMeta', patch }, 'Change tuning')
   }
 
   /**

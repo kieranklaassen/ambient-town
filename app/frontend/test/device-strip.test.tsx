@@ -14,7 +14,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor, type ModulatedDevice } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
-import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type KeyTuningId, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { DEVICE_SKINS, findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
@@ -249,7 +249,10 @@ function Strip({
   narrow,
   mixShown,
   voice,
+  onTuningChange = () => {},
 }: {
+  /** Collects what the tuning picker sets, as the page hands it to the arrangement. */
+  onTuningChange?: (tuning: KeyTuningId) => void
   /** The voice as a thing that plays the Keys, as the page hands it over; left out, a page with no Sing to offer. */
   voice?: PlayVoice
   /** What is left to chance about a stroke, as the page hands it over; left out, a painted sound's chain starts at its effects. */
@@ -319,6 +322,7 @@ function Strip({
   const [latch, setLatch] = useState(false)
   const [scaleOn, setScaleOn] = useState(false)
   const [scale, setScale] = useState<ScaleLock>(DEFAULT_SCALE_LOCK)
+  const [tuning, setTuning] = useState<KeyTuningId>('equal')
   const [latched, setLatched] = useState<readonly number[]>([])
   const [computerKeys, setComputerKeys] = useState(true)
   useEffect(() => router.onLatchedChange(() => setLatched(router.latched)), [router])
@@ -403,6 +407,11 @@ function Strip({
           unlocked: isKitInstrument(instrumentId),
           scale,
           onScaleChange: setScale,
+          tuning,
+          onTuningChange: (next) => {
+            setTuning(next)
+            onTuningChange(next)
+          },
           latched,
           computerKeys,
           voice,
@@ -1425,6 +1434,30 @@ describe('Playing tools on the keyboard', () => {
     expect(ground.hidden).toBe(false)
     fireEvent.mouseDown(ground)
     expect(ground.hidden).toBe(true)
+  })
+
+  it('picks the tuning beside the key and scale, from the nine in their order, and says what the one picked suits', () => {
+    const onTuningChange = vi.fn()
+    const { container } = render(<Strip enabled onTuningChange={onTuningChange} />)
+    const picker = screen.getByTestId<HTMLSelectElement>('scale-tuning')
+    const text = () => findInfo(picker, document.body)?.entry.text ?? ''
+    // On the Key line, after the scale.
+    expect(screen.getByTestId('scale-name').nextElementSibling).toBe(picker)
+    expect(picker.value).toBe('equal')
+    expect(infoOf(picker)).toBe('Tuning')
+    expect(text()).toContain('A at 440')
+    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(undescribedControls(container)).toEqual([])
+
+    fireEvent.change(picker, { target: { value: 'just' } })
+    expect(onTuningChange).toHaveBeenLastCalledWith('just')
+    expect(picker.value).toBe('just')
+    expect(text()).toContain('drones and held chords')
+    fireEvent.change(picker, { target: { value: 'slendro' } })
+    expect(onTuningChange).toHaveBeenLastCalledWith('slendro')
+    expect(text()).toContain('sets the scale to Major pentatonic')
+    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it('names in the Play block what plays the Keys now: the computer keys lit while they play', () => {

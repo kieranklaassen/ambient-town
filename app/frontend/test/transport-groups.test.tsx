@@ -65,7 +65,7 @@ function renderBar(room?: TransportRoom) {
         onLinkToggle={vi.fn()}
         room={room}
       />
-      <KeyControl scale={{ root: 0, scale: 'major' }} onScaleChange={vi.fn()} />
+      <KeyControl scale={{ root: 0, scale: 'major' }} onScaleChange={vi.fn()} tuning="equal" onTuningChange={vi.fn()} />
     </>,
   )
 }
@@ -77,7 +77,7 @@ const GROUPS: Record<string, string[]> = {
   Marker: ['marker-previous', 'marker-next'],
   Pass: ['pass-back', 'pass-readout', 'pass-forward'],
   'In time with': ['transport-link', 'transport-link-menu'],
-  Key: ['master-key-root', 'master-key-scale'],
+  Key: ['master-key-root', 'master-key-scale', 'master-key-tuning'],
 }
 
 const drawn = (name: string) => !screen.getByRole('group', { name }).hasAttribute('data-bare')

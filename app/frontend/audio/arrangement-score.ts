@@ -117,7 +117,7 @@ import {
   type ScoreLiveTrack,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
-import { PLATE_REVERB_PARAMS } from '@kieranklaassen/live-mix/dsp'
+import { type KeyTuningId, PLATE_REVERB_PARAMS, isKeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { VISUALS_META, visualsFromJson } from '@kieranklaassen/live-mix/visuals'
 
 import { currentDeviceId } from './device-ids'
@@ -197,6 +197,13 @@ export const LENGTH_META = 'length'
  * `audio/tempo.ts` says what the two ways of reading are.
  */
 export const TIME_META = 'time'
+/**
+ * The entry that holds the piece's tuning: `{ name }`, one of live-mix's
+ * `KEY_TUNINGS`. A piece in Equal, which is every piece saved before there
+ * was a choice, has no entry at all, and a build from before then reads a
+ * piece that has one in Equal. `docs/tuning.md` says what each tuning does.
+ */
+export const TUNING_META = 'tuning'
 /**
  * The entry that holds the beat every stroke starts on, by its clip's id. A
  * clip's own start is that beat in seconds at the document's tempo; an undo
@@ -611,6 +618,17 @@ export function timeOf(score: Score): PieceTime {
   if (!isSignature(signature)) return by === DEFAULT_TIME_BASE ? DEFAULT_PIECE_TIME : { by, signature: DEFAULT_SIGNATURE }
   if (by === DEFAULT_TIME_BASE && sameSignature(signature, DEFAULT_SIGNATURE)) return DEFAULT_PIECE_TIME
   return { by, signature: sameSignature(signature, DEFAULT_SIGNATURE) ? DEFAULT_SIGNATURE : signature }
+}
+
+/** The tuning a tuning entry names: Equal for none, and for a name this build does not know. */
+export function tuningFrom(entry: JsonValue | undefined): KeyTuningId {
+  const name = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry.name : undefined
+  return isKeyTuningId(name) ? name : 'equal'
+}
+
+/** The tuning a tuning should be saved as: the entry, or null for Equal, which has none. */
+export function tuningEntry(tuning: KeyTuningId): JsonObject | null {
+  return tuning === 'equal' ? null : { name: tuning }
 }
 
 /** How many beats (quarter notes) a bar of the document's piece is. */

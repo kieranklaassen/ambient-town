@@ -13,8 +13,9 @@
 // pages, or server state, and nothing that needs a window.
 
 import { LoudnessAnalyzer, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { tuneKey, type KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
-import { NOTE_NAMES } from './play-tools'
+import { EQUAL_TUNING, NOTE_NAMES } from './play-tools'
 
 /** The parts of the spectrum a reading is given in, by the names a mix is talked about in. */
 export const HEARING_BANDS = [
@@ -213,15 +214,57 @@ function transformOf(size: number): { fft: Fft; window: Float64Array } {
   return made
 }
 
-/** The note nearest a frequency, with its octave, and how far off it the frequency is. */
-export function noteOf(hz: number): { note: string; cents: number } {
+/** How many keys either side of the nearest equal one a tuning may have put a pitch on: a gamelan tuning moves a key more than a step. */
+const TUNED_REACH = 2
+/** Two tuned pitches closer than this, in keys, are one pitch. */
+const SAME_PITCH = 1e-9
+
+/**
+ * The whole key a frequency is heard as, and how far off that key's pitch it
+ * is, in cents: the key whose pitch in `tuning` is nearest it (Equal when none
+ * is given, where that is the nearest key). It compares against tuned pitches,
+ * so a quarter tone of Rast falls on its key and not between two. Where a
+ * tuning puts two keys on one pitch (a gamelan tuning has fewer tones than
+ * keys), the one `prefer` names wins, and then the nearer on the keyboard.
+ */
+export function heardKey(
+  hz: number,
+  tuning: KeyTuning = EQUAL_TUNING,
+  prefer: (key: number) => boolean = () => false,
+): { key: number; cents: number } {
   const exact = 69 + 12 * Math.log2(hz / 440)
-  const nearest = Math.round(exact)
-  return {
-    note: `${NOTE_NAMES[((nearest % 12) + 12) % 12]}${Math.floor(nearest / 12) - 1}`,
-    // Never a zero with a minus sign before it.
-    cents: Math.round((exact - nearest) * 100) || 0,
+  let key = Math.round(exact)
+  let pitch = key
+  if (tuning.tuning !== 'equal') {
+    const nearest = key
+    let off = Infinity
+    for (let other = nearest - TUNED_REACH; other <= nearest + TUNED_REACH; other += 1) {
+      const at = tuneKey(other, tuning)
+      const otherOff = Math.abs(exact - at)
+      let wins = otherOff < off
+      if (Math.abs(otherOff - off) < SAME_PITCH) {
+        wins = prefer(other) !== prefer(key) ? prefer(other) : Math.abs(exact - other) < Math.abs(exact - key)
+      }
+      if (wins) {
+        key = other
+        pitch = at
+        off = otherOff
+      }
+    }
   }
+  // Never a zero with a minus sign before it.
+  return { key, cents: Math.round((exact - pitch) * 100) || 0 }
+}
+
+/** A key's name with its octave, as the keys name it: 57 is A3. */
+export function keyName(key: number): string {
+  return `${NOTE_NAMES[((key % 12) + 12) % 12]}${Math.floor(key / 12) - 1}`
+}
+
+/** The note a frequency is heard as, with its octave, and how far off it the frequency is. */
+export function noteOf(hz: number): { note: string; cents: number } {
+  const { key, cents } = heardKey(hz)
+  return { note: keyName(key), cents }
 }
 
 /**

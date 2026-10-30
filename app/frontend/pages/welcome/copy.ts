@@ -272,7 +272,8 @@ export const EFFECTS: NameList[] = [
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter', 'Size', 'Stops', 'Warp'] },
   { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Band Pulse', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring', 'Winding Down'] },
   { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Imprint', 'Overtone Singer', 'Scale Filter'] },
-  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell', 'Lift', 'Reveal'] },
+  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell', 'Lift', 'Reveal', 'Gate'] },
+  { title: 'Voice repair', names: ['De-hum', 'De-click', 'De-plosive', 'De-noise', 'De-reverb', 'De-ess'] },
   { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator', 'Howl'] },
   { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Around', 'Distance', 'Ear Shift', 'Spread'] },
 ]
@@ -295,7 +296,7 @@ export const COUNTS = {
   /** Effect chains in the bank. */
   bankChains: 364,
   /** The presets the effects have between them. */
-  effectPresets: 1569,
+  effectPresets: 1595,
   /** The effects whose display has points to drag. */
   dragged: 105,
   /**
@@ -494,6 +495,7 @@ export const SECTIONS: Section[] = [
         title: 'Key and chords',
         features: [
           { name: 'Key', text: 'One key for the piece: twelve notes and ten scales. The chords are in it, the scale lock snaps what you play to it, and the sounds follow it.' },
+          { name: 'Tuning', text: 'Nine tunings beside the key. Equal is the usual one. By ear tunes each new note pure against the chord that sounds, as a singer does; Just, Pythagorean and Meantone tune all twelve keys; Slendro, Pelog, Rast and Bayati bring a scale of their own.' },
           { name: 'Chords', text: 'A loop of four chords plays the instrument by itself. A grid has the seven chords of the key in a ring of thirds, where neighbours share two of three notes.' },
           { name: 'Hold and Drift', text: 'Hold stays on one chord while you move by hand. Drift lets one chord wander each time the loop comes round, and the first stays home.' },
           { name: 'Feel, rhythm, notes', text: 'Three feels, five rhythms from sustained to offbeats, and six colours of chord from a triad to a ninth, for all four chords or for one.' },

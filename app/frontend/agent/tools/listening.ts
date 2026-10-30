@@ -12,14 +12,24 @@
 // the way the person would play it, and put back where it stood.
 
 import { isMeteredDevice, type MeteredDevice } from '@kieranklaassen/live-mix'
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { LIMITER_AUTO_GAIN, MASTER_LIMITER, soundStrip } from '@/audio/arrangement-score'
 import { chordKeyName } from '@/audio/chords'
 import { describeFactoryDevice } from '@/audio/factory'
 import { pieceSecOf, playedLoop, sameBrace, type LoopBrace } from '@/audio/loop-brace'
-import { HEARING_BANDS, HEARING_SILENCE_DB, Hearing, type Heard, type HearingBand, type HearingOptions } from '@/audio/hearing'
+import {
+  HEARING_BANDS,
+  HEARING_SILENCE_DB,
+  Hearing,
+  heardKey,
+  keyName,
+  type Heard,
+  type HearingBand,
+  type HearingOptions,
+} from '@/audio/hearing'
 import type { ChannelEars, EffectChannel, LiveEngine } from '@/audio/live-engine'
-import { inScale, type ScaleLock } from '@/audio/play-tools'
+import { EQUAL_TUNING, inScale, type ScaleLock } from '@/audio/play-tools'
 import { LIMITER_LIFT_METER } from '@/audio/strip-tools'
 import type { TakeChunk, TakeRecorder } from '@/audio/take-recorder'
 import { LOOP_LENGTH_SEC, MAX_LOOP_LENGTH_SEC, TEMPO_BPM } from '@/audio/tempo'
@@ -110,19 +120,28 @@ function levelOf(heard: Heard) {
   }
 }
 
-/** The spectrum of what was heard as a tool says it: each band, where the weight is, and the pitches that stand out. */
-export function spectrumOf(heard: Heard, key: ScaleLock) {
+/**
+ * The spectrum of what was heard as a tool says it: each band, where the weight is, and the pitches that
+ * stand out. Each tone is judged against the key whose pitch in the piece's tuning is nearest it, as what
+ * was heard is tuned (`AgentHost.keyTuning`, `soundTuning`), so a pure third under Just reads in tune and
+ * not 14 cents flat.
+ */
+export function spectrumOf(heard: Heard, key: ScaleLock, tuning: KeyTuning = EQUAL_TUNING) {
+  const inKey = (note: number) => inScale(note, key)
   return {
     ...Object.fromEntries(HEARING_BANDS.map((band) => [band.id, db(Math.max(heard.bands[band.id], EMPTY_BAND_DB))])),
     mostIn: mostIn(heard),
     brightnessHz: hz(heard.brightnessHz),
-    tones: heard.tones.map((tone) => ({
-      hz: round(tone.hz, 1),
-      note: tone.note,
-      cents: tone.cents,
-      db: db(tone.db),
-      inKey: inScale(Math.round(69 + 12 * Math.log2(tone.hz / 440)), key),
-    })),
+    tones: heard.tones.map((tone) => {
+      const heardAs = heardKey(tone.hz, tuning, inKey)
+      return {
+        hz: round(tone.hz, 1),
+        note: keyName(heardAs.key),
+        cents: heardAs.cents,
+        db: db(tone.db),
+        inKey: inKey(heardAs.key),
+      }
+    }),
   }
 }
 
@@ -454,7 +473,7 @@ export const listeningTools: AgentTool[] = [
   {
     name: 'listen',
     title: 'Listen to the piece or a channel',
-    description: `Your ears, in numbers: no sound reaches you, so this plays the piece and measures what comes out. It starts the timeline when it stands still, listens for seconds, and puts the timeline back where it stood (play false listens to whatever sounds now). fromSec says where it listens from (the timeline is played into it from up to a second before: timeline.leadInSec); give the same fromSec and seconds again to hear the same stretch. Under a loop brace (set_loop_brace) only the brace plays: a fromSec outside it starts at its start, and timeline.loopBrace says where it is. channel "master", the default, is the whole mix as it goes out, with a line for each channel that plays under channels, the loudest first; "sound" with a soundId is one painted sound as it reaches the master, after its effects, pan and fader (a sound merged into another's channel hears that channel); "instrument" is the keys, and notes plays a phrase on them to listen to; "input" is the live input. Back comes level (dBFS, 0 is full scale and clips: peakDb, truePeakDb between the samples, averageDb over the stretch, loudestDb and quietestDb for its loudest and quietest 400 ms, and lufs, loudness as streaming services measure it: they play at about -14); spectrum (the level of each band: ${BANDS_SAID}; mostIn, the band with the most; brightnessHz, where the energy centres; tones, the pitches that stand out, each with its note, its cents off the note and whether it is in the piece's key); stereo (widthDb: null is mono or one side alone, about -12 narrow, 0 and up very wide; correlation: under 0 the sides cancel on one speaker; balanceDb: above 0 it leans right); overTime, the level step by step, which shows a swell, a pulse or a tail; and chain: the level and brightness going into the channel's effects and coming out of each, with changeDb for what each did (on the master the effect behind the vibe also has afterVibe, what the vibe handed it, and counts changeDb from that), and readings, what the effect's own display reads over the stretch (a compressor's gain reduction, where an LFO stands), lowest, highest and average; a numbered row of them is one list, each, of their averages. change says what moved since you last listened to the same channel. Work as someone with ears does: listen, change one thing, listen to the same stretch again, read change, then keep it, adjust it or undo. It measures and does not judge: tell the person what you measured in a few plain words and numbers, and leave beauty to their ears.`,
+    description: `Your ears, in numbers: no sound reaches you, so this plays the piece and measures what comes out. It starts the timeline when it stands still, listens for seconds, and puts the timeline back where it stood (play false listens to whatever sounds now). fromSec says where it listens from (the timeline is played into it from up to a second before: timeline.leadInSec); give the same fromSec and seconds again to hear the same stretch. Under a loop brace (set_loop_brace) only the brace plays: a fromSec outside it starts at its start, and timeline.loopBrace says where it is. channel "master", the default, is the whole mix as it goes out, with a line for each channel that plays under channels, the loudest first; "sound" with a soundId is one painted sound as it reaches the master, after its effects, pan and fader (a sound merged into another's channel hears that channel); "instrument" is the keys, and notes plays a phrase on them to listen to; "input" is the live input. Back comes level (dBFS, 0 is full scale and clips: peakDb, truePeakDb between the samples, averageDb over the stretch, loudestDb and quietestDb for its loudest and quietest 400 ms, and lufs, loudness as streaming services measure it: they play at about -14); spectrum (the level of each band: ${BANDS_SAID}; mostIn, the band with the most; brightnessHz, where the energy centres; tones, the pitches that stand out, each with its note in the piece's tuning, its cents off it and whether it is in the key); stereo (widthDb: null is mono or one side alone, about -12 narrow, 0 and up very wide; correlation: under 0 the sides cancel on one speaker; balanceDb: above 0 it leans right); overTime, the level step by step, which shows a swell, a pulse or a tail; and chain: the level and brightness going into the channel's effects and coming out of each, with changeDb for what each did (on the master the effect behind the vibe also has afterVibe, what the vibe handed it, and counts changeDb from that), and readings, what the effect's own display reads over the stretch (a compressor's gain reduction, where an LFO stands), lowest, highest and average; a numbered row of them is one list, each, of their averages. change says what moved since you last listened to the same channel. Work as someone with ears does: listen, change one thing, listen to the same stretch again, read change, then keep it, adjust it or undo. It measures and does not judge: tell the person what you measured in a few plain words and numbers, and leave beauty to their ears.`,
     area: 'mix',
     input: object({
       channel: choice('What to listen to. Default "master".', ['master', 'sound', 'instrument', 'input']),
@@ -718,6 +737,9 @@ export const listeningTools: AgentTool[] = [
 
         const heard = out.read()
         const key = host.state().scale
+        // What was heard is judged in the tuning it plays in as the listen ends: the keys' own (Equal under a kit),
+        // one sound's as its audio was rendered, or the piece's, with the chord the loop plays then under By ear.
+        const tuning = channel === 'instrument' ? host.keyTuning() : host.soundTuning(sound?.id)
         // What the master's limiter added over the stretch, where its Auto gain is on: the last of them is the piece's.
         const lifting = (channel === 'master' ? watched : []).filter(
           ({ device }) => device.id === MASTER_LIMITER && LIMITER_AUTO_GAIN in device.params && device.getParam(LIMITER_AUTO_GAIN) > 0,
@@ -835,7 +857,7 @@ export const listeningTools: AgentTool[] = [
             ? { silent: true }
             : {
                 level: levelOf(heard),
-                spectrum: spectrumOf(heard, key),
+                spectrum: spectrumOf(heard, key, tuning),
                 stereo: stereoOf(heard),
                 overTime: { stepSec: round(heard.overTime.stepSec, 2), db: heard.overTime.db.map((value) => db(Math.max(value, -120))) },
               }),

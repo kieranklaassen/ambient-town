@@ -5,6 +5,8 @@
 // the chord player's notes go through it too, so everything that sounds on the
 // instrument is counted in one place.
 
+import { type KeyTuning, type KeyTuningId, isKitInstrument, tuneKey } from '@kieranklaassen/live-mix/dsp'
+
 import { midiToFrequency } from './midi'
 
 export const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'] as const
@@ -74,6 +76,22 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
   return note
 }
 
+/** Equal temperament: every key where it always was. */
+export const EQUAL_TUNING: KeyTuning = { tuning: 'equal', root: 0 }
+
+/**
+ * What the keys are tuned against now: the piece's tuning on its root, and the root of the chord the
+ * loop plays (null with no chord playing). A kit's keys pick drums, so a kit is never tuned.
+ */
+export function keysTuning(instrumentId: string, tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
+  return isKitInstrument(instrumentId) ? EQUAL_TUNING : pieceTuning(tuning, root, chordRoot)
+}
+
+/** The piece's tuning on its root, against the root of the chord the loop plays, whatever is under the keys. */
+export function pieceTuning(tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
+  return { tuning, root, chordRoot: chordRoot ?? undefined }
+}
+
 /** The first name of a note that sounds between two keys: past every key there is. */
 export const TUNED_NOTE_BASE = 1000
 
@@ -131,6 +149,16 @@ export class NoteRouter {
   private readonly started = new Map<string, { note: number; share: number }>()
   /** The pitch of each of the app's own notes that is not its id: a note between two keys. */
   private readonly tuned = new Map<number, number>()
+  /**
+   * The pitch each key last started at, and the tuning and root it was tuned in: a key struck
+   * again at a change of chord keeps it, while the piece is still in that tuning on that root.
+   */
+  private readonly sounded = new Map<number, { pitch: number; tuning: KeyTuningId; root: number }>()
+  /**
+   * What a key is tuned against when its voice starts: the piece's tuning,
+   * its root and the chord that sounds. A held voice keeps its pitch.
+   */
+  tuning: () => KeyTuning = () => EQUAL_TUNING
   /** The inputs whose sustain pedal is down. */
   private readonly pedals = new Set<string>()
   /** Notes whose keys came up under the sustain pedal, and how many presses of each it still holds. */
@@ -302,14 +330,18 @@ export class NoteRouter {
    *
    * `by` is who plays it. One player starts a note once; two players that
    * start the same note each hold it, and it sounds until both have stopped.
+   *
+   * `again`: the note ended a moment ago and is struck again at a change of
+   * chord, so it keeps the pitch it was sounding at (By ear would otherwise
+   * move a note the two chords share by a comma).
    */
-  start(note: number, share: number, pitch: number = note, by = 'app'): void {
+  start(note: number, share: number, pitch: number = note, by = 'app', again = false): void {
     this.change(() => {
       const key = startedKey(by, note)
       if (this.started.has(key)) return
       this.started.set(key, { note, share })
       if (pitch !== note) this.tuned.set(note, pitch)
-      this.hold(note, null, share)
+      this.hold(note, null, share, again)
     })
   }
 
@@ -373,10 +405,28 @@ export class NoteRouter {
     this.owed = { latched: new Set(this.latchedGains.keys()), started: new Set(this.started.keys()) }
   }
 
-  private hold(note: number, gain: number | null, share = 1): void {
+  private hold(note: number, gain: number | null, share = 1, again = false): void {
     const next = (this.holders.get(note) ?? 0) + 1
     this.holders.set(note, next)
-    if (next === 1) this.sink.noteOn(note, midiToFrequency(this.tuned.get(note) ?? note), gain, share)
+    if (next !== 1) return
+    const pitch = this.tuned.get(note) ?? (again ? this.kept(note) : undefined) ?? this.pitchOf(note)
+    if (note < TUNED_NOTE_BASE) {
+      const { tuning, root } = this.tuning()
+      this.sounded.set(note, { pitch, tuning, root })
+    }
+    this.sink.noteOn(note, midiToFrequency(pitch), gain, share)
+  }
+
+  /** The pitch a key last started at, while the piece's tuning and root are still the ones it was tuned in. */
+  private kept(note: number): number | undefined {
+    const last = this.sounded.get(note)
+    const { tuning, root } = this.tuning()
+    return last && last.tuning === tuning && last.root === root ? last.pitch : undefined
+  }
+
+  /** Where a key sounds in the tuning; a note named past every key is a pitch already. */
+  private pitchOf(note: number): number {
+    return note >= TUNED_NOTE_BASE ? note : tuneKey(note, this.tuning())
   }
 
   private drop(note: number): void {

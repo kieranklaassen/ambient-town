@@ -2,7 +2,7 @@
 //
 // Generating sounds from the browser pane and the key of the piece in the
 // header: the Generate row under the Factory and Made tabs, Another on a
-// generated row, the header's Key fields, the factory sounds listed in the
+// generated row, the header's Key fields and its tuning, the factory sounds listed in the
 // key, and the hook that has generated and factory sounds follow the key,
 // and the factory sounds that keep time follow the tempo.
 //
@@ -13,12 +13,17 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
+import { findInfo } from '@kieranklaassen/live-mix/react'
+
 import { runTool } from '@/agent/run'
 import { createTestHost } from '@/agent/testing'
 import { createAudioTestHost } from '@/agent/testing-engine'
+import { PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
-import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import type { ScaleLock } from '@/audio/play-tools'
+import { renderJobKey, soundJob } from '@/audio/render-jobs'
 import { FACTORY_SAMPLE_ITEMS, factorySampleItems } from '@/pages/live/factory-browser'
 import KeyControl from '@/pages/live/key-control'
 import SampleBrowser, {
@@ -43,7 +48,7 @@ describe('KeyControl', () => {
 
   it('shows the key of the piece and sets its root and its scale, each leaving the other', () => {
     const onScaleChange = vi.fn()
-    const { container } = render(<KeyControl scale={E_MINOR} onScaleChange={onScaleChange} />)
+    const { container } = render(<KeyControl scale={E_MINOR} onScaleChange={onScaleChange} tuning="equal" onTuningChange={vi.fn()} />)
     expect(undescribedControls(container)).toEqual([])
     expect(screen.getByTestId('master-key').textContent).toContain('Key')
     expect(select('master-key-root').value).toBe('4')
@@ -57,6 +62,47 @@ describe('KeyControl', () => {
     // What the key reaches is said where the pointer rests.
     expect(screen.getByTestId('master-key').title).toContain('generated sounds are made in it')
     expect(select('master-key-root').getAttribute('data-lm-info')).not.toBeNull()
+  })
+
+  it('picks the tuning of the piece after the scale, from the nine in their order, and says what the one picked suits', () => {
+    const onTuningChange = vi.fn()
+    const props = { scale: E_MINOR, onScaleChange: vi.fn(), onTuningChange }
+    const { container, rerender } = render(<KeyControl {...props} tuning="equal" />)
+    const picker = select('master-key-tuning')
+    const text = () => findInfo(picker, container)?.entry.text ?? ''
+    expect(select('master-key-scale').nextElementSibling).toBe(picker)
+    expect([...picker.options].map((option) => option.value)).toEqual([...KEY_TUNINGS])
+    expect([...picker.options].map((option) => option.textContent)).toEqual([
+      'Equal',
+      'By ear',
+      'Just',
+      'Pythagorean',
+      'Meantone',
+      'Slendro',
+      'Pelog',
+      'Rast',
+      'Bayati',
+    ])
+    expect(picker.value).toBe('equal')
+    expect(findInfo(picker, container)?.entry.title).toBe('Tuning')
+    expect(text()).toContain('A at 440')
+    expect(text()).toContain('Slendro, Pelog, Rast and Bayati each set the scale')
+    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(undescribedControls(container)).toEqual([])
+
+    fireEvent.change(picker, { target: { value: 'just' } })
+    expect(onTuningChange).toHaveBeenLastCalledWith('just')
+    fireEvent.change(picker, { target: { value: 'slendro' } })
+    expect(onTuningChange).toHaveBeenLastCalledWith('slendro')
+
+    // The page hands the pick back: what the entry says follows it.
+    rerender(<KeyControl {...props} tuning="by-ear" />)
+    expect(picker.value).toBe('by-ear')
+    expect(text()).toContain('the root never moves')
+    rerender(<KeyControl {...props} tuning="pelog" />)
+    expect(text()).toContain('sets the scale to Minor')
+    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(undescribedControls(container)).toEqual([])
   })
 })
 
@@ -501,6 +547,224 @@ describe('useGenerate', () => {
       expect(host.arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Low drone D', bell.name]),
     )
     expect(host.made.sound(FIRST)).toEqual(bell)
+  })
+
+  describe('the tuning of the piece', () => {
+    const A_MINOR: ScaleLock = { root: 9, scale: 'minor' }
+    const loaded = () => ({ sampleRate: 48_000, channels: [new Float32Array(4800).fill(0.1)] })
+    const rendered = () => ({ sampleRate: 48_000, channels: [new Float32Array(1200).fill(0.2)] })
+    /** A moment of real time, for what should not happen to have had its chance. */
+    const moment = () =>
+      act(async () => {
+        await new Promise((done) => setTimeout(done, 50))
+      })
+
+    async function mounted(renderer?: FactoryRenderer) {
+      const { host, engine } = await createAudioTestHost()
+      const page = () => host
+      const hook = renderHook(
+        ({ lock, tuning }) => useGenerate(lock, host.made.snapshot.sounds, page, renderer, undefined, tuning),
+        { initialProps: { lock: C_MAJOR, tuning: 'equal' as KeyTuningId } },
+      )
+      /** The piece goes to another key, or another tuning, as the header sets them. */
+      const set = (lock: ScaleLock, tuning: KeyTuningId) => {
+        act(() => {
+          host.arrangement.setKey(lock)
+          host.arrangement.setTuning(tuning)
+        })
+        hook.rerender({ lock, tuning })
+      }
+      return { host, engine, hook, set }
+    }
+
+    it('renders a loaded factory sound again in a tuning, on the root of the key, and under Equal under the name it had', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, set } = await mounted(renderer)
+      try {
+        await engine.adoptSample(LOW_DRONE.id, loaded())
+        act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+        const equalKey = renderJobKey(soundJob(LOW_DRONE.sound, 0))
+        const keyOf = ([sound, shift, , tempo, keyTuning]: Parameters<FactoryRenderer>) =>
+          renderJobKey(soundJob(sound, shift, tempo, keyTuning))
+
+        // C major to A minor under Equal: the bank is not moved, and nothing is rendered, as before tunings.
+        set(A_MINOR, 'equal')
+        await moment()
+        expect(renderer).not.toHaveBeenCalled()
+
+        // Just: the drone is rendered again, on A.
+        set(A_MINOR, 'just')
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'just', root: 9 }))
+        expect(renderer.mock.calls.map((call) => call[4])).toEqual([{ tuning: 'just', root: 9 }])
+        expect(engine.sample(LOW_DRONE.id)?.durationSec).toBe(0.025)
+
+        // A minor to C major under Just: the bank stays where it is and the root moves, so it is rendered again.
+        set(C_MAJOR, 'just')
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'just', root: 0 }))
+        expect(renderer).toHaveBeenCalledTimes(2)
+
+        // Back to Equal: asked for under the key it had before, which the page's renders keep.
+        set(C_MAJOR, 'equal')
+        await waitFor(() => expect(renderer).toHaveBeenCalledTimes(3))
+        expect(renderer.mock.calls[2][4]).toBeUndefined()
+        expect(keyOf(renderer.mock.calls[2])).toBe(equalKey)
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toBeUndefined())
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders again a factory sound that finished loading in the tuning before', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, set } = await mounted(renderer)
+      try {
+        set(C_MAJOR, 'just')
+        await moment()
+        // The page rendered it under Equal while that change went by, and adopts it only now.
+        await engine.adoptSample(LOW_DRONE.id, loaded())
+        act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+        await waitFor(() => expect(renderer).toHaveBeenCalledTimes(1))
+        expect(renderer.mock.calls[0][4]).toEqual({ tuning: 'just', root: 0 })
+        // One rendered in the tuning of now has nothing more to do.
+        act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0, undefined, { tuning: 'just', root: 0 }))
+        await moment()
+        expect(renderer).toHaveBeenCalledTimes(1)
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders a made sound in use that nobody generated again when the tuning changes, and swaps it under its strokes', async () => {
+      const { host, engine, hook, set } = await mounted()
+      try {
+        const id = host.made.claimSampleId()
+        const recipe: MadeSound = {
+          sampleId: id,
+          name: 'Hand pad',
+          kind: 'pad',
+          description: '',
+          patch: PRESETS[0],
+          notes: [{ atSec: 0, durSec: 0.4, note: 64 }],
+          source: null,
+          durationSec: 0.5,
+          skipSec: 0,
+          loopCrossfadeSec: 0,
+          fadeOutSec: 0.05,
+          peakDb: -6,
+        }
+        act(() => host.made.saveSound(recipe))
+        const kept = host.made.sound(id)!
+        await engine.adoptSample(id, loaded())
+        // Where the page renders it: off its thread, in the tuning it has then.
+        const renderMade = vi.fn(async () => rendered())
+        Object.assign(host, { renderMade })
+
+        // A change of root under Equal moves no render of it.
+        set(A_MINOR, 'equal')
+        await moment()
+        expect(renderMade).not.toHaveBeenCalled()
+
+        set(A_MINOR, 'just')
+        await waitFor(() => expect(engine.sample(id)?.durationSec).toBe(0.025))
+        expect(renderMade).toHaveBeenCalledTimes(1)
+        expect(renderMade.mock.calls[0]).toEqual([kept, undefined])
+
+        // Where the page cannot render it elsewhere it is rendered here, in the tuning, and still swapped.
+        Object.assign(host, { renderMade: undefined })
+        set(C_MAJOR, 'just')
+        await waitFor(() => expect(engine.sample(id)?.durationSec).toBe(0.5), { timeout: 10_000 })
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders again the made sounds a change of tuning swapped in, when the tuning goes back before they are all done', async () => {
+      const { host, engine, hook, set } = await mounted()
+      try {
+        const made = (name: string): MadeSound => ({
+          sampleId: host.made.claimSampleId(),
+          name,
+          kind: 'pad',
+          description: '',
+          patch: PRESETS[0],
+          notes: [{ atSec: 0, durSec: 0.4, note: 64 }],
+          source: null,
+          durationSec: 0.5,
+          skipSec: 0,
+          loopCrossfadeSec: 0,
+          fadeOutSec: 0.05,
+          peakDb: -6,
+        })
+        const first = made('First pad')
+        const second = made('Second pad')
+        act(() => {
+          host.made.saveSound(first)
+          host.made.saveSound(second)
+        })
+        await engine.adoptSample(first.sampleId, loaded())
+        await engine.adoptSample(second.sampleId, loaded())
+        // The second sound's render in Just takes until the tuning has gone back to Equal.
+        let finish = () => {}
+        const held = new Promise<void>((done) => (finish = done))
+        const lengths = [1200, 2400, 3600]
+        const renderMade = vi.fn(async (recipe: MadeSound) => {
+          const call = renderMade.mock.calls.length
+          if (recipe.sampleId === second.sampleId && call === 2) await held
+          return { sampleRate: 48_000, channels: [new Float32Array(lengths[call - 1]).fill(0.2)] }
+        })
+        Object.assign(host, { renderMade })
+
+        set(C_MAJOR, 'just')
+        await waitFor(() => expect(engine.sample(first.sampleId)?.durationSec).toBe(0.025))
+        await waitFor(() => expect(renderMade).toHaveBeenCalledTimes(2))
+        set(C_MAJOR, 'equal')
+        finish()
+        // The first, swapped in Just, is rendered in Equal again; the second never left it.
+        await waitFor(() => expect(engine.sample(first.sampleId)?.durationSec).toBe(0.075))
+        expect(renderMade.mock.calls.map(([recipe]) => recipe.sampleId)).toEqual([first.sampleId, second.sampleId, first.sampleId])
+        expect(engine.sample(second.sampleId)?.durationSec).toBe(0.1)
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('leaves a made sound alone that the tuning does not change: effects alone', async () => {
+      const { host, engine, hook, set } = await mounted()
+      try {
+        const id = host.made.claimSampleId()
+        act(() =>
+          host.made.saveSound({
+            sampleId: id,
+            name: 'Hand chain',
+            kind: 'texture',
+            description: '',
+            patch: { ...PRESETS[0], instrument: undefined },
+            notes: [],
+            source: LOW_DRONE.id,
+            durationSec: 0.5,
+            skipSec: 0,
+            loopCrossfadeSec: 0,
+            fadeOutSec: 0.05,
+            peakDb: -6,
+          }),
+        )
+        await engine.adoptSample(id, loaded())
+        const before = engine.sample(id)
+        const renderMade = vi.fn(async () => rendered())
+        Object.assign(host, { renderMade })
+        set(C_MAJOR, 'just')
+        await moment()
+        expect(renderMade).not.toHaveBeenCalled()
+        expect(engine.sample(id)).toBe(before)
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
   })
 
   describe('the tempo of the piece', () => {
