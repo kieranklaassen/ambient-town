@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { resample } from './resample'
+import { resample, resampleInTurns } from './resample'
 
 function sine(hz: number, rate: number, seconds: number): Float32Array {
   const out = new Float32Array(Math.round(rate * seconds))
@@ -45,5 +45,17 @@ describe('resample', () => {
     const kept = resample({ sampleRate: 96000, channels: [sine(1000, 96000, 0.5)] }, 48000)
     expect(high.channels[0].length).toBe(24000)
     expect(middleDb(kept.channels[0]) - middleDb(high.channels[0])).toBeGreaterThan(40)
+  })
+
+  it('makes the same samples a stretch at a time, giving the page turns between them', async () => {
+    const input = sine(1000, 44100, 2)
+    const audio = { sampleRate: 44100, channels: [input, input.map((sample) => -sample)] }
+    let turns = 0
+    const counting = setInterval(() => (turns += 1), 0)
+    const inTurns = await resampleInTurns(audio, 48000)
+    clearInterval(counting)
+    const whole = resample(audio, 48000)
+    expect(inTurns.channels).toEqual(whole.channels)
+    expect(turns).toBeGreaterThan(0)
   })
 })

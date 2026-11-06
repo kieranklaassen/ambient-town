@@ -14,7 +14,8 @@ import { encodeWav, type PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { planarFromSample } from '@/audio/factory'
 import { measureLevel } from '@/audio/made-render'
-import { resample } from '@/audio/resample'
+import { resampleInTurns } from '@/audio/resample'
+import { toBase64 } from '@/station/wire'
 import type { LiveEngine } from '@/audio/live-engine'
 
 import type { AgentHost } from '../host'
@@ -125,14 +126,15 @@ function levelOf(audio: PlanarAudio, from: number, to: number) {
   return { peakDb: db(level.peakDb), averageDb: db(level.rmsDb) }
 }
 
-function base64Of(bytes: ArrayBuffer): string {
-  const view = new Uint8Array(bytes)
-  let text = ''
-  // In slices: one call with every byte as an argument is more than a stack holds.
-  for (let at = 0; at < view.length; at += 0x8000) {
-    text += String.fromCharCode(...view.subarray(at, at + 0x8000))
+/** Where the loop's end meets its start in the clip, and the level either side of it. */
+function seamOf(clip: PlanarAudio, seamAtSec: number) {
+  const frames = clip.channels[0].length
+  const at = Math.round(seamAtSec * PREVIEW_RATE)
+  const reach = Math.round(SEAM_LEVEL_SEC * PREVIEW_RATE)
+  return {
+    seamAtSec,
+    seamLevel: { before: levelOf(clip, Math.max(0, at - reach), at), after: levelOf(clip, at, Math.min(frames, at + reach)) },
   }
-  return btoa(text)
 }
 
 /** The sounds that share this sound's channel: the others merged into it. */
@@ -148,7 +150,6 @@ function sharingChannel(engine: LiveEngine, soundId: number): number[] {
 /** What is to be known of a sound's channel that the preview cannot say by its sound. */
 function channelNote(engine: LiveEngine, soundId: number): string | null {
   const strip = engine.channelStrip(soundId)?.strip
-  if (strip?.mute) return 'This sound is muted, so its channel is silent here as it is in the mix (set_sound_mix).'
   if (strip?.implicitlyMuted) return 'Another channel is soloed, so in the mix this one is silent; the preview plays its channel all the same.'
   return null
 }
@@ -176,7 +177,7 @@ export const previewTools: AgentTool[] = [
   {
     name: 'render_audio_preview',
     title: 'Render a preview to hear',
-    description: `Render a short audio excerpt for audition. Returns actual WAV audio (stereo, ${PREVIEW_RATE / 1000} kHz, ${PREVIEW_BIT_DEPTH}-bit) plus timestamps and measurements: over the bridge (MCP) the WAV is an audio content block beside this answer, and reaches you if your client passes audio on; in the app's own agent window no sound is sent (audioSent false), so measure with listen there. target "master" is the whole mix with the master's processing; "sound" with a soundId is that sound's mixer channel after its effects, pan and fader and before the master (sharedWith: the sounds merged into the same channel); "source" with a soundId is the sound's own recording, with no strokes, reversal or effects. master and sound are cut from the exported loop: the piece rendered as export_audio renders shape loop with the export panel's passes (get_state().export.passes), from its first pass, whatever the panel's shape and fades; its seconds run from 0 to timelineSec. Each call renders that whole loop offline, which takes seconds, and longer for many passes. span is {kind "range", startSec, durationSec up to ${PREVIEW_MAX_SEC}, wrapLoop}: a range past the timeline's end is refused unless wrapLoop, which goes on from 0 as the loop comes round, and a source range stays inside the recording, whose seconds it counts; or {kind "loop_seam", beforeSec, afterSec, each up to ${SEAM_MAX_SEC}}, the loop's last seconds then its first, joined at seamAtSec, master and sound only. segments say which seconds lie where in the clip. expectedRevision (get_state's timeline.revision, or the revision this tool last answered) refuses the preview when the piece has changed since. Rendering does not change playback, selection, effects, the export panel or the saved session. Audio returned by this tool is sent through the connected AI client, a sound's own recording too.`,
+    description: `Render a short audio excerpt for audition. Returns actual WAV audio (stereo, ${PREVIEW_RATE / 1000} kHz, ${PREVIEW_BIT_DEPTH}-bit) plus timestamps and measurements: over the bridge (MCP) the WAV is an audio content block beside this answer, and reaches you if your client passes audio on; a page script (window.ambientLive) gets it as audioContent, base64; in the app's own agent window and over the browser's WebMCP no sound is sent (audioSent false), so measure with listen there. target "master" is the whole mix with the master's processing; "sound" with a soundId is that sound's mixer channel after its effects, pan and fader and before the master (sharedWith: the sounds merged into the same channel); "source" with a soundId is the sound's own recording, with no strokes, reversal or effects. master and sound are cut from the exported loop: the piece rendered as export_audio renders shape loop with the export panel's passes (get_state().export.passes), from its first pass, whatever the panel's shape and fades; its seconds run from 0 to timelineSec. Each call renders that whole loop offline, which takes seconds, and longer for many passes. span is {kind "range", startSec, durationSec up to ${PREVIEW_MAX_SEC}, wrapLoop}: a range past the timeline's end is refused unless wrapLoop, which goes on from 0 as the loop comes round, and a source range stays inside the recording, whose seconds it counts; or {kind "loop_seam", beforeSec, afterSec, each up to ${SEAM_MAX_SEC}}, the loop's last seconds then its first, joined at seamAtSec, master and sound only. segments say which seconds lie where in the clip. expectedRevision (get_state's timeline.revision, or the revision this tool last answered) refuses the preview when the piece has changed since. Rendering does not change playback, selection, effects, the export panel or the saved session. Audio returned by this tool is sent through the connected AI client, a sound's own recording too.`,
     area: 'mix',
     input: object(
       {
@@ -241,7 +242,7 @@ export const previewTools: AgentTool[] = [
         const rate = audio.sampleRate
         const segments = segmentsOf(span, audio.channels[0].length, rate, target)
         if (segments.every(({ fromFrame, toFrame }) => toFrame <= fromFrame)) fail('That stretch is shorter than one sample: ask for more of it.')
-        const clip = resample(stereoOf(audio, segments), PREVIEW_RATE)
+        const clip = await resampleInTurns(stereoOf(audio, segments), PREVIEW_RATE)
         const bytes = encodeWav(clip, { bitDepth: PREVIEW_BIT_DEPTH })
         const frames = clip.channels[0].length
         let atSec = 0
@@ -251,19 +252,11 @@ export const previewTools: AgentTool[] = [
           atSec += lengthSec
           return one
         })
-        const seam =
-          span.kind === 'loop_seam'
-            ? (() => {
-                const at = Math.round(placed[1].clipFromSec * PREVIEW_RATE)
-                const reach = Math.round(SEAM_LEVEL_SEC * PREVIEW_RATE)
-                return {
-                  seamAtSec: placed[1].clipFromSec,
-                  seamLevel: { before: levelOf(clip, Math.max(0, at - reach), at), after: levelOf(clip, at, Math.min(frames, at + reach)) },
-                }
-              })()
-            : {}
-        // The window's model takes no sound, so the bytes are not even written out for it.
-        const audioSent = context.caller !== 'window'
+        const seam = span.kind === 'loop_seam' ? seamOf(clip, placed[1].clipFromSec) : {}
+        // Only the bridge turns the bytes into an MCP audio block, and a page script decodes
+        // them itself. The window's model takes no sound, and WebMCP hands a result to its
+        // model as it is, where megabytes of base64 would be read as text: neither is sent them.
+        const audioSent = context.caller === 'bridge' || context.caller === 'script'
         return {
           target,
           ...(sound ? { soundId: sound.id, name: sound.name } : {}),
@@ -285,8 +278,13 @@ export const previewTools: AgentTool[] = [
           ...said,
           audioSent,
           ...(audioSent
-            ? { [AUDIO_CONTENT]: { type: 'audio', data: base64Of(bytes), mimeType: PREVIEW_MIME } satisfies AudioContent }
-            : { audioNote: "The agent window sends no sound to its model: listen measures the same stretch. An outside agent over the bridge receives this preview as audio." }),
+            ? { [AUDIO_CONTENT]: { type: 'audio', data: toBase64(new Uint8Array(bytes)), mimeType: PREVIEW_MIME } satisfies AudioContent }
+            : {
+                audioNote:
+                  context.caller === 'webmcp'
+                    ? 'WebMCP passes no sound on as audio, so none is sent this way: listen measures the same stretch. An agent over the bridge (Settings, Outside agent) receives this preview as audio.'
+                    : 'The agent window sends no sound to its model: listen measures the same stretch. An outside agent over the bridge receives this preview as audio.',
+              }),
         }
       } finally {
         previewing.delete(engine)

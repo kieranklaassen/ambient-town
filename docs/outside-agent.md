@@ -106,7 +106,9 @@ not the playback, the selection, the effects nor the saved session.
 
 The agent pane in the app shows such a call with the size of its sound and
 not the sound itself, and the app's own agent window is sent no sound: the
-model behind it takes no audio, and the tool tells it so.
+model behind it takes no audio, and the tool tells it so. Nor is an agent
+that reaches the page through the browser's WebMCP: WebMCP hands a result to
+its model as it is, so the sound would arrive only as a long string of text.
 
 ## How it works
 

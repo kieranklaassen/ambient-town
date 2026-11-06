@@ -137,8 +137,7 @@ describe('render_audio_preview', () => {
     expect(merged.sharedWith).toEqual([OTHER])
     expect(host.log).toEqual([`render loop of ${SOUND}`])
 
-    const muted = await call(hostWithSound({ muted: true }), { target: 'sound', soundId: SOUND, span: range(4, 1) })
-    expect(muted.note).toContain('muted')
+    expect(await refusal(hostWithSound({ muted: true }), { target: 'sound', soundId: SOUND, span: range(4, 1) })).toContain("This sound's channel is silent")
   })
 
   it('reads a sound\'s own recording in its own seconds, and keeps inside it', async () => {
@@ -199,6 +198,16 @@ describe('render_audio_preview', () => {
     expect(result.audioContent).toBeUndefined()
     expect(result.audioNote).toContain('listen')
     expect(result.audio.bytes).toBeGreaterThan(0)
+  })
+
+  it('sends WebMCP no sound either, which would reach its model only as text, and a page script the WAV', async () => {
+    const webmcp = await call(hostWithSound(), { target: 'master', span: range(0, 1) }, 'webmcp')
+    expect(webmcp.audioSent).toBe(false)
+    expect(webmcp.audioContent).toBeUndefined()
+    expect(webmcp.audioNote).toContain('WebMCP')
+    const script = await call(hostWithSound(), { target: 'master', span: range(0, 1) }, 'script')
+    expect(script.audioSent).toBe(true)
+    expect(wavOf(script).audio.sampleRate).toBe(48_000)
   })
 
   it('keeps the pane free of the bytes while the caller gets them whole', async () => {

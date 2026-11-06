@@ -39,7 +39,7 @@ function listed({ name, title, description, inputSchema, annotations }) {
  * (`AUDIO_CONTENT` in app/frontend/agent/tool.ts): an MCP audio block, its
  * bytes in base64.
  */
-export const AUDIO_CONTENT = 'audioContent'
+const AUDIO_CONTENT = 'audioContent'
 
 /** The result's sound, when it carries one MCP can send as audio. */
 function audioOf(result) {

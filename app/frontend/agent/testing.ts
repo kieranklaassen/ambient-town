@@ -3155,6 +3155,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (!engine) throw new Error('The audio engine is not there yet.')
       if (page.exporting) throw new Error('An export is rendering. Preview when it is done.')
       log.push(soundId === undefined ? 'render loop' : `render loop of ${soundId}`)
+      // As the real render does: a channel that is muted renders silent, and silence is no render.
+      if (soundId !== undefined && engine.channelStrip?.(soundId)?.strip.mute) throw new Error('Nothing to export: every sound is silent or muted.')
       const frames = Math.round(page.exportPasses * LOOP_LENGTH_SEC * STAND_IN_SAMPLE_RATE)
       const left = new Float32Array(frames)
       const right = new Float32Array(frames)

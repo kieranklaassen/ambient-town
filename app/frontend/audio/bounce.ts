@@ -1334,15 +1334,15 @@ export function onePassScore(mix: MixState, instrument?: InstrumentState): Score
 export function channelMix(mix: MixState, sampleId: number): MixState {
   const brush = mix.brushes.find((candidate) => candidate.sampleId === sampleId)
   if (!brush) throw new Error(`Sound ${sampleId} has no strokes in the piece, so it has no channel to render.`)
-  const channelOf = (candidate: BrushState) => candidate.channel ?? candidate.sampleId
-  const channel = channelOf(brush)
+  const channelKey = (candidate: BrushState) => candidate.channel ?? candidate.sampleId
+  const channel = channelKey(brush)
   return {
     ...mix,
     masterLevel: 1,
     masterEffects: [],
     masterStagesAt: 0,
     vibe: { ...mix.vibe, amount: 0 },
-    brushes: mix.brushes.filter((candidate) => channelOf(candidate) === channel),
+    brushes: mix.brushes.filter((candidate) => channelKey(candidate) === channel),
     channels: (mix.channels ?? []).filter((bus) => bus.sampleId === channel),
   }
 }

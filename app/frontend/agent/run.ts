@@ -407,7 +407,6 @@ async function run<Answer>(
       tool: name,
       title: tool?.title ?? name,
       arguments: args ?? {},
-      // The pane shows what came back as text: a preview's sound is its byte count there, and goes to the caller whole.
       outcome: withoutAudioBytes(outcome),
       at: Date.now(),
       ...(steps.length > 0 ? { steps, ...(tried.steps ? { stepsOf: 'main' as const } : {}) } : {}),
