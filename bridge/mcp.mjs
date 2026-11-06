@@ -34,13 +34,43 @@ function listed({ name, title, description, inputSchema, annotations }) {
   }
 }
 
-/** A tool's outcome as the model reads it. A refusal is a result too, not a protocol error. */
+/**
+ * The key under which a tool's result carries a sound for the model to hear
+ * (`AUDIO_CONTENT` in app/frontend/agent/tool.ts): an MCP audio block, its
+ * bytes in base64.
+ */
+export const AUDIO_CONTENT = 'audioContent'
+
+/** The result's sound, when it carries one MCP can send as audio. */
+function audioOf(result) {
+  const audio = isObject(result) ? result[AUDIO_CONTENT] : undefined
+  return isObject(audio) &&
+    audio.type === 'audio' &&
+    typeof audio.data === 'string' &&
+    audio.data.length > 0 &&
+    typeof audio.mimeType === 'string' &&
+    audio.mimeType.startsWith('audio/')
+    ? { type: 'audio', data: audio.data, mimeType: audio.mimeType }
+    : null
+}
+
+/**
+ * A tool's outcome as the model reads it. A refusal is a result too, not a
+ * protocol error. A result that carries a sound comes as two blocks: the rest
+ * of it as text, then the sound as MCP's own audio block, so a client that
+ * passes audio on gives the model the bytes and not a string of them.
+ */
 function toolResult(outcome) {
   if (!outcome?.ok) {
     const text = typeof outcome?.error === 'string' ? outcome.error : 'The tool failed without saying why.'
     return { content: [{ type: 'text', text }], isError: true }
   }
   const { result } = outcome
+  const audio = audioOf(result)
+  if (audio) {
+    const { [AUDIO_CONTENT]: _sound, ...rest } = result
+    return { content: [{ type: 'text', text: JSON.stringify(rest, null, 1) }, audio], isError: false }
+  }
   // `JSON.stringify(undefined)` is not a string; a tool with nothing to say still answers.
   const text = typeof result === 'string' ? result : (JSON.stringify(result, null, 1) ?? 'null')
   return { content: [{ type: 'text', text }], isError: false }

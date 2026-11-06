@@ -84,6 +84,30 @@ An agent that takes an address instead of a command connects to
 The agent still starts, and still sees the tools as the app last listed them.
 A call is answered with "Ambient Town is not open" and what to do about it.
 
+## Hearing a preview
+
+`render_audio_preview` renders a short stretch, at most 30 seconds, and
+returns it as sound. `master` is the whole mix of the exported loop, `sound`
+is one sound's channel after its effects, pan and fader and before the
+master, and `source` is a sound's own recording with nothing done to it. A
+range on the timeline can go round the end (`wrapLoop`), and a `loop_seam`
+is the loop's last seconds followed by its first, the join an export makes.
+Master and sound times are the timeline's; source times are the recording's.
+`get_state` gives a `revision` the call can be held to with
+`expectedRevision`; a piece that has changed since is refused, not rendered.
+
+The answer is two MCP content blocks: text with what the bytes are (where
+they come from, their length, their level, the sounds that share a channel),
+then an `audio` block of 48 kHz stereo 16-bit WAV in base64. Whether the
+model hears it is up to the client: it must pass audio blocks on as audio.
+Everything the tool returns, a sound's own recording too, is sent through
+that client to whoever runs its model. Rendering changes nothing in the app:
+not the playback, the selection, the effects nor the saved session.
+
+The agent pane in the app shows such a call with the size of its sound and
+not the sound itself, and the app's own agent window is sent no sound: the
+model behind it takes no audio, and the tool tells it so.
+
 ## How it works
 
 ```
@@ -140,3 +164,10 @@ line is written from Codex's documentation as remembered and was not run.
 A hosted copy let in with `--origin` was not tried in a browser; the bridge's
 side of it is tested. Nothing was listened to, and none of it has run on a
 Mac or on Windows.
+
+`render_audio_preview` is checked by `app/frontend/agent/tools/previews.test.ts`
+against the test host's stand-in for the loop, whose samples say where on the
+timeline they lie, and `bridge/mcp.test.mjs` checks the audio block. The real
+render it calls is the export's (`app/frontend/audio/bounce.test.ts`). No
+model has yet heard a preview through it, and no MCP client has been seen to
+pass its audio block on.

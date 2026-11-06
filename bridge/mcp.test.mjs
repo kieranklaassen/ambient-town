@@ -98,6 +98,31 @@ describe('the other methods', () => {
     expect((await nothing.handle(request('tools/call', { name: 'set_tempo' }))).result.content[0].text).toBe('null')
   })
 
+  it('returns a sound as an audio block after the rest of the result as text', async () => {
+    const sound = { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' }
+    const mcp = mcpOver({ call: async () => ({ ok: true, result: { target: 'master', audio: { bytes: 4 }, audioContent: sound } }) })
+    const { result } = await mcp.handle(request('tools/call', { name: 'set_tempo' }))
+    expect(result).toEqual({
+      content: [{ type: 'text', text: JSON.stringify({ target: 'master', audio: { bytes: 4 } }, null, 1) }, sound],
+      isError: false,
+    })
+  })
+
+  it('leaves a sound it cannot send as audio in the text, as the tool gave it', async () => {
+    const malformed = [
+      { type: 'audio', data: 'UklGRg==', mimeType: 'text/plain' },
+      { type: 'audio', data: '', mimeType: 'audio/wav' },
+      { type: 'image', data: 'UklGRg==', mimeType: 'audio/wav' },
+      { type: 'audio', data: 7, mimeType: 'audio/wav' },
+      'UklGRg==',
+    ]
+    for (const audioContent of malformed) {
+      const mcp = mcpOver({ call: async () => ({ ok: true, result: { audioContent } }) })
+      const { result } = await mcp.handle(request('tools/call', { name: 'set_tempo' }))
+      expect(result).toEqual({ content: [{ type: 'text', text: JSON.stringify({ audioContent }, null, 1) }], isError: false })
+    }
+  })
+
   it('passes the arguments and the context to the backend', async () => {
     const seen = []
     const mcp = mcpOver({ call: async (...given) => (seen.push(given), { ok: true, result: 'ok' }) })
