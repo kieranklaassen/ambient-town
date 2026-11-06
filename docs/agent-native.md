@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-496 things a person can do: 483 an agent can do too, through 239 tools, and 13 only a person can.
+497 things a person can do: 484 an agent can do too, through 240 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -887,6 +887,7 @@ message.
 | --- | --- | --- | --- |
 | Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
 | Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | The speakers, with Play; the meters of the Mix | `listen` | An agent has no ears, so listen plays the stretch and measures what comes out: level and loudness, the spectrum band by band, the tones that stand out with their notes, width, and how the level moves. Called again after a change it says what moved. It measures and does not judge: whether it is beautiful is the person's to hear. |
+| Hear a stretch of the piece, of one sound's channel or of a sound's own recording, or the seam where the loop comes round, as audio | The speakers, with Play; Play on a sound in the browser; the Export panel's loop, played round | `render_audio_preview` | A person hears with their ears. render_audio_preview renders the stretch, at most 30 s, from the exported loop (or reads the recording) and returns it as a WAV: over the bridge it is an MCP audio block, which reaches an agent whose client passes audio to its model. The app's own agent window sends no sound to its model, and listen measures there instead. Nothing is played, saved or changed. |
 | Read what an effect's display shows while the sound plays: a compressor's gain reduction, where an LFO stands, what a tracker follows | Effect panel, the display on the plate; the reduction meter beside a strip's EQ, Comp and Limit | `listen`, `get_mix` | listen gives every effect of a channel what its display read over the stretch (lowest, highest, average), and the level going into the effect and coming out of it. get_mix reads the strip tools at this moment. |
 | Level, pan, mute and solo a sound | Mixer strip: the fader, the pan knob, the strip's number, which is its switch and is lit while it is heard, and S; F1 to F8 switch the first eight strips; S solos the selected sound | `set_sound_mix` |  |
 | Mute and solo the keys and the mic | Mixer strip, its number and S; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
@@ -1327,6 +1328,7 @@ message.
 | `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
 | `listen` | Listen to the piece or a channel | needs audio |
+| `render_audio_preview` | Render a preview to hear | reads only, needs audio |
 
 ### Instrument and effects
 

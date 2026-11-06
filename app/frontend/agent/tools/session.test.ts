@@ -90,6 +90,7 @@ describe('get_state', () => {
       canUndo: false,
       canRedo: false,
       save: 'saved',
+      revision: expect.stringMatching(/^[0-9a-f]{8}$/),
     })
     expect(state.painting).toEqual({
       tool: 'select',

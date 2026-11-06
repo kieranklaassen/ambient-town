@@ -28,7 +28,7 @@ import type { PressedBy } from '@/station/wire'
 
 import type { AgentHost } from './host'
 import { mainStationNamed, refusalSentence, toolRoute } from './station-routes'
-import { ToolError, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
+import { ToolError, withoutAudioBytes, type AgentTool, type ToolCaller, type ToolContext, type ToolOutcome } from './tool'
 import { AGENT_TOOLS, agentTool } from './tools'
 import { searchTools } from './tools/finding'
 import { AUDIO_OFF, FOR_ANOTHER_STATION, remoteOf, type Remote } from './tools/shared'
@@ -407,7 +407,8 @@ async function run<Answer>(
       tool: name,
       title: tool?.title ?? name,
       arguments: args ?? {},
-      outcome,
+      // The pane shows what came back as text: a preview's sound is its byte count there, and goes to the caller whole.
+      outcome: withoutAudioBytes(outcome),
       at: Date.now(),
       ...(steps.length > 0 ? { steps, ...(tried.steps ? { stepsOf: 'main' as const } : {}) } : {}),
     }

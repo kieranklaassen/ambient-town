@@ -12,6 +12,7 @@ import { handTools } from './hand'
 import { ioTools } from './io'
 import { keptExportTools } from './kept-exports'
 import { listeningTools } from './listening'
+import { previewTools } from './previews'
 import { recordTools } from './record'
 import { instrumentTools } from './instruments'
 import { walkTools } from './walk'
@@ -56,6 +57,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...visualTools,
   ...mixTools,
   ...listeningTools,
+  ...previewTools,
   ...deviceTools,
   ...instrumentTools,
   ...walkTools,

@@ -65,6 +65,9 @@ const fits = (schema: JsonSchema, value: unknown) => validateSchema(schema, valu
 function edges(schema: JsonSchema, name: string, depth: number): unknown[] {
   const out: unknown[] = [...(KNOWN[name] ?? [])]
   if (schema.enum) return [...out.filter((value) => fits(schema, value)), ...schema.enum]
+  if (schema.const !== undefined) return [schema.const]
+  // One of several shapes: the edges of each.
+  if (schema.anyOf) return schema.anyOf.flatMap((option) => edges(option, name, depth)).filter((value) => fits(schema, value))
   for (const type of Array.isArray(schema.type) ? schema.type : [schema.type]) {
     if (type === 'null') out.push(null)
     if (type === 'boolean') out.push(true, false)

@@ -83,6 +83,43 @@ export function fail(message: string): never {
 /** What a tool call came to. Results are plain JSON. */
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string }
 
+/**
+ * Sound a result carries for the model, under the key `audioContent` of a
+ * result that is an object: an MCP audio content block, base64 bytes and
+ * their type. The bridge sends it as that block beside the rest of the
+ * result as text (bridge/mcp.mjs). Nothing else reads it.
+ */
+export interface AudioContent {
+  type: 'audio'
+  data: string
+  mimeType: string
+}
+
+export const AUDIO_CONTENT = 'audioContent'
+
+function audioContentOf(result: unknown): AudioContent | null {
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) return null
+  const content = (result as Record<string, unknown>)[AUDIO_CONTENT] as Partial<AudioContent> | undefined
+  return content?.type === 'audio' && typeof content.data === 'string' && typeof content.mimeType === 'string'
+    ? (content as AudioContent)
+    : null
+}
+
+/**
+ * The outcome with the bytes of any sound it carries taken out and their
+ * count put in their place: what the agent pane keeps of a call, which it
+ * shows as text and need not hold megabytes for.
+ */
+export function withoutAudioBytes(outcome: ToolOutcome): ToolOutcome {
+  if (!outcome.ok) return outcome
+  const content = audioContentOf(outcome.result)
+  if (!content) return outcome
+  const { data, ...rest } = content
+  // Base64 holds three bytes in every four characters, less the padding at its end.
+  const bytes = Math.floor((data.length * 3) / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0)
+  return { ok: true, result: { ...(outcome.result as Record<string, unknown>), [AUDIO_CONTENT]: { ...rest, bytes } } }
+}
+
 // Schema shorthand ----------------------------------------------------------------
 
 export function object(

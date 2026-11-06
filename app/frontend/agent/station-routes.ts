@@ -392,6 +392,8 @@ const INPUT = {
   map_midi_control: HERE,
   unmap_midi_control: HERE,
   export_audio: refuse('export'),
+  // A preview is rendered where the piece sounds, and its sound is not sent from station to station.
+  render_audio_preview: refuse('export'),
   // What the account keeps of its exports is the account's, whichever station asks: it is read, saved to this
   // computer and deleted here. A remote exports nothing, so its switch waits for the day this browser is the main one.
   get_kept_exports: HERE,

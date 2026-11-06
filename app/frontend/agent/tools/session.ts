@@ -60,6 +60,7 @@ import {
   listDevices,
   loopBraceOf,
   loopOfferOf,
+  pieceRevision,
   remoteOf,
   requireAccount,
 } from './shared'
@@ -496,6 +497,8 @@ export function describeState(host: AgentHost) {
       canUndo,
       canRedo,
       save: state.saveState,
+      // Changes with every edit to the piece: render_audio_preview takes it as expectedRevision.
+      revision: pieceRevision(host),
     },
     session: {
       account: state.session.account,

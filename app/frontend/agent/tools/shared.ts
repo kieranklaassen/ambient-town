@@ -520,3 +520,22 @@ export function needName(name: string): void {
 
 export const PRESET_CATEGORY_IDS = FACTORY_PRESET_CATEGORIES.map((category) => category.id)
 export const CHAIN_CATEGORY_IDS = FACTORY_CHAIN_CATEGORIES.map((category) => category.id)
+
+// Revisions -----------------------------------------------------------------------
+
+/**
+ * The piece as it stands, in eight hex digits: a hash of its document (its
+ * strokes, mixer, effects and settings) and the export panel's passes, which
+ * say how long the exported loop is. Any edit gives another; the same piece
+ * gives the same one again. render_audio_preview checks it.
+ */
+export function pieceRevision(host: AgentHost): string {
+  const text = `${host.state().exportPasses}:${JSON.stringify(host.arrangement.score)}`
+  // FNV-1a over the UTF-16 units: quick, and for telling two states of one piece apart there is no need for more.
+  let hash = 0x811c9dc5
+  for (let at = 0; at < text.length; at += 1) {
+    hash ^= text.charCodeAt(at)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
