@@ -1442,6 +1442,15 @@ export interface AgentHost {
   exportAudio(settings?: Partial<ExportSettings>): Promise<void>
   /** Sets what the export panel is set to and exports nothing: what its own cells do. What is left out stays. */
   setExportSettings(settings: Partial<ExportSettings>): void
+  /**
+   * The piece rendered as an export of the loop with the panel's passes
+   * renders it, and handed back without anything saved, kept or shown: what
+   * render_audio_preview cuts its stretch from. With `soundId`, that sound's
+   * channel alone, as it reaches the master: no master effects, Master fader
+   * or vibe, and no keys. Refused while an export renders. Left out where
+   * nothing can render.
+   */
+  renderLoop?(options?: { soundId?: number }): Promise<{ audio: PlanarAudio; passes: number; autoGainDb: number | null; silent: readonly number[] }>
   /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
   saveCover(): Promise<string>
   /**

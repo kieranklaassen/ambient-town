@@ -2102,6 +2102,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     exportAudio,
     writeMp3,
     writingMp3,
+    previewLoop,
     forget: forgetExport,
   } = useExport({
     engineRef,
@@ -7204,6 +7205,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return take ? saveTake(take) : false
     },
     setExportSettings: changeExportSettings,
+    renderLoop: previewLoop,
     exportAudio: async (settings = {}) => {
       changeExportSettings(settings)
       await exportAudio({

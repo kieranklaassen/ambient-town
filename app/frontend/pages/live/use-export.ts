@@ -1,6 +1,8 @@
 import { useRef, useState, type RefObject } from 'react'
 
+import { renderBounce, type Rendered } from '@/audio/bounce'
 import type { BounceNotes } from '@/audio/bounce-notes'
+import { LOSSY_PEAK_CEILING_DB } from '@/audio/loudness'
 import type { LiveEngine } from '@/audio/live-engine'
 import {
   exportDoneNote,
@@ -11,7 +13,7 @@ import {
   type RenderedFile,
 } from './export-file'
 import { mp3OfExport, runExport, type ExportProgress } from './export-job'
-import type { ExportSettings } from './export-settings'
+import { formatFiles, type ExportSettings } from './export-settings'
 import type { SampleFaults } from './sample-faults'
 
 interface UseExportOptions {
@@ -87,6 +89,14 @@ export interface PageExport {
    * when one is running.
    */
   writeMp3: () => Promise<RenderedFile>
+  /**
+   * The piece rendered as an export of the loop would render it, with the
+   * panel's passes, and handed back: nothing is saved, kept, shown or said,
+   * and the panel's own export is left as it is. With `soundId`, that sound's
+   * channel alone, as it reaches the master (`channelMix`). Refused while an
+   * export renders. What an agent's preview is cut from.
+   */
+  previewLoop: (options?: { soundId?: number }) => Promise<Rendered>
   /**
    * Another piece takes the field: what was exported, and the line about it,
    * were the one's that leaves. So is an export still rendering: its files
@@ -203,6 +213,23 @@ export function useExport({
     }
   }
 
+  async function previewLoop({ soundId }: { soundId?: number } = {}): Promise<Rendered> {
+    const engine = engineRef.current
+    if (!engine) throw new Error('The audio engine is not there yet.')
+    if (runningRef.current) throw new Error('An export is rendering. Preview when it is done.')
+    if (ready) await ready().catch(() => {})
+    return renderBounce(engine, {
+      passes: panel.passes,
+      shape: 'loop',
+      notes: notes(),
+      // As the export of a loop is held: lower where the panel writes an MP3.
+      ...(formatFiles(panel.format).includes('mp3') ? { ceilingDb: LOSSY_PEAK_CEILING_DB } : {}),
+      gone: (sampleId) => faults.has(sampleId),
+      ...(loading ? { loading } : {}),
+      ...(soundId === undefined ? {} : { channelOf: soundId }),
+    })
+  }
+
   function forget() {
     pieceRef.current += 1
     setNote(null)
@@ -211,5 +238,5 @@ export function useExport({
 
   const running = () => runningRef.current
 
-  return { exporting, running, writingMp3, progress, startedAt, result, note, exportAudio, writeMp3, forget }
+  return { exporting, running, writingMp3, progress, startedAt, result, note, exportAudio, writeMp3, previewLoop, forget }
 }

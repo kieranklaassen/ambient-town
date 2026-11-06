@@ -3149,6 +3149,22 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (settings.fadeIn !== undefined) page.exportFadeIn = settings.fadeIn
       if (settings.fadeInSec !== undefined) page.exportFadeInSec = settings.fadeInSec
     },
+    // A stand-in for the loop's render: each sample says where on the timeline it lies (0 at the start, 0.8 at
+    // the end; the right side the same, turned over), half as loud for one sound's channel.
+    renderLoop: async ({ soundId } = {}) => {
+      if (!engine) throw new Error('The audio engine is not there yet.')
+      if (page.exporting) throw new Error('An export is rendering. Preview when it is done.')
+      log.push(soundId === undefined ? 'render loop' : `render loop of ${soundId}`)
+      const frames = Math.round(page.exportPasses * LOOP_LENGTH_SEC * STAND_IN_SAMPLE_RATE)
+      const left = new Float32Array(frames)
+      const right = new Float32Array(frames)
+      const scale = soundId === undefined ? 0.8 : 0.4
+      for (let at = 0; at < frames; at += 1) {
+        left[at] = (scale * at) / frames
+        right[at] = -left[at]
+      }
+      return { audio: { sampleRate: STAND_IN_SAMPLE_RATE, channels: [left, right] }, passes: page.exportPasses, autoGainDb: null, silent: [] }
+    },
     exportAudio: async (settings = {}) => {
       host.setExportSettings(settings)
       const kind = [

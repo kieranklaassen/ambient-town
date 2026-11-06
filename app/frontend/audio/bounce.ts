@@ -1223,6 +1223,12 @@ export interface BounceOptions {
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
+  /**
+   * One sound's channel and nothing else: the sounds that play through it,
+   * as they reach the master (`channelMix`). The keys are not played. Default:
+   * the whole mix.
+   */
+  channelOf?: number
   /** How the Master's limiter is run over the finished render when its Auto gain is on. Default: live-mix's `limitRendered`. */
   limit?: RenderLimit
   /**
@@ -1316,6 +1322,31 @@ export function onePassScore(mix: MixState, instrument?: InstrumentState): Score
   return score
 }
 
+/**
+ * The mix cut down to one sound's channel as it reaches the master: the
+ * sounds that play through that channel (every sound merged into it, when it
+ * is a merged channel), its bus and the bus all painted sound runs through,
+ * with their strips and effects as they are. What the master does is left
+ * out: no effects on it, its fader at 1 and the vibe at none. The sound's own
+ * mute stays; a solo elsewhere does not reach it, since that channel is not
+ * in the mix. Throws for a sound that has no strokes in the piece.
+ */
+export function channelMix(mix: MixState, sampleId: number): MixState {
+  const brush = mix.brushes.find((candidate) => candidate.sampleId === sampleId)
+  if (!brush) throw new Error(`Sound ${sampleId} has no strokes in the piece, so it has no channel to render.`)
+  const channelOf = (candidate: BrushState) => candidate.channel ?? candidate.sampleId
+  const channel = channelOf(brush)
+  return {
+    ...mix,
+    masterLevel: 1,
+    masterEffects: [],
+    masterStagesAt: 0,
+    vibe: { ...mix.vibe, amount: 0 },
+    brushes: mix.brushes.filter((candidate) => channelOf(candidate) === channel),
+    channels: (mix.channels ?? []).filter((bus) => bus.sampleId === channel),
+  }
+}
+
 /** The offline context a render runs on in a browser; a test hands in its own. */
 export const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
   new OfflineAudioContext(numberOfChannels, length, sampleRate)
@@ -1370,7 +1401,8 @@ export async function renderBounce(
   live: LiveEngine,
   options: BounceOptions = {},
 ): Promise<Rendered> {
-  const heard = captureMix(live, await capturePluginStates(live))
+  const whole = captureMix(live, await capturePluginStates(live))
+  const heard = options.channelOf === undefined ? whole : channelMix(whole, options.channelOf)
   // With its Auto gain on, the Master's limiter is run over the finished render instead (below).
   const limiter = wholeFileLimiter(heard.masterEffects)
   const captured: MixState = limiter
@@ -1396,7 +1428,8 @@ export async function renderBounce(
     leadPasses,
   )
   const laid = fade ? startingBefore(unrolled, fadeEndSec) : unrolled
-  const notes = options.notes ?? NO_NOTES
+  // One channel is painted sound alone: the keys go to the master by their own strip.
+  const notes = options.channelOf === undefined ? (options.notes ?? NO_NOTES) : NO_NOTES
   const playing = hasNotes(notes)
   // A loop starts where its end leaves off: there is nothing to come in from.
   const fadeIn = loop ? 'off' : (options.fadeIn ?? 'off')

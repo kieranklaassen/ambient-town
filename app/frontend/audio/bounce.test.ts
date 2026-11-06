@@ -98,6 +98,7 @@ import {
   undecodedVariants,
   unrollPasses,
   wholeFileLimiter,
+  channelMix,
   type BrushState,
   type MixState,
   type RenderHold,
@@ -3117,6 +3118,42 @@ describe('a bounce of a merged channel', () => {
     expect(mix.brushes.map((each) => each.clips.map((placed) => placed.id))).toEqual([['a', 'b'], ['c']])
     expect(mix.brushes[0].automation).toHaveLength(2)
     expect(mix.brushes.map((each) => each.effects)).toEqual([[], []])
+  })
+
+  it('cuts the mix to one channel: the sounds merged into it and its bus, and nothing of the master', async () => {
+    const { ctx, live } = await build()
+    await arrange(live)
+    live.setMasterGain(0.5)
+    const apart = captureMix(live)
+    const alone = channelMix(apart, 9)
+    expect(alone.brushes.map((each) => each.sampleId)).toEqual([9])
+    expect(alone.channels).toEqual([])
+    expect(alone.masterEffects).toEqual([])
+    expect(alone.masterLevel).toBe(1)
+    expect(alone.vibe.amount).toBe(0)
+    // The bus all painted sound runs through stays, and so does the instrument (it is not played).
+    expect(alone.clips).toEqual(apart.clips)
+
+    await merged(ctx, live, true)
+    const joined = captureMix(live)
+    for (const sampleId of [7, 9]) {
+      const one = channelMix(joined, sampleId)
+      expect(one.brushes.map((each) => each.sampleId)).toEqual([7, 9])
+      expect(one.channels?.map((bus) => bus.sampleId)).toEqual([7])
+    }
+    expect(() => channelMix(joined, 11)).toThrow('Sound 11 has no strokes in the piece')
+  })
+
+  it('renders one channel when asked: no other sound, and the Master fader at 1', async () => {
+    const { live } = await build()
+    await arrange(live)
+    const made = await rendering()
+    await bounce(live, { devices, createContext, channelOf: 9 })
+    const offlineEngine = await made.engine()
+    made.restore()
+    const { score } = offlineEngine.document
+    expect(score.tracks.filter((track) => track.id.startsWith('brush-')).map((track) => track.id)).toEqual(['brush-9'])
+    expect(score.master.level).toBe(1)
   })
 
   it('builds the bus for the file: both sounds through one chain, at the bus’s level', async () => {
