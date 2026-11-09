@@ -79,7 +79,7 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
     assert_nil response.headers["Set-Cookie"]
   end
 
-  test "with an update archive, a copy is told where its updater fetches it, by a pass" do
+  test "with an update archive, a copy is told where its updater fetches it" do
     publish_image
     archive = publish_archive
 
@@ -92,29 +92,24 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
       "needed" => false, "name" => "Ambient Town 0.1.0 (1739dd4)", "pub_date" => "2026-10-12T19:41:07Z" }, answer.except("feed", "url"))
     assert_equal %w[ version commit built_at published_at notarized compat page needed feed url name pub_date ], answer.keys
 
-    url = URI(answer["url"])
-    pass = Rack::Utils.parse_query(url.query).fetch("pass")
-    assert_equal "http://www.example.com/desktop_builds/#{archive.id}", "#{url.scheme}://#{url.host}#{url.path}"
-    assert archive.passed_by?(pass)
+    assert_equal "http://www.example.com/desktop_builds/#{archive.id}", answer["url"]
 
     feed = URI(answer["feed"])
     assert_equal "http://www.example.com/desktop_update", "#{feed.scheme}://#{feed.host}#{feed.path}"
-    assert_equal({ "platform" => "darwin", "arch" => "arm64", "built_at" => COPY[:built_at], "compat" => "4", "pass" => pass },
+    assert_equal({ "platform" => "darwin", "arch" => "arm64", "built_at" => COPY[:built_at], "compat" => "4" },
       Rack::Utils.parse_query(feed.query))
   end
 
   test "the facts are the update archive's where it is handed over, and the disk image's where it is not" do
     publish_image version: "0.1.0", notarized: false
-    publish_archive version: "0.1.1", notarized: true
+    publish_archive version: "0.1.1", notarized: true, arch: "arm64", filename: "Ambient-Town-mac-arm64.zip"
 
     ask
     assert_equal [ "0.1.1", true, "Ambient Town 0.1.1 (1739dd4)" ], response.parsed_body.values_at("version", "notarized", "name")
 
-    with_early_access do
-      ask
-      assert_equal [ "0.1.0", false ], response.parsed_body.values_at("version", "notarized")
-      assert_told_of_no_file
-    end
+    ask arch: "x64"
+    assert_equal [ "0.1.0", false ], response.parsed_body.values_at("version", "notarized")
+    assert_told_of_no_file
   end
 
   # Electron's updater asks again by itself, with the address it was handed and nothing else:
@@ -124,67 +119,28 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
     publish_archive
     token = device_token
 
-    with_early_access do
-      ask headers: bearer(token)
-      told = response.parsed_body
+    ask headers: bearer(token)
+    told = response.parsed_body
 
-      updater = open_session
-      updater.get told.fetch("feed")
-      assert_equal 200, updater.response.status
-      assert_equal told.except(*FETCH), updater.response.parsed_body.except(*FETCH)
-      assert_equal told.values_at("name", "pub_date"), updater.response.parsed_body.values_at("name", "pub_date")
+    updater = open_session
+    updater.get told.fetch("feed")
+    assert_equal 200, updater.response.status
+    assert_equal told.except(*FETCH), updater.response.parsed_body.except(*FETCH)
+    assert_equal told.values_at("name", "pub_date"), updater.response.parsed_body.values_at("name", "pub_date")
 
-      updater.get updater.response.parsed_body.fetch("url")
-      assert_equal 200, updater.response.status
-      assert_equal ARCHIVE, updater.response.body
-      assert_equal "application/zip", updater.response.media_type
-    end
+    updater.get updater.response.parsed_body.fetch("url")
+    assert_equal 200, updater.response.status
+    assert_equal ARCHIVE, updater.response.body
+    assert_equal "application/zip", updater.response.media_type
   end
 
-  test "while the site is in early access, a stranger's copy is told where the newer build is, and of no file" do
-    publish_image
-    publish_archive
-
-    with_early_access do
-      ask
-
-      assert_response :success
-      assert_equal({ "version" => "0.1.0", "commit" => "1739dd4c0ffee1739dd4c0ffee1739dd4c0ffee0", "built_at" => BUILT,
-        "published_at" => "2026-10-12T19:41:07Z", "notarized" => true, "compat" => 4, "page" => "http://www.example.com/download",
-        "needed" => false }, response.parsed_body)
-    end
-  end
-
-  test "the file is handed over in early access where the Mac app is for anyone" do
+  test "the file is handed over to a copy that sends no sign-in" do
     publish_image
     archive = publish_archive
 
-    with_early_access do
-      with_mac_app_for_anyone do
-        ask
+    ask
 
-        assert_told_where_to_fetch archive
-      end
-    end
-  end
-
-  test "the file is handed over to a browser that gave the code, and to one that is signed in" do
-    publish_image
-    archive = publish_archive
-
-    with_early_access do
-      post early_access_path, params: { password: "let me in" }
-      ask
-      assert_told_where_to_fetch archive
-
-      reset!
-      ask
-      assert_told_of_no_file
-
-      sign_in_as users(:other)
-      ask
-      assert_told_where_to_fetch archive
-    end
+    assert_told_where_to_fetch archive
   end
 
   test "the file is handed over to a copy that is signed in, by its token" do
@@ -192,64 +148,9 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
     archive = publish_archive
     token = device_token
 
-    with_early_access do
-      ask headers: bearer(token)
+    ask headers: bearer(token)
 
-      assert_told_where_to_fetch archive
-    end
-  end
-
-  test "the file is handed over to whoever shows a pass for that very archive" do
-    publish_image
-    archive = publish_archive
-
-    with_early_access do
-      ask pass: archive.pass
-
-      assert_told_where_to_fetch archive
-    end
-  end
-
-  test "a pass does not last longer for being shown: whoever is here on one is handed the same one back" do
-    publish_image
-    archive = publish_archive
-
-    with_early_access do
-      pass = archive.pass
-
-      travel 50.minutes
-      ask pass: pass
-      assert_told_where_to_fetch archive
-      assert_equal [ pass ], %w[ feed url ].map { |address| Rack::Utils.parse_query(URI(response.parsed_body[address]).query)["pass"] }.uniq
-
-      travel 11.minutes
-      ask pass: pass
-      assert_told_of_no_file
-    end
-  end
-
-  test "a pass that is for another build, that has ended, or that is none hands over no file" do
-    image = publish_image
-    earlier = travel_to(PUBLISHED) { publish_update(OTHER_ARCHIVE, built_at: "2026-10-11T19:30:00.000Z") }
-    replaced = earlier.pass
-    archive = publish_archive
-    ended = archive.pass
-
-    with_early_access do
-      [ replaced, image.pass, archive.signed_id, archive.signed_id(purpose: :device), "not a pass", "" ].each do |pass|
-        ask pass: pass
-
-        assert_response :success
-        assert_told_of_no_file
-      end
-
-      travel 61.minutes
-      ask pass: ended
-      assert_told_of_no_file
-
-      ask pass: archive.pass
-      assert_told_where_to_fetch archive
-    end
+    assert_told_where_to_fetch archive
   end
 
   # A copy forgets its sign-in on a 401 and on nothing else. This question takes no sign-in,
@@ -263,28 +164,8 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
     ask headers: bearer(token)
     assert_told_where_to_fetch archive
 
-    with_early_access do
-      ask headers: bearer(token)
-
-      assert_response :success
-      assert_told_of_no_file
-    end
-
     ask headers: bearer("not a token")
-    assert_response :success
-  end
-
-  test "where the file is not handed over and no disk image is newer, a copy is told of nothing" do
-    travel_to(PUBLISHED) { publish_build(built_at: "2026-09-01T08:00:00.000Z") }
-    archive = publish_archive
-
-    with_early_access do
-      ask
-      assert_response :no_content
-
-      ask pass: archive.pass
-      assert_told_where_to_fetch archive
-    end
+    assert_told_where_to_fetch archive
   end
 
   test "a build made for a later site than this one is held back until the site is that one" do
@@ -344,12 +225,10 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
   test "a copy that needs the newer build is told so where it is told of no file too" do
     publish_image
 
-    with_early_access do
-      ask compat: 3
+    ask compat: 3
 
-      assert_equal true, response.parsed_body["needed"]
-      assert_told_of_no_file
-    end
+    assert_equal true, response.parsed_body["needed"]
+    assert_told_of_no_file
   end
 
   test "a build is told of only to a copy on chips it runs on" do
@@ -454,7 +333,7 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "application/json", response.media_type
   end
 
-  test "on a site that is its owner's alone it is behind the sign-in, and behind the code where there is one" do
+  test "on a site that is its owner's alone it is behind the sign-in" do
     publish_image
     publish_archive
 
@@ -462,17 +341,6 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
       ask
       assert_response :unauthorized
       assert_equal({ "error" => AccountEndpoint::SIGN_IN }, response.parsed_body)
-
-      with_early_access do
-        ask
-        assert_response :forbidden
-        assert_equal({ "error" => EarlyAccessGate::LOCKED }, response.parsed_body)
-
-        with_mac_app_for_anyone do
-          ask
-          assert_response :forbidden
-        end
-      end
     end
   end
 
@@ -480,7 +348,7 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
   # updater does not send. So the owner's copy is told where the page is, and of no file.
   test "on a site that is its owner's alone the owner's copy is told where the newer build is, and of no file" do
     publish_image
-    archive = publish_archive
+    publish_archive
     owner, other = device_token, device_token(users(:other))
     ended = device_token
     delete device_path, headers: bearer(ended)
@@ -491,16 +359,10 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
       assert_equal "http://www.example.com/download", response.parsed_body["page"]
       assert_told_of_no_file
 
-      ask headers: bearer(owner), pass: archive.pass
-      assert_told_of_no_file
-
       ask headers: bearer(other)
       assert_response :forbidden
 
       ask headers: bearer(ended)
-      assert_response :unauthorized
-
-      ask pass: archive.pass
       assert_response :unauthorized
     end
   end
@@ -536,23 +398,19 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
       travel_to(PUBLISHED) { publish_update(built_at: BUILT, compat: 4, notarized: true, **attributes) }
     end
 
-    # The answer says where the updater fetches that archive, with a pass that is good for it.
+    # The answer says where the updater fetches that archive.
     def assert_told_where_to_fetch(archive)
       assert_response :success
       answer = response.parsed_body
       assert_equal FETCH, answer.keys & FETCH
-
-      pass = Rack::Utils.parse_query(URI(answer["url"]).query)["pass"]
-      assert_equal desktop_build_path(archive), URI(answer["url"]).path
-      assert archive.passed_by?(pass)
-      assert_equal pass, Rack::Utils.parse_query(URI(answer["feed"]).query)["pass"]
+      assert_equal desktop_build_url(archive), answer["url"]
     end
 
     # The answer names the page and nothing a file could be fetched by.
     def assert_told_of_no_file
       assert_equal download_url, response.parsed_body["page"]
       assert_empty response.parsed_body.keys & FETCH
-      assert_no_match(/pass|desktop_builds/, response.body)
+      assert_no_match(/desktop_builds/, response.body)
     end
 
     def bearer(token)

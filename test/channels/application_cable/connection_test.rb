@@ -9,7 +9,7 @@ module ApplicationCable
       @session = @user.sessions.create!
     end
 
-    test "a session cookie connects as that session and its user while no early-access password is set" do
+    test "a session cookie connects as that session and its user" do
       cookies.signed[:session_id] = @session.id
 
       connect
@@ -18,25 +18,10 @@ module ApplicationCable
       assert_equal @session, connection.current_session
     end
 
-    test "a session cookie connects without the early-access pass while a password is set, and with one from an earlier password" do
-      cookies.signed[:session_id] = @session.id
+    test "a cookie the site's early access once handed out connects nothing" do
+      cookies.signed[:early_access] = "what a browser kept from the early access code"
 
-      with_early_access do
-        connect
-        assert_equal @session, connection.current_session
-
-        cookies.signed[:early_access] = with_early_access("an earlier one") { EarlyAccess.pass }
-        connect
-        assert_equal @session, connection.current_session
-      end
-    end
-
-    test "the early-access pass alone connects nothing" do
-      with_early_access do
-        cookies.signed[:early_access] = EarlyAccess.pass
-
-        assert_reject_connection { connect }
-      end
+      assert_reject_connection { connect }
     end
 
     test "a site that is its owner's alone connects its owner's sign-in and no other account's, cookie or token" do
@@ -53,39 +38,11 @@ module ApplicationCable
       end
     end
 
-    test "a site that is its owner's alone still asks a browser for the early-access pass" do
-      owners = User.owner.sessions.create!
-      cookies.signed[:session_id] = owners.id
+    test "a device token connects with no cookie" do
+      connect headers: bearer(@session.device_token)
 
-      with_early_access do
-        with_owner_only do
-          assert_reject_connection { connect }
-
-          cookies.signed[:early_access] = EarlyAccess.pass
-          connect
-          assert_equal owners, connection.current_session
-        end
-      end
-    end
-
-    test "a session cookie with the early-access pass connects while a password is set" do
-      with_early_access do
-        cookies.signed[:session_id] = @session.id
-        cookies.signed[:early_access] = EarlyAccess.pass
-
-        connect
-
-        assert_equal @session, connection.current_session
-      end
-    end
-
-    test "a device token connects with no cookie and no early-access pass" do
-      with_early_access do
-        connect headers: bearer(@session.device_token)
-
-        assert_equal @user, connection.current_user
-        assert_equal @session, connection.current_session
-      end
+      assert_equal @user, connection.current_user
+      assert_equal @session, connection.current_session
     end
 
     test "a token that names no session is rejected" do

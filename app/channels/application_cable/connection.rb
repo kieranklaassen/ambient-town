@@ -1,9 +1,7 @@
 module ApplicationCable
   # A socket is let in as the pages are: by the token a device signed in for, or
-  # by a browser's session cookie, either of which says more than the
-  # early-access password does. On a site that is its owner's alone only its
-  # owner's sign-ins are let in, and a browser's needs the password as well
-  # (Authentication, EarlyAccessGate). It is known by its session as well as its
+  # by a browser's session cookie. On a site that is its owner's alone only its
+  # owner's sign-ins are let in (Authentication). It is known by its session as well as its
   # user, so that a sign-in that ends hangs up its own sockets and no other's
   # (Session#hang_up).
   class Connection < ActionCable::Connection::Base
@@ -45,21 +43,14 @@ module ApplicationCable
         session unless session && owner_only? && !session.user.owner?
       end
 
-      # The desktop app keeps no cookie and has no page to give the early-access
-      # password on. Its token says more than the password does.
+      # The desktop app keeps no cookie. It sends the token it signed in for.
       def find_session_by_token
         token, _options = ActionController::HttpAuthentication::Token.token_and_options(request)
         Session.for_device(token) if token
       end
 
-      # A site that is its owner's alone keeps the early-access password in
-      # front of the sign-in, so there a browser's socket needs the pass as well.
       def find_session_by_cookie
-        Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id] && (!owner_only? || early_access?)
-      end
-
-      def early_access?
-        !EarlyAccess.required? || EarlyAccess.pass?(cookies.signed[:early_access])
+        Session.find_by(id: cookies.signed[:session_id]) if cookies.signed[:session_id]
       end
 
       def owner_only?

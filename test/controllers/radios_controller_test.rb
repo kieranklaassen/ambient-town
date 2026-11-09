@@ -32,7 +32,7 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     PublishedPiece.root = @held_root
   end
 
-  test "where the site asks for no password anyone gets the page and its list, with no cookie" do
+  test "anyone gets the page and its list, with no cookie" do
     publish_with_covers
     assert_equal [ "/radio", "/radio/pieces" ], addresses
 
@@ -44,51 +44,17 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "behind early access a stranger gets neither the page nor its list, and the password leads back to the page" do
+  test "a stranger gets the page itself, and its list as the page fetches it" do
     publish_with_covers
 
-    with_early_access do
-      addresses.each do |path|
-        get path
-        assert_redirected_to new_early_access_path, path
-      end
+    get radio_path
+    assert_equal "radio/show", inertia_props["component"]
 
-      # The page asks for its list as a fetch does, which is told in words.
-      get radio_pieces_path, headers: { "Accept" => "application/json" }
-      assert_response :forbidden
-      assert_equal({ "error" => EarlyAccessGate::LOCKED }, response.parsed_body)
-
-      get radio_path
-      post early_access_path, params: { password: "let me in" }
-      assert_redirected_to radio_url
-
-      follow_redirect!
-      assert_equal "radio/show", inertia_props["component"]
-    end
-  end
-
-  test "a browser that has been let in gets the page and its list, with no cookie" do
-    publish_with_covers
-
-    with_early_access do
-      let_in_by_early_access
-
-      addresses.each do |path|
-        get path
-
-        assert_response :success, path
-        assert_nil response.headers["Set-Cookie"], path
-      end
-
-      get radio_path
-      assert_equal "radio/show", inertia_props["component"]
-
-      # The page asks for its list as a fetch does, and is not told to give the password.
-      get radio_pieces_path, headers: { "Accept" => "application/json" }
-      assert_response :success
-      assert_equal 1, response.parsed_body["pieces"].size
-      assert_nil response.headers["Set-Cookie"]
-    end
+    # The page asks for its list as a fetch does.
+    get radio_pieces_path, headers: { "Accept" => "application/json" }
+    assert_response :success
+    assert_equal 1, response.parsed_body["pieces"].size
+    assert_nil response.headers["Set-Cookie"]
   end
 
   test "nor is any cookie sent where forged requests are refused, as they are in production" do
@@ -101,21 +67,10 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
         assert_response :success, path
         assert_nil response.headers["Set-Cookie"], path
       end
-
-      with_early_access do
-        let_in_by_early_access
-
-        addresses.each do |path|
-          get path
-
-          assert_response :success, path
-          assert_nil response.headers["Set-Cookie"], path
-        end
-      end
     end
   end
 
-  test "an owner-only site keeps the code and the sign-in in front of the page and its list" do
+  test "an owner-only site keeps the sign-in in front of the page and its list" do
     publish_with_covers
 
     with_owner_only do
@@ -123,24 +78,10 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
         get path
         assert_redirected_to new_session_path, path
       end
-
-      with_early_access do
-        addresses.each do |path|
-          get path
-          assert_redirected_to new_early_access_path, path
-        end
-
-        get radio_path(x: 1)
-        assert_redirected_to new_early_access_path
-
-        get radio_pieces_path, headers: { "Accept" => "application/json" }
-        assert_response :forbidden
-        assert_equal({ "error" => EarlyAccessGate::LOCKED }, JSON.parse(response.body))
-      end
     end
   end
 
-  test "a browser too old for the instrument gets both too, and so does what reads a link to preview it where no password is asked for" do
+  test "a browser too old for the instrument gets both too, and so does what reads a link to preview it" do
     publish_with_covers
 
     TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
@@ -151,49 +92,32 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
         assert_nil response.headers["Set-Cookie"], "#{name} at #{path}"
       end
     end
-
-    with_early_access do
-      let_in_by_early_access
-
-      TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
-        addresses.each do |path|
-          get path, headers: { "User-Agent" => user_agent }
-
-          assert_response :success, "#{name} at #{path}"
-          assert_nil response.headers["Set-Cookie"], "#{name} at #{path}"
-        end
-      end
-    end
   end
 
   test "an address written another way is sent to the one way of writing it, and a suffix is no address" do
     publish
 
-    with_early_access do
-      let_in_by_early_access
+    get radio_path(x: 1)
+    assert_redirected_to radio_path
+    assert_nil response.headers["Set-Cookie"]
 
-      get radio_path(x: 1)
-      assert_redirected_to radio_path
-      assert_nil response.headers["Set-Cookie"]
+    get "#{radio_path}/"
+    assert_redirected_to radio_path
 
-      get "#{radio_path}/"
-      assert_redirected_to radio_path
+    get radio_path, env: { "PATH_INFO" => "/#{radio_path}" }
+    assert_redirected_to radio_path
 
-      get radio_path, env: { "PATH_INFO" => "/#{radio_path}" }
-      assert_redirected_to radio_path
+    get radio_pieces_path(since: "yesterday")
+    assert_redirected_to radio_pieces_path
 
-      get radio_pieces_path(since: "yesterday")
-      assert_redirected_to radio_pieces_path
+    get "#{radio_pieces_path}/"
+    assert_redirected_to radio_pieces_path
 
-      get "#{radio_pieces_path}/"
-      assert_redirected_to radio_pieces_path
+    get "#{radio_path}.json"
+    assert_response :not_found
 
-      get "#{radio_path}.json"
-      assert_response :not_found
-
-      get "#{radio_pieces_path}.json"
-      assert_response :not_found
-    end
+    get "#{radio_pieces_path}.json"
+    assert_response :not_found
   end
 
   test "the page is given its name, its list, and where the list, the public place and the front door are" do

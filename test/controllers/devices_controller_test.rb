@@ -171,50 +171,6 @@ class DevicesControllerTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "with the site in early access, a device signs in with the account and never gives the password" do
-    with_early_access do
-      token = device_token
-      assert_response :created
-
-      get device_path, headers: bearer(token)
-      assert_response :success
-
-      post arrangements_path, params: { name: "Dusk", score: SCORE, made: [] }, headers: bearer(token), as: :json
-      assert_response :created
-      assert_not cookies[:early_access].present?
-    end
-  end
-
-  test "early access still keeps out a device that is not signed in" do
-    with_early_access do
-      post device_path, params: { email_address: @user.email_address, password: "wrong" }, as: :json
-      assert_response :unauthorized
-
-      get device_path, as: :json
-      assert_response :forbidden
-      assert_equal EarlyAccessGate::LOCKED, response.parsed_body["error"]
-
-      get arrangements_path, as: :json
-      assert_response :forbidden
-    end
-  end
-
-  test "in early access a device whose sign-in has ended is told to sign in again, not asked for the password" do
-    with_early_access do
-      token = device_token
-      delete device_path, headers: bearer(token)
-      assert_response :no_content
-
-      [ token, "nonsense" ].each do |ended|
-        [ device_path, arrangements_path, root_path ].each do |path|
-          get path, headers: bearer(ended)
-          assert_response :unauthorized
-          assert_equal AccountEndpoint::SIGN_IN, response.parsed_body["error"]
-        end
-      end
-    end
-  end
-
   test "where the site is its owner's alone, a device signs in to its owner's account and no other, and one turned away is told so and makes no session" do
     User.owner.update!(password: "the owner's own")
 

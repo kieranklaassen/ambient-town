@@ -80,7 +80,7 @@ export interface Section {
 }
 
 export const HERO = {
-  eyebrow: 'Early access',
+  eyebrow: 'Open to anyone',
   title: 'Paint sound onto a slow loop.',
   /** Kieran's own line for it, signed under the headline. */
   said: 'I vibe coded an ambient-focused DAW.',
@@ -119,9 +119,9 @@ export const HEAR = {
 export const INVITE = {
   label: 'Email address',
   placeholder: 'you@example.com',
-  button: 'Ask for an invite',
+  button: 'Ask for an account',
   sending: 'Asking',
-  note: 'Your address is kept to send you an invite, and for nothing else.',
+  note: 'Your address is kept to make you an account, and for nothing else. You can play without one.',
   open: 'Open Ambient Town',
 }
 
@@ -858,8 +858,8 @@ export const EARLY = {
   paragraphs: [
     'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
     'Some of it waits for the real thing: a Push on the desk, a keyboard plugged in, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked, and so is what needs the Mac app, an account or a key of your own.',
-    'Accounts are few, and each is made by hand for one person. With an invite you play without one: your piece stays in your browser and in the files you save.',
-    'That is what the invites are for. People who will play it, and say what is wrong.',
+    'Anyone can open it and play, and download the Mac app. Without an account your piece stays in your browser and in the files you save.',
+    'Accounts are few, and each is made by hand for one person, for people who will play it and say what is wrong. Leave an address to ask for one.',
   ],
 }
 

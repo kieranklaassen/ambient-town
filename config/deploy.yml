@@ -46,9 +46,6 @@ env:
     - RAILS_MASTER_KEY
     # The owner's sign-in password. Read once, when the owner account is created.
     - OWNER_PASSWORD
-    # One password in front of the whole site while it is in early access. May be
-    # empty: the site is then open to anyone who has the address.
-    - EARLY_ACCESS_PASSWORD
     # The key the agent's chat asks a model with. May be empty: the chat then
     # says it has no key and the rest of the app is unchanged.
     - ANTHROPIC_API_KEY
@@ -68,8 +65,6 @@ env:
     OWNER_EMAIL: <%= ENV.fetch("OWNER_EMAIL") %>
     # "true" puts the login page in front of the instrument too.
     AMBIENT_OWNER_ONLY: <%= ENV.fetch("AMBIENT_OWNER_ONLY", "false") %>
-    # "true" hands the Mac app to anyone while the rest of the site is in early access.
-    MAC_APP_FOR_ANYONE: <%= ENV.fetch("MAC_APP_FOR_ANYONE", "false") %>
 <% unless ENV["R2_BUCKET"].to_s.strip.empty? %>
     # The object store an account's audio is kept in: a bucket spoken to in the
     # S3 API, such as one of Cloudflare R2. Without these the audio is kept on

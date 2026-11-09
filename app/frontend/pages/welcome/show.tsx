@@ -54,9 +54,8 @@ const MacAppContext = createContext<MacApp | null>(null)
 
 /**
  * The landing page: what the instrument is, a piece of it to hear, every part of it in a few
- * lines with the rest folded under them, and where to leave an address for an invite. It is
- * behind early access with the rest of the site, so whoever reads it is offered the
- * instrument, open.
+ * lines with the rest folded under them, and where to leave an address to ask for an
+ * account. The site is open to anyone, so whoever reads it is offered the instrument, open.
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
  * welcome.tsx), and it works before that script arrives: the form posts as a plain form.
  */
@@ -216,7 +215,7 @@ function Bar() {
 }
 
 /**
- * Where an address is left for an invite. With the page's script it is sent without leaving
+ * Where an address is left to ask for an account. With the page's script it is sent without leaving
  * the page; without it the same form posts and the server sends the page back. Either way
  * what the server says, thanks or what was wrong, comes back on the page itself.
  */

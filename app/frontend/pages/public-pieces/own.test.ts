@@ -55,7 +55,7 @@ describe('asking which pieces are the visitor’s own', () => {
   })
 
   it.each<[string, Answer]>([
-    ['a refusal', { status: 403, body: { error: 'Ambient Town is in early access.' } }],
+    ['a refusal', { status: 403, body: { error: "This site is set to be its owner's alone, so no other account signs in here." } }],
     ['an answer that is not JSON', { status: 200 }],
     ['an answer that is not the list', { body: { pieces: 'none', token: 'a token' } }],
     ['pieces with no token to delete them with', { body: { pieces: MINE.body.pieces } }],

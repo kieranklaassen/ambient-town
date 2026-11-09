@@ -281,7 +281,7 @@ export async function release({ repo, platform = process.platform, env = process
   say(
     `That is the new version${universal ? '' : ", for this Mac's chip: a copy on the other chip is not offered it"}. A copy of the app signed with this Developer ID hears of it by itself: a little after it next starts, or within six hours while it runs. Check for Updates… in its menu looks now.`,
   )
-  say('It fetches the version in the background, says "Update ready" in the top bar, and puts it in when the app is next quit. Where the site is in early access, a copy has to be signed in to be handed it.')
+  say('It fetches the version in the background, says "Update ready" in the top bar, and puts it in when the app is next quit.')
   return 0
 }
 

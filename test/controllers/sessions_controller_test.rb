@@ -15,8 +15,6 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to root_url
     assert cookies[:session_id].present?
-    # No site password is set here: there is no pass to hand out, and making one would raise.
-    assert_not cookies[:early_access].present?
 
     follow_redirect!
     assert_response :success
@@ -76,64 +74,6 @@ class SessionsControllerTest < ActionDispatch::IntegrationTest
 
     post session_path, params: { email_address: @user.email_address, password: fixture_file_upload("not_audio.txt", "text/plain") }
     assert_redirected_to new_session_path
-  end
-
-  test "with the site in early access, the login page opens and an account signs in without the site's code" do
-    with_early_access do
-      get new_session_path
-      assert_response :success
-      assert_equal "auth/login", inertia_props["component"]
-
-      post session_path, params: { email_address: @user.email_address, password: "password" }
-      assert_redirected_to root_url
-      assert cookies[:session_id].present?
-
-      follow_redirect!
-      assert_equal "live/index", inertia_props["component"]
-      assert_equal @user.email_address, inertia_props["props"]["account"]["email"]
-    end
-  end
-
-  test "a sign-in lets the browser past early access, with a pass that stands once the sign-in has ended" do
-    with_early_access do
-      post session_path, params: { email_address: @user.email_address, password: "password" }, as: :json
-      assert_response :created
-
-      delete session_path, as: :json
-      assert_response :no_content
-
-      get download_path
-      assert_response :success
-    end
-  end
-
-  test "with the site in early access, a wrong password is still refused, and lets the browser past nothing" do
-    with_early_access do
-      post session_path, params: { email_address: @user.email_address, password: "wrong" }
-      assert_redirected_to new_session_path
-      assert_not cookies[:session_id].present?
-      assert_not cookies[:early_access].present?
-
-      post session_path, params: { email_address: @user.email_address, password: "wrong" }, as: :json
-      assert_response :unauthorized
-      assert_equal "Try another email address or password.", response.parsed_body["error"]
-
-      get download_path
-      assert_redirected_to new_early_access_path
-    end
-  end
-
-  test "where the site is its owner's alone, the login page and the sign-in stay behind the site's code" do
-    with_early_access do
-      with_owner_only do
-        get new_session_path
-        assert_redirected_to new_early_access_path
-
-        post session_path, params: { email_address: @user.email_address, password: "password" }
-        assert_redirected_to new_early_access_path
-        assert_not cookies[:session_id].present?
-      end
-    end
   end
 
   test "where the site is its owner's alone, only its owner signs in, and another account is told so" do

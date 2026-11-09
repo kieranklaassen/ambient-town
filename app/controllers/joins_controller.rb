@@ -1,13 +1,12 @@
 # The page an invitation's address opens, and the account it makes (AccountInvitation). The
 # address ends in the invitation's token after a #, which no browser sends: the page reads it
 # there and posts it, first to ask who the invitation is for, then with a name and a password
-# to accept it. All of it is in front of early access and the sign-in, since the person
-# invited has neither yet. Nothing here says why an invitation is dead, or that one ever was.
+# to accept it. All of it is in front of the sign-in, since the person invited has none yet.
+# Nothing here says why an invitation is dead, or that one ever was.
 class JoinsController < ApplicationController
   DEAD = "This invitation is no longer good. Ask whoever sent it for another. If you have an account already, sign in."
   TOO_MANY = "Too many attempts. Try again later."
 
-  allow_without_early_access
   allow_unauthenticated_access
   wrap_parameters false
   # Setting a cookie is what another site would forge a request for, so neither of these skips
@@ -68,7 +67,6 @@ class JoinsController < ApplicationController
       find_session_by_cookie&.destroy
       reset_session
       start_new_session_for user
-      grant_early_access if EarlyAccess.required?
     end
 
     # The page is sent to load the instrument afresh, not to swap it in: the forgery token in

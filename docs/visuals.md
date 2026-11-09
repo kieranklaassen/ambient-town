@@ -67,7 +67,7 @@ desktop app it opens. Where a press opens none either (a page held in
 another page's frame, a browser set to open no windows), the cell's own
 line in the Info view says so.
 
-The window's page is `/screen.html` on the site, behind the code like every
+The window's page is `/screen.html` on the site, open to anyone like every
 page of it, and `screen.html` beside the instrument in the static build and
 in the desktop app. There it is the one window the page may open
 (`desktop/main.mjs`): it is given none of the shell's bridge, the menus and

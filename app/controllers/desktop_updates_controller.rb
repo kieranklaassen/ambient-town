@@ -4,29 +4,25 @@
 # asks (desktop/updater.mjs), and so does Electron's own updater, with the address it is
 # handed here as `feed`.
 #
-# Anyone may ask: the answer says only that there is a newer build, and where the page is
-# that offers it. Where the file is, the `url` the updater fetches, is said only to a caller
-# who may download it. The updater sends no sign-in and has no early access code to give, so
-# the `feed` and the `url` carry a pass in their place: a signed name for that one update
-# archive, good for an hour (DesktopBuild#pass).
+# Anyone may ask: the answer says that there is a newer build, where the page is that offers
+# it, and, for a caller who may download it, where the file is: the `url` the updater fetches.
 class DesktopUpdatesController < ApplicationController
   include AccountEndpoint
-  include MacAppForAnyone
 
   TOO_MANY = "Too many looks for a newer build. Wait a moment and try again."
   # The one platform there is a build for.
   PLATFORM = "darwin"
 
-  # On a site that is its owner's alone the code and the sign-in stand in front of this as
-  # they do in front of everything else. Anywhere else nothing is asked, so a copy whose
-  # sign-in has ended is answered as a copy that never signed in is, and not told to sign in.
-  allow_without_early_access unless: :owner_only?
+  # On a site that is its owner's alone the sign-in stands in front of this as it does in
+  # front of everything else. Anywhere else nothing is asked, so a copy whose sign-in has
+  # ended is answered as a copy that never signed in is, and not told to sign in.
   allow_unauthenticated_access unless: :owner_only?
   rate_limit to: 60, within: 1.minute, with: -> { render_error TOO_MANY, :too_many_requests }
 
   # The update archive is what a copy puts in by itself, so it is the answer wherever the
   # caller may download it. Otherwise the disk image is: the copy can only say where the newer
-  # one is, and is told nothing of a file.
+  # one is, and is told nothing of a file. On a site that is its owner's alone the file goes
+  # to its sign-in only (DesktopBuildsController), which the updater does not send.
   def show
     return head :no_content unless params[:platform] == PLATFORM && built_at
 
@@ -34,7 +30,7 @@ class DesktopUpdatesController < ApplicationController
       build if build&.offered_to?(built_at, arch: params[:arch], commit: commit)
     end
 
-    if archive && may_download?(archive)
+    if archive && !owner_only?
       render json: told_of(archive).merge(where_to_fetch(archive))
     elsif image
       render json: told_of(image)
@@ -67,34 +63,16 @@ class DesktopUpdatesController < ApplicationController
       params[:compat].to_s[/\A\d+\z/]&.to_i
     end
 
-    # The site is not locked, the app is for anyone, the request is past early access (the
-    # code's cookie, a signed-in browser, or the token the app sends when it is signed in), or
-    # it shows a pass for this very archive, as the updater does. A site that is its owner's
-    # alone hands the file to its sign-in only (DesktopBuildsController), which the updater
-    # does not send: there the app is told where the page is, and of no file it could not fetch.
-    def may_download?(archive)
-      !owner_only? && (may_have_mac_app? || archive.passed_by?(params[:pass]))
-    end
-
-    # A caller the app is handed to gets a new pass. One who is here on a pass alone is handed
-    # that same pass back: it ends an hour after it was made, and asking again with it does not
-    # make it last.
-    def pass_for(archive)
-      may_have_mac_app? ? archive.pass : params[:pass]
-    end
-
     # `needed` says that the copy no longer pairs with this site until it is updated.
     def told_of(build)
       build.facts.merge(page: download_url, needed: StationCompat.later_than?(compat))
     end
 
-    # What Electron's updater reads, and where it asks: this same question again with a
-    # pass, so that it is answered as the app was, and the archive's own address with that
-    # pass. Of the question, what the answer was made from is carried over and nothing else.
+    # What Electron's updater reads, and where it asks: this same question again, so that it
+    # is answered as the app was, and the archive's own address. Of the question, what the
+    # answer was made from is carried over and nothing else.
     def where_to_fetch(archive)
-      pass = pass_for(archive)
-
-      { feed: desktop_update_url(params.permit(:platform, :arch, :built_at, :compat).to_h.merge(pass: pass)),
-        url: desktop_build_url(archive, pass: pass), name: archive.title, pub_date: archive.published_at.iso8601 }
+      { feed: desktop_update_url(params.permit(:platform, :arch, :built_at, :compat).to_h),
+        url: desktop_build_url(archive), name: archive.title, pub_date: archive.published_at.iso8601 }
     end
 end

@@ -1,5 +1,5 @@
-# The invite list. Whoever reads the landing page leaves an address there; the owner reads
-# them. The page is behind early access, and so is its form.
+# The list of those who asked for an account. Whoever reads the landing page leaves an
+# address there; the owner reads them, and invites whom they choose (AccountInvitation).
 class InviteRequestsController < ApplicationController
   THANKS = "You are on the list. We will write when there is a place for you."
   NOT_AN_ADDRESS = "That does not look like an email address."

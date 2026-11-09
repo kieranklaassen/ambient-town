@@ -2260,10 +2260,10 @@ describe('a piece that is shared with the account', () => {
   it('passes on a refusal that is not about the share as it was said, and says nothing of a share that ended', async () => {
     const { host, piece } = await opened()
     await paint(host, 8)
-    // The browser's early-access pass is gone: the gate answers in the piece's place.
-    const gate = 'Ambient Town is in early access. Enter your code to come in.'
-    host.saveSession = () => Promise.reject(new ServerError(gate, 403))
-    expect(await refusal(host, 'save_session')).toBe(gate)
+    // The site was made its owner's alone: it answers in the piece's place.
+    const closed = "This site is set to be its owner's alone, so no other account signs in here."
+    host.saveSession = () => Promise.reject(new ServerError(closed, 403))
+    expect(await refusal(host, 'save_session')).toBe(closed)
     expect((await call(host, 'get_state')).session).toMatchObject({
       saved: { sessionId: piece, name: 'Evening', changedSinceSaved: true },
       whose: 'Robin',

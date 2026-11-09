@@ -13,7 +13,3 @@ Rails.application.config.filter_parameters += [ :context, :messages, :tools ]
 # SoundCloud's consent comes back with a code that buys the account's tokens and the state that
 # says who asked. With the verifier, they are worth as much as a token.
 Rails.application.config.filter_parameters += [ :code, :state, :verifier ]
-
-# A pass names one update archive of the Mac app and hands it to whoever shows it, for an hour
-# (DesktopBuild#pass). The app's updater sends it in the address, which is what is logged.
-Rails.application.config.filter_parameters += [ /\Apass\z/ ]

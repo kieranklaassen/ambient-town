@@ -449,50 +449,6 @@ class DesktopBuildTest < ActiveSupport::TestCase
     with_station_compat(4) { assert_not publish_update.held_back? }
   end
 
-  test "a pass names one update archive, and finds it again" do
-    archive = publish_update
-
-    assert_equal archive, DesktopBuild.for_pass(archive.pass)
-    assert archive.passed_by?(archive.pass)
-  end
-
-  test "a pass is good for an hour" do
-    archive = publish_update
-    pass = archive.pass
-
-    travel 59.minutes
-    assert archive.passed_by?(pass)
-
-    travel 2.minutes
-    assert_not archive.passed_by?(pass)
-    assert_nil DesktopBuild.for_pass(pass)
-  end
-
-  test "a pass is for that very archive: not for another build, and not once it was replaced" do
-    image = publish_build
-    earlier = publish_update(OTHER_ARCHIVE)
-    pass = earlier.pass
-
-    assert_not image.passed_by?(pass)
-
-    archive = publish_update
-    assert_nil DesktopBuild.for_pass(pass)
-    assert_not archive.passed_by?(pass)
-  end
-
-  test "nothing else passes for a pass: no other signed name of a build, none of a disk image, none still arriving" do
-    image, archive = publish_build, publish_update
-
-    assert_nil DesktopBuild.for_pass(archive.signed_id)
-    assert_nil DesktopBuild.for_pass(archive.signed_id(purpose: :device))
-    assert_nil DesktopBuild.for_pass(image.pass)
-    assert_nil DesktopBuild.for_pass(announce_update(OTHER_ARCHIVE).pass)
-
-    [ nil, "", "not a pass", archive.id.to_s, [ archive.pass ], { pass: archive.pass } ].each do |given|
-      assert_nil DesktopBuild.for_pass(given), given.inspect
-    end
-  end
-
   test "a copy of the app is told the facts of a newer build, and what to call it" do
     build = travel_to(Time.utc(2026, 10, 12, 19, 41, 7)) do
       publish_update(built_at: "2026-10-12T19:30:00.000Z", compat: 4, notarized: true)

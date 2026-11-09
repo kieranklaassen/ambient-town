@@ -84,7 +84,7 @@ With **Both** chosen, one press of Publish makes one piece that is the two toget
 
 ## Listening
 
-`/square` lists what has been published, newest first, 24 pieces to a page, with older ones at `/square/page/2` and on. It opens for anyone, in any browser, where the site asks for no early access code. While it asks for one, the Square is behind it with the rest of the site: a browser that has not been let in is sent to the page that asks for the code, and the code leads back to the list or the piece that was asked for, so a link to a piece still leads to it. A link's preview then shows nothing of a piece.
+`/square` lists what has been published, newest first, 24 pieces to a page, with older ones at `/square/page/2` and on. It opens for anyone, in any browser, and a link's preview shows the piece.
 
 A row has the piece's small cover, its title, the name of the account that published it, play, a drawn wave, its length and the date it was published. The title leads to the piece's own page, `/square/<slug>`: the large cover, the whole title, the name, the description with its line breaks kept, the tags, the date and **Copy link**. Tags are shown and lead nowhere.
 
@@ -247,9 +247,9 @@ Not checked:
 
 ## What is left as it is
 
-- **Anyone can save the file.** The audio's address gives the MP3 to whoever asks, and a browser's own controls save it. A playable piece's address gives the piece itself, with its recordings. Nothing on the Square is private or unlisted. The panel says so above Publish. While the site asks for an early access code, "whoever asks" is whoever has been let in.
+- **Anyone can save the file.** The audio's address gives the MP3 to whoever asks, and a browser's own controls save it. A playable piece's address gives the piece itself, with its recordings. Nothing on the Square is private or unlisted. The panel says so above Publish.
 - **An open page of a piece that is gone stays until it is reloaded.** A list that was open before a take-down still shows the row. Play then says the piece cannot be played, and its title says it is not on the Square any more. A visitor who has the piece playing hears what the browser already holds, and is then told.
-- **On a site that is the owner's alone** (`AMBIENT_OWNER_ONLY=true`) the code and the sign-in stand in front of the Square as in front of everything else, so its addresses open for the owner alone and a link's preview shows nothing of a piece. A playable piece's file is fetched with the visitor's sign-in for that reason, as the page and an audio piece's MP3 are; the sounds it names are not.
+- **On a site that is the owner's alone** (`AMBIENT_OWNER_ONLY=true`) the sign-in stands in front of the Square as in front of everything else, so its addresses open for the owner alone and a link's preview shows nothing of a piece. A playable piece's file is fetched with the visitor's sign-in for that reason, as the page and an audio piece's MP3 are; the sounds it names are not.
 - **A piece is shown under the account's name as it is now.** A changed name changes on every piece.
 - **The sound stops at the end of a page of the list.** It does not go on into the next page.
 
@@ -257,7 +257,7 @@ Not checked:
 
 The Mac app publishes as the site does, through the account it is signed in to under **File**. Its shell makes the requests with the sign-in it holds (`desktop/account.mjs`), and what its page may ask for a published piece is five lines there: the list, a piece announced, a slice of its file, a slice of the file of a piece published as both (whose audio then goes where a file otherwise does), a piece deleted. The server takes the app's sign-in for these as it takes a browser's, so nothing on the server is different for a piece from the app.
 
-- **Signed out**, the Square's side has the sign-in form (**Sign in to ambient.town to publish on the Square.**), which signs the app in as File does. No early access code is asked for.
+- **Signed out**, the Square's side has the sign-in form (**Sign in to ambient.town to publish on the Square.**), which signs the app in as File does.
 - **Signed in**, the side is the same as on the site: what the account holds, Audio, Playable or Both, **Publish**, the address, and the account's pieces each with **Delete**. Which pieces are the visitor's own is something the Square's pages ask in a browser (`/published/mine`); the app shows none of those pages and its shell does not ask it.
 - **Open**, **Open the Square** and a piece's **Open** hand the address to your browser, since the Square's pages are the site's. The window stays as it is, and the info text says so.
 - **An audio piece of a piece that plays a VST3 or Audio Unit plug-in** is the export, which the Mac app renders through the plug-in. That is the one way such a piece reaches the Square as it sounds. A playable piece carries no plug-in (see **Not built**); published as both, its recording is that export and its live playing is without the plug-in.
@@ -313,7 +313,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 |---|---|
 | The name, the Square, and its address, `/square` | `PLACE` in `app/frontend/lib/place.ts` for the page's side; `PublicPiecesController::TITLE` and the path of the `scope` in `config/routes.rb` for the server's. Everything else is named for what it is. The address is free to change until a first piece is published. After that the old path has to go on leading to the new one, so that no piece's address stops working: that redirect is not written, and comes with the change. The town game on the landing page has a scene called Square, so that page carries the word twice. |
 | The limits: 20 pieces, 250 MB, 60 MB a piece | The constants at the head of `app/models/published_piece.rb`. |
-| Who listens while early access is on | Whoever has been let in. `PublicPiecesController` stands in front of the sign-in (`allow_unauthenticated_access`) and behind the code. For anyone at all to listen while the rest of the site still asks for the code, it takes `allow_without_early_access unless: :owner_only?` beside that line, and so do `RadiosController` and, for `mine` alone, `PublishedPiecesController`. |
+| Who listens | Anyone. `PublicPiecesController` stands in front of the sign-in (`allow_unauthenticated_access unless: :owner_only?`), as `RadiosController` does. |
 | Which side the Publish page is turned to before a choice is made | `useDestination` in `app/frontend/pages/live/upload-destination.tsx`. |
 | Audio is chosen each time the page loads, and Playable is not remembered | `usePublish` in `app/frontend/pages/live/publish/use-publish.ts` keeps the kind in the page's own state, starting at `audio`. Remembering it would be a line in the browser's storage, as the destination has. |
 | A playable piece is the piece as it stands, with nothing exported and nothing saved | `pieceFile` in `app/frontend/pages/live/use-saved-sessions.ts`, which `index.tsx` hands to `usePublish` as `piece`. |

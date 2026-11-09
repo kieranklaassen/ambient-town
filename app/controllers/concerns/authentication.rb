@@ -72,6 +72,11 @@ module Authentication
       @session_by_token = authenticate_with_http_token { |token, _options| Session.for_device(token) }
     end
 
+    # Whether a token was sent at all, good or not: only the desktop app sends one.
+    def device_token?
+      ActionController::HttpAuthentication::Token.token_and_options(request).present?
+    end
+
     # Local dev convenience for this single-owner instrument: sign in as the owner so the
     # app opens straight into the live page. Only development sets this config, so the
     # login page stays mandatory in production.

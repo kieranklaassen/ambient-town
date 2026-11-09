@@ -7,8 +7,6 @@ class DevicesController < ApplicationController
   include AccountEndpoint
 
   allow_unauthenticated_access only: :create
-  # The app cannot give the early-access password, and has no need to: what it gives here is the owner's own.
-  allow_without_early_access only: :create
   # Nothing to forge: signing in sets no cookie here, and the token goes to whoever asked.
   skip_forgery_protection only: :create
   rate_limit to: 10, within: 3.minutes, only: :create, with: -> { render_error SessionsController::TOO_MANY, :too_many_requests }

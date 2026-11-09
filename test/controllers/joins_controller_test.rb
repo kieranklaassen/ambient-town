@@ -8,15 +8,12 @@ class JoinsControllerTest < ActionDispatch::IntegrationTest
     @token = @invitation.token
   end
 
-  test "the page opens for a browser that has neither the site's code nor a sign-in" do
-    with_early_access do
-      get join_path
+  test "the page opens for a browser that has no sign-in" do
+    get join_path
 
-      assert_response :success
-      assert_equal "auth/join", inertia_props["component"]
-      assert_nil inertia_props["props"]["closed"]
-      assert_not cookies[:early_access].present?
-    end
+    assert_response :success
+    assert_equal "auth/join", inertia_props["component"]
+    assert_nil inertia_props["props"]["closed"]
   end
 
   test "the page opens for a browser too old for the instrument, and for what reads a link to preview it" do
@@ -29,13 +26,11 @@ class JoinsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "a live invitation's token is answered with the address it is for, and looking uses nothing up" do
-    with_early_access do
-      2.times do
-        post invitation_join_path, params: { token: @token }, as: :json
+    2.times do
+      post invitation_join_path, params: { token: @token }, as: :json
 
-        assert_response :success
-        assert_equal({ "email_address" => "friend@example.com", "signed_in_as_other" => false }, response.parsed_body)
-      end
+      assert_response :success
+      assert_equal({ "email_address" => "friend@example.com", "signed_in_as_other" => false }, response.parsed_body)
     end
   end
 
@@ -75,28 +70,10 @@ class JoinsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Friend", friend.name
     assert friend.authenticate("a long password")
     assert_equal "accepted", @invitation.reload.state
-    # No site password is set here: there is no pass to hand out, and making one would raise.
-    assert_not cookies[:early_access].present?
 
     follow_redirect!
     assert_equal "live/index", inertia_props["component"]
     assert_equal({ "email" => "friend@example.com", "name" => "Friend", "id" => friend.public_id, "invites" => false }, inertia_props["props"]["account"])
-  end
-
-  test "accepting lets the browser past early access, with a pass that stands once the sign-in has ended" do
-    with_early_access do
-      post join_path, params: { token: @token, name: "Friend", password: "a long password" }
-      assert_redirected_to root_url
-
-      follow_redirect!
-      assert_equal "live/index", inertia_props["component"]
-
-      delete session_path, as: :json
-      assert_response :no_content
-
-      get download_path
-      assert_response :success
-    end
   end
 
   test "the page's own acceptance is answered with a fresh load of the instrument, not one swapped into the page" do
@@ -210,24 +187,22 @@ class JoinsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "where the site is its owner's alone, the page, the lookup and the acceptance all say the one sentence, and no account is made" do
-    with_early_access do
-      with_owner_only do
-        get join_path
-        assert_response :success
-        assert_equal DEAD, inertia_props["props"]["closed"]
+    with_owner_only do
+      get join_path
+      assert_response :success
+      assert_equal DEAD, inertia_props["props"]["closed"]
 
-        post invitation_join_path, params: { token: @token }, as: :json
-        assert_response :not_found
-        assert_equal({ "error" => DEAD }, response.parsed_body)
+      post invitation_join_path, params: { token: @token }, as: :json
+      assert_response :not_found
+      assert_equal({ "error" => DEAD }, response.parsed_body)
 
-        assert_no_difference -> { User.count } do
-          post join_path, params: { token: @token, name: "Friend", password: "a long password" }
-        end
-        assert_redirected_to join_path
-        assert_not cookies[:session_id].present?
-        follow_redirect!
-        assert_equal({ "token" => DEAD }, inertia_props["props"]["errors"])
+      assert_no_difference -> { User.count } do
+        post join_path, params: { token: @token, name: "Friend", password: "a long password" }
       end
+      assert_redirected_to join_path
+      assert_not cookies[:session_id].present?
+      follow_redirect!
+      assert_equal({ "token" => DEAD }, inertia_props["props"]["errors"])
     end
 
     assert_equal @invitation, AccountInvitation.live(@token)
