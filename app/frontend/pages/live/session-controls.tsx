@@ -15,6 +15,7 @@ import { sessionFailure, shareEndedLine } from './share-ended'
 import SharePanel, { peopleCount } from './share-panel'
 import SharedRows from './shared-rows'
 import { remoteSessionCell, switchedOffInfo, switchedOffLine } from './station-words'
+import { EverySignInCell } from './every-sign-in'
 import { SERVER_SHARES_NONE, type SavedSessions } from './use-saved-sessions'
 import type { StationNotes } from './use-station-notes'
 
@@ -61,59 +62,62 @@ export function SignInForm({
   }
 
   return (
-    <form onSubmit={(event) => void submit(event)} data-testid="sign-in-form">
-      <PanelNote>{lead}</PanelNote>
-      <div className="h-5 border-b border-al-border">
-        <input
-          type="email"
-          autoComplete="username"
-          required
-          placeholder="Email"
-          aria-label="Email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          className="al-field"
-          data-autofocus
-          data-testid="sign-in-email"
-          {...infoProps('Email', 'The email of your account.')}
-        />
-      </div>
-      <div className="h-5 border-b border-al-border">
-        <input
-          type="password"
-          autoComplete="current-password"
-          required
-          placeholder="Password"
-          aria-label="Password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className="al-field"
-          data-testid="sign-in-password"
-          {...infoProps('Password', infoText('The password of your account.', keysLine('Enter')))}
-        />
-      </div>
-      {error && (
-        <PanelNote tone="error" testId="sign-in-error">
-          {error}
-        </PanelNote>
-      )}
-      <div className="al-bar flex h-5">
-        <button
-          type="submit"
-          disabled={busy}
-          className="al-cell al-cell--on flex-1 border-r-0"
-          data-testid="sign-in-submit"
-          {...infoProps(
-            'Sign in',
-            busy
-              ? 'Signing you in now.'
-              : `Signs you in without leaving the page: what is on the field and what is playing carry on. ${comes}`,
-          )}
-        >
-          {busy ? 'Signing in…' : 'Sign in'}
-        </button>
-      </div>
-    </form>
+    <>
+      <form onSubmit={(event) => void submit(event)} data-testid="sign-in-form">
+        <PanelNote>{lead}</PanelNote>
+        <div className="h-5 border-b border-al-border">
+          <input
+            type="email"
+            autoComplete="username"
+            required
+            placeholder="Email"
+            aria-label="Email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            className="al-field"
+            data-autofocus
+            data-testid="sign-in-email"
+            {...infoProps('Email', 'The email of your account.')}
+          />
+        </div>
+        <div className="h-5 border-b border-al-border">
+          <input
+            type="password"
+            autoComplete="current-password"
+            required
+            placeholder="Password"
+            aria-label="Password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            className="al-field"
+            data-testid="sign-in-password"
+            {...infoProps('Password', infoText('The password of your account.', keysLine('Enter')))}
+          />
+        </div>
+        {error && (
+          <PanelNote tone="error" testId="sign-in-error">
+            {error}
+          </PanelNote>
+        )}
+        <div className="al-bar flex h-5">
+          <button
+            type="submit"
+            disabled={busy}
+            className="al-cell al-cell--on flex-1 border-r-0"
+            data-testid="sign-in-submit"
+            {...infoProps(
+              'Sign in',
+              busy
+                ? 'Signing you in now.'
+                : `Signs you in without leaving the page: what is on the field and what is playing carry on. ${comes}`,
+            )}
+          >
+            {busy ? 'Signing in…' : 'Sign in'}
+          </button>
+        </div>
+      </form>
+      <EverySignInCell />
+    </>
   )
 }
 

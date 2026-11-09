@@ -12,7 +12,8 @@ class LiveController < InertiaController
       samples: library,
       agent: Agent.for(Current.user).summary,
       account: Current.user&.account,
-      desktopApp: desktop_app
+      desktopApp: desktop_app,
+      everySignIn: Every.sign_in?
     }
   end
 

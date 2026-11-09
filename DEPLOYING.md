@@ -633,6 +633,41 @@ it again when a later migration touches `users` or `arrangements`. The
 Square's three touch neither, and the check fills no published piece: what
 their steps back do with pieces present is under the Square's own way back.
 
+## Sign in with Every, and the way back
+
+Sign in with Every lets anyone with an Every account sign in, and makes them an
+Ambient Town account the first time (`docs/every-sign-in.md`). It is off until
+the server has the id and secret of an OAuth client from Every's team. Ask them
+for one that is confidential, with the scope `basic_profile` and the return
+address `https://ambient.town/every/callback` (and the same on any other name
+the site answers at). Then:
+
+1. Add `EVERY_CLIENT_ID=<the id>` to `.kamal/deploy.env`.
+2. Export `EVERY_CLIENT_SECRET` in your shell, as `OWNER_PASSWORD` is, and add
+   the line `EVERY_CLIENT_SECRET=$EVERY_CLIENT_SECRET` to `.kamal/secrets`.
+   `config/deploy.yml` asks for the secret only once `EVERY_CLIENT_ID` is set,
+   so neither is needed before.
+3. `bin/kamal deploy`. The log says "Sign in with Every is on." at boot, or as
+   an error which setting is missing.
+
+Then sign in with Every yourself, in a private window and with an address that
+has no account here: you are signed in, and `User.where.not(every_user_id: nil)`
+in `bin/kamal console` lists the account. Accounts it makes cost what an
+invited account costs ("What another account costs", above), and nothing limits
+how many there are.
+
+**To switch it off**, take `EVERY_CLIENT_ID` out of `.kamal/deploy.env` and
+deploy. The button goes and its two addresses answer 404. The accounts it made
+stay, and can no longer be signed in to, since nobody knows their passwords;
+remove one as any account is removed (above).
+
+**Rolling back** past the change that brought it leaves the column
+`users.every_user_id` (migration `20261109170000`) in place, where the older
+code does not read it. The accounts it made stay and cannot be signed in to.
+To take the column away as well, run
+`bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` while this migration is the
+newest, before deploying the older image.
+
 ## The Square: published pieces, and the way back
 
 A signed-in account that has a name publishes an exported piece from the Export panel's Publish page,

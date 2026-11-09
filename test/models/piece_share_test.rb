@@ -265,4 +265,16 @@ class PieceShareAtOnceTest < ActiveSupport::TestCase
       writer.join
       asking.value
     end
+
+  test "an account that came by Every does not open a piece shared with its address, which Every's word does not prove" do
+    member = User.create!(email_address: "member@example.com", every_user_id: "42", password: SecureRandom.base58(32))
+    PieceShare.share(@piece, "member@example.com")
+
+    assert_empty PieceShare.of(member)
+    assert_empty Arrangement.shared_with(member)
+
+    # One it opened, as the account it stays with, is its own.
+    PieceShare.share(@piece, "elsewhere@example.com").update!(member: member, opened_at: Time.current)
+    assert_equal [ @piece ], Arrangement.shared_with(member).to_a
+  end
 end
