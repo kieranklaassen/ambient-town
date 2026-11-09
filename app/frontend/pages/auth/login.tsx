@@ -1,7 +1,10 @@
 import { Head, useForm } from '@inertiajs/react'
 import type { FormEvent } from 'react'
+import { EVERY_SIGN_IN_PATH } from '../live/every-sign-in'
+import { csrfToken } from '../live/saved-sessions'
 
-export default function Login() {
+/** Whether the server offers Sign in with Every, where its owner has set it up. */
+export default function Login({ everySignIn = false }: { everySignIn?: boolean }) {
   const { data, setData, post, processing, errors } = useForm({
     email_address: '',
     password: '',
@@ -58,7 +61,23 @@ export default function Login() {
         >
           Sign in
         </button>
+
+        {everySignIn && (
+          <button
+            type="submit"
+            form="every-sign-in"
+            className="w-full rounded-md border border-zinc-700 px-4 py-2 font-medium text-zinc-100 transition hover:border-zinc-500"
+          >
+            Sign in with Every
+          </button>
+        )}
       </form>
+      {/* A form of its own, outside the one above: the press goes to Every and comes back signed in. */}
+      {everySignIn && (
+        <form id="every-sign-in" action={EVERY_SIGN_IN_PATH} method="post" hidden>
+          <input type="hidden" name="authenticity_token" value={csrfToken()} />
+        </form>
+      )}
     </div>
   )
 }

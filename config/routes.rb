@@ -29,6 +29,9 @@ Rails.application.routes.draw do
   # screen: named as the static build names it, where the instrument there finds it beside itself.
   get "screen.html", to: "screens#show", as: :screen, format: false
   resource :session
+  # Sign in with Every, where its client is set up (Every.sign_in?): the press, and the return.
+  post "every/sign-in", to: "every/sign_ins#create", as: :every_sign_in
+  get "every/callback", to: "every/sign_ins#callback", as: :every_callback
   # An invitation's page: it opens for any browser, says who the invitation is for, and makes
   # the account (JoinsController). The token comes after the # and never in a path.
   resource :join, only: %i[ show create ] do

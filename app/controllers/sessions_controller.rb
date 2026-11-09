@@ -17,7 +17,7 @@ class SessionsController < ApplicationController
   def new
     return redirect_to root_url if auto_login?
 
-    render inertia: "auth/login"
+    render inertia: "auth/login", props: { everySignIn: Every.sign_in? }
   end
 
   # The page signs in with a fetch, so what is playing carries on; the login

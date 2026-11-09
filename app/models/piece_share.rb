@@ -25,8 +25,11 @@ class PieceShare < ApplicationRecord
   scope :standing, -> {
     live.joins(:arrangement).where("piece_shares.owner_id = arrangements.user_id AND piece_shares.shared_at >= arrangements.created_at")
   }
-  # An account's own: the ones it opened, and the ones nobody opened that are for its address.
-  scope :of, ->(user) { where(member_id: user.id).or(where(member_id: nil, email_address: user.email_address)) }
+  # An account's own: the ones it opened, and the ones nobody opened that are for its address,
+  # where the address is known to be its person's (User#address_proven?).
+  scope :of, ->(user) {
+    user.address_proven? ? where(member_id: user.id).or(where(member_id: nil, email_address: user.email_address)) : where(member_id: user.id)
+  }
 
   # Shares the piece with an address and answers the share; or one that was not made, with why
   # in its errors, for what is no address, for the owner's own, and for one address too many.

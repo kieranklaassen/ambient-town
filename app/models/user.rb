@@ -61,6 +61,29 @@ class User < ApplicationRecord
     find_by!(email_address: OWNER_EMAIL)
   end
 
+  # The account of someone who signs in with Every: the one made at their first sign-in, or a
+  # new one with the address and name Every gives. Every makes an account for an address with
+  # nothing mailed to it first, so its word does not prove an address: an address that is
+  # already another account's, or the owner's, is never signed in to this way, and nil is
+  # the answer. The password of an account made here is one nobody is told.
+  def self.for_every(member)
+    find_by(every_user_id: member.id) || made_for_every(member)
+  rescue ActiveRecord::RecordNotUnique
+    # The same member's second return, at the same moment: the first made the account.
+    find_by(every_user_id: member.id)
+  end
+
+  # A name Every gives that is no name here is left out, and the person gives one later.
+  def self.made_for_every(member)
+    return if member.email_address == OWNER_EMAIL || exists?(email_address: member.email_address)
+
+    new(email_address: member.email_address, every_user_id: member.id, password: SecureRandom.base58(32),
+      name: member.name.to_s.first(40).presence).tap do |user|
+      user.name = nil if user.invalid? && user.errors[:name].any?
+      user.save!
+    end
+  end
+
   def self.owner_password
     ENV["OWNER_PASSWORD"].presence || default_owner_password
   end
@@ -73,12 +96,19 @@ class User < ApplicationRecord
     "ambient-live"
   end
 
-  private_class_method :owner_password, :default_owner_password
+  private_class_method :owner_password, :default_owner_password, :made_for_every
 
   # Whether this is the account the app belongs to. What is there for everyone, such as the
   # desktop app to download, is the owner's alone to change.
   def owner?
     email_address == OWNER_EMAIL
+  end
+
+  # Whether the account's address is known to be its person's: an invitation's is, since its
+  # link went to whoever the owner sent it to, and the owner's is. One that came by Every is
+  # only Every's word (User.for_every), so a piece shared with that address does not open to it.
+  def address_proven?
+    every_user_id.nil?
   end
 
   # What the page shows of who is signed in, and whether they make invitations.

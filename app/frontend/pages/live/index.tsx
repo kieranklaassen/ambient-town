@@ -513,6 +513,7 @@ import { useFocusMode } from './use-focus-mode'
 import { useMixerKey } from './use-mixer-key'
 import { useLocalFolders } from './use-local-folders'
 import { useWatchedFolder } from './use-watched-folder'
+import { EverySignIn } from './every-sign-in'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
@@ -525,6 +526,8 @@ interface LiveProps {
   account?: Account | null
   /** Where the Rails app's Mac app is downloaded; null when it has none, and absent in the static build and the desktop app. */
   desktopApp?: DesktopApp | null
+  /** Whether the Rails app offers Sign in with Every; absent in the static build and the desktop app. */
+  everySignIn?: boolean
 }
 
 function browserStorage(): StorageLike | null {
@@ -604,7 +607,7 @@ function OutputMeter({ live }: { live: boolean }) {
 /** What the top bar's Info text ends on in a piece read by time, which has the tempo on the page nowhere. */
 const NO_TEMPO_CELL = ' The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
 
-export default function Live({ samples: servedSamples, agent: agentServer, account: servedAccount, desktopApp }: LiveProps) {
+export default function Live({ samples: servedSamples, agent: agentServer, account: servedAccount, desktopApp, everySignIn }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
   const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
@@ -7816,6 +7819,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       <SavedEffectPresetsProvider made={made}>
       {/* Set on a remote: every pane and control that is switched off there says so from it. */}
       <SwitchedOffContext value={stationNotes.off}>
+      {/* Whether the sign-in panels offer Sign in with Every: the Rails app's page, where the server has it set up. */}
+      <EverySignIn value={everySignIn === true}>
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
@@ -9248,6 +9253,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         )}
         <Grit scheme={scheme} />
       </main>
+      </EverySignIn>
       </SwitchedOffContext>
       </SavedEffectPresetsProvider>
       </PlateLookProvider>
