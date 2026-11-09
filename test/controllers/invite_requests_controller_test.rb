@@ -9,53 +9,28 @@ class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to welcome_url
     assert_equal "someone@example.com", InviteRequest.sole.email_address
 
-    with_early_access do
-      let_in_by_early_access
-
-      assert_difference -> { InviteRequest.count }, +1 do
-        post invite_requests_path, params: { email_address: "someone.else@example.com" }
-      end
-      assert_redirected_to welcome_url
+    assert_difference -> { InviteRequest.count }, +1 do
+      post invite_requests_path, params: { email_address: "someone.else@example.com" }
     end
-  end
-
-  # The form is on the landing page, which is behind early access: so is what the form sends.
-  test "behind early access a stranger leaves none" do
-    with_early_access do
-      assert_no_difference -> { InviteRequest.count } do
-        post invite_requests_path, params: { email_address: "someone@example.com" }
-        assert_redirected_to new_early_access_path
-
-        post invite_requests_path, params: { email_address: "someone@example.com" }, as: :json
-        assert_response :forbidden
-      end
-    end
+    assert_redirected_to welcome_url
   end
 
   test "a browser too old for the instrument leaves an address all the same" do
-    with_early_access do
-      let_in_by_early_access
-
-      TOO_OLD_FOR_THE_INSTRUMENT.each_with_index do |(name, user_agent), index|
-        assert_difference -> { InviteRequest.count }, +1, name do
-          post invite_requests_path, params: { email_address: "someone#{index}@example.com" }, headers: { "User-Agent" => user_agent }
-        end
-        assert_redirected_to welcome_url
+    TOO_OLD_FOR_THE_INSTRUMENT.each_with_index do |(name, user_agent), index|
+      assert_difference -> { InviteRequest.count }, +1, name do
+        post invite_requests_path, params: { email_address: "someone#{index}@example.com" }, headers: { "User-Agent" => user_agent }
       end
+      assert_redirected_to welcome_url
     end
   end
 
   test "they are thanked on the page they asked from" do
-    with_early_access do
-      let_in_by_early_access
+    post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => welcome_url }
+    assert_redirected_to welcome_url
 
-      post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => welcome_url }
-      assert_redirected_to welcome_url
-
-      follow_redirect!
-      assert_equal "welcome/show", inertia_props["component"]
-      assert_equal InviteRequestsController::THANKS, inertia_props["flash"]["notice"]
-    end
+    follow_redirect!
+    assert_equal "welcome/show", inertia_props["component"]
+    assert_equal InviteRequestsController::THANKS, inertia_props["flash"]["notice"]
   end
 
   test "asking twice is asking once, and is thanked the same" do

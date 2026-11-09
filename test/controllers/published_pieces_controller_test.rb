@@ -69,60 +69,37 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ piece ], PublishedPiece.all.to_a
   end
 
-  test "with early access on, a browser that was not let in is told so as JSON, as at the account's other endpoints" do
-    piece = publish
-    sign_out
-
-    with_early_access do
-      [ -> { get published_pieces_path, headers: FETCHED },
-        -> { post published_pieces_path, params: form(uid: OTHER_UID), headers: FETCHED },
-        -> { put audio_published_piece_path(OTHER_UID, offset: 0), params: MP3, headers: OCTETS.merge(FETCHED) },
-        -> { put piece_published_piece_path(OTHER_UID, offset: 0), params: AMBIENT, headers: OCTETS.merge(FETCHED) },
-        -> { delete published_piece_path(UID), headers: FETCHED }
-      ].each do |ask|
-        ask.call
-
-        assert_response :forbidden
-        assert_equal({ "error" => EarlyAccessGate::LOCKED }, response.parsed_body)
-      end
-    end
-
-    assert_equal [ piece ], PublishedPiece.all.to_a
-  end
-
-  test "the desktop app's token publishes as the cookie does: past early access and the forgery check, with no cookie" do
+  test "the desktop app's token publishes as the cookie does: past the forgery check, with no cookie" do
     sign_out
     post device_path, params: { email_address: @user.email_address, password: "password" }, as: :json
     device = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }
     cookies.delete("session_id")
 
-    with_early_access do
-      with_forgery_protection do
-        post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG)), headers: device.merge(FETCHED)
-        assert_response :created
-        assert_equal "receiving", response.parsed_body["status"]
+    with_forgery_protection do
+      post published_pieces_path, params: form(cover: jpeg, cover_small: jpeg(SMALL_JPEG)), headers: device.merge(FETCHED)
+      assert_response :created
+      assert_equal "receiving", response.parsed_body["status"]
 
-        put audio_published_piece_path(UID, offset: 0), params: MP3, headers: device.merge(OCTETS)
-        assert_response :success
-        assert_equal "published", response.parsed_body["status"]
+      put audio_published_piece_path(UID, offset: 0), params: MP3, headers: device.merge(OCTETS)
+      assert_response :success
+      assert_equal "published", response.parsed_body["status"]
 
-        get published_pieces_path, headers: device.merge(FETCHED)
-        assert_response :success
-        listed = response.parsed_body
-        assert_equal [ UID ], listed["pieces"].pluck("uid")
-        # Whole addresses, since the app is at none of the site's.
-        assert_equal public_pieces_url, listed["place"]
-        assert listed["pieces"].first["address"].start_with?("#{public_pieces_url}/"), listed["pieces"].first["address"]
+      get published_pieces_path, headers: device.merge(FETCHED)
+      assert_response :success
+      listed = response.parsed_body
+      assert_equal [ UID ], listed["pieces"].pluck("uid")
+      # Whole addresses, since the app is at none of the site's.
+      assert_equal public_pieces_url, listed["place"]
+      assert listed["pieces"].first["address"].start_with?("#{public_pieces_url}/"), listed["pieces"].first["address"]
 
-        # Without the token nothing of it is reached: no cookie was set on the way, so the forgery check stops it.
-        delete published_piece_path(UID), headers: FETCHED
-        assert_response :unprocessable_entity
-        assert_equal 1, PublishedPiece.count
+      # Without the token nothing of it is reached: no cookie was set on the way, so the forgery check stops it.
+      delete published_piece_path(UID), headers: FETCHED
+      assert_response :unprocessable_entity
+      assert_equal 1, PublishedPiece.count
 
-        delete published_piece_path(UID), headers: device.merge(FETCHED)
-        assert_response :success
-        assert_equal [], response.parsed_body["pieces"]
-      end
+      delete published_piece_path(UID), headers: device.merge(FETCHED)
+      assert_response :success
+      assert_equal [], response.parsed_body["pieces"]
     end
 
     assert_equal 0, PublishedPiece.count
@@ -134,31 +111,29 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     device = { "Authorization" => "Bearer #{response.parsed_body["token"]}" }
     cookies.delete("session_id")
 
-    with_early_access do
-      with_forgery_protection do
-        post published_pieces_path, params: form(AMBIENT, kind: "playable", audio_byte_size: MP3.bytesize), headers: device.merge(FETCHED)
-        assert_response :created
+    with_forgery_protection do
+      post published_pieces_path, params: form(AMBIENT, kind: "playable", audio_byte_size: MP3.bytesize), headers: device.merge(FETCHED)
+      assert_response :created
 
-        put piece_published_piece_path(UID, offset: 0), params: AMBIENT, headers: device.merge(OCTETS)
-        assert_response :success
-        assert_equal [ "receiving", AMBIENT.bytesize ], response.parsed_body.values_at("status", "bytes_received")
+      put piece_published_piece_path(UID, offset: 0), params: AMBIENT, headers: device.merge(OCTETS)
+      assert_response :success
+      assert_equal [ "receiving", AMBIENT.bytesize ], response.parsed_body.values_at("status", "bytes_received")
 
-        # The piece's own file is no more reached without the token than its audio is.
-        put audio_published_piece_path(UID, offset: 0), params: MP3, headers: OCTETS
-        assert_response :unprocessable_entity
+      # The piece's own file is no more reached without the token than its audio is.
+      put audio_published_piece_path(UID, offset: 0), params: MP3, headers: OCTETS
+      assert_response :unprocessable_entity
 
-        put audio_published_piece_path(UID, offset: 0), params: MP3, headers: device.merge(OCTETS)
-        assert_response :success
-        assert_equal [ "published", "playable", MP3.bytesize ], response.parsed_body.values_at("status", "kind", "audio_bytes_received")
+      put audio_published_piece_path(UID, offset: 0), params: MP3, headers: device.merge(OCTETS)
+      assert_response :success
+      assert_equal [ "published", "playable", MP3.bytesize ], response.parsed_body.values_at("status", "kind", "audio_bytes_received")
 
-        piece = PublishedPiece.sole
-        assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
+      piece = PublishedPiece.sole
+      assert_equal [ AMBIENT, MP3 ], [ File.binread(piece.path), File.binread(piece.audio_path) ]
 
-        delete published_piece_path(UID), headers: device.merge(FETCHED)
-        assert_response :success
-        assert_not File.exist?(piece.path)
-        assert_not File.exist?(piece.audio_path)
-      end
+      delete published_piece_path(UID), headers: device.merge(FETCHED)
+      assert_response :success
+      assert_not File.exist?(piece.path)
+      assert_not File.exist?(piece.audio_path)
     end
 
     assert_equal 0, PublishedPiece.count
@@ -920,24 +895,11 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "no-store", response.headers["Cache-Control"]
   end
 
-  test "behind early access a stranger who asks which pieces are theirs is told the site is locked, as the page that would ask is" do
-    publish
-    sign_out
-
-    with_early_access do
-      get mine_published_pieces_path, headers: FETCHED
-
-      assert_response :forbidden
-      assert_equal({ "error" => EarlyAccessGate::LOCKED }, response.parsed_body)
-    end
-  end
-
   test "a visitor with no account who asks which pieces are theirs is answered with none, is sent no cookie, and the answer is not to be kept" do
     publish
     sign_out
 
-    let_in = ->(&asked) { with_early_access { let_in_by_early_access && asked.call } }
-    [ ->(&asked) { asked.call }, let_in, method(:with_forgery_protection), method(:with_owner_only) ].each do |site|
+    [ ->(&asked) { asked.call }, method(:with_forgery_protection), method(:with_owner_only) ].each do |site|
       site.call do
         get mine_published_pieces_path, headers: FETCHED
 

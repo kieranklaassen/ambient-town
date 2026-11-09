@@ -180,18 +180,16 @@ class Agent::KeysControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "in early access a device reaches its account's key with the token alone, and a visitor reaches nothing" do
+  test "a device reaches its account's key with the token alone, and a visitor reaches nothing" do
     sign_out
 
-    with_early_access do
-      token = @user.sessions.create!.device_token
-      post agent_key_path, params: { api_key: KEY }, headers: bearer(token), as: :json
-      assert_response :created
+    token = @user.sessions.create!.device_token
+    post agent_key_path, params: { api_key: KEY }, headers: bearer(token), as: :json
+    assert_response :created
 
-      post agent_key_path, params: { api_key: ANOTHER }, as: :json
-      assert_response :forbidden
-      assert_equal KEY, @user.reload.agent_key.api_key
-    end
+    post agent_key_path, params: { api_key: ANOTHER }, as: :json
+    assert_response :unauthorized
+    assert_equal KEY, @user.reload.agent_key.api_key
   end
 
   test "the key is left out of the log" do

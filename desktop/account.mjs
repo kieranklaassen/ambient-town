@@ -35,7 +35,7 @@
 // this copy (`desktopUpdate`, the feed at `/desktop_update`). It says what
 // this copy is (the machine, when the copy was built and from which commit)
 // and nothing of the person. Signed in, the token goes with it as with any
-// request, since a site in early access offers a build to those it knows.
+// request, since a site that is its owner's alone answers its owner's alone.
 // Not on the page's list either: `updater.mjs` asks, and tells the page.
 //
 // And one request to that server is the page's own: the socket of the line

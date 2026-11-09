@@ -14,13 +14,9 @@ any of it: what they paint stays in their own browser. The one thing a
 visitor is shown is what an account published to the Square, which is there
 for anyone to hear ("The Square: published pieces, and the way back", below).
 Set `AMBIENT_OWNER_ONLY=true` in `.kamal/deploy.env` to put the login page in
-front of the instrument as well. While the site is in early access,
-`EARLY_ACCESS_PASSWORD` puts one password in front of all of it, the landing
-page, the Square and the radio included: a browser that has given it once is
-not asked again, and it is not an account. `MAC_APP_FOR_ANYONE=true` in
-`.kamal/deploy.env` hands the Mac app to anyone meanwhile: its download page
-and its files then ask for no password ("Early access", below). The image
-refuses to start without
+front of the instrument as well. Otherwise every page opens for anyone, the
+landing page, the Square, the radio and the Mac app's download among them
+("Open to anyone", below). The image refuses to start without
 `OWNER_PASSWORD`: the fallback password in `app/models/user.rb` is for
 development and is never used in production.
 
@@ -32,7 +28,6 @@ development and is never used in production.
 - A registry token (for GHCR: `write:packages`).
 - New Rails credentials, made once on your machine (next section).
 - The email address and password you will sign in with.
-- For early access: the one password you hand to the people you let in.
 - Optional: an Anthropic API key for the agent, and a SoundCloud app for uploading there.
 
 ## New credentials, once
@@ -80,7 +75,6 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `KAMAL_REGISTRY_PASSWORD` | A token that can push to and pull from the registry. |
 | `RAILS_MASTER_KEY` | Read from `config/master.key`, the one made under New credentials. |
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
-| `EARLY_ACCESS_PASSWORD` | Optional. One password in front of the whole site; unset, the site opens for anyone who has the address. |
 | `ANTHROPIC_API_KEY` | Optional. The server's key for the agent's chat, used for anyone signed in whose account keeps none of its own. Unset, each person pastes their own API key in the agent window (it is kept encrypted with their account, under keys derived from the Rails secret, so it needs nothing else set here). |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Optional. The key to the object store an account's audio is kept in, asked for only where `R2_BUCKET` is set in `.kamal/deploy.env` ("An object store for an account's audio", below). Unset, audio is kept on the volume. |
 | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that an upload to SoundCloud goes through; unset, the Export panel's Publish page says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
@@ -102,7 +96,6 @@ source .kamal/deploy.env
 set +a
 
 export OWNER_PASSWORD='the password you will sign in with'
-export EARLY_ACCESS_PASSWORD='the password that lets a visitor in'
 
 bin/kamal config
 bin/kamal setup
@@ -137,132 +130,40 @@ curl --fail --silent "https://ambient.town/up"
 curl --silent --output /dev/null --write-out "%{http_code}\n" "https://ambient.town/arrangements"
 ```
 
-The second prints `401`, or `302` to `/early-access/new` while
-`EARLY_ACCESS_PASSWORD` is set. Then open the page and sign in. With
+The second prints `401`. Then open the page and sign in. With
 `AMBIENT_OWNER_ONLY=true` the page itself answers with a redirect to
 `/session/new` until you have.
 
-## Early access
+## Open to anyone
 
-With `EARLY_ACCESS_PASSWORD` set, every page first asks for that one password
-at `/early-access/new`, and a browser that has given it keeps a cookie that
-lets it in from then on. `/up` answers without it, so deploys are unaffected.
-To change the password, export the new one and run `bin/kamal deploy`:
-everyone is asked again. To open the site, deploy with it unset.
+Every page of the site opens for anyone who has the address, with no code
+and no sign-in: the instrument at `/`, the landing page at `/welcome`, the
+Square (`/square`), the radio (`/radio`), the town (`/town`), the set player
+(`/player.html`), the window the instrument opens for its picture
+(`/screen.html`), and the Mac app's page at `/download` with its files. What
+the server keeps for an account (saved sessions, the library, the agent,
+publishing) still takes a sign-in, and accounts are still made only by
+invitation ("Sharing: other accounts, and the way back", below). With
+`AMBIENT_OWNER_ONLY=true` the sign-in stands in front of every page instead.
 
-Every page means the front door too. At `/`, and at every other address a
-browser can open, one without the cookie is sent to `/early-access/new`, and
-that page is all it is shown of the site: the name, a field for the password
-and the way to sign in. It says nothing of what the instrument is, and has no
-picture, sound or description in its head for a link's preview to show. The
-landing page is behind the password with the rest, at `/welcome`, and so are
-the Square (`/square`), the radio (`/radio`), the town (`/town`), the set
-player (`/player.html`) and the window the instrument opens for its picture
-(`/screen.html`). Once let in, `/` is the instrument. The password
-leads back to the page that was asked for, so someone sent a link to a piece
-on the Square gives the password and lands on that piece. The page that asks
-is the instrument's own and needs a browser the instrument runs in: one too
-old for it is told so there, and so reads nothing of the site while the
-password is set, the landing page and the Square included.
+Until November 2026 the site sat behind one early access code
+(`EARLY_ACCESS_PASSWORD`). The app no longer reads it: a server that still
+has it set asks for nothing, so the line for it in `.kamal/secrets` can go.
+`MAC_APP_FOR_ANYONE`, which opened the download while the code stood, is gone
+with it. An address someone kept of the page that asked for the code,
+`/early-access/new`, leads to the front door. An invite link from then, the
+site's address with the code after `#code=`, opens the page it names, and the
+page takes the code out of the address bar so the browser keeps no copy of it
+(`app/frontend/lib/invite-link.ts`). A copy of the Mac app that was handed an
+update address with a `pass=` in it is answered at that address as at any
+other: the pass is no longer read.
 
-What still answers without the password is what someone uses who has none:
-the sign-in page and the page that accepts an invitation (below), `/up`, and
-what the Mac app asks with no browser behind it (its own sign-in at
-`/device`, and `/desktop_update`, below). The build's own files in `public/`
-(the scripts, stylesheets, pictures and sounds under `/vite/`, by the names
-the build gave them, and the icons) are sent by Thruster before the app is
-asked, so they answer too: nothing links to them from a page a stranger is
-shown, and none has a name that can be guessed but the icons. The picture a
-link's preview shows, `/welcome.jpg`, is not one of them: the app answers it
-from `lib/pictures/`, behind the password with the pages that name it.
+The landing page and its form answer any browser, and whatever reads a link
+to make a preview of it, and so do the Square's pages and files and the
+radio. Every other page still answers a browser too old for the instrument
+with `406` (Safari before 17.2, Chrome before 120, Firefox before 121).
 
-The radio's own address (`radio.` before the site's host name) keeps no
-cookie of the site's, so while the password is set its front page sends the
-browser to `/radio` at the site's own host, which plays for one that has been
-let in and asks the others.
-
-**An invite link** saves a visitor the typing: the site's address with the
-password after a `#`, as `https://ambient.town/#code=the-password`. The front
-door sends the browser on to the page that asks for the password, the browser
-carries what follows the `#` with it, and that page reads it, takes it out of
-the address bar and gives it for the visitor, who lands in the instrument
-without pressing anything. It works the same pasted over a page of the site
-that is already open. What follows a `#` is sent to no server, so the
-password is in none of the site's logs on the way (kamal-proxy and Thruster
-write a query whole, which is why it is not one).
-
-**A link to any other page** is the same ending on that page's address. The
-link to the Mac app is `https://ambient.town/download#code=the-password`:
-the visitor is let in and lands on that page, with its Download button. A
-link to a piece is `https://ambient.town/square/the-piece#code=the-password`,
-and the radio's is `https://ambient.town/radio#code=the-password`. With
-`MAC_APP_FOR_ANYONE=true` the download page asks for no password, so
-`https://ambient.town/download` is the whole link, and a password after it
-is dropped and lets nobody in.
-
-To make a link, write the password as `encodeURIComponent` does, a space as
-`%20`: in a browser's console, `'https://ambient.town/#code=' +
-encodeURIComponent('the password')`. A password of letters, digits, `-` and
-`_` goes in as it is. Where the password ends in a mark such as `!`, `.` or
-`)`, write that last mark as its escape (`%21`, `%2E`, `%29`): chat and mail
-programs often leave a closing mark out of a link, and the visitor would be
-told the password is wrong.
-
-The link is the password: whoever has it is let in. The page takes it out of
-its own address, but a visitor's browser may keep the link as it was opened
-in its history, and a mail program that rewrites links is handed all of it.
-A change of the password ends every link made with the old one: its visitor
-is shown the field with the old password in it and told it is wrong.
-
-A try made by a link is counted apart from the ten in three minutes a
-visitor may type, and has ten of its own for each network address, so a link
-on some other site cannot use a visitor's own tries up. That is twenty in
-three minutes in all, right or wrong. Where a room of people on one
-connection open the link together, the eleventh is told to try again later:
-the password is in their field, and the button under it is a try of their
-own. The code is in `app/frontend/lib/invite-link.ts`.
-
-A person with an account never needs that password. The page that accepts an
-invitation (`/join`) and the sign-in page answer without it, a signed-in
-browser is let through, and a change of the password does not ask a signed-in
-browser again ("Sharing: other accounts, and the way back", below).
-
-The Square is behind that password with the rest: its list at `/square`, each
-piece's page, its audio and, for a playable piece, the piece's own file, and
-its covers (`docs/publishing.md`). None of them asks for a sign-in, and to a
-browser that has been let in they are sent with no cookie. A piece that was
-published is heard by whoever has the password or an account, and by nobody
-else, until the site is opened. With `AMBIENT_OWNER_ONLY=true` the sign-in
-stands in front of it as well.
-
-The Mac app is behind that password with the rest, until
-`MAC_APP_FOR_ANYONE=true` is set in `.kamal/deploy.env` and deployed. Then
-`/download`, the disk image and the archive the app updates itself from
-answer without it. Everything else stays behind the password, the landing
-page among it: where its marks are explained, "In the Mac app" is followed by
-a link to `/download` once a disk image is published, for whoever reads the
-page. Any other value, or none, is off, which is how it was before there
-was a switch. With `AMBIENT_OWNER_ONLY=true` it opens nothing.
-
-What a copy of the Mac app asks to find out whether there is a newer build,
-`/desktop_update`, answers without the password in either case, and with no
-sign-in: it says that there is a newer build and where the page is that
-offers it. Where the file is, it says only to a copy that could download it:
-one that is signed in, or any copy where the app is for anyone
-(`docs/desktop-download.md`). With `AMBIENT_OWNER_ONLY=true` it is behind the
-password and the sign-in with everything else.
-
-The landing page and its form answer any browser that has been let in, and so
-do the Square's pages and files. Where no password is set they answer
-whatever reads a link to make a preview of it too; with one set, a preview is
-sent to the page that asks for the password and has nothing to show. Every
-other page still answers a browser too old for the instrument with `406`
-(Safari before 17.2, Chrome before 120, Firefox before 121), the page that
-asks for the password among them.
-
-The landing page takes an email address from whoever wants an invite, which
-while the password is set is someone who has been let in already: a stranger
-has nowhere to leave one.
+The landing page takes an email address from whoever wants an account.
 
 A visitor can hear the piece in the picture, and one phrase through eight of
 the effects. Those are sound files the instrument rendered beforehand
@@ -374,9 +275,8 @@ is published, and a second file of either kind for as long as a new one is
 arriving. Nothing is set up for it:
 the table comes with the migrations, the page says there is nothing to
 download until a build is published from the Mac it was made on
-(`npm run desktop:publish`, `docs/desktop-download.md`), and it is behind
-early access with the rest unless `MAC_APP_FOR_ANYONE=true` ("Early access",
-above). A build the disk has no room for, with 500 MB to
+(`npm run desktop:publish`, `docs/desktop-download.md`), and it opens for
+anyone ("Open to anyone", above). A build the disk has no room for, with 500 MB to
 spare, is refused before a byte of it is sent. kamal-proxy keeps a copy of
 what comes in while it passes: 8 MB at a time for a build, a whole recording
 for an upload of one. It keeps none of what goes out (`buffering` in
@@ -418,10 +318,9 @@ hand. Between that command and the rollback the newer build is still the one
 running, without the column it asks for: the instrument's page, `/download`
 and `/desktop_update` answer 500 until the rollback has gone through, and so
 does `/welcome`, since the page asks where the app is. `/up` still answers
-200 (the deploy rehearsal of 2026-10-12). So does the page that asks for the
-early access code, which asks nothing of that table, and a build's own file
-at `/desktop_builds/<id>`, which is named by its kind, would answer 500 with
-the rest (both read from the code, neither rehearsed). So the two are run one
+200 (the deploy rehearsal of 2026-10-12). A build's own file at
+`/desktop_builds/<id>`, which is named by its kind, would answer 500 with the
+rest (read from the code, not rehearsed). So the two are run one
 straight after the other. That migration is the newest, so the last resorts further down, which
 step a schema back from its newest migration, begin with this step. None of
 this has been run against a deployed site.
@@ -798,10 +697,8 @@ the same way, as a zip, and the script that plays it is one of the build's
 own files, sent like any other. The numbers are constants at the head of
 `app/models/published_piece.rb`.
 
-**Who is shown it.** Anyone, with no sign-in, where the site asks for no
-early access password. While it asks for one the Square is behind it with
-the rest of the site ("Early access", above). With `AMBIENT_OWNER_ONLY=true`
-it opens for the owner alone.
+**Who is shown it.** Anyone, with no sign-in ("Open to anyone", above). With
+`AMBIENT_OWNER_ONLY=true` it opens for the owner alone.
 
 **Taking a piece down.** Its account does that from the panel. From the
 console the owner takes down any account's piece in one line, by the last

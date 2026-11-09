@@ -62,18 +62,6 @@ describe('the download page', () => {
     expect(screen.queryByTestId('download-updates')).toBeNull()
   })
 
-  // Where the early access code stands in front of the app, the archive is handed to a copy
-  // that is signed in, and a copy that is not is only told where the newer build is.
-  it('says that a copy puts a newer build in while it is signed in, where that is so', () => {
-    render(<Download build={{ ...BUILD, notarized: true, updates: 'signed_in' }} owner={false} />)
-
-    const said = screen.getByTestId('download-updates').textContent
-    expect(said).toContain('looks for a newer version by itself.')
-    expect(said).toContain('Signed in to your account, it puts it in when you next quit.')
-    expect(said).toContain('Signed out, it says where the newer one is.')
-    expect(screen.getAllByTestId('download-updates')).toHaveLength(1)
-  })
-
   // A build Apple has checked on a site with no update archive opens without a word from
   // the Mac, and has nothing to update from.
   it('says nothing of updates for a build Apple has checked that has nothing to update from', () => {

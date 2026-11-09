@@ -38,43 +38,6 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
     assert_select "meta[property='og:url'][content=?]", "http://#{RADIO}/"
   end
 
-  # The password is given at the site's own address, and what a browser keeps of it is kept
-  # for that address: at the radio's own no browser has it, one that was let in included.
-  test "behind early access the front page there leads to the radio's page at the site, where the password is given and kept" do
-    with_early_access do
-      host! SITE
-      let_in_by_early_access
-      host! RADIO
-
-      get "/"
-      assert_response :found
-      assert_equal "http://#{SITE}/radio", response.location
-      assert_nil response.headers["Set-Cookie"]
-
-      follow_redirect!
-      assert_equal "radio/show", inertia_props["component"]
-    end
-
-    reset!
-    host! RADIO
-
-    with_early_access do
-      get "/radio"
-      assert_redirected_to "http://#{RADIO}/"
-      follow_redirect!
-      assert_equal "http://#{SITE}/radio", response.location
-
-      follow_redirect!
-      assert_equal "http://#{SITE}/early-access/new", response.location
-
-      post "http://#{SITE}/early-access", params: { password: "let me in" }
-      assert_equal "http://#{SITE}/radio", response.location
-
-      follow_redirect!
-      assert_equal "radio/show", inertia_props["component"]
-    end
-  end
-
   test "the page asks for its list, the audio and the covers where it stands, and is sent to the site for the rest" do
     get "/"
 
@@ -136,24 +99,6 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
 
     get "/up"
     assert_response :success
-  end
-
-  test "behind early access none of that is answered there but the health check" do
-    played = publish_playable
-
-    with_early_access do
-      get "/radio/pieces", headers: { "Accept" => "application/json" }
-      assert_response :forbidden
-
-      [ "/square/#{@piece.slug}/audio", "/square/#{@piece.slug}/cover", "/square/#{@piece.slug}/cover-small",
-        "/square/#{played.slug}/piece" ].each do |address|
-        get address
-        assert_redirected_to "http://#{RADIO}/early-access/new", address
-      end
-
-      get "/up"
-      assert_response :success
-    end
   end
 
   test "the page's address at the site is sent to the front page there, and the front page is written one way" do

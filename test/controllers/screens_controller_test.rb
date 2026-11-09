@@ -3,8 +3,6 @@ require "test_helper"
 # The picture of a piece in a window of its own: a page of the static build (standalone/),
 # served by the site where the instrument opens it.
 class ScreensControllerTest < ActionDispatch::IntegrationTest
-  PASSWORD = "let me in"
-
   test "the screen is the static build's page, with the script the site's own build made of it" do
     get screen_path
 
@@ -31,26 +29,9 @@ class ScreensControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a stranger is not given it: it is behind early access, as the instrument is" do
-    with_early_access do
-      get screen_path
-      assert_redirected_to new_early_access_path
-
-      post early_access_path, params: { password: PASSWORD }
-      assert_redirected_to screen_url
-
-      follow_redirect!
-      assert_response :success
-    end
-  end
-
-  test "a browser that has been let in is given it" do
-    with_early_access do
-      let_in_by_early_access
-
-      get screen_path
-      assert_response :success
-    end
+  test "anyone is given it" do
+    get screen_path
+    assert_response :success
   end
 
   test "it is isolated as the instrument is, so the two are let speak to each other" do
@@ -66,26 +47,13 @@ class ScreensControllerTest < ActionDispatch::IntegrationTest
       get screen_path
       assert_response :success
       assert_nil response.headers["Set-Cookie"]
-
-      with_early_access do
-        let_in_by_early_access
-
-        get screen_path
-        assert_response :success
-        assert_nil response.headers["Set-Cookie"]
-      end
     end
   end
 
-  test "an owner-only site keeps it behind the code and the sign-in" do
+  test "an owner-only site keeps it behind the sign-in" do
     with_owner_only do
       get screen_path
       assert_redirected_to new_session_path
-
-      with_early_access do
-        get screen_path
-        assert_redirected_to new_early_access_path
-      end
     end
   end
 

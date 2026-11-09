@@ -1,8 +1,6 @@
 # The picture a link's preview shows of the site: the landing page, the Square and the radio
 # name it in their heads (layouts/welcome, public_pieces and radio). It is answered here, at
-# the address it had as a file of the build's, so that it is behind early access with the
-# pages that name it: a file in public/ is sent by the server in front before the app is
-# asked, to anyone.
+# the address it had as a file of the build's.
 class WelcomePicturesController < ApplicationController
   include ServerInFront
 

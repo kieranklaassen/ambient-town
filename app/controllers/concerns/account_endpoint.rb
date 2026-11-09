@@ -25,6 +25,12 @@ module AccountEndpoint
       render json: { error: message }, status: status
     end
 
+    # A device whose token has ended is told what a signed-out device is told anywhere else:
+    # it has no page to reload, so the app signs its person out and they sign in again.
+    def request_device_sign_in
+      render_error SIGN_IN, :unauthorized
+    end
+
     # Keeps the audio that was sent for a uid, and answers the uid. Audio that is there
     # under the uid already is left as it is. `created` is the status of an upload that made
     # the row, for an answer that is to say so.

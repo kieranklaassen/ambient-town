@@ -40,28 +40,15 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "identity", response.headers["Content-Encoding"]
   end
 
-  test "the file is behind early access, and the password leads to the page that offers it" do
+  test "with the login page in front of everything, both files need the sign-in too" do
     build = publish_build
-
-    with_early_access do
-      get desktop_build_path(build)
-      assert_redirected_to new_early_access_path
-
-      post early_access_path, params: { password: "let me in" }
-      assert_redirected_to download_url
-
-      get desktop_build_path(build)
-      assert_response :success
-      assert_equal IMAGE, response.body
-    end
-  end
-
-  test "with the login page in front of everything, the file needs the sign-in too" do
-    build = publish_build
+    archive = publish_update
 
     with_owner_only do
-      get desktop_build_path(build)
-      assert_response :unauthorized
+      [ build, archive ].each do |each|
+        get desktop_build_path(each)
+        assert_response :unauthorized
+      end
 
       sign_in_as(@owner)
       get desktop_build_path(build)
@@ -96,135 +83,23 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "bytes", response.headers["Accept-Ranges"]
   end
 
-  # The app's updater has no code to give and sends no sign-in: it shows the pass the app was
-  # handed with the file's address (DesktopUpdatesController).
-  test "a pass for that very archive opens it without the code, and without a sign-in" do
-    archive = publish_update
-
-    with_early_access do
-      get desktop_build_path(archive)
-      assert_redirected_to new_early_access_path
-
-      get desktop_build_path(archive, pass: archive.pass)
-      assert_response :success
-      assert_equal ARCHIVE, response.body
-      assert_equal "application/zip", response.media_type
-      assert_nil response.headers["Set-Cookie"]
-
-      # The pass let this one request through, and no other: the browser was not let in.
-      get desktop_build_path(archive)
-      assert_redirected_to new_early_access_path
-    end
-  end
-
-  test "a pass opens the archive it names and no other file" do
-    image = publish_build
-    earlier = publish_update(OTHER_ARCHIVE)
-    replaced = earlier.pass
-    archive = publish_update
-
-    with_early_access do
-      get desktop_build_path(image, pass: archive.pass)
-      assert_redirected_to new_early_access_path
-
-      [ replaced, image.pass, archive.signed_id, "not a pass", "" ].each do |pass|
-        get desktop_build_path(archive, pass: pass)
-        assert_redirected_to new_early_access_path
-      end
-
-      get desktop_build_path(archive, pass: [ archive.pass ])
-      assert_redirected_to new_early_access_path
-    end
-  end
-
-  test "a pass that has ended opens nothing" do
-    archive = publish_update
-    pass = archive.pass
-
-    with_early_access do
-      travel 59.minutes
-      get desktop_build_path(archive, pass: pass)
-      assert_response :success
-
-      travel 2.minutes
-      get desktop_build_path(archive, pass: pass)
-      assert_redirected_to new_early_access_path
-    end
-  end
-
-  test "a pass for an archive that was replaced leads to the page, behind the code as before" do
-    earlier = publish_update(OTHER_ARCHIVE)
-    pass = earlier.pass
-    publish_update
-
-    get desktop_build_path(earlier, pass: pass)
-    assert_redirected_to download_path
-
-    with_early_access do
-      get desktop_build_path(earlier, pass: pass)
-      assert_redirected_to new_early_access_path
-    end
-  end
-
-  test "with the login page in front of everything, a pass opens nothing without the sign-in" do
-    archive = publish_update
-
-    with_owner_only do
-      get desktop_build_path(archive, pass: archive.pass)
-      assert_response :unauthorized
-
-      with_early_access do
-        get desktop_build_path(archive, pass: archive.pass)
-        assert_redirected_to new_early_access_path
-      end
-
-      sign_in_as(@owner)
-      get desktop_build_path(archive, pass: archive.pass)
-      assert_response :success
-    end
-  end
-
-  test "where the Mac app is for anyone, both files are handed over without the code" do
+  test "both files are handed to anyone with no sign-in, and sending one is still the owner's" do
     image, archive = publish_build, publish_update
 
-    with_early_access do
-      get desktop_build_path(image)
-      assert_redirected_to new_early_access_path
+    get desktop_build_path(image)
+    assert_response :success
+    assert_equal IMAGE, response.body
+    assert_equal "application/x-apple-diskimage", response.media_type
 
-      with_mac_app_for_anyone do
-        get desktop_build_path(image)
-        assert_response :success
-        assert_equal IMAGE, response.body
-        assert_equal "application/x-apple-diskimage", response.media_type
+    get desktop_build_path(archive)
+    assert_response :success
+    assert_equal ARCHIVE, response.body
 
-        get desktop_build_path(archive)
-        assert_response :success
-        assert_equal ARCHIVE, response.body
+    assert_nil response.headers["Set-Cookie"]
 
-        # Only the files are for anyone. Sending one is still the owner's.
-        post desktop_builds_path, params: announcement(OTHER_IMAGE), as: :json
-        assert_response :forbidden
-        assert_equal EarlyAccessGate::LOCKED, response.parsed_body["error"]
-      end
-    end
-  end
-
-  test "the Mac app is for nobody else on a site that is its owner's alone, whatever the switch says" do
-    image, archive = publish_build, publish_update
-
-    with_owner_only do
-      with_mac_app_for_anyone do
-        [ image, archive ].each do |build|
-          get desktop_build_path(build)
-          assert_response :unauthorized
-        end
-
-        with_early_access do
-          get desktop_build_path(image)
-          assert_redirected_to new_early_access_path
-        end
-      end
-    end
+    post desktop_builds_path, params: announcement(OTHER_IMAGE), as: :json
+    assert_response :unauthorized
+    assert_equal 2, DesktopBuild.count
   end
 
   test "a build that is still arriving, or was replaced, leads to the page" do
@@ -386,13 +261,6 @@ class DesktopBuildsControllerTest < ActionDispatch::IntegrationTest
     assert_match(/developer-id, ad-hoc or none/, response.parsed_body["error"])
 
     assert_equal 0, DesktopBuild.count
-  end
-
-  test "announcing with early access on needs no password from the owner's machine" do
-    with_early_access do
-      post desktop_builds_path, params: announcement, headers: bearer(device_token), as: :json
-      assert_response :created
-    end
   end
 
   test "an announcement with something wrong in it is refused in words" do

@@ -1,20 +1,16 @@
 # The desktop app's files: the disk image a person downloads, and the update archive a copy
-# of the app fetches to put a newer build in. Anyone past early access is handed a published
-# one. So is anyone at all where the app is for anyone (MacAppForAnyone), and so is whoever
-# shows a pass for that very file, which is how the app's own updater comes by the archive
-# (DesktopUpdatesController). The owner's machine sends a new one (`npm run desktop:publish`):
+# of the app fetches to put a newer build in (DesktopUpdatesController). Anyone is handed a
+# published one. The owner's machine sends a new one (`npm run desktop:publish`):
 # it announces the file with a small form and puts the bytes after it in slices, each at its
 # byte offset.
 class DesktopBuildsController < ApplicationController
   include AccountEndpoint
-  include MacAppForAnyone
 
   OWNER_ONLY = "Only the owner's account can publish the app."
   NOT_THE_FILE = "The bytes that arrived are not the file that was announced, so the server has thrown them away. Publish it again."
   NO_LENGTH = "A slice is sent with its length, and is #{DesktopBuild::SLICE_LIMIT / 1.megabyte} MB at most."
 
   wrap_parameters false
-  allow_without_early_access if: :download_without_the_code?
   allow_unauthenticated_access if: :download_for_anyone?
   before_action :require_owner, only: %i[ create file ]
   before_action :set_build, only: :file
@@ -74,18 +70,6 @@ class DesktopBuildsController < ApplicationController
       action_name == "show" && !owner_only?
     end
 
-    # The early access code is not asked of anyone where the app is for anyone, nor of
-    # whoever shows a pass for the very file they ask for: the app's updater has no code to
-    # give and sends no sign-in. Neither opens a site that is its owner's alone.
-    def download_without_the_code?
-      download_for_anyone? && (mac_app_for_anyone? || pass_for_this_file?)
-    end
-
-    # A pass names one update archive, and opens the address of that one alone.
-    def pass_for_this_file?
-      DesktopBuild.for_pass(params[:pass])&.to_param == params[:id]
-    end
-
     def require_owner
       render_error OWNER_ONLY, :forbidden unless Current.user.owner?
     end
@@ -100,11 +84,5 @@ class DesktopBuildsController < ApplicationController
 
     def summary(build)
       build.summary.merge(url: desktop_build_path(build))
-    end
-
-    # Someone who follows a link to the file before they have given the password is brought
-    # to the page that offers it, not handed a download from the page that asked.
-    def after_early_access_url
-      download_url
     end
 end

@@ -22,11 +22,6 @@ class DesktopBuild < ApplicationRecord
   # built it alone, or not at all.
   SIGNED = %w[ developer-id ad-hoc none ].freeze
 
-  # What a pass is signed for, so that no other signed id of a build passes for one, and how
-  # long it is good for: the app asks for a new one each time it looks.
-  PASS = :update_pass
-  PASS_LASTS = 1.hour
-
   # What the app's own updater shows a newer build under.
   APP = "Ambient Town"
 
@@ -77,12 +72,6 @@ class DesktopBuild < ApplicationRecord
     # The one a copy of the app updates itself from.
     def latest_update
       update_archives.published.order(:published_at, :id).last
-    end
-
-    # The update archive a pass names, or nil: for a pass that was not made here, one that
-    # has ended, and one whose archive has since been replaced.
-    def for_pass(pass)
-      update_archives.published.find_signed(pass, purpose: PASS) if pass.is_a?(String)
     end
 
     # The build these attributes announce. A file is known by its SHA-256, so one announced
@@ -209,18 +198,6 @@ class DesktopBuild < ApplicationRecord
   # Where either number is not known, nothing is held back.
   def held_back?
     StationCompat.earlier_than?(compat)
-  end
-
-  # A signed name for this update archive, good for an hour. Whoever shows it is handed the
-  # file without the early access code or a sign-in: it is how the app's updater, which
-  # sends neither, fetches what the app itself was told of (DesktopUpdatesController).
-  def pass
-    signed_id(purpose: PASS, expires_in: PASS_LASTS)
-  end
-
-  # Whether that is a pass for this very build.
-  def passed_by?(pass)
-    self.class.for_pass(pass) == self
   end
 
   # Writes a slice where it belongs and counts it. A slice is taken only where the server's

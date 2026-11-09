@@ -1,7 +1,7 @@
 # A page of the static build (standalone/), served by the site: its markup as it stands there,
 # with the script the site's own build made of it in place of the one the static build names.
 # Such a page is the same for everyone and keeps nothing, so it asks for no sign-in and is
-# sent with no cookie. It is behind early access with the rest of the site.
+# sent with no cookie.
 module StandalonePage
   extend ActiveSupport::Concern
 
@@ -22,12 +22,6 @@ module StandalonePage
     # the wrong place. It is sent to the page's own, with what it was asked with.
     def keep_to_one_address
       redirect_to request.fullpath unless request.original_fullpath == request.fullpath
-    end
-
-    # Someone sent a link to such a page is brought back to it by the code, with what the
-    # address asked of the page (the town alone in a frame, say).
-    def after_early_access_url
-      request.url
     end
 
     def render_standalone(page, entrypoint:)

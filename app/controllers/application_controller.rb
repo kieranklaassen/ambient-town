@@ -1,5 +1,4 @@
 class ApplicationController < ActionController::Base
-  include EarlyAccessGate
   include Authentication
   # Only allow modern browsers supporting webp images, web push, badges, import maps, CSS nesting, and CSS :has.
   # The instrument needs them. What stands in front of it for anyone to read does not, and says so.

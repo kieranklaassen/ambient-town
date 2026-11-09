@@ -87,7 +87,7 @@ export function fakeServer({ signedIn = true, shares = false }: { signedIn?: boo
     shares,
     /** Who the page is answered as. */
     who: 'me' as FakePerson,
-    /** Set, every request of the page is refused with it, as the early-access gate refuses a browser without its pass. */
+    /** Set, every request of the page is refused with it, as a site that is its owner's alone refuses another account. */
     gate: null as string | null,
   }
   const calls: string[] = []

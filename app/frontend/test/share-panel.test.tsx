@@ -909,11 +909,13 @@ describe('a share that ended, with the piece on the field', () => {
     const account = fakeServer({ shares: true })
     const { page } = await onMyField(account)
     act(() => page.arrangement.commit([stroke('a'), stroke('mine')], 'Paint'))
-    account.state.gate = 'Enter the code for early access first.'
+    account.state.gate = "This site is set to be its owner's alone, so no other account signs in here."
 
     fireEvent.click(screen.getByTestId('session-save'))
     await waitFor(() =>
-      expect(screen.getByTestId('session-error').textContent).toBe('Enter the code for early access first.'),
+      expect(screen.getByTestId('session-error').textContent).toBe(
+        "This site is set to be its owner's alone, so no other account signs in here.",
+      ),
     )
     expect(screen.queryByTestId('share-ended-note')).toBeNull()
     expect(page.sessions.current).toMatchObject({ shared: { by: 'Robin' }, edited: true })

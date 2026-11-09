@@ -1,5 +1,5 @@
 import { createInertiaApp } from '@inertiajs/react'
-import { takeCodeFromAddress } from '../lib/invite-link'
+import { dropCodeFromAddress } from '../lib/invite-link'
 import { pages } from '../pages/public-pieces/pages'
 
 // The entry of the public place for published pieces. It carries those pages and nothing of
@@ -7,10 +7,9 @@ import { pages } from '../pages/public-pieces/pages'
 // answer that names any other page is one for another entry and its stylesheet, so the
 // browser loads that address whole.
 //
-// An invite link that names one of these pages opens it, for a browser that was let in
-// before, with the code still after its #. It is taken out of the address before Inertia
-// starts (lib/invite-link.ts).
-takeCodeFromAddress()
+// An old invite link carries the early access code after its #, which is taken out of the
+// address before Inertia starts (lib/invite-link.ts).
+dropCodeFromAddress()
 
 void createInertiaApp({
   strictMode: true,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The two entries a visitor's browser starts a page with, opened by an invite link.
+// The entries a visitor's browser starts a page with, opened by an old invite link.
 //
 // Inertia keeps the address it is started on and writes it into the browser's history, so
 // each entry has to have the code out of the address before it starts Inertia. Here Inertia's
@@ -28,17 +28,17 @@ beforeEach(() => {
 })
 
 it('the landing page’s entry has the code out of the address before it starts Inertia', async () => {
-  window.history.replaceState(null, '', '/#code=a-code')
+  window.history.replaceState(null, '', '/welcome#code=a-code')
 
   await import('@/entrypoints/welcome')
 
-  expect(started.at).toEqual([`${SITE}/`])
+  expect(started.at).toEqual([`${SITE}/welcome`])
 })
 
 it('the instrument’s entry has the code out of the address before it starts Inertia', async () => {
-  window.history.replaceState(null, '', '/early-access/new#code=a-code')
+  window.history.replaceState(null, '', '/#code=a-code')
 
   await import('@/entrypoints/inertia')
 
-  expect(started.at).toEqual([`${SITE}/early-access/new`])
+  expect(started.at).toEqual([`${SITE}/`])
 })

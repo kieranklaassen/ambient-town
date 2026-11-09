@@ -425,8 +425,8 @@ describe('the Rails app, asked with fetch', () => {
       json(ended, 403),
       json(ended, 403),
       json(ended, 403),
-      // Early access, the Mac app's shell, and a person a piece is shared with who asks to delete it.
-      json({ error: 'Ambient Town is in early access. Reload the page and enter the password, or sign in at /session/new.' }, 403),
+      // A site that is its owner's alone, the Mac app's shell, and a person a piece is shared with who asks to delete it.
+      json({ error: "This site is set to be its owner's alone, so no other account signs in here." }, 403),
       json({ error: 'The app does not ask the account for that.' }, 403),
       json({ error: 'Only the person whose piece this is can do that.' }, 403),
     )
@@ -444,7 +444,7 @@ describe('the Rails app, asked with fetch', () => {
     }
 
     for (const [refused, said] of [
-      [await refusal(server.list()), /early access/],
+      [await refusal(server.list()), /owner's alone/],
       [await refusal(server.open(9)), /does not ask the account/],
       [await refusal(server.remove(9)), /Only the person whose piece this is/],
     ] as const) {

@@ -475,11 +475,11 @@ describe('a piece someone else shares with the account', () => {
     const account = fakeServer({ shares: true })
     const { page } = await onMyField(account)
     act(() => page.arrangement.commit([stroke('mine')], 'Paint'))
-    // The browser's early-access pass is gone: the gate answers in the share's place.
-    account.state.gate = 'Ambient Town is in early access. Enter your code to come in.'
+    // The site was made its owner's alone: it answers in the share's place.
+    account.state.gate = "This site is set to be its owner's alone, so no other account signs in here."
 
     expect((await refusal(() => page.sessions.save())).message).toBe(
-      'Ambient Town is in early access. Enter your code to come in.',
+      "This site is set to be its owner's alone, so no other account signs in here.",
     )
     expect(page.sessions.current).toMatchObject({ id: 1, shared: { by: 'Robin' }, edited: true })
     expect(page.sessions.ended).toBeNull()

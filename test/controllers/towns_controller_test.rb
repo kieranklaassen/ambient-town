@@ -3,8 +3,6 @@ require "test_helper"
 # The town demo and the set player it holds in a frame: two pages of the static build
 # (standalone/), served by the site.
 class TownsControllerTest < ActionDispatch::IntegrationTest
-  PASSWORD = "let me in"
-
   test "the town is the static build's page, with the script the site's own build made of it" do
     get town_path
 
@@ -58,37 +56,10 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
     assert_select "header a[href=?][target=_blank][rel=noopener]", "https://ambient.town/", text: "Ambient Town"
   end
 
-  test "a stranger is given neither: they are behind early access, as the landing page that frames the town is" do
-    with_early_access do
-      [ town_path, player_path, "#{town_path}?frame&play" ].each do |path|
-        get path
-        assert_redirected_to new_early_access_path, path
-      end
-    end
-  end
-
-  test "the password leads a stranger back to the one they asked for, with what the address asked of it" do
-    [ town_url, player_url, "#{town_url}?frame&play" ].each do |address|
-      with_early_access do
-        get address
-        post early_access_path, params: { password: PASSWORD }
-        assert_redirected_to address
-
-        follow_redirect!
-        assert_response :success, address
-      end
-      reset!
-    end
-  end
-
-  test "a browser that has been let in is given both, and the town in a frame as the landing page asks for it" do
-    with_early_access do
-      let_in_by_early_access
-
-      [ town_path, player_path, "#{town_path}?frame&play" ].each do |path|
-        get path
-        assert_response :success, path
-      end
+  test "anyone is given both, and the town in a frame as the landing page asks for it" do
+    [ town_path, player_path, "#{town_path}?frame&play" ].each do |path|
+      get path
+      assert_response :success, path
     end
   end
 
@@ -109,29 +80,14 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
         assert_response :success, path
         assert_nil response.headers["Set-Cookie"], path
       end
-
-      with_early_access do
-        let_in_by_early_access
-
-        [ town_path, player_path ].each do |path|
-          get path
-          assert_response :success, path
-          assert_nil response.headers["Set-Cookie"], path
-        end
-      end
     end
   end
 
-  test "an owner-only site keeps both behind the code and the sign-in" do
+  test "an owner-only site keeps both behind the sign-in" do
     with_owner_only do
       [ town_path, player_path ].each do |path|
         get path
         assert_redirected_to new_session_path, path
-      end
-
-      with_early_access do
-        get town_path
-        assert_redirected_to new_early_access_path
       end
     end
   end

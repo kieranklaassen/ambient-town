@@ -4,36 +4,10 @@ require "test_helpers/desktop_build_test_helper"
 class WelcomesControllerTest < ActionDispatch::IntegrationTest
   include DesktopBuildTestHelper
 
-  PASSWORD = "let me in"
   # What the process that renders on the server hands back, as the test's stand-in says it.
   RENDERED = %(<div id="app" data-server-rendered="true">rendered on the server</div>)
   # What it adds for a page that was handed the way to the Mac app, as the page itself does.
   WAY_TO_THE_MAC_APP = %(<a href="/download">Download it</a>)
-
-  test "a stranger is not shown the landing page: it is behind the password with the rest, at the front door and at its own address" do
-    with_early_access do
-      [ root_path, welcome_path ].each do |path|
-        get path
-
-        assert_redirected_to new_early_access_path, path
-        assert_not_includes response.body, "welcome/show", path
-      end
-    end
-  end
-
-  test "the password given by someone who was sent a link to the landing page leads back to it" do
-    with_early_access do
-      get welcome_path
-      assert_redirected_to new_early_access_path
-
-      post early_access_path, params: { password: PASSWORD }
-      assert_redirected_to welcome_url
-
-      follow_redirect!
-      assert_response :success
-      assert_equal "welcome/show", inertia_props["component"]
-    end
-  end
 
   test "nobody is told where the Mac app is until there is a disk image to download" do
     get welcome_path
@@ -48,40 +22,6 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     publish_build
     get welcome_path
     assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
-  end
-
-  test "whoever reads the page is past the password, so each of them is told where the Mac app is, switch or no switch" do
-    publish_build
-
-    with_early_access do
-      post early_access_path, params: { password: PASSWORD }
-      get welcome_path
-      assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
-
-      with_mac_app_for_anyone do
-        get welcome_path
-        assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
-      end
-
-      reset!
-      sign_in_as users(:other)
-      get welcome_path
-      assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
-    end
-  end
-
-  test "the switch that hands the Mac app to anyone does not open the landing page to a stranger" do
-    publish_build
-
-    with_early_access do
-      with_mac_app_for_anyone do
-        get welcome_path
-        assert_redirected_to new_early_access_path
-
-        get download_path
-        assert_response :success
-      end
-    end
   end
 
   # A rendering is kept under everything the page was handed, where the Mac app is among it
@@ -114,7 +54,7 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
 
     assert_equal [ nil, { "url" => "/download" } ], asked.map { |page| page["props"]["macApp"] }
-    # The page is no longer told whether its visitor has been let in: each of them has.
+    # The page is not told who its visitor is.
     assert asked.none? { |page| page["props"].key?("inside") }
   end
 
@@ -131,33 +71,9 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert_operator drawn.uniq.size, :>, 1
   end
 
-  test "a browser that is signed in is no stranger: it gets the instrument at the front door without the password, and the landing page at its own address" do
-    with_early_access do
-      sign_in_as users(:owner)
+  test "a browser that is signed in gets the instrument at the front door, and the landing page at its own address" do
+    sign_in_as users(:owner)
 
-      get root_path
-      assert_equal "live/index", inertia_props["component"]
-
-      get welcome_path
-      assert_response :success
-      assert_equal "welcome/show", inertia_props["component"]
-    end
-  end
-
-  test "a browser that has been let in gets the instrument at the front door, and the landing page at its own address" do
-    with_early_access do
-      post early_access_path, params: { password: PASSWORD }
-
-      get root_path
-      assert_equal "live/index", inertia_props["component"]
-
-      get welcome_path
-      assert_response :success
-      assert_equal "welcome/show", inertia_props["component"]
-    end
-  end
-
-  test "with no password set the front door is the instrument, and the landing page is at its own address for anyone" do
     get root_path
     assert_equal "live/index", inertia_props["component"]
 
@@ -166,23 +82,19 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "welcome/show", inertia_props["component"]
   end
 
-  test "a password that has been changed makes a stranger of a browser that had the old one" do
-    with_early_access { post early_access_path, params: { password: PASSWORD } }
+  test "a stranger gets the instrument at the front door, and the landing page at its own address" do
+    get root_path
+    assert_equal "live/index", inertia_props["component"]
 
-    with_early_access("another one") do
-      [ root_path, welcome_path ].each do |path|
-        get path
-        assert_redirected_to new_early_access_path, path
-      end
-    end
+    get welcome_path
+    assert_response :success
+    assert_equal "welcome/show", inertia_props["component"]
   end
 
   test "an owner-only site keeps its front door shut" do
-    with_early_access do
-      with_owner_only do
-        get root_path
-        assert_redirected_to new_early_access_path
-      end
+    with_owner_only do
+      get root_path
+      assert_redirected_to new_session_path
     end
   end
 
@@ -196,7 +108,7 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert_select "meta[property='og:image'][content=?]", "http://www.example.com/welcome.jpg"
   end
 
-  test "the page answers a browser too old for the instrument and, where the site asks for no password, what reads a link to preview it" do
+  test "the page answers a browser too old for the instrument, and what reads a link to preview it" do
     TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
       get welcome_path, headers: { "User-Agent" => user_agent }
 
@@ -208,31 +120,10 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "behind the password the page still answers such a browser once it has been let in, and gives a preview nothing to read" do
-    with_early_access do
-      TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
-        get welcome_path, headers: { "User-Agent" => user_agent }
-        assert_redirected_to new_early_access_path, name
-      end
-
-      post early_access_path, params: { password: PASSWORD }
-
-      TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
-        get welcome_path, headers: { "User-Agent" => user_agent }
-        assert_response :success, name
-      end
-    end
-  end
-
-  test "the instrument and the way in to it still turn such a browser away" do
+  test "the instrument still turns such a browser away" do
     TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
       get root_path, headers: { "User-Agent" => user_agent }
       assert_response :not_acceptable, name
-
-      with_early_access do
-        get new_early_access_path, headers: { "User-Agent" => user_agent }
-        assert_response :not_acceptable, name
-      end
     end
   end
 
@@ -313,13 +204,9 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_nil response.headers["Set-Cookie"]
 
-    with_early_access do
-      let_in_by_early_access
-
-      get welcome_path
-      assert_response :success
-      assert_nil response.headers["Set-Cookie"]
-    end
+    get welcome_path
+    assert_response :success
+    assert_nil response.headers["Set-Cookie"]
   end
 
   test "nor is it sent any where forged requests are refused, as they are in production" do
@@ -328,17 +215,13 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
       assert_response :success
       assert_nil response.headers["Set-Cookie"]
 
-      with_early_access do
-        let_in_by_early_access
+      get welcome_path
+      assert_response :success
+      assert_nil response.headers["Set-Cookie"]
 
-        get welcome_path
-        assert_response :success
-        assert_nil response.headers["Set-Cookie"]
-
-        post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => welcome_url }
-        follow_redirect!
-        assert_equal InviteRequestsController::THANKS, inertia_props["flash"]["notice"]
-      end
+      post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => welcome_url }
+      follow_redirect!
+      assert_equal InviteRequestsController::THANKS, inertia_props["flash"]["notice"]
     end
   end
 
@@ -346,11 +229,6 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     with_owner_only do
       get welcome_path
       assert_redirected_to new_session_path
-
-      with_early_access do
-        get welcome_path
-        assert_redirected_to new_early_access_path
-      end
     end
   end
 

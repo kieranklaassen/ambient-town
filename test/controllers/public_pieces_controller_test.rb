@@ -29,7 +29,7 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     PublishedPiece.root = @held_root
   end
 
-  test "where the site asks for no password anyone gets the list, a piece's page, its audio and its covers, with no cookie" do
+  test "anyone gets the list, a piece's page, its audio and its covers, with no cookie" do
     piece = publish_with_covers
 
     addresses(piece).each do |path|
@@ -40,63 +40,18 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "behind early access a stranger gets none of it, not a piece's page, its files or its covers, nor is told which pieces there are" do
-    everything = (addresses(publish_with_covers(title: "Low tide")) + addresses(publish_playable_with_covers(users(:other)))).uniq
-    assert_equal 9, everything.size
-
-    with_early_access do
-      (everything + [ public_piece_path("no-such-piece"), public_pieces_page_path(2) ]).each do |path|
-        get path
-
-        assert_redirected_to new_early_access_path, path
-        assert_not_includes response.body, "Low tide", path
-      end
-    end
-  end
-
-  test "the password leads a stranger back to the piece they were sent a link to, and to the list" do
-    piece = publish_with_covers
-
-    [ [ public_piece_url(piece.slug), "public-pieces/show" ], [ public_pieces_url, "public-pieces/index" ] ].each do |address, page|
-      with_early_access do
-        get address
-        assert_redirected_to new_early_access_path
-
-        post early_access_path, params: { password: "let me in" }
-        assert_redirected_to address
-
-        follow_redirect!
-        assert_equal page, inertia_props["component"]
-      end
-      reset!
-    end
-  end
-
-  test "a browser that has been let in gets the list, a piece's page, its audio and its covers, with no cookie" do
-    piece = publish_with_covers
-
-    with_early_access do
-      let_in_by_early_access
-
-      addresses(piece).each do |path|
-        get path
-
-        assert_response :success, path
-        assert_nil response.headers["Set-Cookie"], path
-      end
-
-      get public_pieces_path
-      assert_equal "public-pieces/index", inertia_props["component"]
-    end
-  end
-
-  test "a browser that has been let in gets a playable piece's page, its file and its covers the same way, forged requests refused or not" do
+  test "anyone gets a playable piece's page, its file and its covers the same way, forged requests refused or not" do
     piece = publish_playable_with_covers
     assert_includes addresses(piece), public_piece_file_path(piece.slug)
 
-    with_early_access do
-      let_in_by_early_access
+    addresses(piece).each do |path|
+      get path
 
+      assert_response :success, path
+      assert_nil response.headers["Set-Cookie"], path
+    end
+
+    with_forgery_protection do
       addresses(piece).each do |path|
         get path
 
@@ -104,47 +59,26 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
         assert_nil response.headers["Set-Cookie"], path
       end
     end
-
-    with_forgery_protection do
-      with_early_access do
-        let_in_by_early_access
-
-        addresses(piece).each do |path|
-          get path
-
-          assert_response :success, path
-          assert_nil response.headers["Set-Cookie"], path
-        end
-      end
-    end
   end
 
-  test "a browser that has been let in gets a playable piece with audio beside it the same way: its page, its audio, its file and its covers" do
+  test "anyone gets a playable piece with audio beside it the same way: its page, its audio, its file and its covers" do
     piece = publish_playable_with_audio(cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
     everything = (addresses(piece) + [ public_piece_audio_path(piece.slug) ]).uniq
     assert_equal 6, everything.size
 
-    with_early_access do
-      let_in_by_early_access
+    everything.each do |path|
+      get path
 
+      assert_response :success, path
+      assert_nil response.headers["Set-Cookie"], path
+    end
+
+    with_forgery_protection do
       everything.each do |path|
         get path
 
         assert_response :success, path
         assert_nil response.headers["Set-Cookie"], path
-      end
-    end
-
-    with_forgery_protection do
-      with_early_access do
-        let_in_by_early_access
-
-        everything.each do |path|
-          get path
-
-          assert_response :success, path
-          assert_nil response.headers["Set-Cookie"], path
-        end
       end
     end
 
@@ -166,21 +100,10 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
         assert_response :success, path
         assert_nil response.headers["Set-Cookie"], path
       end
-
-      with_early_access do
-        let_in_by_early_access
-
-        addresses(piece).each do |path|
-          get path
-
-          assert_response :success, path
-          assert_nil response.headers["Set-Cookie"], path
-        end
-      end
     end
   end
 
-  test "an owner-only site keeps the code and the sign-in in front of all of it" do
+  test "an owner-only site keeps the sign-in in front of all of it" do
     everything = (addresses(publish_with_covers) + addresses(publish_playable_with_covers(users(:other)))).uniq
     assert_equal 9, everything.size
 
@@ -189,20 +112,10 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
         get path
         assert_redirected_to new_session_path, path
       end
-
-      with_early_access do
-        everything.each do |path|
-          get path
-          assert_redirected_to new_early_access_path, path
-        end
-
-        get public_pieces_path(x: 1)
-        assert_redirected_to new_early_access_path
-      end
     end
   end
 
-  test "a browser too old for the instrument gets all of it too, and so does what reads a link to preview it where no password is asked for" do
+  test "a browser too old for the instrument gets all of it too, and so does what reads a link to preview it" do
     everything = (addresses(publish_with_covers) + addresses(publish_playable_with_covers(users(:other)))).uniq
 
     TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
@@ -213,72 +126,55 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
         assert_nil response.headers["Set-Cookie"], "#{name} at #{path}"
       end
     end
-
-    with_early_access do
-      let_in_by_early_access
-
-      TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
-        everything.each do |path|
-          get path, headers: { "User-Agent" => user_agent }
-
-          assert_response :success, "#{name} at #{path}"
-          assert_nil response.headers["Set-Cookie"], "#{name} at #{path}"
-        end
-      end
-    end
   end
 
   test "an address written another way is sent to the one way of writing it, and a suffix is no address" do
     piece = publish
     playable = publish_playable(users(:other))
 
-    with_early_access do
-      let_in_by_early_access
+    get public_pieces_path(x: 1)
+    assert_redirected_to public_pieces_path
+    assert_nil response.headers["Set-Cookie"]
 
-      get public_pieces_path(x: 1)
-      assert_redirected_to public_pieces_path
-      assert_nil response.headers["Set-Cookie"]
+    get "#{public_pieces_path}/"
+    assert_redirected_to public_pieces_path
 
-      get "#{public_pieces_path}/"
-      assert_redirected_to public_pieces_path
+    get public_pieces_path, env: { "PATH_INFO" => "/#{public_pieces_path}" }
+    assert_redirected_to public_pieces_path
 
-      get public_pieces_path, env: { "PATH_INFO" => "/#{public_pieces_path}" }
-      assert_redirected_to public_pieces_path
+    get public_pieces_page_path(2, x: 1)
+    assert_redirected_to public_pieces_page_path(2)
 
-      get public_pieces_page_path(2, x: 1)
-      assert_redirected_to public_pieces_page_path(2)
+    get public_piece_path(piece.slug, from: "somewhere")
+    assert_redirected_to public_piece_path(piece.slug)
 
-      get public_piece_path(piece.slug, from: "somewhere")
-      assert_redirected_to public_piece_path(piece.slug)
+    get "#{public_piece_audio_path(piece.slug)}/"
+    assert_redirected_to public_piece_audio_path(piece.slug)
 
-      get "#{public_piece_audio_path(piece.slug)}/"
-      assert_redirected_to public_piece_audio_path(piece.slug)
+    get public_piece_cover_path(piece.slug, size: "large")
+    assert_redirected_to public_piece_cover_path(piece.slug)
 
-      get public_piece_cover_path(piece.slug, size: "large")
-      assert_redirected_to public_piece_cover_path(piece.slug)
+    get public_piece_file_path(playable.slug, download: 1)
+    assert_redirected_to public_piece_file_path(playable.slug)
+    assert_nil response.headers["Set-Cookie"]
 
-      get public_piece_file_path(playable.slug, download: 1)
-      assert_redirected_to public_piece_file_path(playable.slug)
-      assert_nil response.headers["Set-Cookie"]
+    get "#{public_piece_file_path(playable.slug)}/"
+    assert_redirected_to public_piece_file_path(playable.slug)
 
-      get "#{public_piece_file_path(playable.slug)}/"
-      assert_redirected_to public_piece_file_path(playable.slug)
+    get public_piece_file_path(playable.slug), env: { "PATH_INFO" => "/#{public_piece_file_path(playable.slug)}" }
+    assert_redirected_to public_piece_file_path(playable.slug)
 
-      get public_piece_file_path(playable.slug), env: { "PATH_INFO" => "/#{public_piece_file_path(playable.slug)}" }
-      assert_redirected_to public_piece_file_path(playable.slug)
+    get "#{public_pieces_path}.json"
+    assert_response :not_found
 
-      get "#{public_pieces_path}.json"
-      assert_response :not_found
+    get "#{public_piece_path(piece.slug)}.mp3"
+    assert_response :not_found
 
-      get "#{public_piece_path(piece.slug)}.mp3"
-      assert_response :not_found
+    get "#{public_piece_path(playable.slug)}.ambient"
+    assert_response :not_found
 
-      get "#{public_piece_path(playable.slug)}.ambient"
-      assert_response :not_found
-
-      get "#{public_piece_file_path(playable.slug)}.ambient"
-      assert_response :not_found
-    end
+    get "#{public_piece_file_path(playable.slug)}.ambient"
+    assert_response :not_found
   end
 
   test "the list holds what is published, newest first, and nothing that is still arriving" do

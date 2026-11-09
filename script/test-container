@@ -9,11 +9,11 @@
 # It checks that the image refuses to start without OWNER_PASSWORD, then that a
 # started one answers /up, gives a visitor the instrument and nothing kept on the
 # server, serves the Vite bundle, turns away the password written in
-# app/models/user.rb and lets the owner in. A second one, started with
-# EARLY_ACCESS_PASSWORD, has to keep a visitor out of everything, the front
-# door and the landing page among it, until they give it, and then show them
-# the landing page, rendered in the image. Needs only Docker and Ruby's
-# standard library.
+# app/models/user.rb and lets the owner in. A second one, started with the
+# EARLY_ACCESS_PASSWORD the site once asked for, has to ignore it: every page,
+# the front door and the landing page among them, opens to a visitor, and the
+# landing page is rendered in the image. Needs only Docker and Ruby's standard
+# library.
 
 require "net/http"
 require "open3"
@@ -67,7 +67,6 @@ class ContainerTest
   OWNER_EMAIL = "owner@example.com"
   OWNER_PASSWORD = SecureRandom.hex(12)
   DEFAULT_PASSWORD = "ambient-live"
-  EARLY_ACCESS_PASSWORD = SecureRandom.hex(12)
   PORT = Integer(ENV.fetch("PORT", 8765))
   BOOT_SECONDS = 90
 
@@ -79,7 +78,7 @@ class ContainerTest
   def run
     refuses_to_boot_without_an_owner_password
     with_container { |app| serves_the_owner(app) }
-    with_container("EARLY_ACCESS_PASSWORD" => EARLY_ACCESS_PASSWORD) { |app| asks_for_the_early_access_password(app) }
+    with_container("EARLY_ACCESS_PASSWORD" => SecureRandom.hex(12)) { |app| opens_to_anyone(app) }
     @failures.zero?
   end
 
@@ -123,33 +122,22 @@ class ContainerTest
       check "with the sessions saved to the account", app.get("/arrangements").code == "200"
     end
 
-    def asks_for_the_early_access_password(app)
-      check "with an early-access password set, /up still answers 200", app.get("/up").code == "200"
+    # The site once put a password in front of everything. A server that still has one in
+    # its environment asks for nothing.
+    def opens_to_anyone(app)
+      check "/up answers 200", app.get("/up").code == "200"
 
       %w[ / /welcome /square /radio /town /download ].each do |page|
-        locked = app.get(page)
-        check "a visitor who asks for #{page} is sent to the page that asks for the password", locked.code == "302" && locked["location"].to_s.end_with?("/early-access/new"), locked.code
-        check "and is shown nothing of it", !locked.body.match?(%r{welcome\\?/show|live/index})
+        check "a visitor who asks for #{page} is given it", app.get(page).code == "200"
       end
-      # The picture a link's preview shows is the app's to answer, not a file of the build's.
-      check "nor are they sent the picture of the landing page", %w[ 302 403 ].include?(app.get("/welcome.jpg").code)
-
-      asking = app.get("/early-access/new")
-      check "which renders", asking.code == "200" && asking.body.include?("auth/early-access"), asking.code
-
-      app.post("/early-access", password: "not the password")
-      check "a wrong password leaves the site locked", app.get("/").code == "302"
-
-      # Asked through Inertia, the right one is answered with where to load a page whole.
-      let_in = app.post("/early-access", password: EARLY_ACCESS_PASSWORD)
-      check "the right one is told to load the instrument whole", let_in.code == "409" && let_in["x-inertia-location"].to_s.end_with?("/"), let_in.code
-      unlocked = app.get("/")
-      check "the password unlocks the instrument", unlocked.code == "200" && unlocked.body.include?("live/index"), unlocked.code
-      check "and is not an account", app.get("/arrangements").code == "401"
+      check "the instrument is the front door", app.get("/").body.include?("live/index")
+      check "an address kept of the page that asked for the code leads to the front door",
+        app.get("/early-access/new").then { |kept| kept.code == "302" && kept["location"].to_s.end_with?("/") }
+      check "a visitor is not an account", app.get("/arrangements").code == "401"
 
       landing = app.get("/welcome")
       # The page Node rendered names itself with its slash escaped; the one left for the browser does not.
-      check "and the landing page, at its own address", landing.code == "200" && landing.body.match?(%r{welcome\\?/show}), landing.code
+      check "the landing page is at its own address", landing.code == "200" && landing.body.match?(%r{welcome\\?/show}), landing.code
       picture = app.get("/welcome.jpg")
       check "with its picture, which the server in front sends whole", picture.code == "200" && picture["content-type"] == "image/jpeg" && picture.body.b.start_with?("\xFF\xD8".b), picture.code
       # Puma starts the Node process that renders it once it has booted itself: it may be a moment behind /up.

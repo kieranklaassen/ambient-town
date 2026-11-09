@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The landing page: what the instrument is, for whoever early access has let in.
+// The landing page: what the instrument is, for anyone.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const inertia = vi.hoisted(() => ({
   page: { props: { errors: {} }, flash: {} } as { props: { errors: Record<string, string> }; flash: { notice?: string } },
   posted: [] as { url: string; data: Record<string, string> }[],
-  /** What was sent past the form, as the code of an invite link is: `refuse` is the server having sent the page back with what was wrong. */
+  /** What was sent past the form: `refuse` is the server having sent the page back with what was wrong. */
   sent: [] as { url: string; data: Record<string, unknown>; keepsScroll: boolean; refuse: () => void }[],
   /** What waits for the browser to ask the server for another page. */
   onStart: [] as (() => void)[],
@@ -93,7 +93,7 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
-import { takeCodeFromAddress } from '@/lib/invite-link'
+import { dropCodeFromAddress } from '@/lib/invite-link'
 import { PLACE } from '@/lib/place'
 import { FIGURES, HEAR, HERO, INVITE, MAC_APP, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
@@ -182,8 +182,7 @@ describe('the landing page', () => {
     expect(within(bar).getByRole('link', { name: INVITE.open }).getAttribute('href')).toBe('/')
   })
 
-  // The page is behind early access: whoever reads it has been let in, or the site asks for
-  // no code. So it asks for none itself, and has no way to sign in on it.
+  // The site asks nobody for a code, so the page asks for none, and has no way to sign in on it.
   it('offers the open door, in the bar, under each invite form and at the foot, and asks for no code', () => {
     render(<Welcome />)
 
@@ -196,12 +195,14 @@ describe('the landing page', () => {
     expect(document.querySelector('a[href="/session/new"]')).toBeNull()
   })
 
-  it('does not say that nobody has an account, now that some people do', () => {
+  it('says anyone can play without an account, and that an account is asked for', () => {
     render(<Welcome />)
 
     const early = document.getElementById('early')!.textContent
     expect(early).not.toContain('Accounts are not open.')
-    expect(early).toContain('With an invite you play without one')
+    expect(early).not.toContain('invite')
+    expect(early).toContain('Anyone can open it and play')
+    expect(early).toContain('Leave an address to ask for one.')
   })
 
   it('explains every mark it puts on a feature, where the mark leads', () => {
@@ -372,22 +373,19 @@ describe('the town', () => {
   })
 })
 
-describe('an invite link', () => {
-  /** The page as its entry starts it: the code is read off the address first (entrypoints/welcome.tsx). */
+describe('an old invite link', () => {
+  /** The page as its entry starts it: the code is taken off the address first (entrypoints/welcome.tsx). */
   function openedAt(address: string) {
     window.history.replaceState(null, '', address)
-    takeCodeFromAddress()
+    dropCodeFromAddress()
   }
 
-  // The browser goes on to another page: a code that no page took is dropped there.
   afterEach(() => {
-    for (const heard of inertia.onStart.splice(0)) heard()
     window.history.replaceState(null, '', '/')
   })
 
-  // A browser that has not been let in never gets this far: it is sent to the page that asks
-  // for the code, which gives the link's (invite-link.test.tsx). This page asks for none.
-  it('leaves the address of a browser already let in, and is sent nowhere', () => {
+  // The site asks for no code now: the link opens the page, and the code leaves the address.
+  it('opens the page with the code out of the address, and sends nothing', () => {
     openedAt('/welcome#code=a-code')
     render(
       <StrictMode>
@@ -401,7 +399,7 @@ describe('an invite link', () => {
   })
 
   it('is not a part of the page: an address that names one is left as it is', () => {
-    for (const address of ['/welcome#code', '/welcome#code=', '/welcome#early']) {
+    for (const address of ['/welcome#code', '/welcome#early']) {
       openedAt(address)
       render(<Welcome />)
 
@@ -412,7 +410,7 @@ describe('an invite link', () => {
   })
 })
 
-describe('asking for an invite', () => {
+describe('asking for an account', () => {
   it('is a plain form the browser can send without the page’s script', () => {
     render(<Welcome />)
 

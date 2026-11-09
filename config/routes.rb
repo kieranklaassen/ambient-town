@@ -4,9 +4,7 @@ Rails.application.routes.draw do
   # audio and the covers of the pieces) goes on to the routes below, and every other address
   # is sent to the same one at the site's own host. These come first, so nothing below
   # answers at the radio's address but what is let through here. The last of them asks
-  # RadioAddress for itself: a route's own constraint takes the place of the block's. While
-  # early access asks for the code, the radio's page is found at the site's own host, where
-  # the code is given and kept (RadiosController).
+  # RadioAddress for itself: a route's own constraint takes the place of the block's.
   constraints RadioAddress do
     get "/", to: "radios#show", as: nil, format: false
     get "radio", to: redirect("/", status: 302), as: nil, format: false
@@ -14,11 +12,13 @@ Rails.application.routes.draw do
   match "*anything", via: :all, as: nil, format: false, constraints: ->(request) { RadioAddress.elsewhere?(request) },
     to: redirect(status: 302) { |_params, request| "#{RadioAddress.site(request)}#{request.fullpath}" }
 
-  resource :early_access, only: %i[ new create ], path: "early-access"
-  # The landing page, and the list of those who left an address on it for an invite.
+  # The page that asked for the early access code, while the site had one. An address of it
+  # someone kept leads to the front door.
+  get "early-access(/new)", to: redirect("/", status: 302), as: nil, format: false
+  # The landing page, and the list of those who left an address on it to ask for an account.
   resource :welcome, only: :show, format: false
   # The picture a link's preview shows of the landing page, the Square and the radio, at the
-  # address it had as a file in public/: the app answers it, so it is behind the code too.
+  # address it had as a file in public/, which the app answers.
   get "welcome.jpg", to: "welcome_pictures#show", as: :welcome_picture, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
   # The small game the landing page shows, and the set player it holds in a frame. The game
@@ -141,9 +141,7 @@ Rails.application.routes.draw do
   constraints(host: "127.0.0.1") do
     get "(*path)", to: redirect { |params, req| "#{req.protocol}localhost:#{req.port}/#{params[:path]}" }
   end
-  # The front door is the instrument. A browser that early access has not let in is sent
-  # from there to the page that asks for the code, as it is from every other page
-  # (EarlyAccessGate). The landing page is at /welcome, behind the code with the rest.
+  # The front door is the instrument, open to anyone. The landing page is at /welcome.
   root "live#index"
 
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
