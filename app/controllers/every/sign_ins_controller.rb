@@ -9,8 +9,6 @@ class Every::SignInsController < ApplicationController
   TAKEN = "An account here already has the address of your Every account. Sign in with that account's email and password."
 
   allow_unauthenticated_access
-  # Signing in says more than the site's code does, as the sign-in with a password does.
-  allow_without_early_access
   before_action -> { head :not_found unless Every.sign_in? }
   rate_limit to: 10, within: 3.minutes, only: :create, name: "press", with: -> { refuse SessionsController::TOO_MANY }
   rate_limit to: 10, within: 3.minutes, only: :callback, name: "return", with: -> { refuse SessionsController::TOO_MANY }
@@ -37,7 +35,6 @@ class Every::SignInsController < ApplicationController
       refuse ANOTHER_BROWSER
     elsif (user = User.for_every(Every::Client.new.member_for(code: params[:code].to_s, verifier: verifier, redirect_uri: every_callback_url)))
       start_new_session_for user
-      grant_early_access if EarlyAccess.required?
       redirect_to back || root_url
     else
       refuse TAKEN

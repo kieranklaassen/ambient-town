@@ -234,17 +234,4 @@ class Every::SignInsControllerTest < ActionDispatch::IntegrationTest
       end
     end
   end
-
-  test "while the site asks for its code, signing in with Every lets the browser past it, as a password does" do
-    with_fake_every do
-      with_early_access do
-        sign_in_with_every
-        assert_redirected_to root_url
-        assert cookies[:early_access].present?
-
-        get root_path
-        assert_response :success
-      end
-    end
-  end
 end
