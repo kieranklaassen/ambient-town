@@ -11,8 +11,11 @@ import Login from '@/pages/auth/login'
 import { EVERY_SIGN_IN_PATH, EverySignIn, EverySignInCell } from '@/pages/live/every-sign-in'
 import { undescribedControls } from './info-coverage'
 
+const page = vi.hoisted(() => ({ errors: {} as Record<string, string> }))
+
 vi.mock('@inertiajs/react', () => ({
   Head: () => null,
+  usePage: () => ({ props: { errors: page.errors } }),
   useForm: () => ({ data: { email_address: '', password: '' }, setData: () => {}, post: () => {}, processing: false, errors: {} }),
 }))
 
@@ -24,6 +27,7 @@ function withToken(token: string) {
 }
 
 afterEach(() => {
+  page.errors = {}
   cleanup()
   document.head.innerHTML = ''
 })
@@ -68,5 +72,11 @@ describe('the login page', () => {
     expect(button.form).toBe(form)
     expect(form.getAttribute('action')).toBe(EVERY_SIGN_IN_PATH)
     expect(new FormData(form).get('authenticity_token')).toBe('a-token')
+  })
+
+  it('shows the sentence a sign-in refused on its way back from Every was sent here with', () => {
+    page.errors = { email_address: 'The sign-in with Every was called off, so you are not signed in.' }
+    render(<Login everySignIn />)
+    expect(screen.getByRole('alert').textContent).toBe('The sign-in with Every was called off, so you are not signed in.')
   })
 })

@@ -665,7 +665,7 @@ remove one as any account is removed (above).
 `users.every_user_id` (migration `20261109170000`) in place, where the older
 code does not read it. The accounts it made stay and cannot be signed in to.
 To take the column away as well, run
-`bin/kamal app exec "bin/rails db:rollback STEP=1"` while this migration is the
+`bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` while this migration is the
 newest, before deploying the older image.
 
 ## The Square: published pieces, and the way back

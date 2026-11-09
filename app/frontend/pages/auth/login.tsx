@@ -1,4 +1,4 @@
-import { Head, useForm } from '@inertiajs/react'
+import { Head, useForm, usePage } from '@inertiajs/react'
 import type { FormEvent } from 'react'
 import { EVERY_SIGN_IN_PATH } from '../live/every-sign-in'
 import { csrfToken } from '../live/saved-sessions'
@@ -9,6 +9,11 @@ export default function Login({ everySignIn = false }: { everySignIn?: boolean }
     email_address: '',
     password: '',
   })
+
+  // A sign-in refused on the way back from Every lands here with its sentence among the page's
+  // errors, which the form above knows nothing of: it holds only what its own post was told.
+  const pageErrors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {}
+  const error = errors.email_address ?? pageErrors.email_address
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -24,9 +29,9 @@ export default function Login({ everySignIn = false }: { everySignIn?: boolean }
           <p className="mt-1 text-sm text-zinc-400">Sign in to play.</p>
         </div>
 
-        {errors.email_address && (
-          <p className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300">
-            {errors.email_address}
+        {error && (
+          <p className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300" role="alert">
+            {error}
           </p>
         )}
 
