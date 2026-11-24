@@ -717,7 +717,14 @@ describe('bounce', () => {
       await bounce(live, { devices, createContext })
       expect(told?.sources).toHaveLength(3)
       expect(told?.sources).toEqual(played.sources)
-      expect(told?.params).toEqual(played.params)
+      // A live strip approaches its level from the first moment, and a render's starts there.
+      const set = played.params.map((param) => ({
+        ...param,
+        events: param.events.map((event) =>
+          event.method === 'setTargetAtTime' && event.args[1] === 0 ? { method: 'setValueAtTime', args: event.args.slice(0, 2) } : event,
+        ),
+      }))
+      expect(told?.params).toEqual(set)
     } finally {
       configureMocks({})
       vi.useRealTimers()
