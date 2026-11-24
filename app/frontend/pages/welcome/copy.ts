@@ -292,7 +292,7 @@ export const COUNTS = {
   /** What a pack holds of each kind: sounds, presets and effect chains. */
   inAPack: 100,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1308,
+  bankPresets: 1340,
   /** Effect chains in the bank. */
   bankChains: 364,
   /** The presets the effects have between them. */
@@ -303,7 +303,7 @@ export const COUNTS = {
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 230,
+  toolsOver: 240,
 }
 
 const packs = PACKS.length

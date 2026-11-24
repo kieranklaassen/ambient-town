@@ -8087,6 +8087,41 @@ html.al-number-dragging * {
 
 /* ---- Chords, redrawn ---- */
 
+/* The Notes block: the maker's name and what plays its voices, one under the other. */
+.al-notes__body {
+  display: flex;
+  block-size: 100%;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+/* As tall as it is drawn, and no taller than a low bar. */
+.al-notes-picture svg {
+  display: block;
+  max-block-size: calc(100% - 12px);
+  margin: 6px;
+}
+
+.al-notes-picture__written {
+  fill: var(--lm-accent);
+}
+
+/* A voice with an instrument of its own. */
+.al-notes-picture__part {
+  fill: none;
+  stroke: var(--lm-accent);
+  stroke-dasharray: 2 1.5;
+  stroke-width: 1.5;
+}
+
+.al-notes-picture__played {
+  fill: none;
+  stroke: var(--lm-text);
+  stroke-width: 1;
+}
+
 /*
   The Chords block of the Keys chain, laid out round the kit's parts: a row of
   actions, the loop as four cards left to right, the swaps for the picked card

@@ -110,6 +110,7 @@ import {
   type ClipPatch,
   type JsonObject,
   type JsonValue,
+  type PatchMaker,
   type LogEntry,
   type Operation,
   type PerformSet,
@@ -156,6 +157,7 @@ import {
   lengthOps,
   timeOf,
   timeOps,
+  MAKER_META,
   TUNING_META,
   tuningEntry,
   tuningFrom,
@@ -193,6 +195,7 @@ import {
   type PieceStart,
   type StartOpsOptions,
 } from '@/audio/piece-start'
+import { makerEntry, makerFrom, sameMaker } from '@/audio/note-maker'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
 import { isTakeSampleId } from '@/audio/takes'
@@ -1180,6 +1183,8 @@ export interface ArrangementSnapshot {
   time: PieceTime
   /** The tuning the piece's keys play in, set above the root of `key` (live-mix's `tuneKey`). */
   tuning: KeyTuningId
+  /** The note maker in front of the instrument (`audio/note-maker.ts`); null for none. */
+  maker: PatchMaker | null
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
   /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
@@ -1531,6 +1536,7 @@ export class Arrangement {
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
   private readonly tuningEntry = new MetaEntry(TUNING_META, tuningFrom)
   private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
+  private readonly makerEntry = new MetaEntry(MAKER_META, makerFrom)
   private readonly startEntry = new MetaEntry(START_META, readStart)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
@@ -1643,6 +1649,7 @@ export class Arrangement {
       bars: barsOf(score),
       time: this.timeEntry.of(score) ?? timeOf(score),
       tuning: this.tuningEntry.of(score),
+      maker: this.makerEntry.of(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
       canRedo,
@@ -1671,6 +1678,7 @@ export class Arrangement {
       previous.bars === next.bars &&
       previous.time === next.time &&
       previous.tuning === next.tuning &&
+      previous.maker === next.maker &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
@@ -2083,6 +2091,17 @@ export class Arrangement {
     const next = key ?? { root: now.root, scale: KEY_TUNING_SCALES[tuning] ?? now.scale }
     if (next.root !== now.root || next.scale !== now.scale) patch[KEY_META] = { root: next.root, scale: next.scale }
     if (Object.keys(patch).length > 0) this.step({ type: 'score.setMeta', patch }, 'Change tuning')
+  }
+
+  /**
+   * The note maker in front of the instrument, or none: an undo step. Moves
+   * of one control under one `drag` are one step, as a knob in hand is.
+   */
+  setMaker(maker: PatchMaker | null, label: string, drag?: string): void {
+    if (sameMaker(maker, this.makerEntry.of(this.document.score))) return
+    const op: Operation = { type: 'score.setMeta', patch: { [MAKER_META]: makerEntry(maker) } }
+    if (drag === undefined) this.step(op, label)
+    else this.document.apply(op, { gesture: this.gesture ?? `maker-${drag}`, label })
   }
 
   /**

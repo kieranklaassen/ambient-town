@@ -4,7 +4,7 @@
 // these tools can hear it, so a patch is measured when it is saved, and can
 // be measured before (patch-meter.ts).
 
-import { AGENT_AUTHOR, capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, capturePatchDevice, type Patch, type PatchDevice, type PatchMaker, type PlanarAudio } from '@kieranklaassen/live-mix'
 import {
   CHAIN_PREVIEW_INPUT_SECONDS,
   FACTORY_CHAIN_CATEGORIES,
@@ -83,6 +83,7 @@ function describePatch(entry: PatchEntry) {
     category: patch.category,
     description: patch.description,
     ...(patch.instrument ? { instrument: patch.instrument.deviceId } : {}),
+    ...(patch.maker ? { noteMaker: patch.maker.makerId } : {}),
     effects: patch.effects.map((effect) => effect.deviceId),
     ...(entry.pack ? { pack: entry.pack } : {}),
     ...(made ? { made: true } : {}),
@@ -559,7 +560,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_preset',
     title: 'Save an instrument preset',
     description:
-      `Makes an instrument preset and keeps it in the Presets list under "Made": the person's own sound for an instrument, with its effects. Either describe it (instrument with params, then effects), or leave instrument out to capture what is on the Keys channel ("instrument") right now, knobs as they stand. Give id to replace a made preset. ${MEASURED}`,
+      `Makes an instrument preset and keeps it in the Presets list under "Made": the person's own sound for an instrument, with its effects. Either describe it (instrument with params, then effects), or leave instrument out to capture what is on the Keys channel ("instrument") now, its note maker too. Give id to replace a made preset. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -592,10 +593,13 @@ export const patchTools: AgentTool[] = [
       needName(args.name)
       let instrument = args.instrument
       let effects = args.effects
+      let maker: PatchMaker | null = null
       if (!instrument) {
         const engine = needEngine(host)
         instrument = capturePatchDevice(engine.synth.device)
         effects ??= engine.effectHost('instrument')!.host.inserts.map(capturePatchDevice)
+        // What stands in front of the instrument is of the sound as it is: captured with it.
+        maker = engine.maker
       }
       if (findDeviceDescriptor(host, instrument.deviceId).category !== 'instrument') {
         fail(`"${instrument.deviceId}" is an effect. A preset needs an instrument; an effects-only patch is saved with save_chain.`)
@@ -606,6 +610,7 @@ export const patchTools: AgentTool[] = [
         category: args.category ?? (args.id ? host.made.preset(args.id)?.category : undefined) ?? 'pad',
         description: args.description ?? (args.id ? host.made.preset(args.id)?.description : undefined) ?? '',
         instrument,
+        ...(maker ? { maker } : {}),
         effects: effects ?? [],
       })
       const measured = await measuredToKeep(host, tried, 'preset', args.soundId)

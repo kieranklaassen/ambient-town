@@ -3652,8 +3652,8 @@ describe('scheduleNotes', () => {
     const sent: string[] = []
     const target = {
       context: { sampleRate: SAMPLE_RATE },
-      noteOn: (noteId: number) => sent.push(`on ${noteId}`),
-      noteOff: (noteId: number) => sent.push(`off ${noteId}`),
+      instrumentNoteOn: (noteId: number) => sent.push(`on ${noteId}`),
+      instrumentNoteOff: (noteId: number) => sent.push(`off ${noteId}`),
       notesDelivered: async () => {
         sent.push('delivered')
       },

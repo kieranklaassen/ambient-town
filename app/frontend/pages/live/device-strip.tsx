@@ -24,6 +24,7 @@ import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
+import NotesBlock, { type NoteMakerTools } from './notes-block'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
@@ -138,6 +139,8 @@ interface DeviceStripProps {
   play: PlayTools
   /** Generated chords, a note source in front of the instrument. */
   chords: ChordTools
+  /** The note maker between the chords and the instrument; left out, the chain has no Notes block. */
+  notes?: NoteMakerTools
   /** Where MIDI control events land; the map panel edits its table. */
   surface: ControlSurface
   /** MIDI Map mode, where a controller is given to a control; left out, the MIDI block has no way into it. */
@@ -382,6 +385,7 @@ export default function DeviceStrip({
   storage = null,
   play,
   chords,
+  notes,
   surface,
   midiMap,
   push = null,
@@ -468,6 +472,8 @@ export default function DeviceStrip({
   // The Keys strip of the mix is named after what the keys play.
   const registry = live?.engine.devices ?? null
   const pluginCount = plugins?.state.plugins.length ?? 0
+  // What a voice of a note maker can be given: the instrument list as it stands.
+  const noteInstruments = useMemo(() => instrumentChoices(registry ? registry.list() : undefined), [registry, pluginCount])
   const instrumentName = useMemo(
     () =>
       instrumentChoices(registry ? registry.list() : undefined).find(
@@ -809,6 +815,7 @@ export default function DeviceStrip({
                 />
               </DeviceFrame>
               <ChordsPanel enabled={playable} {...chords} />
+              {notes && <NotesBlock {...notes} instruments={noteInstruments} />}
               <InstrumentRack
                 live={live}
                 instrumentId={instrumentId}

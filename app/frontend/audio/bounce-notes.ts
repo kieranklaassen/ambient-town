@@ -5,11 +5,13 @@
 // they do live, so a chord note and a latched note of one pitch share a
 // voice, and each note takes the level the page would give it. Pure.
 
+import type { MakerKey, PatchMaker } from '@kieranklaassen/live-mix'
 import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { createChordEngine, roundOf } from './chord-player'
 import type { ChordParameters } from './chord-engine'
 import { CHORD_BEAT_SEC, chordShare } from './chords'
+import { madeKeyNotes, makerLevelScale, type PlayedKeyNote } from './note-maker'
 import { EQUAL_TUNING, NoteRouter, type LatchedNote } from './play-tools'
 
 /**
@@ -49,6 +51,17 @@ export interface NoteEvent {
   /** Hz and level of a note-on; unused on a note-off. */
   frequency: number
   gain: number
+  /** The voice of the note maker that plays it, where that has an instrument of its own. */
+  part?: string
+}
+
+/** The note maker in front of the instrument, as the render's own engine plays it. */
+export interface PlannedMaker {
+  maker: PatchMaker
+  /** The piece's key. */
+  key: MakerKey
+  /** The voices that play an instrument of their own. */
+  parts: readonly string[]
 }
 
 /**
@@ -62,18 +75,28 @@ export interface NoteEvent {
  * the piece starts `leadSec` in. The latched notes are held through the join;
  * the chords do there what they do whenever the timeline jumps: what sounds
  * is let go, and the first chord starts.
+ *
+ * With `made`, the notes go through the piece's note maker, over the whole
+ * render at once: one that walks on by itself is where it has got to when
+ * the piece starts, behind a lead-in as after one.
  */
 export function planNotes(
   notes: BounceNotes,
   lengthSec: number,
   keyGain: number,
   leadSec = 0,
+  made: PlannedMaker | null = null,
 ): NoteEvent[] {
   const events: NoteEvent[] = []
+  /** What each key that sounds was tuned against, for the notes a maker writes. */
+  const tunings = new Map<NoteEvent, KeyTuning>()
   let clock = 0
   const router = new NoteRouter({
-    noteOn: (noteId, frequency, gain, share) =>
-      events.push({ timeSec: clock, on: true, noteId, frequency, gain: gain ?? keyGain * share }),
+    noteOn: (noteId, frequency, gain, share) => {
+      const event: NoteEvent = { timeSec: clock, on: true, noteId, frequency, gain: gain ?? keyGain * share }
+      events.push(event)
+      if (made) tunings.set(event, router.tuning())
+    },
     noteOff: (noteId) => events.push({ timeSec: clock, on: false, noteId, frequency: 0, gain: 0 }),
   })
   const tuning = notes.tuning ?? EQUAL_TUNING
@@ -119,5 +142,46 @@ export function planNotes(
 
   clock = endSec
   router.releaseLatched()
-  return events
+  return made ? madeEvents(events, tunings, made, makerLevelScale(keyGain), endSec) : events
+}
+
+/** The same notes as the maker writes them. */
+function madeEvents(
+  events: readonly NoteEvent[],
+  tunings: ReadonlyMap<NoteEvent, KeyTuning>,
+  { maker, key, parts }: PlannedMaker,
+  scale: number,
+  endSec: number,
+): NoteEvent[] {
+  const notes: PlayedKeyNote[] = []
+  const open = new Map<number, PlayedKeyNote>()
+  for (const event of events) {
+    const { timeSec, noteId } = event
+    if (event.on) {
+      const note: PlayedKeyNote = {
+        atSec: timeSec,
+        durSec: endSec - timeSec,
+        noteId,
+        frequency: event.frequency,
+        gain: event.gain,
+        tuning: tunings.get(event) ?? EQUAL_TUNING,
+      }
+      open.set(noteId, note)
+      notes.push(note)
+      continue
+    }
+    const note = open.get(noteId)
+    if (!note) continue
+    open.delete(noteId)
+    note.durSec = timeSec - note.atSec
+  }
+  return madeKeyNotes(notes, maker, key, parts, scale, endSec)
+    .flatMap(({ atSec, durSec, part, ...note }): NoteEvent[] => {
+      const own = part === undefined ? {} : { part }
+      return [
+        { timeSec: atSec, on: true, ...note, ...own },
+        { timeSec: Math.min(endSec, atSec + durSec), on: false, noteId: note.noteId, frequency: 0, gain: 0, ...own },
+      ]
+    })
+    .sort((a, b) => a.timeSec - b.timeSec || Number(a.on) - Number(b.on))
 }

@@ -177,13 +177,14 @@ function soundStamp(sound: FactorySound): string {
  */
 function recipeStamp(recipe: MadeSound): string {
   const { patch, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb } = recipe
-  const devices = { instrument: patch.instrument, effects: patch.effects }
+  // A maker is named only where there is one: every other recipe has the stamp it had.
+  const devices = { instrument: patch.instrument, effects: patch.effects, ...(patch.maker ? { maker: patch.maker } : {}) }
   return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
 }
 
 /** What of a patch its trial reads: its devices, and the category its phrase goes by. Its name and description are not heard. */
 function trialStamp(patch: Patch): string {
-  return stampOf({ instrument: patch.instrument, effects: patch.effects, category: patch.category })
+  return stampOf({ instrument: patch.instrument, effects: patch.effects, category: patch.category, ...(patch.maker ? { maker: patch.maker } : {}) })
 }
 
 /**

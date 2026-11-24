@@ -97,7 +97,7 @@ import {
   nativePluginName,
 } from '@kieranklaassen/live-mix/native'
 
-import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent } from './bounce-notes'
+import { NO_NOTES, hasNotes, planNotes, type BounceNotes, type NoteEvent, type PlannedMaker } from './bounce-notes'
 import {
   FADE_IN_SEC,
   FADE_IN_SILENT_DB,
@@ -116,6 +116,7 @@ import {
   BRUSH_TRIM_PARAM,
   CLIPS_GROUP,
   LIMITER_AUTO_GAIN,
+  MAKER_META,
   MASTER_LIMITER,
   SYNTH_TRACK,
   brushLaneId,
@@ -127,6 +128,7 @@ import {
   soundOps,
 } from './arrangement-score'
 import { isUnknownDevice, nameFromId } from './unknown-devices'
+import { makerEntry } from './note-maker'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
   BRUSH_PINNED_INSERTS,
@@ -280,6 +282,8 @@ export interface InstrumentState {
   zones?: ZoneInstrument | null
   /** The fade it comes in on, in a render that comes in by layer: with the first band. */
   fadeIn?: FadeWindow
+  /** The note maker that writes its notes, with the key it counts in; left out or null where the keys go straight to it. */
+  maker?: PlannedMaker | null
 }
 
 /** Everything a bounce needs from the running engine, copied so later edits do not reach it. */
@@ -412,6 +416,9 @@ function instrumentState(live: LiveEngine, states: PluginStates, moved: Moved): 
     effects: effectsOf(live.synth.strip.inserts, 0, states, moved),
     sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
     zones: live.zoneInstrument,
+    ...(live.makerPlays && live.maker
+      ? { maker: { maker: live.maker, key: live.makerKey, parts: live.makerPartsLoaded } }
+      : {}),
   }
 }
 
@@ -1151,8 +1158,9 @@ export async function scheduleNotes(
   }
   const send = (group: readonly NoteEvent[]) => (): Promise<void> => {
     for (const event of group) {
-      if (event.on) offline.noteOn(event.noteId, event.frequency, event.gain)
-      else offline.noteOff(event.noteId)
+      // Past the note maker: what it writes was written when the notes were planned.
+      if (event.on) offline.instrumentNoteOn(event.noteId, event.frequency, event.gain, event.part)
+      else offline.instrumentNoteOff(event.noteId, event.part)
     }
     return offline.notesDelivered()
   }
@@ -1319,6 +1327,8 @@ export function onePassScore(mix: MixState, instrument?: InstrumentState): Score
     device.params = { ...instrument.params }
     if (instrument.state !== undefined) device.state = instrument.state
   }
+  // For the instruments of the maker's voices, which the engine makes from the document.
+  if (instrument?.maker) score.meta = { ...score.meta, [MAKER_META]: makerEntry(instrument.maker.maker) }
   return score
 }
 
@@ -1490,7 +1500,7 @@ export async function renderBounce(
     : fade
       ? passSec
       : passSec + (options.tailSec ?? BOUNCE_TAIL_MAX_SEC)
-  const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain, leadSec) : []
+  const events = playing ? planNotes(notes, passSec, mix.instrument.keyGain, leadSec, mix.instrument.maker ?? null) : []
   const devices = options.devices ?? {}
 
   // The render's context, to read how far it is while it runs.

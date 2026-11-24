@@ -80,6 +80,7 @@ import {
   ScoreDocument,
   createEngine,
   MASTER_OWNER,
+  createPatchDevice,
   findDevice,
   findTrack,
   loadScore,
@@ -100,12 +101,14 @@ import {
   type InstrumentTrack,
   type LiveInputTrack,
   type LoadedSample,
+  type MakerKey,
   type NoteDevice,
   type Operation,
   type ParamLane,
   type Patch,
   type PatchDevice,
   type PatchInsertHost,
+  type PatchMaker,
   type PlanarAudio,
   type Score,
   type ScoreRenderer,
@@ -114,13 +117,16 @@ import {
   captureNativeState,
   followNativeEdits,
   isMissingNativeDevice,
+  isNativeDeviceId,
   registerMissingNativeDevices,
 } from '@kieranklaassen/live-mix/native'
 import {
   PLATE_REVERB_DESCRIPTOR,
   SAMPLE_DEVICE_IDS,
   createPlateReverb,
+  isKitInstrument,
   registerStockWasmDevices,
+  type KeyTuning,
   type WasmDeviceOptions,
   type ZoneMap,
   type ZonePlan,
@@ -139,6 +145,8 @@ import {
   MASTER_LIMITER,
   SCHEDULE_LOOKAHEAD_SEC,
   INSTRUMENT_META,
+  KEY_META,
+  MAKER_META,
   SYNTH_TRACK,
   addedEffectIndex,
   brushLaneId,
@@ -206,6 +214,8 @@ import { placeInserts, stagedOrder, withMaster, withoutStages } from './master-s
 import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpace } from './space-dial'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { Metronome } from './metronome'
+import { KeysMaker, makerEntry, makerFrom, makerKeyOf, makerLevelScale, sameMaker } from './note-maker'
+import { EQUAL_TUNING, scaleLockFrom } from './play-tools'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
@@ -284,6 +294,19 @@ export { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN }
  * notes it was holding is heard instead of cut.
  */
 export const INSTRUMENT_TAIL_MS = 10_000
+
+/** Whether an instrument can play a voice of a note maker: one that makes its own sound and takes keys as pitches. */
+export function playsMakerPart(deviceId: string): boolean {
+  return !isNativeDeviceId(deviceId) && !SAMPLE_DEVICE_IDS.has(deviceId) && deviceId !== ZONE_INSTRUMENT && !isKitInstrument(deviceId)
+}
+
+async function createMakerPart(registry: DeviceRegistry, context: BaseAudioContext, device: PatchDevice): Promise<NoteDevice> {
+  if (!playsMakerPart(device.deviceId)) throw new Error(`${device.deviceId} cannot play a voice of a note maker`)
+  const made = await createPatchDevice(registry, context, device)
+  if (isNoteDevice(made)) return made
+  made.dispose()
+  throw new Error(`${device.deviceId} takes no notes`)
+}
 /**
  * What another author (an agent) is told when its edit would change what is the
  * person's: a control stays theirs from a touch until the engine's hold has run
@@ -801,6 +824,27 @@ export class LiveEngine {
   // Where the graph has it, which is behind the dial while a morph takes it there, and that travel.
   private spaceOnGraph = PERFORM_SPACE_REST
   private spaceTravel: ReturnType<typeof setInterval> | null = null
+  /** What the keys are tuned against now, for the notes a note maker writes: the page says. */
+  keysTuning: () => KeyTuning = () => EQUAL_TUNING
+  // What stands in front of the instrument: with no note maker the keys go straight through.
+  private readonly keysMaker = new KeysMaker({
+    now: () => this.context.currentTime,
+    tuning: () => this.keysTuning(),
+    scale: () => makerLevelScale(this.keyGain),
+    out: {
+      noteOn: (noteId, frequency, gain, part) => this.instrumentNoteOn(noteId, frequency, gain, part),
+      noteOff: (noteId, part) => this.instrumentNoteOff(noteId, part),
+    },
+  })
+  // The instruments of the maker's voices that have one of their own, and the strip they play into.
+  private readonly makerParts = new Map<string, { device: NoteDevice; asked: string }>()
+  private makerPartsStrip: ChannelStrip | null = null
+  private makerPartsPick = 0
+  private makerPartsAsked = '{}'
+  private makerPartsSettled: Promise<void> = Promise.resolve()
+  private readonly makerTails = new Set<{ device: NoteDevice; timer: ReturnType<typeof setTimeout> }>()
+  /** The instrument the keys were on when they were last followed: another one has let go of what it held. */
+  private makerInstrument: NoteDevice | null = null
 
   private constructor(
     context: AudioContext,
@@ -851,6 +895,7 @@ export class LiveEngine {
       this.followPlayedLoop(change.kind === 'load')
       this.noteStrokeEdits()
       this.followVibe()
+      this.followMaker()
       void this.announceRender()
     })
     // Play and a jump both enter everything under the playhead as it now is:
@@ -1019,7 +1064,9 @@ export class LiveEngine {
       live.placeStages()
       // The vibe the arrangement was saved with is there before the first sound.
       live.followVibe({ settle: false })
+      live.followMaker()
       await live.whenVibeSettled()
+      await live.whenMakerSettled()
       // And one that came while the vibe was made: from here the page has the engine to ask.
       while (loaded) {
         await bringUpLoaded(renderer)
@@ -1098,6 +1145,10 @@ export class LiveEngine {
       this.fedInstrument = instrument
       this.feedInstrument()
     }
+    // A kit takes the keys as they are, and a track that was made anew has another strip.
+    this.followInstrument()
+    this.placeMakerParts()
+    this.applyMaker()
     this.renderCountValue += 1
     for (const listener of [...this.renderListeners]) listener()
   }
@@ -1299,18 +1350,155 @@ export class LiveEngine {
     this.engine.transport.setRate(Math.min(MAX_SPEED, Math.max(MIN_SPEED, rate)))
   }
 
+  /** A key of the keys: into the piece's note maker where it has one, and else straight to the instrument. */
   noteOn(noteId: number, frequency: number, gain = 0.5): void {
+    this.followInstrument()
+    this.keysMaker.noteOn(noteId, frequency, gain)
+  }
+
+  noteOff(noteId: number): void {
+    this.followInstrument()
+    this.keysMaker.noteOff(noteId)
+  }
+
+  /**
+   * A note as the instrument is sent it, past the note maker: what the maker
+   * wrote, and the notes of a bounce, which were written ahead of time. `part`
+   * is a voice of the maker that may have an instrument of its own.
+   */
+  instrumentNoteOn(noteId: number, frequency: number, gain = 0.5, part?: string): void {
     // What is played is remembered with its sound, so the field can show the
     // notes; a Keep waiting for the keys to ring out ends at the next one.
     if (this.keepChannel === 'keys') {
       this.keepBufferValue?.noteOn(noteId, 69 + 12 * Math.log2(frequency / 440), gain)
     }
-    this.synth.noteOn(noteId, frequency, gain)
+    const own = part === undefined ? undefined : this.makerParts.get(part)
+    if (own) own.device.noteOn(noteId, frequency, gain)
+    else this.synth.noteOn(noteId, frequency, gain)
   }
 
-  noteOff(noteId: number): void {
+  instrumentNoteOff(noteId: number, part?: string): void {
     if (this.keepChannel === 'keys') this.keepBufferValue?.noteOff(noteId)
-    this.synth.noteOff(noteId)
+    const own = part === undefined ? undefined : this.makerParts.get(part)
+    if (own) own.device.noteOff(noteId)
+    else this.synth.noteOff(noteId)
+  }
+
+  // Note maker ---------------------------------------------------------------
+
+  /** The note maker the piece keeps in front of its instrument; null for none. */
+  get maker(): PatchMaker | null {
+    return makerFrom(this.document.score.meta?.[MAKER_META])
+  }
+
+  /** The key a note maker of the piece counts its steps in. */
+  get makerKey(): MakerKey {
+    return makerKeyOf(scaleLockFrom(this.document.score.meta?.[KEY_META]))
+  }
+
+  /** Whether the piece's note maker writes the notes: there is one, it is on and known here, and the instrument is no kit. */
+  get makerPlays(): boolean {
+    return this.keysMaker.playing !== null
+  }
+
+  /** The voices of the maker that play an instrument of their own, as it is loaded. */
+  get makerPartsLoaded(): readonly string[] {
+    return [...this.makerParts.keys()]
+  }
+
+  /** Resolves once every instrument the maker's voices ask for is loaded, or known not to load. */
+  whenMakerSettled(): Promise<void> {
+    return this.makerPartsSettled
+  }
+
+  /**
+   * Sets the note maker, or takes it out with null, as one edit of the
+   * arrangement and one undo step. False when it is set so already, or the
+   * arbiter did not let it in.
+   */
+  setMaker(maker: PatchMaker | null, label: string, author?: Author): boolean {
+    if (sameMaker(maker, this.maker)) return false
+    return this.write({ type: 'score.setMeta', patch: { [MAKER_META]: makerEntry(maker) } }, label, author)
+  }
+
+  /**
+   * The document changed, and with it perhaps the maker: its controls and
+   * its key are told at once, and the instruments of its voices are made.
+   */
+  private followMaker(): void {
+    // Asked for again only when they change: one that does not load is told of once, and a knob of the maker in hand stops no load.
+    const asked = JSON.stringify(this.maker?.parts ?? {})
+    if (asked !== this.makerPartsAsked) {
+      this.makerPartsAsked = asked
+      this.makerPartsSettled = this.followMakerParts()
+    }
+    this.applyMaker()
+  }
+
+  private applyMaker(): void {
+    const maker = this.maker
+    // A part that is being loaded plays the main instrument meanwhile.
+    this.keysMaker.set(maker, this.makerKey, this.makerPartsLoaded, isKitInstrument(this.instrumentId))
+  }
+
+  /** The instrument was swapped since the last note: it let go of what it held, so the keys are forgotten here too. */
+  private followInstrument(): void {
+    const instrument = this.synth.device
+    if (instrument === this.makerInstrument) return
+    const before = this.makerInstrument
+    this.makerInstrument = instrument
+    if (before !== null) this.keysMaker.forget()
+  }
+
+  private async followMakerParts(): Promise<void> {
+    const maker = this.maker
+    const asked = new Map(Object.entries(maker?.parts ?? {}).map(([part, device]) => [part, { device, asked: JSON.stringify(device) }]))
+    const pick = ++this.makerPartsPick
+    for (const [part, there] of [...this.makerParts]) {
+      if (asked.get(part)?.asked === there.asked) continue
+      this.makerParts.delete(part)
+      this.applyMaker()
+      this.releaseMakerPart(there.device)
+    }
+    await Promise.all(
+      [...asked].map(async ([part, { device, asked: key }]) => {
+        if (this.makerParts.has(part)) return
+        try {
+          const made = await createMakerPart(this.engine.devices, this.context, device)
+          // Another maker was set meanwhile, or the engine is gone.
+          if (pick !== this.makerPartsPick || this.renderer.isDisposed) {
+            made.dispose()
+            return
+          }
+          this.makerParts.set(part, { device: made, asked: key })
+          this.placeMakerParts(made)
+          this.applyMaker()
+        } catch (error) {
+          console.warn(`Ambient Town: the ${part} voice of the note maker could not be given ${device.deviceId}`, error)
+        }
+      }),
+    )
+  }
+
+  /** The parts' instruments play into the Keys' own strip, before its effects; a strip that was made anew is connected again. */
+  private placeMakerParts(only?: NoteDevice): void {
+    const strip = this.synth.strip
+    const all = strip !== this.makerPartsStrip
+    this.makerPartsStrip = strip
+    for (const { device } of this.makerParts.values()) if (all || device === only) strip.connectSource(device.output)
+  }
+
+  /** A part's instrument rings out behind what takes over, and is then taken down. */
+  private releaseMakerPart(device: NoteDevice): void {
+    this.makerPartsStrip?.forgetSource(device.output)
+    const tail = {
+      device,
+      timer: setTimeout(() => {
+        this.makerTails.delete(tail)
+        device.dispose()
+      }, INSTRUMENT_TAIL_MS),
+    }
+    this.makerTails.add(tail)
   }
 
   /**
@@ -1327,7 +1515,8 @@ export class LiveEngine {
     const device = this.synth.device
     if (this.instrumentId === BUILT_IN_INSTRUMENT) {
       await this.sync(device as InstrumentDevice)
-      return
+      // The voices of a note maker may play library instruments beside it.
+      if (this.makerParts.size === 0) return
     }
     await this.sync(this.audition)
     await this.sync(this.audition)
@@ -1628,12 +1817,16 @@ export class LiveEngine {
     if (lacking) throw new Error(`"${preset.name}" cannot be loaded: ${lacking}`)
     const pick = ++this.instrumentPick
     await this.proveInstrument(settings.deviceId)
+    for (const part of Object.values(preset.maker?.parts ?? {})) await this.proveInstrument(part.deviceId)
     for (const effect of preset.effects) await this.tryDevice(effect.deviceId)
     // Another preset, or a pick in the instrument list, was made meanwhile.
     if (pick !== this.instrumentPick) return 'superseded'
     const swapped = instrumentOf(this.document.score)?.deviceId !== settings.deviceId
     const label = `Load ${preset.name}`
     const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, preset))
+    // A preset is what plays the notes whole: one with no note maker takes out the one that was there.
+    const maker = makerFrom(preset.maker)
+    if (!sameMaker(maker, this.maker)) ops.push({ type: 'score.setMeta', patch: { [MAKER_META]: makerEntry(maker) } })
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     if (!applied) {
       await this.whenRendered()
@@ -3626,6 +3819,15 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.keysMaker.dispose()
+    this.makerPartsPick += 1
+    for (const { device } of this.makerParts.values()) device.dispose()
+    this.makerParts.clear()
+    for (const { device, timer } of this.makerTails) {
+      clearTimeout(timer)
+      device.dispose()
+    }
+    this.makerTails.clear()
     this.metronome?.stop()
     this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()

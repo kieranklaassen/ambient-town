@@ -136,6 +136,10 @@ The Chords device in front of the instrument plays a loop of four chords in the 
 
 The wiring is `app/frontend/pages/live/use-chords.ts`, the panel `chords-panel.tsx`, the choices `app/frontend/audio/chords.ts`.
 
+### Note makers
+
+The **Notes** block between the chords and the instrument puts a note maker in front of it: a rule that writes notes of its own from the ones played, whichever way they are played. There are eight: Six Voices From One Line, Mirror on D, Companion Voice, Rule of the Octave, One Spine Five Roles, Hexatonic Walker, Two Roads and Breath Budget. Each has its controls, presets, an instrument for each of its voices and a picture of what it writes of an example in the piece's key. It is kept in the piece, is in an export, and a preset can bring one (`docs/note-makers.md`).
+
 ### The key of the piece, and generated sounds
 
 **Key** in the header is the one key of the piece (the same two fields as in the Play block of the bottom bar). The chords and the scale lock were already in it; now the sounds are too. **Make a new sound**, in the browser's Samples while From is **Factory** or **Made**, makes a new sound in that key at a press: **Drone**, **Pad**, **Texture**, **Hit** or **Phrase**, on any chord of the key or the one chosen beside it. Each press draws a new seed, so each is another sound; it is kept under Made, becomes the brush, and **↻** on its row puts another in its place under the strokes already painted with it. When the key changes, every generated sound is made again there from its seed (the same instrument and settings, the notes moved) and the factory sounds are rendered and named where the key puts them: "Low drone D" is "Low drone A" in E minor. Uploads, local files and recorded takes are audio and stay as they are, and so does weather with no pitch. A key change is an undo step, and the sounds come back with it. An agent has `generate_sound`, and sets the key with `set_play_tools`. What is stored, what follows and what was checked: `docs/generated-sounds.md`.

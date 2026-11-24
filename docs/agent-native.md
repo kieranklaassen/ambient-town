@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-497 things a person can do: 484 an agent can do too, through 240 tools, and 13 only a person can.
+499 things a person can do: 486 an agent can do too, through 242 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -980,6 +980,8 @@ message.
 | Swap one chord for another of the key; step it round the ring | Chords block: the row of swaps under the cards, for the card that is picked; Step left and Step right; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A press on a card picks the place the swaps, the steps and the keys go to; while Hold is on a card moves the loop, and Swaps go to, 1 to 4 beside Hold, picks the place. The agent names the place outright. |
 | Hold the loop on one chord; let the chords drift | Chords block, Hold and Drift | `set_chords` | The drift is drawn from the seed and the round, so it is the same every time; Drift is saved with the chords and an undo step. |
 | Roll four new chords, or another for one place | Chords block: New four, and Any at the end of the row of swaps | `generate_chords` |  |
+| See the note makers, and what each one's controls, presets and voices are | Chain, Keys, the Notes block between the chords and the instrument: its list, the maker's panel and the picture of what it writes | `list_note_makers` | The picture is the maker's rule run on an example; the agent reads the controls outright. |
+| Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off | Chain, Keys, the Notes block | `set_note_maker` | A knob turned by hand is one undo step from press to release; a call is one. |
 
 ### Performing
 
@@ -1376,6 +1378,8 @@ message.
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |
 | `generate_chords` | Generate new chords |  |
+| `list_note_makers` | List the note makers | reads only |
+| `set_note_maker` | Put a note maker in front of the instrument |  |
 
 ### Performing
 

@@ -205,6 +205,14 @@ export const TIME_META = 'time'
  */
 export const TUNING_META = 'tuning'
 /**
+ * The entry that holds the note maker in front of the instrument (a
+ * live-mix `PatchMaker` without its key, which is the piece's own). A piece
+ * that has none has no entry, and a build from before there were any keeps
+ * the entry and plays the notes as they come. `docs/note-makers.md` says what
+ * one is.
+ */
+export const MAKER_META = 'maker'
+/**
  * The entry that holds the beat every stroke starts on, by its clip's id. A
  * clip's own start is that beat in seconds at the document's tempo; an undo
  * can bring a start back from another tempo, and this says where it belongs.

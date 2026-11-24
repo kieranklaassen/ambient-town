@@ -57,7 +57,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 9,
+  compat: 10,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -98,6 +98,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       instrument: ['edits', 'id', 'name'],
       key: ['root', 'scale'],
       length: ['bars'],
+      maker: ['bypass', 'makerId', 'params', 'parts', 'preset'],
       markers: ['bpm', 'list'],
       masterLimiter: ['given'],
       mix: ['held'],
@@ -169,6 +170,11 @@ function fullPiece(): Score {
   )
   arrangement.setKey({ root: 2, scale: 'dorian' })
   arrangement.setTuning('just')
+  // A note maker with every word it can have.
+  arrangement.setMaker(
+    { makerId: 'mirror-on-d', preset: 'Upside down', params: { level: 0.5 }, parts: { mirror: { deviceId: 'choir' } }, bypass: true },
+    'Notes',
+  )
   arrangement.setChords({ ...DEFAULT_CHORDS, degrees: [0, 3, 4, 5], drift: true }, 'Chords')
   arrangement.setSeed(5)
   arrangement.setDepth(0.5)

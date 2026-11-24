@@ -314,6 +314,9 @@ const PLAYING = {
   get_chords: HERE,
   // Two things. The chords as the piece keeps them are an edit. `playing` and `hold` are the chord player's, which is where the sound is: a call that gives either goes to the main station whole.
   set_chords: hereUnless((args) => field(args, 'playing') !== undefined || field(args, 'hold') !== undefined),
+  // The note maker is an edit to the piece; the main station plays it.
+  list_note_makers: HERE,
+  set_note_maker: HERE,
   swap_chord: HERE,
   generate_chords: HERE,
   // The set is in the piece, and what is in play is shown from what the main station says of it.

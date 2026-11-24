@@ -738,6 +738,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     bars,
     time: pieceTime,
     tuning,
+    maker: noteMaker,
     vibe,
     start,
     perform: performSet,
@@ -6379,6 +6380,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
+  // A note a maker writes is tuned as a key is, at the moment it sounds.
+  useEffect(() => {
+    if (live) live.keysTuning = () => noteRouter.tuning()
+  }, [live, noteRouter])
   // What the piece holds that this build does not have (an instrument, an effect, a preset or a setting of a
   // later build): kept as it came, and said for as long as it is there. Read again each time the graph has
   // caught up with the piece.
@@ -6979,6 +6984,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
     setTuning: (next, key) => arrangement.setTuning(next, key),
+    setNoteMaker: (maker, label) => arrangement.setMaker(maker, label),
     keyTuning: () => noteRouter.tuning(),
     soundTuning: (sampleId) => {
       const piece = pieceTuning(tuning, scale.root, chordRootRef.current())
@@ -8935,6 +8941,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   },
           }}
           chords={chords.tools}
+          notes={{
+            maker: noteMaker,
+            scale,
+            kit: isKitInstrument(instrumentId),
+            onChange: (next, label, drag) => arrangement.setMaker(next, label, drag),
+          }}
           surface={surface}
           midiMap={{ count: mapping.midiTable.length, on: mapping.mode === 'midi', onToggle: () => mapping.toggle('midi') }}
           push={push}

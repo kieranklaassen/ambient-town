@@ -9,6 +9,7 @@ import { ChordPlayer } from './chord-player'
 import { DEFAULT_CHORDS, chordDrift, chordParameters, chordShare, type ChordSetup } from './chords'
 import { voiceChords } from './lilt/music'
 import { midiToFrequency } from './midi'
+import { MADE_NOTE_BASE } from './note-maker'
 import { NoteRouter } from './play-tools'
 
 const C_MAJOR = { root: 0, scale: 'major' } as const
@@ -335,3 +336,41 @@ describe('planNotes for a loop', () => {
   })
 })
 
+
+describe('planNotes through a note maker', () => {
+  const MIRROR = { makerId: 'mirror-on-d', params: { mode: 1, level: 1, delay: 0, fold: 0 } }
+  const made = (maker: typeof MIRROR & { bypass?: boolean }, parts: string[] = []) => ({ maker, key: { root: 0, steps: [0, 2, 4, 5, 7, 9, 11] }, parts })
+  const held = { held: [{ note: 65, gain: 0.5 }], chords: null }
+
+  it('plays what the maker writes of the latched notes, and lets it all go at the end', () => {
+    const events = planNotes(held, 32, KEY_GAIN, 0, made(MIRROR))
+    const ons = events.filter((event) => event.on)
+    expect(ons.map((event) => event.frequency).sort((a, b) => a - b)).toEqual([midiToFrequency(59), midiToFrequency(65)])
+    expect(ons.every((event) => event.noteId >= MADE_NOTE_BASE && event.timeSec === 0 && event.part === undefined)).toBe(true)
+    expect(sounding(events)).toEqual([])
+    expect(events.filter((event) => !event.on).every((event) => event.timeSec === 32)).toBe(true)
+  })
+
+  it('names the voice of a note whose voice has an instrument of its own, on and off alike', () => {
+    const events = planNotes(held, 4, KEY_GAIN, 0, made(MIRROR, ['mirror']))
+    const own = events.filter((event) => event.part === 'mirror')
+    expect(own.map((event) => event.on)).toEqual([true, false])
+    expect(new Set(own.map((event) => event.noteId)).size).toBe(1)
+  })
+
+  it('tunes a written note as the key that came before it', () => {
+    const tuning = { tuning: 'just', root: 0 } as const
+    const events = planNotes({ ...held, tuning }, 4, KEY_GAIN, 0, made(MIRROR))
+    const lowest = Math.min(...events.filter((event) => event.on).map((event) => event.frequency))
+    expect(lowest).not.toBeCloseTo(midiToFrequency(59), 3)
+    expect(lowest / midiToFrequency(48)).toBeCloseTo(15 / 8, 3)
+  })
+
+  it('goes on through a lead-in, and is the notes as they are with a maker that is off', () => {
+    const events = planNotes(held, 4, KEY_GAIN, 2, made(MIRROR))
+    expect(events.filter((event) => event.on).every((event) => event.timeSec === 0)).toBe(true)
+    expect(Math.max(...events.map((event) => event.timeSec))).toBe(6)
+    const off = planNotes(held, 4, KEY_GAIN, 0, made({ ...MIRROR, bypass: true }))
+    expect(off.filter((event) => event.on).map((event) => event.noteId)).toEqual([65])
+  })
+})

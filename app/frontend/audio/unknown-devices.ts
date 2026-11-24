@@ -40,6 +40,7 @@ import {
   type DeviceRegistry,
   type ParamSpec,
   type PatchDevice,
+  type PatchMaker,
   type Score,
 } from '@kieranklaassen/live-mix'
 import { MissingNativeDevice, isNativeDeviceId } from '@kieranklaassen/live-mix/native'
@@ -206,10 +207,11 @@ export function isUnknownPreset(registry: DeviceRegistry, deviceId: string, pres
  * which pieces were opened before it.
  */
 export function unknownInPatch(
-  patch: { instrument?: PatchDevice; effects: readonly PatchDevice[] },
+  patch: { instrument?: PatchDevice; maker?: PatchMaker; effects: readonly PatchDevice[] },
   registry: DeviceRegistry,
 ): string | null {
-  const devices = [...(patch.instrument ? [patch.instrument] : []), ...patch.effects]
+  const voices = Object.values(patch.maker?.parts ?? {})
+  const devices = [...(patch.instrument ? [patch.instrument] : []), ...voices, ...patch.effects]
   for (const device of devices) {
     const descriptor = registry.get(device.deviceId)
     if (isUnknownDevice(descriptor)) {

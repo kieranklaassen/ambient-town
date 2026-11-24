@@ -23,6 +23,7 @@ import type {
   Patch,
   PlanarAudio,
   SoundKind,
+  PatchMaker,
 } from '@kieranklaassen/live-mix'
 import type { KeyTuning, KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
@@ -1227,6 +1228,8 @@ export interface AgentHost {
    * set in that step instead.
    */
   setTuning(tuning: KeyTuningId, key?: ScaleLock): void
+  /** The note maker in front of the Keys' instrument, or none (`arrangement.snapshot.maker`), as the Notes block sets it: an undo step. */
+  setNoteMaker(maker: PatchMaker | null, label: string): void
   /**
    * What a key is tuned against now, as the note router has it: the piece's
    * tuning on its root, against the root of the chord the loop plays; Equal

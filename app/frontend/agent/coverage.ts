@@ -423,6 +423,8 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Swap one chord for another of the key; step it round the ring', where: 'Chords block: the row of swaps under the cards, for the card that is picked; Step left and Step right; [ and ]; Shift+1 to Shift+7', tools: ['swap_chord'], note: 'A press on a card picks the place the swaps, the steps and the keys go to; while Hold is on a card moves the loop, and Swaps go to, 1 to 4 beside Hold, picks the place. The agent names the place outright.' },
       { action: 'Hold the loop on one chord; let the chords drift', where: 'Chords block, Hold and Drift', tools: ['set_chords'], note: 'The drift is drawn from the seed and the round, so it is the same every time; Drift is saved with the chords and an undo step.' },
       { action: 'Roll four new chords, or another for one place', where: 'Chords block: New four, and Any at the end of the row of swaps', tools: ['generate_chords'] },
+      { action: 'See the note makers, and what each one\'s controls, presets and voices are', where: 'Chain, Keys, the Notes block between the chords and the instrument: its list, the maker\'s panel and the picture of what it writes', tools: ['list_note_makers'], note: 'The picture is the maker\'s rule run on an example; the agent reads the controls outright.' },
+      { action: 'Put a note maker in front of the instrument, set its controls and presets, give its voices instruments, and switch it off', where: 'Chain, Keys, the Notes block', tools: ['set_note_maker'], note: 'A knob turned by hand is one undo step from press to release; a call is one.' },
     ],
   },
   {

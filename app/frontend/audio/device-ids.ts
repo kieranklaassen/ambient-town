@@ -7,7 +7,7 @@
 // is moved on to the id of today as it comes in, so nothing downstream has to
 // know there ever was another.
 
-import { withCurrentDeviceIds, type PatchDevice, type Score } from '@kieranklaassen/live-mix'
+import { withCurrentDeviceIds, type PatchDevice, type PatchMaker, type Score } from '@kieranklaassen/live-mix'
 import { describeStockWasmDevice } from '@kieranklaassen/live-mix/dsp'
 
 /** The id a device goes by today; an id that was never renamed, or is not the library's, is its own answer. */
@@ -29,11 +29,18 @@ export function currentPatchDevice<T extends PatchDevice>(device: T): T {
 }
 
 /** A patch (or anything shaped like one) with its devices under their ids of today; the same object when none was renamed. */
-export function withCurrentPatchIds<T extends { instrument?: PatchDevice; effects: readonly PatchDevice[] }>(patch: T): T {
+export function withCurrentPatchIds<T extends { instrument?: PatchDevice; maker?: PatchMaker; effects: readonly PatchDevice[] }>(patch: T): T {
+  const maker = patch.maker && currentMaker(patch.maker)
   const instrument = patch.instrument && currentPatchDevice(patch.instrument)
   const effects = patch.effects.map(currentPatchDevice)
-  const same = instrument === patch.instrument && effects.every((effect, index) => effect === patch.effects[index])
-  return same ? patch : { ...patch, ...(instrument ? { instrument } : {}), effects }
+  const same = instrument === patch.instrument && maker === patch.maker && effects.every((effect, index) => effect === patch.effects[index])
+  return same ? patch : { ...patch, ...(instrument ? { instrument } : {}), ...(maker ? { maker } : {}), effects }
+}
+
+/** A note maker with the instruments of its voices under their ids of today; the same object when none was renamed. */
+export function currentMaker(maker: PatchMaker): PatchMaker {
+  const parts = Object.entries(maker.parts ?? {}).map(([part, device]): [string, PatchDevice] => [part, currentPatchDevice(device)])
+  return parts.every(([part, device]) => device === maker.parts?.[part]) ? maker : { ...maker, parts: Object.fromEntries(parts) }
 }
 
 /**

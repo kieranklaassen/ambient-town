@@ -2476,6 +2476,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.setTuning(tuning, key)
       relock()
     },
+    setNoteMaker: (maker, label) => arrangement.setMaker(maker, label),
     keyTuning: () => noteRouter.tuning(),
     // Here no factory sound is rendered in a tuning: one plays as written.
     soundTuning: (sampleId) => {

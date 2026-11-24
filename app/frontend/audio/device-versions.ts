@@ -54,6 +54,7 @@ import {
   type DeviceDescriptor,
   type JsonObject,
   type PatchDevice,
+  type PatchMaker,
   type Score,
   type ScoreDevice,
   type ScoreLane,
@@ -321,11 +322,11 @@ export function withCurrentSettings(score: Score): Score {
 /** A made sound, preset or chain as it is kept: a patch that says which versions its numbers are written for. */
 export type VersionedPatch<T> = T & { deviceVersions?: Readonly<Record<string, number>> }
 
-type PatchLike = { instrument?: PatchDevice; effects: readonly PatchDevice[] }
+type PatchLike = { instrument?: PatchDevice; maker?: PatchMaker; effects: readonly PatchDevice[] }
 
 /** True when a patch holds a device whose numbers have meant something else: only such a patch says anything. */
 function holdsVersioned(patch: PatchLike): boolean {
-  const devices = patch.instrument ? [patch.instrument, ...patch.effects] : patch.effects
+  const devices = [...(patch.instrument ? [patch.instrument] : []), ...Object.values(patch.maker?.parts ?? {}), ...patch.effects]
   return devices.some((device) => ownKey(DEVICE_VERSIONS, currentDeviceId(device.deviceId)))
 }
 
@@ -347,6 +348,9 @@ export function withCurrentPatchSettings<T extends PatchLike>(patch: VersionedPa
   return {
     ...patch,
     ...(patch.instrument ? { instrument: current(patch.instrument) } : {}),
+    ...(patch.maker?.parts
+      ? { maker: { ...patch.maker, parts: Object.fromEntries(Object.entries(patch.maker.parts).map(([part, device]) => [part, current(device)])) } }
+      : {}),
     effects: patch.effects.map(current),
     deviceVersions: broughtUp(versions),
   }
