@@ -222,6 +222,8 @@ export const PACKS = [
   'Over a Played Bass',
   'One Spine, Many Rooms',
   'One Voice Moves',
+  'Bells in the Key',
+  'Keys Held Silently',
   'Unmeasured Preludes',
   'Ragas on White Keys',
   'One Line, Six Players',
@@ -247,6 +249,7 @@ export const PACKS = [
   'Lines and Reflections',
   'Companions by Rule',
   'Up One Way, Down Another',
+  'Covered and Open',
   'The Handstroke Gap',
   'Scales Played as Time',
   'Every Meter',
@@ -266,6 +269,7 @@ export const PACKS = [
   'The Thumb Keeps Four',
   'Cradle Rockings',
   'Never Breathe Together',
+  'The Drone That Barks',
   'First Words',
   'Only the Tail',
   'Sixteen Harp Pedals',
@@ -283,6 +287,7 @@ export const PACKS = [
   'Left Hands',
   'Una Corda Family',
   'Ten Ways to Bow It',
+  'The Buzz Left In',
 ]
 
 export const INSTRUMENTS = [

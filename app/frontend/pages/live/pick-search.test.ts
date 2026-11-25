@@ -68,6 +68,15 @@ describe('pick-search', () => {
     expect(searchRows(two, 'tape echo').map((row) => row.name)).toEqual(['Tape  Echo', 'Tape Echo wide'])
   })
 
+  it('puts a row of the pack whose name is the query before one that only has its words here and there', () => {
+    const rows = [
+      { name: 'Reed', more: ['Left in the rain', 'a buzz in the room'] },
+      { name: 'Harp', more: ['An edge', 'The Buzz Left In'] },
+    ]
+    expect(searchRows(rows, 'the buzz left in').map((row) => row.name)).toEqual(['Harp', 'Reed'])
+    expect(searchRows(rows, 'buzz').map((row) => row.name)).toEqual(['Reed', 'Harp'])
+  })
+
   it('puts a row that stands alone before one under another, where they answer alike', () => {
     const rows = [
       { name: 'Chorused', nested: true },
