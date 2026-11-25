@@ -1,6 +1,6 @@
-// The library's packs as the workstation uses them: a hundred presets each,
-// across every instrument, that share one idea of sound, and effect chains in
-// the same idea for a pack that has them. Their names come with the page;
+// The library's packs as the workstation uses them: a hundred presets each
+// that share one idea, on the shelf it belongs to, and effect chains in the
+// same idea for a pack that has them. Their names come with the page;
 // their presets and their chains are thousands of entries the page does not
 // need to start, so each of the two is a script of its own, fetched once the
 // page is up and kept from then on. Until they have arrived the lists show the
@@ -23,6 +23,22 @@ export type { FactoryPack }
 
 /** The packs in the library's order, known before any of their presets are. */
 export const PACKS: readonly FactoryPack[] = FACTORY_PACKS
+
+/** The shelves the packs stand on, in the order they are listed, each with its name. */
+export const PACK_SHELVES: readonly { id: FactoryPack['shelf']; name: string }[] = [
+  { id: 'scenes', name: 'Scenes' },
+  { id: 'harmony', name: 'Harmony' },
+  { id: 'melody', name: 'Melody' },
+  { id: 'time', name: 'Time' },
+  { id: 'hands', name: 'Hands' },
+]
+
+/** `packs` by their shelves, in the shelves' order, without the shelves that are empty. */
+export function shelved(packs: readonly FactoryPack[]): { name: string; packs: readonly FactoryPack[] }[] {
+  return PACK_SHELVES.map((shelf) => ({ name: shelf.name, packs: packs.filter((pack) => pack.shelf === shelf.id) })).filter(
+    (shelf) => shelf.packs.length > 0,
+  )
+}
 
 const packsById = new Map(PACKS.map((pack) => [pack.id, pack]))
 

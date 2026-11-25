@@ -18,7 +18,7 @@ import {
   type ChainPatch,
   type PresetPatch,
 } from '@/audio/factory'
-import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, loadPackChains, loadPacks, packById } from '@/audio/factory-packs'
+import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, loadPackChains, loadPacks, packById, shelved } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { instrumentIdOfPatch, instrumentPatchId } from '@/audio/instrument-preview'
 import type { MadeInstrument } from '@/audio/made-instruments'
@@ -229,6 +229,13 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
   const plural = `${noun}s`
   const chosen = packs.find((pack) => pack.id === value)
   const packCount = packs.reduce((sum, pack) => sum + held(pack), 0)
+  // More than a screen of packs is listed by its shelves; the ones with chains all stand on one.
+  const shelves = shelved(packs)
+  const option = (pack: FactoryPack) => (
+    <option key={pack.id} value={pack.id}>
+      {waiting ? pack.name : `${pack.name} · ${held(pack)}`}
+    </option>
+  )
   return (
     <div className="al-head__pack" data-testid={`${noun}-packs`} data-pack={value}>
       <Row name="Pack" title={`Which ${plural} the list holds: every pack, the factory ${plural}, or one pack`}>
@@ -250,11 +257,13 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
           {/* A count is of what is here, as in the Samples' Pack field: until the packs' have arrived every pack's list is the factory ones alone and one pack's is empty. */}
           <option value={ALL_PACKS}>All packs · {waiting ? bankCount : bankCount + packCount}</option>
           <option value={FACTORY_ONLY}>Factory · {bankCount}</option>
-          {packs.map((pack) => (
-            <option key={pack.id} value={pack.id}>
-              {waiting ? pack.name : `${pack.name} · ${held(pack)}`}
-            </option>
-          ))}
+          {shelves.length > 1
+            ? shelves.map((shelf) => (
+                <optgroup key={shelf.name} label={shelf.name}>
+                  {shelf.packs.map(option)}
+                </optgroup>
+              ))
+            : packs.map(option)}
         </Dropdown>
         {/* On one pack the list is a hundred of thousands, and the field alone does not say so: the way back to all of them is a button, with their count. */}
         {value !== ALL_PACKS && (
@@ -491,7 +500,7 @@ export function PresetBrowser({
           failed={packsFailed}
           onFetch={() => fetchPacks(true)}
           bankInfo={`The list holds the ${PRESETS.length} factory presets alone, twenty or more for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`}
-          allInfo={`Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}.`}
+          allInfo={`Which presets the list holds. A pack is a hundred presets that share one idea: a scene carried across every instrument, or one thing in harmony, melody, time or playing, on the instruments it is for. There are ${PACKS.length}. Typing the name of a pack in the search lists its presets.`}
         />
       )}
     </PatchBrowser>

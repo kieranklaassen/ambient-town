@@ -74,7 +74,7 @@ describe('the packs’ sounds', () => {
 
   it('says how many sounds each pack holds, and the bank', async () => {
     const host = createTestHost({ packSounds: true })
-    const { packs, factory } = await call(host, 'list_packs')
+    const { packs, factory } = await call(host, 'list_packs', { limit: 200 })
     expect(packs.map((pack: Row) => pack.sounds)).toEqual(FACTORY_PACKS.map((pack, at) => (at < 2 ? 3 : 0)))
     expect(factory.sounds).toBe(FACTORY_SOUNDS.length)
   })

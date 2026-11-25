@@ -373,15 +373,30 @@ describe('list_patches', () => {
 
 describe('list_packs', () => {
   it('lists every pack with what it is and how many presets, sounds and chains it holds, and the factory ones beside them', async () => {
-    const listed = await ok(createTestHost(), 'list_packs')
+    const listed = await ok(createTestHost(), 'list_packs', { limit: 200 })
+    expect(listed.total).toBe(PACKS.length)
     expect(listed.packs).toEqual(
-      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, description: pack.description, presets: pack.count, sounds: pack.sounds, chains: pack.chains })),
+      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, shelf: pack.shelf, description: pack.description, presets: pack.count, sounds: pack.sounds, chains: pack.chains })),
     )
     expect(listed.factory).toEqual({ pack: 'factory', name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length, chains: CHAINS.length })
     expect(listed.packs.reduce((sum: number, pack: Result) => sum + pack.presets, 0)).toBe(packPresets().length)
     expect(listed.packs.reduce((sum: number, pack: Result) => sum + pack.chains, 0)).toBe(packChains().length)
     // The packs with chains are the ones list_patches has chains for.
     expect(listed.packs.filter((pack: Result) => pack.chains > 0).map((pack: Result) => pack.pack)).toEqual(CHAIN_PACKS.map((pack) => pack.id))
+  })
+
+  it('narrows to a shelf or to words, and pages', async () => {
+    const host = createTestHost()
+    const shelf = await ok(host, 'list_packs', { shelf: 'scenes', limit: 3, offset: 1 })
+    const scenes = PACKS.filter((pack) => pack.shelf === 'scenes')
+    expect(shelf.total).toBe(scenes.length)
+    expect(shelf.packs.map((pack: Result) => pack.pack)).toEqual(scenes.slice(1, 4).map((pack) => pack.id))
+    const word = await ok(host, 'list_packs', { query: 'PIANO desert' })
+    expect(word).toMatchObject({ total: 0, packs: [] })
+    const one = await ok(host, 'list_packs', { query: PACKS[0].name })
+    expect(one.packs.map((pack: Result) => pack.pack)).toContain(PACKS[0].id)
+    // With nothing asked the answer is a page of them and not all.
+    expect((await ok(host, 'list_packs', {})).packs.length).toBe(Math.min(60, PACKS.length))
   })
 
   it('loads a pack preset like any other', async () => {

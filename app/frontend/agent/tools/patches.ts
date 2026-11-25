@@ -15,7 +15,7 @@ import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { devicesWords, wordsAnswer } from '@/audio/device-words'
 import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
-import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
+import { PACKS, PACK_SHELVES, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, soundPacksArrived } from '@/audio/factory-sounds'
 import { checkPatch, playsSample, type PatchProblem } from '@/audio/made-render'
 import {
@@ -222,7 +222,7 @@ async function measurePatch(host: AgentHost, patch: Patch, soundId?: number): Pr
     return {
       silent: reading.peakDb < TRIAL_SILENCE_DB,
       measured: {
-        on: `the ${patch.category} phrase (${phrase.notes.length} ${phrase.notes.length === 1 ? 'note' : 'notes'}, let go by ${round(trialReleaseSec(patch), 1)} s)${feed ? ` playing "${feed.name}"` : ''}, ${TRIAL_SECONDS} s`,
+        on: `${'preview' in patch && typeof patch.preview === 'object' ? 'a phrase of its own' : `the ${patch.category} phrase`} (${phrase.notes.length} ${phrase.notes.length === 1 ? 'note' : 'notes'}, let go by ${round(trialReleaseSec(patch), 1)} s)${feed ? ` playing "${feed.name}"` : ''}, ${TRIAL_SECONDS} s`,
         ...readingNumbers(reading),
         problems: presetProblems(reading),
       },
@@ -352,16 +352,30 @@ export const patchTools: AgentTool[] = [
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets across every instrument that share one idea of sound and, for a pack that has them, a hundred factory sounds played on those presets and effect chains in the same idea. Each has its id, its name, a line on what it is and how many presets, sounds and chains it holds. The Pack bars of the Presets list, of the Chains list and of the Factory sounds. list_patches with pack reads one pack\'s presets and chains (type narrows it to either), list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, one whose sounds could not says soundsFetched false, and one whose chains could not says chainsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
+      'The packs: each a hundred instrument presets that share one idea and, for a pack that has them, a hundred factory sounds played on those presets and effect chains in the same idea. A pack stands on a shelf: scenes (a place or a mood, on every instrument), harmony, melody, time (rhythm and meter) or hands (what is done on an instrument), and those have presets alone, each heard in Play on a phrase that shows the idea. Each has its id, its name, its shelf, a line on what it is and how many presets, sounds and chains it holds. There are many: narrow with shelf or query, and page with offset. The Pack bars of the Presets list, of the Chains list and of the Factory sounds. list_patches with pack reads one pack\'s presets and chains (type narrows it to either), list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, one whose sounds could not says soundsFetched false, and one whose chains could not says chainsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
     area: 'patches',
-    input: object({}),
+    input: object({
+      shelf: choice('Only the packs of this shelf.', PACK_SHELVES.map((shelf) => shelf.id)),
+      query: string('Only packs whose name, id or line has every one of these words: "fourths", "bells", "canon".'),
+      limit: integer('At most this many (default 60).', { minimum: 1, maximum: 200 }),
+      offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
+    }),
     readOnly: true,
-    run: (_args: Record<string, never>, host) => {
+    run: (args: { shelf?: string; query?: string; limit?: number; offset?: number }, host) => {
+      const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+      const asked = PACKS.filter((pack) => !args.shelf || pack.shelf === args.shelf).filter((pack) => {
+        const text = `${pack.name} ${pack.id} ${pack.description}`.toLowerCase()
+        return words.every((word) => text.includes(word))
+      })
+      const offset = args.offset ?? 0
       const loaded = new Set(allPatches(host).flatMap((entry) => (entry.type === 'preset' && entry.pack ? [entry.pack] : [])))
       return {
-        packs: PACKS.map(({ id, name, description, count, sounds, chains }) => ({
+        total: asked.length,
+        offset,
+        packs: asked.slice(offset, offset + (args.limit ?? 60)).map(({ id, name, description, shelf, count, sounds, chains }) => ({
           pack: id,
           name,
+          shelf,
           description,
           presets: count,
           sounds,

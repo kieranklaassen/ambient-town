@@ -71,9 +71,10 @@ function apart(page: readonly string[], app: readonly string[]): { missing: stri
 }
 
 describe('the numbers on the landing page', () => {
-  it('counts the sounds there are to paint with: a bank, and as many again in each pack', () => {
+  it('counts the sounds there are to paint with: a bank, and as many again in each pack that has them', () => {
     expect(COUNTS.bankSounds, where('bankSounds')).toBe(FACTORY_SAMPLES.length)
-    expect(APP_PACKS.filter((pack) => pack.sounds !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(APP_PACKS.filter((pack) => pack.sounds !== COUNTS.inAPack && pack.sounds !== 0).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(COUNTS.wholePacks, where('wholePacks')).toBe(APP_PACKS.filter((pack) => pack.sounds > 0).length)
     expect(figure('sounds to paint with')).toBe(FACTORY_SAMPLES.length + APP_PACKS.reduce((sum, pack) => sum + pack.sounds, 0))
   })
 
@@ -83,9 +84,10 @@ describe('the numbers on the landing page', () => {
     expect(figure('presets')).toBe(PRESETS.length + PACK_PRESET_COUNT)
   })
 
-  it('counts the chains the Chains list holds, in the bank and in each pack', () => {
+  it('counts the chains the Chains list holds, in the bank and in each pack that has them', () => {
     expect(COUNTS.bankChains, where('bankChains')).toBe(CHAINS.length)
-    expect(APP_PACKS.filter((pack) => pack.chains !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(APP_PACKS.filter((pack) => pack.chains !== COUNTS.inAPack && pack.chains !== 0).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(COUNTS.wholePacks, where('wholePacks')).toBe(APP_PACKS.filter((pack) => pack.chains > 0).length)
     expect(figure('effect chains')).toBe(CHAINS.length + PACK_CHAIN_COUNT)
   })
 

@@ -58,7 +58,7 @@ describe('the packs’ presets when they could not be fetched', () => {
 
   it('list_packs marks each pack whose presets are not here, beside the number it holds', async () => {
     const host = createTestHost()
-    const { packs } = await call(host, 'list_packs')
+    const { packs } = await call(host, 'list_packs', { limit: 200 })
     expect(packs.map((pack: Row) => pack.presets)).toEqual(PACKS.map((pack) => pack.count))
     expect(packs.every((pack: Row) => pack.fetched === false)).toBe(true)
   })

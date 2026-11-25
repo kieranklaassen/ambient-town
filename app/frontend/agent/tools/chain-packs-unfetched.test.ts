@@ -52,7 +52,7 @@ describe('the packs’ chains when they could not be fetched', () => {
     expect(String(pack.note)).toContain('chains of the packs could not be fetched')
     expect(packChainsArrived()).toBe(false)
     expect((await call(host, 'list_patches', { type: 'chain', limit: 400 })).total).toBe(FACTORY_CHAINS.length)
-    const { packs, factory } = await call(host, 'list_packs')
+    const { packs, factory } = await call(host, 'list_packs', { limit: 200 })
     expect(packs.map((pack: Row) => pack.chains)).toEqual(FACTORY_PACKS.map((_, at) => (at < 2 ? 3 : 0)))
     // A pack that has no chains lacks none.
     expect(packs.map((pack: Row) => pack.chainsFetched)).toEqual(FACTORY_PACKS.map((_, at) => (at < 2 ? false : undefined)))
@@ -83,7 +83,7 @@ describe('the packs’ chains when they could not be fetched', () => {
     expect(pack.total).toBe(3)
     expect(pack.patches.map((patch: Row) => patch.patchId)).toEqual([1, 2, 3].map((n) => `${first.id}-test-${n}`))
     expect((await call(host, 'get_patch', { patchId: `${first.id}-test-1` })).pack).toBe(first.id)
-    const { packs } = await call(host, 'list_packs')
+    const { packs } = await call(host, 'list_packs', { limit: 200 })
     expect(packs.some((row: Row) => 'chainsFetched' in row)).toBe(false)
     // They are here: no later call asks again.
     expect(library.asked).toBe(before + 1)

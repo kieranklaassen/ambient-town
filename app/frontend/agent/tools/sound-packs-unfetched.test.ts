@@ -65,7 +65,7 @@ describe('the packs’ sounds when they could not be fetched', () => {
 
   it('list_packs marks each pack whose sounds are not here, beside the number it holds', async () => {
     const host = createTestHost({ packSounds: true })
-    const { packs } = await call(host, 'list_packs')
+    const { packs } = await call(host, 'list_packs', { limit: 200 })
     expect(packs.map((pack: Row) => pack.sounds)).toEqual(FACTORY_PACKS.map((_, at) => (at < 2 ? 3 : 0)))
     // A pack that has no sounds lacks none.
     expect(packs.map((pack: Row) => pack.soundsFetched)).toEqual(FACTORY_PACKS.map((_, at) => (at < 2 ? false : undefined)))
@@ -82,7 +82,7 @@ describe('the packs’ sounds when they could not be fetched', () => {
     expect(pack.total).toBe(3)
     expect('note' in pack).toBe(false)
     expect('note' in (await call(host, 'list_sounds', { limit: 200 }))).toBe(false)
-    const { packs } = await call(host, 'list_packs')
+    const { packs } = await call(host, 'list_packs', { limit: 200 })
     expect(packs.some((row: Row) => 'soundsFetched' in row)).toBe(false)
   })
 })

@@ -188,6 +188,101 @@ export const PACKS = [
   'Six Squared',
   'Indiana Reel Room',
   'Stairwell Choir of One',
+  'The Colour Note',
+  'The Mirror of D',
+  'Bells Held Open',
+  'Reeds That Never Stop',
+  'Suspension Chains',
+  'Hexatonic Poles',
+  'Falling Fifths',
+  'One Note, Many Names',
+  'Falling Inner Line',
+  'One Note, Twelve Floors',
+  'Borrowed Light',
+  'Rootless over Pedal',
+  'Harmonic Twins',
+  'Keys That Come Round',
+  'Axis Twins',
+  'The Undecided Third',
+  'Seconds Held as Home',
+  'Table Song Thirds',
+  'Three Pedals',
+  'Lament Grounds',
+  'Dominant Ladders',
+  'Cadence Cards',
+  'Chord Shed',
+  'Twenty-Eight Slashes',
+  'Dispersed Parts',
+  'Slackened Strings',
+  'Walk-Up Amens',
+  'White Key Planing',
+  'Stacked Fourths',
+  'Slow Waltz Sevenths',
+  'One-Line Choirs',
+  'Over a Played Bass',
+  'One Spine, Many Rooms',
+  'One Voice Moves',
+  'Unmeasured Preludes',
+  'Ragas on White Keys',
+  'One Line, Six Players',
+  'Interlocking Pairs',
+  'Paths of a Maqam',
+  'Calls Across a Valley',
+  'Songs in Bowl Tuning',
+  'The Bass Nobody Plays',
+  'The Missing Tonic',
+  'Thrush Ladder',
+  'Only the Harmonics',
+  'Any Two Fit',
+  'Mensuration Canons',
+  'Melody of Holes',
+  'Twelve Notes, Two Modes',
+  'One Tune, Three Drones',
+  'Questions and Answers',
+  'One Breath Each',
+  'Same Fingers, Twelfth Up',
+  'Rounds That Agree',
+  'Long Arch Melodies',
+  'Blue Thirds',
+  'Lines and Reflections',
+  'Companions by Rule',
+  'Up One Way, Down Another',
+  'The Handstroke Gap',
+  'Scales Played as Time',
+  'Every Meter',
+  'Forty-Eight Pulses',
+  'Prime Lengths',
+  'Seven Orbits',
+  'Comma Down, Comma Home',
+  'Rhythm without Attacks',
+  'The Rhythm of a Chord',
+  'Slower and Fuller',
+  'Isorhythm Wheels',
+  'Slow Phase Slip',
+  'Four Against Five',
+  'Passacaglia in Layers',
+  'The Crooked Three',
+  'Sapphic Hours',
+  'The Thumb Keeps Four',
+  'Cradle Rockings',
+  'Never Breathe Together',
+  'First Words',
+  'Only the Tail',
+  'Sixteen Harp Pedals',
+  'Ninths for Octaves',
+  'Between the Keys',
+  'Buried Jar',
+  'Thirteen Nodes',
+  'The Ornament Book',
+  'Paired Bronze',
+  'Only the Attack',
+  'Whispered Pairs',
+  'Bands of One',
+  'From Nothing',
+  'Open String Quartet',
+  'Left Hands',
+  'Una Corda Family',
+  'Ten Ways to Bow It',
 ]
 
 export const INSTRUMENTS = [
@@ -289,8 +384,10 @@ export const VIBES = ['Clean', 'Tape', 'Cassette', 'Dust', 'Radio', 'Crunch', 'G
 export const COUNTS = {
   /** Sounds in the bank, before any pack. */
   bankSounds: 325,
-  /** What a pack holds of each kind: sounds, presets and effect chains. */
+  /** What a pack holds: so many presets and, where it has sounds and effect chains, as many of those. */
   inAPack: 100,
+  /** The packs that have sounds and effect chains beside their presets. */
+  wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
   bankPresets: 1340,
   /** Effect chains in the bank. */
@@ -309,9 +406,9 @@ export const COUNTS = {
 const packs = PACKS.length
 const instruments = INSTRUMENTS.length
 const effects = EFFECTS.reduce((sum, list) => sum + list.names.length, 0)
-const sounds = COUNTS.bankSounds + packs * COUNTS.inAPack
+const sounds = COUNTS.bankSounds + COUNTS.wholePacks * COUNTS.inAPack
 const presets = COUNTS.bankPresets + packs * COUNTS.inAPack
-const chains = COUNTS.bankChains + packs * COUNTS.inAPack
+const chains = COUNTS.bankChains + COUNTS.wholePacks * COUNTS.inAPack
 
 /** A count as the page writes it: 2,600. Written one way on the server and in the browser. */
 function n(count: number): string {
@@ -422,7 +519,7 @@ export const SECTIONS: Section[] = [
     title: 'No sound here is a file',
     lead: 'Every factory sound is a recipe: an instrument, its effects and the notes played. Your browser renders it the first time you reach for it, then keeps it. Nothing is downloaded but the recipe.',
     highlights: [
-      { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs: drones, pads, textures, one-shots, phrases, drum loops, bass lines.` },
+      { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs: drones, pads, textures, one-shots, phrases, drum loops, bass lines.` },
       { icon: 'recipe', name: 'Recipes, not files', text: 'Your browser renders a sound the first time you reach for it. Nothing to download.' },
       { icon: 'note', name: 'They follow the key', text: 'Change the key of the piece and every factory sound moves to it, name and all.' },
       { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase for a new sound from a fresh seed.' },
@@ -433,11 +530,11 @@ export const SECTIONS: Section[] = [
       {
         title: 'The factory',
         features: [
-          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop, with the basses, the drums and the glitches in groups of their own.` },
+          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop, with the basses, the drums and the glitches in groups of their own.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
           { name: 'Sounds that keep time', text: 'Drum loops, glitches, pulses, chord riffs and bass lines are played at the tempo of the piece, and so are the fills and rises that end on a bar line. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
-          { name: 'Packs', text: `A pack is one idea of sound carried through three lists: ${COUNTS.inAPack} sounds to paint with, ${COUNTS.inAPack} presets to play and ${COUNTS.inAPack} effect chains.` },
+          { name: 'Packs', text: `A pack is one idea in ${COUNTS.inAPack} presets. ${COUNTS.wholePacks} are scenes, with ${COUNTS.inAPack} sounds to paint with and ${COUNTS.inAPack} effect chains beside them. The rest are about one thing in harmony, melody, time or playing, and each is heard on phrases that show it.` },
         ],
       },
       {
@@ -542,7 +639,7 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Four channels', text: 'Keys, Strokes, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
           { name: 'Add, swap, reorder', keys: 'Q swaps', text: 'Add an effect from a search that puts what suits the channel first. Swap one for another in place. Carry a plate along the chain to reorder it.' },
-          { name: `${n(chains)} chains`, text: `Ready-made rows of effects, ${COUNTS.bankChains} in the bank and ${COUNTS.inAPack} more in each of ${packs} packs, in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.` },
+          { name: `${n(chains)} chains`, text: `Ready-made rows of effects, ${COUNTS.bankChains} in the bank and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs, in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.` },
           { name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit plug-ins sit in the chains beside the built-in effects, and plug-in instruments play from the keys. A plug-in that crashes in the scan is left out, and the scan goes on.' },
         ],
       },
