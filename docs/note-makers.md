@@ -81,6 +81,7 @@ on 24 November 2026): `npm test` passed 552 files and 13,485 tests and exited
 0, and `npm run check` and `npm run standalone` passed. The Rails tests ran on
 Ruby 3.3.6, which is not the app's: 1,052 runs with one error, of
 `ScreensControllerTest`, which is on `main` too. `bin/rubocop` found nothing.
-The desktop tests were not run and the plug-in host was not built: the
-container has neither Electron nor the host's headers. Not tried: the Mac app,
+Of the desktop tests only `publish.test.mjs` ran, with 55 of 56 passing: the
+other reads a desktop package that was not installed. The plug-in host was not
+built, for the container has not its headers. Not tried: the Mac app,
 Push, a phone, and the live page behind Rails.
