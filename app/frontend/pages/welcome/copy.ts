@@ -317,6 +317,7 @@ export const INSTRUMENTS = [
   'Graft',
   'Grain',
   'Guitar',
+  'Hand Horn',
   'Handpan',
   'Harp',
   'Horns',
@@ -341,10 +342,12 @@ export const INSTRUMENTS = [
   'Tanpura',
   'Tape Orchestra',
   'Thesis',
+  'Tierce Bells',
   'Tine',
   'Twin Bars',
   'Wavetable',
   'West Coast',
+  'Wheel and Dog',
   'Wind Harp',
   'Zither',
   'Zone Sampler',
@@ -354,7 +357,7 @@ export const INSTRUMENTS = [
 export const EFFECTS: NameList[] = [
   {
     title: 'Reverb',
-    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Bowls', 'Fog', 'Haze', 'Spiral', 'Convolver reverb'],
+    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Bowls', 'Fog', 'Haze', 'Spiral', 'Silent Keys', 'Convolver reverb'],
   },
   {
     title: 'Delay',
@@ -362,7 +365,7 @@ export const EFFECTS: NameList[] = [
   },
   {
     title: 'Texture',
-    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Common Tones', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Sift', 'Sine Shadow', 'Stretch', 'Underwater', 'Vessel', 'Weather'],
+    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Common Tones', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Sift', 'Sine Shadow', 'Stretch', 'Underwater', 'Vessel', 'Weather', 'Buzzing Bridge'],
   },
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter', 'Size', 'Stops', 'Warp'] },
   { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Band Pulse', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring', 'Winding Down'] },
@@ -389,13 +392,13 @@ export const COUNTS = {
   /** The packs that have sounds and effect chains beside their presets. */
   wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1340,
+  bankPresets: 1412,
   /** Effect chains in the bank. */
-  bankChains: 364,
+  bankChains: 385,
   /** The presets the effects have between them. */
-  effectPresets: 1595,
+  effectPresets: 1643,
   /** The effects whose display has points to drag. */
-  dragged: 105,
+  dragged: 107,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
