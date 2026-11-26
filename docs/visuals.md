@@ -4,9 +4,9 @@ Visuals are pictures that follow the music. A piece can have up to 24 of
 them. Each is placed as a sound is: drawn for a stretch of the piece, or for
 the whole of it, in a section of the timeline, or linked to a stroke, where
 it shows while that stroke sounds. What a visual draws is its kind: one of
-forty-one styles, which paint, or one of four bends, which work on what was
-painted before them. Each has a few knobs, and a knob can follow something in
-the music.
+a hundred and forty-one styles, which paint, or one of four bends, which work
+on what was painted before them. Each has a few knobs, and a knob can follow
+something in the music.
 
 They are part of the piece: saved with it, undone with it, and carried by a
 saved session with the strokes.
@@ -375,8 +375,8 @@ which paints four to twelve frames a second while a piece plays:
   Screen window read 230 to 400 ms after the sound: the line itself took
   1 ms there, and the two windows, which share a thread, each took a tenth
   of a second or more to paint a frame.
-- Each of the forty-one styles shows a sound within a tenth of a second of
-  the piece's own time (live-mix's `docs/visuals.md`).
+- Each of the forty-one styles there were then shows a sound within a tenth
+  of a second of the piece's own time (live-mix's `docs/visuals.md`).
 
 Not tried: any of it on a real graphics card, in the Mac app, or with a
 window on a real second screen; a wireless headset; whether the Mac app's
@@ -445,7 +445,7 @@ as the Piece list shows it.
 
 | Tool | What it does |
 |---|---|
-| `list_visual_styles` | What there is to draw with: the styles (with what each draws and follows), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits. `group` and `query` narrow the styles |
+| `list_visual_styles` | What there is to draw with: the styles by name (with what each draws and follows once `group` or `query` narrows them), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits |
 | `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here. `performed` is what the performance is doing to the picture now: each move with how far, how many of the whole-piece visuals show, and what took the sounds out (the Energy dial, a scene, a hand) |
 | `add_visual` | A new visual of a kind: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
 | `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |

@@ -76,8 +76,6 @@ describe('list_visual_styles', () => {
       group: 'Dots',
       a: 'Flat',
       b: 'Staggered, glowing',
-      what: VISUAL_STYLES[0].what,
-      follows: VISUAL_STYLES[0].follows,
     })
     expect(result.groups.map((group: Row) => group.id)).toEqual(VISUAL_GROUPS.map((group) => group.id))
     expect(result.groups.reduce((sum: number, group: Row) => sum + group.styles, 0)).toBe(VISUAL_STYLES.length)
@@ -105,6 +103,17 @@ describe('list_visual_styles', () => {
     expect(nature.styles.length).toBeGreaterThan(0)
     expect(nature.styles.every((style: Row) => style.group === 'Earth and sky')).toBe(true)
     expect(nature.bends).toEqual([])
+    // Asked for, a style comes with its words.
+    const first = VISUAL_STYLES.find((style) => style.group === 'nature')!
+    expect(nature.styles[0]).toEqual({
+      id: first.id,
+      name: first.name,
+      group: 'Earth and sky',
+      a: first.variations[0],
+      b: first.variations[1],
+      what: first.what,
+      follows: first.follows,
+    })
     // What goes with every visual is always there.
     expect(nature.palettes).toHaveLength(VISUAL_PALETTES.length)
 
@@ -129,6 +138,11 @@ describe('list_visual_styles', () => {
 
     const within = await call(host, 'list_visual_styles', { query: 'tunnel', group: 'worlds' })
     expect(within.styles.map((style: Row) => style.id)).toEqual(['light-tunnel'])
+
+    // The styles of all the groups by name alone, which is what a whole list weighs.
+    const whole = await call(host, 'list_visual_styles')
+    expect(whole.styles.every((style: Row) => style.what === undefined && style.follows === undefined)).toBe(true)
+    expect(JSON.stringify(whole).length).toBeLessThan(30_000)
 
     // Words that say nothing narrow nothing.
     expect((await call(host, 'list_visual_styles', { query: '  ' })).styles).toHaveLength(VISUAL_STYLES.length)

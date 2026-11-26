@@ -373,15 +373,16 @@ const hasWords = (words: readonly string[], ...texts: readonly string[]): boolea
   return words.every((word) => text.includes(word))
 }
 
-const describeStyle = (style: VisualStyle) => ({
+/** A style by name, as it is listed when none was asked for by its group or its words: the words of all of them are too many to send. */
+const nameStyle = (style: VisualStyle) => ({
   id: style.id,
   name: style.name,
   group: groupNames.get(style.group) ?? style.group,
   a: style.variations[0],
   b: style.variations[1],
-  what: style.what,
-  follows: style.follows,
 })
+
+const describeStyle = (style: VisualStyle) => ({ ...nameStyle(style), what: style.what, follows: style.follows })
 
 const GROUP_IDS = [...VISUAL_GROUPS.map((group) => group.id), 'bends'] as const
 
@@ -391,7 +392,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'list_visual_styles',
     title: 'List the visual styles and bends',
-    description: `What there is to draw a piece's visuals with. Visuals are pictures that follow the music; the person finds them in the browser's Visuals tab, where the Styles part lists every style in its group and the bends, and a click on a row shows it alone in the picture. A style paints: each has two variations (a and b) and the knobs Level, Size, Glow and Colour. A bend (${VISUAL_BENDS.map((bend) => bend.name).join(', ')}) draws nothing itself and works on what was painted before it, with knobs of its own. The answer has the groups, the styles (id, name, group, a and b, what the picture is, and what in the music it follows), the bends with their knobs, the knobs every style has (first is where a knob stands on a new visual), the palettes, the sources a knob can follow, and the limits: how many visuals a piece holds and how many rows the Visuals section has. There are ${VISUAL_STYLES.length} styles and their words are long, so narrow them: group lists one group (or "bends" for the bends alone), and query lists the styles that have every one of its words in their name, variations, picture or what they follow ("water night"), as the search field of the Styles part does. An agent cannot see the picture: these words are what it picks by. add_visual and update_visual take an id from here as kind.`,
+    description: `What there is to draw a piece's visuals with. Visuals are pictures that follow the music; the person finds them in the browser's Visuals tab, where the Styles part lists every style in its group and the bends, and a click on a row shows it alone in the picture. A style paints: each has two variations (a and b) and the knobs Level, Size, Glow and Colour. A bend (${VISUAL_BENDS.map((bend) => bend.name).join(', ')}) draws nothing itself and works on what was painted before it, with knobs of its own. The answer has the groups, the styles (id, name, group, a and b), the bends with their knobs, the knobs every style has (first is where a knob stands on a new visual), the palettes, the sources a knob can follow, and the limits: how many visuals a piece holds and how many rows the Visuals section has. There are ${VISUAL_STYLES.length} styles. With neither group nor query they are listed by name alone; narrowed, each has what (what the picture is) and follows (what in the music it follows) as well. group lists one group (or "bends" for the bends alone), and query lists the styles that have every one of its words in their name, variations, picture or what they follow ("water night"), as the search field of the Styles part does. An agent cannot see the picture: what and follows are what it picks by. add_visual and update_visual take an id from here as kind.`,
     area: 'strokes',
     input: object({
       group: choice(`Only the styles of this group (${VISUAL_GROUPS.map((group) => `${group.id}: ${group.name}`).join(', ')}), or "bends" for the bends and no styles.`, GROUP_IDS),
@@ -420,14 +421,14 @@ export const visualTools: AgentTool[] = [
           name: group.name,
           styles: VISUAL_STYLES.filter((style) => style.group === group.id).length,
         })),
-        styles: styles.map(describeStyle),
+        styles: styles.map(narrowed ? describeStyle : nameStyle),
         bends: bends.map((bend) => ({ id: bend.id, name: bend.name, what: bend.what, knobs: bend.knobs.map(describeKnobSpec) })),
         styleKnobs: STYLE_KNOBS.map(describeKnobSpec),
         palettes: VISUAL_PALETTES.map((palette) => ({ id: palette.id, name: palette.name })),
         sources: VISUAL_SOURCES.map((source) => ({ id: source.id, name: source.name, what: source.what })),
         limits: { visuals: VISUAL_MAX, rows: VISUAL_LANES, shortestBeats: VISUAL_SHORTEST_BEATS },
         ...(narrowed && styles.length === 0 && bends.length === 0
-          ? { note: 'No style or bend has all of that: use fewer words, or another group. With neither, every style is listed.' }
+          ? { note: 'No style or bend has all of that: use fewer words, or another group. With neither, every style is listed by name.' }
           : {}),
       }
     },
