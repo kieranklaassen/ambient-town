@@ -144,7 +144,7 @@ describe('what the keep buffer holds', () => {
     expect(keep.heldSec.get()).toBe(1.24)
     expect(keep.sections()).toEqual([{ from: 'keys', startSec: 4, durationSec: 1.24, notes: 2, newest: true }])
     expect(keep.ghosts.get()).toMatchObject([
-      { key: '100-0', section: 100, from: 'keys', colour: 3, row: 0, rows: TAKE_ROWS, startSec: 4, durationSec: 1.24, pitches: [60, 61], newest: true, landing: false },
+      { key: 'keys-0-0', section: 100, from: 'keys', colour: 3, row: 0, rows: TAKE_ROWS, startSec: 4, durationSec: 1.24, pitches: [60, 61], newest: true, landing: false },
     ])
   })
 
