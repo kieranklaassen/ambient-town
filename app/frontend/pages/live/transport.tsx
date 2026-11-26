@@ -101,7 +101,7 @@ interface TransportProps {
   follow?: FollowState
   onFollowToggle?: () => void
   /** How far the timeline is zoomed in; left out, the bar has no zoom. */
-  zoom?: number
+  zoom?: ReadableValue<number>
   onZoomChange?: (zoom: number) => void
   /**
    * The counted pass of the loop, 0 the first time through; left out, the bar
@@ -931,17 +931,18 @@ export function FollowCell({
 
 /** How far the timeline is zoomed in, and the two cells that step it: beside Follow, since both are about what of the piece is in view. */
 export function ZoomCells({
-  zoom,
+  zoom: zoomed,
   onZoomChange,
   bars = FIELD_BARS,
   lead = true,
 }: {
-  zoom: number
+  zoom: ReadableValue<number>
   onZoomChange: (zoom: number) => void
   bars?: number
   /** They start a group of their own; beside Follow they are part of its group. */
   lead?: boolean
 }) {
+  const zoom = useValue(zoomed)
   // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
   const mostZoom = zoomMax(bars)
   return (

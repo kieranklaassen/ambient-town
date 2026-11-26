@@ -662,7 +662,7 @@ export function strokeInfo(
   return { info: wholeStrokeInfo()[tool] }
 }
 
-interface TimelineProps {
+export interface TimelineProps {
   regions: readonly SampleRegion[]
   /** Fades after overlap crossfades, keyed by clip id. */
   clipFades: ReadonlyMap<string, ClipFades>

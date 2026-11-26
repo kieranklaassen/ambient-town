@@ -304,7 +304,8 @@ import PerformDeck, { type CueLook } from './perform-deck'
 import { cueSampleId } from './perform-view'
 import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from './perform-strip'
 import { SILENT_READING } from './signal-flow'
-import Timeline, { type Brush, type SampleInfo } from './timeline'
+import { type Brush, type SampleInfo } from './timeline'
+import ZoomedTimeline from './zoomed-timeline'
 import {
   duplicateClip,
   effectiveFades,
@@ -418,7 +419,7 @@ import { useSavedSessions } from './use-saved-sessions'
 import { desktopLine, pageLine, useStation, useStationSwitches, type LineOpener } from './use-station'
 import { useStationAgent } from './use-station-agent'
 import { SwitchedOffContext, useStationNotes, useSwitchedOff } from './use-station-notes'
-import { useValue } from './value-store'
+import { createValueStore, useValue } from './value-store'
 import { resetFocusedControl, useLiveShortcuts } from './use-live-shortcuts'
 import MacAppLink, { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
@@ -1192,7 +1193,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
   const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
-  const [zoom, setZoom] = useState(() => readStoredZoom(browserStorage()))
+  // The zoom is kept outside the page's state: a step of the wheel renders the field and the cells that say it, and not the page.
+  const [zoom] = useState(() => createValueStore(readStoredZoom(browserStorage())))
   // The grid of a piece read by tempo: this browser's, like the zoom. The field reads it from `audio/tempo.ts`, which is told here.
   const [grid, setGrid] = useState<FieldGrid>(() => {
     const kept = readStoredGrid(browserStorage())
@@ -2229,9 +2231,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
-    setZoom(kept)
+    zoom.set(kept)
     storeZoom(browserStorage(), kept)
-  }, [])
+  }, [zoom])
 
   /** The field's grid: its step, triplets and the snap. Kept in this browser; no undo step, as the zoom is none. */
   const changeGrid = useCallback((next: FieldGrid) => {
@@ -5471,10 +5473,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         focus.pressKey()
         return
       case 'view.zoomIn':
-        changeZoom(stepZoom(zoom, 1))
+        changeZoom(stepZoom(zoom.get(), 1))
         return
       case 'view.zoomOut':
-        changeZoom(stepZoom(zoom, -1))
+        changeZoom(stepZoom(zoom.get(), -1))
         return
       case 'view.zoomAll':
         changeZoom(ZOOM_MIN)
@@ -6451,7 +6453,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     startSec,
     pass,
     tapeSpeed: tape.speed,
-    zoom,
+    get zoom() {
+      return zoom.get()
+    },
     grid,
     click,
     follow: followState,
@@ -8454,7 +8458,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             </p>
           </>
         )}
-        <Timeline
+        <ZoomedTimeline
           // In focus mode the mark on its corner is placed against the pane.
           className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1${layout.focus ? ' relative' : ''}`}
           style={paneVars({
