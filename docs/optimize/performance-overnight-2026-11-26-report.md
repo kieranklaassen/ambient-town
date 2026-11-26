@@ -30,7 +30,7 @@ The piece is the dense one of `piece.mjs`: 32 strokes, 20 devices.
 | First visit: mean of an audio block | 3,312, 3,615 µs | 1,642, 1,616 µs |
 | At rest: main thread busy | 40.2, 41.3 % | 16.5, 15.3 % |
 | At rest: layout and style a second | 217, 219 ms | 15.6, 13.7 ms |
-| At rest: audio thread busy | 19.0, 19.4 % | 21.0, 20.7 %, then mended below |
+| At rest: audio thread busy | 19.0, 19.4 % | 21.0, 20.7 %, and 16.4 % once mended (below) |
 | Open: ready | 1,056 ms | 884 ms (medians of 5 cold opens) |
 | Open: answers | 1,084 ms | 1,044 ms |
 | Open: script time | 462 ms | 350 ms |
@@ -42,7 +42,10 @@ The audio thread at rest rose, and the cause was found after these runs: a
 room that had rung out was taken from the graph, and the browser went on
 calling it. The engine's worklets took 246 µs a block at rest before the night,
 303 µs with that fault, and 228 µs once it was mended (one run each, with the
-browser's own tracing on, which adds to each call).
+browser's own tracing on, which adds to each call). The whole bench again, the
+build before against the last one (`f35d9c5`, engine `90d6456`), one run each:
+at rest the audio thread 18.2 to 16.4 %, playing 95.5 to 52.4 %, dropouts
+36,799 to 351, no error on the page.
 
 The script did not get smaller, and the heap is what it was. Both were targets
 and neither moved.
@@ -149,11 +152,12 @@ at the time it was made, and do not add up.
   Thesis by 4e-31. The factory sounds render to the same hash as before the
   night. The rooms in the engine's kernel are the same convolution in other
   arithmetic, to float noise, not to the bit.
-- Checks on the engine: `pnpm check` exited 0 at `7b62f92`, 24,710 tests in
-  603 files. On the app: types, `npm test` (13,495 of 13,498, and the three
-  left were one file that handed the zoom cells a number, mended and run by
-  itself), `bin/rubocop`, `npm run standalone`, and `bin/rails test` with the
-  one error of `ScreensControllerTest` that main had before.
+- Checks on the engine: `pnpm check` exited 0 at `7b62f92` and at `90d6456`,
+  24,710 tests in 603 files. On the app, on a fresh install at `f35d9c5`:
+  types, `npm test` with 13,498 tests in 555 files, and `npm run standalone`,
+  each exiting 0. At `2ee311c`, since when no Ruby changed: `bin/rubocop`, and
+  `bin/rails test` with the one error of `ScreensControllerTest` that main had
+  before.
 - The desktop tests were not run. No file of `desktop/` changed.
 
 ## What was tried and dropped
