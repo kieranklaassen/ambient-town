@@ -22,6 +22,7 @@ import {
 import Timeline from '@/pages/live/timeline'
 import Transport from '@/pages/live/transport'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from '@/pages/live/use-length-drag'
+import { createValueStore } from '@/pages/live/value-store'
 
 import { undescribedControls } from './info-coverage'
 
@@ -819,7 +820,7 @@ describe('The zoom buttons in a piece of another length', () => {
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}
         bars={bars}
-        zoom={zoom}
+        zoom={createValueStore(zoom)}
         onZoomChange={onZoomChange}
       />,
     )
