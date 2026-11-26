@@ -25,6 +25,8 @@ import {
   emptyVisualSet,
   layPedal,
   linkVisual,
+  loadPresetWords,
+  loadVisualPresets,
   PEDAL_FIRST_SIZE,
   PEDAL_MOST_TURN,
   STYLE_KNOBS,
@@ -691,6 +693,156 @@ describe('Styles', () => {
     fireEvent.dragStart(styleRow('spin'), { dataTransfer })
     expect(payload()).toEqual({ kind: 'spin', variation: 0, name: 'Spin' })
     await waitFor(() => expect(kept.now.tried).toEqual({ kind: 'spin', variation: 0 }))
+  })
+})
+
+describe('Presets', () => {
+  const menu = () => screen.getByTestId('visual-preset') as HTMLSelectElement
+  const next = () => screen.getByTestId('visual-preset-next') as HTMLButtonElement
+  const previous = () => screen.getByTestId('visual-preset-previous') as HTMLButtonElement
+  const foot = () => screen.getByTestId('visual-footer')
+  const presetsIn = async () => {
+    const presets = await loadVisualPresets('melt')
+    await waitFor(() => expect(menu().options.length).toBeGreaterThan(1))
+    return presets
+  }
+  const pickMelt = async () => {
+    fireEvent.click(styleRow('melt'))
+    return presetsIn()
+  }
+
+  it('go through the worlds of the picked style at the foot: as drawn first, and round from the last', async () => {
+    const { container, kept } = draw()
+    const presets = await pickMelt()
+    expect(optionsOf(menu())).toEqual(['As drawn', ...presets.map((preset) => preset.name)])
+    expect(menu().value).toBe('')
+    expectDescribed(container)
+
+    fireEvent.click(next())
+    const [first] = presets
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: first.variation, preset: first.id })
+    expect(menu().value).toBe(first.id)
+    expect(foot().textContent).toContain(`Melt: ${first.name}`)
+    expect(foot().textContent).toContain(first.what)
+    expect(screen.getByTestId('visual-shows').textContent).toBe(`Trying: Melt: ${first.name}`)
+    expect(infoOf(next())?.text).toContain(presets[1].name)
+    expectDescribed(container)
+
+    fireEvent.click(previous())
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: 0 })
+    fireEvent.click(previous())
+    const last = presets[presets.length - 1]
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: last.variation, preset: last.id })
+    fireEvent.click(next())
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: 0 })
+
+    fireEvent.change(menu(), { target: { value: presets[3].id } })
+    expect(kept.now.tried).toMatchObject({ preset: presets[3].id })
+  })
+
+  it('go through them with left and right on the list', async () => {
+    const { kept } = draw()
+    const [first, second] = await pickMelt()
+    const list = screen.getByTestId('visual-style-list')
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(kept.now.tried).toMatchObject({ preset: first.id })
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(kept.now.tried).toMatchObject({ preset: second.id })
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: 0 })
+  })
+
+  it('come off with the other variation, and with another row', async () => {
+    const { kept } = draw()
+    const presets = await pickMelt()
+    fireEvent.click(next())
+    fireEvent.click(screen.getByTestId(presets[0].variation === 0 ? 'visual-variation-b' : 'visual-variation-a'))
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: presets[0].variation === 0 ? 1 : 0 })
+    fireEvent.click(next())
+    fireEvent.click(styleRow('dot-wall'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 })
+  })
+
+  it('are none for a bend', () => {
+    draw()
+    fireEvent.click(styleRow('mirror'))
+    expect(screen.queryByTestId('visual-preset')).toBeNull()
+  })
+
+  it('are added with the style, its knobs where the preset has them', async () => {
+    const { store } = draw()
+    const presets = await pickMelt()
+    const preset = presets.find((entry) => typeof entry.size === 'number') ?? presets[0]
+    fireEvent.change(menu(), { target: { value: preset.id } })
+    fireEvent.click(screen.getByTestId('visual-add'))
+    expect(store.visuals.list).toHaveLength(1)
+    expect(store.visuals.list[0]).toMatchObject({ kind: 'melt', preset: preset.id, variation: preset.variation })
+    if (typeof preset.size === 'number') expect(store.visuals.list[0].knobs.size.value).toBe(preset.size)
+    expect(store.labels).toEqual([`Add Melt: ${preset.name}`])
+    expect(pieceRows()[0].textContent).toContain(`Melt: ${preset.name}`)
+  })
+
+  it('are carried with the row that is dragged out', async () => {
+    const { onDragChange } = draw()
+    const [first] = await pickMelt()
+    fireEvent.click(next())
+    const { dataTransfer, payload } = carry()
+    fireEvent.dragStart(styleRow('melt'), { dataTransfer })
+    expect(payload()).toEqual({ kind: 'melt', variation: first.variation, preset: first.id, name: `Melt: ${first.name}` })
+    expect(onDragChange).toHaveBeenLastCalledWith(payload())
+  })
+
+  it('are found by the search, under the style they are of, and added from there', async () => {
+    const { container, store, kept } = draw()
+    const words = (await loadPresetWords()).filter((entry) => entry.style === 'melt')
+    const { id, name } = words[words.length - 1]
+    fireEvent.change(screen.getByTestId('visual-filter'), { target: { value: name } })
+    await waitFor(() => expect(styleRow(`melt/${id}`)).toBeDefined())
+    const row = styleRow(`melt/${id}`)
+    expect(row.textContent).toContain('Melt')
+    expectDescribed(container)
+    fireEvent.click(row)
+    expect(kept.now.tried).toMatchObject({ kind: 'melt', preset: id })
+    expect(row.getAttribute('aria-pressed')).toBe('true')
+    await presetsIn()
+    expect(menu().value).toBe(id)
+    fireEvent.doubleClick(row)
+    await waitFor(() => expect(store.visuals.list).toHaveLength(1))
+    expect(store.visuals.list[0].preset).toBe(id)
+  })
+
+  it('lists a style before the presets it has, where both answer', async () => {
+    draw()
+    await loadPresetWords()
+    fireEvent.change(screen.getByTestId('visual-filter'), { target: { value: 'melt' } })
+    await waitFor(() => expect(styleRows().length).toBeGreaterThan(2))
+    expect(styleRows()[0].getAttribute('data-row-key')).toBe('melt')
+    expect(styleRows().some((row) => row.getAttribute('data-row-key')!.startsWith('melt/'))).toBe(true)
+  })
+
+  it('change a visual the piece has, in one step, and come off again', async () => {
+    const set = pieceOf({ kind: 'melt' })
+    const { container, store } = draw(set, { selectedId: set.list[0].id })
+    const presets = await presetsIn()
+    fireEvent.click(next())
+    expect(store.visuals.list[0]).toMatchObject({ preset: presets[0].id, variation: presets[0].variation })
+    expect(store.visuals.list[0].knobs.level).toEqual(set.list[0].knobs.level)
+    expect(store.labels).toHaveLength(1)
+    expect(screen.getByTestId('visual-knobs').textContent).toContain(presets[0].what)
+    expectDescribed(container)
+    fireEvent.change(menu(), { target: { value: '' } })
+    expect(store.visuals.list[0].preset).toBeUndefined()
+    expect(store.visuals.list[0].knobs.size).toEqual(set.list[0].knobs.size)
+  })
+
+  it('keeps a preset this version does not have, and says so', async () => {
+    const set = visualsFromJson({ list: [{ id: 'v1', kind: 'melt', preset: 'of-a-later-day', knobs: {} }] })
+    const { container, store } = draw(set, { selectedId: 'v1' })
+    await waitFor(() => expect(optionsOf(menu())).toContain('Of a later day (not in this version)'))
+    expect(menu().value).toBe('of-a-later-day')
+    expect(store.visuals.list[0].preset).toBe('of-a-later-day')
+    expectDescribed(container)
   })
 })
 

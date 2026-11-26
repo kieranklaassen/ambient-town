@@ -17,15 +17,19 @@ import {
   isVisualKind,
   isVisualSource,
   linkVisual,
+  loadPresetWords,
+  loadVisualPresets,
   paints,
   paintsWholePiece,
   placeVisual,
+  presetName,
   removeVisual,
   sameVisualSet,
   setVisualGrain,
   setVisualKind,
   setVisualKnob,
   setVisualPalette,
+  setVisualPreset,
   setVisualVariation,
   STYLE_KNOBS,
   type Visual,
@@ -45,6 +49,8 @@ import {
   visualLabel,
   visualNumber,
   type VisualPlace,
+  type VisualPreset,
+  type VisualPresetWords,
   type VisualSet,
   type VisualSource,
   visualStyle,
@@ -99,6 +105,8 @@ function describeVisual(visual: Visual, index: number, strokes: ReadonlyMap<stri
     kind: visual.kind,
     name: visualKindName(visual.kind),
     ...(style ? { variation: variationLetter(visual.variation), variationName: style.variations[visual.variation] } : {}),
+    // The world a style is drawn in (list_visual_presets); left out, it is as it draws itself.
+    ...(style && visual.preset !== undefined ? { preset: visual.preset, presetName: presetName(visual.preset) } : {}),
     where: describePlace(visual, strokes),
     knobs,
     ...(visual.id === selectedId ? { selected: true } : {}),
@@ -255,6 +263,33 @@ function needKind(kind: string): void {
   }
 }
 
+/**
+ * A preset of a style by its id, or null for "none". Refuses one the style does not have, with the ids it has, and
+ * any preset for a bend.
+ */
+async function needPreset(kind: string, id: string): Promise<VisualPreset | null> {
+  if (id === 'none') return null
+  if (!paints(kind)) fail(`${visualKindName(kind)} is no style of this build and has no presets: leave preset out.`)
+  const presets = await presetsOf(kind)
+  return (
+    presets.find((preset) => preset.id === id) ??
+    fail(
+      presets.length === 0
+        ? `${visualKindName(kind)} has no presets in this build: leave preset out.`
+        : `${visualKindName(kind)} has no preset "${id.slice(0, 40)}". It has ${presets.map((preset) => preset.id).join(', ')} (list_visual_presets).`,
+    )
+  )
+}
+
+/** The presets of a style, fetched if they are not here yet. */
+async function presetsOf(kind: string): Promise<readonly VisualPreset[]> {
+  try {
+    return await loadVisualPresets(kind)
+  } catch {
+    return fail(`The presets of ${visualKindName(kind)} could not be fetched: try again in a few seconds.`)
+  }
+}
+
 /** The visual of that id in a set being edited. */
 function inSet(set: VisualSet, id: string): Visual {
   return visualById(set, id) ?? fail('The visual went while it was being changed: get_visuals has the ones there are.')
@@ -337,6 +372,10 @@ function turnKnobs(set: VisualSet, id: string, number: number, knobs: readonly K
 const VISUAL = integer('The visual, by its number in get_visuals: counted from the first from 1.', { minimum: 1, maximum: VISUAL_MAX })
 const KIND = string(`A style's id or a bend's, from list_visual_styles: "${VISUAL_STYLES[0].id}", "${VISUAL_BENDS[0].id}".`, { maxLength: 40 })
 const VARIATION = choice('Which of a style\'s two variations it is drawn in: a, the first, or b. A bend has none.', ['a', 'b'])
+const PRESET = string(
+  'A preset of the style, by its id from list_visual_presets: it is then drawn in that world, in the preset\'s own variation and with Size, Glow and Colour where the preset has them. "none" draws it as the style draws itself.',
+  { maxLength: 40 },
+)
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes: the visual is linked to it, and shows while that stroke sounds.')
 const ROW = integer(`Its row in the Visuals section, 1 at the top to ${VISUAL_LANES}: a visual in a lower row is drawn over the ones above. Left out, a new visual takes the first free row.`, { minimum: 1, maximum: VISUAL_LANES })
 const START_BEAT = number('Where its stretch starts, in beats from 0 at the start of the piece (a quarter note is one beat).', { minimum: 0, maximum: MAX_FIELD_BEATS })
@@ -384,6 +423,9 @@ const nameStyle = (style: VisualStyle) => ({
 
 const describeStyle = (style: VisualStyle) => ({ ...nameStyle(style), what: style.what, follows: style.follows })
 
+/** How many presets one answer lists at most. */
+const PRESETS_LISTED = 40
+
 const GROUP_IDS = [...VISUAL_GROUPS.map((group) => group.id), 'bends'] as const
 
 // The tools -----------------------------------------------------------------------
@@ -392,7 +434,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'list_visual_styles',
     title: 'List the visual styles and bends',
-    description: `What there is to draw a piece's visuals with. Visuals are pictures that follow the music; the person finds them in the browser's Visuals tab, where the Styles part lists every style in its group and the bends, and a click on a row shows it alone in the picture. A style paints: each has two variations (a and b) and the knobs Level, Size, Glow and Colour. A bend (${VISUAL_BENDS.map((bend) => bend.name).join(', ')}) draws nothing itself and works on what was painted before it, with knobs of its own. The answer has the groups, the styles (id, name, group, a and b), the bends with their knobs, the knobs every style has (first is where a knob stands on a new visual), the palettes, the sources a knob can follow, and the limits: how many visuals a piece holds and how many rows the Visuals section has. There are ${VISUAL_STYLES.length} styles. With neither group nor query they are listed by name alone; narrowed, each has what (what the picture is) and follows (what in the music it follows) as well. group lists one group (or "bends" for the bends alone), and query lists the styles that have every one of its words in their name, variations, picture or what they follow ("water night"), as the search field of the Styles part does. An agent cannot see the picture: what and follows are what it picks by. add_visual and update_visual take an id from here as kind.`,
+    description: `What there is to draw a piece's visuals with. Visuals are pictures that follow the music; the person finds them in the browser's Visuals tab, where the Styles part lists every style in its group and the bends, and a click on a row shows it alone in the picture. A style paints: each has two variations (a and b), presets, which are worlds of its own to be drawn in (list_visual_presets), and the knobs Level, Size, Glow and Colour. A bend (${VISUAL_BENDS.map((bend) => bend.name).join(', ')}) draws nothing itself and works on what was painted before it, with knobs of its own. The answer has the groups, the styles (id, name, group, a and b), the bends with their knobs, the knobs every style has (first is where a knob stands on a new visual), the palettes, the sources a knob can follow, and the limits: how many visuals a piece holds and how many rows the Visuals section has. There are ${VISUAL_STYLES.length} styles. With neither group nor query they are listed by name alone; narrowed, each has what (what the picture is) and follows (what in the music it follows) as well. group lists one group (or "bends" for the bends alone), and query lists the styles that have every one of its words in their name, variations, picture or what they follow ("water night"), as the search field of the Styles part does. An agent cannot see the picture: what and follows are what it picks by. add_visual and update_visual take an id from here as kind.`,
     area: 'strokes',
     input: object({
       group: choice(`Only the styles of this group (${VISUAL_GROUPS.map((group) => `${group.id}: ${group.name}`).join(', ')}), or "bends" for the bends and no styles.`, GROUP_IDS),
@@ -434,9 +476,49 @@ export const visualTools: AgentTool[] = [
     },
   },
   {
+    name: 'list_visual_presets',
+    title: 'List the presets of the visual styles',
+    description: `The presets of the visual styles: each is a whole saved look of one style, a world of its own (another place, light, hour, form), and about ten are there for each of the ${VISUAL_STYLES.length} styles. They are the Preset menu at the foot of the Styles part of the browser's Visuals tab and over the knobs of a visual of the piece, and its search finds them by name. Give kind, a style's id, for all the presets of that style; give query for the presets of every style that have all of its words in their name, what they show or their style ("snow night"), the first ${PRESETS_LISTED} of them with found, how many there are; or give both. Each has kind (the style), preset (the id add_visual and update_visual take), name, variation (a or b, the one it is drawn in) and what is seen in a sentence. An agent cannot see the picture: what is what it picks by. A preset sets the variation, the world and the knobs Size, Glow and Colour; Level stays, and each knob can be turned after it.`,
+    area: 'strokes',
+    input: object({
+      kind: string('Only the presets of this style, by its id from list_visual_styles: "melt".', { maxLength: 40 }),
+      query: string('Words a preset must all have, in its name, what it shows or its style: "snow", "pale paper".', { maxLength: 120 }),
+    }),
+    readOnly: true,
+    run: async (args: { kind?: string; query?: string }) => {
+      const asked = queryWords(args.query)
+      if (args.kind === undefined && asked.length === 0) fail('Give kind (a style\'s id from list_visual_styles), query (words), or both: the presets of every style are too many to list.')
+      if (args.kind !== undefined) {
+        needKind(args.kind)
+        if (!paints(args.kind)) fail(`${visualKindName(args.kind)} is a bend and has no presets.`)
+      }
+      let all: readonly VisualPresetWords[]
+      try {
+        all = await loadPresetWords()
+      } catch {
+        return fail('The presets could not be fetched: try again in a few seconds.')
+      }
+      const found = all.filter(
+        (preset) =>
+          (args.kind === undefined || preset.style === args.kind) && hasWords(asked, preset.name, preset.what, preset.style, visualKindName(preset.style)),
+      )
+      // Those with every word in their name lead, as they do in the search of the Styles part.
+      const named = (preset: VisualPresetWords) => (hasWords(asked, preset.name) ? 0 : 1)
+      return {
+        found: found.length,
+        presets: [...found]
+          .sort((a, b) => named(a) - named(b))
+          .slice(0, PRESETS_LISTED)
+          .map((preset) => ({ kind: preset.style, preset: preset.id, name: preset.name, variation: variationLetter(preset.variation), what: preset.what })),
+        ...(found.length > PRESETS_LISTED ? { note: `The first ${PRESETS_LISTED} are listed: another word, or kind, narrows it.` } : {}),
+        ...(found.length === 0 ? { note: 'No preset has all of that: use fewer words, or another style.' } : {}),
+      }
+    },
+  },
+  {
     name: 'get_visuals',
     title: 'Read the piece\'s visuals',
-    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never (they are drawn row by row from the top, and within a row as they are numbered, so the one that stays is the first in the top row, not always number 1), and every visual is dimmer, further off and less vivid. A knob that follows Energy is handed the lower of the dial and that fullness, so it drops when a scene or a hand takes sounds out. full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, out which of them do not, by number, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
+    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), its preset where it is drawn in one (list_visual_presets), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never (they are drawn row by row from the top, and within a row as they are numbered, so the one that stays is the first in the top row, not always number 1), and every visual is dimmer, further off and less vivid. A knob that follows Energy is handed the lower of the dial and that fullness, so it drops when a scene or a hand takes sounds out. full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, out which of them do not, by number, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
     area: 'strokes',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -448,12 +530,13 @@ export const visualTools: AgentTool[] = [
   {
     name: 'add_visual',
     title: 'Add a visual',
-    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them. While sounds are out, a visual added for the whole piece is drawn last and is the first to leave: the answer then says which visuals do not show, as get_visuals does.`,
+    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; preset draws a style in one of its worlds (list_visual_presets), in the variation that preset is of; knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them. While sounds are out, a visual added for the whole piece is drawn last and is the first to leave: the answer then says which visuals do not show, as get_visuals does.`,
     area: 'strokes',
     input: object(
       {
         kind: KIND,
         variation: VARIATION,
+        preset: PRESET,
         strokeId: STROKE_ID,
         row: ROW,
         startBeat: START_BEAT,
@@ -462,7 +545,7 @@ export const visualTools: AgentTool[] = [
       },
       ['kind'],
     ),
-    run: async (args: PlaceArgs & { kind: string; variation?: 'a' | 'b'; knobs?: KnobArgs[] }, host) => {
+    run: async (args: PlaceArgs & { kind: string; variation?: 'a' | 'b'; preset?: string; knobs?: KnobArgs[] }, host) => {
       needKind(args.kind)
       if (args.variation === 'b' && !paints(args.kind)) {
         fail(`${visualKindName(args.kind)} is a bend and has no variations: leave variation out.`)
@@ -477,8 +560,13 @@ export const visualTools: AgentTool[] = [
       } else if (args.row !== undefined) {
         place = { lane: args.row - 1 }
       }
+      const preset = args.preset === undefined ? null : await needPreset(args.kind, args.preset)
+      const letter = preset && variationLetter(preset.variation)
+      if (letter && args.variation !== undefined && args.variation !== letter) {
+        fail(`The preset ${args.preset} is of variation ${letter}: leave variation out, or give ${letter}.`)
+      }
       const before = host.arrangement.snapshot.visuals
-      const edit = addVisual(before, args.kind, place, args.variation === 'b' ? 1 : 0)
+      const edit = addVisual(before, args.kind, place, args.variation === 'b' ? 1 : 0, preset)
       if (!edit.visual) fail(`The piece has its ${VISUAL_MAX} visuals: remove one first (remove_visual).`)
       const { id } = edit.visual
       // The knobs with it, so that undo takes back the visual and what was turned on it together.
@@ -494,13 +582,14 @@ export const visualTools: AgentTool[] = [
   {
     name: 'update_visual',
     title: 'Change a visual',
-    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), and variation switches a style between its two variations. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and with a stretch given the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
+    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), variation switches a style between its two variations, and preset draws it in one of its style's worlds (list_visual_presets), in that preset's variation and with Size, Glow and Colour where it has them, before variation and knobs of the same call; "none" draws it as the style draws itself. A preset comes off with another kind. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and with a stretch given the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
     area: 'strokes',
     input: object(
       {
         visual: VISUAL,
         kind: KIND,
         variation: VARIATION,
+        preset: PRESET,
         knobs: KNOBS,
         strokeId: STROKE_ID,
         wholePiece: boolean('true draws it for the whole piece, in the Visuals section: a linked visual lets go of its stroke. With row, in that row.'),
@@ -511,7 +600,7 @@ export const visualTools: AgentTool[] = [
       ['visual'],
     ),
     run: async (
-      args: PlaceArgs & { visual: number; kind?: string; variation?: 'a' | 'b'; knobs?: KnobArgs[] },
+      args: PlaceArgs & { visual: number; kind?: string; variation?: 'a' | 'b'; preset?: string; knobs?: KnobArgs[] },
       host,
     ) => {
       const was = need(host, args.visual)
@@ -519,18 +608,19 @@ export const visualTools: AgentTool[] = [
       const whole = args.wholePiece === true
       const stretch = args.startBeat !== undefined || args.lengthBeats !== undefined
       const placed = args.strokeId !== undefined || whole || inSection(args)
-      if (args.kind === undefined && args.variation === undefined && !args.knobs?.length && !placed) {
-        fail('Give something to change: kind, variation, knobs, or where it is (strokeId, wholePiece true, or row, startBeat and lengthBeats).')
+      if (args.kind === undefined && args.variation === undefined && args.preset === undefined && !args.knobs?.length && !placed) {
+        fail('Give something to change: kind, variation, preset, knobs, or where it is (strokeId, wholePiece true, or row, startBeat and lengthBeats).')
       }
       if (args.strokeId !== undefined && (whole || inSection(args))) fail(ONE_PLACE)
       if (whole && stretch) fail('Give wholePiece true for the whole piece, or startBeat and lengthBeats for a stretch of it, not both.')
 
+      if (args.kind !== undefined) needKind(args.kind)
+      // Fetched before the piece is read: nothing is written over what changed meanwhile.
+      const preset = args.preset === undefined ? undefined : await needPreset(args.kind ?? was.kind, args.preset)
       const before = host.arrangement.snapshot.visuals
       let next = before
-      if (args.kind !== undefined) {
-        needKind(args.kind)
-        next = setVisualKind(next, id, args.kind)
-      }
+      if (args.kind !== undefined) next = setVisualKind(next, id, args.kind)
+      if (preset !== undefined) next = setVisualPreset(next, id, preset)
       if (args.variation !== undefined) {
         const { kind } = inSet(next, id)
         if (!paints(kind)) fail(`${visualKindName(kind)} is no style of this build and has no variations: leave variation out, or give it a style as kind.`)
@@ -557,7 +647,7 @@ export const visualTools: AgentTool[] = [
 
       const now = inSet(next, id)
       const moved = now.stroke !== was.stroke || now.lane !== was.lane || now.beat !== was.beat || now.beats !== was.beats
-      const onlyMoved = moved && args.kind === undefined && args.variation === undefined && !args.knobs?.length
+      const onlyMoved = moved && args.kind === undefined && args.variation === undefined && args.preset === undefined && !args.knobs?.length
       const label = onlyMoved ? (args.strokeId !== undefined ? 'Link' : 'Move') : 'Change'
       // One write for all of it: one undo step. A call that leaves the visual as it was writes nothing.
       if (!sameVisualSet(before, next)) host.arrangement.setVisuals(next, `${label} ${visualLabel(now)}`)

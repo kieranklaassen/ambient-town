@@ -17,6 +17,7 @@ import {
   setVisualKind,
   setVisualKnob,
   setVisualPalette,
+  setVisualPreset,
   setVisualVariation,
   type Visual,
   VISUAL_MAX,
@@ -25,6 +26,7 @@ import {
   visualLabel,
   type VisualPedal,
   type VisualPlace,
+  type VisualPreset,
   type VisualSet,
   type VisualSource,
   withoutLostPedals,
@@ -43,8 +45,8 @@ export interface VisualsStore {
 
 /** The edits of a piece's visuals. Each is one undo step; a drag or a turn between `beginGesture` and `endGesture` is one too. */
 export interface VisualEdits {
-  /** A new visual of a kind: in the Visuals section for the whole piece, at a place there, or linked to a stroke. Null where the piece has all it can hold, or there is no such kind. */
-  add(kind: string, place?: VisualPlace, variation?: 0 | 1): Visual | null
+  /** A new visual of a kind, in a preset of it or as it draws itself: in the Visuals section for the whole piece, at a place there, or linked to a stroke. Null where the piece has all it can hold, or there is no such kind. */
+  add(kind: string, place?: VisualPlace, variation?: 0 | 1, preset?: VisualPreset | null): Visual | null
   /** Puts a visual in the Visuals section at a row and a stretch; whatever is left out stays. A linked one lets go of its stroke. */
   place(id: string, place: { lane?: number; beat?: number; beats?: number | null }): void
   /** Links a visual to a stroke: it shows while that stroke sounds. */
@@ -52,6 +54,8 @@ export interface VisualEdits {
   remove(id: string): void
   setKnob(id: string, knob: string, next: { value?: number; follows?: VisualSource | null }): void
   setVariation(id: string, variation: 0 | 1): void
+  /** Draws a visual in a preset of its style, with the knobs where the preset has them; null draws it as the style draws itself. */
+  setPreset(id: string, preset: VisualPreset | null): void
   setKind(id: string, kind: string): void
   setPalette(palette: string): void
   setGrain(grain: number): void
@@ -71,10 +75,12 @@ export interface VisualEdits {
   endGesture(): void
 }
 
-/** A style or a bend being looked at in the browser before it is added: the picture shows it alone. */
+/** A style, in a preset of it or as it draws itself, or a bend being looked at in the browser before it is added: the picture shows it alone. */
 export interface TriedVisual {
   kind: string
   variation: 0 | 1
+  /** The preset, by its id; left out, the style as it draws itself. */
+  preset?: string
 }
 
 export interface VisualsControl extends VisualEdits {
@@ -145,8 +151,8 @@ export function visualEdits(store: VisualsStore): VisualEdits {
     return visual ? visualLabel(visual) : 'visual'
   }
   return {
-    add(kind, place = {}, variation = 0) {
-      const edit = addVisual(store.visuals, kind, place, variation)
+    add(kind, place = {}, variation = 0, preset = null) {
+      const edit = addVisual(store.visuals, kind, place, variation, preset)
       if (edit.visual) store.setVisuals(edit.set, `Add ${visualLabel(edit.visual)}`)
       return edit.visual
     },
@@ -155,6 +161,7 @@ export function visualEdits(store: VisualsStore): VisualEdits {
     remove: (id) => store.setVisuals(removeVisual(store.visuals, id), `Remove ${named(id)}`),
     setKnob: (id, knob, next) => store.setVisuals(setVisualKnob(store.visuals, id, knob, next), `Change ${named(id)}`),
     setVariation: (id, variation) => store.setVisuals(setVisualVariation(store.visuals, id, variation), `Change ${named(id)}`),
+    setPreset: (id, preset) => store.setVisuals(setVisualPreset(store.visuals, id, preset), `Change ${named(id)}`),
     setKind: (id, kind) => store.setVisuals(setVisualKind(store.visuals, id, kind), `Change ${named(id)}`),
     setPalette: (palette) => store.setVisuals(setVisualPalette(store.visuals, palette), 'Change palette'),
     setGrain: (grain) => store.setVisuals(setVisualGrain(store.visuals, grain), 'Change grain'),
