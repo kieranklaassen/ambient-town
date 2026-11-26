@@ -601,6 +601,10 @@ export const LIVE_ENGINE_OPTIONS = {
   // of many sounds, but can turn nothing in it down: a sound that was faded
   // or muted went on ringing for seconds, and was not heard to follow the hand.
   sharedSpace: false,
+  // And each of them is convolved in the engine's own kernel, which takes a
+  // tenth of what the browser's node does for a room this long and sounds the
+  // same. A bounce, and a page that is not cross-origin isolated, has the node.
+  spaceKernel: true,
   // Strokes of one sound that lie end to end, the second playing on from
   // where the first stops, are let in and out as each other's mirror, so a
   // stroke cut in two (Split) sounds as it did whole. Left to itself every
@@ -3449,7 +3453,7 @@ export class LiveEngine {
     const now = this.context.currentTime
     for (const [sampleId, { track, endsAt }] of this.standInTails) {
       // A track that sent nothing into the room has none to wait for.
-      const roomSec = track.space?.buffer?.duration ?? 0
+      const roomSec = track.spaceTailSec
       if (now < endsAt + roomSec + STAND_IN_TRACK_GRACE_SEC) continue
       track.dispose()
       this.standInTails.delete(sampleId)
