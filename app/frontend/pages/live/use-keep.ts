@@ -111,6 +111,11 @@ export const KEEP_MEET_SEC = KEEP_CROSS_SEC + 0.05
  * loop is two of these.
  */
 export interface KeepGhostStroke {
+  /**
+   * Names its place among what is drawn and not its section: the window moves on under the oldest section, which
+   * is called another thing each time it does, and what is drawn of it stays the same box on the page. It ends in
+   * `-0` on the first piece of a section.
+   */
   key: string
   /** Names its section on its channel: `keep(section, from)` keeps it. */
   section: number
@@ -247,6 +252,8 @@ export function keepGhostStrokes(
 ): KeepGhostStroke[] {
   const drawn: KeepGhostStroke[] = []
   const landing = new Set(keeping.map(sectionId))
+  // How many sections of each channel are drawn so far.
+  const counted = new Map<KeepChannel, number>()
   // Where it is drawn is where it lands: the same line `keep` picks.
   for (const [id, { from, section, row, pieces }] of keepSections(ghosts, strokes)) {
     let low = Infinity
@@ -257,10 +264,11 @@ export function keepGhostStrokes(
         high = Math.max(high, note.pitch)
       }
     }
+    const place = counted.get(from) ?? 0
+    counted.set(from, place + 1)
     pieces.forEach((piece, index) => {
       drawn.push({
-        // The keys' sections keep the plain name they always had.
-        key: from === 'input' ? `input-${section}-${index}` : `${section}-${index}`,
+        key: `${from}-${place}-${index}`,
         section,
         from,
         colour,
@@ -277,6 +285,48 @@ export function keepGhostStrokes(
     })
   }
   return drawn
+}
+
+/** Whether two outlines are drawn the same. */
+function samePeaks(a: WaveformPeaks, b: WaveformPeaks): boolean {
+  if (a === b) return true
+  if (a.max.length !== b.max.length) return false
+  for (let index = 0; index < a.max.length; index += 1) {
+    if (a.max[index] !== b.max[index] || a.min[index] !== b.min[index]) return false
+  }
+  return true
+}
+
+function sameNotes(a: readonly KeptNote[], b: readonly KeptNote[]): boolean {
+  if (a === b) return true
+  return (
+    a.length === b.length &&
+    a.every((note, index) => {
+      const other = b[index]!
+      return note.pitch === other.pitch && note.startSec === other.startSec && note.durationSec === other.durationSec && note.gain === other.gain
+    })
+  )
+}
+
+/** Whether two ghosts are drawn the same and do the same: the buffer says all of them again for each that has changed. */
+export function sameGhostStroke(a: KeepGhostStroke, b: KeepGhostStroke): boolean {
+  return (
+    a === b ||
+    (a.key === b.key &&
+      a.section === b.section &&
+      a.from === b.from &&
+      a.colour === b.colour &&
+      a.row === b.row &&
+      a.rows === b.rows &&
+      a.startSec === b.startSec &&
+      a.durationSec === b.durationSec &&
+      a.newest === b.newest &&
+      a.landing === b.landing &&
+      a.pitches?.[0] === b.pitches?.[0] &&
+      a.pitches?.[1] === b.pitches?.[1] &&
+      sameNotes(a.notes, b.notes) &&
+      samePeaks(a.peaks, b.peaks))
+  )
 }
 
 /**

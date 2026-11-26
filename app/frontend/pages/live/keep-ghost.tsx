@@ -3,7 +3,7 @@ import { memo, type PointerEvent as ReactPointerEvent } from 'react'
 import { Stroke, infoProps, infoText, type InfoEntry } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
-import type { KeepChannel, KeepGhostStroke } from './use-keep'
+import { sameGhostStroke, type KeepChannel, type KeepGhostStroke } from './use-keep'
 
 /** A section never shows its notes over fewer semitones than this: one held note is a line, not a slab. */
 export const GHOST_MIN_PITCH_SPAN = 12
@@ -183,4 +183,15 @@ export const KeepGhost = memo(function KeepGhost({ ghost, pxPerSec, rowPx, press
       )}
     </div>
   )
-})
+}, sameGhost)
+
+/** A ghost is drawn again only when something of it changed: its sound's outline and its notes are made anew each time it is said. */
+function sameGhost(a: KeepGhostProps, b: KeepGhostProps): boolean {
+  return (
+    a.pxPerSec === b.pxPerSec &&
+    a.rowPx === b.rowPx &&
+    a.pressable === b.pressable &&
+    a.onKeep === b.onKeep &&
+    sameGhostStroke(a.ghost, b.ghost)
+  )
+}

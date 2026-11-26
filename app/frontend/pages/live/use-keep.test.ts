@@ -17,8 +17,10 @@ import {
   keepLands,
   keptStrokes,
   readKeepSource,
+  sameGhostStroke,
   sectionAt,
   type PlayedGhost,
+  type KeepGhostStroke,
 } from './use-keep'
 
 const peaks = { min: new Float32Array(2), max: new Float32Array(2) }
@@ -140,7 +142,7 @@ describe('keepGhostStrokes', () => {
       1,
     )
     expect(drawn.map((stroke) => stroke.row)).toEqual([2, 2])
-    expect(drawn.map((stroke) => stroke.key)).toEqual(['500-0', '500-1'])
+    expect(drawn.map((stroke) => stroke.key)).toEqual(['keys-0-0', 'keys-0-1'])
     expect(drawn.map((stroke) => stroke.pitches)).toEqual([
       [60, 72],
       [60, 72],
@@ -185,7 +187,39 @@ describe('keepGhostStrokes', () => {
       ['input', 100, TAKE_ROWS, true],
     ])
     expect(new Set(drawn.map((stroke) => stroke.key)).size).toBe(2)
-    expect(drawn[0]!.key).toBe('100-0')
+    expect(drawn[0]!.key).toBe('keys-0-0')
+  })
+
+  it('calls what it draws by its place, so the oldest section stays one box while the window moves on under it', () => {
+    const drawn = (first: number, startSec: number) =>
+      keepGhostStrokes([ghost(first, startSec, 3), ghost(900, 12, 2), ghost(100, 2, 3, { from: 'input', newest: true })], [], [], 1)
+    const before = drawn(100, 2)
+    const after = drawn(160, 2.12)
+    expect(before.map((stroke) => stroke.key)).toEqual(['keys-0-0', 'keys-1-0', 'input-0-0'])
+    expect(after.map((stroke) => stroke.key)).toEqual(before.map((stroke) => stroke.key))
+    expect(after.map((stroke) => stroke.section)).toEqual([160, 900, 100])
+    // Of the three only the oldest is drawn another way, though each is said anew.
+    expect(before.map((stroke, index) => sameGhostStroke(stroke, after[index]!))).toEqual([false, true, true])
+  })
+
+  it('tells what is drawn another way from what is only said again', () => {
+    const [one] = keepGhostStrokes([ghost(100, 2, 3, { notes: [note(60)] })], [], [], 1)
+    const again = { ...one!, peaks: { min: one!.peaks.min.slice(), max: one!.peaks.max.slice() }, notes: one!.notes.map((each) => ({ ...each })) }
+    expect(sameGhostStroke(one!, again)).toBe(true)
+    const others: Partial<KeepGhostStroke>[] = [
+      { section: 101 },
+      { startSec: 2.1 },
+      { durationSec: 3.1 },
+      { row: 4 },
+      { newest: !one!.newest },
+      { landing: true },
+      { colour: 5 },
+      { pitches: null },
+      { notes: [] },
+      { notes: [{ ...one!.notes[0]!, durationSec: 9 }] },
+      { peaks: { min: new Float32Array([-0.9]), max: new Float32Array([0.9]) } },
+    ]
+    for (const other of others) expect(sameGhostStroke(one!, { ...again, ...other }), JSON.stringify(other)).toBe(false)
   })
 
   it('has no scale for a section without notes', () => {
