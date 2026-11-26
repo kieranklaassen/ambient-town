@@ -1,9 +1,12 @@
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -834,31 +837,56 @@ function useInHand(owner: string): Set<'level' | 'pan'> {
   return inHand
 }
 
-/** Everything one brush laid down: its strokes' level, pan, mute and solo, saved and undone with them. */
-function SoundStrip({
+/** What a sound's strip asks of the mix, by the sound: made once, so a strip is handed the same at every render. */
+interface SoundStripActs {
+  select: (sampleId: number) => void
+  openChain: (sampleId: number) => void
+  takeName: (sampleId: number, event: ReactPointerEvent<HTMLElement>) => void
+  showMerged: (sampleId: number) => void
+}
+
+/** The acts of the last render, through a set of functions that never changes. */
+function useStableActs(acts: SoundStripActs): SoundStripActs {
+  const latest = useRef(acts)
+  useLayoutEffect(() => {
+    latest.current = acts
+  })
+  return useState<SoundStripActs>(() => ({
+    select: (sampleId) => latest.current.select(sampleId),
+    openChain: (sampleId) => latest.current.openChain(sampleId),
+    takeName: (sampleId, event) => latest.current.takeName(sampleId, event),
+    showMerged: (sampleId) => latest.current.showMerged(sampleId),
+  }))[0]
+}
+
+/**
+ * Everything one brush laid down: its strokes' level, pan, mute and solo, saved and undone with them. The
+ * page renders the mix with everything else it does, so a strip renders with it only when what it is handed
+ * changed; what its channel does it hears from the channel itself.
+ */
+const SoundStrip = memo(function SoundStrip({
   live,
   channel,
   number,
   selected,
-  onSelect,
-  onOpenChain,
-  onNamePointerDown,
+  acts,
+  carries = false,
   carried,
   dropTarget,
-  onShowMerged,
+  showsMerged = false,
 }: {
   live: LiveEngine | null
   channel: MixChannel
   /** Its place in the mix, counted from 1. */
   number: number
   selected: boolean
-  onSelect: () => void
-  onOpenChain: () => void
-  onNamePointerDown?: (event: ReactPointerEvent<HTMLElement>) => void
+  acts: SoundStripActs
+  /** Its name can be carried onto another strip, to merge the two. */
+  carries?: boolean
   carried?: boolean
   dropTarget?: boolean
-  /** Opens the list of sounds merged into this channel. */
-  onShowMerged?: () => void
+  /** The list of sounds merged into this channel can be opened. */
+  showsMerged?: boolean
 }) {
   const s = useStrip(channel.strip)
   const inHand = useInHand(s.name)
@@ -869,10 +897,10 @@ function SoundStrip({
     <Strip
       id={String(channel.sampleId)}
       channel={channel.sampleId}
-      onNamePointerDown={onNamePointerDown}
+      onNamePointerDown={carries ? (event) => acts.takeName(channel.sampleId, event) : undefined}
       carried={carried}
       dropTarget={dropTarget}
-      onNote={merged.length > 0 ? onShowMerged : undefined}
+      onNote={showsMerged && merged.length > 0 ? () => acts.showMerged(channel.sampleId) : undefined}
       inert={channel.behind}
       name={channel.name}
       icon={
@@ -886,7 +914,7 @@ function SoundStrip({
       note={merged.length > 0 ? soundsText(names.length) : strokesText(channel.strokes)}
       noteIcon={channel.kind && <SoundIcon kind={channel.kind} className={`shrink-0 text-al-muted ${familyHueClass(channel.sampleId)}`} />}
       selected={selected}
-      onSelect={onSelect}
+      onSelect={() => acts.select(channel.sampleId)}
       quiet={s.mute || s.implicitlyMuted}
       pan={{
         value: s.pan,
@@ -929,7 +957,7 @@ function SoundStrip({
       // The first insert is the strokes' own level trim, not an effect.
       effects={s.inserts.length - channel.pinned}
       plates={platesOf(s.inserts.slice(channel.pinned))}
-      onOpenChain={onOpenChain}
+      onOpenChain={() => acts.openChain(channel.sampleId)}
       info={{
         strip: infoProps(
           'Sound strip',
@@ -958,7 +986,7 @@ function SoundStrip({
       }}
     />
   )
-}
+})
 
 /** What the info view says of the number at the head of a strip. */
 const peakInfo = (hot: string) =>
@@ -1116,6 +1144,16 @@ export default function MixView({
   )
   // The channel whose list of merged sounds is open.
   const [listOf, setListOf] = useState<number | null>(null)
+  const acts = useStableActs({
+    select: onSelect,
+    openChain: (sampleId) => {
+      // Beside an open chain the sound is the brush already.
+      if (!side) onSelect(sampleId)
+      onOpenChain('sound', sampleId)
+    },
+    takeName: (sampleId, event) => carry.onPointerDown(sampleId)(event),
+    showMerged: setListOf,
+  })
   const listedChannel = channels.find((channel) => channel.sampleId === listOf && (channel.merged?.length ?? 0) > 0)
   const ask = merging?.ask ?? null
   const askFrom = ask && channels.find((channel) => channel.sampleId === ask.from)
@@ -1328,8 +1366,7 @@ export default function MixView({
             channel={sound}
             number={channels.indexOf(sound) + 1}
             selected
-            onSelect={() => onSelect(sound.sampleId)}
-            onOpenChain={() => onOpenChain('sound', sound.sampleId)}
+            acts={acts}
           />
         )}
         {side.channel === 'instrument' &&
@@ -1367,15 +1404,11 @@ export default function MixView({
             channel={channel}
             number={index + 1}
             selected={channel.sampleId === activeSampleId}
-            onSelect={() => onSelect(channel.sampleId)}
-            onOpenChain={() => {
-              onSelect(channel.sampleId)
-              onOpenChain('sound', channel.sampleId)
-            }}
-            onNamePointerDown={merging && channels.length > 1 ? carry.onPointerDown(channel.sampleId) : undefined}
+            acts={acts}
+            carries={merging !== undefined && channels.length > 1}
             carried={carry.carried?.from === channel.sampleId}
             dropTarget={carry.carried?.over === channel.sampleId}
-            onShowMerged={merging ? () => setListOf(channel.sampleId) : undefined}
+            showsMerged={merging !== undefined}
           />
         ))}
         {live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null)}

@@ -431,6 +431,8 @@ export function effectiveFades(clips: readonly SampleRegion[]): Map<string, Clip
     const earlier = ordered[i]
     for (let j = i + 1; j < ordered.length; j++) {
       const later = ordered[j]
+      // In the order they start in: from here on none starts before this one is over.
+      if (later.startSec >= clipEndSec(earlier)) break
       // Every neighbour that runs on past this stroke's end, not one inside it.
       if (!rowsOverlap(earlier, later) || clipEndSec(later) <= clipEndSec(earlier)) continue
       const overlap = Math.min(
@@ -448,6 +450,19 @@ export function effectiveFades(clips: readonly SampleRegion[]): Map<string, Clip
     }
   }
 
+  return fades
+}
+
+/**
+ * The same fades, with the ones that stayed as they were handed on as the very
+ * objects they were in `before`: a stroke whose fades did not change is then
+ * not drawn again for a change to another.
+ */
+export function fadesCarriedOver(before: ReadonlyMap<string, ClipFades>, fades: Map<string, ClipFades>): Map<string, ClipFades> {
+  for (const [id, now] of fades) {
+    const was = before.get(id)
+    if (was && was.fadeInSec === now.fadeInSec && was.fadeOutSec === now.fadeOutSec) fades.set(id, was)
+  }
   return fades
 }
 

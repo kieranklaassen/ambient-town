@@ -479,6 +479,16 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   // The factory sounds come by kind, known from their recipes, with the basses, the drums and the glitches each in a group of their own; the other lists fill in as files are read, so they stay flat.
   const kindOf = (sample: SampleItem) => sampleGroupOf(sample, describedById.get(sample.id)?.kind)
   const kinds = useMemo(() => (tab === 'factory' ? groupByKind(activeList, kindOf) : null), [tab, activeList, describedById])
+  // How many of each kind the search and the chips leave: one walk through the list for all of them.
+  const kindCounts = useMemo(() => {
+    const counts = new Map<SoundGroup, number>()
+    if (!kinds) return counts
+    for (const sample of scoped) {
+      const group = kindOf(sample)
+      if (group) counts.set(group, (counts.get(group) ?? 0) + 1)
+    }
+    return counts
+  }, [kinds, scoped, describedById])
   const narrowed = kinds && kind !== null && kinds.some((group) => group.kind === kind) ? kind : null
   // The colours any local file is tagged with, each with how many rows of it the search and the chips leave.
   const colours = useMemo(() => {
@@ -932,7 +942,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           />
           {kinds && kinds.length > 1 && (
             <KindChips
-              kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))}
+              kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: kindCounts.get(group.kind) ?? 0 }))}
               value={narrowed}
               onChange={(key) => setKind(key as SoundGroup | null)}
               label="Kinds of samples"

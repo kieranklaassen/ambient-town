@@ -18,6 +18,7 @@ import {
   pasteClip,
   effectiveFades,
   eraseSpan,
+  fadesCarriedOver,
   fromTheTop,
   heldToSound,
   isClipLooping,
@@ -470,6 +471,19 @@ describe('fades', () => {
 
 })
 
+describe('fadesCarriedOver', () => {
+  it('hands on the fades that stayed as they were as the same objects, and no other', () => {
+    const first = clip({ id: 'a', startSec: 0, durationSec: 4 })
+    const second = clip({ id: 'b', startSec: 8, durationSec: 4 })
+    const before = effectiveFades([setFadeIn(first, 1), second])
+    const after = fadesCarriedOver(before, effectiveFades([setFadeIn(first, 1), setFadeOut(second, 1), clip({ id: 'c', startSec: 20 })]))
+    expect(after.get('a')).toBe(before.get('a'))
+    expect(after.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 1 })
+    expect(before.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+    expect([...after.keys()]).toEqual(['a', 'b', 'c'])
+  })
+})
+
 describe('effectiveFades', () => {
   const first = clip({ id: 'a', startSec: 4, durationSec: 6 })
   const second = clip({ id: 'b', startSec: 12, durationSec: 6 })
@@ -525,6 +539,14 @@ describe('effectiveFades', () => {
     const inside = clip({ id: 'b', startSec: 6, durationSec: 2 })
     const fades = effectiveFades([first, inside])
     expect(fades.get('a')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+    expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
+  })
+
+  it('looks past a neighbour on other rows to a later one on the same rows', () => {
+    const below = clip({ id: 'b', startSec: 5, durationSec: 20, row: 2 })
+    const tail = clip({ id: 'c', startSec: 9, durationSec: 6 })
+    const fades = effectiveFades([first, below, tail])
+    expect(fades.get('a')?.fadeOutSec).toBeCloseTo(1, 5)
     expect(fades.get('b')).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
   })
 

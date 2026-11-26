@@ -5,7 +5,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 
-interface StatusBarProps {
+export interface StatusBarProps {
   className?: string
   style?: CSSProperties
   /** Whether the info view shows, in the corner over this bar. */

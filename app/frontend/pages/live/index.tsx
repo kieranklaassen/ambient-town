@@ -225,12 +225,12 @@ import {
   type Marker,
 } from './markers'
 import type { MixChannel } from './mixer'
-import { toolHint, type PaintTool, type StrokeHover } from './paint-tools'
+import { type PaintTool, type StrokeHover } from './paint-tools'
 import { pickPrefs } from './pick-prefs'
 import { createPickTurns, type PickTurns } from './pick-turns'
 import PaintToolbar from './paint-toolbar'
 import { usePlayheadSelector } from './playhead-store'
-import { Proposals, proposalHint, proposalsPastEnd, type Proposal, type ProposalAnswerer } from './proposals'
+import { Proposals, proposalsPastEnd, type Proposal, type ProposalAnswerer } from './proposals'
 import type { SketchBlank } from './sketch-stroke'
 import { Sketches, sketchKind, sketchOnField, type Sketch } from './sketches'
 import type { RealignLane } from './realign-field'
@@ -246,6 +246,7 @@ import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
 import { historyLine } from './history-line'
 import { keyLine } from './info-keys'
+import HintedStatusBar from './hinted-status-bar'
 import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
@@ -277,6 +278,7 @@ import { railsSoundcloudServer } from './soundcloud/server'
 import PublishPage, { SoundcloudNote } from './soundcloud/soundcloud-panel'
 import { isRunning as isUploading, useSoundcloud } from './soundcloud/use-soundcloud'
 import { useDestination } from './upload-destination'
+import { channelsCarriedOver } from './channels-carried-over'
 import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
@@ -309,6 +311,8 @@ import ZoomedTimeline from './zoomed-timeline'
 import {
   duplicateClip,
   effectiveFades,
+  fadesCarriedOver,
+  type ClipFades,
   eraseSpan,
   moveClip,
   quantizeClip,
@@ -347,7 +351,6 @@ import { useAudioOutput } from './use-audio-output'
 import { usePerform } from './use-perform'
 import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
-import StatusBar from './status-bar'
 import { StartNote } from './start-note'
 import StationCell, { StationMark } from './station-cell'
 import StationOffer, { StationNoteLine, SwitchedOffLine } from './station-offer'
@@ -560,6 +563,7 @@ const AUDIO_STATUS_INFO: Record<Exclude<AudioStatus, 'remote'>, string> = {
 const BRUSH_COLOURS = 6
 /** No program in the Link session has a name: the one list every such state shares. */
 const NO_LINK_NAMES: readonly string[] = []
+const NO_FADES: ReadonlyMap<string, ClipFades> = new Map()
 /** What the Publish page is told an export wrote while there is none. */
 const NO_KINDS: readonly ('wav' | 'mp3')[] = []
 /** What a browser, or the desktop app before it has answered, has of a watched folder. */
@@ -791,7 +795,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () => proposals.snapshot,
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
-  const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
+  const [proposalHover] = useState(() => createValueStore<Proposal | null>(null))
   // A sound dropped on a loop it is longer than: a window in the middle of the page asks whether to make the loop as long (`loop-offer.ts`).
   // The offer is up for one stroke, held beside the arrangement like the ghosts, and worked out from the stroke as
   // it stands now, so it goes by itself when the stroke is moved, trimmed or erased, or the piece is made longer.
@@ -1035,8 +1039,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
   // It is where the drawing is done: the page that opens in it opens with the brush.
   const [tool, setTool] = useState<PaintTool>(() => (focus.on ? 'paint' : 'select'))
-  // What the pointer is over on the field, for the toolbar's hint line.
-  const [strokeHover, setStrokeHover] = useState<StrokeHover | null>(null)
+  // What the pointer is over on the field, for the status bar's hint line. Kept outside the page's state: a pointer that
+  // crosses the field goes over many strokes, and only that line has anything to say of it.
+  const [strokeHover] = useState(() => createValueStore<StrokeHover | null>(null))
   // Every sound there is to paint with, by id, as it is listed now.
   const ownLibrary = useMemo(
     () =>
@@ -1392,7 +1397,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The names of the transport's groups and the words on its buttons go before the top bar would take a row more.
   const transportWords = useTransportRoom(barRef, layout.menuBar, !layout.menuBar && !layout.focus)
 
-  const clipFades = useMemo(() => effectiveFades(regions), [regions])
+  const fadesDrawnRef = useRef<ReadonlyMap<string, ClipFades>>(NO_FADES)
+  const clipFades = useMemo(() => fadesCarriedOver(fadesDrawnRef.current, effectiveFades(regions)), [regions])
+  fadesDrawnRef.current = clipFades
   // A marker an undo took away is no longer the one selected.
   const selectedMarker = useMemo(
     () => markers.find((marker) => marker.id === pickedMarkerId) ?? null,
@@ -2348,6 +2355,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The mix has a strip for each sound with strokes on the field. Their tracks
   // are made from the document, so a strip shows once the engine has caught up.
   // A sound merged into another's channel has no strip: it is listed on that one's.
+  const mixChannelsRef = useRef<MixChannel[]>([])
   const mixChannels: MixChannel[] = useMemo(() => {
     const live = started ? engineRef.current : null
     if (!live) return []
@@ -2375,7 +2383,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           })),
       })
     }
-    return channels
+    // A channel that reads as it did is the object it was, so its strip is not drawn again.
+    mixChannelsRef.current = channelsCarriedOver(mixChannelsRef.current, channels)
+    return mixChannelsRef.current
     // `rendered` stands for the engine's graph, which the ref does not show React.
   }, [started, sounds, brushColours, sampleInfo, rendered])
 
@@ -5014,6 +5024,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () => (chords.tools.playing ? chordNames(chordSetup, scale).map((name) => name.label) : []),
     [chords.tools.playing, chordSetup, scale],
   )
+  // Naming the chords voices them, which takes longer than the rest of a render: only when they change.
+  const chordToAnswer = answerChord !== null
+  const namesToAnswer = useMemo(
+    () => (chordToAnswer ? chordNames(chordSetup, scale) : []),
+    [chordToAnswer, chordSetup, scale],
+  )
   const coverPiece = useMemo(
     () => ({
       strokes: regions.map(({ sampleId, startSec, durationSec, row, rows, gainDb, muted }) => ({
@@ -5940,15 +5956,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   // Why the last Return in the browser laid nothing: said under the list until the field or the brush changes.
-  const [layNote, setLayNote] = useState<string | null>(null)
   // Taken back as the page is drawn, not in an effect after it: the brush changes with every key held in the
-  // Samples list, and a state set after each of those keeps one more drawing waiting behind every key.
+  // Samples list, and a state set after each of those keeps one more drawing waiting behind every key. And only
+  // where there is one to take back: anything else set as the page is drawn draws all of it a second time.
   const layNoteUnder = [regions, brushSample?.id, brushRows] as const
-  const [layNoteWas, setLayNoteWas] = useState(layNoteUnder)
-  if (layNoteWas.some((was, at) => was !== layNoteUnder[at])) {
-    setLayNoteWas(layNoteUnder)
-    setLayNote(null)
-  }
+  const layNoteUnderRef = useRef(layNoteUnder)
+  layNoteUnderRef.current = layNoteUnder
+  const [laidNote, setLaidNote] = useState<{ says: string; under: typeof layNoteUnder } | null>(null)
+  if (laidNote?.under.some((was, at) => was !== layNoteUnder[at])) setLaidNote(null)
 
   /**
    * Return on a row of the browser: its sound as one stroke across the whole
@@ -5966,7 +5981,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       laidSec(sample.id),
     )
     if (!region) {
-      setLayNote(noRoomAcross(brushRows))
+      setLaidNote({ says: noRoomAcross(brushRows), under: layNoteUnderRef.current })
       return
     }
     // Laying a stroke is painting one: what the browser was auditioning stops,
@@ -7498,17 +7513,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     </>
   )
 
-  // What the tool in hand does, or what a press would do to what is under the pointer: the status bar's line.
-  // What Again just did stands there while it passes.
+  // What Again just did stands in the status bar's line while it passes.
   const againSays = tapNote && tapNote.of !== 'tap' ? tapNote.says : null
-  const hint =
-    againSays ??
-    (proposalHover
-      ? proposalHint(proposalHover, tool)
-      : toolHint(tool, strokeHover, {
-          hasBrush: brushSample !== null,
-          pencil: pencil && penSeen,
-        }))
 
   // What is left to chance about a stroke, for the block at the head of a sound's chain
   // (randomize.tsx): Vary, Again, and how often the selected stroke sounds.
@@ -8375,7 +8381,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }}
           onRowMenu={openSampleMenu}
           onLayAcross={layAcross}
-          layNote={layNote}
+          layNote={laidNote?.says ?? null}
           onGrab={grabSample}
           onDragChange={changeSampleDrag}
           brushColours={brushColours}
@@ -8520,7 +8526,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onGestureStart={beginGesture}
           onGestureEnd={endFieldGesture}
           onSelect={selectOnField}
-          onHoverChange={setStrokeHover}
+          onHoverChange={strokeHover.set}
           onPaintStart={startPaintAudition}
           onPaintEnd={endPaint}
           onLaidWhole={askLoopOffer}
@@ -8532,7 +8538,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onProposalKeep={(id) => keepProposals([id])}
           onProposalDrop={(id) => dropProposals([id])}
           onProposalPress={hearProposal}
-          onProposalHover={setProposalHover}
+          onProposalHover={proposalHover.set}
           focus={layout.focus}
           // With the mixer up under it in focus mode, the bar is the shell's last pane, not the field.
           fillsFoot={layout.focus && layout.deviceRows === 0}
@@ -9047,7 +9053,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             play: {
               prompt: prompt.prompt,
               keyName: chordKeyName(scale),
-              chordName: answerChord === null ? null : (chordNames(chordSetup, scale).find((_, slot) => chordSetup.degrees[slot] === prompt.degree)?.label ?? null),
+              chordName: answerChord === null ? null : (namesToAnswer.find((_, slot) => chordSetup.degrees[slot] === prompt.degree)?.label ?? null),
               keeping: keep.state === 'keeping',
               onKindChange: prompt.setKind,
               onAnother: prompt.another,
@@ -9063,7 +9069,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               note: answer.note,
               keeping: keep.state === 'keeping',
               keyName: chordKeyName(scale),
-              chordName: answerChord === null ? null : (chordNames(chordSetup, scale)[answerChord]?.label ?? null),
+              chordName: answerChord === null ? null : (namesToAnswer[answerChord]?.label ?? null),
               strokeName: selected?.name ?? null,
               view: answer.view,
               onChange: answer.setOn,
@@ -9164,14 +9170,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           />
         </DeviceStrip>
         {layout.statusRows > 0 && (
-          <StatusBar
+          <HintedStatusBar
             className="sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
             style={paneVars({ col: 1, row: layout.statusStart, rows: layout.statusRows })}
             infoView={infoView}
             onInfoViewChange={setInfoView}
             onFind={() => setPaletteOpen(true)}
-            hint={hint}
-            hintIsHover={againSays === null && (strokeHover !== null || proposalHover !== null)}
+            says={againSays}
+            tool={tool}
+            strokeHover={strokeHover}
+            proposalHover={proposalHover}
+            hasBrush={brushSample !== null}
+            pencil={pencil && penSeen}
             agentLine={agentLine ?? undefined}
             mixShown={mixerShown}
             onMixShownChange={showMixer}
@@ -9185,7 +9195,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             {historyCells}
             {macAppCell}
             {settingsCell}
-          </StatusBar>
+          </HintedStatusBar>
         )}
         {strokeMenu && menuStroke && menuWay && (
           <StrokeMenu
