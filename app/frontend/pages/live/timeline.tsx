@@ -53,6 +53,7 @@ import {
 } from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
+import { movedAcross } from './moved-across'
 import { carriesVisual, readVisualDragData } from './visual-drag'
 import VisualLane, { VISUAL_ROW_PX, visualLaneRows } from './visual-lane'
 import type { TimelineVisuals } from './visuals-control'
@@ -4104,15 +4105,20 @@ function usePlayheadMark(playhead: PlayheadStore, pxPerSec: number) {
   useLayoutEffect(() => {
     const mark = markRef.current
     if (!mark) return
+    const across = movedAcross(mark)
     let shownPx = Number.NaN
     const move = () => {
       const px = Math.round(playhead.get() * pxPerSec)
       if (px === shownPx) return
       shownPx = px
-      mark.style.transform = `translateX(${px}px)`
+      across.put(px)
     }
     move()
-    return playhead.subscribe(move)
+    const leave = playhead.subscribe(move)
+    return () => {
+      leave()
+      across.end()
+    }
   }, [playhead, pxPerSec])
   return markRef
 }
@@ -4155,11 +4161,14 @@ function RulerPlayheads(props: PlayheadsProps) {
           }}
         />
       ))}
-      <div
-        ref={markRef}
-        className="al-playhead pointer-events-none absolute bottom-0 left-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
-        {...PLAYHEAD_INFO}
-      />
+      {/* Cut to the ruler: the browser keeps a layer of its own for whatever comes after a mark that may be put anywhere. */}
+      <div className="pointer-events-none absolute inset-0 overflow-clip">
+        <div
+          ref={markRef}
+          className="al-playhead pointer-events-none absolute bottom-0 left-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
+          {...PLAYHEAD_INFO}
+        />
+      </div>
     </>
   )
 }

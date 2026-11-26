@@ -132,12 +132,13 @@ describe('The playhead on the timeline', () => {
     expect(line.nextElementSibling).toBeNull()
 
     // On the ruler it stands just before the loop brace, at the same place.
-    const triangle = screen.getByTestId('loop-brace').previousElementSibling as HTMLElement
+    const triangle = screen.getByTestId('loop-brace').previousElementSibling!.lastElementChild as HTMLElement
     expect(triangle.className).toContain('border-t-al-playhead')
     expect(triangle.className).toContain('al-playhead')
     expect(playheadAt(triangle)).toBe('translateX(200px)')
     expect(playheadAt(line)).toBe('translateX(200px)')
-    expect(triangle.parentElement).toBe(screen.getByTestId('timeline-ruler'))
+    expect(triangle.parentElement!.className).toBe('pointer-events-none absolute inset-0 overflow-clip')
+    expect(triangle.parentElement!.parentElement).toBe(screen.getByTestId('timeline-ruler'))
     act(() => playhead.set(16))
     expect(playheadAt(triangle)).toBe('translateX(400px)')
     expect(playheadAt(line)).toBe('translateX(400px)')
