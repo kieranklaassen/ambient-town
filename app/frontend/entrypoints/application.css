@@ -3085,8 +3085,12 @@
   bar, an empty band between it and the bottom bar. The panes over the bottom
   bar are that much taller instead, and the bar and the info view stand that
   much lower, against the status bar.
+
+  The page says that the bar shows (`data-bottom-bar`): a `:has()` on the
+  shell, or on any of its parts, has the browser look again at every span and
+  every drawing of the page for each box that is added anywhere in it.
 */
-.workstation-shell:has(> .al-bottom:not(.hidden)) > .workstation-region:not(.al-top, .al-foot, .al-bottom, .al-info-pane) {
+.workstation-shell.sg-grid[data-bottom-bar] > .workstation-region:not(.al-top, .al-foot, .al-bottom, .al-info-pane) {
   margin-block-end: calc(4px - var(--al-shell-spare, 0px));
 }
 
@@ -3094,11 +3098,11 @@
   margin-block-end: 4px;
 }
 
-.workstation-shell:has(> .al-bottom:not(.hidden)) > :is(.al-bottom, .al-info-pane) {
+.workstation-shell.sg-grid[data-bottom-bar] > :is(.al-bottom, .al-info-pane) {
   inset-block-start: var(--al-shell-spare, 0px);
 }
 
-.workstation-shell:has(> .al-bottom:not(.hidden)) > .al-foot {
+.workstation-shell.sg-grid[data-bottom-bar] > .al-foot {
   margin-block-start: var(--al-shell-spare, 0px);
 }
 
@@ -7203,7 +7207,7 @@ html.al-number-dragging * {
 }
 
 /* A sheet lies over the whole page: the part of the shell it is opened from comes to the front with it. */
-.workstation-shell.sg-grid > :has(.lm-kept-sheet-ground:not([hidden])) {
+.workstation-shell.sg-grid > .al-bottom[data-sheet] {
   z-index: 60;
 }
 

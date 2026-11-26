@@ -606,6 +606,8 @@ export default function DeviceStrip({
       style={style}
       data-testid="device-strip"
       data-fill-block-end={fillsFoot ? '' : undefined}
+      // A sheet lies over the whole page, and the bar it is in comes to the front with it.
+      data-sheet={inputsOpen ? '' : undefined}
       aria-label="Devices"
       {...infoProps(
         'Bottom bar',

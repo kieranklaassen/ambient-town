@@ -1567,11 +1567,15 @@ describe('Playing tools on the keyboard', () => {
       expect(cell.getAttribute('aria-pressed')).toBe('false')
       expect(undescribedControls(midi)).toEqual([])
       // Map mode is worked on the page: the sheet gets out of its way.
+      expect(screen.getByTestId('device-strip').hasAttribute('data-sheet')).toBe(false)
       fireEvent.click(screen.getByTestId('inputs-open'))
       expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(false)
+      // The sheet lies over the whole page, so the bar it is in says that it is open: the sheet of styles brings it to the front.
+      expect(screen.getByTestId('device-strip').hasAttribute('data-sheet')).toBe(true)
       fireEvent.click(cell)
       expect(onToggle).toHaveBeenCalledTimes(1)
       expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(true)
+      expect(screen.getByTestId('device-strip').hasAttribute('data-sheet')).toBe(false)
       // With the mode on and two controls mapped, the cell says so.
       rerender(<Strip enabled midiMap={{ count: 2, on: true, onToggle }} />)
       await waitFor(() => expect(screen.getByTestId('midi-map').textContent).toBe('Map · 2'))

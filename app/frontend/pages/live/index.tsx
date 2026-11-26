@@ -7814,6 +7814,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // In focus mode a docked agent is put away with the other panes, and is back as it was on leaving;
   // one that floats is a window of the person's own placing, and stays.
   const agentAway = layout.focus && agentPane === 'docked' && !agentSummoned
+  // The perform deck stands in the bottom bar's place, and has no rows of its own to be put away with.
+  const deckShows = stripView === 'perform' && !layout.focus
+  const bottomBarShows = deckShows || layout.deviceRows > 0
 
   return (
     // With the arbiter the kit's faders, mutes and effect chains write to the
@@ -7832,6 +7835,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
         style={{ '--al-row-count': layout.rowCount, '--al-shell-spare': `${footSparePx}px` } as CSSProperties}
         data-lm-theme={scheme}
+        data-bottom-bar={bottomBarShows ? '' : undefined}
       >
         <Head title="Ambient Town" />
         {/* A right-click on a knob that is not an effect's: a menu with one note that says where LFOs go. */}
@@ -8760,7 +8764,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             )}
           </InfoPane>
         )}
-        {stripView === 'perform' && !layout.focus && (
+        {deckShows && (
           <PerformDeck
             className="relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1"
             style={paneVars({ col: layout.infoCols + 1, row: layout.deviceStart, rows: layout.deviceRows })}
@@ -8798,7 +8802,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         <DeviceStrip
           // Put away in focus mode (until M brings the mixer up) and under the perform deck, and still there: what plays through it goes on playing.
           className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${
-            layout.deviceRows === 0 || (stripView === 'perform' && !layout.focus) ? ' hidden' : ''
+            layout.deviceRows === 0 || deckShows ? ' hidden' : ''
           }`}
           style={paneVars({
             // After the info view while it shows; from the shell's left edge otherwise.
