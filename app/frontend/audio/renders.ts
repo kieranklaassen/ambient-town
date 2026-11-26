@@ -111,12 +111,15 @@ export class Renders {
 
   /** True when the job's audio is kept from an earlier render and only has to be read. */
   kept(job: RenderJob): boolean {
+    // With nothing kept, as at a first visit, no job has to be named to say so.
+    if (this.keptBytes === 0) return false
     const key = renderJobKey(job)
     return key !== null && (this.store?.has(key) ?? false)
   }
 
   /** What is known of the job's audio without reading it, from an earlier visit. */
   look(job: RenderJob): SoundLook | undefined {
+    if (this.keptBytes === 0) return undefined
     const key = renderJobKey(job)
     return key === null ? undefined : this.store?.look(key)
   }

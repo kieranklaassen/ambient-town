@@ -432,9 +432,12 @@ export function KindChips({ kinds, value, onChange, label, testId, chipTestId, s
     const row = line.current
     row?.parentElement?.toggleAttribute('data-spills', row.scrollWidth > row.clientWidth + 1)
   }
-  // The counts change with what is typed, and the pane is dragged wider and narrower. Asked only then: it lays the page out.
+  // The counts change with what is typed, and the pane is dragged wider and narrower. Asked only then, and by the
+  // watch on the sizes, which speaks once the page is laid out and at its start too: asking lays the page out.
   const said = kinds.map(({ key, label: name, count }) => `${key} ${name} ${count}`).join('\n')
-  useEffect(says, [said, value])
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') says()
+  }, [said, value])
   useEffect(() => {
     if (!line.current || typeof ResizeObserver === 'undefined') return
     const watch = new ResizeObserver(says)

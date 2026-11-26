@@ -31,7 +31,7 @@
 // Nothing here is kept in a piece. Pure but for the notes it remembers.
 
 import { nextOtherTurn, turnOnPass, turnsRound, type ClipTurns } from '@kieranklaassen/live-mix'
-import { waysFor } from '@kieranklaassen/live-mix/dsp'
+import { hasWays } from '@kieranklaassen/live-mix/dsp'
 
 import { sampleIdOf } from '@/audio/arrangement-score'
 import { factorySample, isFactoryOrVariantSampleId, variantNotes } from '@/audio/factory-sounds'
@@ -156,7 +156,7 @@ export function soundCanMove(sampleId: number): boolean {
   if (known !== undefined) return known
   const sample = factorySample(sampleId)
   if (!sample) return false
-  const can = waysFor(sample.sound).length > 0
+  const can = hasWays(sample.sound)
   moves.set(sampleId, can)
   return can
 }
