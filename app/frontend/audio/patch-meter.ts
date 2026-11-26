@@ -129,6 +129,27 @@ export interface PatchReading {
 
 const toDb = (level: number): number => (level > 0 ? 20 * Math.log10(level) : -Infinity)
 
+interface Turns {
+  cos: Float64Array
+  sin: Float64Array
+}
+
+/** What a transform of each size turns by: worked out the first time one is made, and kept. */
+const turns = new Map<number, Turns>()
+
+function turnsOf(size: number): Turns {
+  let known = turns.get(size)
+  if (!known) {
+    const angle = (-2 * Math.PI) / size
+    known = {
+      cos: Float64Array.from({ length: size / 2 }, (_, k) => Math.cos(angle * k)),
+      sin: Float64Array.from({ length: size / 2 }, (_, k) => Math.sin(angle * k)),
+    }
+    turns.set(size, known)
+  }
+  return known
+}
+
 function fft(re: Float64Array, im: Float64Array): void {
   const n = re.length
   for (let i = 1, j = 0; i < n; i += 1) {
@@ -141,11 +162,11 @@ function fft(re: Float64Array, im: Float64Array): void {
     }
   }
   for (let size = 2; size <= n; size <<= 1) {
-    const angle = (-2 * Math.PI) / size
+    const turn = turnsOf(size)
     for (let start = 0; start < n; start += size) {
       for (let k = 0; k < size / 2; k += 1) {
-        const cos = Math.cos(angle * k)
-        const sin = Math.sin(angle * k)
+        const cos = turn.cos[k]
+        const sin = turn.sin[k]
         const a = start + k
         const b = a + size / 2
         const tr = re[b] * cos - im[b] * sin
@@ -167,9 +188,10 @@ function centroid(mono: Float32Array, sampleRate: number): number {
   let total = 0
   const re = new Float64Array(FFT_SIZE)
   const im = new Float64Array(FFT_SIZE)
+  const window = Float64Array.from({ length: FFT_SIZE }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT_SIZE))
   for (let start = 0; start + FFT_SIZE <= mono.length; start += FFT_SIZE * 4) {
     for (let i = 0; i < FFT_SIZE; i += 1) {
-      re[i] = mono[start + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT_SIZE))
+      re[i] = mono[start + i] * window[i]
       im[i] = 0
     }
     fft(re, im)
