@@ -99,7 +99,7 @@ export function findHits(channels: readonly Float32Array[], sampleRate: number):
     const from = Math.max(0, Math.round(atSec * sampleRate))
     const body = mono.subarray(from, Math.min(mono.length, from + listen))
     let peak = 0
-    for (const sample of body) peak = Math.max(peak, Math.abs(sample))
+    for (let index = 0; index < body.length; index += 1) peak = Math.max(peak, Math.abs(body[index]!))
     if (peak < HIT_GATE_PEAK) continue
     const hz = brightnessHz(body, sampleRate)
     found.push({ atSec, band: hitBand(hz), brightnessHz: hz, peak })

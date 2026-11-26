@@ -494,7 +494,7 @@ function peakOf(sides: readonly AnalyserNode[]): number {
   for (const side of sides) {
     const window = new Float32Array(side.fftSize)
     side.getFloatTimeDomainData(window)
-    for (const sample of window) peak = Math.max(peak, Math.abs(sample))
+    for (let index = 0; index < window.length; index += 1) peak = Math.max(peak, Math.abs(window[index]!))
   }
   return Math.min(1, peak)
 }

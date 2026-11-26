@@ -280,7 +280,7 @@ export class SingListener {
     // Frames that never arrived (the context was held, the input replaced): what was half heard is not carried over them.
     if (this.endFrame !== 0 && chunk.startFrame !== this.endFrame) this.silence()
     let peak = 0
-    for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+    for (let index = 0; index < samples.length; index += 1) peak = Math.max(peak, Math.abs(samples[index]!))
     this.level = peak
     if (this.modeValue === 'voice') this.hearVoice(samples, chunk.startFrame)
     else this.hearHits(samples, chunk.startFrame)
@@ -327,7 +327,7 @@ export class SingListener {
   private readWindow(middleFrame: number): void {
     const { window } = this
     let squares = 0
-    for (const sample of window) squares += sample * sample
+    for (let index = 0; index < window.length; index += 1) squares += window[index]! * window[index]!
     const rms = Math.sqrt(squares / window.length)
     const loud = rms >= SING_GATE_RMS
     const pitch = loud ? this.detector.detect(window) : null

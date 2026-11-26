@@ -211,6 +211,8 @@ export class KeepBuffer {
   private ringsOutBy: number | null = null
   // The quietest a measured channel has been of late; Infinity until it has sent anything.
   private floor = Infinity
+  /** One past the last frame that sounded: a window that begins after it holds nothing, and need not be looked through. */
+  private soundedUntil = -Infinity
   // Nothing is heard while the channel is held: it is being recorded as a take.
   private held = false
   private readonly unsubscribe: (() => void)[]
@@ -249,6 +251,7 @@ export class KeepBuffer {
     this.heardFrom = Math.round(this.options.context.currentTime * this.sampleRate)
     this.ringsOutBy = null
     this.floor = Infinity
+    this.soundedUntil = -Infinity
     this.options.recorder.start()
     this.showGhost(true)
   }
@@ -516,6 +519,7 @@ export class KeepBuffer {
       this.ringsOutBy = null
     }
     this.blocks.push({ startFrame: chunk.startFrame, frames, peak, min, max })
+    if (peak >= KEEP_SILENCE_PEAK) this.soundedUntil = chunk.startFrame + frames
     this.trim()
     this.keeping?.heard?.()
     this.showGhost(false)
@@ -641,7 +645,7 @@ export class KeepBuffer {
    * frame: what is cut wants that, what is drawn does not.
    */
   private plan(fromFrame: number, toFrame: number, exact = false): KeepPhrase[] {
-    if (toFrame <= fromFrame) return []
+    if (toFrame <= fromFrame || this.soundedUntil <= fromFrame) return []
     return planSections(this.blocks, this.segments, fromFrame, toFrame, {
       sampleRate: this.sampleRate,
       latencySec: this.latency(),
