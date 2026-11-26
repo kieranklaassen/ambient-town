@@ -23,6 +23,7 @@ import Timeline from '@/pages/live/timeline'
 import Transport from '@/pages/live/transport'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from '@/pages/live/use-length-drag'
 import { createValueStore } from '@/pages/live/value-store'
+import ZoomedTimeline from '@/pages/live/zoomed-timeline'
 
 import { undescribedControls } from './info-coverage'
 
@@ -481,6 +482,19 @@ describe('The loop brace on the ruler', () => {
     return { props, view: render(<Timeline {...props} />) }
   }
 
+  it('is drawn anew by each step of a zoom that a store holds, with nothing around it rendered', () => {
+    const { props, view } = timeline()
+    view.unmount()
+    const zoom = createValueStore(1)
+    const drawn = render(<ZoomedTimeline {...props} zoom={zoom} />)
+    const held = () => drawn.container.querySelector('[data-zoom]')?.getAttribute('data-zoom')
+    expect(held()).toBe('1')
+    act(() => zoom.set(4))
+    expect(held()).toBe('4')
+    act(() => zoom.set(2))
+    expect(held()).toBe('2')
+  })
+
   it('is as long as the piece, and lit while the loop is on', () => {
     const { props, view } = timeline({ bars: 24 })
     const brace = screen.getByTestId('loop-brace')
@@ -812,6 +826,7 @@ describe('The loop brace on the ruler', () => {
 describe('The zoom buttons in a piece of another length', () => {
   function bar(bars: number, zoom: number) {
     const onZoomChange = vi.fn()
+    const store = createValueStore(zoom)
     render(
       <Transport
         transport="stopped"
@@ -820,12 +835,24 @@ describe('The zoom buttons in a piece of another length', () => {
         onTransportChange={vi.fn()}
         onLoopEnabledChange={vi.fn()}
         bars={bars}
-        zoom={createValueStore(zoom)}
+        zoom={store}
         onZoomChange={onZoomChange}
       />,
     )
-    return { onZoomChange, zoomIn: screen.getByTestId('zoom-in') as HTMLButtonElement }
+    return { onZoomChange, store, zoomIn: screen.getByTestId('zoom-in') as HTMLButtonElement }
   }
+
+  it('follow the zoom a store holds', () => {
+    const { store, zoomIn, onZoomChange } = bar(16, 2)
+    expect(zoomIn.disabled).toBe(false)
+    const readout = screen.getByTestId('zoom-readout')
+    expect(readout.textContent).toContain('2')
+    act(() => store.set(16))
+    expect(readout.textContent).toContain('16')
+    expect(zoomIn.disabled).toBe(true)
+    fireEvent.click(screen.getByTestId('zoom-out'))
+    expect(onZoomChange).toHaveBeenLastCalledWith(8)
+  })
 
   it('zoom in as far as one bar of a long piece, and say how far that is', () => {
     const { onZoomChange, zoomIn } = bar(64, 16)

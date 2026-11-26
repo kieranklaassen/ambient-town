@@ -127,6 +127,11 @@ export interface KeptPhrase {
 export interface KeepGhost {
   /** Names the section it is part of: hand it to `keep` to keep that one. */
   section: number
+  /**
+   * What to call the section the window is about to cut into, or cuts into: its start moves on with the window,
+   * and `section` with it, while this stays. No other section is ever called the same while it is there.
+   */
+  lasting?: string
   startSec: number
   durationSec: number
   peaks: WaveformPeaks
@@ -452,9 +457,15 @@ export class KeepBuffer {
     this.keeping = null
     keeping?.heard?.()
     this.blocks = []
+    this.soundedUntil = -Infinity
     this.segments = []
     this.notes = []
     this.taken = []
+  }
+
+  /** How long a pause has to be for what follows it to be another section. */
+  private pauseFrames(): number {
+    return (this.options.sectionGapSec?.() ?? KEEP_SECTION_GAP_SEC) * this.sampleRate
   }
 
   /**
@@ -463,7 +474,7 @@ export class KeepBuffer {
    * notes, whose sections are told by silence alone.
    */
   private breaks(): number[] {
-    const gap = (this.options.sectionGapSec?.() ?? KEEP_SECTION_GAP_SEC) * this.sampleRate
+    const gap = this.pauseFrames()
     if (!Number.isFinite(gap)) return []
     const breaks: number[] = []
     let heldUntil = this.heldUntil
@@ -802,9 +813,11 @@ export class KeepBuffer {
     if (!now && (end - this.ghostAt) / this.sampleRate < KEEP_GHOST_EVERY_SEC) return
     this.ghostAt = end
     const keeping = this.keeping
-    const sections = keeping
-      ? this.plan(keeping.windowFrom, Math.max(keeping.pressFrame, Math.min(end, keeping.cutFrame)))
-      : this.plan(this.windowFrom(end), end)
+    const windowFrom = keeping ? keeping.windowFrom : this.windowFrom(end)
+    const sections = this.plan(
+      windowFrom,
+      keeping ? Math.max(keeping.pressFrame, Math.min(end, keeping.cutFrame)) : end,
+    )
     const waiting = keeping ? (this.pick(sections, keeping.section)?.fromFrame ?? null) : null
     if (sections.length === 0) {
       // Silence is said once.
@@ -814,10 +827,16 @@ export class KeepBuffer {
     }
     this.ghostShown = true
     const newest = sections[sections.length - 1]
+    // A section that begins within a pause of where the window does may have begun before it. Of one that is over
+    // the end stands; the one that is still played is the only one whose end moves.
+    const [oldest] = sections
+    const cut = oldest && oldest.fromFrame - windowFrom < this.pauseFrames()
+    const lasting = oldest === newest ? 'playing' : `to-${oldest?.toFrame}`
     onGhost(
       sections.flatMap((section) =>
         this.layers(section).map((layer) => ({
           section: section.fromFrame,
+          ...(cut && section === oldest ? { lasting } : {}),
           startSec: layer.startSec,
           durationSec: layer.durationSec,
           peaks: this.peaks(layer.fromFrame, layer.toFrame),

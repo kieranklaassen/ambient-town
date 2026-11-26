@@ -381,6 +381,68 @@ describe('KeepBuffer', () => {
     expect(left[1]!.startSec).toBeCloseTo(9 - KEEP_CROSS_SEC, 6)
   })
 
+  it('calls a section the same while the window cuts into it, and never another section what it was called', () => {
+    const { advance, play, sound, shown, context } = rig({ lengthSec: 12 })
+    const step = (until: number) => {
+      while (context.currentTime < until - 1e-9) advance(0.125)
+    }
+    // Sound that comes and goes, with pauses too short to be one: what is first in the window jumps on.
+    sound(2, 2.5)
+    sound(3.5, 4)
+    play(1, 60, 1, 5)
+    step(7.5)
+    play(2, 64, 7.5, 9)
+    // The sound rings on into the next, which a note tells from it.
+    sound(9, 12)
+    step(12)
+    play(3, 67, 12, 13)
+    step(16.5)
+    play(4, 72, 16.5, 17)
+    step(32)
+    // What each section is called from when it is first drawn until it is gone, told apart by its notes.
+    const called = new Map<number, string[]>()
+    const whose = new Map<string, number>()
+    for (const { ghosts } of shown) {
+      for (const { section, lasting, notes } of ghosts) {
+        // Its one note may have rolled out of the window while its sound rings: then it says nothing here.
+        const pitch = notes[0]?.pitch
+        if (pitch === undefined || notes.length > 1) continue
+        const name = lasting ?? String(section)
+        const names = called.get(pitch) ?? []
+        if (names[names.length - 1] !== name) called.set(pitch, [...names, name])
+        if (name === 'playing') continue
+        expect(whose.get(name) ?? pitch, name).toBe(pitch)
+        whose.set(name, pitch)
+      }
+    }
+    expect([...called.keys()]).toEqual([60, 64, 67, 72])
+    // By its start, and from when the window comes near by its end: each is made anew once.
+    for (const [pitch, names] of called) expect(names.length, `${pitch}: ${names.join(', ')}`).toBeLessThanOrEqual(2)
+  })
+
+  it('has one name for a section as long as the window that is still played', () => {
+    const { advance, sound, shown } = rig({ lengthSec: 4 })
+    sound(0, 30)
+    for (let step = 0; step < 80; step += 1) advance(0.125)
+    const late = shown.slice(Math.ceil(shown.length / 2)).map(({ ghosts }) => ghosts[0]!)
+    expect(new Set(late.map(({ section }) => section)).size).toBeGreaterThan(10)
+    expect(new Set(late.map(({ lasting }) => lasting))).toEqual(new Set(['playing']))
+  })
+
+  it('draws nothing of a window that begins after the last sound, and what sounds next', () => {
+    const { advance, sound, ghosts, buffer } = rig()
+    sound(1, 2)
+    sound(14, 15)
+    advance(3)
+    expect(ghosts()).toHaveLength(1)
+    advance(9)
+    expect(ghosts()).toEqual([])
+    advance(3.5)
+    expect(ghosts()).toHaveLength(1)
+    buffer.clear()
+    expect(ghosts()).toEqual([])
+  })
+
   it('answers null for a section that has rolled out of the buffer', async () => {
     const { buffer, advance, play, ghosts } = rig()
     play(1, 60, 1, 2)
