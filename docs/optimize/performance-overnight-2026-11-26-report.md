@@ -213,6 +213,12 @@ build the plain loops beside them. `scripts/vector-sound.mjs` in the engine
 compares the two: the same to the last bit over 6.9 million samples each. All
 166 compiled files were built again and are the committed ones, byte for byte.
 
+In Chromium, 24 changes of vibe while the piece plays leave the rooms' memory
+at 233 MB, where it stands still, and no error on the page; the engine before
+took 381 MB for the same. `pnpm check` exited 0 at `b74265a` with 24,718 tests.
+The app's types, its 13,505 tests and `npm run standalone` passed on a fresh
+install with it. No Ruby changed, so the Rails checks were not run again.
+
 ## The run
 
 About twelve hours from 06:15Z, stopped by its own limit. Thirty-one
