@@ -103,7 +103,7 @@ export function searchRows<T extends Searchable>(rows: readonly T[], query: stri
       ...entry,
       inexact: queryWords(entry.row.name).join(' ') === whole ? 0 : 1,
       scattered:
-        words.length > 1 && entry.row.more?.some((text) => text.toLowerCase().includes(whole)) ? 0 : 1,
+        words.length > 1 && lower(entry.row).more.includes(whole) ? 0 : 1,
       nested: entry.row.nested ? 1 : 0,
     }))
     .sort(

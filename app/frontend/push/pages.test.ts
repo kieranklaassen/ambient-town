@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { standIn } from '@/agent/testing-engine'
 import { CHAINS, PRESETS } from '@/audio/factory'
-import { CHAIN_PACKS, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
+import { CHAIN_PACKS, PACKS, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { keepsTime } from '@/audio/factory-sounds'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { groupByKind, sampleGroupOf } from '@/pages/live/sample-browser'
@@ -1066,6 +1066,25 @@ describe('the browser', () => {
       expect(picked()).toBe(next.name)
       host.made.savePatch({ id: 'made-own-pad', name: 'Own pad', category: 'pad', description: '', instrument: PRESETS[0].instrument, effects: [] })
       expect(picked()).toBe(next.name)
+    })
+
+    it('goes through an instrument\u2019s own pack a direction at a time, each said over its presets', async () => {
+      await loadPacks()
+      const made = await rig({ model: 3 })
+      const { push, script } = made
+      const cell = () => script.render()?.cells.find((each) => each?.picked)
+      const pack = PACKS.find((each) => each.directions)!
+      const own = packPresets().filter((preset) => preset.pack === pack.id)
+      push.tap('mix')
+      push.press('shift')
+      push.tap('add')
+      // The kinds of the factory presets, then the packs that are one group each.
+      const kinds = PRESETS.filter((entry, at) => at === 0 || entry.category !== PRESETS[at - 1].category).length
+      for (let step = 0; step < kinds + PACKS.indexOf(pack); step += 1) push.tap('pageRight')
+      expect(cell()).toMatchObject({ label: pack.directions![0].name, value: own[0].name })
+      push.tap('pageRight')
+      expect(cell()).toMatchObject({ label: pack.directions![1].name, value: own[pack.directions![0].count].name })
+      push.release('shift')
     })
   })
 

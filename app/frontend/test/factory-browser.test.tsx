@@ -1297,7 +1297,7 @@ describe('the packs in the Presets list', () => {
   const drawnRows = () => screen.queryAllByTestId('preset-row')
   const searchBox = () => screen.getByTestId('patch-filter') as HTMLInputElement
 
-  it('fetched every pack the library names, a hundred presets each, apart from the factory presets', () => {
+  it('fetched every pack the library names, with as many presets as it says, apart from the factory presets', () => {
     expect(PACKS.length).toBeGreaterThan(0)
     expect(packPresets()).toHaveLength(PACK_PRESET_COUNT)
     for (const pack of PACKS) expect(packPresets().filter((preset) => preset.pack === pack.id)).toHaveLength(pack.count)
@@ -1373,6 +1373,11 @@ describe('the packs in the Presets list', () => {
     reached.forEach((name, index) => expect(headings[index]).toContain(name))
     expect(reached).toEqual(pack.directions!.slice(0, reached.length).map(({ name }) => name))
     expect(undescribedControls(container)).toEqual([])
+    // Every row is the instrument's, though none says so: its name finds them all.
+    fireEvent.change(searchBox(), { target: { value: pack.name } })
+    expect(drawnRows().length).toBeGreaterThan(reached.length)
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.change(searchBox(), { target: { value: '' } })
     // A direction's name finds its presets among all of them.
     choose(ALL_PACKS)
     fireEvent.change(searchBox(), { target: { value: pack.directions![4].name } })
@@ -1429,6 +1434,7 @@ describe('the packs in the Presets list', () => {
     const named = new Set(drawnRows().map((row) => row.dataset.patchId))
     const ofPack = packPresets().filter((entry) => entry.pack === pack.id)
     expect(ofPack.filter((one) => named.has(one.id)).length).toBeGreaterThan(named.size / 2)
+    expect(Number(screen.getByTestId('patch-count').textContent?.match(/\d+/)?.[0])).toBeGreaterThanOrEqual(ofPack.length)
 
     // Inside the one pack every row is of it, and the footer does not repeat it.
     fireEvent.change(searchBox(), { target: { value: '' } })

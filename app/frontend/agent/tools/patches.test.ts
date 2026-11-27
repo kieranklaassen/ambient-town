@@ -14,6 +14,7 @@ import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
 
 import type { AgentHost } from '../host'
+import { MAX_RESULT_CHARS } from '../chat'
 import { runTool } from '../run'
 import { createTestHost, memoryStorage } from '../testing'
 import { createAudioTestHost, registerStandIn, standIn } from '../testing-engine'
@@ -421,8 +422,18 @@ describe('list_packs', () => {
     const read = await ok(host, 'list_patches', { pack: own.id, direction: direction.name.toLowerCase(), limit: 100 })
     expect(read.total).toBe(direction.count)
     for (const patch of read.patches) expect(patch).toMatchObject({ pack: own.id, direction: direction.name, instrument: own.instrument })
-    // A preset of no direction is in none.
-    expect((await ok(host, 'list_patches', { pack: PACKS[0].id, direction: direction.name })).total).toBe(0)
+    // A direction the pack does not have is refused, with the ones it has.
+    expect(await refused(host, 'list_patches', { pack: own.id, direction: 'no such thing' })).toContain(own.directions![0].name)
+    expect(await refused(host, 'list_patches', { pack: PACKS[0].id, direction: direction.name })).toContain('list_packs')
+    // A whole pack is more than one answer holds: what comes is whole rows, and says where the rest is.
+    const start = await ok(host, 'list_patches', { pack: own.id, limit: 400 })
+    expect(JSON.stringify(start).length).toBeLessThan(MAX_RESULT_CHARS)
+    expect(start.patches.length).toBeLessThan(400)
+    expect(start.next).toBe(start.patches.length)
+    const rest = await ok(host, 'list_patches', { pack: own.id, limit: 400, offset: start.next })
+    expect(rest.patches[0].patchId).toBe(packPresets().filter((preset) => preset.pack === own.id)[start.next].id)
+    const last = await ok(host, 'list_patches', { pack: own.id, limit: 400, offset: own.count - 1 })
+    expect(last.next).toBeUndefined()
   })
 
   it('loads a pack preset like any other', async () => {

@@ -1348,10 +1348,9 @@ export class PushPages {
           }
         }
         case 'presets': {
-          const presets: readonly PresetPatch[] = [...PRESETS, ...page.made.snapshot.presets, ...packPresets()]
-          const group = (preset: PresetPatch) =>
-            // In an instrument's pack, a direction a group.
-            `${(preset as { pack?: string }).pack ?? (preset as { category?: string }).category ?? 'Made'}${(preset as { direction?: string }).direction ?? ''}`
+          const presets: readonly (PresetPatch & { pack?: string; direction?: string })[] = [...PRESETS, ...page.made.snapshot.presets, ...packPresets()]
+          // In an instrument's pack, a direction a group.
+          const group = ({ pack, direction, category }: (typeof presets)[number]) => `${pack ?? category ?? 'Made'}/${direction ?? ''}`
           const cursor = rememberedOn('presets', presets)
           const picked = presets[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id
@@ -1361,7 +1360,7 @@ export class PushPages {
             cursor,
             cells: (bank) =>
               listCells(presets, bank, cursor, (preset) => ({
-                label: instrumentName(preset.instrument.deviceId),
+                label: preset.direction ?? instrumentName(preset.instrument.deviceId),
                 name: preset.name,
               })),
             move: (to) => {

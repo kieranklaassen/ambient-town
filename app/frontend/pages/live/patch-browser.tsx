@@ -47,8 +47,10 @@ export interface PatchRow<T extends Patch> {
   steps?: readonly string[]
   /** The group the row stands in, by its id among the list's categories, where that is not the patch's own category: the direction of a preset in its instrument's pack. */
   groupId?: string
-  /** Where the row comes from, when the list holds rows from several places: the name of its pack. A search finds it by this, and the footer says it. */
+  /** Where the row comes from, when the list holds rows from several places: the name of its pack, with its direction in an instrument's pack. A search finds it by this, and the footer says it. */
   source?: string
+  /** What a search finds it by besides what is drawn of it: the instrument, where every row of the list is for one and none says so. */
+  also?: string
   /**
    * The row this one stands under, by its patch id: an effect's own preset
    * under the effect. At rest it is set in a step and shows once that row is
@@ -103,7 +105,7 @@ export function groupPatches<T extends Patch>(
 export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: string): Searchable {
   return {
     name: row.patch.name,
-    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.patch.description],
+    more: [groupLabel, row.detail ?? '', ...(row.steps ?? []), row.source ?? '', row.also ?? '', row.patch.description],
     words: patchWords(row.patch),
     ...(row.under !== undefined ? { nested: true } : {}),
   }

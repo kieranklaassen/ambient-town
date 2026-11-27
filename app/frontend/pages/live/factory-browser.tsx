@@ -113,9 +113,10 @@ function packRow(patch: FactoryPreset): PatchRow<PresetPatch> {
   return { ...presetRow(patch), source: [pack?.name, patch.direction].filter(Boolean).join(' · ') }
 }
 
-/** A preset inside its instrument's pack: it stands under its direction there, and the footer says what kind of preset it is. */
+/** A preset inside its instrument's pack: it stands under its direction, and says what kind of preset it is where every other list says the instrument. */
 function directionRow(patch: FactoryPreset): PatchRow<PresetPatch> {
-  return { ...presetRow(patch), detail: CATEGORY_LABELS.get(patch.category), groupId: patch.direction }
+  const row = presetRow(patch)
+  return { ...row, detail: CATEGORY_LABELS.get(patch.category), also: row.detail, groupId: patch.direction }
 }
 
 /** Which presets or chains a list holds: every one, the bank's own, or one pack's by its id. */
@@ -271,7 +272,7 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
               ))
             : packs.map(option)}
         </Dropdown>
-        {/* On one pack the list is a hundred of thousands, and the field alone does not say so: the way back to all of them is a button, with their count. */}
+        {/* On one pack the list is a few hundred of thousands, and the field alone does not say so: the way back to all of them is a button, with their count. */}
         {value !== ALL_PACKS && (
           <PlainAction
             onClick={() => onChange(ALL_PACKS)}
