@@ -45,6 +45,8 @@ export interface PatchRow<T extends Patch> {
   meta?: string
   /** A chain's effects by name, in signal order: the footer draws them as the bottom bar does. */
   steps?: readonly string[]
+  /** The group the row stands in, by its id among the list's categories, where that is not the patch's own category: the direction of a preset in its instrument's pack. */
+  group?: string
   /** Where the row comes from, when the list holds rows from several places: the name of its pack. A search finds it by this, and the footer says it. */
   source?: string
   /**
@@ -86,23 +88,15 @@ export function groupPatches<T extends Patch>(
   rows: readonly PatchRow<T>[],
   categories: readonly PatchCategory[],
 ): PatchGroup<T>[] {
-  const known = new Set(categories.map((category) => category.id))
-  const groups = categories.map(({ id, label }) => ({
-    id,
-    label,
-    rows: rows.filter((row) => row.patch.category === id),
-  }))
-  // A category the list does not name still shows, last, under its own id.
+  const inGroup = new Map<string, PatchGroup<T>>(categories.map(({ id, label }) => [id, { id, label, rows: [] }]))
   for (const row of rows) {
-    if (known.has(row.patch.category)) continue
-    known.add(row.patch.category)
-    groups.push({
-      id: row.patch.category,
-      label: row.patch.category,
-      rows: rows.filter((other) => other.patch.category === row.patch.category),
-    })
+    const id = row.group ?? row.patch.category
+    let group = inGroup.get(id)
+    // A category the list does not name still shows, last, under its own id.
+    if (!group) inGroup.set(id, (group = { id, label: id, rows: [] }))
+    group.rows.push(row)
   }
-  return groups.filter((group) => group.rows.length > 0)
+  return [...inGroup.values()].filter((group) => group.rows.length > 0)
 }
 
 /** What a row is found by: its name first, then its group, its instrument or effects, and how it sounds. */

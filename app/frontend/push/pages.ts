@@ -1350,7 +1350,8 @@ export class PushPages {
         case 'presets': {
           const presets: readonly PresetPatch[] = [...PRESETS, ...page.made.snapshot.presets, ...packPresets()]
           const group = (preset: PresetPatch) =>
-            (preset as { pack?: string }).pack ?? (preset as { category?: string }).category ?? 'Made'
+            // In an instrument's pack, a direction a group.
+            `${(preset as { pack?: string }).pack ?? (preset as { category?: string }).category ?? 'Made'}${(preset as { direction?: string }).direction ?? ''}`
           const cursor = rememberedOn('presets', presets)
           const picked = presets[cursor] ?? null
           const previewing = picked !== null && state.previewingId === picked.id

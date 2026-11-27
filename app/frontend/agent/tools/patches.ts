@@ -86,6 +86,7 @@ function describePatch(entry: PatchEntry) {
     ...(patch.maker ? { noteMaker: patch.maker.makerId } : {}),
     effects: patch.effects.map((effect) => effect.deviceId),
     ...(entry.pack ? { pack: entry.pack } : {}),
+    ...(entry.direction ? { direction: entry.direction } : {}),
     ...(made ? { made: true } : {}),
   }
 }
@@ -279,7 +280,7 @@ export const patchTools: AgentTool[] = [
     name: 'list_patches',
     title: 'List presets and chains',
     description:
-      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, the devices it is built from and, for one of a pack, the pack. There are thousands of presets, and the packs have chains of their own: narrow with type, pack, instrument, category or query, and page with offset. When the packs\' presets or chains could not be fetched (the page is offline) a note says so, and of the factory ones only those of no pack are listed.',
+      'The instrument presets (an instrument with its settings and effects, loaded onto the Keys channel, "instrument") and effect chains (effects only, loaded onto any channel) in the browser, factory and made. Each has its id, category, a line on how it sounds, the devices it is built from and, for one of a pack, the pack (in an instrument\'s pack the direction too). There are thousands of presets, and the packs have chains of their own: narrow with type, pack, direction, instrument, category or query, and page with offset. When the packs\' presets or chains could not be fetched (the page is offline) a note says so, and of the factory ones only those of no pack are listed.',
     area: 'patches',
     input: object({
       type: choice('Only presets, or only chains.', ['preset', 'chain']),
@@ -287,6 +288,7 @@ export const patchTools: AgentTool[] = [
         `Only this category. Presets: ${PRESET_CATEGORY_IDS.join(', ')}. Chains: ${CHAIN_CATEGORY_IDS.join(', ')}.`,
       ),
       pack: string(`Only the presets and chains of this pack, by its id from list_packs; "${FACTORY_PACK}" for the factory ones that belong to no pack. With type, only its presets or only its chains.`),
+      direction: string('Only the presets of this direction of an instrument\'s pack, by the name list_packs gives it.'),
       instrument: string('Only presets of this instrument, by its device id.'),
       made: boolean('Only made ones (true) or only factory ones (false).'),
       query: string('Only patches whose name, description or devices (by id, or by what they are asked for by: binaural, brainwave, theta, sleep) have every one of these words.'),
@@ -299,6 +301,7 @@ export const patchTools: AgentTool[] = [
         type?: 'preset' | 'chain'
         category?: string
         pack?: string
+        direction?: string
         instrument?: string
         made?: boolean
         query?: string
@@ -321,6 +324,7 @@ export const patchTools: AgentTool[] = [
         .filter((entry) => !args.type || entry.type === args.type)
         .filter((entry) => !args.category || entry.patch.category === args.category)
         .filter(inPack)
+        .filter((entry) => !args.direction || entry.direction?.toLowerCase() === args.direction.toLowerCase())
         .filter((entry) => !args.instrument || entry.patch.instrument?.deviceId === args.instrument)
         .filter((entry) => args.made === undefined || entry.made === args.made)
         .map(describePatch)
@@ -352,19 +356,22 @@ export const patchTools: AgentTool[] = [
     name: 'list_packs',
     title: 'List the packs',
     description:
-      'The packs: each a hundred instrument presets that share one idea and, for a pack that has them, a hundred factory sounds played on those presets and effect chains in the same idea. A pack stands on a shelf: scenes (a place or a mood, on every instrument), harmony, melody, time (rhythm and meter) or hands (what is done on an instrument), and those have presets alone, each heard in Play on a phrase that shows the idea. Each has its id, its name, its shelf, a line on what it is and how many presets, sounds and chains it holds. There are many: narrow with shelf or query, and page with offset. The Pack bars of the Presets list, of the Chains list and of the Factory sounds. list_patches with pack reads one pack\'s presets and chains (type narrows it to either), list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, one whose sounds could not says soundsFetched false, and one whose chains could not says chainsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
+      'The packs: each a hundred instrument presets that share one idea and, for a pack that has them, a hundred factory sounds played on those presets and effect chains in the same idea. A pack stands on a shelf: scenes (a place or a mood, on every instrument), harmony, melody, time (rhythm and meter) or hands (what is done on an instrument), and those have presets alone, each heard in Play on a phrase that shows the idea. A pack on the shelf instruments is one instrument\'s own five hundred presets, in ten directions. Each has its id, its name, its shelf, a line on what it is and how many presets, sounds and chains it holds, and an instrument\'s pack its instrument and its directions with how many presets each has. There are many: narrow with shelf, instrument or query, and page with offset. The Pack bars of the Presets list, of the Chains list and of the Factory sounds. list_patches with pack reads one pack\'s presets and chains (type narrows it to either), list_sounds with pack its sounds. A pack whose presets could not be fetched (the page is offline) says fetched false, one whose sounds could not says soundsFetched false, and one whose chains could not says chainsFetched false: list_patches or list_sounds then has none of them, whatever number the pack holds, and says so in a note.',
     area: 'patches',
     input: object({
       shelf: choice('Only the packs of this shelf.', PACK_SHELVES.map((shelf) => shelf.id)),
-      query: string('Only packs whose name, id or line has every one of these words: "fourths", "bells", "canon".'),
+      instrument: string('Only the pack of this instrument\'s own presets, by its device id. Not every instrument has one.'),
+      query: string('Only packs whose name, id, line or directions have every one of these words: "fourths", "bells", "canon".'),
       limit: integer('At most this many (default 60).', { minimum: 1, maximum: 200 }),
       offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
     }),
     readOnly: true,
-    run: (args: { shelf?: string; query?: string; limit?: number; offset?: number }, host) => {
+    run: (args: { shelf?: string; instrument?: string; query?: string; limit?: number; offset?: number }, host) => {
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-      const asked = PACKS.filter((pack) => !args.shelf || pack.shelf === args.shelf).filter((pack) => {
-        const text = `${pack.name} ${pack.id} ${pack.description}`.toLowerCase()
+      const asked = PACKS.filter(
+        (pack) => (!args.shelf || pack.shelf === args.shelf) && (!args.instrument || pack.instrument === args.instrument),
+      ).filter((pack) => {
+        const text = `${pack.name} ${pack.id} ${pack.description} ${pack.directions?.map(({ name }) => name).join(' ') ?? ''}`.toLowerCase()
         return words.every((word) => text.includes(word))
       })
       const offset = args.offset ?? 0
@@ -372,12 +379,13 @@ export const patchTools: AgentTool[] = [
       return {
         total: asked.length,
         offset,
-        packs: asked.slice(offset, offset + (args.limit ?? 60)).map(({ id, name, description, shelf, count, sounds, chains }) => ({
+        packs: asked.slice(offset, offset + (args.limit ?? 60)).map(({ id, name, description, shelf, count, instrument, directions, sounds, chains }) => ({
           pack: id,
           name,
           shelf,
           description,
           presets: count,
+          ...(instrument ? { instrument, directions: Object.fromEntries(directions?.map(({ name, count }) => [name, count]) ?? []) } : {}),
           sounds,
           chains,
           // False only when the packs could not be fetched (the page is offline): list_patches then has none of its presets.

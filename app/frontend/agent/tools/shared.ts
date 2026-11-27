@@ -488,9 +488,9 @@ export async function resolveChannel(
 export type PatchType = 'preset' | 'chain'
 
 export type PatchEntry =
-  /** `pack` is the id of the pack a factory preset or chain belongs to; the bank's own have none. */
-  | { patch: PresetPatch; type: 'preset'; made: boolean; pack?: string }
-  | { patch: ChainPatch; type: 'chain'; made: boolean; pack?: string }
+  /** `pack` is the id of the pack a factory preset or chain belongs to; the bank's own have none. In an instrument's pack a preset has its `direction` too. */
+  | { patch: PresetPatch; type: 'preset'; made: boolean; pack?: string; direction?: string }
+  | { patch: ChainPatch; type: 'chain'; made: boolean; pack?: string; direction?: undefined }
 
 export function allPatches(host: AgentHost): PatchEntry[] {
   const { presets, chains } = host.made.snapshot
@@ -498,7 +498,7 @@ export function allPatches(host: AgentHost): PatchEntry[] {
     ...presets.map((patch): PatchEntry => ({ patch, type: 'preset', made: true })),
     ...PRESETS.map((patch): PatchEntry => ({ patch, type: 'preset', made: false })),
     // The packs' presets, once fetched: the tool runner waits for them (run.ts).
-    ...packPresets().map((patch): PatchEntry => ({ patch, type: 'preset', made: false, pack: patch.pack })),
+    ...packPresets().map((patch): PatchEntry => ({ patch, type: 'preset', made: false, pack: patch.pack, direction: patch.direction })),
     ...chains.map((patch): PatchEntry => ({ patch, type: 'chain', made: true })),
     ...CHAINS.map((patch): PatchEntry => ({ patch, type: 'chain', made: false })),
     // And the packs' chains, which the runner waits for as well.

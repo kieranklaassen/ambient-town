@@ -7,6 +7,7 @@ import {
   transposeFactorySound,
   transposeWords,
   type FactoryPack,
+  type FactoryPreset,
   type FactorySound,
 } from '@kieranklaassen/live-mix/dsp'
 import { Choice, Dropdown, Hint, infoProps, PlainAction, Row, Tally } from '@kieranklaassen/live-mix/react'
@@ -106,10 +107,15 @@ function presetRow(patch: PresetPatch): PatchRow<PresetPatch> {
   return { patch, detail: instrument, meta: `${instrument} · ${category}` }
 }
 
-/** A pack's preset as a row: found by its pack's name too, which the footer says. */
-function packRow(patch: PresetPatch & { pack?: string }): PatchRow<PresetPatch> {
+/** A pack's preset as a row: found by its pack's name too, and in an instrument's pack by its direction, which the footer says. */
+function packRow(patch: FactoryPreset): PatchRow<PresetPatch> {
   const pack = patch.pack === undefined ? undefined : packById(patch.pack)
-  return { ...presetRow(patch), source: pack?.name }
+  return { ...presetRow(patch), source: [pack?.name, patch.direction].filter(Boolean).join(' · ') }
+}
+
+/** A preset inside its instrument's pack: it stands under its direction there, and the footer says what kind of preset it is. */
+function directionRow(patch: FactoryPreset): PatchRow<PresetPatch> {
+  return { ...presetRow(patch), detail: CATEGORY_LABELS.get(patch.category), group: patch.direction }
 }
 
 /** Which presets or chains a list holds: every one, the bank's own, or one pack's by its id. */
@@ -414,8 +420,13 @@ export function PresetBrowser({
     if (pack === FACTORY_ONLY || packPresets.length === 0) return pack === FACTORY_ONLY || pack === ALL_PACKS ? PRESET_ROWS : NO_ROWS
     if (pack === ALL_PACKS) return [...PRESET_ROWS, ...packPresets.map(packRow)]
     // Inside one pack every row is from it: the footer need not say so.
-    return packPresets.filter((preset) => preset.pack === pack).map(presetRow)
+    return packPresets.filter((preset) => preset.pack === pack).map(packById(pack)?.directions ? directionRow : presetRow)
   }, [pack, packPresets])
+  // An instrument's pack lists its presets by its directions, every other list by what kind of preset each is.
+  const categories = useMemo(
+    () => packById(pack)?.directions?.map(({ name }) => ({ id: name, label: name })) ?? FACTORY_PRESET_CATEGORIES,
+    [pack],
+  )
   const packsWaiting = PACKS.length > 0 && packPresets.length === 0
   // The sounds made for the instrument that is loaded: the chip is on until another is picked.
   const context = useMemo((): PatchContext<PresetPatch> | undefined => {
@@ -459,7 +470,8 @@ export function PresetBrowser({
         return instrument ? instrumentActions(instrument) : null
       } : undefined}
       note={note}
-      categories={FACTORY_PRESET_CATEGORIES}
+      categories={categories}
+      groupInfo={categories === FACTORY_PRESET_CATEGORIES ? undefined : 'One of the ten directions this instrument is played in, with the presets written for it.'}
       enabled={enabled}
       canLoad={canLoad}
       loadedOn={loadedOn}
@@ -483,7 +495,7 @@ export function PresetBrowser({
       auditionInfo="Eight seconds of the preset playing a phrase. A granular synth or sampler is heard on the brush."
       loadInfo={`Puts this instrument, with its settings and its effects, on ${keys} in place of what is there. The bottom bar turns to ${keys} to show it, and undo takes it back.`}
       holdInfo="Held while another instrument is loading. The preset can load once that one has landed."
-      detailInfo="The dim text at the right names its instrument."
+      detailInfo={categories === FACTORY_PRESET_CATEGORIES ? 'The dim text at the right names its instrument.' : 'The dim text at the right says what kind of preset it is.'}
       error={error ?? preview.error}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
@@ -499,8 +511,8 @@ export function PresetBrowser({
           waiting={packsWaiting}
           failed={packsFailed}
           onFetch={() => fetchPacks(true)}
-          bankInfo={`The list holds the ${PRESETS.length} factory presets alone, twenty or more for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`}
-          allInfo={`Which presets the list holds. A pack is a hundred presets that share one idea: a scene carried across every instrument, or one thing in harmony, melody, time or playing, on the instruments it is for. There are ${PACKS.length}. Typing the name of a pack in the search lists its presets.`}
+          bankInfo={`The list holds the ${PRESETS.length} factory presets alone, twenty or more for each instrument. All packs adds the ${PACKS.length} packs: a hundred presets each, and five hundred in an instrument's own.`}
+          allInfo={`Which presets the list holds. A pack is a hundred presets that share one idea: a scene carried across every instrument, or one thing in harmony, melody, time or playing, on the instruments it is for. A pack under Instruments is one instrument's own five hundred, in ten directions. There are ${PACKS.length}. Typing the name of a pack in the search lists its presets.`}
         />
       )}
     </PatchBrowser>

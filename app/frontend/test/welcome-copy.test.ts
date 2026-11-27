@@ -28,6 +28,7 @@ import {
   INSTRUMENTS,
   MAC_APP,
   MARKS,
+  OWN_PACKS,
   PACKS,
   SCALES,
   SECTIONS,
@@ -80,7 +81,8 @@ describe('the numbers on the landing page', () => {
 
   it('counts the presets the Presets list holds, in the bank and in each pack', () => {
     expect(COUNTS.bankPresets, where('bankPresets')).toBe(PRESETS.length)
-    expect(APP_PACKS.filter((pack) => pack.count !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(APP_PACKS.filter((pack) => !pack.instrument && pack.count !== COUNTS.inAPack).map((pack) => pack.name), where('inAPack')).toEqual([])
+    expect(APP_PACKS.filter((pack) => pack.instrument && pack.count !== COUNTS.inAnOwnPack).map((pack) => pack.name), where('inAnOwnPack')).toEqual([])
     expect(figure('presets')).toBe(PRESETS.length + PACK_PRESET_COUNT)
   })
 
@@ -119,7 +121,8 @@ describe('the numbers on the landing page', () => {
 
 describe('the names on the landing page', () => {
   it('names every pack the app has, and no other', () => {
-    expect(apart(PACKS, APP_PACKS.map((pack) => pack.name))).toEqual({ missing: [], gone: [] })
+    expect(apart(PACKS, APP_PACKS.filter((pack) => !pack.instrument).map((pack) => pack.name))).toEqual({ missing: [], gone: [] })
+    expect(apart(OWN_PACKS, APP_PACKS.filter((pack) => pack.instrument).map((pack) => pack.name))).toEqual({ missing: [], gone: [] })
   })
 
   it('names every instrument the keys can play, and no other', () => {
