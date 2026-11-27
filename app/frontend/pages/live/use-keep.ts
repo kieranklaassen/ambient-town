@@ -112,9 +112,9 @@ export const KEEP_MEET_SEC = KEEP_CROSS_SEC + 0.05
  */
 export interface KeepGhostStroke {
   /**
-   * Names its place among what is drawn and not its section: the window moves on under the oldest section, which
-   * is called another thing each time it does, and what is drawn of it stays the same box on the page. It ends in
-   * `-0` on the first piece of a section.
+   * Names its section for as long as it is drawn, and never another: the window moves on under the oldest section,
+   * which is called another thing each time it does (`lasting`), and what is drawn of it stays the same box on the
+   * page. It ends in `-0` on the first piece of a section.
    */
   key: string
   /** Names its section on its channel: `keep(section, from)` keeps it. */
@@ -252,8 +252,6 @@ export function keepGhostStrokes(
 ): KeepGhostStroke[] {
   const drawn: KeepGhostStroke[] = []
   const landing = new Set(keeping.map(sectionId))
-  // How many sections of each channel are drawn so far.
-  const counted = new Map<KeepChannel, number>()
   // Where it is drawn is where it lands: the same line `keep` picks.
   for (const [id, { from, section, row, pieces }] of keepSections(ghosts, strokes)) {
     let low = Infinity
@@ -264,11 +262,9 @@ export function keepGhostStrokes(
         high = Math.max(high, note.pitch)
       }
     }
-    const place = counted.get(from) ?? 0
-    counted.set(from, place + 1)
     pieces.forEach((piece, index) => {
       drawn.push({
-        key: `${from}-${place}-${index}`,
+        key: `${from}-${piece.lasting ?? section}-${index}`,
         section,
         from,
         colour,

@@ -164,17 +164,19 @@ export function stampOf(value: unknown): string {
 
 /** A factory sound with the one it is made from, if any: a change to either is a different render. */
 function soundStamp(sound: FactorySound): string {
-  const source = sound.source === undefined ? undefined : soundsById.get(sound.source)
   const known = soundStamps.get(sound)
-  // The source of a sound that is still arriving is none, and is asked for again.
-  if (known && known.source === source) return known.stamp
+  if (known !== undefined) return known
+  const source = sound.source === undefined ? undefined : soundsById.get(sound.source)
   const stamp = stampOf([sound, source])
-  soundStamps.set(sound, { source, stamp })
+  soundStamps.set(sound, stamp)
   return stamp
 }
 
-/** The stamps made so far: a sound is written once and never changed, and its stamp is asked for at every stroke of it. */
-const soundStamps = new WeakMap<FactorySound, { source: FactorySound | undefined; stamp: string }>()
+/**
+ * The stamps made so far: a sound is written once and never changed, nor is what it is made from, and its stamp is
+ * asked for at every stroke of it. A sound written anew, as a pack's may be, is another object.
+ */
+const soundStamps = new WeakMap<FactorySound, string>()
 
 /**
  * What of a recipe its render reads (made-render.ts): the devices of its
