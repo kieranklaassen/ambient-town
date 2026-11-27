@@ -1137,6 +1137,9 @@ describe('In piece', () => {
     const set = pieceOf({ kind: 'dot-screen', variation: 1 })
     const { container, store, kept } = draw(set)
     const id = set.list[0].id
+    // The first is selected as the tab opens.
+    expect(kept.now.selectedId).toBe(id)
+    fireEvent.click(pieceRows()[0])
     expect(screen.queryByTestId('visual-knobs')).toBeNull()
 
     fireEvent.click(pieceRows()[0])
@@ -1173,6 +1176,7 @@ describe('In piece', () => {
     const set = everywhere()
     const { kept } = draw(set, { strokes: STROKES })
     const list = screen.getByTestId('visual-list')
+    act(() => kept.now.select(null))
     fireEvent.keyDown(list, { key: 'ArrowDown' })
     expect(kept.now.selectedId).toBe(set.list[0].id)
     fireEvent.keyDown(list, { key: 'ArrowDown' })
@@ -1443,10 +1447,12 @@ describe('Tiles and rows', () => {
 })
 
 describe('The layers and the music', () => {
-  it('selects the first visual when In piece is turned to with none selected', () => {
+  it('selects the first visual when the tab opens on In piece, or is turned to it, with none selected', () => {
     const set = pieceOf({ kind: 'dot-screen' }, { kind: 'trails' })
     const { kept } = draw(set)
+    expect(kept.now.selectedId).toBe(set.list[0].id)
     fireEvent.click(part('styles'))
+    act(() => kept.now.select(null))
     expect(kept.now.selectedId).toBeNull()
     fireEvent.click(part('piece'))
     expect(kept.now.selectedId).toBe(set.list[0].id)

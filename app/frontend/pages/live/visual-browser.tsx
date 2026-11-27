@@ -96,13 +96,21 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
   const [group, setGroup] = useState<string | null>(null)
   const { folded, toggle } = useFolds()
 
+  /** With nothing selected, the first visual is: its knobs are there rather than an empty pane. */
+  function selectSome() {
+    if (control.selectedId === null && control.set.list.length > 0) control.select(control.set.list[0].id)
+  }
   /** Turns to a part. Leaving Styles ends the look at one style alone: the picture is the piece's again. */
   function show(next: Part) {
     if (part === 'styles' && next !== 'styles') control.setTried(null)
-    // Nothing selected: the first visual's knobs are there rather than an empty pane.
-    if (next === 'piece' && control.selectedId === null && control.set.list.length > 0) control.select(control.set.list[0].id)
+    if (next === 'piece') selectSome()
     setPart(next)
   }
+  // The same for a tab that opens there.
+  const opened = useRef({ part, selectSome })
+  useEffect(() => {
+    if (opened.current.part === 'piece') opened.current.selectSome()
+  }, [])
   const showNow = useRef(show)
   showNow.current = show
 
