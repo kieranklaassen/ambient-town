@@ -19,6 +19,7 @@ import {
   type Rgb,
   rgbOfHex,
   visualById,
+  visualPresetNow,
   VisualDesk,
   type VisualEar,
   type VisualFrame,
@@ -39,6 +40,7 @@ import { steadily } from './steady-timer'
 import { useRenderCount } from './use-render-count'
 import { useVisualScreen, type VisualScreen } from './use-visual-screen'
 import { laidPedals, pedalDevices, type PedalSound } from './visual-pedals'
+import { presetToCome } from './visual-presets'
 import { PICTURE_SEC, VisualSync } from './visual-sync'
 import { visualEdits, type TriedVisual, type VisualsControl } from './visuals-control'
 import { readStoredSwitch, storeSwitch } from './workstation-layout'
@@ -340,7 +342,11 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       // The piece's own frame is worked out either way: a style that is tried is shown with its signals.
       const frame = desk.frame(nowMs)
       sync.told(frame.signals)
-      return looked ? desk.sample(looked.kind, looked.variation, nowMs) : frame
+      if (!looked) return frame
+      // A preset that is still being fetched is drawn once it has come, and the style is not drawn without it meanwhile.
+      const now = looked.preset === undefined ? null : visualPresetNow(looked.kind, looked.preset)
+      const preset = now === undefined && looked.preset !== undefined ? presetToCome(looked.preset, looked.variation) : (now ?? null)
+      return desk.sample(looked.kind, looked.variation, nowMs, preset)
     },
     [desk, sync],
   )

@@ -23,6 +23,7 @@ import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
 
 import { LOADED_ROW } from './browser-list'
 import { carriesVisual, readVisualDragData } from './visual-drag'
+import { withPreset } from './visual-presets'
 import type { VisualsControl } from './visuals-control'
 
 // The Visuals section of the timeline: the lane over the field where the
@@ -349,8 +350,10 @@ export default function VisualLane({ control, snapBeat, className = '' }: Visual
       control.select(existing.id)
       return
     }
-    const made = control.add(payload.kind, { lane: at.lane, beat: at.beat, beats: firstBeats(at.beat) }, payload.variation)
-    if (made) control.select(made.id)
+    withPreset(payload.kind, payload.preset, payload.variation, (preset) => {
+      const made = control.add(payload.kind, { lane: at.lane, beat: at.beat, beats: firstBeats(at.beat) }, payload.variation, preset)
+      if (made) control.select(made.id)
+    })
   }
 
   return (

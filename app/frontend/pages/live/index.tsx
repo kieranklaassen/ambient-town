@@ -385,6 +385,7 @@ import { useMake, type MadeThing } from './use-make'
 import VisualBrowser from './visual-browser'
 import type { VisualDragPayload } from './visual-drag'
 import VisualPicture from './visual-picture'
+import { withPreset } from './visual-presets'
 import VisualSyncStrip from './visual-sync-strip'
 import type { TimelineVisuals } from './visuals-control'
 import { useSketchFill } from './use-sketch-fill'
@@ -1811,8 +1812,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           visualControl.select(payload.visualId)
           return
         }
-        const made = visualControl.add(payload.kind, strokeId === null ? {} : { stroke: strokeId }, payload.variation)
-        if (made) visualControl.select(made.id)
+        withPreset(payload.kind, payload.preset, payload.variation, (preset) => {
+          const made = visualControl.add(payload.kind, strokeId === null ? {} : { stroke: strokeId }, payload.variation, preset)
+          if (made) visualControl.select(made.id)
+        })
       },
     }
   }, [visualSet, visualControl])

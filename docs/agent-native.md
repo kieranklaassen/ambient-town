@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-499 things a person can do: 486 an agent can do too, through 242 tools, and 13 only a person can.
+501 things a person can do: 488 an agent can do too, through 243 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -860,11 +860,13 @@ message.
 | Turn a knob of a visual: Level, Size, Glow and Colour of a style, or the knobs a bend has | Browser, Visuals, Piece: the knobs under the picked visual | `update_visual` | knobs, each with knob and value, 0 to 1. One call is one undo step however many knobs it turns. |
 | Have a knob of a visual follow something in the music, or stay where it stands | Browser, Visuals, Piece: what a knob follows, beside the knob | `update_visual`, `list_visual_styles` | knobs with follows: a source list_visual_styles names, or "none". The knob is then moved by its source and where it stands says how far. Following its stroke takes a visual that is linked to one. |
 | Switch a visual between the two variations of its style, or give it another style | Browser, Visuals, Piece: the variation switch of the picked visual | `update_visual` | variation a or b; a bend has none. kind gives the visual another style or bend where it is, with its place and its link. |
+| Draw a visual in a preset of its style, or as the style draws itself | Browser, Visuals, Piece: Preset over the knobs of the picked visual, and the two cells beside it | `update_visual`, `list_visual_presets` | preset, an id list_visual_presets gives for the visual's kind, or "none". The preset brings its variation, Size, Glow and Colour; Level stays. |
 | Link a visual to the selected stroke, so that it shows while that stroke sounds | Browser, Visuals, Piece: Link, with a stroke selected on the field | `update_visual` | strokeId, an id from list_strokes: never by what is selected. A stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part. |
 | Unlink a visual from its stroke | Browser, Visuals, Piece: Unlink | `update_visual` | wholePiece true: it is then drawn in the Visuals section for the whole piece. With startBeat and lengthBeats it goes to a stretch of it instead. |
 | Have a visual drawn for the whole piece instead of a stretch of it | Browser, Visuals, Piece: Whole piece | `update_visual` | wholePiece true; row with it picks the row. |
 | Remove a visual from the piece, or all of them | Browser, Visuals, Piece: Remove | `remove_visual` | The visuals after it each count one lower. There is no one press for all of them by hand; all: true is one undo step. |
 | Search the visual styles, and read what each one draws and follows | Browser, Visuals, Styles: the search field, and the rows under each group | `list_visual_styles` | query takes words a style must all have; group lists one group, or the bends. |
+| Go through the presets of a style, search the presets of all of them, and add a style in one | Browser, Visuals, Styles: Preset at the foot and the two cells beside it; left and right on the list; the search field, which finds presets too; Add, or the row dragged | `list_visual_presets`, `add_visual` | kind lists the presets of a style and query finds them by words; add_visual takes the one it is to be drawn in as preset. The agent cannot see the picture: what each shows is said in a sentence. |
 | Look at a style or a bend alone in the picture before adding it | Browser, Visuals, Styles: a click on a row shows it alone in the picture | `list_visual_styles`, `add_visual` | The look is the person's: an agent cannot see the picture, and no tool shows a style alone. list_visual_styles says in words what each style and each of its variations draws and what it follows; add_visual adds it for the person to see, and undo takes it back. |
 | Add the picked style or bend to the piece, drawn for the whole of it | Browser, Visuals, Styles: Add | `add_visual` | kind, with nothing said of where. A piece holds only so many: list_visual_styles says how many under limits. One undo step. |
 | Drag a style onto the Visuals section, to draw it for a stretch of the piece | Browser, Visuals, Styles: a row dragged onto a row of the section in the timeline | `add_visual` | row, startBeat and lengthBeats, in beats from 0 at the start of the piece; startBeat alone gives it the length a dropped one has. |
@@ -1307,6 +1309,7 @@ message.
 | `set_hand` | Pick, hold or fill a slot of the hand |  |
 | `scatter_hand` | Scatter the hand on the field |  |
 | `list_visual_styles` | List the visual styles and bends | reads only |
+| `list_visual_presets` | List the presets of the visual styles | reads only |
 | `get_visuals` | Read the piece's visuals | reads only |
 | `add_visual` | Add a visual |  |
 | `update_visual` | Change a visual |  |

@@ -5,6 +5,9 @@ import {
   addVisual,
   DEFAULT_PALETTE,
   emptyVisualSet,
+  loadPresetWords,
+  loadVisualPresets,
+  setVisualKind,
   STYLE_KNOBS,
   VISUAL_BENDS,
   VISUAL_FIRST_BEATS,
@@ -19,7 +22,7 @@ import {
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
-import { PERFORM_AT_REST, PERFORM_NOT_COUNTED, PERFORM_OFF, VISUALS_NOT_DRAWN } from './visuals'
+import { PERFORM_AT_REST, PERFORM_NOT_COUNTED, PERFORM_OFF, VISUALS_NOT_DRAWN, visualTools } from './visuals'
 
 type Row = Record<string, any>
 
@@ -941,5 +944,77 @@ describe('get_state', () => {
     expect((await call(host, 'get_state')).visuals).toMatchObject({ count: 0, full: true })
     await call(host, 'show_visuals', { full: false, screen: true })
     expect((await call(host, 'get_state')).visuals).toMatchObject({ count: 0, full: false, screen: true })
+  })
+})
+
+describe('presets', () => {
+  it('lists the presets of a style, and refuses to list every one', async () => {
+    const host = createTestHost()
+    const presets = await loadVisualPresets('melt')
+    const { found, presets: listed } = await call(host, 'list_visual_presets', { kind: 'melt' })
+    expect(found).toBe(presets.length)
+    expect(listed).toEqual(
+      presets.map(({ id, name, variation, what }) => ({ kind: 'melt', preset: id, name, variation: variation === 1 ? 'b' : 'a', what })),
+    )
+    expect(await refusal(host, 'list_visual_presets')).toMatch(/Give kind .* or both/)
+    expect(await refusal(host, 'list_visual_presets', { kind: 'trails' })).toMatch(/is a bend and has no presets/)
+    expect(await refusal(host, 'list_visual_presets', { kind: 'nope' })).toMatch(/no style or bend "nope"/)
+  })
+
+  it('finds presets by their words in every style, with those named so first, and lists only so many', async () => {
+    const host = createTestHost()
+    const words = await loadPresetWords()
+    const one = words[words.length - 1]
+    const answer = await call(host, 'list_visual_presets', { query: one.name })
+    expect(answer.presets[0]).toMatchObject({ kind: one.style, preset: one.id })
+    const many = await call(host, 'list_visual_presets', { query: 'a' })
+    expect(many.found).toBeGreaterThanOrEqual(many.presets.length)
+    expect(many.presets.length).toBeLessThanOrEqual(40)
+    expect((await call(host, 'list_visual_presets', { query: 'zzz qqq' })).note).toMatch(/No preset has all of that/)
+  })
+
+  it('adds a style in a preset, in its variation and with its knobs', async () => {
+    const host = createTestHost()
+    const presets = await loadVisualPresets('melt')
+    const preset = presets.find((entry) => entry.variation === 1 && typeof entry.size === 'number') ?? presets.find((entry) => entry.variation === 1)!
+    const result = await call(host, 'add_visual', { kind: 'melt', preset: preset.id, knobs: [{ knob: 'level', value: 0.4 }] })
+    expect(result.visuals[0]).toMatchObject({ kind: 'melt', variation: 'b', preset: preset.id, presetName: preset.name })
+    expect(result.visuals[0].knobs.level).toEqual({ value: 0.4 })
+    if (typeof preset.size === 'number') expect(result.visuals[0].knobs.size).toEqual({ value: preset.size })
+    expect(await refusal(host, 'add_visual', { kind: 'melt', preset: preset.id, variation: 'a' })).toMatch(/is of variation b/)
+    expect(await refusal(host, 'add_visual', { kind: 'melt', preset: 'nope' })).toMatch(/has no preset "nope"\. It has /)
+    expect(await refusal(host, 'add_visual', { kind: 'trails', preset: preset.id })).toMatch(/has no presets/)
+    expect(stored(host).list).toHaveLength(1)
+  })
+
+  it('draws a visual in a preset in one step, and takes it off again', async () => {
+    const host = await drawn('melt')
+    const [preset] = await loadVisualPresets('melt')
+    const before = stored(host)
+    const put = await call(host, 'update_visual', { visual: 1, preset: preset.id, knobs: [{ knob: 'glow', value: 0.2, follows: 'none' }] })
+    expect(put.visuals[0]).toMatchObject({ preset: preset.id, knobs: { glow: { value: 0.2 } } })
+    host.arrangement.undo()
+    expect(stored(host)).toEqual(before)
+    await call(host, 'update_visual', { visual: 1, preset: preset.id })
+    const off = await call(host, 'update_visual', { visual: 1, preset: 'none' })
+    expect(off.visuals[0].preset).toBeUndefined()
+    // It is of its style: another style takes it off.
+    await call(host, 'update_visual', { visual: 1, preset: preset.id })
+    expect((await call(host, 'update_visual', { visual: 1, kind: 'dot-wall' })).visuals[0].preset).toBeUndefined()
+    // And with another kind in the same call it is that kind's.
+    expect(await refusal(host, 'update_visual', { visual: 1, kind: 'mirror', preset: preset.id })).toMatch(/no presets/)
+    expect((await call(host, 'update_visual', { visual: 1, kind: 'melt', preset: preset.id })).visuals[0]).toMatchObject({ kind: 'melt', preset: preset.id })
+  })
+
+  it('gives a preset to no other style than the one it was asked for', async () => {
+    const host = await drawn('melt')
+    const [preset] = await loadVisualPresets('melt')
+    // Run as it is, up to where it waits for the presets.
+    const tool = visualTools.find((entry) => entry.name === 'update_visual')!
+    const asked = Promise.resolve(tool.run({ visual: 1, preset: preset.id }, host)).catch((error: Error) => error.message)
+    const now = host.arrangement.snapshot.visuals
+    host.arrangement.setVisuals(setVisualKind(now, now.list[0].id, 'dot-wall'), 'Change')
+    expect(await asked).toMatch(/became Dot wall meanwhile/)
+    expect(stored(host).list[0]).not.toHaveProperty('preset')
   })
 })
