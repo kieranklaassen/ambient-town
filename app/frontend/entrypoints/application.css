@@ -12698,11 +12698,8 @@ html.al-number-dragging * {
   position: absolute;
   inset-inline: 0;
   inset-block-end: 0;
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  min-inline-size: 0;
-  padding: 10px 5px 2px;
+  display: block;
+  padding: 12px 5px 2px;
   overflow: hidden;
   color: #f4f5f3;
   background: linear-gradient(transparent, rgb(0 0 0 / 0.72) 62%);
@@ -12718,11 +12715,11 @@ html.al-number-dragging * {
 }
 
 .al-tile-of {
-  flex: 1;
+  display: block;
   overflow: hidden;
-  color: rgb(244 245 243 / 0.72);
+  color: rgb(244 245 243 / 0.7);
   font-size: 9px;
-  text-align: end;
+  line-height: 11px;
   text-overflow: ellipsis;
 }
 
@@ -12857,7 +12854,6 @@ html.al-number-dragging * {
 }
 
 .al-strip-tile .al-tile-name {
-  display: block;
   padding: 8px 4px 1px;
   font-size: 9px;
   line-height: 11px;
@@ -13028,6 +13024,12 @@ html.al-number-dragging * {
   align-items: stretch;
   block-size: 36px;
   font-size: 11px;
+}
+
+.al-layer > .al-cell {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
 }
 
 .al-layer__press {
@@ -13224,4 +13226,43 @@ html.al-number-dragging * {
   object-fit: cover;
   opacity: var(--al-behind);
   pointer-events: none;
+}
+
+/* The playhead takes a fine light edge over it: in a pale theme it is a dark line, and most pictures are dark. */
+.al-behind-room .al-playhead[data-testid='playhead'] {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.4),
+    0 0 10px rgb(0 0 0 / 0.5);
+}
+
+/* The picture is as wide as the pane and 16 by 9. In a low pane it gives up height, and then what can be done without
+   goes, so that there is always a line of tiles or a visual and its knobs under it. */
+.al-vbrowser {
+  container: visuals / size;
+}
+
+.al-vpicture {
+  aspect-ratio: 16 / 9;
+}
+
+@container visuals (max-height: 460px) {
+  .al-vpicture {
+    aspect-ratio: auto;
+    block-size: 88px;
+  }
+
+  .al-vbrowser .al-foot-note {
+    display: none;
+  }
+}
+
+@container visuals (max-height: 310px) {
+  .al-vpicture {
+    block-size: 60px;
+  }
+
+  .al-vbehind,
+  .al-vbrowser [data-testid='visual-footer'] > .al-strip-row {
+    display: none;
+  }
 }

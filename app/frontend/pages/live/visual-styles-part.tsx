@@ -480,10 +480,10 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
           <button {...press} className="al-tile__press">
             {still}
             <span className="al-tile-name">
-              <span className="al-list__name truncate">
+              {apart && <span className="al-tile-of">{row.groupName}</span>}
+              <span className="al-list__name block truncate">
                 <Matched text={row.name} query={filter} />
               </span>
-              {apart && <span className="al-tile-of">{row.groupName}</span>}
             </span>
           </button>
           <span className="al-tile__cells" data-starred={isStarred || undefined}>
@@ -495,10 +495,10 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
     return (
       <li
         key={row.id}
-        className={`group relative flex h-7 items-stretch border-b border-al-line text-[11px] ${lit ? 'bg-al-raised' : 'hover:bg-al-raised'}`}
+        className={`group relative flex h-7 items-center border-b border-al-line text-[11px] ${lit ? 'bg-al-raised' : 'hover:bg-al-raised'}`}
         data-picked={lit || undefined}
       >
-        <button {...press} className="flex min-w-0 flex-1 items-center gap-x-1.5 pl-1 pr-1.5 text-left text-al-text">
+        <button {...press} className="flex h-full min-w-0 flex-1 items-center gap-x-1.5 pl-1 pr-1.5 text-left text-al-text">
           <span className="h-6 w-[42px] shrink-0">{still}</span>
           <span className={`al-list__name truncate ${apart ? 'max-w-[70%] shrink-0' : 'min-w-0'}`}>
             <Matched text={row.name} query={filter} />

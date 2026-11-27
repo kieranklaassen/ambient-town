@@ -99,6 +99,8 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
   /** Turns to a part. Leaving Styles ends the look at one style alone: the picture is the piece's again. */
   function show(next: Part) {
     if (part === 'styles' && next !== 'styles') control.setTried(null)
+    // Nothing selected: the first visual's knobs are there rather than an empty pane.
+    if (next === 'piece' && control.selectedId === null && control.set.list.length > 0) control.select(control.set.list[0].id)
     setPart(next)
   }
   const showNow = useRef(show)
@@ -132,7 +134,7 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
   const triedName = tried && (triedIn === null ? visualKindName(tried.kind) : `${visualKindName(tried.kind)}: ${triedIn}`)
   const counts = { piece: control.set.list.length, pedals: control.laid.length }
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="visual-browser" data-part={part}>
+    <div className="al-vbrowser flex min-h-0 flex-1 flex-col" data-testid="visual-browser" data-part={part}>
       {!control.drawn && (
         <p
           role="status"
@@ -148,8 +150,7 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
       )}
       {/* One cell that is the box's size whatever the picture asks for, so the picture fills it and never makes it taller. */}
       <div
-        className="relative grid min-h-0 w-full shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-al-sunken"
-        style={{ aspectRatio: '16 / 9' }}
+        className="relative grid min-h-0 w-full shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-al-sunken al-vpicture"
         data-testid="visual-picture-box"
       >
         {picture}

@@ -100,6 +100,7 @@ import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
+import type { BehindSettings } from '@/pages/live/visual-behind'
 import type { SyncReport } from '@/pages/live/visual-sync'
 import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch, VoiceTakes } from '@/pages/live/use-sing'
 import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
@@ -316,9 +317,10 @@ export interface AgentPageState {
    * (`pages/live/visual-screen.ts`), the visual that is picked, by id, the pedal on the picture that is picked, by
    * the id the piece knows its effect by (`pages/live/visual-pedals.ts`), and whether this browser can draw the
    * picture at all (it needs WebGL 2). `perform` is whether the picture follows the performance
-   * (`pages/live/perform-picture.ts`): the Follow cell.
+   * (`pages/live/perform-picture.ts`): the Follow cell. `behind` is the picture behind the strokes
+   * (`pages/live/visual-behind.ts`): the Behind cell, with how strong it is and Stay.
    */
-  visuals: { section: boolean; full: boolean; screen: boolean; sync: boolean; perform: boolean; selectedId: string | null; pedal: string | null; drawn: boolean }
+  visuals: { section: boolean; full: boolean; screen: boolean; sync: boolean; perform: boolean; behind: BehindSettings; selectedId: string | null; pedal: string | null; drawn: boolean }
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
   map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
@@ -1108,10 +1110,10 @@ export interface AgentHost {
   selectPedal(device: string | null): void
   /**
    * Shows or puts away what the page shows of the visuals: the Visuals section of the timeline, the picture
-   * filling the window, the Sync view that measures the picture against the sound, and whether the picture
-   * follows the performance. What is left out stays as it is. None is part of the piece, and none is an undo step.
+   * filling the window, the Sync view that measures the picture against the sound, whether the picture
+   * follows the performance, and the picture behind the strokes. What is left out stays as it is. None is part of the piece, and none is an undo step.
    */
-  showVisuals(show: { section?: boolean; full?: boolean; sync?: boolean; perform?: boolean }): void
+  showVisuals(show: { section?: boolean; full?: boolean; sync?: boolean; perform?: boolean; behind?: Partial<BehindSettings> }): void
   /** How far the picture is behind the sound, as the Sync view measures it now (`pages/live/visual-sync.ts`). */
   visualSync(): SyncReport
   /**

@@ -11,6 +11,8 @@ import { createStage, type VisualFrame, VISUALS_NOT_DRAWN_NOTE, visualsReady, wa
 
 
 /** A screen sharper than this is drawn as one this sharp: the picture is soft, and every pixel of it costs. */
+/** What painting may take of a frame, in milliseconds, before the picture is painted no larger than it is shown. */
+const DEAR_MS = 10
 const SHARPEST = 2
 /** How often the picture is painted for someone who asked their system for less motion, a second. */
 const CALM_FPS = 4
@@ -63,8 +65,11 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
     const stage = createStage()
     const calm = !always && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     let scale = 1
+    // Painting it at its least width took too long here: it is painted as it is shown, and is seen softer where it is copied.
+    let dear = false
     const size = () => {
-      scale = Math.max(Math.min(window.devicePixelRatio || 1, SHARPEST), canvas.clientWidth > 0 ? leastWidthRef.current / canvas.clientWidth : 0)
+      scale = Math.min(window.devicePixelRatio || 1, SHARPEST)
+      if (!dear && canvas.clientWidth > 0) scale = Math.max(scale, leastWidthRef.current / canvas.clientWidth)
       const width = Math.round(canvas.clientWidth * scale)
       const height = Math.round(canvas.clientHeight * scale)
       if (width > 0 && height > 0 && (canvas.width !== width || canvas.height !== height)) {
@@ -74,6 +79,7 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
     }
     size()
     let sizedFor = leastWidthRef.current
+    let took = 0
     const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : null
     sized?.observe(canvas)
     const stop = subscribeFrames(scheduler, frameIntervalMs(calm ? CALM_FPS : fps), () => {
@@ -81,11 +87,18 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
       if (stillRef.current || canvas.clientWidth === 0 || canvas.width === 0) return
       if (sizedFor !== leastWidthRef.current) {
         sizedFor = leastWidthRef.current
+        dear = false
         size()
       }
       try {
-        stage.paint(context, frameAtRef.current(performance.now()), scale)
+        const began = performance.now()
+        stage.paint(context, frameAtRef.current(began), scale)
         onPaintRef.current?.(canvas)
+        took += (performance.now() - began - took) / 12
+        if (sizedFor > 0 && !dear && took > DEAR_MS) {
+          dear = true
+          size()
+        }
       } catch (error) {
         // A frame that cannot be painted leaves the one before it; the page stays.
         console.error('Ambient Town: the visuals could not be painted', error)

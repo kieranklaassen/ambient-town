@@ -15,8 +15,16 @@ const BEHIND_HEIGHT = 360
 /** How often it paints itself, a second. */
 const BEHIND_FPS = 24
 const CALM_FPS = 4
+/** It paints itself no oftener than this many times as long as a painting takes: where that is slow, the page comes first. */
+const REST = 6
 /** How long after the last copy it paints itself. */
 const COPIES_HOLD_MS = 250
+
+function sized(canvas: HTMLCanvasElement, width: number, height: number): void {
+  if (canvas.width === width && canvas.height === height) return
+  canvas.width = width
+  canvas.height = height
+}
 
 /** The picture behind the strokes as another picture reaches it. */
 export class BehindPicture {
@@ -33,6 +41,7 @@ export class BehindPicture {
   copy(from: HTMLCanvasElement): void {
     const { pen } = this
     if (!pen || from.width === 0 || from.height === 0) return
+    sized(pen.canvas, from.width, from.height)
     pen.setTransform(1, 0, 0, 1, 0, 0)
     pen.globalAlpha = 1
     pen.globalCompositeOperation = 'copy'
@@ -70,11 +79,14 @@ export default function VisualBehindPicture({ picture, frameAt, strength, top, s
     picture.put(canvas)
     const stage = createStage()
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    let next = 0
     const stop = subscribeFrames(scheduler, frameIntervalMs(calm ? CALM_FPS : BEHIND_FPS), () => {
       const at = performance.now()
-      if (now.current.still || picture.copied(at) || canvas.clientWidth === 0) return
+      if (now.current.still || at < next || picture.copied(at) || canvas.clientWidth === 0) return
       try {
+        sized(canvas, BEHIND_WIDTH, BEHIND_HEIGHT)
         stage.paint(context, now.current.frameAt(at), 1)
+        next = at + (performance.now() - at) * REST
       } catch (error) {
         // A frame that cannot be painted leaves the one before it; the page stays.
         console.error('Ambient Town: the visuals could not be painted behind the strokes', error)

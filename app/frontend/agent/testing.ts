@@ -52,6 +52,7 @@ import {
   addVowelFilter,
   vowelFilterAmong,
 } from '@/audio/vowel-filter'
+import { BEHIND_FIRST, behindStrength } from '@/pages/live/visual-behind'
 import { DEFAULT_SING, changedSing, singSnap, voicePlays, voiceTakes } from '@/pages/live/use-sing'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { inPlayedLoop, loopFromSec, loopSecOf, loopSpanSec, pieceSecOf } from '@/audio/loop-brace'
@@ -782,7 +783,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return part
     },
     selectedMarkerId: null,
-    visuals: { section: false, full: false, screen: false, sync: false, perform: true, selectedId: null, pedal: null, drawn: true },
+    visuals: { section: false, full: false, screen: false, sync: false, perform: true, behind: { on: true, stays: false, strength: BEHIND_FIRST }, selectedId: null, pedal: null, drawn: true },
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,
@@ -2182,7 +2183,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.visuals = { ...page.visuals, pedal: device }
     },
     showVisuals: (show) => {
-      page.visuals = { ...page.visuals, ...show }
+      const behind = { ...page.visuals.behind, ...show.behind }
+      page.visuals = { ...page.visuals, ...show, behind: { ...behind, strength: behindStrength(behind.strength) } }
     },
     // No picture is painted and nothing sounds here: the view is on or off, and every line is empty.
     visualSync: () => ({ on: page.visuals.sync, hearing: false, speakersMs: 0, screenMs: 25, spanSec: 8, piece: { behindMs: null, sure: false }, pictures: [] }),

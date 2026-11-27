@@ -6536,6 +6536,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       screen: visualControl.screen,
       sync: visualControl.syncShown,
       perform: visualControl.perform,
+      behind: visualControl.behind,
       selectedId: visualControl.selectedId,
       pedal: visualControl.pickedPedal,
       drawn: visualControl.drawn,
@@ -6900,6 +6901,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       if (show.full !== undefined) visualControl.setFull(show.full)
       if (show.sync !== undefined) visualControl.setSyncShown(show.sync)
       if (show.perform !== undefined) visualControl.setPerform(show.perform)
+      if (show.behind !== undefined) visualControl.setBehind(show.behind)
     },
     visualSync: () => visuals.sync.report(),
     showVisualScreen: (shown) => {
