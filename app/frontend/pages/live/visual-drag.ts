@@ -3,13 +3,13 @@
 
 import type { DragEvent as ReactDragEvent } from 'react'
 
-import { isVisualKind, PRESET_ID } from '@kieranklaassen/live-mix/visuals'
+import { isVisualKind, lookFrom, PRESET_ID, type VisualLook } from '@kieranklaassen/live-mix/visuals'
 
 export const VISUAL_DRAG_MIME = 'application/x-ambient-visual'
 
-/** A visual as a drag carries it: a new one of a kind, in a preset of it where one is picked, or one the piece already has, by its id. */
+/** A visual as a drag carries it: a new one of a kind, in a preset or a look of it where one is picked, or one the piece already has, by its id. */
 export type VisualDragPayload =
-  | { kind: string; variation: 0 | 1; preset?: string; name: string }
+  | { kind: string; variation: 0 | 1; preset?: string; look?: VisualLook; name: string }
   | { visualId: string; name: string }
 
 export function parseVisualDrag(raw: string | null | undefined): VisualDragPayload | null {
@@ -17,14 +17,16 @@ export function parseVisualDrag(raw: string | null | undefined): VisualDragPaylo
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return null
-    const { kind, variation, preset, visualId, name } = parsed as Record<string, unknown>
+    const { kind, variation, preset, look, visualId, name } = parsed as Record<string, unknown>
     if (typeof name !== 'string') return null
     if (typeof visualId === 'string' && visualId !== '' && visualId.length <= 80) return { visualId, name }
     if (typeof kind !== 'string' || !isVisualKind(kind)) return null
+    const worn = look === undefined ? null : lookFrom(look)
     return {
       kind,
       variation: variation === 1 ? 1 : 0,
       ...(typeof preset === 'string' && PRESET_ID.test(preset) ? { preset } : {}),
+      ...(worn ? { look: worn } : {}),
       name,
     }
   } catch {

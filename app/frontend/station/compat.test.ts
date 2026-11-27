@@ -57,7 +57,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 10,
+  compat: 11,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',

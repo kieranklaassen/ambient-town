@@ -343,7 +343,7 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       sync.told(frame.signals)
       if (!looked) return frame
       // A preset that is still being fetched is drawn once it has come: until then the style is as it draws itself.
-      const preset = looked.preset === undefined ? null : (visualPresetNow(looked.kind, looked.preset) ?? null)
+      const preset = looked.look ? looked.look : looked.preset === undefined ? null : (visualPresetNow(looked.kind, looked.preset) ?? null)
       return desk.sample(looked.kind, looked.variation, nowMs, preset)
     },
     [desk, sync],

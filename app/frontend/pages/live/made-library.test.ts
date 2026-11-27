@@ -8,6 +8,7 @@ import type { StorageLike } from '@kieranklaassen/live-mix'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
 
 import {
+  MADE_LOOKS_KEY,
   MADE_LIBRARY_KEY,
   MADE_LIBRARY_VERSION,
   MadeLibrary,
@@ -85,7 +86,7 @@ const stored = (items: Map<string, string>) =>
 describe('made sounds', () => {
   it('starts empty, with the first id at two thousand million', () => {
     const library = new MadeLibrary()
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] })
     expect(MADE_SAMPLE_ID_BASE).toBe(2_000_000_000)
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     expect(library.saved).toBe(true)
@@ -404,7 +405,7 @@ describe('storage', () => {
       removeItem: () => {},
     }
     const library = new MadeLibrary(blocked)
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] })
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     library.saveSound(sound(MADE_SAMPLE_ID_BASE))
     expect(library.snapshot.sounds).toHaveLength(1)
@@ -428,9 +429,9 @@ describe('storage', () => {
     ['no version', JSON.stringify(everything)],
   ])('starts empty on %s', (_what, text) => {
     const { storage } = memoryStorage({ [MADE_LIBRARY_KEY]: text })
-    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] })
     const library = new MadeLibrary(storage)
-    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
+    expect(library.snapshot).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] })
     expect(library.nextSampleId()).toBe(MADE_SAMPLE_ID_BASE)
     // The next change writes a store this build reads.
     library.saveSound(sound(MADE_SAMPLE_ID_BASE))
@@ -468,8 +469,8 @@ describe('storage', () => {
     const { storage } = memoryStorage({
       [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, sounds: 'none', chains: {} }),
     })
-    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
-    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [] })
+    expect(readMadeLibrary(storage)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] })
+    expect(readMadeLibrary(null)).toEqual({ sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] })
   })
 })
 
@@ -981,5 +982,59 @@ describe('isMadeSound', () => {
     const library = new MadeLibrary(storage)
     library.saveSound({ ...sound(MADE_SAMPLE_ID_BASE), generated })
     expect(new MadeLibrary(storage).sound(MADE_SAMPLE_ID_BASE)?.generated).toEqual(generated)
+  })
+})
+
+describe('looks of the visual styles', () => {
+  const look = (light: number) => ({ variation: 1 as const, world: { light } })
+
+  it('are kept under a key of their own, and read back', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    const kept = library.saveLook('melt', '  Copper   dusk ', look(0.4))
+    expect(kept).toMatchObject({ kind: 'melt', name: 'Copper dusk', look: { called: 'Copper dusk', world: { light: 0.4 } } })
+    expect([...items.keys()]).toEqual([MADE_LOOKS_KEY])
+    expect(new MadeLibrary(storage).snapshot.looks).toEqual([kept])
+  })
+
+  it('go by one name in a style: a name saved again is the same look with another picture', () => {
+    const library = new MadeLibrary()
+    const first = library.saveLook('melt', 'Copper dusk', look(0.4))
+    const again = library.saveLook('melt', 'copper DUSK', look(0.8))
+    expect(again).toEqual({ ...first, look: { ...first.look, world: { light: 0.8 } } })
+    library.saveLook('aurora', 'Copper dusk', look(0.4))
+    expect(library.snapshot.looks).toHaveLength(2)
+    expect(library.look(first.id)).toEqual(again)
+  })
+
+  it('are deleted by their id, and nothing else goes', () => {
+    const library = new MadeLibrary()
+    const kept = library.saveLook('melt', 'One', look(0.4))
+    library.saveLook('melt', 'Two', look(0.5))
+    expect(library.removeLook('look-nope')).toBe(false)
+    expect(library.removeLook(kept.id)).toBe(true)
+    expect(library.snapshot.looks.map(({ name }) => name)).toEqual(['Two'])
+  })
+
+  it('lose one that cannot be read, and an older or damaged store, without the rest of the library', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    const kept = library.saveLook('melt', 'One', look(0.4))
+    items.set(MADE_LOOKS_KEY, JSON.stringify({ version: 1, looks: [kept, { ...kept }, { id: 'look-b' }, null] }))
+    expect(readMadeLibrary(storage).looks).toEqual([kept])
+    for (const text of ['{', '[]', JSON.stringify({ version: 0, looks: [kept] }), JSON.stringify({ version: 1 })]) {
+      items.set(MADE_LOOKS_KEY, text)
+      expect(readMadeLibrary(storage).looks).toEqual([])
+    }
+  })
+
+  it('follow another tab of the app', () => {
+    const { storage } = memoryStorage()
+    const here = new MadeLibrary(storage)
+    const listeners: ((event: { key: string | null }) => void)[] = []
+    followOtherTabs(here, { addEventListener: (_type, heard) => void listeners.push(heard), removeEventListener: () => {} })
+    new MadeLibrary(storage).saveLook('melt', 'One', look(0.4))
+    for (const heard of listeners) heard({ key: MADE_LOOKS_KEY })
+    expect(here.snapshot.looks.map(({ name }) => name)).toEqual(['One'])
   })
 })

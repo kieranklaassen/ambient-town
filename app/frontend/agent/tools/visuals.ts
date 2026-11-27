@@ -12,6 +12,18 @@ import { ladderOf, trackSound } from '@/pages/live/perform'
 import { performPicture, pictureWords } from '@/pages/live/perform-picture'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import {
+  freeLookName,
+  freshLookOf,
+  freshLooks,
+  namedLook,
+  randomLook,
+  savedLookOf,
+  visualLookKey,
+  withRandomLook,
+  wornBy,
+  type MadeVisualLook,
+} from '@/pages/live/visual-looks'
+import {
   addVisual,
   drawOrder,
   isVisualKind,
@@ -19,6 +31,8 @@ import {
   linkVisual,
   loadPresetWords,
   loadVisualPresets,
+  LOOK_NAME_MAX,
+  lookWords,
   paints,
   paintsWholePiece,
   placeVisual,
@@ -47,6 +61,8 @@ import {
   visualKindName,
   type VisualKnobSpec,
   visualLabel,
+  type VisualLook,
+  visualLook,
   visualNumber,
   type VisualPlace,
   type VisualPreset,
@@ -94,7 +110,23 @@ function describePlace(visual: Visual, strokes: ReadonlyMap<string, SampleRegion
   }
 }
 
-function describeVisual(visual: Visual, index: number, strokes: ReadonlyMap<string, SampleRegion>, selectedId: string | null) {
+/** What a visual is drawn in that is no preset's: by its id where it was saved, or made in this visit. */
+function describeLook(host: AgentHost, visual: Visual) {
+  const { look } = wornBy(visual)
+  if (!look) return {}
+  const saved = savedLookOf(host.made.snapshot.looks, visual.kind, look)
+  const made = saved ? null : freshLookOf(freshLooks().getSnapshot(), visual.kind, look)
+  const id = saved?.id ?? made?.id
+  return { look: { name: look.called ?? 'a look of its own', ...(id === undefined ? {} : { id }), saved: saved !== null, what: lookWords(look.world) } }
+}
+
+function describeVisual(
+  host: AgentHost,
+  visual: Visual,
+  index: number,
+  strokes: ReadonlyMap<string, SampleRegion>,
+  selectedId: string | null,
+) {
   const style = visualStyle(visual.kind)
   const knobs: Record<string, { value: number; follows?: VisualSource }> = {}
   for (const [id, knob] of Object.entries(visual.knobs)) {
@@ -106,7 +138,9 @@ function describeVisual(visual: Visual, index: number, strokes: ReadonlyMap<stri
     name: visualKindName(visual.kind),
     ...(style ? { variation: variationLetter(visual.variation), variationName: style.variations[visual.variation] } : {}),
     // The world a style is drawn in (list_visual_presets); left out, it is as it draws itself.
-    ...(style && visual.preset !== undefined ? { preset: visual.preset, presetName: presetName(visual.preset) } : {}),
+    ...(style && visual.preset !== undefined && visual.world === undefined ? { preset: visual.preset, presetName: presetName(visual.preset) } : {}),
+    // Or the look it is drawn in, which is no preset's: one made by chance, or one the person saved (list_visual_looks).
+    ...(style ? describeLook(host, visual) : {}),
     where: describePlace(visual, strokes),
     knobs,
     ...(visual.id === selectedId ? { selected: true } : {}),
@@ -203,7 +237,7 @@ export function describeVisuals(host: AgentHost) {
   return {
     palette: set.palette,
     grain: set.grain,
-    visuals: set.list.map((visual, index) => describeVisual(visual, index, strokes, state.visuals.selectedId)),
+    visuals: set.list.map((visual, index) => describeVisual(host, visual, index, strokes, state.visuals.selectedId)),
     // The effects that lie on the picture as pedals (`visual-pedals.ts`).
     pedals: describePedals(host),
     shown: describeShown(host),
@@ -279,6 +313,21 @@ async function needPreset(kind: string, id: string): Promise<VisualPreset | null
         : `${visualKindName(kind)} has no preset "${id.slice(0, 40)}". It has ${presets.map((preset) => preset.id).join(', ')} (list_visual_presets).`,
     )
   )
+}
+
+/** A look of a style by its id: one the person saved, or one made in this visit. Refuses one of another style. */
+function needLook(host: AgentHost, kind: string, id: string): VisualLook {
+  const entry = host.made.look(id) ?? freshLooks().getSnapshot().find((made) => made.id === id)
+  if (!entry) fail(`There is no look "${id.slice(0, 40)}". list_visual_looks has the ids there are.`)
+  if (entry.kind !== kind) fail(`The look ${id} is of ${visualKindName(entry.kind)} (${entry.kind}), not of ${visualKindName(kind)}: a look is one style's.`)
+  return entry.look
+}
+
+/** What a call draws a style in: the preset or the look it names, null for "none", and undefined where it names neither. */
+async function needDress(host: AgentHost, kind: string, args: { preset?: string; look?: string }): Promise<VisualPreset | VisualLook | null | undefined> {
+  if (args.preset !== undefined && args.look !== undefined) fail('Give preset or look, not both: a visual is drawn in one or the other.')
+  if (args.look !== undefined) return needLook(host, kind, args.look)
+  return args.preset === undefined ? undefined : needPreset(kind, args.preset)
 }
 
 /** The presets of a style, fetched if they are not here yet. */
@@ -376,6 +425,10 @@ const PRESET = string(
   'A preset of the style, by its id from list_visual_presets: it is then drawn in that world, in the preset\'s own variation and with Size, Glow and Colour where the preset has them. "none" draws it as the style draws itself.',
   { maxLength: 40 },
 )
+const LOOK = string(
+  'A look of the style, by its id from list_visual_looks (one the person saved, or one made by chance in this visit), in place of preset: it is drawn in it, with the variation, Size, Glow and Colour the look has.',
+  { maxLength: 80 },
+)
 const STROKE_ID = string('A stroke id from list_strokes or add_strokes: the visual is linked to it, and shows while that stroke sounds.')
 const ROW = integer(`Its row in the Visuals section, 1 at the top to ${VISUAL_LANES}: a visual in a lower row is drawn over the ones above. Left out, a new visual takes the first free row.`, { minimum: 1, maximum: VISUAL_LANES })
 const START_BEAT = number('Where its stretch starts, in beats from 0 at the start of the piece (a quarter note is one beat).', { minimum: 0, maximum: MAX_FIELD_BEATS })
@@ -422,6 +475,9 @@ const nameStyle = (style: VisualStyle) => ({
 })
 
 const describeStyle = (style: VisualStyle) => ({ ...nameStyle(style), what: style.what, follows: style.follows })
+
+/** Said where the browser does not keep what is saved. */
+const LOOKS_NOT_KEPT = 'This browser is not keeping what is made: a saved look lasts until the page closes.'
 
 /** How many presets one answer lists at most. */
 const PRESETS_LISTED = 40
@@ -518,7 +574,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'get_visuals',
     title: 'Read the piece\'s visuals',
-    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), its preset where it is drawn in one (list_visual_presets), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never (they are drawn row by row from the top, and within a row as they are numbered, so the one that stays is the first in the top row, not always number 1), and every visual is dimmer, further off and less vivid. A knob that follows Energy is handed the lower of the dial and that fullness, so it drops when a scene or a hand takes sounds out. full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, out which of them do not, by number, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
+    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), its preset where it is drawn in one (list_visual_presets) or its look where it is drawn in one that is no preset's (list_visual_looks: name, what is seen in a few words, saved, and an id where it was saved or made in this visit), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window, and perform, whether the picture follows the performance (show_visuals). performed is what the performance is doing to the whole picture now, with nothing set up for it: moves has one entry for each thing that is moved, with from (sounds, tone or space), does and amount from 0 to 100, and none for a piece as composed. With fewer sounds in, the picture thins: the visuals drawn for the whole piece leave one after another, the last drawn first and the first never (they are drawn row by row from the top, and within a row as they are numbered, so the one that stays is the first in the top row, not always number 1), and every visual is dimmer, further off and less vivid. A knob that follows Energy is handed the lower of the dial and that fullness, so it drops when a scene or a hand takes sounds out. full is how full the piece stands (0 with one painted sound left), showing of wholePiece says how many of those visuals show, out which of them do not, by number, and tookOut names what took the sounds out (the Energy dial, a scene, a hand). Tone under its middle softens and dims the picture and over it sharpens it, taking the broad light away; Space over its middle rings, the light staying and spreading, and under it dries, cutting the piece's trails short. says is the same in a sentence, as the Follow cell's info has it. It reads where the picture is heading, whether or not one is painted; reset_performance gives the picture back. pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
     area: 'strokes',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -530,13 +586,14 @@ export const visualTools: AgentTool[] = [
   {
     name: 'add_visual',
     title: 'Add a visual',
-    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; preset draws a style in one of its worlds (list_visual_presets), in the variation that preset is of; knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them. While sounds are out, a visual added for the whole piece is drawn last and is the first to leave: the answer then says which visuals do not show, as get_visuals does.`,
+    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; preset draws a style in one of its worlds (list_visual_presets), in the variation that preset is of, and look in a look the person saved (list_visual_looks); knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them. While sounds are out, a visual added for the whole piece is drawn last and is the first to leave: the answer then says which visuals do not show, as get_visuals does.`,
     area: 'strokes',
     input: object(
       {
         kind: KIND,
         variation: VARIATION,
         preset: PRESET,
+        look: LOOK,
         strokeId: STROKE_ID,
         row: ROW,
         startBeat: START_BEAT,
@@ -545,7 +602,7 @@ export const visualTools: AgentTool[] = [
       },
       ['kind'],
     ),
-    run: async (args: PlaceArgs & { kind: string; variation?: 'a' | 'b'; preset?: string; knobs?: KnobArgs[] }, host) => {
+    run: async (args: PlaceArgs & { kind: string; variation?: 'a' | 'b'; preset?: string; look?: string; knobs?: KnobArgs[] }, host) => {
       needKind(args.kind)
       if (args.variation === 'b' && !paints(args.kind)) {
         fail(`${visualKindName(args.kind)} is a bend and has no variations: leave variation out.`)
@@ -560,10 +617,10 @@ export const visualTools: AgentTool[] = [
       } else if (args.row !== undefined) {
         place = { lane: args.row - 1 }
       }
-      const preset = args.preset === undefined ? null : await needPreset(args.kind, args.preset)
+      const preset = (await needDress(host, args.kind, args)) ?? null
       const letter = preset && variationLetter(preset.variation)
       if (letter && args.variation !== undefined && args.variation !== letter) {
-        fail(`The preset ${args.preset} is of variation ${letter}: leave variation out, or give ${letter}.`)
+        fail(`The ${args.look === undefined ? 'preset' : 'look'} ${args.look ?? args.preset} is of variation ${letter}: leave variation out, or give ${letter}.`)
       }
       const before = host.arrangement.snapshot.visuals
       const edit = addVisual(before, args.kind, place, args.variation === 'b' ? 1 : 0, preset)
@@ -582,7 +639,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'update_visual',
     title: 'Change a visual',
-    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), variation switches a style between its two variations, and preset draws it in one of its style's worlds (list_visual_presets), in that preset's variation and with Size, Glow and Colour where it has them, before variation and knobs of the same call; "none" draws it as the style draws itself. A preset comes off with another kind. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and with a stretch given the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
+    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), variation switches a style between its two variations, and preset draws it in one of its style's worlds (list_visual_presets), in that preset's variation and with Size, Glow and Colour where it has them, before variation and knobs of the same call; "none" draws it as the style draws itself. look draws it in a look instead, one the person saved or one made by chance in this visit (list_visual_looks; randomize_visual makes one). A preset or a look comes off with another kind. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and with a stretch given the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
     area: 'strokes',
     input: object(
       {
@@ -590,6 +647,7 @@ export const visualTools: AgentTool[] = [
         kind: KIND,
         variation: VARIATION,
         preset: PRESET,
+        look: LOOK,
         knobs: KNOBS,
         strokeId: STROKE_ID,
         wholePiece: boolean('true draws it for the whole piece, in the Visuals section: a linked visual lets go of its stroke. With row, in that row.'),
@@ -600,7 +658,7 @@ export const visualTools: AgentTool[] = [
       ['visual'],
     ),
     run: async (
-      args: PlaceArgs & { visual: number; kind?: string; variation?: 'a' | 'b'; preset?: string; knobs?: KnobArgs[] },
+      args: PlaceArgs & { visual: number; kind?: string; variation?: 'a' | 'b'; preset?: string; look?: string; knobs?: KnobArgs[] },
       host,
     ) => {
       const was = need(host, args.visual)
@@ -608,15 +666,15 @@ export const visualTools: AgentTool[] = [
       const whole = args.wholePiece === true
       const stretch = args.startBeat !== undefined || args.lengthBeats !== undefined
       const placed = args.strokeId !== undefined || whole || inSection(args)
-      if (args.kind === undefined && args.variation === undefined && args.preset === undefined && !args.knobs?.length && !placed) {
-        fail('Give something to change: kind, variation, preset, knobs, or where it is (strokeId, wholePiece true, or row, startBeat and lengthBeats).')
+      if (args.kind === undefined && args.variation === undefined && args.preset === undefined && args.look === undefined && !args.knobs?.length && !placed) {
+        fail('Give something to change: kind, variation, preset, look, knobs, or where it is (strokeId, wholePiece true, or row, startBeat and lengthBeats).')
       }
       if (args.strokeId !== undefined && (whole || inSection(args))) fail(ONE_PLACE)
       if (whole && stretch) fail('Give wholePiece true for the whole piece, or startBeat and lengthBeats for a stretch of it, not both.')
 
       if (args.kind !== undefined) needKind(args.kind)
       // Fetched before the piece is read: nothing is written over what changed meanwhile.
-      const preset = args.preset === undefined ? undefined : await needPreset(args.kind ?? was.kind, args.preset)
+      const preset = await needDress(host, args.kind ?? was.kind, args)
       const before = host.arrangement.snapshot.visuals
       let next = before
       if (args.kind !== undefined) next = setVisualKind(next, id, args.kind)
@@ -647,7 +705,7 @@ export const visualTools: AgentTool[] = [
 
       const now = inSet(next, id)
       const moved = now.stroke !== was.stroke || now.lane !== was.lane || now.beat !== was.beat || now.beats !== was.beats
-      const onlyMoved = moved && args.kind === undefined && args.variation === undefined && args.preset === undefined && !args.knobs?.length
+      const onlyMoved = moved && args.kind === undefined && args.variation === undefined && args.preset === undefined && args.look === undefined && !args.knobs?.length
       const label = onlyMoved ? (args.strokeId !== undefined ? 'Link' : 'Move') : 'Change'
       // One write for all of it: one undo step. A call that leaves the visual as it was writes nothing.
       if (!sameVisualSet(before, next)) host.arrangement.setVisuals(next, `${label} ${visualLabel(now)}`)
@@ -655,6 +713,127 @@ export const visualTools: AgentTool[] = [
       if (stretch) host.showVisuals({ section: true })
       await host.settle()
       return { visual: visualNumber(host.arrangement.snapshot.visuals, id), ...describeVisuals(host) }
+    },
+  },
+  {
+    name: 'randomize_visual',
+    title: 'Draw a visual in a new look made by chance',
+    description: `Makes a new look of a visual's style by chance and draws the visual in it: Randomize over the knobs of a visual in the Piece part of the browser's Visuals tab, and at the foot of Styles for a style that is only looked at. The look is a variation of what the visual is drawn in now (a preset, a saved look, or the style itself): other numbers for its form, other colours, another pace. It is bred from the style's presets and drawn small and looked at before it is put in: one that comes out black, burnt out, flat or like what it came from is made again. Run again it is another variation of the same thing, and not of the last one; a look the person saved is varied itself. Level and the knobs the person turned stay. It takes about a second. One undo step, saved with the piece. The look is kept for this visit (list_visual_looks, justMade), so that one before can be gone back to with update_visual and its id; save_visual_look keeps it for good. An agent cannot see the picture: look.what says it in a few words. Only a style can be randomized, not a bend. Returns the look's id and name, the visual's number and the piece's visuals.`,
+    area: 'strokes',
+    input: object({ visual: VISUAL }, ['visual']),
+    run: async (args: { visual: number }, host) => {
+      const was = need(host, args.visual)
+      if (!paints(was.kind)) fail(`${visualKindName(was.kind)} is no style of this build: only a style can be randomized.`)
+      const saved = host.made.snapshot.looks
+      const look = await randomLook(wornBy(was), saved)
+      if (!look) return fail('No look could be made: the presets of the style may not have come. Try again in a few seconds.')
+      // Made in about a second, in which the visual may have gone or been given another style.
+      const set = host.arrangement.snapshot.visuals
+      const now = inSet(set, was.id)
+      if (now.kind !== was.kind) fail('The visual was given another style while the look was being made: get_visuals has it as it is now.')
+      const next = withRandomLook(set, was.id, look, freshLooks().getSnapshot(), host.made.snapshot.looks)
+      host.arrangement.setVisuals(next, `Randomize ${visualLabel(now)}`)
+      host.selectVisual(was.id)
+      await host.settle()
+      return { visual: visualNumber(host.arrangement.snapshot.visuals, was.id), look: freshLookOf(freshLooks().getSnapshot(), was.kind, look)?.id, name: look.called, ...describeVisuals(host) }
+    },
+  },
+  {
+    name: 'list_visual_looks',
+    title: 'List the looks of the visual styles',
+    description:
+      'The looks of the visual styles that are no preset\'s. saved are the ones the person saved: under Yours in the Styles part of the browser\'s Visuals tab and in the Preset menu of their style. They are kept in this browser, for every piece. justMade are the ones made by chance in this visit that were not saved (randomize_visual, Randomize), the latest last, gone when the page closes. Each has look (the id add_visual and update_visual take as look), kind (its style), name, variation, what (what is seen, in a few words), and starred for a saved one that is (set_starred with "visual-look:<look>"). kind lists those of one style. A piece carries the look of each visual whole, so it opens the same where none of these are.',
+    area: 'strokes',
+    input: object({ kind: string('Only the looks of this style, by its id from list_visual_styles.', { maxLength: 40 }) }),
+    readOnly: true,
+    run: (args: { kind?: string }, host) => {
+      if (args.kind !== undefined) needKind(args.kind)
+      const all = host.made.snapshot.looks
+      const { starred } = host.picks.getSnapshot()
+      const mine = (entry: { kind: string }) => args.kind === undefined || entry.kind === args.kind
+      const line = (id: string, kind: string, name: string, look: VisualLook) => ({
+        look: id,
+        kind,
+        name,
+        variation: variationLetter(look.variation),
+        what: lookWords(look.world),
+      })
+      return {
+        saved: all.filter(mine).map((made) => ({
+          ...line(made.id, made.kind, made.name, made.look),
+          ...(starred.has(visualLookKey(made.id)) ? { starred: true } : {}),
+        })),
+        justMade: freshLooks()
+          .getSnapshot()
+          .filter((made) => mine(made) && !savedLookOf(all, made.kind, made.look))
+          .map((made) => line(made.id, made.kind, made.look.called ?? 'Look', made.look)),
+        ...(host.made.saved ? {} : { note: LOOKS_NOT_KEPT }),
+      }
+    },
+  },
+  {
+    name: 'save_visual_look',
+    title: 'Save a visual\'s look as a preset of the person\'s',
+    description: `Keeps a visual of the piece as it is drawn now (its world, its variation, Size, Glow and Colour) as a look of its style under a name: Save over its knobs in the Piece part of the browser's Visuals tab. It is then under Yours in Styles and in the Preset menu of the style, for every piece, in this browser. With look in place of visual it keeps one made by chance in this visit (list_visual_looks, justMade). Left out, the name is the look's own. The name of a look of the same style that was saved before puts this one in its place. star true stars it too, as the star beside Save does. A visual that is saved then goes by the name, which is an undo step; the saved look itself is not undone (delete_visual_look). Returns the look as list_visual_looks gives it.`,
+    area: 'strokes',
+    input: object({
+      visual: VISUAL,
+      look: string('In place of visual: a look made in this visit, by its id in list_visual_looks (justMade).', { maxLength: 80 }),
+      name: string(`What it is called, up to ${LOOK_NAME_MAX} characters. Left out, its own name.`, { maxLength: LOOK_NAME_MAX }),
+      star: boolean('Star it as well, so that it leads the list of Styles.'),
+    }),
+    run: async (args: { visual?: number; look?: string; name?: string; star?: boolean }, host) => {
+      if ((args.visual === undefined) === (args.look === undefined)) fail('Give visual (its number in get_visuals) or look (an id from list_visual_looks, justMade), one of them.')
+      const all = host.made.snapshot.looks
+      let kept: MadeVisualLook
+      if (args.look !== undefined) {
+        const made = freshLooks().getSnapshot().find((entry) => entry.id === args.look)
+        if (!made) {
+          return fail(host.made.look(args.look) ? `${args.look} is saved already.` : `There is no look "${args.look.slice(0, 40)}" among those made in this visit (list_visual_looks, justMade).`)
+        }
+        kept = host.made.saveLook(made.kind, args.name ?? freeLookName(all, made.kind, made.look.called ?? 'Look'), made.look)
+      } else {
+        const visual = need(host, args.visual!)
+        if (!paints(visual.kind)) fail(`${visualKindName(visual.kind)} is no style of this build: only a style has looks.`)
+        const worn = wornBy(visual)
+        const preset = worn.preset === null ? null : await needPreset(visual.kind, worn.preset)
+        const now = inSet(host.arrangement.snapshot.visuals, visual.id)
+        if (now.kind !== visual.kind) fail('The visual was given another style meanwhile: get_visuals has it as it is now.')
+        const look = visualLook(now, preset) ?? fail('This version does not have the preset the visual is drawn in, so it cannot be saved here.')
+        const own = worn.look?.called ?? (worn.preset === null ? `My ${visualKindName(visual.kind)}` : presetName(worn.preset))
+        kept = host.made.saveLook(visual.kind, args.name ?? freeLookName(all, visual.kind, own), look)
+        const set = host.arrangement.snapshot.visuals
+        const next = namedLook(set, visual.id, kept.look)
+        if (!sameVisualSet(set, next)) host.arrangement.setVisuals(next, `Save ${visualLabel(now)}`)
+      }
+      if (args.star) host.picks.setStarred(visualLookKey(kept.id), true)
+      await host.settle()
+      return {
+        look: kept.id,
+        kind: kept.kind,
+        name: kept.name,
+        variation: variationLetter(kept.look.variation),
+        what: lookWords(kept.look.world),
+        ...(args.star ? { starred: true } : {}),
+        ...(host.made.saved ? {} : { note: LOOKS_NOT_KEPT }),
+      }
+    },
+  },
+  {
+    name: 'delete_visual_look',
+    title: 'Delete a saved look of a visual style',
+    description:
+      'Deletes a look the person saved (save_visual_look, or Save in the browser\'s Visuals tab), with its star: the cross on its row under Yours in Styles. It is gone for good; undo does not bring it back. A visual that is drawn in it keeps it, and so does every piece. The presets a style came with cannot be deleted.',
+    area: 'strokes',
+    // Gone for good: an agent asks before it runs this, as for every other delete of the made library.
+    consequential: true,
+    input: object({ look: string('The saved look, by its id in list_visual_looks.', { maxLength: 80 }) }, ['look']),
+    run: async (args: { look: string }, host) => {
+      const kept = host.made.look(args.look) ?? fail(`There is no saved look "${args.look.slice(0, 40)}". list_visual_looks has the ids there are.`)
+      host.made.removeLook(kept.id)
+      host.picks.forget(visualLookKey(kept.id))
+      await host.settle()
+      return { deleted: kept.name, kind: kept.kind, left: host.made.snapshot.looks.length }
     },
   },
   {

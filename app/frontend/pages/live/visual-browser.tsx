@@ -4,9 +4,10 @@
 // Piece lists the piece's visuals with the palette and the grain that lie over all of them, and under the list the
 // knobs of the one that is selected: where each stands, what each follows, its preset, and what links it to a stroke
 // or puts it in the Visuals section of the timeline. Styles lists the styles in their groups and the bends: a picked
-// row is tried, which is to say the picture shows it alone, the foot goes through the presets of its style, and Add,
-// Return or a double-click puts it in the piece. A search goes through the styles, the bends and every preset. A row
-// of either list can be dragged onto the timeline. Pedals lists every effect of the piece: a press lays one on the
+// row is tried, which is to say the picture shows it alone, the foot goes through the presets of its style, makes new
+// looks of it by chance, saves and stars them, and Add, Return or a double-click puts it in the piece. What is starred
+// and the looks the person saved lead the list. A search goes through the styles, the bends, every preset and every
+// saved look. A row of either list can be dragged onto the timeline. Pedals lists every effect of the piece: a press lays one on the
 // picture as its own plate, and the one that is picked has its place, its size and its turn under the list.
 //
 // The tab keeps nothing of the piece itself. What it shows and every edit it makes go through the control the page
@@ -20,6 +21,7 @@ import {
   isVisualKind,
   isVisualSource,
   knobsOf,
+  lookWords,
   PEDAL_FIRST_SIZE,
   PEDAL_LEAST_SIZE,
   PEDAL_MOST_SIZE,
@@ -37,6 +39,8 @@ import {
   type VisualKnob,
   type VisualKnobSpec,
   visualLabel,
+  type VisualLook,
+  visualLook,
   visualPalette,
   type VisualPreset,
   type VisualPresetWords,
@@ -52,6 +56,7 @@ import {
   LOADED_ROW,
   Matched,
   SearchRow,
+  StarCell,
   useDoublePress,
   useFolds,
   useListKeys,
@@ -60,12 +65,31 @@ import { keysLine } from './info-keys'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { setVisualDragData, type VisualDragPayload } from './visual-drag'
-import { usePresetWords, useStylePresets, withPreset } from './visual-presets'
+import { TWO_PRESSES_INFO, useTwoPresses, type TwoPresses } from './use-two-presses'
+import { usePickPrefs } from './use-pick-prefs'
+import type { VisualLooks } from './use-visual-looks'
+import { LookCells } from './visual-look-cells'
+import {
+  freshLookOf,
+  sameWorld,
+  savedLookOf,
+  visualKey,
+  visualLookKey,
+  visualPresetKey,
+  wornBy,
+  wornName,
+  type FreshLook,
+  type MadeVisualLook,
+  type WornLook,
+} from './visual-looks'
+import { usePresetWords, useStylePresets, withWorn } from './visual-presets'
 import { pedalLabel, shareOfPicture, type LaidPedal, type PedalDevice } from './visual-pedals'
 import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, type VisualsControl } from './visuals-control'
 
 export interface VisualBrowserProps {
   control: VisualsControl
+  /** The looks of the styles the person saved, and the ones made by chance in this visit (`use-visual-looks.ts`). */
+  looks: VisualLooks
   /** The picture, drawn by the page: the tab only gives it its place at the top. */
   picture: ReactNode
   /** The Sync view of that picture, drawn by the page while it is on: it lies under the picture. */
@@ -101,7 +125,7 @@ const PARTS: readonly { id: Part; label: string; info: string }[] = [
   },
 ]
 
-/** A style or a bend as the Styles list has it, or a preset of a style as a search finds it. */
+/** A style or a bend as the Styles list has it, or a preset or a saved look of a style. */
 interface KindRow extends Searchable {
   /** The row's own key: the kind, or the style and the preset. */
   id: string
@@ -111,6 +135,8 @@ interface KindRow extends Searchable {
   preset: string | null
   /** The variation a preset is of. */
   presetVariation?: 0 | 1
+  /** The saved look it adds it in. */
+  look?: MadeVisualLook
   /** The group it is listed under, by what the list calls it. */
   groupName: string
   /** What the picture is, or what a bend does to it. */
@@ -189,12 +215,25 @@ function presetRow({ style, id, name, what, variation }: VisualPresetWords): Kin
   }
 }
 
+/** A saved look as it is listed: under its style, as a preset is. A look of a style this version does not have is not listed. */
+function lookRow(made: MadeVisualLook): KindRow | null {
+  const of = kindRowsById.get(made.kind)
+  if (!of?.variations) return null
+  const what = lookWords(made.look.world)
+  return { ...of, id: visualLookKey(made.id), look: made, name: made.name, more: [of.name, 'Yours', what], groupName: of.name, what, nested: true }
+}
+
+/** The key of a row's star. */
+const starOf = (row: KindRow): string =>
+  row.look ? visualLookKey(row.look.id) : row.preset !== null ? visualPresetKey(row.kind, row.preset) : visualKey(row.kind)
+
 /** The most rows a search shows: a letter or two finds hundreds, and each row is drawn. */
 const FOUND_SHOWN = 200
 
 /** What a row is called with a preset or a variation: "b" after a style's second, as a visual of it is named. */
-function kindLabel(row: KindRow, variation: 0 | 1, preset: string | null): string {
-  if (preset !== null) return `${kindRowsById.get(row.kind)?.name ?? row.kind}: ${presetName(preset)}`
+function kindLabel(row: KindRow, variation: 0 | 1, preset: string | null, look: VisualLook | null = null): string {
+  const worn = wornName({ preset, look })
+  if (worn !== null) return `${kindRowsById.get(row.kind)?.name ?? row.kind}: ${worn}`
   return row.variations && variation === 1 ? `${row.name} b` : row.name
 }
 
@@ -300,38 +339,98 @@ function VariationSwitch({ names, value, onChange, info }: VariationSwitchProps)
   )
 }
 
+/** One of the things a style can be drawn in: a preset, a look the person saved, or one made by chance in this visit. */
+interface LookChoice {
+  key: string
+  name: string
+  what: string
+  group: 'presets' | 'yours' | 'fresh'
+  worn: VisualPreset | VisualLook
+  starred: boolean
+}
+
+/** The key of the choice a style is drawn in: none as it draws itself, and one of its own for a look that is not listed. */
+const AS_DRAWN = ''
+const OWN_LOOK = 'look:own'
+const freshKey = (made: FreshLook): string => `look:${made.id}`
+
+/** What a style can be drawn in, in the order it is listed: its presets, the looks the person saved, and the ones just made. */
+function choicesOf(kind: string, presets: readonly VisualPreset[], looks: VisualLooks, starred: ReadonlySet<string>): LookChoice[] {
+  return [
+    ...presets.map((preset): LookChoice => ({
+      key: preset.id,
+      name: preset.name,
+      what: preset.what,
+      group: 'presets',
+      worn: preset,
+      starred: starred.has(visualPresetKey(kind, preset.id)),
+    })),
+    ...looks.all
+      .filter((made) => made.kind === kind)
+      .map((made): LookChoice => ({
+        key: visualLookKey(made.id),
+        name: made.name,
+        what: lookWords(made.look.world),
+        group: 'yours',
+        worn: made.look,
+        starred: starred.has(visualLookKey(made.id)),
+      })),
+    ...looks.fresh.flatMap((made): LookChoice[] =>
+      made.kind === kind && !savedLookOf(looks.all, kind, made.look)
+        ? [{ key: freshKey(made), name: made.look.called ?? 'Look', what: lookWords(made.look.world), group: 'fresh', worn: made.look, starred: false }]
+        : [],
+    ),
+  ]
+}
+
+/** The key of what a style is drawn in, among its choices. */
+function choiceOf(worn: WornLook, looks: VisualLooks): string {
+  if (!worn.look) return worn.preset ?? AS_DRAWN
+  const saved = savedLookOf(looks.all, worn.kind, worn.look)
+  if (saved) return visualLookKey(saved.id)
+  const fresh = freshLookOf(looks.fresh, worn.kind, worn.look)
+  return fresh ? freshKey(fresh) : OWN_LOOK
+}
+
+const CHOICE_GROUPS: readonly { id: LookChoice['group']; label: string }[] = [
+  { id: 'presets', label: 'Presets' },
+  { id: 'yours', label: 'Yours' },
+  { id: 'fresh', label: 'Just made' },
+]
+
 interface PresetBarProps {
   /** What the style is called. */
   styleName: string
-  /** The style's presets; null while they are fetched. */
-  presets: readonly VisualPreset[] | null
-  /** The preset it is drawn in, by its id; null, as the style draws itself. */
-  value: string | null
-  onChange: (preset: VisualPreset | null) => void
+  /** Whether the style's presets are here: false while they are fetched. */
+  here: boolean
+  choices: readonly LookChoice[]
+  /** What it is drawn in. */
+  worn: WornLook
+  value: string
+  onChange: (worn: VisualPreset | VisualLook | null) => void
   /** What a change does, for the info view: "Draws this visual in it". */
   does: string
 }
 
-/** The preset before or after the one that is on, in the order they are listed: as drawn first, and round from the last. */
-function presetBeside(presets: readonly VisualPreset[], value: string | null, by: 1 | -1): VisualPreset | null {
-  const all = [null, ...presets]
-  const at = all.findIndex((preset) => (preset?.id ?? null) === value)
+/** The choice before or after the one that is on, in the order they are listed: as drawn first, and round from the last. */
+function choiceBeside(choices: readonly LookChoice[], value: string, by: 1 | -1): LookChoice | null {
+  const all = [null, ...choices]
+  const at = all.findIndex((choice) => (choice?.key ?? AS_DRAWN) === value)
   return all[(Math.max(at, 0) + by + all.length) % all.length]
 }
 
-/** The presets of a style: a menu of them, and a cell to either side that goes to the next. */
-function PresetBar({ styleName, presets, value, onChange, does }: PresetBarProps) {
-  if (presets !== null && presets.length === 0 && value === null) return null
-  const known = presets ?? []
-  const on = known.find((preset) => preset.id === value) ?? null
-  const step = (by: 1 | -1) => onChange(presetBeside(known, value, by))
+/** The presets of a style, with the looks of it that were saved and just made: a menu of them, and a cell to either side that goes to the next. */
+function PresetBar({ styleName, here, choices, worn, value, onChange, does }: PresetBarProps) {
+  if (here && choices.length === 0 && value === AS_DRAWN) return null
+  const on = choices.find((choice) => choice.key === value) ?? null
+  const step = (by: 1 | -1) => onChange(choiceBeside(choices, value, by)?.worn ?? null)
   const stepCell = (by: 1 | -1) => {
     const next = by === 1 ? 'Next preset' : 'Previous preset'
-    const beside = known.length > 0 ? (presetBeside(known, value, by)?.name ?? 'As drawn') : null
+    const beside = choices.length > 0 ? (choiceBeside(choices, value, by)?.name ?? 'As drawn') : null
     return (
       <button
         type="button"
-        disabled={known.length === 0}
+        disabled={choices.length === 0}
         onClick={() => step(by)}
         aria-label={next}
         title={beside ?? next}
@@ -345,16 +444,25 @@ function PresetBar({ styleName, presets, value, onChange, does }: PresetBarProps
       </button>
     )
   }
+  const grouped = choices.some((choice) => choice.group !== 'presets')
+  const options = (group: LookChoice['group']) =>
+    choices
+      .filter((choice) => choice.group === group)
+      .map((choice) => (
+        <option key={choice.key} value={choice.key}>
+          {choice.starred ? `${choice.name} ★` : choice.name}
+        </option>
+      ))
   return (
     <div className="al-bar flex shrink-0 items-stretch border-b border-al-line" role="group" aria-label="Preset">
       {stepCell(-1)}
       <Dropdown
         label="Preset"
-        value={value ?? ''}
+        value={value}
         onChange={(event) => {
           const next = event.target.value
-          const picked = known.find((preset) => preset.id === next) ?? null
-          if (next === '' || picked) onChange(picked)
+          const picked = choices.find((choice) => choice.key === next) ?? null
+          if (next === AS_DRAWN || picked) onChange(picked?.worn ?? null)
         }}
         title={on ? on.what : `The presets of ${styleName}`}
         className="min-w-0 flex-1"
@@ -362,18 +470,24 @@ function PresetBar({ styleName, presets, value, onChange, does }: PresetBarProps
         {...infoProps(
           'Preset',
           infoText(
-            `Worlds of ${styleName}: another place, another light. As drawn is the style as it draws itself.`,
+            `Worlds of ${styleName}. As drawn is the style as it draws itself; Yours are the looks you saved, and Just made those of Randomize in this visit.`,
             on ? `${on.name} is on now: ${on.what}` : 'A preset also puts Size, Glow and Colour where it has them. Level stays.',
           ),
         )}
       >
-        <option value="">As drawn</option>
-        {known.map((preset) => (
-          <option key={preset.id} value={preset.id}>
-            {preset.name}
+        <option value={AS_DRAWN}>As drawn</option>
+        {grouped
+          ? CHOICE_GROUPS.filter(({ id }) => choices.some((choice) => choice.group === id)).map(({ id, label }) => (
+              <optgroup key={id} label={label}>
+                {options(id)}
+              </optgroup>
+            ))
+          : options('presets')}
+        {value !== AS_DRAWN && !on && (
+          <option value={value}>
+            {worn.look ? (wornName(worn) ?? '') : here ? `${presetName(value)} (not in this version)` : presetName(value)}
           </option>
-        ))}
-        {value !== null && !on && <option value={value}>{presets === null ? presetName(value) : `${presetName(value)} (not in this version)`}</option>}
+        )}
       </Dropdown>
       {stepCell(1)}
     </div>
@@ -442,6 +556,7 @@ function KnobCell({ control, visual, spec }: KnobCellProps) {
 
 interface SelectedVisualProps {
   control: VisualsControl
+  looks: VisualLooks
   visual: Visual
   /** Its number in the list, from 1. */
   number: number
@@ -451,12 +566,17 @@ interface SelectedVisualProps {
 }
 
 /** The selected visual under the list: where it shows, its variation, its knobs, and what can be done with it. */
-function SelectedVisual({ control, visual, number, strokeName, selectedStrokeId, beatsPerBar }: SelectedVisualProps) {
+function SelectedVisual({ control, looks, visual, number, strokeName, selectedStrokeId, beatsPerBar }: SelectedVisualProps) {
   const style = visualStyle(visual.kind)
   const known = isVisualKind(visual.kind)
   const specs = knobsOf(visual.kind)
   const presets = useStylePresets(style ? visual.kind : null)
-  const preset = presets?.find((entry) => entry.id === visual.preset) ?? null
+  const { starred } = usePickPrefs()
+  const worn = wornBy(visual)
+  const preset = presets?.find((entry) => entry.id === worn.preset) ?? null
+  const choices = choicesOf(visual.kind, presets ?? [], looks, starred)
+  const now = useRef({ control, visual })
+  now.current = { control, visual }
   const target = selectedStrokeId === null ? null : strokeName(selectedStrokeId)
   return (
     <div
@@ -483,13 +603,39 @@ function SelectedVisual({ control, visual, number, strokeName, selectedStrokeId,
         </p>
       )}
       {preset && <FooterNote>{preset.what}</FooterNote>}
+      {visual.world && <FooterNote>{lookWords(visual.world)}</FooterNote>}
       {style && (
         <PresetBar
           styleName={style.name}
-          presets={presets}
-          value={visual.preset ?? null}
+          here={presets !== null}
+          choices={choices}
+          worn={worn}
+          value={choiceOf(worn, looks)}
           onChange={(next) => control.setPreset(visual.id, next)}
           does="Draws this visual in the preset beside the one it is in"
+        />
+      )}
+      {style && (
+        <LookCells
+          key={visual.id}
+          looks={looks}
+          worn={worn}
+          styleName={style.name}
+          lookNow={() => (preset === null && worn.preset !== null ? null : visualLook(visual, preset))}
+          nothingToSave={
+            preset === null && worn.preset !== null
+              ? presets === null
+                ? 'The presets of this style are still being fetched: a moment, and it can be saved.'
+                : 'This version does not have the preset this visual is drawn in, so it cannot be saved here.'
+              : null
+          }
+          does="Draws this visual anew, as one undo step"
+          onRandom={(look, of) => {
+            // The visual may have gone, or be of another style by now: the look is still among those just made.
+            const { control: doing, visual: is } = now.current
+            if (is.id === visual.id && is.kind === of.kind) doing.setRandomLook(is.id, look, looks.all)
+          }}
+          onSaved={(saved) => control.nameLook(visual.id, saved.look)}
         />
       )}
       {style && (
@@ -575,6 +721,7 @@ function SelectedVisual({ control, visual, number, strokeName, selectedStrokeId,
 
 interface PiecePartProps {
   control: VisualsControl
+  looks: VisualLooks
   strokeName: (strokeId: string) => string | null
   selectedStrokeId: string | null
   beatsPerBar: number
@@ -582,7 +729,7 @@ interface PiecePartProps {
 }
 
 /** The piece's own visuals: what lies over all of them, the list, and the selected one under it. */
-function PiecePart({ control, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: PiecePartProps) {
+function PiecePart({ control, looks, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: PiecePartProps) {
   const { set } = control
   const list = useRef<HTMLDivElement>(null)
   const selected = visualById(set, control.selectedId)
@@ -707,6 +854,7 @@ function PiecePart({ control, strokeName, selectedStrokeId, beatsPerBar, onDragC
       {selected && (
         <SelectedVisual
           control={control}
+          looks={looks}
           visual={selected}
           number={set.list.indexOf(selected) + 1}
           strokeName={strokeName}
@@ -932,6 +1080,7 @@ function PedalsPart({ control }: { control: VisualsControl }) {
 
 interface StylesPartProps {
   control: VisualsControl
+  looks: VisualLooks
   filter: string
   onFilterChange: (filter: string) => void
   /** Which groups are folded: kept by the tab, so a look at the piece and back leaves them as they were. */
@@ -943,72 +1092,139 @@ interface StylesPartProps {
 }
 
 /** Every style and bend there is: a search, the list in its groups, and the picked row at the foot with Add. */
-function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, onDragChange }: StylesPartProps) {
+function StylesPart({ control, looks, filter, onFilterChange, folded, onFold, onAdded, onDragChange }: StylesPartProps) {
   // The row that is picked is the one the picture shows alone. A tab that comes back while something is still
   // tried (the page put it away and brought it back) starts on that row.
   const [currentKind, setCurrentKind] = useState<string | null>(() => (control.tried && kindRowsById.has(control.tried.kind) ? control.tried.kind : null))
   const [variation, setVariation] = useState<0 | 1>(() => control.tried?.variation ?? 0)
   // The preset the picked style is tried, carried and added in; null as it draws itself.
   const [preset, setPreset] = useState<string | null>(() => control.tried?.preset ?? null)
+  // The look it is tried, carried and added in, where it is no preset's.
+  const [worn, setWorn] = useState<VisualLook | null>(() => control.tried?.look ?? null)
+  // The row it was picked on: a style may be listed in its group, under Starred, and by its looks under Yours.
+  const [rowId, setRowId] = useState<string | null>(null)
   // Add was pressed on a piece that holds all it can.
   const [refused, setRefused] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const current = currentKind === null ? null : (kindRowsById.get(currentKind) ?? null)
   const presets = useStylePresets(current?.variations ? current.kind : null)
   const presetNow = presets?.find((entry) => entry.id === preset) ?? null
+  const { starred, prefs } = usePickPrefs()
+  const twoPresses = useTwoPresses()
+  const choices = current?.variations ? choicesOf(current.kind, presets ?? [], looks, starred) : []
+  const wornNow: WornLook | null = current?.variations ? { kind: current.kind, variation, preset, look: worn } : null
   const searching = queryWords(filter).length > 0
-  // The presets are looked through once something is typed: their names come then.
-  const words = usePresetWords(searching)
+  // The presets are looked through once something is typed, and the starred ones are listed: their names come then.
+  const starredPresets = useMemo(() => [...starred].some((key) => key.startsWith(visualPresetKey('', '').slice(0, -1))), [starred])
+  const words = usePresetWords(searching || starredPresets)
   const presetRows = useMemo(() => words?.map(presetRow).filter((row): row is KindRow => row !== null) ?? [], [words])
-  const rows = useMemo(() => (presetRows.length > 0 ? [...KIND_ROWS, ...presetRows] : KIND_ROWS), [presetRows])
+  const lookRows = useMemo(() => looks.all.map(lookRow).filter((row): row is KindRow => row !== null), [looks.all])
+  const rows = useMemo(() => (presetRows.length + lookRows.length > 0 ? [...lookRows, ...KIND_ROWS, ...presetRows] : KIND_ROWS), [lookRows, presetRows])
   const found = useMemo(() => (searching ? searchRows(rows, filter) : KIND_ROWS), [rows, searching, filter])
   const foundShown = useMemo(() => found.slice(0, FOUND_SHOWN), [found])
+  // What is starred and what was saved lead the list, where there is any.
+  const groups = useMemo((): readonly KindGroup[] => {
+    const byStar = new Map(rows.map((row) => [starOf(row), row]))
+    const stars = [...starred].flatMap((key): KindRow[] => {
+      const row = byStar.get(key)
+      return row ? [{ ...row, id: `starred:${row.id}` }] : []
+    })
+    return [
+      ...(stars.length > 0
+        ? [{ key: 'starred', name: 'Starred', info: 'The styles, presets and looks you starred, in the order you did. The star that ends a row takes it off again.', rows: stars }]
+        : []),
+      ...(lookRows.length > 0
+        ? [{ key: 'yours', name: 'Yours', info: 'The looks you saved, each of one style. They are kept in this browser, for every piece.', rows: lookRows }]
+        : []),
+      ...KIND_GROUPS,
+    ]
+  }, [rows, lookRows, starred])
   // The rows as they stand on screen, for the arrow keys: a search is one list, and a folded group's rows are passed over.
-  const walkable = searching ? foundShown : KIND_GROUPS.flatMap((group) => (folded.has(group.key) ? [] : group.rows))
-  // The row that is lit: the preset's own where a search shows it, else its style's.
-  const presetId = currentKind !== null && preset !== null ? presetKey(currentKind, preset) : null
-  const currentId = searching && presetId !== null && foundShown.some((row) => row.id === presetId) ? presetId : currentKind
+  const walkable = searching ? foundShown : groups.flatMap((group) => (folded.has(group.key) ? [] : group.rows))
+  /** Whether a row stands for what is picked: a preset or a look only while it is the one shown, a style whatever it is drawn in. */
+  const isPicked = (row: KindRow) =>
+    row.kind === currentKind &&
+    (row.look ? worn !== null && sameWorld(row.look.look.world, worn.world) : row.preset === null || (worn === null && row.preset === preset))
+  // The row that is lit: the one that was picked while it stands for what is shown, else where a search lists the preset or the look itself, else its style's.
+  const currentId =
+    (rowId !== null ? walkable.find((row) => row.id === rowId && isPicked(row))?.id : undefined) ??
+    (searching ? foundShown.find((row) => (row.look || row.preset !== null) && isPicked(row))?.id : undefined) ??
+    currentKind
 
   // What the list shows changed under it: it starts from its top again.
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
   }, [filter])
 
-  /** The variation and the preset a row is tried, carried and added in: a preset's own, those of the foot for the picked row, and the style as it draws itself for any other. */
-  const lookOf = (row: KindRow): { variation: 0 | 1; preset: string | null } =>
-    row.preset !== null
-      ? { variation: row.presetVariation ?? 0, preset: row.preset }
-      : row.variations && row.id === currentId
-        ? { variation, preset }
-        : { variation: 0, preset: null }
+  /** What a row is tried, carried and added in: a preset or a saved look, what the foot has for the picked row, and the style as it draws itself for any other. */
+  const lookOf = (row: KindRow): Pick<WornLook, 'variation' | 'preset' | 'look'> =>
+    row.look
+      ? { variation: row.look.look.variation, preset: null, look: row.look.look }
+      : row.preset !== null
+        ? { variation: row.presetVariation ?? 0, preset: row.preset, look: null }
+        : row.variations && row.id === currentId
+          ? { variation, preset, look: worn }
+          : { variation: 0, preset: null, look: null }
 
-  function look(kind: string, next: { variation: 0 | 1; preset: string | null }) {
+  function look(kind: string, next: Pick<WornLook, 'variation' | 'preset' | 'look'>) {
     setCurrentKind(kind)
     setVariation(next.variation)
     setPreset(next.preset)
-    control.setTried({ kind, variation: next.variation, ...(next.preset === null ? {} : { preset: next.preset }) })
+    setWorn(next.look)
+    control.setTried({
+      kind,
+      variation: next.variation,
+      ...(next.preset === null ? {} : { preset: next.preset }),
+      ...(next.look ? { look: next.look } : {}),
+    })
   }
 
   function pick(row: KindRow) {
     setRefused(false)
+    setRowId(row.id)
     look(row.kind, lookOf(row))
   }
   const pickNow = useRef(pick)
   pickNow.current = pick
 
   function vary(next: 0 | 1) {
-    if (current) look(current.kind, { variation: next, preset: null })
+    if (current) look(current.kind, { variation: next, preset: null, look: null })
   }
 
-  /** Looks at the picked style in a preset, or as it draws itself: in the first variation where the preset that comes off was of the second. */
-  function choose(next: VisualPreset | null) {
-    if (current) look(current.kind, next ? { variation: next.variation, preset: next.id } : { variation: 0, preset: null })
+  /** Looks at the picked style in a preset or a look, or as it draws itself: in the first variation where what comes off was of the second. */
+  function choose(next: VisualPreset | VisualLook | null) {
+    if (!current) return
+    if (next === null) look(current.kind, { variation: 0, preset: null, look: null })
+    else if ('id' in next) look(current.kind, { variation: next.variation, preset: next.id, look: null })
+    else look(current.kind, { variation: next.variation, preset: null, look: next })
+  }
+
+  // A look takes about a second to be made: by then another row may be picked, and the look is then only among those just made.
+  const picked = useRef({ kind: currentKind, look })
+  picked.current = { kind: currentKind, look }
+  const randomShown = (made: VisualLook, of: WornLook) => {
+    if (picked.current.kind === of.kind) picked.current.look(of.kind, { variation: made.variation, preset: null, look: made })
+  }
+
+  // Nothing is picked: a style by chance, in a look by chance.
+  const [surprising, setSurprising] = useState(false)
+  async function surprise() {
+    if (surprising) return
+    setSurprising(true)
+    try {
+      const style = VISUAL_STYLES[Math.floor(Math.random() * VISUAL_STYLES.length)]
+      const of: WornLook = { kind: style.id, variation: Math.random() < 0.5 ? 0 : 1, preset: null, look: null }
+      const made = await looks.randomize(of)
+      if (made && picked.current.kind === null) picked.current.look(of.kind, { variation: made.variation, preset: null, look: made })
+    } finally {
+      setSurprising(false)
+    }
   }
 
   function add(row: KindRow) {
-    const { variation: as, preset: inPreset } = lookOf(row)
-    withPreset(row.kind, inPreset, (made) => {
-      const visual = control.add(row.kind, {}, as, made)
+    const as = lookOf(row)
+    withWorn({ kind: row.kind, preset: as.preset, look: as.look }, (made) => {
+      const visual = control.add(row.kind, {}, as.variation, made)
       if (!visual) {
         setRefused(true)
         return
@@ -1020,8 +1236,14 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
   }
 
   function drag(row: KindRow, event: DragEvent<HTMLElement>) {
-    const { variation: as, preset: inPreset } = lookOf(row)
-    const payload: VisualDragPayload = { kind: row.kind, variation: as, ...(inPreset === null ? {} : { preset: inPreset }), name: kindLabel(row, as, inPreset) }
+    const as = lookOf(row)
+    const payload: VisualDragPayload = {
+      kind: row.kind,
+      variation: as.variation,
+      ...(as.preset === null ? {} : { preset: as.preset }),
+      ...(as.look ? { look: as.look } : {}),
+      name: kindLabel(row, as.variation, as.preset, as.look),
+    }
     setVisualDragData(event.dataTransfer, payload)
     onDragChange?.(payload)
     // What is carried is what is picked: the picture shows it while it is on its way. Picked once the carry is
@@ -1045,10 +1267,10 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
       const row = walkable.find((entry) => entry.id === currentId) ?? current
       if (row) add(row)
     },
-    // Left and right go through the presets of the picked style.
+    // Left and right go through the presets of the picked style, and the looks of it that were saved and just made.
     onSide: (_row, side) => {
-      if (!presets || presets.length === 0) return false
-      choose(presetBeside(presets, preset, side === 'right' ? 1 : -1))
+      if (!wornNow || choices.length === 0) return false
+      choose(choiceBeside(choices, choiceOf(wornNow, looks), side === 'right' ? 1 : -1)?.worn ?? null)
       return true
     },
   })
@@ -1059,12 +1281,15 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
   }
 
   const renderRow = (row: KindRow) => {
-    const picked = row.id === currentId
+    const lit = row.id === currentId
+    const key = starOf(row)
+    // A row that is not in its own group says which style it is of, or which group.
+    const apart = searching || row.look !== undefined || row.preset !== null || row.id !== row.kind
     return (
       <li
         key={row.id}
-        className={`group relative flex h-5 items-stretch border-b border-al-line text-[11px] ${picked ? 'bg-al-raised' : 'hover:bg-al-raised'}`}
-        data-picked={picked || undefined}
+        className={`group relative flex h-5 items-stretch border-b border-al-line text-[11px] ${lit ? 'bg-al-raised' : 'hover:bg-al-raised'}`}
+        data-picked={lit || undefined}
       >
         <button
           type="button"
@@ -1076,7 +1301,7 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
             pick(row)
           }}
           onDoubleClick={() => add(row)}
-          aria-pressed={picked}
+          aria-pressed={lit}
           title={row.what}
           className="flex min-w-0 flex-1 items-center gap-x-1 px-1.5 text-left text-al-text"
           data-testid="visual-style-row"
@@ -1084,23 +1309,34 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
           {...infoProps(
             row.name,
             `${
-              picked
+              lit
                 ? 'Picked: the picture shows it alone, and the foot of the list says what it is.'
                 : 'Picks it: the picture then shows it alone, and the foot of the list says what it is.'
-            }${row.preset === null ? '' : ` It is a preset of ${row.groupName}.`} A double-click adds it to the piece. Drag it onto the Visuals section of the timeline to draw it for a stretch, or onto a stroke to link it.`,
+            }${row.look ? ` It is a look of ${row.groupName} you saved.` : row.preset === null ? '' : ` It is a preset of ${row.groupName}.`} A double-click adds it to the piece. Drag it onto the Visuals section of the timeline to draw it for a stretch, or onto a stroke to link it.`,
           )}
         >
-          <span className={`al-list__name truncate ${searching ? 'max-w-[70%] shrink-0' : 'min-w-0'}`}>
+          <span className={`al-list__name truncate ${apart ? 'max-w-[70%] shrink-0' : 'min-w-0'}`}>
             <Matched text={row.name} query={filter} />
           </span>
-          {/* A search is one list of every group: each row then says which it is of. */}
-          {searching && (
+          {apart && (
             <>
               <span className="min-w-0 flex-1" />
               <span className="al-list__aside min-w-0 truncate text-[9px] text-al-dim">{row.groupName}</span>
             </>
           )}
         </button>
+        <StarCell
+          on={starred.has(key)}
+          onToggle={() => prefs.toggleStar(key)}
+          name={row.name}
+          testId="visual-row-star"
+          info={
+            starred.has(key)
+              ? `${row.name} is starred: it is listed under Starred at the top of Styles. A press takes the star off.`
+              : `Stars ${row.name}, to find it again under Starred at the top of Styles. The star neither picks the row nor adds it.`
+          }
+        />
+        {row.look && <DeleteLookCell look={row.look} looks={looks} twoPresses={twoPresses} />}
       </li>
     )
   }
@@ -1117,7 +1353,7 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
           label="Search visuals"
           testId="visual-filter"
           countTestId="visual-count"
-          info="Finds styles, bends and presets by every word you type: in the name, the group or what the picture is or follows. Best match first, in one list; a preset says its style."
+          info="Finds styles, bends, presets and the looks you saved by every word you type: in the name, the group or what the picture is or follows. Best match first; presets and looks say their style."
           onInto={intoList}
         />
       </div>
@@ -1164,7 +1400,7 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
             )}
           </>
         ) : (
-          KIND_GROUPS.map((group) => {
+          groups.map((group) => {
             const open = !folded.has(group.key)
             return (
               <section key={group.key} aria-label={group.name} data-group={group.key}>
@@ -1193,22 +1429,41 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
         infoTitle={current ? 'Picked visual' : 'Nothing picked'}
         info={
           current
-            ? 'What you picked in the list, which the picture shows alone: its name, what the picture is and what it follows, with its presets, its two variations and Add.'
+            ? 'What you picked in the list, which the picture shows alone: its name, what the picture is and what it follows, with its presets, a new look of it by chance, its two variations and Add.'
             : 'Nothing is picked yet. A click on a row picks it: the picture shows it alone, and it opens here with Add. A double-click adds it outright.'
         }
       >
         {current ? (
           <>
-            <FooterTitle name={kindLabel(current, 0, preset)} meta={current.groupName} />
-            <FooterNote>{presetNow ? presetNow.what : current.what}</FooterNote>
+            <FooterTitle name={kindLabel(current, 0, preset, worn)} meta={current.groupName} />
+            <FooterNote>{worn ? lookWords(worn.world) : presetNow ? presetNow.what : current.what}</FooterNote>
             {current.follows !== null && <FooterNote>{`Follows: ${current.follows}`}</FooterNote>}
-            {current.variations && (
+            {wornNow && (
               <PresetBar
                 styleName={current.name}
-                presets={presets}
-                value={preset}
+                here={presets !== null}
+                choices={choices}
+                worn={wornNow}
+                value={choiceOf(wornNow, looks)}
                 onChange={choose}
                 does={`Shows ${current.name} in the preset beside the one it is shown in`}
+              />
+            )}
+            {wornNow && (
+              <LookCells
+                key={current.kind}
+                looks={looks}
+                worn={wornNow}
+                styleName={current.name}
+                lookNow={() => worn}
+                nothingToSave={
+                  worn
+                    ? null
+                    : 'Nothing to save: this is the style as it draws itself, or a preset it came with. Randomize makes a look to save; the star keeps a style or a preset at the top of Styles.'
+                }
+                does="Shows it anew"
+                onRandom={randomShown}
+                onSaved={(saved) => look(saved.kind, { variation: saved.look.variation, preset: null, look: saved.look })}
               />
             )}
             {current.variations && (
@@ -1240,12 +1495,54 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
             </div>
           </>
         ) : (
-          <p className="px-1.5 text-[10px] leading-5 text-al-dim" data-testid="visual-footer-hint">
-            Pick a style to see it alone.
-          </p>
+          <div className="flex h-5 items-stretch">
+            <p className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-dim" data-testid="visual-footer-hint">
+              Pick a style to see it alone.
+            </p>
+            <button
+              type="button"
+              aria-disabled={surprising || undefined}
+              aria-busy={surprising || undefined}
+              onClick={() => void surprise()}
+              title="A style by chance, in a look by chance"
+              className={`al-cell border-l border-r-0 ${surprising ? 'al-cell--on' : ''}`}
+              data-testid="visual-surprise"
+              {...infoProps(
+                'Randomize',
+                'Picks one of the styles by chance and shows it in a look made by chance, to add, save or star. It takes about a second. With a style picked, Randomize makes a new look of that one.',
+              )}
+            >
+              {surprising ? 'Making' : 'Randomize'}
+            </button>
+          </div>
         )}
       </ListFooter>
     </>
+  )
+}
+
+/** The cross on the row of a saved look. */
+function DeleteLookCell({ look, looks, twoPresses }: { look: MadeVisualLook; looks: VisualLooks; twoPresses: TwoPresses }) {
+  const armed = twoPresses.armed === look.id
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation()
+        twoPresses.press(look.id, () => looks.remove(look.id))
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      aria-label={armed ? `Delete ${look.name}: press again` : `Delete ${look.name}`}
+      title="Delete this look"
+      className={`al-cell al-on-hover w-5 border-l border-r-0 px-0 hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+      data-testid="visual-look-delete"
+      {...infoProps(
+        'Delete look',
+        infoText(`Deletes ${look.name} from your looks for good: undo does not bring it back. A visual that is drawn in it keeps it.`, TWO_PRESSES_INFO),
+      )}
+    >
+      ×
+    </button>
   )
 }
 
@@ -1253,7 +1550,7 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
  * The body of the browser's Visuals tab: the picture, what it shows and the two cells that make it fill the window
  * and show the Visuals section, then the piece's own visuals or the styles there are.
  */
-export default function VisualBrowser({ control, picture, sync, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: VisualBrowserProps) {
+export default function VisualBrowser({ control, looks, picture, sync, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: VisualBrowserProps) {
   // A piece with nothing in it starts where something can be picked. So does a tab that comes back while a style
   // is still tried: its row is the picked one.
   const [part, setPart] = useState<Part>(() => (control.tried !== null || control.set.list.length === 0 ? 'styles' : 'piece'))
@@ -1292,7 +1589,8 @@ export default function VisualBrowser({ control, picture, sync, strokeName, sele
   useEffect(() => () => endTry.current(null), [])
 
   const tried = control.tried
-  const triedName = tried && (tried.preset === undefined ? visualKindName(tried.kind) : `${visualKindName(tried.kind)}: ${presetName(tried.preset)}`)
+  const triedIn = tried && wornName({ preset: tried.preset ?? null, look: tried.look ?? null })
+  const triedName = tried && (triedIn === null ? visualKindName(tried.kind) : `${visualKindName(tried.kind)}: ${triedIn}`)
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="visual-browser" data-part={part}>
       {!control.drawn && (
@@ -1422,12 +1720,13 @@ export default function VisualBrowser({ control, picture, sync, strokeName, sele
         ))}
       </div>
       {part === 'piece' ? (
-        <PiecePart control={control} strokeName={strokeName} selectedStrokeId={selectedStrokeId} beatsPerBar={beatsPerBar} onDragChange={onDragChange} />
+        <PiecePart control={control} looks={looks} strokeName={strokeName} selectedStrokeId={selectedStrokeId} beatsPerBar={beatsPerBar} onDragChange={onDragChange} />
       ) : part === 'pedals' ? (
         <PedalsPart control={control} />
       ) : (
         <StylesPart
           control={control}
+          looks={looks}
           filter={filter}
           onFilterChange={setFilter}
           folded={folded}

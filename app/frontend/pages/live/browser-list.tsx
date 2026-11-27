@@ -518,10 +518,12 @@ interface StarCellProps {
   /** The row's name, for the label. */
   name: string
   testId: string
+  /** What a press does, for the info view, in a list that has no Starred chip. */
+  info?: string
 }
 
 /** The cell that ends a row: its star. It neither picks the row nor plays it. */
-export function StarCell({ on, onToggle, name, testId }: StarCellProps) {
+export function StarCell({ on, onToggle, name, testId, info }: StarCellProps) {
   return (
     <button
       type="button"
@@ -538,10 +540,13 @@ export function StarCell({ on, onToggle, name, testId }: StarCellProps) {
       {...infoProps(
         on ? 'Starred' : 'Star',
         infoText(
-          on
-            ? `${name} is starred: it is listed under the Starred chip. A press takes the star off.`
-            : `Stars ${name}, to find it again under the Starred chip.`,
-          'The star neither picks the row nor plays it. Stars are remembered in this browser.',
+          info ??
+            (on
+              ? `${name} is starred: it is listed under the Starred chip. A press takes the star off.`
+              : `Stars ${name}, to find it again under the Starred chip.`),
+          info === undefined
+            ? 'The star neither picks the row nor plays it. Stars are remembered in this browser.'
+            : 'Stars are remembered in this browser.',
         ),
       )}
     >
