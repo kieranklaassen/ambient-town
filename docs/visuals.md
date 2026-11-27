@@ -62,7 +62,7 @@ nothing is painted behind it.
 The styles, the layers and the presets are shown with a **still** of each, so
 that one is found by what it looks like. The still of a style in each of its
 two variations is drawn beforehand and kept with the page
-(`visual-stills/`, 482 files for the 241 styles the engine's own main has, 2.4
+(`visual-stills/`, 482 files for the 241 styles of the engine, 2.4
 MB together, fetched as they come into sight):
 
     node script/visual-stills/make.mjs          # the ones that are missing
