@@ -750,7 +750,7 @@ export const visualTools: AgentTool[] = [
     name: 'list_visual_looks',
     title: 'List the looks of the visual styles',
     description:
-      'The looks of the visual styles that are no preset\'s. saved are the ones the person saved: under Yours in the Styles part of the browser\'s Visuals tab and in the Preset menu of their style. They are kept in this browser, for every piece. justMade are the ones made by chance in this visit that were not saved (randomize_visual, Randomize), the latest last, gone when the page closes. Each has look (the id add_visual and update_visual take as look), kind (its style), name, variation, what (what is seen, in a few words), and starred for a saved one that is (set_starred with "visual-look:<look>"). kind lists those of one style. A piece carries the look of each visual whole, so it opens the same where none of these are.',
+      'The looks of the visual styles that are no preset\'s. saved are the ones the person saved: under Yours in the Styles part of the browser\'s Visuals tab and among the presets of their style. They are kept in this browser, for every piece. justMade are the ones made by chance in this visit that were not saved (randomize_visual, Randomize), the latest last, gone when the page closes. Each has look (the id add_visual and update_visual take as look), kind (its style), name, variation, what (what is seen, in a few words), and starred for a saved one that is (set_starred with "visual-look:<look>"). kind lists those of one style. A piece carries the look of each visual whole, so it opens the same where none of these are.',
     area: 'strokes',
     input: object({ kind: string('Only the looks of this style, by its id from list_visual_styles.', { maxLength: 40 }) }),
     readOnly: true,
@@ -782,7 +782,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'save_visual_look',
     title: 'Save a visual\'s look as a preset of the person\'s',
-    description: `Keeps a visual of the piece as it is drawn now (its world, its variation, Size, Glow and Colour) as a look of its style under a name: Save over its knobs in the In piece part of the browser's Visuals tab. It is then under Yours in Styles and in the Preset menu of the style, for every piece, in this browser. With look in place of visual it keeps one made by chance in this visit (list_visual_looks, justMade). Left out, the name is the look's own. The name of a look of the same style that was saved before puts this one in its place. star true stars it too, as the star beside Save does. A visual that is saved then goes by the name, which is an undo step; the saved look itself is not undone (delete_visual_look). Returns the look as list_visual_looks gives it.`,
+    description: `Keeps a visual of the piece as it is drawn now (its world, its variation, Size, Glow and Colour) as a look of its style under a name: Save over its knobs in the In piece part of the browser's Visuals tab. It is then under Yours in Styles and among the presets of the style, for every piece, in this browser. With look in place of visual it keeps one made by chance in this visit (list_visual_looks, justMade). Left out, the name is the look's own. The name of a look of the same style that was saved before puts this one in its place. star true stars it too, as the star beside Save does. A visual that is saved then goes by the name, which is an undo step; the saved look itself is not undone (delete_visual_look). Returns the look as list_visual_looks gives it.`,
     area: 'strokes',
     input: object({
       visual: VISUAL,

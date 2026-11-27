@@ -18,14 +18,15 @@ The browser pane has a fifth tab, **Visuals**.
 
 | Part | What it has |
 |---|---|
-| The picture | The piece's picture as it is now, at the top of the tab (16:9). While a row of Styles is picked it shows that style alone |
-| **Full** | The picture fills the window. Escape or a click brings the page back |
-| **Screen** | Opens the picture in a window of its own, for a second screen or a call (below). A press while it is open brings that window forward |
+| The picture | The piece's picture as it is now, at the top of the tab (16:9, lower where the tab is short). While a style is picked under Styles it shows that style alone, and the words on it say which |
+| **Full** | Over the picture, at its right. The picture fills the window. Escape or a click brings the page back |
+| **Screen** | Beside Full. Opens the picture in a window of its own, for a second screen or a call (below). A press while it is open brings that window forward |
+| **Behind** | Draws the picture behind the strokes of the field, with **Strength** and **Stay** under it while it is on ([below](#behind-the-strokes)). On until it is switched off, and kept in the browser, not in the piece |
 | **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
 | **Sync** | Measures how far the picture is behind the sound while the piece plays, and draws the two against each other under the picture ([below](#in-step-with-the-sound)). Off when the page opens |
 | **Follow** | The picture follows the performance ([below](#following-a-performance)). On until it is switched off, and kept in the browser, not in the piece. A dot on it says the performance is moving the picture now |
-| **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its preset, its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
-| **Styles** | Every style under its group and the four bends, with a search, which finds presets by name too. A click on a row shows it alone in the picture; **Preset** at the foot draws it in one of its presets, and the two arrows beside it (or the left and right keys) go through them; **Add** adds it for the whole piece |
+| **In piece** | Palette and grain, what the music does now ([below](#what-the-music-does-now)), then the piece's visuals as layers, numbered from 1 in the order they were added: each with a still, where it is, a bar for how much of it shows now, and a cross that removes it. The picked one shows **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove**, its presets, and its knobs with what moves each. With none picked, turning to this part picks the first |
+| **Styles** | Every style under its group and the four bends, as tiles with a still of each or as rows, with a search, which finds presets by name too, and a menu that lists one group alone. A click shows one alone in the picture; the strip at the foot has what it can be drawn in, its two variations first; **Add** adds it for the whole piece |
 | **Pedals** | Every effect of the piece with its channel. A press lays one on the picture as a pedal (below); the picked one shows **Across**, **Down**, **Size**, **Turn** and **Take off** |
 
 The **Visuals section** is a lane under the ruler of the timeline with four
@@ -33,6 +34,67 @@ rows. A visual that is not linked to a stroke has a block there: over the
 whole piece, or over its own stretch. A visual in a lower row is drawn over
 the ones above it; the bends come after everything that paints, whatever row
 they are in.
+
+## Behind the strokes
+
+**Behind** draws the tab's picture behind the strokes of the field, as a
+screen behind them would show it: the piece's picture, or the style that is
+being tried. It covers the field under the ruler and the lanes. The strokes,
+the grid and the playhead lie over it, and while it is there the field's own
+air and grain are put back, so that what is seen is the picture.
+
+**Strength** says how strong it is, from 10 to 100 per cent, and starts at 70.
+**Stay** keeps it there when the Visuals tab is put away; without it the
+picture is a preview, there as long as the tab is. It is there only where the
+piece has a visual or a style is tried, and where the browser can draw.
+
+It is not a second picture. While the tab paints, the canvas behind the
+strokes is a copy of the tab's, taken as it is painted, and the tab's picture
+is painted no smaller than 640 pixels wide for it, unless that is slow (over
+ten milliseconds a frame), where it goes back to the size it is shown at.
+With the tab put away it paints itself, 640 by 360, 24 times a second, and
+rests six times as long as a painting took, so a slow machine paints it less
+often before anything else waits for it. While the picture fills the window
+nothing is painted behind it.
+
+## The stills
+
+The styles, the layers and the presets are shown with a **still** of each, so
+that one is found by what it looks like. The still of a style in each of its
+two variations is drawn beforehand and kept with the page
+(`visual-stills/`, 482 files for the 241 styles the engine's own main has, 2.4
+MB together, fetched as they come into sight):
+
+    node script/visual-stills/make.mjs          # the ones that are missing
+    node script/visual-stills/make.mjs --all    # every one again
+
+A style's id is never given another picture, so a still holds. What has none
+is drawn in the page when it comes into sight, with the engine's own rig: a
+preset, a saved look, or a style that came after the stills were drawn. They
+are drawn one at a time, what was asked for last first, at one moment of the
+stand-in piece, and kept for the visit (800 at most). Until then the style's
+own still stands under it. A bend paints nothing, and has a mark.
+
+## What the music does now
+
+Under palette and grain, **Music now** has one bar for each thing a knob can
+follow, and the ones that a knob of this piece follows are lit. A press opens
+the bars into a list with their names and which knobs follow each. Beside
+each knob of the picked visual is what moves it, with a bar of what that
+reads now, and on the knob the arc it is moved over with a mark where it
+stands. The bars read what the picture was last drawn from
+(`visual-live.ts`), 24 times a second, outside React.
+
+### What has been checked of the tab, and where
+
+In headless Chromium, with WebGL in software: the tab in ten rounds of
+screenshots at 1440 by 900, at panes as low as 356 pixels, and in the default,
+Paper and Sand themes with the picture behind the strokes. There, with a
+piece of three visuals, the page ran at the same pace with Behind on as with
+the tab alone (6.0 and 6.2 frames a second, against 54 with no picture at
+all), and at 29.5 with the tab put away and Stay on. Software WebGL is the
+slowest there is: these say that Behind adds next to nothing, and nothing of
+how fast it is. Not tried: a real graphics card, the Mac app, a touch screen.
 
 ## A window of its own
 
@@ -112,10 +174,10 @@ picture then.
 | To | Do |
 |---|---|
 | Draw it for the whole piece | **Add** in Styles. It takes the first free row of the section |
-| Draw it for a stretch | Drag a row of Styles onto a row of the section. It is 16 beats long at first; drag the block to move it, an end of it to make it longer or shorter (a quarter of a beat is the shortest), and double-click it for the whole piece |
-| Link it to a stroke | Drag a row of Styles onto a stroke, or pick a visual in Piece, select a stroke and press **Link** |
-| Move one the piece already has | Drag its row in Piece onto the section or onto a stroke |
-| Remove one | **Remove** in Piece, or **Delete** with its block selected |
+| Draw it for a stretch | Drag a tile or a row of Styles onto a row of the section. It is 16 beats long at first; drag the block to move it, an end of it to make it longer or shorter (a quarter of a beat is the shortest), and double-click it for the whole piece |
+| Link it to a stroke | Drag a tile or a row of Styles onto a stroke, or pick a visual In piece, select a stroke and press **Link** |
+| Move one the piece already has | Drag its row In piece onto the section or onto a stroke |
+| Remove one | **Remove** In piece or the cross of its row, or **Delete** with its block selected |
 
 A style in the section is all there an eighth of a beat after its stretch
 starts, so a stretch that starts where a sound does shows with it, and goes
@@ -128,7 +190,7 @@ it, and undo brings both back. A stroke that is cut, or laid again by an edit
 that gives its parts new ids, passes its visual on to the first new stroke of
 the same sound that lies where it lay (`carryVisualLinks`). A visual whose
 stroke was gone already, as in a piece that comes back from a build without
-visuals where the stroke was removed, stays in Piece as "on a stroke that is
+visuals where the stroke was removed, stays In piece as "on a stroke that is
 gone" until it is removed or linked again.
 
 ## Styles, bends, palette and grain
@@ -166,9 +228,15 @@ each knob can be turned after it without leaving the preset. "As drawn" draws
 the style as it draws itself, which is how every visual of a piece saved
 before there were presets is drawn.
 
-They are the **Preset** menu at the foot of Styles and over the knobs in
-Piece. The search of Styles finds a preset by its name, by what it shows or
-by its style. A row dragged from Styles takes its preset along.
+They are a strip of stills at the foot of Styles and over the knobs of the
+visual that is picked In piece: the style as it draws itself (at the foot of
+Styles once for each variation), its presets, then the person's own looks and
+those made in this visit. A press draws it in one, and the arrows at the two
+ends go from each to the next, round from the last. With the keys on the list
+of Styles, left and right do the same in rows, and Shift with left and right
+in tiles, where the arrows alone go from tile to tile. The search of Styles
+finds a preset by its name, by what it shows or by its style. What is dragged
+from Styles takes its preset along.
 
 A visual keeps its preset by the id. What the world holds is the engine's
 (`docs/visuals.md` in live-mix). The presets of a style are a script of their
@@ -179,8 +247,8 @@ them are another, loaded with the first search.
 
 A style is drawn as it draws itself, in one of its presets, or in a **look**
 that is no preset's: a world of its own with a name. A line of three cells
-under **Preset** makes and keeps looks, at the foot of Styles for the style
-that is tried, and in Piece for the visual that is picked.
+under the strip makes and keeps looks, at the foot of Styles for the style
+that is tried, and In piece for the visual that is picked.
 
 | Cell | What it does |
 |---|---|
@@ -190,10 +258,9 @@ that is tried, and in Piece for the visual that is picked.
 
 Pressed again, Randomize makes another variation of the same thing and not of
 the last one, so the pictures do not wander off; a look that was saved is
-varied itself. The looks made in this visit (the last 24) stay in the Preset
-menu under **Just made**, and the cells beside it go through them. With
-nothing picked in Styles, **Randomize** at the foot picks a style by chance
-too.
+varied itself. The looks made in this visit (the last 24) stay in the strip
+under **New**, and the arrows at its ends go through them. The cell of two
+crossing arrows beside the search of Styles picks a style by chance too.
 
 What is **Starred** and the looks that are **Yours** lead the list of Styles,
 each under a header that shows only when there is one. Every row ends in a
@@ -497,7 +564,9 @@ In the arrangement's document, under `score.meta.visuals`:
 
 What is shown of the visuals is not the piece's: the section's switch and
 whether the picture follows the performance are kept in the browser
-(`ambient-live.visuals-section`, `ambient-live.visuals-perform`), and the
+(`ambient-live.visuals-section`, `ambient-live.visuals-perform`), and so are
+the picture behind the strokes (`ambient-live.visuals-behind`, with `-stays`
+and `-strength`) and tiles or rows (`ambient-live.visuals-tiles`). The
 picture filling the window, the picture in a window
 of its own, and the visual and the pedal that are picked are this visit's.
 
@@ -506,7 +575,7 @@ of its own, and the visual and the pedal that are picked are this visit's.
 Fifteen tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
 page, through the same model, and each call that changes the piece is one
 undo step. A visual is named by its number, counted from the first from 1,
-as the Piece list shows it.
+as the In piece list shows it.
 
 | Tool | What it does |
 |---|---|
@@ -521,7 +590,7 @@ as the Piece list shows it.
 | `update_visual` | Another kind, variation, preset or look, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
-| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), whether the picture follows the performance (`perform`), and which visual is picked |
+| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), whether the picture follows the performance (`perform`), the picture behind the strokes (`behind`, `behindStays`, `behindStrength`), and which visual is picked |
 | `get_visual_sync` | How far the picture is behind the sound, as the Sync view measures it: the strokes against the sound, each painted picture against the strokes, when it is seen, and how often it is painted |
 | `lay_pedal` | Lays an effect on the picture, named as the device tools name it (`channel`, `soundId`, `index`), or moves the one that lies there: `x`, `y`, `size`, `turn`. With nothing but the effect it is only picked |
 | `lift_pedal` | Takes a pedal off by its number in `get_visuals`, or all of them |
@@ -553,9 +622,14 @@ length is held to the end.
 | `app/frontend/pages/live/use-visuals.ts` | The page's visuals: the desk fed with the piece and what is heard, and what the page shows of them |
 | `app/frontend/pages/live/visuals-control.ts` | The edits as the page's controls make them, each one undo step |
 | `app/frontend/pages/live/perform-picture.ts` | The performance as the picture follows it: the reading the desk is handed, and what it does to the picture in words, for the Follow cell and the agent |
-| `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |
+| `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser: the picture with its cells, and which of the three parts is shown |
+| `app/frontend/pages/live/visual-styles-part.tsx`, `visual-piece-part.tsx`, `visual-pedals-part.tsx` | The three parts. `visual-preset-strip.tsx` is what a style can be drawn in, `visual-meters.tsx` the bars of the music, `visual-where.ts` where a visual is in words, `visual-list-keys.ts` the keys of the lists |
+| `app/frontend/pages/live/visual-stills.ts`, `visual-still.tsx`, `visual-stills/` | The stills: the ones drawn beforehand, and the ones drawn when they come into sight |
+| `script/visual-stills/make.mjs` | Draws the stills that are kept |
+| `app/frontend/pages/live/visual-behind.ts`, `visual-behind-picture.tsx` | The picture behind the strokes: what is kept of it and when it is there, and its canvas |
+| `app/frontend/pages/live/visual-live.ts` | What moves the picture now, as the bars and the knobs read it on frames |
 | `app/frontend/pages/live/visual-presets.ts` | The presets of a style and the words of all of them, as the tab loads them |
-| `app/frontend/pages/live/visual-looks.ts`, `use-visual-looks.ts`, `visual-look-cells.tsx` | Looks by chance and saved ones: what is made, named and put on a visual, the hook of the tab, and the cells under Preset. They are kept by `made-library.ts` |
+| `app/frontend/pages/live/visual-looks.ts`, `use-visual-looks.ts`, `visual-look-cells.tsx` | Looks by chance and saved ones: what is made, named and put on a visual, the hook of the tab, and the cells under the strip. They are kept by `made-library.ts` |
 | `app/frontend/pages/live/visual-lane.tsx` | The Visuals section of the timeline |
 | `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |
 | `app/frontend/pages/live/use-visual-screen.ts`, `visual-screen.ts` | The picture in a window of its own: the window the page opened, the line it sends down, and where the window's page stands |

@@ -10,9 +10,9 @@ import { frameIntervalMs, subscribeFrames, useFrameScheduler, type InfoProps } f
 import { createStage, type VisualFrame, VISUALS_NOT_DRAWN_NOTE, visualsReady, watchVisuals } from '@kieranklaassen/live-mix/visuals'
 
 
-/** A screen sharper than this is drawn as one this sharp: the picture is soft, and every pixel of it costs. */
 /** What painting may take of a frame, in milliseconds, before the picture is painted no larger than it is shown. */
 const DEAR_MS = 10
+/** A screen sharper than this is drawn as one this sharp: the picture is soft, and every pixel of it costs. */
 const SHARPEST = 2
 /** How often the picture is painted for someone who asked their system for less motion, a second. */
 const CALM_FPS = 4

@@ -61,7 +61,7 @@ const kinds = (result: Row): string[] => result.visuals.map((visual: Row) => vis
 /** The knobs of a new visual of a style, as a tool tells them. */
 const FIRST_STYLE_KNOBS = { level: { value: 0.9 }, size: { value: 0.5 }, glow: { value: 0.7, follows: 'energy' }, colour: { value: 0.5 } }
 // The picture follows the performance until that is switched off.
-const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false, sync: false, perform: true }
+const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false, sync: false, perform: true, behind: true, behindStays: false, behindStrength: 0.7 }
 /** What get_visuals says of a performance that moves nothing. */
 const NOT_PERFORMED = { follows: true, moves: [], note: PERFORM_AT_REST }
 
@@ -633,6 +633,17 @@ describe('show_visuals', () => {
     const back = await call(host, 'show_visuals', { tab: false })
     expect(back.shown.tab).toBe(false)
     expect(host.page.browser.mode).toBe('samples')
+  })
+
+  it('draws the picture behind the strokes or no longer, for how long and how strong, each alone', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'show_visuals', { behind: false })).shown).toEqual({ ...NOTHING_SHOWN, behind: false })
+    expect((await call(host, 'show_visuals', { behindStays: true })).shown).toEqual({ ...NOTHING_SHOWN, behind: false, behindStays: true })
+    expect((await call(host, 'show_visuals', { behind: true, behindStrength: 0.4 })).shown).toEqual({ ...NOTHING_SHOWN, behindStays: true, behindStrength: 0.4 })
+    expect(host.page.visuals.behind).toEqual({ on: true, stays: true, strength: 0.4 })
+    // It is how the page looks: no part of the piece, and no undo step.
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    expect(await refusal(host, 'show_visuals', { behindStrength: 0 })).toMatch(/do not fit show_visuals/)
   })
 
   it('leaves another list of the browser where it is', async () => {

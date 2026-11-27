@@ -240,7 +240,7 @@ const STROKES = {
   scatter_hand: HERE,
 } satisfies Record<string, ToolRow>
 
-// The visuals: pictures that follow the music, kept in the piece. Adding, changing and removing one are edits like a stroke's, and so are the pedals laid on the picture; what there is to draw with is the app's own, the same on every station; the tab, the section, the picture filling the window and the picture in a window of its own are this station's view.
+// The visuals: pictures that follow the music, kept in the piece. Adding, changing and removing one are edits like a stroke's, and so are the pedals laid on the picture; what there is to draw with is the app's own, the same on every station; the tab, the section, the picture behind the strokes, the picture filling the window and the picture in a window of its own are this station's view.
 const VISUALS = {
   list_visual_styles: HERE,
   list_visual_presets: HERE,
