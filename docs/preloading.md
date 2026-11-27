@@ -273,6 +273,25 @@ The list is the Presets list's (`patch-browser.tsx`): it draws its first 200
 rows and the rest as the view nears them, searches and counts all of them,
 and draws a row again only when what it shows has changed.
 
+## The instruments' own packs
+
+Twenty-five instruments have a pack of their own: five hundred presets in ten
+directions of fifty (`FactoryPack.instrument` and `directions`, and
+`FactoryPreset.direction`). They stand in the Presets list's Pack bar on the
+shelf of the instruments, and inside one of them the groups and the kinds under
+Show only are its directions in place of the bank's categories. They are
+fetched with the packs' presets, in one chunk of 3.8 MB (about 0.95 MB
+gzipped) that the script the page starts with does not carry.
+
+Measured in headless Chromium on a four-core cloud machine, on the standalone
+build, with 26,912 presets listed: the chunk had arrived 1.2 seconds in and
+turning the tables into presets was one task of about 180 ms; the Presets list
+opened in about 250 ms; a letter typed in its search took 60 to 190 ms with
+every pack listed; the page's heap was 250 to 310 MB after ten seconds. One
+preset of each of the twenty-five was loaded and two keys held there: each
+sounded, and nothing was logged. Not tried: a phone, the Mac app, a Push, and
+an ear.
+
 ## Variants of a factory sound
 
 With Vary above 0 in any kind, a stroke of a factory sound plays a variant of

@@ -243,15 +243,13 @@ describe('the instruments under their families', () => {
       expect(found.shown?.id, typed).toBe('club-kit')
       expect(found.instrumentCount, typed).toBe(3)
     }
-    // "drum" is in a name too: the one named so leads the two found by their family alone.
+    // "drum" is in two names too: the ones named so lead the two found by their family alone.
     const drum = results('drum')
-    expect(names(drum.left.slice(0, 3))).toEqual(['Drum Kit', 'Club Kit', 'Glitch Kit'])
-    expect(drum.left[0].byFamily).toBeUndefined()
-    expect(drum.left[1].byFamily).toBe(true)
-    expect(drum.left[2].byFamily).toBe(true)
+    expect(names(drum.left.slice(0, 4))).toEqual(['Drum Kit', 'Night Drum', 'Club Kit', 'Glitch Kit'])
+    expect(drum.left.slice(0, 4).map((row) => row.byFamily)).toEqual([undefined, undefined, true, true])
     const [match, rest] = instrumentSections(drum.left, true)
     expect([match.key, rest.key]).toEqual(['match', 'rest'])
-    expect(names(match.rows).slice(0, 3)).toEqual(['Drum Kit', 'Club Kit', 'Glitch Kit'])
+    expect(names(match.rows).slice(0, 4)).toEqual(['Drum Kit', 'Night Drum', 'Club Kit', 'Glitch Kit'])
   })
 
   it('finds a family’s instruments after the ones named by the word, each in the list’s own order', () => {

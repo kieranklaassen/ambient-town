@@ -1,6 +1,7 @@
 // The library's packs as the workstation uses them: a hundred presets each
 // that share one idea, on the shelf it belongs to, and effect chains in the
-// same idea for a pack that has them. Their names come with the page;
+// same idea for a pack that has them. A pack of the last shelf is one
+// instrument's own presets, five hundred in ten directions. Their names come with the page;
 // their presets and their chains are thousands of entries the page does not
 // need to start, so each of the two is a script of its own, fetched once the
 // page is up and kept from then on. Until they have arrived the lists show the
@@ -31,6 +32,7 @@ export const PACK_SHELVES: readonly { id: FactoryPack['shelf']; name: string }[]
   { id: 'melody', name: 'Melody' },
   { id: 'time', name: 'Time' },
   { id: 'hands', name: 'Hands' },
+  { id: 'instruments', name: 'Instruments' },
 ]
 
 /** `packs` by their shelves, in the shelves' order, without the shelves that are empty. */

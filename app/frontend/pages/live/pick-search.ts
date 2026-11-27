@@ -56,6 +56,15 @@ export interface Searchable {
   nested?: boolean
 }
 
+/** A row's texts in lower case, kept as long as the row is: a list of thousands is read on every letter typed. */
+const lowered = new WeakMap<Searchable, { name: string; more: string }>()
+
+function lower(row: Searchable): { name: string; more: string } {
+  let texts = lowered.get(row)
+  if (!texts) lowered.set(row, (texts = { name: row.name.toLowerCase(), more: (row.more ?? []).join(' \u0000 ').toLowerCase() }))
+  return texts
+}
+
 /**
  * How well a row answers a query, or null when it does not: 0 when every word
  * is in the name and the name starts with the first, 1 when every word is in
@@ -64,8 +73,7 @@ export interface Searchable {
 export function searchScore(row: Searchable, query: string): 0 | 1 | 2 | null {
   const words = queryWords(query)
   if (words.length === 0) return 0
-  const name = row.name.toLowerCase()
-  const more = (row.more ?? []).join(' \u0000 ').toLowerCase()
+  const { name, more } = lower(row)
   let inName = true
   for (const word of words) {
     if (name.includes(word)) continue
@@ -95,7 +103,7 @@ export function searchRows<T extends Searchable>(rows: readonly T[], query: stri
       ...entry,
       inexact: queryWords(entry.row.name).join(' ') === whole ? 0 : 1,
       scattered:
-        words.length > 1 && entry.row.more?.some((text) => text.toLowerCase().includes(whole)) ? 0 : 1,
+        words.length > 1 && lower(entry.row).more.includes(whole) ? 0 : 1,
       nested: entry.row.nested ? 1 : 0,
     }))
     .sort(

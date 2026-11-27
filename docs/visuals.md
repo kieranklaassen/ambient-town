@@ -4,7 +4,7 @@ Visuals are pictures that follow the music. A piece can have up to 24 of
 them. Each is placed as a sound is: drawn for a stretch of the piece, or for
 the whole of it, in a section of the timeline, or linked to a stroke, where
 it shows while that stroke sounds. What a visual draws is its kind: one of
-a hundred and forty-one styles, which paint, or one of four bends, which work
+two hundred and forty-one styles, which paint, or one of four bends, which work
 on what was painted before them. A style can be drawn in one of its presets,
 which are worlds of its own ([below](#presets)). Each has a few knobs, and a
 knob can follow something in the music.

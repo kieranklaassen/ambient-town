@@ -290,6 +290,35 @@ export const PACKS = [
   'The Buzz Left In',
 ]
 
+/** The instruments that have a pack of their own, named after them. */
+export const OWN_PACKS = [
+  'Walking Voices',
+  'Unsung Voice',
+  'Returning Wave',
+  'Climbing Gong',
+  'Bronze Vowels',
+  'Turned Time',
+  'Night Drum',
+  'Undervoice',
+  'Dry Brush',
+  'Closed Eyes',
+  'Common Air',
+  'Slow Accord',
+  'Deep Roots',
+  'Rose Window',
+  'Clock Room',
+  'Bent Blade',
+  'Ridge Lines',
+  'Chord Clock',
+  'Setting Glass',
+  'Standing Water',
+  'Ringing Order',
+  'Spun Wire',
+  'Flame Organ',
+  'Wire Lantern',
+  'Singing Sand',
+]
+
 export const INSTRUMENTS = [
   'Sine',
   'Acid Bass',
@@ -298,22 +327,32 @@ export const INSTRUMENTS = [
   'Atmosphere',
   'Aurora',
   'Bells',
+  'Bent Blade',
   'Binaural',
   'Bow',
   'Breath Pacer',
+  'Bronze Vowels',
   'Chamber Strings',
   'Choir',
+  'Chord Clock',
   'Chord Harp',
   'Clarinet',
+  'Climbing Gong',
+  'Clock Room',
+  'Closed Eyes',
   'Club Kit',
   'Coloured Noise',
+  'Common Air',
+  'Deep Roots',
   'Drone',
   'Droplets',
   'Drum Kit',
+  'Dry Brush',
   'Dusk',
   'Ember',
   'Feedback',
   'Felt Piano',
+  'Flame Organ',
   'Flock',
   'Flute',
   'FM Bass',
@@ -331,15 +370,25 @@ export const INSTRUMENTS = [
   'Ladder Bass',
   'Magnet Piano',
   'Mallets',
+  'Night Drum',
   'Outdoors',
   'Overtone',
   'Pedal Steel',
   'Prepared Piano',
   'Reed Organ',
+  'Returning Wave',
   'Rewind',
+  'Ridge Lines',
+  'Ringing Order',
+  'Rose Window',
   'Sampler',
+  'Setting Glass',
   'Shortwave',
+  'Singing Sand',
+  'Slow Accord',
+  'Spun Wire',
   'Staircase',
+  'Standing Water',
   'Still Point',
   'String Bass',
   'String Machine',
@@ -349,11 +398,16 @@ export const INSTRUMENTS = [
   'Thesis',
   'Tierce Bells',
   'Tine',
+  'Turned Time',
   'Twin Bars',
+  'Undervoice',
+  'Unsung Voice',
+  'Walking Voices',
   'Wavetable',
   'West Coast',
   'Wheel and Dog',
   'Wind Harp',
+  'Wire Lantern',
   'Zither',
   'Zone Sampler',
 ]
@@ -394,10 +448,12 @@ export const COUNTS = {
   bankSounds: 325,
   /** What a pack holds: so many presets and, where it has sounds and effect chains, as many of those. */
   inAPack: 100,
+  /** What an instrument's own pack holds, in ten directions. */
+  inAnOwnPack: 500,
   /** The packs that have sounds and effect chains beside their presets. */
   wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1412,
+  bankPresets: 1912,
   /** Effect chains in the bank. */
   bankChains: 385,
   /** The presets the effects have between them. */
@@ -411,11 +467,11 @@ export const COUNTS = {
   toolsOver: 240,
 }
 
-const packs = PACKS.length
+const packs = PACKS.length + OWN_PACKS.length
 const instruments = INSTRUMENTS.length
 const effects = EFFECTS.reduce((sum, list) => sum + list.names.length, 0)
 const sounds = COUNTS.bankSounds + COUNTS.wholePacks * COUNTS.inAPack
-const presets = COUNTS.bankPresets + packs * COUNTS.inAPack
+const presets = COUNTS.bankPresets + PACKS.length * COUNTS.inAPack + OWN_PACKS.length * COUNTS.inAnOwnPack
 const chains = COUNTS.bankChains + COUNTS.wholePacks * COUNTS.inAPack
 
 /** A count as the page writes it: 2,600. Written one way on the server and in the browser. */
@@ -542,7 +598,7 @@ export const SECTIONS: Section[] = [
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
           { name: 'Sounds that keep time', text: 'Drum loops, glitches, pulses, chord riffs and bass lines are played at the tempo of the piece, and so are the fills and rises that end on a bar line. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
-          { name: 'Packs', text: `A pack is one idea in ${COUNTS.inAPack} presets. ${COUNTS.wholePacks} are scenes, with ${COUNTS.inAPack} sounds to paint with and ${COUNTS.inAPack} effect chains beside them. The rest are about one thing in harmony, melody, time or playing, and each is heard on phrases that show it.` },
+          { name: 'Packs', text: `A pack is one idea in ${COUNTS.inAPack} presets. ${COUNTS.wholePacks} are scenes, with ${COUNTS.inAPack} sounds to paint with and ${COUNTS.inAPack} effect chains beside them. The rest are about one thing in harmony, melody, time or playing, and each is heard on phrases that show it. ${OWN_PACKS.length} instruments have a pack of their own: ${COUNTS.inAnOwnPack} presets in ten directions.` },
         ],
       },
       {
@@ -571,7 +627,10 @@ export const SECTIONS: Section[] = [
         ],
       },
     ],
-    lists: [{ title: `The ${packs} packs`, names: PACKS }],
+    lists: [
+      { title: `${PACKS.length} packs of one idea`, names: PACKS },
+      { title: `${OWN_PACKS.length} packs of one instrument`, names: OWN_PACKS },
+    ],
   },
   {
     id: 'keys',
