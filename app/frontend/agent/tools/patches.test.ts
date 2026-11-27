@@ -376,7 +376,16 @@ describe('list_packs', () => {
     const listed = await ok(createTestHost(), 'list_packs', { limit: 200 })
     expect(listed.total).toBe(PACKS.length)
     expect(listed.packs).toEqual(
-      PACKS.map((pack) => ({ pack: pack.id, name: pack.name, shelf: pack.shelf, description: pack.description, presets: pack.count, sounds: pack.sounds, chains: pack.chains })),
+      PACKS.map((pack) => ({
+        pack: pack.id,
+        name: pack.name,
+        shelf: pack.shelf,
+        description: pack.description,
+        presets: pack.count,
+        ...(pack.instrument && { instrument: pack.instrument, directions: Object.fromEntries(pack.directions!.map(({ name, count }) => [name, count])) }),
+        sounds: pack.sounds,
+        chains: pack.chains,
+      })),
     )
     expect(listed.factory).toEqual({ pack: 'factory', name: 'Factory', presets: PRESETS.length, sounds: FACTORY_SAMPLES.length, chains: CHAINS.length })
     expect(listed.packs.reduce((sum: number, pack: Result) => sum + pack.presets, 0)).toBe(packPresets().length)
@@ -397,6 +406,23 @@ describe('list_packs', () => {
     expect(one.packs.map((pack: Result) => pack.pack)).toContain(PACKS[0].id)
     // With nothing asked the answer is a page of them and not all.
     expect((await ok(host, 'list_packs', {})).packs.length).toBe(Math.min(60, PACKS.length))
+  })
+
+  it('finds an instrument\u2019s own pack by the instrument or by a direction, and reads one direction of it', async () => {
+    const host = createTestHost()
+    const own = PACKS.find((pack) => pack.instrument)!
+    const direction = own.directions![3]
+    const byInstrument = await ok(host, 'list_packs', { instrument: own.instrument })
+    expect(byInstrument.packs.map((pack: Result) => pack.pack)).toEqual([own.id])
+    const byDirection = await ok(host, 'list_packs', { query: direction.name.toUpperCase() })
+    expect(byDirection.packs.map((pack: Result) => pack.pack)).toContain(own.id)
+    expect((await ok(host, 'list_packs', { instrument: 'felt-piano' })).total).toBe(0)
+
+    const read = await ok(host, 'list_patches', { pack: own.id, direction: direction.name.toLowerCase(), limit: 100 })
+    expect(read.total).toBe(direction.count)
+    for (const patch of read.patches) expect(patch).toMatchObject({ pack: own.id, direction: direction.name, instrument: own.instrument })
+    // A preset of no direction is in none.
+    expect((await ok(host, 'list_patches', { pack: PACKS[0].id, direction: direction.name })).total).toBe(0)
   })
 
   it('loads a pack preset like any other', async () => {

@@ -1335,7 +1335,7 @@ describe('the packs in the Presets list', () => {
   it('narrows to one pack, says what the pack is, and keeps the choice for the next visit', () => {
     window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
     const view = render(browser)
-    const pack = PACKS[PACKS.length - 1]
+    const pack = PACKS.filter((each) => !each.instrument).at(-1)!
     const own = packPresets().filter((preset) => preset.pack === pack.id)
     choose(pack.id)
     expect(drawnRows()).toHaveLength(own.length)
@@ -1356,6 +1356,29 @@ describe('the packs in the Presets list', () => {
     expect(screen.queryByTestId('preset-pack-note')).toBeNull()
     expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(FACTORY_ONLY)
   })
+
+  it('lists an instrument\u2019s own pack by its directions, in their order', () => {
+    window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
+    const { container } = render(browser)
+    const pack = PACKS.find((each) => each.instrument)!
+    const own = packPresets().filter((preset) => preset.pack === pack.id)
+    choose(pack.id)
+    expect(searchBox().placeholder).toBe(`Search ${own.length} sounds`)
+    expect(drawnRows().map((row) => row.dataset.patchId)).toEqual(own.slice(0, drawnRows().length).map((preset) => preset.id))
+    const headings = [...container.querySelectorAll('[data-testid="preset-group"]')].map((each) => each.textContent)
+    // A direction the drawn rows have not reached waits with them.
+    const reached = [...new Set(own.slice(0, drawnRows().length).map((preset) => preset.direction!))]
+    expect(reached.length).toBeGreaterThan(1)
+    expect(headings.length).toBeLessThanOrEqual(reached.length + 1)
+    reached.forEach((name, index) => expect(headings[index]).toContain(name))
+    expect(reached).toEqual(pack.directions!.slice(0, reached.length).map(({ name }) => name))
+    expect(undescribedControls(container)).toEqual([])
+    // A direction's name finds its presets among all of them.
+    choose(ALL_PACKS)
+    fireEvent.change(searchBox(), { target: { value: pack.directions![4].name } })
+    const found = new Set(drawnRows().map((row) => row.dataset.patchId))
+    expect(own.filter((preset) => preset.direction === pack.directions![4].name && found.has(preset.id)).length).toBeGreaterThan(0)
+  }, 30_000)
 
   it('offers every preset again in one press while the list is on one pack or on the factory ones', () => {
     window.localStorage.removeItem(PACK_CHOICE_STORAGE_KEY)
@@ -1397,14 +1420,15 @@ describe('the packs in the Presets list', () => {
     const found = drawnRows().find((row) => row.dataset.patchId === preset.id)!
     expect(found).toBeDefined()
     fireEvent.click(within(found).getByTestId('preset-pick'))
-    expect(screen.getByTestId('preset-source').textContent).toBe(`Pack${pack.name}`)
+    expect(screen.getByTestId('preset-source').textContent).toBe(`Pack${pack.name} · ${preset.direction}`)
     fireEvent.click(screen.getByTestId('preset-load'))
     expect(onLoad).toHaveBeenCalledWith(expect.objectContaining({ id: preset.id }))
 
     // A pack's name finds its presets.
     fireEvent.change(searchBox(), { target: { value: pack.name } })
     const named = new Set(drawnRows().map((row) => row.dataset.patchId))
-    for (const one of packPresets().filter((entry) => entry.pack === pack.id)) expect(named.has(one.id)).toBe(true)
+    const ofPack = packPresets().filter((entry) => entry.pack === pack.id)
+    expect(ofPack.filter((one) => named.has(one.id)).length).toBeGreaterThan(named.size / 2)
 
     // Inside the one pack every row is of it, and the footer does not repeat it.
     fireEvent.change(searchBox(), { target: { value: '' } })

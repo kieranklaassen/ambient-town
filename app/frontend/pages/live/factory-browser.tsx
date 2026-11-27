@@ -115,7 +115,7 @@ function packRow(patch: FactoryPreset): PatchRow<PresetPatch> {
 
 /** A preset inside its instrument's pack: it stands under its direction there, and the footer says what kind of preset it is. */
 function directionRow(patch: FactoryPreset): PatchRow<PresetPatch> {
-  return { ...presetRow(patch), detail: CATEGORY_LABELS.get(patch.category), group: patch.direction }
+  return { ...presetRow(patch), detail: CATEGORY_LABELS.get(patch.category), groupId: patch.direction }
 }
 
 /** Which presets or chains a list holds: every one, the bank's own, or one pack's by its id. */
