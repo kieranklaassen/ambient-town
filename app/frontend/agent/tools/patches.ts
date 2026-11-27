@@ -276,7 +276,7 @@ const SAVE_COMMON = {
 }
 
 /** What one answer holds of a list, in characters: under what the chat cuts a result at, which would end it in the middle of a row. */
-const ANSWER_CHARS = 44_000
+const ANSWER_CHARS = 47_000
 
 function asMuchAsFits<T>(rows: readonly T[]): T[] {
   let room = ANSWER_CHARS

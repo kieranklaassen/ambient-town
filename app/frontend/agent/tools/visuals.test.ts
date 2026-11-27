@@ -141,7 +141,7 @@ describe('list_visual_styles', () => {
     expect(folded.bends.map((bend: Row) => bend.id)).toContain('mirror')
 
     const within = await call(host, 'list_visual_styles', { query: 'tunnel', group: 'worlds' })
-    expect(within.styles.map((style: Row) => style.id)).toEqual(['light-tunnel'])
+    expect(within.styles.map((style: Row) => style.id)).toEqual(['light-tunnel', 'toy-railway'])
 
     // The styles of all the groups by name alone, which is what a whole list weighs.
     const whole = await call(host, 'list_visual_styles')
