@@ -38,14 +38,18 @@ import {
   VISUAL_SOURCES,
   VISUAL_STYLES,
   type VisualSet,
+  type VisualLook,
   visualsFromJson,
   visualStyle,
 } from '@kieranklaassen/live-mix/visuals'
 
+import { MadeLibrary } from '@/pages/live/made-library'
 import { PerformRig, soundTrack } from '@/pages/live/perform'
 import { performPicture, pictureWords } from '@/pages/live/perform-picture'
 import VisualBrowser, { followInfo, visualWhere } from '@/pages/live/visual-browser'
 import { VISUAL_DRAG_MIME, type VisualDragPayload } from '@/pages/live/visual-drag'
+import { pickPrefs } from '@/pages/live/pick-prefs'
+import { useVisualLooks } from '@/pages/live/use-visual-looks'
 import { laidPedals, type PedalDevice } from '@/pages/live/visual-pedals'
 import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
 
@@ -123,10 +127,14 @@ interface HarnessProps {
   /** What the performance is doing to the picture now, in a sentence; none while it does nothing. */
   performSays?: string | null
   onDragChange?: (dragged: VisualDragPayload | null) => void
+  /** What the browser keeps of what was made. */
+  made?: MadeLibrary
 }
 
+const NOTHING_MADE = new MadeLibrary(null)
+
 /** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
-function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, effects = NO_EFFECTS, performSays = null, onDragChange }: HarnessProps) {
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, effects = NO_EFFECTS, performSays = null, onDragChange, made = NOTHING_MADE }: HarnessProps) {
   const set = useSyncExternalStore(store.subscribe, () => store.visuals)
   const [selectedId, select] = useState<string | null>(selectedAtFirst)
   const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
@@ -140,6 +148,7 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
   const [perform, setPerform] = useState(true)
   const [pickedPedal, pickPedal] = useState<string | null>(null)
   const edits = useMemo(() => visualEdits(store), [store])
+  const looks = useVisualLooks(made)
   const control: VisualsControl = {
     ...edits,
     set,
@@ -176,6 +185,7 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
   return (
     <VisualBrowser
       control={control}
+      looks={looks}
       picture={<div data-testid="picture" />}
       sync={<div data-testid="sync-strip" />}
       strokeName={(id) => strokes[id] ?? null}
@@ -855,6 +865,168 @@ describe('Presets', () => {
     expect(menu().value).toBe('of-a-later-day')
     expect(store.visuals.list[0].preset).toBe('of-a-later-day')
     expectDescribed(container)
+  })
+})
+
+describe('Looks', () => {
+  const menu = () => screen.getByTestId('visual-preset') as HTMLSelectElement
+  const previous = () => screen.getByTestId('visual-preset-previous') as HTMLButtonElement
+  const randomize = () => screen.getByTestId('visual-randomize')
+  const save = () => screen.getByTestId('visual-save') as HTMLButtonElement
+  const star = () => screen.getByTestId('visual-star')
+  const groupsIn = () => [...menu().querySelectorAll('optgroup')].map((group) => group.label)
+  const copper = (light = 0.4): VisualLook => ({ variation: 1, size: 0.2, world: { light } })
+
+  afterEach(() => {
+    for (const key of pickPrefs().getSnapshot().starred) pickPrefs().setStarred(key, false)
+  })
+
+  it('makes a new look of the style that is tried, again and again, and goes back to the one before', async () => {
+    const { container, kept, store } = draw()
+    fireEvent.click(styleRow('melt'))
+    expect(save().disabled).toBe(true)
+    fireEvent.click(randomize())
+    expect(randomize().textContent).toBe('Making')
+    await waitFor(() => expect(kept.now.tried?.look).toBeDefined())
+    const first = kept.now.tried!.look!
+    expect(screen.getByTestId('visual-shows').textContent).toBe(`Trying: Melt: ${first.called}`)
+    expect(groupsIn()).toContain('Just made')
+    expect(save().disabled).toBe(false)
+    expectDescribed(container)
+    fireEvent.click(randomize())
+    await waitFor(() => expect(kept.now.tried?.look).not.toBe(first))
+    fireEvent.click(previous())
+    expect(kept.now.tried?.look).toBe(first)
+    fireEvent.click(screen.getByTestId('visual-add'))
+    await waitFor(() => expect(store.visuals.list).toHaveLength(1))
+    expect(store.visuals.list[0]).toMatchObject({ kind: 'melt', called: first.called, variation: first.variation })
+    expect(store.visuals.list[0].world).toBeDefined()
+  })
+
+  it('shows a style by chance in a look by chance while nothing is picked', async () => {
+    const { kept, container } = draw()
+    expectDescribed(container)
+    fireEvent.click(screen.getByTestId('visual-surprise'))
+    await waitFor(() => expect(kept.now.tried?.look).toBeDefined(), { timeout: 5000 })
+    expect(visualStyle(kept.now.tried!.kind)).toBeTruthy()
+  })
+
+  it('leaves another row that was picked meanwhile as it is', async () => {
+    const { kept } = draw()
+    fireEvent.click(styleRow('melt'))
+    fireEvent.click(randomize())
+    fireEvent.click(styleRow('dot-wall'))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    })
+    expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 })
+  })
+
+  it('saves what is shown under a name, and lists it under Yours and in the menu', async () => {
+    const made = new MadeLibrary(null)
+    const { container, kept } = draw(undefined, { made })
+    fireEvent.click(styleRow('melt'))
+    fireEvent.click(randomize())
+    await waitFor(() => expect(kept.now.tried?.look).toBeDefined())
+    fireEvent.click(save())
+    const field = screen.getByTestId('visual-save-name') as HTMLInputElement
+    expect(field.value).toBe(kept.now.tried!.look!.called)
+    expectDescribed(container)
+    fireEvent.change(field, { target: { value: 'Copper dusk' } })
+    fireEvent.click(screen.getByTestId('visual-save-action'))
+    const [look] = made.snapshot.looks
+    expect(look).toMatchObject({ kind: 'melt', name: 'Copper dusk' })
+    expect(save().textContent).toBe('Saved')
+    expect(groupsIn()).toContain('Yours')
+    expect(menu().value).toBe(`visual-look:${look.id}`)
+    expect(screen.getByTestId('visual-shows').textContent).toBe('Trying: Melt: Copper dusk')
+    const row = styleRow(`visual-look:${look.id}`)
+    expect(row.textContent).toContain('Copper dusk')
+    expectDescribed(container)
+    fireEvent.click(screen.getByTestId('visual-look-delete'))
+    expect(made.snapshot.looks).toEqual([])
+    expect(kept.now.tried?.look?.called).toBe('Copper dusk')
+  })
+
+  it('stars a look that is not saved by saving it first, and lists what is starred at the top', async () => {
+    const made = new MadeLibrary(null)
+    const { container, kept } = draw(undefined, { made })
+    fireEvent.click(styleRow('melt'))
+    fireEvent.click(star())
+    expect(styleRows()[0].getAttribute('data-row-key')).toBe('starred:melt')
+    fireEvent.click(randomize())
+    await waitFor(() => expect(kept.now.tried?.look).toBeDefined())
+    fireEvent.click(star())
+    const [look] = made.snapshot.looks
+    expect(look.name).toBe(kept.now.tried!.look!.called)
+    expect(pickPrefs().getSnapshot().starred.has(`visual-look:${look.id}`)).toBe(true)
+    expect(styleRows().map((row) => row.getAttribute('data-row-key')).slice(0, 3)).toEqual(['starred:melt', `starred:visual-look:${look.id}`, `visual-look:${look.id}`])
+    expectDescribed(container)
+    // A look that is deleted takes its star with it.
+    act(() => void made.removeLook(look.id))
+    expect(pickPrefs().getSnapshot().starred.has(`visual-look:${look.id}`)).toBe(false)
+  })
+
+  it('stars a preset from the bar and a style from its row, and a starred preset is tried from the top of the list', async () => {
+    const presets = await loadVisualPresets('melt')
+    const { kept } = draw()
+    fireEvent.click(styleRow('melt'))
+    await waitFor(() => expect(menu().options.length).toBeGreaterThan(1))
+    fireEvent.change(menu(), { target: { value: presets[2].id } })
+    fireEvent.click(star())
+    expect(pickPrefs().getSnapshot().starred.has(`visual-preset:melt/${presets[2].id}`)).toBe(true)
+    expect(optionsOf(menu())).toContain(`${presets[2].name} ★`)
+    fireEvent.click(styleRow('dot-wall'))
+    await waitFor(() => expect(styleRow(`starred:melt/${presets[2].id}`)).toBeTruthy())
+    fireEvent.click(styleRow(`starred:melt/${presets[2].id}`))
+    expect(kept.now.tried).toEqual({ kind: 'melt', variation: presets[2].variation, preset: presets[2].id })
+  })
+
+  it('finds a saved look by its name and its style, and adds and carries it', async () => {
+    const made = new MadeLibrary(null)
+    const look = made.saveLook('melt', 'Copper dusk', copper())
+    const { store, container } = draw(undefined, { made })
+    fireEvent.change(screen.getByTestId('visual-filter'), { target: { value: 'copper' } })
+    const row = styleRow(`visual-look:${look.id}`)
+    expect(row.textContent).toContain('Melt')
+    expectDescribed(container)
+    const { dataTransfer, payload } = carry()
+    fireEvent.dragStart(row, { dataTransfer })
+    expect(payload()).toEqual({ kind: 'melt', variation: 1, look: look.look, name: 'Melt: Copper dusk' })
+    fireEvent.doubleClick(styleRow(`visual-look:${look.id}`))
+    await waitFor(() => expect(store.visuals.list).toHaveLength(1))
+    expect(store.visuals.list[0]).toMatchObject({ kind: 'melt', variation: 1, called: 'Copper dusk' })
+    expect(store.visuals.list[0].knobs.size.value).toBe(0.2)
+  })
+
+  it('randomizes a visual the piece has in one step, and saves and names it', async () => {
+    const made = new MadeLibrary(null)
+    const set = pieceOf({ kind: 'melt' })
+    const { container, store } = draw(set, { made, selectedId: set.list[0].id })
+    fireEvent.click(randomize())
+    await waitFor(() => expect(store.visuals.list[0].world).toBeDefined())
+    expect(store.labels).toHaveLength(1)
+    expect(store.labels[0]).toMatch(/^Randomize /)
+    expect(store.visuals.list[0].knobs.level).toEqual(set.list[0].knobs.level)
+    expectDescribed(container)
+    fireEvent.click(save())
+    fireEvent.change(screen.getByTestId('visual-save-name'), { target: { value: 'Mine' } })
+    fireEvent.click(screen.getByTestId('visual-save-action'))
+    expect(store.visuals.list[0].called).toBe('Mine')
+    expect(made.snapshot.looks[0].name).toBe('Mine')
+    expect(store.labels).toHaveLength(2)
+  })
+
+  it('names a look this browser does not keep as the piece has it, and leaves a bend without the cells', async () => {
+    const edit = addVisual(emptyVisualSet(), 'melt', {}, 0, { ...copper(0.37), called: 'From elsewhere' })
+    const { container } = draw(edit.set, { selectedId: edit.visual!.id })
+    await waitFor(() => expect(menu().options.length).toBeGreaterThan(2))
+    expect(menu().selectedOptions[0].textContent).toBe('From elsewhere')
+    expectDescribed(container)
+    cleanup()
+    const bend = pieceOf({ kind: 'trails' })
+    draw(bend, { selectedId: bend.list[0].id })
+    expect(screen.queryByTestId('visual-look')).toBeNull()
   })
 })
 

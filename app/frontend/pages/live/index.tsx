@@ -382,10 +382,11 @@ import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
+import { useVisualLooks } from './use-visual-looks'
 import VisualBrowser from './visual-browser'
 import type { VisualDragPayload } from './visual-drag'
 import VisualPicture from './visual-picture'
-import { withPreset } from './visual-presets'
+import { withWorn } from './visual-presets'
 import VisualSyncStrip from './visual-sync-strip'
 import type { TimelineVisuals } from './visuals-control'
 import { useSketchFill } from './use-sketch-fill'
@@ -784,6 +785,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     useCallback((listener: () => void) => made.onChange(listener), [made]),
     () => made.snapshot,
   )
+  const visualLooks = useVisualLooks(made)
   const madeSamples = useMemo(() => madeLibrary.sounds.map(madeSampleItem), [madeLibrary.sounds])
   const [browserView, setBrowserView] = useState<BrowserView>(() =>
     initialBrowserView(samples, FACTORY_SAMPLE_ITEMS),
@@ -1812,7 +1814,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           visualControl.select(payload.visualId)
           return
         }
-        withPreset(payload.kind, payload.preset, payload.variation, (preset) => {
+        withWorn(payload, (preset) => {
           const made = visualControl.add(payload.kind, strokeId === null ? {} : { stroke: strokeId }, payload.variation, preset)
           if (made) visualControl.select(made.id)
         })
@@ -8338,6 +8340,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           visuals={
             <VisualBrowser
               control={visualControl}
+              looks={visualLooks}
               picture={
                 <VisualPicture
                   frameAt={visuals.frameAt}

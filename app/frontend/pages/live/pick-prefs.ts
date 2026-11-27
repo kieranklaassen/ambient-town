@@ -13,7 +13,9 @@ import { effectPresetName } from './made-library'
 // `sound:<id>` for a factory sound, `chain:<id>` for a factory chain and
 // `sample:<id>` for a sample to paint with. A file from a local folder is
 // given a new id on every visit (a negative one), so it goes by its name:
-// `sample:local:<name>`.
+// `sample:local:<name>`. A visual style or a bend is `visual:<id>`, a preset
+// of a style `visual-preset:<style>/<preset>` and a look the person saved
+// `visual-look:<id>` (`visual-looks.ts`).
 //
 // A device that was renamed keeps its stars: a key read from storage is moved
 // on to the device's id of today, and written back under it with the next

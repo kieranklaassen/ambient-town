@@ -248,6 +248,11 @@ const VISUALS = {
   get_visual_sync: HERE,
   add_visual: HERE,
   update_visual: HERE,
+  // The saved looks and the ones just made are this browser's own, and putting one on a visual is an edit like any other.
+  randomize_visual: HERE,
+  list_visual_looks: HERE,
+  save_visual_look: HERE,
+  delete_visual_look: HERE,
   remove_visual: HERE,
   set_visual_look: HERE,
   show_visuals: HERE,

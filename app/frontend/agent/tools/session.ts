@@ -2,6 +2,7 @@
 // layout of the page, saving, and the sessions saved to the account.
 
 import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+import { isVisualKind, loadVisualPresets, paints } from '@kieranklaassen/live-mix/visuals'
 
 import { chordNames } from '@/audio/chords'
 import { currentPickKey } from '@/audio/device-ids'
@@ -16,6 +17,7 @@ import { APP_PERMISSIONS, appPermissionDeed, appPrivacyOffersReopen, type AppPer
 import { appCopyName, appUpdateUnderWay, type AppUpdateStatus } from '@/pages/live/app-update'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { presetKey } from '@/pages/live/pick-prefs'
+import { visualPresetKey } from '@/pages/live/visual-looks'
 import { PREVIEW_VOLUME_MAX_DB, PREVIEW_VOLUME_MIN_DB } from '@/pages/live/preview-volume'
 import { SESSION_NAME_LENGTH, type SavedBy, type SavedSummary } from '@/pages/live/saved-sessions'
 import type { AccountKeyStatus } from '@/pages/live/use-account-key'
@@ -705,10 +707,10 @@ export function describeState(host: AgentHost) {
 }
 
 const PICK_KEY_FORMS =
-  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for a preset of a device, one it came with or one the person saved for it, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit)'
+  '"device:<deviceId>" for an effect or an instrument, "preset:<deviceId>:<preset name>" for a preset of a device, one it came with or one the person saved for it, "sound:<patchId>" for a preset of the browser\'s Presets list, "chain:<patchId>" for a chain, "sample:<soundId>" for a sample of the browser (a local file is "sample:local:<file name>", since its id is new on every visit), "visual:<kind>" for a visual style or a bend (list_visual_styles), "visual-preset:<kind>/<preset>" for a preset of a visual style (list_visual_presets), "visual-look:<look>" for a look of one the person saved (list_visual_looks)'
 
 /** Refuses a key that names nothing in the app, so a star never points at something that is not there. */
-function checkPickKey(host: AgentHost, key: string): void {
+async function checkPickKey(host: AgentHost, key: string): Promise<void> {
   const [kind, ...rest] = key.split(':')
   const id = rest.join(':')
   if (kind === 'device' && id) {
@@ -733,6 +735,14 @@ function checkPickKey(host: AgentHost, key: string): void {
     if (id !== String(sound.id)) fail(`"${key}" is not the key of a sample: sound ${sound.id} is "sample:${sound.id}".`)
   } else if (kind === 'sample' && id.startsWith('local:') && id.length > 'local:'.length) {
     // A local file is starred under its name; whether the folder is open now does not matter to the star.
+  } else if (kind === 'visual' && id) {
+    if (!isVisualKind(id)) fail(`"${id}" is no visual style or bend (list_visual_styles).`)
+  } else if (kind === 'visual-preset' && id) {
+    const [style, preset] = id.split('/')
+    const presets = paints(style) ? await loadVisualPresets(style).catch(() => fail('The presets could not be fetched: try again in a few seconds.')) : []
+    if (!presets.some((entry) => key === visualPresetKey(style, entry.id) && entry.id === preset)) fail(`"${key}" names no preset of a visual style (list_visual_presets).`)
+  } else if (kind === 'visual-look' && id) {
+    if (!host.made.look(id)) fail(`"${id}" is no look the person saved (list_visual_looks).`)
   } else {
     fail(`"${key}" is not a key. A key is ${PICK_KEY_FORMS}.`)
   }
@@ -971,7 +981,7 @@ export const sessionTools: AgentTool[] = [
     name: 'set_starred',
     title: 'Star something, or take its star off',
     description:
-      `Puts a star on an effect, an instrument, a preset, a chain or a sample, or takes it off: the star of its row in a picker or in the browser's lists. Starred things show under the Starred chip. It changes nothing in the music. A key is ${PICK_KEY_FORMS}. Returns what is starred now.`,
+      `Puts a star on an effect, an instrument, a preset, a chain, a sample, or a visual style, a preset or a saved look of one, or takes it off: the star of its row in a picker or in the browser's lists. Starred things show under the Starred chip, and starred visuals lead the Styles part of the Visuals tab. It changes nothing in the music. A key is ${PICK_KEY_FORMS}. Returns what is starred now.`,
     area: 'session',
     input: object(
       {
@@ -984,7 +994,7 @@ export const sessionTools: AgentTool[] = [
       // A device named by an id it had before it was renamed is starred under the id of today, where its rows look.
       const key = currentPickKey(args.key)
       // A star can always be taken off, even from something that has since gone.
-      if (args.on) checkPickKey(host, key)
+      if (args.on) await checkPickKey(host, key)
       host.picks.setStarred(key, args.on)
       await host.settle()
       return describePicks(host)

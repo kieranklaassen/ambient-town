@@ -24,6 +24,7 @@ import {
   VISUAL_PEDALS_MAX,
   visualById,
   visualLabel,
+  type VisualLook,
   type VisualPedal,
   type VisualPlace,
   type VisualPreset,
@@ -33,6 +34,7 @@ import {
 } from '@kieranklaassen/live-mix/visuals'
 
 import type { VisualDragPayload } from './visual-drag'
+import { freshLooks, namedLook, withRandomLook, type MadeVisualLook } from './visual-looks'
 import type { LaidPedal, PedalDevice } from './visual-pedals'
 
 /** Where the visuals are kept: the arrangement, or a stand-in for it in a test. */
@@ -45,8 +47,8 @@ export interface VisualsStore {
 
 /** The edits of a piece's visuals. Each is one undo step; a drag or a turn between `beginGesture` and `endGesture` is one too. */
 export interface VisualEdits {
-  /** A new visual of a kind, in a preset of it or as it draws itself: in the Visuals section for the whole piece, at a place there, or linked to a stroke. Null where the piece has all it can hold, or there is no such kind. */
-  add(kind: string, place?: VisualPlace, variation?: 0 | 1, preset?: VisualPreset | null): Visual | null
+  /** A new visual of a kind, in a preset or a look of it or as it draws itself: in the Visuals section for the whole piece, at a place there, or linked to a stroke. Null where the piece has all it can hold, or there is no such kind. */
+  add(kind: string, place?: VisualPlace, variation?: 0 | 1, preset?: VisualPreset | VisualLook | null): Visual | null
   /** Puts a visual in the Visuals section at a row and a stretch; whatever is left out stays. A linked one lets go of its stroke. */
   place(id: string, place: { lane?: number; beat?: number; beats?: number | null }): void
   /** Links a visual to a stroke: it shows while that stroke sounds. */
@@ -54,8 +56,12 @@ export interface VisualEdits {
   remove(id: string): void
   setKnob(id: string, knob: string, next: { value?: number; follows?: VisualSource | null }): void
   setVariation(id: string, variation: 0 | 1): void
-  /** Draws a visual in a preset of its style, with the knobs where the preset has them; null draws it as the style draws itself. */
-  setPreset(id: string, preset: VisualPreset | null): void
+  /** Draws a visual in a preset or a look of its style, with the knobs where the preset has them; null draws it as the style draws itself. */
+  setPreset(id: string, preset: VisualPreset | VisualLook | null): void
+  /** Draws a visual in a look made by chance, with the knobs the person turned left where they are (`visual-looks.ts`). */
+  setRandomLook(id: string, look: VisualLook, saved: readonly MadeVisualLook[]): void
+  /** Says a visual is in a look under its name: what it shows and its knobs stay. */
+  nameLook(id: string, look: VisualLook): void
   setKind(id: string, kind: string): void
   setPalette(palette: string): void
   setGrain(grain: number): void
@@ -75,12 +81,14 @@ export interface VisualEdits {
   endGesture(): void
 }
 
-/** A style, in a preset of it or as it draws itself, or a bend being looked at in the browser before it is added: the picture shows it alone. */
+/** A style, in a preset or a look of it or as it draws itself, or a bend being looked at in the browser before it is added: the picture shows it alone. */
 export interface TriedVisual {
   kind: string
   variation: 0 | 1
   /** The preset, by its id; left out, the style as it draws itself. */
   preset?: string
+  /** The look it is drawn in, where it is no preset's. */
+  look?: VisualLook
 }
 
 export interface VisualsControl extends VisualEdits {
@@ -162,6 +170,9 @@ export function visualEdits(store: VisualsStore): VisualEdits {
     setKnob: (id, knob, next) => store.setVisuals(setVisualKnob(store.visuals, id, knob, next), `Change ${named(id)}`),
     setVariation: (id, variation) => store.setVisuals(setVisualVariation(store.visuals, id, variation), `Change ${named(id)}`),
     setPreset: (id, preset) => store.setVisuals(setVisualPreset(store.visuals, id, preset), `Change ${named(id)}`),
+    setRandomLook: (id, look, saved) =>
+      store.setVisuals(withRandomLook(store.visuals, id, look, freshLooks().getSnapshot(), saved), `Randomize ${named(id)}`),
+    nameLook: (id, look) => store.setVisuals(namedLook(store.visuals, id, look), `Save ${named(id)}`),
     setKind: (id, kind) => store.setVisuals(setVisualKind(store.visuals, id, kind), `Change ${named(id)}`),
     setPalette: (palette) => store.setVisuals(setVisualPalette(store.visuals, palette), 'Change palette'),
     setGrain: (grain) => store.setVisuals(setVisualGrain(store.visuals, grain), 'Change grain'),

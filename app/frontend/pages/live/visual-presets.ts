@@ -11,6 +11,7 @@ import {
   presetName,
   visualPresetNow,
   visualPresetsNow,
+  type VisualLook,
   type VisualPreset,
   type VisualPresetWords,
 } from '@kieranklaassen/live-mix/visuals'
@@ -42,6 +43,15 @@ export function withPreset(kind: string, id: string | null | undefined, variatio
     (presets) => then(presets.find((preset) => preset.id === id) ?? null),
     () => then(presetToCome(id, variation)),
   )
+}
+
+/** The same for what is drawn in a look of its own (`visual-looks.ts`), which needs no fetching: the look itself. */
+export function withWorn(
+  worn: { kind: string; variation: 0 | 1; preset?: string | null; look?: VisualLook | null },
+  then: (worn: VisualPreset | VisualLook | null) => void,
+): void {
+  if (worn.look) then(worn.look)
+  else withPreset(worn.kind, worn.preset, worn.variation, then)
 }
 
 /** The presets of a style; null while they are fetched, and none for a kind that has none. */

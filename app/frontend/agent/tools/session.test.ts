@@ -1,3 +1,4 @@
+import { loadVisualPresets } from '@kieranklaassen/live-mix/visuals'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CHAINS, PRESETS } from '@/audio/factory'
@@ -831,6 +832,19 @@ describe('get_picks and set_starred', () => {
     }
     expect(await refusal(host, 'set_starred', { key: `sound:${chain}`, on: true })).toBe(`"${chain}" is a chain, not a preset.`)
     expect(await refusal(host, 'set_starred', { key: 'sample:local:', on: true })).toMatch(/is not a key/)
+  })
+
+  it('star a visual style, a bend, a preset of a style and a saved look', async () => {
+    const host = createTestHost()
+    const [preset] = await loadVisualPresets('melt')
+    const look = host.made.saveLook('melt', 'Copper dusk', { variation: 0, world: { light: 0.4 } })
+    for (const key of ['visual:melt', 'visual:trails', `visual-preset:melt/${preset.id}`, `visual-look:${look.id}`]) {
+      expect((await call(host, 'set_starred', { key, on: true })).starred).toContain(key)
+    }
+    expect(await refusal(host, 'set_starred', { key: 'visual:nope', on: true })).toMatch(/no visual style or bend/)
+    expect(await refusal(host, 'set_starred', { key: 'visual-preset:melt/nope', on: true })).toMatch(/names no preset of a visual style/)
+    expect(await refusal(host, 'set_starred', { key: 'visual-preset:trails/nope', on: true })).toMatch(/names no preset of a visual style/)
+    expect(await refusal(host, 'set_starred', { key: 'visual-look:look-nope', on: true })).toMatch(/no look the person saved/)
   })
 
   it('refuse a sample\'s number written another way than its row has it, where the star went on nothing', async () => {

@@ -161,6 +161,8 @@ interface PickerPanelProps {
   width: number
   height: number
   align?: 'start' | 'end'
+  /** What it stands on: the bar its cell is in, or the cell itself, for a cell of a pane as high as the window. */
+  over?: 'bar' | 'cell'
   /** The search field: focused on open, and where typing anywhere in the panel lands. */
   searchRef: RefObject<HTMLInputElement | null>
   /** A character typed with the focus elsewhere in the panel: it goes on the end of the query. */
@@ -196,6 +198,7 @@ export function PickerPanel({
   width,
   height,
   align = 'start',
+  over = 'bar',
   searchRef,
   onType,
   onMove,
@@ -249,7 +252,7 @@ export function PickerPanel({
       stood ||= drawn
       // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
       const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
-      const bar = anchor.closest<HTMLElement>('.workstation-region') ?? anchor
+      const bar = (over === 'bar' ? anchor.closest<HTMLElement>('.workstation-region') : null) ?? anchor
       const cell = anchor.getBoundingClientRect()
       const next = pickerPlace({
         anchor: { left: cell.left, right: cell.right },
@@ -290,7 +293,7 @@ export function PickerPanel({
       order?.disconnect()
       if (gone !== null) window.clearTimeout(gone)
     }
-  }, [open, anchorRef, aimedAt, width, height, align])
+  }, [open, anchorRef, aimedAt, width, height, align, over])
 
   const shown = place !== null
 

@@ -20,6 +20,7 @@ import {
   VISUAL_STYLES,
 } from '@kieranklaassen/live-mix/visuals'
 
+import { agentTool } from './index'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
 import { PERFORM_AT_REST, PERFORM_NOT_COUNTED, PERFORM_OFF, VISUALS_NOT_DRAWN, visualTools } from './visuals'
@@ -1016,5 +1017,61 @@ describe('presets', () => {
     host.arrangement.setVisuals(setVisualKind(now, now.list[0].id, 'dot-wall'), 'Change')
     expect(await asked).toMatch(/became Dot wall meanwhile/)
     expect(stored(host).list[0]).not.toHaveProperty('preset')
+  })
+})
+
+describe('looks of a style that are no preset\'s', () => {
+  it('randomizes a visual in one step, each time as another variation of the same thing, and goes back by id', async () => {
+    const host = await drawn('melt')
+    const [preset] = await loadVisualPresets('melt')
+    await call(host, 'update_visual', { visual: 1, preset: preset.id, knobs: [{ knob: 'level', value: 0.4 }] })
+    const before = stored(host)
+    const first = await call(host, 'randomize_visual', { visual: 1 })
+    expect(first.visuals[0].preset).toBeUndefined()
+    expect(first.visuals[0].look).toMatchObject({ name: first.name, id: first.look, saved: false })
+    expect(first.visuals[0].knobs.level).toEqual({ value: 0.4 })
+    host.arrangement.undo()
+    expect(stored(host)).toEqual(before)
+    host.arrangement.redo()
+    const second = await call(host, 'randomize_visual', { visual: 1 })
+    expect(second.look).not.toBe(first.look)
+    expect((await call(host, 'list_visual_looks', { kind: 'melt' })).justMade.map((made: Row) => made.look)).toEqual(expect.arrayContaining([first.look, second.look]))
+    const back = await call(host, 'update_visual', { visual: 1, look: first.look })
+    expect(back.visuals[0].look).toMatchObject({ id: first.look })
+    expect(await refusal(await drawn('trails'), 'randomize_visual', { visual: 1 })).toMatch(/only a style can be randomized/)
+  })
+
+  it('saves what a visual is drawn in, lists it, adds another in it and deletes it', async () => {
+    const host = await drawn('melt')
+    await call(host, 'randomize_visual', { visual: 1 })
+    const kept = await call(host, 'save_visual_look', { visual: 1, name: 'Copper dusk', star: true })
+    expect(kept).toMatchObject({ kind: 'melt', name: 'Copper dusk', starred: true })
+    expect(stored(host).list[0].called).toBe('Copper dusk')
+    const { saved } = await call(host, 'list_visual_looks')
+    expect(saved).toEqual([{ look: kept.look, kind: 'melt', name: 'Copper dusk', variation: kept.variation, what: kept.what, starred: true }])
+    const added = await call(host, 'add_visual', { kind: 'melt', look: kept.look })
+    expect(added.visuals[1].look).toMatchObject({ id: kept.look, name: 'Copper dusk', saved: true })
+    expect(await refusal(host, 'add_visual', { kind: 'dot-screen', look: kept.look })).toMatch(/a look is one style's/)
+    expect(await refusal(host, 'update_visual', { visual: 1, look: kept.look, preset: 'none' })).toMatch(/preset or look, not both/)
+    expect(await refusal(host, 'update_visual', { visual: 1, look: 'look-nope' })).toMatch(/There is no look/)
+    expect(agentTool('delete_visual_look')?.consequential).toBe(true)
+    expect(await call(host, 'delete_visual_look', { look: kept.look })).toMatchObject({ deleted: 'Copper dusk', left: 0 })
+    expect(host.picks.getSnapshot().starred.size).toBe(0)
+    expect((await call(host, 'get_visuals')).visuals[1].look).toMatchObject({ name: 'Copper dusk', saved: false })
+  })
+
+  it('saves a preset with the knobs turned on it, and a look made in this visit by its id', async () => {
+    const host = await drawn('melt')
+    const [preset] = await loadVisualPresets('melt')
+    await call(host, 'update_visual', { visual: 1, preset: preset.id, knobs: [{ knob: 'size', value: 0.91, follows: 'none' }] })
+    const kept = await call(host, 'save_visual_look', { visual: 1 })
+    expect(kept.name).toBe(preset.name)
+    expect(host.made.look(kept.look)!.look).toMatchObject({ variation: preset.variation, size: 0.91 })
+    const made = await call(host, 'randomize_visual', { visual: 1 })
+    const other = await call(host, 'save_visual_look', { look: made.look })
+    expect(other.name).toBe(made.name)
+    expect(await refusal(host, 'save_visual_look', { look: other.look })).toMatch(/saved already/)
+    expect(await refusal(host, 'save_visual_look', {})).toMatch(/one of them/)
+    expect((await call(host, 'list_visual_looks', { kind: 'melt' })).justMade.map((entry: Row) => entry.look)).not.toContain(made.look)
   })
 })

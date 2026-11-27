@@ -18,6 +18,7 @@ import {
 } from '@/audio/made-sounds'
 
 import type { FactorySampleItem } from './sample-browser'
+import { freeLookName, madeVisualLook, sameLookName, type MadeVisualLook } from './visual-looks'
 
 export const MADE_LIBRARY_KEY = 'ambient-live.made'
 export const MADE_LIBRARY_VERSION = 1
@@ -28,6 +29,9 @@ export const MADE_LIBRARY_VERSION = 1
  */
 export const MADE_INSTRUMENTS_KEY = 'ambient-live.instruments'
 export const MADE_INSTRUMENTS_VERSION = 1
+/** Where the saved looks of visual styles are kept: a key of their own, for the same reason. */
+export const MADE_LOOKS_KEY = 'ambient-live.visual-looks'
+export const MADE_LOOKS_VERSION = 1
 
 /** A made instrument preset: an instrument with its effects. */
 export type MadePreset = PresetPatch
@@ -58,9 +62,11 @@ export interface MadeLibrarySnapshot {
   effects: readonly MadeEffectPreset[]
   /** Made instruments (`audio/made-instruments.ts`), in the order they were made. */
   instruments: readonly MadeInstrument[]
+  /** Saved looks of visual styles (`visual-looks.ts`), in the order they were saved. */
+  looks: readonly MadeVisualLook[]
 }
 
-const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [], effects: [], instruments: [] }
+const EMPTY: MadeLibrarySnapshot = { sounds: [], presets: [], chains: [], effects: [], instruments: [], looks: [] }
 
 /** The longest name a saved effect preset takes: a list shows it whole, a plate's preset cell cuts it short. */
 export const EFFECT_PRESET_NAME_MAX = 32
@@ -225,12 +231,26 @@ export function readMadeInstruments(storage: StorageLike | null): MadeInstrument
   }
 }
 
+/** The saved looks storage holds, each id once; none where there are none or they cannot be read. */
+export function readMadeLooks(storage: StorageLike | null): MadeVisualLook[] {
+  try {
+    const text = storage?.getItem(MADE_LOOKS_KEY)
+    if (!text) return []
+    const saved = JSON.parse(text) as Record<string, unknown>
+    if (saved?.version !== MADE_LOOKS_VERSION || !Array.isArray(saved.looks)) return []
+    const listed = saved.looks.map(madeVisualLook).filter((look): look is MadeVisualLook => look !== null)
+    return listed.filter((look, index) => listed.findIndex((entry) => entry.id === look.id) === index)
+  } catch {
+    return []
+  }
+}
+
 /** What storage holds, with anything this build cannot read left out. */
 export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapshot {
-  const instruments = readMadeInstruments(storage)
+  const apart = { instruments: readMadeInstruments(storage), looks: readMadeLooks(storage) }
   try {
     const saved = readSaved(storage)
-    if (!saved) return instruments.length > 0 ? { ...EMPTY, instruments } : EMPTY
+    if (!saved) return { ...EMPTY, ...apart }
     // What was made while a device went by another id names it by the id of today (`audio/device-ids.ts`),
     // and what was made while its numbers meant something else has them rewritten (`audio/device-versions.ts`).
     // Storage is left as it is until the next thing is kept or deleted here.
@@ -246,10 +266,10 @@ export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapsho
       ).map(currentPatch),
       // A library kept before effects could be saved has no such list.
       effects: onePerName(readList(saved.effects, isMadeEffectPreset).map(currentEffectPreset)),
-      instruments,
+      ...apart,
     }
   } catch {
-    return instruments.length > 0 ? { ...EMPTY, instruments } : EMPTY
+    return { ...EMPTY, ...apart }
   }
 }
 
@@ -485,7 +505,7 @@ export class MadeLibrary {
     const at = this.value.instruments.findIndex((entry) => entry.id === instrument.id)
     const instruments =
       at < 0 ? [...this.value.instruments, instrument] : this.value.instruments.map((entry, index) => (index === at ? instrument : entry))
-    this.commit({ ...this.value, instruments }, true)
+    this.commit({ ...this.value, instruments }, 'instruments')
   }
 
   /** Gives an instrument another name; false where there is no such instrument or the name is empty. */
@@ -514,21 +534,59 @@ export class MadeLibrary {
 
   removeInstrument(id: string): boolean {
     if (!this.instrument(id)) return false
-    this.commit({ ...this.value, instruments: this.value.instruments.filter((instrument) => instrument.id !== id) }, true)
+    this.commit({ ...this.value, instruments: this.value.instruments.filter((instrument) => instrument.id !== id) }, 'instruments')
     return true
   }
 
-  private commit(next: MadeLibrarySnapshot, instruments = false): void {
+  look(id: string): MadeVisualLook | undefined {
+    return this.value.looks.find((look) => look.id === id)
+  }
+
+  /** The saved look of a style that goes by this name. */
+  lookNamed(kind: string, name: string): MadeVisualLook | undefined {
+    return this.value.looks.find((look) => look.kind === kind && sameLookName(look.name, name))
+  }
+
+  /** Keeps a look of a style under a name, in the place of the one the style has under it. An empty name becomes a free one. */
+  saveLook(kind: string, name: string, look: MadeVisualLook['look']): MadeVisualLook {
+    const called = freeLookName([], kind, name)
+    const before = this.lookNamed(kind, called)
+    const kept: MadeVisualLook = {
+      id: before?.id ?? this.newLookId(),
+      kind,
+      name: before?.name ?? called,
+      look: { ...look, called: before?.name ?? called },
+    }
+    const looks = before ? this.value.looks.map((entry) => (entry === before ? kept : entry)) : [...this.value.looks, kept]
+    this.commit({ ...this.value, looks }, 'looks')
+    return kept
+  }
+
+  private newLookId(): string {
+    // A page over plain http on a local network has no randomUUID.
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `look-${crypto.randomUUID()}`
+    return `look-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  }
+
+  removeLook(id: string): boolean {
+    if (!this.look(id)) return false
+    this.commit({ ...this.value, looks: this.value.looks.filter((look) => look.id !== id) }, 'looks')
+    return true
+  }
+
+  private commit(next: MadeLibrarySnapshot, apart: 'instruments' | 'looks' | null = null): void {
     this.value = next
     try {
-      if (instruments) {
-        // Their own key, and only when they changed: the rest is not written again for them.
+      // What has a key of its own is written there, and only when it changed: the rest is not written again for it.
+      if (apart === 'instruments') {
         this.storage?.setItem(
           MADE_INSTRUMENTS_KEY,
           JSON.stringify({ version: MADE_INSTRUMENTS_VERSION, instruments: next.instruments }),
         )
+      } else if (apart === 'looks') {
+        this.storage?.setItem(MADE_LOOKS_KEY, JSON.stringify({ version: MADE_LOOKS_VERSION, looks: next.looks }))
       } else {
-        const { instruments: _instruments, ...rest } = next
+        const { instruments: _instruments, looks: _looks, ...rest } = next
         this.storage?.setItem(
           MADE_LIBRARY_KEY,
           JSON.stringify({ version: MADE_LIBRARY_VERSION, nextSampleId: this.nextId, ...rest }),
@@ -547,6 +605,8 @@ function samePreset(a: MadeEffectPreset, b: MadeEffectPreset): boolean {
   return a.deviceId === b.deviceId && sameEffectPresetName(a.name, b.name)
 }
 
+const OWN_KEYS: ReadonlySet<string> = new Set([MADE_LIBRARY_KEY, MADE_INSTRUMENTS_KEY, MADE_LOOKS_KEY])
+
 /** What tells of a write to storage from another tab: the window. */
 interface StorageEvents {
   addEventListener(type: 'storage', listener: (event: { key: string | null }) => void): void
@@ -562,7 +622,7 @@ interface StorageEvents {
  */
 export function followOtherTabs(made: MadeLibrary, events: StorageEvents): () => void {
   const heard = (event: { key: string | null }) => {
-    if (event.key === MADE_LIBRARY_KEY || event.key === MADE_INSTRUMENTS_KEY || event.key === null) made.reload()
+    if (event.key === null || OWN_KEYS.has(event.key)) made.reload()
   }
   events.addEventListener('storage', heard)
   return () => events.removeEventListener('storage', heard)

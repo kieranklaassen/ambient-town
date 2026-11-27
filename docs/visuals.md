@@ -175,6 +175,45 @@ A visual keeps its preset by the id. What the world holds is the engine's
 own, loaded when that style's are first asked for, and the words of all of
 them are another, loaded with the first search.
 
+## Looks by chance, saved and starred
+
+A style is drawn as it draws itself, in one of its presets, or in a **look**
+that is no preset's: a world of its own with a name. A line of three cells
+under **Preset** makes and keeps looks, at the foot of Styles for the style
+that is tried, and in Piece for the visual that is picked.
+
+| Cell | What it does |
+|---|---|
+| **Randomize** | Makes a new look by chance, a variation of what is drawn: other numbers for its form, other colours, another pace. It is bred from the style's presets, drawn small at two moments and looked at before it shows, and one that comes out black, burnt out, flat or like what it came from is made again. It takes about a second. On a visual of the piece it is one undo step, and Level and the knobs the person turned stay |
+| **Save** | Keeps what is drawn, with Size, Glow and Colour where they stand, under a name. The name of a look of the same style puts it in that one's place. There is nothing to save while a style is tried as it draws itself or in one of its presets |
+| The star | Stars what is drawn: the style, the preset, or the saved look. A look that is not saved is saved first |
+
+Pressed again, Randomize makes another variation of the same thing and not of
+the last one, so the pictures do not wander off; a look that was saved is
+varied itself. The looks made in this visit (the last 24) stay in the Preset
+menu under **Just made**, and the cells beside it go through them. With
+nothing picked in Styles, **Randomize** at the foot picks a style by chance
+too.
+
+What is **Starred** and the looks that are **Yours** lead the list of Styles,
+each under a header that shows only when there is one. Every row ends in a
+star. A row of Yours has a cross that deletes the look for good, with its
+star; a visual that is drawn in it keeps it. The search finds saved looks by
+their name, their style and their colours.
+
+A visual carries its look **whole**, in the piece (below), so a piece opens
+the same in a browser that keeps none of them. Saved looks and stars are this
+browser's (`ambient-live.visual-looks`, and the stars where every list of the
+app keeps them): they are not in the account, and another machine has its
+own.
+
+What has been measured, in headless Chromium with software WebGL: of 318
+looks made by chance across the styles, 307 were kept at the first try and
+the rest were caught and made again; the checks let every one of 1,350
+presets through; the new shader of a look takes half a second in the middle
+case. Nobody has looked at all of them, and none was drawn on a real graphics
+card.
+
 ## Knobs, and what they follow
 
 Every style has the same four knobs:
@@ -440,6 +479,9 @@ In the arrangement's document, under `score.meta.visuals`:
   drawn as it draws itself; an older build keeps it and does the same.
 - `variation` is written only for b; a knob's `follows` only when it follows
   something.
+- A visual in a look has `world`, the look itself, and `called`, its name;
+  with them `preset` is the one it was made from. A build from before looks
+  drops both.
 - Every change is **one undo step** (`Arrangement.setVisuals`), and a drag or
   a turn of a knob is one step from press to release. A piece with no visuals
   and the first palette and grain keeps no entry at all, which is every piece
@@ -461,7 +503,7 @@ of its own, and the visual and the pedal that are picked are this visit's.
 
 ## The agent
 
-Eleven tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
+Fifteen tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
 page, through the same model, and each call that changes the piece is one
 undo step. A visual is named by its number, counted from the first from 1,
 as the Piece list shows it.
@@ -470,9 +512,13 @@ as the Piece list shows it.
 |---|---|
 | `list_visual_styles` | What there is to draw with: the styles by name (with what each draws and follows once `group` or `query` narrows them), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits |
 | `list_visual_presets` | The presets of a style (`kind`), or of every style that has the words of `query`, with what is seen in each |
-| `get_visuals` | The piece's visuals: palette, grain, each visual with its preset, where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here. `performed` is what the performance is doing to the picture now: each move with how far, how many of the whole-piece visuals show, and what took the sounds out (the Energy dial, a scene, a hand) |
-| `add_visual` | A new visual of a kind, in one of its presets or in none: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
-| `update_visual` | Another kind, variation or preset, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
+| `randomize_visual` | A new look of a visual by chance, in one step, as Randomize makes one |
+| `list_visual_looks` | The saved looks, and those made in this visit. `add_visual` and `update_visual` take one by its id as `look` |
+| `save_visual_look` | Keeps what a visual is drawn in, or a look made in this visit, under a name; `star` stars it too |
+| `delete_visual_look` | Deletes a saved look, for good |
+| `get_visuals` | The piece's visuals: palette, grain, each visual with its preset or its look, where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here. `performed` is what the performance is doing to the picture now: each move with how far, how many of the whole-piece visuals show, and what took the sounds out (the Energy dial, a scene, a hand) |
+| `add_visual` | A new visual of a kind, in one of its presets, in a look or in none: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
+| `update_visual` | Another kind, variation, preset or look, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
 | `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), whether the picture follows the performance (`perform`), and which visual is picked |
@@ -509,6 +555,7 @@ length is held to the end.
 | `app/frontend/pages/live/perform-picture.ts` | The performance as the picture follows it: the reading the desk is handed, and what it does to the picture in words, for the Follow cell and the agent |
 | `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |
 | `app/frontend/pages/live/visual-presets.ts` | The presets of a style and the words of all of them, as the tab loads them |
+| `app/frontend/pages/live/visual-looks.ts`, `use-visual-looks.ts`, `visual-look-cells.tsx` | Looks by chance and saved ones: what is made, named and put on a visual, the hook of the tab, and the cells under Preset. They are kept by `made-library.ts` |
 | `app/frontend/pages/live/visual-lane.tsx` | The Visuals section of the timeline |
 | `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |
 | `app/frontend/pages/live/use-visual-screen.ts`, `visual-screen.ts` | The picture in a window of its own: the window the page opened, the line it sends down, and where the window's page stands |
