@@ -1336,7 +1336,7 @@ function StylesPart({ control, looks, filter, onFilterChange, folded, onFold, on
               : `Stars ${row.name}, to find it again under Starred at the top of Styles. The star neither picks the row nor adds it.`
           }
         />
-        {row.look && <DeleteLookCell look={row.look} looks={looks} twoPresses={twoPresses} />}
+        {row.look && !row.id.startsWith('starred:') && <DeleteLookCell look={row.look} looks={looks} twoPresses={twoPresses} />}
       </li>
     )
   }

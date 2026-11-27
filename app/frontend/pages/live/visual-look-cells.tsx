@@ -23,7 +23,7 @@ import {
   type WornLook,
 } from './visual-looks'
 
-const PANEL = { width: 280, height: 120 } as const
+const PANEL = { width: 280, height: 96 } as const
 
 /** Two arrows that cross: what comes is another. */
 function RandomGlyph() {
@@ -218,7 +218,7 @@ function SaveLookPanel({ looks, kind, styleName, suggested, anchor, onClose, onS
       id={id}
       width={PANEL.width}
       height={PANEL.height}
-      align="end"
+      over="cell"
       searchRef={field}
       onType={(char) => setName((now) => (now + char).slice(0, LOOK_NAME_MAX))}
       onMove={() => {}}
