@@ -18,6 +18,7 @@ import {
   outputLatencySec,
   type Rgb,
   rgbOfHex,
+  strokeShape,
   visualById,
   visualPresetNow,
   VisualDesk,
@@ -39,6 +40,8 @@ import { ROOM_ROWS, type SampleRegion } from './timeline-model'
 import { steadily } from './steady-timer'
 import { useRenderCount } from './use-render-count'
 import { useVisualScreen, type VisualScreen } from './use-visual-screen'
+import { behindStrength, readBehind, storeBehind, type BehindSettings } from './visual-behind'
+import { VisualLive } from './visual-live'
 import { laidPedals, pedalDevices, type PedalSound } from './visual-pedals'
 import { presetToCome } from './visual-presets'
 import { PICTURE_SEC, VisualSync } from './visual-sync'
@@ -47,6 +50,9 @@ import { readStoredSwitch, storeSwitch } from './workstation-layout'
 
 /** Whether the timeline shows its Visuals section: kept in this browser. */
 export const VISUALS_SECTION_STORAGE_KEY = 'ambient-live.visuals-section'
+
+/** Whether the Visuals tab lists the styles as tiles: kept in this browser. */
+export const VISUALS_TILES_STORAGE_KEY = 'ambient-live.visuals-tiles'
 
 const BRUSHES = ['brush-1', 'brush-2', 'brush-3', 'brush-4', 'brush-5', 'brush-6'] as const
 
@@ -234,6 +240,27 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     [storage],
   )
   const [full, setFull] = useState(false)
+  // The picture behind the strokes, as the browser keeps it.
+  const [behind, setBehindState] = useState(() => readBehind(storage))
+  const behindNow = useRef(behind)
+  const setBehind = useCallback(
+    (next: Partial<BehindSettings>) => {
+      const made = { ...behindNow.current, ...next }
+      made.strength = behindStrength(made.strength)
+      behindNow.current = made
+      setBehindState(made)
+      storeBehind(storage, made)
+    },
+    [storage],
+  )
+  const [tiles, setTilesState] = useState(() => readStoredSwitch(storage, VISUALS_TILES_STORAGE_KEY) ?? true)
+  const setTiles = useCallback(
+    (on: boolean) => {
+      setTilesState(on)
+      storeSwitch(storage, VISUALS_TILES_STORAGE_KEY, on)
+    },
+    [storage],
+  )
   // Asked without making the rig, which makes a WebGL context: that waits until a picture is first shown.
   const [drawn, setDrawn] = useState(true)
   useEffect(() => {
@@ -277,13 +304,33 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     }
   }, [syncShown, started, engineRef, sync])
 
+  // What moves the picture now, for the meters and the knobs that show it: the frame a picture was last painted from.
+  const [liveNow] = useState(
+    () =>
+      new VisualLive(
+        (nowMs) => desk.frame(nowMs).signals,
+        () => {
+          const playheadSec = playheadNowRef.current(0)
+          const space = perform.snapshot.dials[SPACE_DIAL] ?? 0.5
+          return {
+            beat: playheadSec / BEAT_SEC,
+            strokeLevel: (id) => {
+              const stroke = now.current.followed.find((entry) => entry.id === id)
+              return stroke ? Math.min(1, stroke.gain * strokeShape(stroke, playheadSec, LOOP_LENGTH_SEC, space)) : 0
+            },
+          }
+        },
+      ),
+  )
+
   const pieceFrameAt = useCallback(
     (nowMs: number) => {
       const frame = desk.frame(nowMs)
       sync.told(frame.signals)
+      liveNow.told(frame.signals)
       return frame
     },
-    [desk, sync],
+    [desk, sync, liveNow],
   )
 
   // The pedals on the picture: the piece says which effect lies where, and the graph has the effect. The effects
@@ -325,13 +372,18 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       perform: performOn,
       setPerform,
       performSays,
+      behind,
+      setBehind,
+      tiles,
+      setTiles,
+      live: liveNow,
       effects,
       laid,
       pickedPedal: picked,
       pickPedal,
       drawn,
     }),
-    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, syncShown, setSyncShown, performOn, setPerform, performSays, effects, laid, picked, drawn],
+    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, syncShown, setSyncShown, performOn, setPerform, performSays, behind, setBehind, tiles, setTiles, liveNow, effects, laid, picked, drawn],
   )
 
   const triedRef = useRef(tried)
@@ -342,13 +394,14 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       // The piece's own frame is worked out either way: a style that is tried is shown with its signals.
       const frame = desk.frame(nowMs)
       sync.told(frame.signals)
+      liveNow.told(frame.signals)
       if (!looked) return frame
       // A preset that is still being fetched is drawn once it has come, and the style is not drawn without it meanwhile.
       const now = looked.preset === undefined ? null : visualPresetNow(looked.kind, looked.preset)
       const preset = looked.look ?? (now === undefined && looked.preset !== undefined ? presetToCome(looked.preset, looked.variation) : (now ?? null))
       return desk.sample(looked.kind, looked.variation, nowMs, preset)
     },
-    [desk, sync],
+    [desk, sync, liveNow],
   )
   const note = useCallback((gain: number) => desk.note(gain), [desk])
   return { control, frameAt, pieceFrameAt, note, screen, sync }

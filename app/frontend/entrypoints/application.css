@@ -12661,3 +12661,567 @@ html.al-number-dragging * {
 .al-cell:not([data-performing]) > .al-perform-dot--kept {
   visibility: hidden;
 }
+
+/* --- The Visuals tab: stills, tiles, layers and the picture behind the strokes --- */
+
+/* A still fills the room it is given, whatever its own size. */
+.al-still {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--lm-sunken) 70%, #000);
+  color: var(--lm-muted);
+}
+
+.al-still > img,
+.al-still > svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.al-still > svg {
+  padding: 14%;
+}
+
+.al-still > .al-still__under {
+  opacity: 0.35;
+  filter: saturate(0.4);
+}
+
+/* The name over a still: white on the foot of the picture, whatever the theme, since the picture is what it stands on. */
+.al-tile-name {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-inline-size: 0;
+  padding: 10px 5px 2px;
+  overflow: hidden;
+  color: #f4f5f3;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.72) 62%);
+  font-size: 10px;
+  line-height: 13px;
+  text-align: start;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.al-tile-name .al-list__name {
+  color: inherit;
+}
+
+.al-tile-of {
+  flex: 1;
+  overflow: hidden;
+  color: rgb(244 245 243 / 0.72);
+  font-size: 9px;
+  text-align: end;
+  text-overflow: ellipsis;
+}
+
+.al-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 4px;
+  padding: 4px;
+}
+
+.al-list li.al-tile {
+  position: relative;
+  min-inline-size: 0;
+  aspect-ratio: 16 / 9;
+}
+
+.al-tile__press {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: hidden;
+}
+
+.al-tile__press:hover::after,
+.al-strip-tile:hover::after {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55);
+  content: '';
+}
+
+.al-tile[data-picked] .al-tile__press::after,
+.al-strip-tile[aria-pressed='true']::after {
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 2px var(--lm-accent),
+    inset 0 0 0 3px rgb(0 0 0 / 0.5);
+  content: '';
+}
+
+/* The star and the cross of a tile come with the pointer; a star that is given stays. */
+.al-tile__cells {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: flex;
+  block-size: 18px;
+  opacity: 0;
+}
+
+.al-tile:hover .al-tile__cells,
+.al-tile__cells:focus-within,
+.al-tile__cells[data-starred] {
+  opacity: 1;
+}
+
+.al-tile__cells > .al-cell {
+  inline-size: 18px;
+  border: 0;
+  color: #f4f5f3;
+  background: rgb(0 0 0 / 0.5);
+}
+
+.al-tile:not(:hover) .al-tile__cells[data-starred]:not(:focus-within) > .al-cell:not(.al-star--on) {
+  display: none;
+}
+
+.al-tile__cells > .al-cell:hover {
+  color: #fff;
+  background: rgb(0 0 0 / 0.75);
+}
+
+.al-tile__cells > .al-star--on {
+  color: var(--lm-accent);
+}
+
+@media (hover: none) {
+  .al-tile__cells {
+    opacity: 1;
+  }
+}
+
+/* What a style can be drawn in: a strip of small stills, with a step to either side. */
+.al-strip-row {
+  display: flex;
+  flex-shrink: 0;
+  block-size: 46px;
+  border-block-end: 1px solid var(--al-line-quiet);
+}
+
+.al-strip-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 16px;
+  color: var(--lm-muted);
+}
+
+.al-strip-step:hover:not(:disabled) {
+  color: var(--lm-text);
+  background: var(--lm-raised);
+}
+
+.al-strip-step:disabled {
+  opacity: 0.4;
+}
+
+.al-strip-view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  min-inline-size: 0;
+  padding-block: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.al-strip-view::-webkit-scrollbar {
+  display: none;
+}
+
+.al-strip-tile {
+  position: relative;
+  display: block;
+  inline-size: 68px;
+  block-size: 40px;
+  overflow: hidden;
+}
+
+.al-strip-tile .al-tile-name {
+  display: block;
+  padding: 8px 4px 1px;
+  font-size: 9px;
+  line-height: 11px;
+}
+
+.al-tile-star {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 3px;
+  color: var(--lm-accent);
+  font-size: 9px;
+  line-height: 11px;
+  text-shadow: 0 0 3px #000;
+}
+
+.al-strip-lead {
+  display: grid;
+  place-items: center;
+  margin-inline: 2px 4px;
+  color: var(--al-ink-quiet);
+  font-size: 9px;
+  line-height: 1;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.al-strip-lead--wait {
+  writing-mode: horizontal-tb;
+  transform: none;
+}
+
+/* The foot's first line: what is picked, and Add. */
+.al-foot-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  block-size: 24px;
+  border-block-end: 1px solid var(--al-line-quiet);
+}
+
+.al-foot-head__name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  padding-inline-start: 6px;
+  overflow: hidden;
+  color: var(--lm-text);
+  font-size: 12px;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-foot-head__meta {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  padding-inline: 6px;
+  overflow: hidden;
+  color: var(--al-ink-quiet);
+  font-size: 9px;
+  line-height: 25px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-foot-head__add {
+  flex: none;
+  inline-size: 52px;
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  font-size: 11px;
+}
+
+.al-foot-head__add:hover {
+  filter: brightness(1.08);
+}
+
+.al-foot-note {
+  overflow-wrap: anywhere;
+}
+
+/* A live bar: a hair of a track, and as much of it lit as there is. */
+.al-live {
+  position: relative;
+  display: block;
+  block-size: 2px;
+  overflow: hidden;
+  background: var(--al-line-quiet);
+}
+
+.al-live > i {
+  position: absolute;
+  inset: 0;
+  background: var(--lm-muted);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+.al-live--on > i {
+  background: var(--lm-accent);
+}
+
+.al-live--upright {
+  block-size: 100%;
+}
+
+.al-live--upright > i {
+  transform: scaleY(0);
+  transform-origin: 50% 100%;
+}
+
+.al-music__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: 100%;
+  block-size: 20px;
+  padding-inline: 6px;
+  color: var(--lm-muted);
+  font-size: 10px;
+}
+
+.al-music__head:hover {
+  color: var(--lm-text);
+}
+
+.al-music__bars {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  justify-content: flex-end;
+  block-size: 12px;
+}
+
+.al-music__bars > .al-live {
+  flex: 0 1 7px;
+}
+
+.al-music__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 0 10px;
+  padding: 0 6px 4px;
+}
+
+.al-music__row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  block-size: 16px;
+  font-size: 10px;
+}
+
+.al-vtone {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  block-size: 28px;
+  padding-inline: 6px;
+  border-block-end: 1px solid var(--al-line-quiet);
+}
+
+/* A visual of the piece as a layer: its still, what it is and where, and how much of it shows now. */
+.al-list li.al-layer {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  block-size: 36px;
+  font-size: 11px;
+}
+
+.al-layer__press {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+  padding-inline: 4px 6px;
+  color: var(--lm-text);
+  text-align: start;
+}
+
+.al-layer__still {
+  flex: none;
+  inline-size: 54px;
+  block-size: 30px;
+}
+
+.al-layer__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 0;
+  line-height: 13px;
+}
+
+.al-vknobs {
+  flex-shrink: 0;
+  padding: 2px 6px 4px;
+}
+
+.al-vknobs__head {
+  display: grid;
+  grid-template-columns: 1fr 108px;
+  color: var(--al-ink-quiet);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  line-height: 14px;
+  text-transform: uppercase;
+}
+
+.al-vknob {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 108px;
+  gap: 6px;
+  align-items: center;
+  block-size: 34px;
+}
+
+.al-vknob__name {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  font-size: 11px;
+  line-height: 13px;
+}
+
+.al-vknob__by {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.al-vknob:not([data-followed]) .al-vknob__by select {
+  color: var(--al-ink-quiet);
+}
+
+/* Over the picture: what it shows, and what makes it larger. On the picture, so in white on a dark of its own in every theme. */
+.al-vshows {
+  position: absolute;
+  inset-block-end: 4px;
+  inset-inline-start: 4px;
+  display: flex;
+  max-inline-size: calc(100% - 8px);
+  padding-inline: 5px;
+  color: #f4f5f3;
+  background: rgb(0 0 0 / 0.5);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.al-vshows[data-tried] {
+  box-shadow: inset 2px 0 0 var(--lm-accent);
+}
+
+.al-vover {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  display: flex;
+  gap: 2px;
+}
+
+.al-vover__cell {
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  color: #f4f5f3;
+  background: rgb(0 0 0 / 0.5);
+}
+
+.al-vover__cell:hover {
+  background: rgb(0 0 0 / 0.75);
+}
+
+.al-vover__cell[aria-pressed='true'] {
+  color: var(--lm-bg);
+  background: var(--lm-accent);
+}
+
+.al-vbehind {
+  display: flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  block-size: 20px;
+  border-block-end: 1px solid var(--al-line-quiet);
+  background: var(--al-ground-low);
+}
+
+.al-vbehind__fader {
+  flex: 1;
+  align-self: center;
+  min-inline-size: 0;
+  padding-inline: 6px;
+}
+
+.al-vbehind__name {
+  flex: none;
+  padding-inline-start: 6px;
+  color: var(--al-ink-quiet);
+  font-size: 10px;
+  line-height: 20px;
+}
+
+.al-vbehind__value {
+  flex: none;
+  inline-size: 34px;
+  padding-inline-end: 5px;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 20px;
+  text-align: end;
+}
+
+.al-vcount {
+  margin-inline-start: 5px;
+  color: var(--al-ink-quiet);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+/* The picture behind the strokes. It lies under all the field draws, in a stacking of the field's own, and the field
+   gives up its ground to it: the lines and the strokes stay. The ground is under the picture, so that it fades into
+   the theme as it is made fainter. A stroke has a body of its own over it, or its name and its wave are lost in what
+   moves behind. */
+.al-behind-room {
+  isolation: isolate;
+  background: var(--lm-sunken);
+}
+
+.al-behind-room [data-testid='timeline-room'],
+.al-behind-room .al-surface.lm-field {
+  background-color: transparent;
+}
+
+/* The air of the field is drawn thin there: it stands for depth where there is nothing to see, and over a picture it is fog. */
+.al-behind-room .al-surface::before {
+  opacity: 0;
+}
+
+.al-behind-room .al-surface::after {
+  opacity: 0.35;
+}
+
+.al-behind-room .al-surface.lm-field {
+  background-image: none;
+}
+
+.al-behind-room .al-surface .lm-stroke {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 20%, color-mix(in srgb, var(--lm-sunken) 58%, transparent));
+}
+
+.al-behind {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  opacity: var(--al-behind);
+  pointer-events: none;
+}

@@ -887,6 +887,9 @@ export interface TimelineProps {
   style?: CSSProperties
 }
 
+/** How high the ruler and the marker lane each are. */
+const LANE_PX = 20
+
 const NO_RECORDING: readonly RecordingStroke[] = []
 const TIME_BY_SECONDS = { by: 'time', signature: DEFAULT_SIGNATURE } as const
 const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
@@ -3229,7 +3232,11 @@ export default function Timeline({
             }
           />
         )}
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        <div className={`relative flex min-w-0 flex-1 flex-col${visuals?.behind ? ' al-behind-room' : ''}`} data-testid="timeline-pane">
+          {/* Under the strokes, and behind the pane as it is zoomed and scrolled: a screen stands still while the piece goes by before it. */}
+          {visuals?.behind?.(
+            focus ? 0 : LANE_PX + (markers ? LANE_PX : 0) + (visuals.control.sectionShown ? visualLaneRows(visuals.control.set) * VISUAL_ROW_PX : 0),
+          )}
           <div
             ref={viewRef}
             className="al-timeline-view flex min-h-0 flex-1 flex-col"

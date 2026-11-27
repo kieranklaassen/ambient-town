@@ -26,6 +26,8 @@ export interface VisualPictureProps {
   always?: boolean
   /** Nothing is painted meanwhile: the picture is covered, as by the one that fills the window. */
   still?: boolean
+  /** Drawn at least this many pixels wide, however small it is shown: the picture that is copied behind the strokes is seen large there. */
+  leastWidth?: number
   /** Told after each frame is painted, with the canvas it is on: what measures the picture reads it there (`visual-sync.ts`). */
   onPaint?: (canvas: HTMLCanvasElement) => void
   info?: InfoProps
@@ -35,7 +37,7 @@ export interface VisualPictureProps {
   children?: ReactNode
 }
 
-export default function VisualPicture({ frameAt, label, fps = 30, always = false, still = false, onPaint, info, className, style, testId, children }: VisualPictureProps) {
+export default function VisualPicture({ frameAt, label, fps = 30, always = false, still = false, leastWidth = 0, onPaint, info, className, style, testId, children }: VisualPictureProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const frameAtRef = useRef(frameAt)
   frameAtRef.current = frameAt
@@ -43,6 +45,8 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
   onPaintRef.current = onPaint
   const stillRef = useRef(still)
   stillRef.current = still
+  const leastWidthRef = useRef(leastWidth)
+  leastWidthRef.current = leastWidth
   const scheduler = useFrameScheduler()
   // Asked once the picture is on the page: making the rig makes a WebGL context.
   const [ready, setReady] = useState<boolean | null>(null)
@@ -60,7 +64,7 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
     const calm = !always && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
     let scale = 1
     const size = () => {
-      scale = Math.min(window.devicePixelRatio || 1, SHARPEST)
+      scale = Math.max(Math.min(window.devicePixelRatio || 1, SHARPEST), canvas.clientWidth > 0 ? leastWidthRef.current / canvas.clientWidth : 0)
       const width = Math.round(canvas.clientWidth * scale)
       const height = Math.round(canvas.clientHeight * scale)
       if (width > 0 && height > 0 && (canvas.width !== width || canvas.height !== height)) {
@@ -69,11 +73,16 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
       }
     }
     size()
+    let sizedFor = leastWidthRef.current
     const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : null
     sized?.observe(canvas)
     const stop = subscribeFrames(scheduler, frameIntervalMs(calm ? CALM_FPS : fps), () => {
       // Put away (a folded pane, a tab that is not shown): nothing to paint on.
       if (stillRef.current || canvas.clientWidth === 0 || canvas.width === 0) return
+      if (sizedFor !== leastWidthRef.current) {
+        sizedFor = leastWidthRef.current
+        size()
+      }
       try {
         stage.paint(context, frameAtRef.current(performance.now()), scale)
         onPaintRef.current?.(canvas)

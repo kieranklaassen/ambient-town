@@ -1071,7 +1071,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         />
       )}
       </>)}
-      {onPreviewVolumeChange && (
+      {/* Nothing is heard from the Visuals tab: its room is the picture's. */}
+      {onPreviewVolumeChange && mode !== 'visuals' && (
         <PreviewVolumeFader
           db={previewVolume}
           onChange={onPreviewVolumeChange}

@@ -383,6 +383,8 @@ import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
 import { useVisualLooks } from './use-visual-looks'
+import { behindShown } from './visual-behind'
+import VisualBehindPicture, { BEHIND_WIDTH, BehindPicture } from './visual-behind-picture'
 import VisualBrowser from './visual-browser'
 import type { VisualDragPayload } from './visual-drag'
 import VisualPicture from './visual-picture'
@@ -1750,7 +1752,21 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The Sync view reads each picture as it is painted: the two this page paints say so, and the one in the Screen
   // window is found there (`standalone/screen.html`).
   const visualSync = visuals.sync
-  const paintedTab = useCallback((canvas: HTMLCanvasElement) => visualSync.painted('tab', canvas), [visualSync])
+  // The picture behind the strokes is a copy of the tab's while that is painted (`visual-behind-picture.tsx`).
+  const [behindPicture] = useState(() => new BehindPicture())
+  const paintedTab = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      visualSync.painted('tab', canvas)
+      behindPicture.copy(canvas)
+    },
+    [visualSync, behindPicture],
+  )
+  const visualsTab = layout.browser !== 'hidden' && browserView.mode === 'visuals'
+  const behindHere = behindShown(visualControl.behind, {
+    tab: visualsTab,
+    some: visualSet.list.length > 0 || visualControl.tried !== null,
+    drawn: visualControl.drawn,
+  })
   const paintedFull = useCallback((canvas: HTMLCanvasElement) => visualSync.painted('full', canvas), [visualSync])
   const screenLayer = visuals.screen.layer
   const screenPicture = useCallback(() => {
@@ -1819,8 +1835,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           if (made) visualControl.select(made.id)
         })
       },
+      behind: behindHere
+        ? (top) => (
+            <VisualBehindPicture picture={behindPicture} frameAt={visuals.frameAt} strength={visualControl.behind.strength} top={top} still={visualControl.full} />
+          )
+        : null,
     }
-  }, [visualSet, visualControl])
+  }, [visualSet, visualControl, behindHere, behindPicture, visuals.frameAt])
 
   // Loops that never line up: where each sound that loops at a length of its
   // own is, and the lanes the Realign readout lists. (Where they are moves
@@ -8347,6 +8368,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   label="The picture of the visuals"
                   still={visualFull}
                   onPaint={paintedTab}
+                  leastWidth={behindHere ? BEHIND_WIDTH : 0}
                   className="relative h-full w-full"
                   testId="visual-picture"
                   info={infoProps(

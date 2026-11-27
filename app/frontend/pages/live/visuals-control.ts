@@ -33,8 +33,12 @@ import {
   withoutLostPedals,
 } from '@kieranklaassen/live-mix/visuals'
 
+import type { ReactNode } from 'react'
+
+import type { BehindSettings } from './visual-behind'
 import type { VisualDragPayload } from './visual-drag'
 import { freshLooks, namedLook, withRandomLook, type MadeVisualLook } from './visual-looks'
+import type { VisualLive } from './visual-live'
 import type { LaidPedal, PedalDevice } from './visual-pedals'
 
 /** Where the visuals are kept: the arrangement, or a stand-in for it in a test. */
@@ -128,6 +132,14 @@ export interface VisualsControl extends VisualEdits {
   setPerform(on: boolean): void
   /** What the performance is doing to the picture now, in words, with the way back; null while it does nothing, or the link is off. */
   performSays: string | null
+  /** The picture behind the strokes: whether, for how long and how strong (`visual-behind.ts`). Kept in the browser. */
+  behind: BehindSettings
+  setBehind(next: Partial<BehindSettings>): void
+  /** Whether the Visuals tab lists the styles as tiles with their stills, or as rows. Kept in the browser. */
+  tiles: boolean
+  setTiles(tiles: boolean): void
+  /** What moves the picture now, read on frames: the levels of the music, the knobs that follow them, how much of each visual shows. */
+  live: VisualLive
   /** Every effect of the piece that is in the graph now and could lie on the picture, in the channels' order. */
   effects: readonly PedalDevice[]
   /** The pedals that lie on the picture now, each with its effect, in the order they are drawn. */
@@ -148,6 +160,8 @@ export interface TimelineVisuals {
   linked: ReadonlyMap<string, string>
   /** A visual let go on the field: on a stroke, by its id, or on the open field (null). */
   onDrop: (payload: VisualDragPayload, strokeId: string | null) => void
+  /** Draws the picture behind the strokes, from that many pixels down the pane; null while there is none there. */
+  behind: ((top: number) => ReactNode) | null
 }
 
 /** The most visuals a piece holds, for what a control says when it is full. */

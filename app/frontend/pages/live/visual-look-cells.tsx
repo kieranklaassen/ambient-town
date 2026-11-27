@@ -26,7 +26,7 @@ import {
 const PANEL = { width: 280, height: 96 } as const
 
 /** Two arrows that cross: what comes is another. */
-function RandomGlyph() {
+export function RandomGlyph() {
   return (
     <svg viewBox="0 0 12 10" width="12" height="10" fill="none" stroke="currentColor" aria-hidden="true">
       <path d="M1 2.5h2l4 5h3.5M1 7.5h2l1.2-1.5M5.8 4L7 2.5h3.5M9 1l1.7 1.5L9 4M9 6l1.7 1.5L9 9" />
@@ -121,8 +121,8 @@ export function LookCells({ looks, worn, styleName, lookNow, nothingToSave, onRa
           infoText(
             `${does}: ${name} by chance in another form, other colours and another pace. It takes about a second.`,
             worn.look && !kept
-              ? 'Press again for another. The cell before Preset goes back; Save or the star keeps this one.'
-              : 'Press it again and again: those you made stay under Just made in Preset for this visit.',
+              ? 'Press again for another. The strip above goes back to those before it; Save or the star keeps this one.'
+              : 'Press it again and again: those you made stay on the strip above, under New, for this visit.',
           ),
         )}
       >
@@ -143,7 +143,7 @@ export function LookCells({ looks, worn, styleName, lookNow, nothingToSave, onRa
           'Save look',
           nothingToSave ??
             infoText(
-              `Keeps ${styleName} as it is drawn now as a preset of your own, for every piece${kept ? `: ${kept.name} is saved, and its name takes this in its place` : ', under a name you give it'}. It is listed in Preset and under Yours in Styles.`,
+              `Keeps ${styleName} as it is drawn now as a preset of your own, for every piece${kept ? `: ${kept.name} is saved, and its name takes this in its place` : ', under a name you give it'}. It is on the strip of presets and under Yours in Styles.`,
               'Kept in this browser; a piece carries what it uses.',
             ),
         )}
