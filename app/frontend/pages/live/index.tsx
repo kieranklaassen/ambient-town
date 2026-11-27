@@ -1812,7 +1812,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           visualControl.select(payload.visualId)
           return
         }
-        withPreset(payload.kind, payload.preset, (preset) => {
+        withPreset(payload.kind, payload.preset, payload.variation, (preset) => {
           const made = visualControl.add(payload.kind, strokeId === null ? {} : { stroke: strokeId }, payload.variation, preset)
           if (made) visualControl.select(made.id)
         })

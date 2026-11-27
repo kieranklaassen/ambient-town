@@ -7,6 +7,7 @@ import {
   emptyVisualSet,
   loadPresetWords,
   loadVisualPresets,
+  setVisualKind,
   STYLE_KNOBS,
   VISUAL_BENDS,
   VISUAL_FIRST_BEATS,
@@ -21,7 +22,7 @@ import {
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
-import { PERFORM_AT_REST, PERFORM_NOT_COUNTED, PERFORM_OFF, VISUALS_NOT_DRAWN } from './visuals'
+import { PERFORM_AT_REST, PERFORM_NOT_COUNTED, PERFORM_OFF, VISUALS_NOT_DRAWN, visualTools } from './visuals'
 
 type Row = Record<string, any>
 
@@ -1003,5 +1004,17 @@ describe('presets', () => {
     // And with another kind in the same call it is that kind's.
     expect(await refusal(host, 'update_visual', { visual: 1, kind: 'mirror', preset: preset.id })).toMatch(/no presets/)
     expect((await call(host, 'update_visual', { visual: 1, kind: 'melt', preset: preset.id })).visuals[0]).toMatchObject({ kind: 'melt', preset: preset.id })
+  })
+
+  it('gives a preset to no other style than the one it was asked for', async () => {
+    const host = await drawn('melt')
+    const [preset] = await loadVisualPresets('melt')
+    // Run as it is, up to where it waits for the presets.
+    const tool = visualTools.find((entry) => entry.name === 'update_visual')!
+    const asked = Promise.resolve(tool.run({ visual: 1, preset: preset.id }, host)).catch((error: Error) => error.message)
+    const now = host.arrangement.snapshot.visuals
+    host.arrangement.setVisuals(setVisualKind(now, now.list[0].id, 'dot-wall'), 'Change')
+    expect(await asked).toMatch(/became Dot wall meanwhile/)
+    expect(stored(host).list[0]).not.toHaveProperty('preset')
   })
 })

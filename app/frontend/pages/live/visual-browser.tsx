@@ -952,6 +952,7 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
   const [preset, setPreset] = useState<string | null>(() => control.tried?.preset ?? null)
   // Add was pressed on a piece that holds all it can.
   const [refused, setRefused] = useState(false)
+  const adding = useRef(false)
   const list = useRef<HTMLDivElement>(null)
   const current = currentKind === null ? null : (kindRowsById.get(currentKind) ?? null)
   const presets = useStylePresets(current?.variations ? current.kind : null)
@@ -1006,9 +1007,16 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
   }
 
   function add(row: KindRow) {
-    const { variation: as, preset: inPreset } = lookOf(row)
-    withPreset(row.kind, inPreset, (made) => {
-      const visual = control.add(row.kind, {}, as, made)
+    addAs(row.kind, lookOf(row))
+  }
+
+  function addAs(kind: string, { variation: as, preset: inPreset }: { variation: 0 | 1; preset: string | null }) {
+    // A second press while the preset is on its way adds nothing more.
+    if (adding.current) return
+    adding.current = true
+    withPreset(kind, inPreset, as, (made) => {
+      adding.current = false
+      const visual = control.add(kind, {}, as, made)
       if (!visual) {
         setRefused(true)
         return
@@ -1226,7 +1234,8 @@ function StylesPart({ control, filter, onFilterChange, folded, onFold, onAdded, 
             <div className="al-bar flex h-5 shrink-0">
               <button
                 type="button"
-                onClick={() => add(current)}
+                // What the foot shows: in a search the row that is lit may be a preset's own.
+                onClick={() => addAs(current.kind, { variation, preset })}
                 title="Add it to the piece, for the whole piece"
                 className="al-cell al-cell--on min-w-0 flex-1 border-r-0"
                 data-testid="visual-add"

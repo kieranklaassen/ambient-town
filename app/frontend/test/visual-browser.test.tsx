@@ -812,6 +812,18 @@ describe('Presets', () => {
     expect(store.visuals.list[0].preset).toBe(id)
   })
 
+  it('are added by the foot as it shows them, in a search too', async () => {
+    const { store } = draw()
+    const { id, name } = (await loadPresetWords()).filter((entry) => entry.style === 'melt')[0]
+    fireEvent.change(screen.getByTestId('visual-filter'), { target: { value: name } })
+    await waitFor(() => expect(styleRow(`melt/${id}`)).toBeDefined())
+    fireEvent.click(styleRow(`melt/${id}`))
+    await presetsIn()
+    fireEvent.click(screen.getByTestId('visual-add'))
+    await waitFor(() => expect(store.visuals.list).toHaveLength(1))
+    expect(store.visuals.list[0]).toMatchObject({ kind: 'melt', preset: id })
+  })
+
   it('lists a style before the presets it has, where both answer', async () => {
     draw()
     await loadPresetWords()

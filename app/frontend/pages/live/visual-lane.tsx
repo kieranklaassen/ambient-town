@@ -350,7 +350,7 @@ export default function VisualLane({ control, snapBeat, className = '' }: Visual
       control.select(existing.id)
       return
     }
-    withPreset(payload.kind, payload.preset, (preset) => {
+    withPreset(payload.kind, payload.preset, payload.variation, (preset) => {
       const made = control.add(payload.kind, { lane: at.lane, beat: at.beat, beats: firstBeats(at.beat) }, payload.variation, preset)
       if (made) control.select(made.id)
     })
