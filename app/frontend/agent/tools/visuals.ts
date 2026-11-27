@@ -608,6 +608,8 @@ export const visualTools: AgentTool[] = [
         fail(`${visualKindName(args.kind)} is a bend and has no variations: leave variation out.`)
       }
       if (args.strokeId !== undefined && inSection(args)) fail(ONE_PLACE)
+      // Fetched before the piece is read: a stroke that goes meanwhile gets nothing.
+      const preset = (await needDress(host, args.kind, args)) ?? null
       let place: VisualPlace = {}
       if (args.strokeId !== undefined) {
         place = { stroke: findStroke(host, args.strokeId).id }
@@ -617,7 +619,6 @@ export const visualTools: AgentTool[] = [
       } else if (args.row !== undefined) {
         place = { lane: args.row - 1 }
       }
-      const preset = (await needDress(host, args.kind, args)) ?? null
       const letter = preset && variationLetter(preset.variation)
       if (letter && args.variation !== undefined && args.variation !== letter) {
         fail(`The ${args.look === undefined ? 'preset' : 'look'} ${args.look ?? args.preset} is of variation ${letter}: leave variation out, or give ${letter}.`)
@@ -677,6 +678,9 @@ export const visualTools: AgentTool[] = [
       const preset = await needDress(host, args.kind ?? was.kind, args)
       const before = host.arrangement.snapshot.visuals
       let next = before
+      if (preset && args.kind === undefined && inSet(before, id).kind !== was.kind) {
+        fail(`The visual became ${visualKindName(inSet(before, id).kind)} meanwhile, which does not have that preset or look: read it again (get_visuals).`)
+      }
       if (args.kind !== undefined) next = setVisualKind(next, id, args.kind)
       if (preset !== undefined) next = setVisualPreset(next, id, preset)
       if (args.variation !== undefined) {

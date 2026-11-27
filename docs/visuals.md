@@ -5,8 +5,9 @@ them. Each is placed as a sound is: drawn for a stretch of the piece, or for
 the whole of it, in a section of the timeline, or linked to a stroke, where
 it shows while that stroke sounds. What a visual draws is its kind: one of
 a hundred and forty-one styles, which paint, or one of four bends, which work
-on what was painted before them. Each has a few knobs, and a knob can follow
-something in the music.
+on what was painted before them. A style can be drawn in one of its presets,
+which are worlds of its own ([below](#presets)). Each has a few knobs, and a
+knob can follow something in the music.
 
 They are part of the piece: saved with it, undone with it, and carried by a
 saved session with the strokes.
@@ -23,8 +24,8 @@ The browser pane has a fifth tab, **Visuals**.
 | **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
 | **Sync** | Measures how far the picture is behind the sound while the piece plays, and draws the two against each other under the picture ([below](#in-step-with-the-sound)). Off when the page opens |
 | **Follow** | The picture follows the performance ([below](#following-a-performance)). On until it is switched off, and kept in the browser, not in the piece. A dot on it says the performance is moving the picture now |
-| **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
-| **Styles** | Every style under its group (Dots, Worlds, Gradients, Earth and sky) and the four bends, with a search. A click on a row shows it alone in the picture; **Add** adds it for the whole piece |
+| **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its preset, its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
+| **Styles** | Every style under its group and the four bends, with a search, which finds presets by name too. A click on a row shows it alone in the picture; **Preset** at the foot draws it in one of its presets, and the two arrows beside it (or the left and right keys) go through them; **Add** adds it for the whole piece |
 | **Pedals** | Every effect of the piece with its channel. A press lays one on the picture as a pedal (below); the picked one shows **Across**, **Down**, **Size**, **Turn** and **Take off** |
 
 The **Visuals section** is a lane under the ruler of the timeline with four
@@ -154,6 +155,25 @@ them, Soft until one is picked) takes the vividness down and can fold the
 whole colour wheel onto one arc of it, so that every colour lands in one
 family and still differs from its neighbours. The
 **grain** is how much film grain lies over the picture, from 0 to 1.
+
+## Presets
+
+Every style has ten **presets**. A preset is a whole saved look of the style,
+in another place: another season or hour, another ground, another number and
+form of things, seen from somewhere else. It sets the variation, the world
+the style is drawn in and the knobs Size, Glow and Colour; Level stays, and
+each knob can be turned after it without leaving the preset. "As drawn" draws
+the style as it draws itself, which is how every visual of a piece saved
+before there were presets is drawn.
+
+They are the **Preset** menu at the foot of Styles and over the knobs in
+Piece. The search of Styles finds a preset by its name, by what it shows or
+by its style. A row dragged from Styles takes its preset along.
+
+A visual keeps its preset by the id. What the world holds is the engine's
+(`docs/visuals.md` in live-mix). The presets of a style are a script of their
+own, loaded when that style's are first asked for, and the words of all of
+them are another, loaded with the first search.
 
 ## Looks by chance, saved and starred
 
@@ -454,12 +474,14 @@ In the arrangement's document, under `score.meta.visuals`:
   leaves a visual where it is in the music. `lane` is the row, from 0 at the
   top. A visual with no `beats` is drawn for the whole piece.
 - A linked visual has `stroke`, the stroke's id, and no place of its own.
+- `preset` is the id of the preset it is drawn in, and is left out where there
+  is none. A preset of a later build is kept as it was written, and the style is
+  drawn as it draws itself; an older build keeps it and does the same.
 - `variation` is written only for b; a knob's `follows` only when it follows
   something.
 - A visual in a look has `world`, the look itself, and `called`, its name;
   with them `preset` is the one it was made from. A build from before looks
-  drops both, so a station of such a build is not paired with
-  (`STATION_COMPAT` 11).
+  drops both.
 - Every change is **one undo step** (`Arrangement.setVisuals`), and a drag or
   a turn of a knob is one step from press to release. A piece with no visuals
   and the first palette and grain keeps no entry at all, which is every piece
@@ -481,7 +503,7 @@ of its own, and the visual and the pedal that are picked are this visit's.
 
 ## The agent
 
-Fourteen tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
+Fifteen tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
 page, through the same model, and each call that changes the piece is one
 undo step. A visual is named by its number, counted from the first from 1,
 as the Piece list shows it.
@@ -489,13 +511,14 @@ as the Piece list shows it.
 | Tool | What it does |
 |---|---|
 | `list_visual_styles` | What there is to draw with: the styles by name (with what each draws and follows once `group` or `query` narrows them), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits |
-| `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here. `performed` is what the performance is doing to the picture now: each move with how far, how many of the whole-piece visuals show, and what took the sounds out (the Energy dial, a scene, a hand) |
-| `add_visual` | A new visual of a kind: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
-| `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
+| `list_visual_presets` | The presets of a style (`kind`), or of every style that has the words of `query`, with what is seen in each |
 | `randomize_visual` | A new look of a visual by chance, in one step, as Randomize makes one |
 | `list_visual_looks` | The saved looks, and those made in this visit. `add_visual` and `update_visual` take one by its id as `look` |
 | `save_visual_look` | Keeps what a visual is drawn in, or a look made in this visit, under a name; `star` stars it too |
 | `delete_visual_look` | Deletes a saved look, for good |
+| `get_visuals` | The piece's visuals: palette, grain, each visual with its preset or its look, where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here. `performed` is what the performance is doing to the picture now: each move with how far, how many of the whole-piece visuals show, and what took the sounds out (the Energy dial, a scene, a hand) |
+| `add_visual` | A new visual of a kind, in one of its presets, in a look or in none: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
+| `update_visual` | Another kind, variation, preset or look, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
 | `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), the Sync view (`sync`), whether the picture follows the performance (`perform`), and which visual is picked |
@@ -531,6 +554,7 @@ length is held to the end.
 | `app/frontend/pages/live/visuals-control.ts` | The edits as the page's controls make them, each one undo step |
 | `app/frontend/pages/live/perform-picture.ts` | The performance as the picture follows it: the reading the desk is handed, and what it does to the picture in words, for the Follow cell and the agent |
 | `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |
+| `app/frontend/pages/live/visual-presets.ts` | The presets of a style and the words of all of them, as the tab loads them |
 | `app/frontend/pages/live/visual-looks.ts`, `use-visual-looks.ts`, `visual-look-cells.tsx` | Looks by chance and saved ones: what is made, named and put on a visual, the hook of the tab, and the cells under Preset. They are kept by `made-library.ts` |
 | `app/frontend/pages/live/visual-lane.tsx` | The Visuals section of the timeline |
 | `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |
