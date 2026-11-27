@@ -158,7 +158,9 @@ at the time it was made, and do not add up.
   each exiting 0. At `2ee311c`, since when no Ruby changed: `bin/rubocop`, and
   `bin/rails test` with the one error of `ScreensControllerTest` that main had
   before.
-- The desktop tests were not run. No file of `desktop/` changed.
+- The desktop tests were not run. No file of `desktop/` changed. The plug-in
+  host was not built again at the new pin (`npm run desktop:host`): a Mac build
+  has to.
 
 ## What was tried and dropped
 
@@ -185,6 +187,37 @@ reverb four at a time (25.5 to 26.8 µs: the same sound and no gain).
 - **The audio clock at rest** could be suspended. What that does to the first
   note is the owner's to choose.
 - kkfonie's plug-ins were read and not measured, and nothing there was changed.
+
+## The review after it
+
+All of the night's changes were reviewed the same evening, and these faults of
+the night were found and mended (engine `b74265a`).
+
+- **The rooms' memory was never had again across lengths.** A room given back
+  left its ground only to a room of the very same length. Trying the vibes and
+  their amounts in a piece of twenty sounds would have filled the 1 GB after
+  about fourteen changes (worked out, not seen), and then a room threw inside
+  the scheduler and the playing stopped. Ground is reused now, and a full
+  memory leaves a room to the browser's own node.
+- **A Keep aimed at one section could keep another**: with three sections
+  drawn, the moment the oldest rolled out of the window its box became the
+  next section's. A box is one section's for as long as it stands.
+- Audio copied from a render in a frame kept that frame alive. Auto Mix renders
+  that way, on an older engine.
+- Smaller: shared rooms made an impulse before anything was sent to one, the
+  memory was grown about ten times for each room, and the manifests and docs
+  of some devices did not say what had changed.
+
+Forty-one devices are built with vector instructions, and the native tests
+build the plain loops beside them. `scripts/vector-sound.mjs` in the engine
+compares the two: the same to the last bit over 6.9 million samples each. All
+166 compiled files were built again and are the committed ones, byte for byte.
+
+In Chromium, 24 changes of vibe while the piece plays leave the rooms' memory
+at 233 MB, where it stands still, and no error on the page; the engine before
+took 381 MB for the same. `pnpm check` exited 0 at `b74265a` with 24,718 tests.
+The app's types, its 13,505 tests and `npm run standalone` passed on a fresh
+install with it. No Ruby changed, so the Rails checks were not run again.
 
 ## The run
 

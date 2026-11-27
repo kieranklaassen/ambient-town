@@ -125,6 +125,17 @@ describe('soundJob', () => {
 })
 
 describe('renderJobKey', () => {
+  it('names a sound of the same id written anew another render', () => {
+    const packed = { ...timed, id: 'some-pack-test-2', number: 1002, pack: 'some-pack' }
+    const key = renderJobKey(soundJob(packed))
+    expect(key).not.toBeNull()
+    expect(renderJobKey(soundJob(packed))).toBe(key)
+    expect(renderJobKey(soundJob({ ...packed }))).toBe(key)
+    expect(renderJobKey(soundJob({ ...packed, description: 'written anew' }))).not.toBe(key)
+    const made = FACTORY_SOUNDS.find((sound) => sound.source !== undefined)
+    if (made) expect(renderJobKey(soundJob(made))).toContain(stampOf([made, FACTORY_SOUNDS.find(({ id }) => id === made.source)]))
+  })
+
   it('names every factory sound apart from every other', () => {
     const keys = FACTORY_SOUNDS.map((sound) => renderJobKey({ kind: 'sound', soundId: sound.id }))
     expect(keys.every((key) => key !== null)).toBe(true)

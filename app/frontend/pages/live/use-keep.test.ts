@@ -142,7 +142,7 @@ describe('keepGhostStrokes', () => {
       1,
     )
     expect(drawn.map((stroke) => stroke.row)).toEqual([2, 2])
-    expect(drawn.map((stroke) => stroke.key)).toEqual(['keys-0-0', 'keys-0-1'])
+    expect(drawn.map((stroke) => stroke.key)).toEqual(['keys-500-0', 'keys-500-1'])
     expect(drawn.map((stroke) => stroke.pitches)).toEqual([
       [60, 72],
       [60, 72],
@@ -187,19 +187,30 @@ describe('keepGhostStrokes', () => {
       ['input', 100, TAKE_ROWS, true],
     ])
     expect(new Set(drawn.map((stroke) => stroke.key)).size).toBe(2)
-    expect(drawn[0]!.key).toBe('keys-0-0')
+    expect(drawn[0]!.key).toBe('keys-100-0')
   })
 
-  it('calls what it draws by its place, so the oldest section stays one box while the window moves on under it', () => {
+  it('calls the section the window cuts into by the name that lasts, so it stays one box while its start moves on', () => {
     const drawn = (first: number, startSec: number) =>
-      keepGhostStrokes([ghost(first, startSec, 3), ghost(900, 12, 2), ghost(100, 2, 3, { from: 'input', newest: true })], [], [], 1)
+      keepGhostStrokes(
+        [ghost(first, startSec, 3, { lasting: 'to-700' }), ghost(900, 12, 2), ghost(100, 2, 3, { from: 'input', newest: true })],
+        [],
+        [],
+        1,
+      )
     const before = drawn(100, 2)
     const after = drawn(160, 2.12)
-    expect(before.map((stroke) => stroke.key)).toEqual(['keys-0-0', 'keys-1-0', 'input-0-0'])
+    expect(before.map((stroke) => stroke.key)).toEqual(['keys-to-700-0', 'keys-900-0', 'input-100-0'])
     expect(after.map((stroke) => stroke.key)).toEqual(before.map((stroke) => stroke.key))
     expect(after.map((stroke) => stroke.section)).toEqual([160, 900, 100])
     // Of the three only the oldest is drawn another way, though each is said anew.
     expect(before.map((stroke, index) => sameGhostStroke(stroke, after[index]!))).toEqual([false, true, true])
+  })
+
+  it('leaves the boxes of the other sections what they were when the first of them is gone', () => {
+    const ghosts = [ghost(100, 2, 3, { lasting: 'to-700' }), ghost(900, 12, 2), ghost(1500, 16, 2, { newest: true })]
+    const keys = (of: PlayedGhost[]) => keepGhostStrokes(of, [], [], 1).map((stroke) => stroke.key)
+    expect(keys(ghosts.slice(1))).toEqual(keys(ghosts).slice(1))
   })
 
   it('tells what is drawn another way from what is only said again', () => {
