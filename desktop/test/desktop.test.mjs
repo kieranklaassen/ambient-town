@@ -680,8 +680,8 @@ describe('Ambient Town desktop', { skip }, () => {
     const played = saved.tracks.find((track) => track.id === 'synth').device
     assert.match(played.deviceId, /^native:/)
     assert.ok(typeof played.state === 'string' && played.state.length > 0, 'the instrument’s state')
-    const [onMaster] = saved.master.inserts
-    assert.ok(typeof onMaster.state === 'string' && onMaster.state.length > 0, 'the effect’s state')
+    const gain = saved.master.inserts.find((device) => device.deviceId.startsWith('native:'))
+    assert.ok(typeof gain?.state === 'string' && gain.state.length > 0, 'the hosted effect’s state')
 
     // And it plays.
     await page.keyboard.down('s')
@@ -1657,10 +1657,13 @@ describe(
       assert.equal(await strokes(), 3)
       assert.equal((await call('get_state')).session.saved.file, second)
       await paint(32)
+      // The arrangement keeps the stroke inside the loop; save what the page actually played.
+      const { strokes: painted } = await call('list_strokes')
+      assert.equal(painted.length, 4)
       await page.keyboard.press(`${MOD}+s`)
       await page.waitForFunction(() => !globalThis.ambientLive.state().session.unsavedChanges)
       assert.deepEqual(await dialogs.shown(), [])
-      assert.deepEqual(savedStarts(second), [0, 8, 16, 32])
+      assert.deepEqual(savedStarts(second), painted.map((stroke) => stroke.startSec).sort((a, b) => a - b))
     })
 
     it('opens the file it is started with', async () => {

@@ -545,7 +545,7 @@ describe('a watched folder', () => {
     assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a'])
   })
 
-  it('asks the system again for word of a folder that had gone and is back', async () => {
+  it('asks the system again for word of a folder that had gone and is back', async (t) => {
     // The word that was asked for was about a place that went: it says nothing of the folder that is there now.
     const asked = []
     let heard
@@ -573,8 +573,7 @@ describe('a watched folder', () => {
     // What is heard from then on is read as before.
     put(RAIN, RAIN)
     heard('rename', RAIN)
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a', 'Rain on the roof.m4a'])
+    await t.waitFor(() => assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a', 'Rain on the roof.m4a']))
   })
 
   it('asks the system for word of a folder that was not there when the app opened, once it is', async () => {
