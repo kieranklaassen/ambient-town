@@ -270,6 +270,7 @@ export class WatchedFolder {
   /** One look at a time: the one under way, and the one waiting its turn, which sees whatever is asked for meanwhile. */
   #running = Promise.resolve()
   #next = null
+  #reading = false
   #watcher = null
   #poll = null
   #soon = null
@@ -461,9 +462,14 @@ export class WatchedFolder {
   /** Reads the folder again, after whatever look is under way. */
   look() {
     if (this.#next) return this.#next
-    const run = () => {
+    const run = async () => {
       this.#next = null
-      return this.#look()
+      this.#reading = true
+      try {
+        await this.#look()
+      } finally {
+        this.#reading = false
+      }
     }
     this.#next = this.#running.then(run, run)
     this.#running = this.#next
@@ -482,7 +488,7 @@ export class WatchedFolder {
     if (this.folder === null) return
     this.#hear()
     this.#poll = setInterval(() => {
-      if (this.#rest() === 0) void this.look()
+      if (!this.#reading && this.#rest() === 0) void this.look()
     }, this.pollMs)
     this.#poll.unref?.()
   }

@@ -357,6 +357,8 @@ describe('a watched folder', () => {
       fs: {
         readdir: async (...args) => {
           readings += 1
+          // A poll falls due before this disk answers.
+          await new Promise((resolve) => setTimeout(resolve, 30))
           now += 3000
           return readdir(...args)
         },

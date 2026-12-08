@@ -540,8 +540,11 @@ describe('what a Mac allows the app', () => {
     assert.equal(told.returnValue.privacy, mac)
     const status = await electron.invoke('ambient-live:privacy', 'status')
     if (mac) assert.deepEqual(Object.keys(status).sort(), ['error', 'files', 'microphone'])
-    else assert.equal(status, null)
-    assert.equal(await electron.invoke('ambient-live:privacy', 'reopen'), null)
+    else {
+      assert.equal(status, null)
+      assert.equal(await electron.invoke('ambient-live:privacy', 'reopen'), null)
+    }
+    // The Mac's reopen closes the window and is exercised in its own launch below.
     assert.deepEqual(electron.app.relaunched, [])
   })
 
