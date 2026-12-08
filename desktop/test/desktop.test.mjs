@@ -137,6 +137,9 @@ async function launch(home, env = {}, args = []) {
     AMBIENT_LIVE_SERVER: '',
     ...env,
   }
+  // An Electron-based editor can export this to its terminal. The test needs
+  // the application window even when its parent is using Electron as Node.
+  delete surroundings.ELECTRON_RUN_AS_NODE
   if (packaged) {
     // The packaged app runs the page and the host it carries, not this checkout's.
     delete surroundings.AMBIENT_LIVE_PLUGIN_HOST
