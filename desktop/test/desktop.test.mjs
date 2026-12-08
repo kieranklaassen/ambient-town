@@ -1563,7 +1563,7 @@ desktopSuite(
       assert.deepEqual((await call('get_state')).session, { account: null, saved: null, unsavedChanges: false })
     })
 
-    it('asks where at the first save, and writes the session there', async () => {
+    it('asks where at the first save, and writes the session there', async (t) => {
       await paint(0)
       // The dialog closed: nothing is written, and the session is still in no file.
       await page.keyboard.press(`${MOD}+s`)
@@ -1582,12 +1582,15 @@ desktopSuite(
       const file = manifest(first)
       assert.equal(file.format, 'ambient-town-session')
       assert.equal(file.name, 'Untitled')
-      assert.deepEqual((await call('get_state')).session, {
-        account: null,
-        saved: { name: 'Rain study', changedSinceSaved: false, file: first },
-        unsavedChanges: false,
-        recentFiles: [first],
-      })
+      // The shell sends the recent list separately after the file has been saved.
+      await t.waitFor(async () => {
+        assert.deepEqual((await call('get_state')).session, {
+          account: null,
+          saved: { name: 'Rain study', changedSinceSaved: false, file: first },
+          unsavedChanges: false,
+          recentFiles: [first],
+        })
+      }, { timeout: 5000 })
       assert.deepEqual((await fileMenu(app)).recent, ['Rain study'])
     })
 
@@ -4436,11 +4439,10 @@ desktopSuite(
 desktopSuite('Ambient Town desktop when its page’s process dies', { skip }, () => {
   let home
   let app
-  let page
 
   before(async () => {
     home = makeHome()
-    ;({ app, page } = await launch(home))
+    ;({ app } = await launch(home))
   })
 
   after(async () => {
@@ -4448,37 +4450,57 @@ desktopSuite('Ambient Town desktop when its page’s process dies', { skip }, ()
     if (home) rmSync(home, { recursive: true, force: true })
   })
 
-  it('loads the page again in the same window, with the piece as it had kept it', async () => {
-    await page.waitForFunction(() => typeof globalThis.ambientLive?.call === 'function')
-    assert.equal((await page.evaluate(() => globalThis.ambientLive.call('set_tempo', { bpm: 97 }))).ok, true)
-    // The page keeps the piece a moment after a change: wait until what it kept has the tempo.
-    await page.waitForFunction(() => /"bpm":97\b/.test(globalThis.localStorage.getItem('ambient-live.arrangement') ?? ''))
-
-    // What the driver last asked of the page is given a moment to be answered: an answer that comes
-    // for a page whose process has gone is an error of the driver's own, outside any test.
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    await app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
-    })
-
-    // The page this test held went with its process, so the shell is asked what its window shows now.
-    const now = () =>
-      app.evaluate(async ({ BrowserWindow }) => {
-        const windows = BrowserWindow.getAllWindows()
-        const contents = windows[0]?.webContents
-        if (windows.length !== 1 || !contents || contents.isCrashed() || contents.isLoading()) return null
-        return contents.executeJavaScript(
-          `globalThis.ambientLive?.state?.()
-            ? { url: location.href, bpm: globalThis.ambientLive.state().transport.bpm, desktop: typeof globalThis.ambientLiveDesktop }
-            : null`,
-        )
+  it('loads the page again in the same window, with the piece as it had kept it', async (t) => {
+    // A driver evaluation has no timeout of its own, including an evaluation sent
+    // while the old renderer is dying. Report the operation that stopped answering.
+    const timeout = 30000
+    async function within(operation, pending) {
+      let timer
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out waiting for ${operation}`)), timeout)
       })
-    const deadline = Date.now() + 30000
-    let seen = null
-    while (seen === null && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 200))
-      seen = await now().catch(() => null)
+      try {
+        return await Promise.race([pending, deadline])
+      } finally {
+        clearTimeout(timer)
+      }
     }
-    assert.deepEqual(seen, { url: 'app://ambient-live/', bpm: 97, desktop: 'object' })
+
+    // Keep the driver on Electron's main process. A late reply to a driver
+    // request on the dying page can otherwise reject outside the test.
+    const window = await within('the original desktop window',
+      app.evaluateHandle(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]))
+    const read = (script) => window.evaluate((owner, code) => owner.webContents.executeJavaScript(code), script)
+    await t.waitFor(async () => assert.equal(await read('typeof globalThis.ambientLive?.call'), 'function'), { timeout })
+    const changed = await within('set_tempo', read("globalThis.ambientLive.call('set_tempo', { bpm: 97 })"))
+    assert.equal(changed.ok, true)
+    await t.waitFor(async () => {
+      const bpm = await read("JSON.parse(localStorage.getItem('ambient-live.arrangement') ?? 'null')?.score?.tempo?.[0]?.bpm")
+      assert.equal(bpm, 97, 'the tempo written to storage before the crash')
+    }, { timeout })
+
+    const crashed = await within('the original renderer to exit', window.evaluate(async (owner) => {
+      const contents = owner.webContents
+      const renderer = contents.getOSProcessId()
+      const gone = new Promise((resolve) => contents.once('render-process-gone', (_event, details) => resolve(details.reason)))
+      contents.forcefullyCrashRenderer()
+      return { windowId: owner.id, renderer, reason: await gone }
+    }))
+    assert.ok(crashed.renderer > 0)
+    assert.ok(['killed', 'crashed'].includes(crashed.reason), crashed.reason)
+
+    await t.waitFor(async () => {
+      const seen = await app.evaluate(async ({ BrowserWindow }, { windowId, renderer }) => {
+        if (BrowserWindow.getAllWindows().length !== 1) return null
+        const contents = BrowserWindow.fromId(windowId)?.webContents
+        if (!contents || contents.isCrashed() || contents.isLoading() || contents.getOSProcessId() === renderer) return null
+        return contents.executeJavaScript(
+          `({ url: location.href, bpm: globalThis.ambientLive?.state?.()?.transport.bpm, desktop: typeof globalThis.ambientLiveDesktop })`,
+        )
+      }, crashed)
+      assert.deepEqual(seen, { url: 'app://ambient-live/', bpm: 97, desktop: 'object' })
+    }, { interval: 200, timeout }).catch((cause) => {
+      throw new Error('The replacement renderer did not restore the saved tempo', { cause })
+    })
   })
 })
