@@ -15,6 +15,7 @@
 # landing page is rendered in the image. Needs only Docker and Ruby's standard
 # library.
 
+require "json"
 require "net/http"
 require "open3"
 require "securerandom"
@@ -118,7 +119,10 @@ class ContainerTest
       check "the owner signs in with the password the container was given", app.signed_in?
 
       live = app.get("/")
-      check "and lands on the instrument, signed in", live.code == "200" && live.body.include?(%("account":{"email":"#{OWNER_EMAIL}"})), live.code
+      payload = live.body[/<script\b[^>]*\sdata-page\b[^>]*>(.*?)<\/script>/m, 1]
+      page = JSON.parse(payload) if payload
+      check "and lands on the instrument, signed in", live.code == "200" &&
+        page&.fetch("component", nil) == "live/index" && page.dig("props", "account", "email") == OWNER_EMAIL, live.code
       check "with the sessions saved to the account", app.get("/arrangements").code == "200"
     end
 
