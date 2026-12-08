@@ -172,8 +172,9 @@ async function show(page, id) {
   )
 }
 
-/** The first effect added to the master (the built-in reverb has a panel of its own). */
-const PLUGIN_PANEL = 'master-chain-device-0'
+/** The hosted effect can sit beside the built-in master effects in any order. */
+const testGainPanel = (page) =>
+  page.locator('[data-lm-device]').filter({ has: page.getByRole('heading', { name: 'LiveMix Test Gain', exact: true }) })
 /** Where the output meter's scale ends: what it reads when nothing sounds. */
 const SILENCE_DB = -59
 
@@ -484,7 +485,7 @@ describe('Ambient Town desktop', { skip }, () => {
     const chain = page.getByTestId('device-chain')
     await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
     // The plug-in's own parameters, worded by the plug-in.
-    const panel = page.getByTestId(PLUGIN_PANEL)
+    const panel = testGainPanel(page)
     const mode = panel.getByRole('slider', { name: 'Mode' })
     assert.equal(await mode.getAttribute('aria-valuetext'), 'Normal')
     assert.equal(
@@ -572,7 +573,7 @@ describe('Ambient Town desktop', { skip }, () => {
 
     // With the plug-in muting there is nothing to put in a file: the render
     // went through the host too, not around it.
-    const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
+    const mode = testGainPanel(page).getByRole('slider', { name: 'Mode' })
     await mode.focus()
     await page.keyboard.press('End')
     await runExport(page)
@@ -612,7 +613,7 @@ describe('Ambient Town desktop', { skip }, () => {
 
   it('keeps the plug-in and its settings in the arrangement across a restart', async () => {
     await show(page, 'master')
-    const mode = page.getByTestId(PLUGIN_PANEL).getByRole('slider', { name: 'Mode' })
+    const mode = testGainPanel(page).getByRole('slider', { name: 'Mode' })
     await mode.focus()
     await page.keyboard.press('ArrowUp')
     assert.equal(await mode.getAttribute('aria-valuetext'), 'Invert')
@@ -652,8 +653,7 @@ describe('Ambient Town desktop', { skip }, () => {
     const chain = page.getByTestId('device-chain')
     await chain.getByRole('heading', { name: 'LiveMix Test Gain' }).waitFor()
     assert.equal(
-      await page
-        .getByTestId(PLUGIN_PANEL)
+      await testGainPanel(page)
         .getByRole('slider', { name: 'Mode' })
         .getAttribute('aria-valuetext'),
       'Invert',
@@ -736,22 +736,27 @@ describe(
 
     it('stops the scan when asked, keeps what it found, and scans no more by itself', async () => {
       const home = makeHome()
-      for (const bundle of bundles(troublePlugin)) {
-        cpSync(bundle, join(pluginFolder(home), basename(bundle)), { recursive: true })
-      }
       // The plug-in keeps a processor busy for as long as it is looked at,
       // which only the scan's two minutes for a plug-in would end.
       const surroundings = { LIVE_MIX_TEST_TROUBLE: 'spin' }
       let { app, page } = await launch(home, surroundings)
       try {
-        await show(page, 'plugins')
+        // Let the initial scan find both working plug-ins before introducing the one that hangs.
+        // The filesystem determines the order when several unseen bundles arrive together.
+        await waitForPlugins(page)
+        const found = await page.getByTestId('plugin-row').allTextContents()
+        assert.equal(found.length, 2)
+        for (const bundle of bundles(troublePlugin)) {
+          cpSync(bundle, join(pluginFolder(home), basename(bundle)), { recursive: true })
+        }
+        await page.getByTestId('plugin-host-scan').click()
         const status = page.getByTestId('plugin-host-status')
         await status.filter({ hasText: 'Scanning LiveMix Test Trouble' }).waitFor({ timeout: 60000 })
         await page.getByTestId('plugin-host-stop').click()
         await page.locator('[data-testid=plugin-host-status][data-status=ready]').waitFor()
         assert.equal(await page.getByTestId('plugin-host-stopped').textContent(), stoppedLine)
         // The two it had found are there, and the one it was on is not held against it.
-        assert.equal(await page.getByTestId('plugin-row').count(), 2)
+        assert.deepEqual(await page.getByTestId('plugin-row').allTextContents(), found)
         assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
         assert.equal(await page.getByTestId('plugin-host-stop').count(), 0)
 
@@ -765,7 +770,7 @@ describe(
           await page.getByTestId('plugin-host-status').getAttribute('data-status'),
           'ready',
         )
-        assert.equal(await page.getByTestId('plugin-row').count(), 2)
+        assert.deepEqual(await page.getByTestId('plugin-row').allTextContents(), found)
       } finally {
         await app.close()
         rmSync(home, { recursive: true, force: true })
@@ -1522,6 +1527,11 @@ describe(
       return JSON.parse(bytes.subarray(from, from + bytes.readUInt32LE(18)).toString('utf8'))
     }
 
+    const savedStarts = (path) => manifest(path).score.tracks
+      .filter((track) => track.kind === 'audio')
+      .flatMap((track) => track.clips.map((clip) => clip.startSec))
+      .sort((a, b) => a - b)
+
     before(async () => {
       home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
       music = join(home, 'Music')
@@ -1575,7 +1585,6 @@ describe(
     })
 
     it('saves over its file with one press and no dialog', async () => {
-      const before = statSync(first).size
       await paint(8)
       await page.getByLabel('edited').waitFor()
       // The top bar has one File cell; Save is a line of it.
@@ -1591,7 +1600,7 @@ describe(
       await page.getByLabel('edited').waitFor({ state: 'detached' })
       await page.getByTestId('session-menu-lines').waitFor({ state: 'detached' })
       assert.equal((await dialogs.shown()).length, 2)
-      assert.ok(statSync(first).size > before, 'the file did not grow by the second stroke')
+      assert.deepEqual(savedStarts(first), [0, 8])
       // Nothing was left beside it.
       assert.deepEqual(readdirSync(music), ['Rain study.ambient'])
     })
@@ -1647,12 +1656,11 @@ describe(
       await named('Rain, longer')
       assert.equal(await strokes(), 3)
       assert.equal((await call('get_state')).session.saved.file, second)
-      const before = statSync(second).size
       await paint(32)
       await page.keyboard.press(`${MOD}+s`)
       await page.waitForFunction(() => !globalThis.ambientLive.state().session.unsavedChanges)
       assert.deepEqual(await dialogs.shown(), [])
-      assert.ok(statSync(second).size > before)
+      assert.deepEqual(savedStarts(second), [0, 8, 16, 32])
     })
 
     it('opens the file it is started with', async () => {
@@ -1748,7 +1756,8 @@ describe(
       // The shell shows the system's folder panel, which the test answers; a person picks the folder there.
       await dialogs.pick(folder)
       await page.getByTestId('add-local-folder').click()
-      await page.getByTestId('local-folder-remove').waitFor()
+      // Newly written audio appears once the folder watcher sees that writing has stopped.
+      await page.getByTestId('local-folder').filter({ hasText: 'Sounds' }).getByTestId('group-count').filter({ hasText: /^8$/ }).waitFor()
       assert.deepEqual((await dialogs.shown()).at(-1), ['open', home])
       assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '8']])
       const head = page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-fold')
@@ -2056,7 +2065,10 @@ describe(
     const add = async (folder, count) => {
       await dialogs.pick(folder)
       await page.getByTestId('add-local-folder').click()
-      await page.waitForFunction((wanted) => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === wanted, count)
+      await page.waitForFunction((wanted) => {
+        const folders = [...document.querySelectorAll('[data-testid=local-folder][data-folder=added]')]
+        return folders.length === wanted && folders.every((section) => section.querySelector('[data-testid=group-count]').textContent === '1')
+      }, count)
     }
     /** How long the audio a sound plays is, as the agent hears it; null for a sound with no file listed. */
     const lengthOf = async (soundId) => {
