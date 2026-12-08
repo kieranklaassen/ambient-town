@@ -77,19 +77,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # @kieranklaassen/live-mix is a private github: dependency until it is
-      # published; npm ci needs git access. LIVE_MIX_NPM_TOKEN is a classic PAT
-      # with `repo` (and `read:packages` for the registry later).
-      - name: Authenticate git for the private live-mix dependency
-        run: |
-          git config --global url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "git@github.com:"
-        env:
-          LIVE_MIX_NPM_TOKEN: ${{ secrets.LIVE_MIX_NPM_TOKEN }}
-
       - name: Install JS dependencies
-        run: npm ci
+        run: script/install-js
 
       - name: Typecheck frontend
         run: npm run check
@@ -130,19 +119,8 @@ jobs:
             package-lock.json
             desktop/package-lock.json
 
-      # @kieranklaassen/live-mix is a private github: dependency until it is
-      # published; npm ci needs git access. LIVE_MIX_NPM_TOKEN is a classic PAT
-      # with `repo` (and `read:packages` for the registry later).
-      - name: Authenticate git for the private live-mix dependency
-        run: |
-          git config --global url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "git@github.com:"
-        env:
-          LIVE_MIX_NPM_TOKEN: ${{ secrets.LIVE_MIX_NPM_TOKEN }}
-
       - name: Install JS dependencies
-        run: npm ci
+        run: script/install-js
 
       - name: Install Electron
         run: npm --prefix desktop ci
@@ -214,19 +192,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # @kieranklaassen/live-mix is a private github: dependency until it is
-      # published; npm ci needs git access. LIVE_MIX_NPM_TOKEN is a classic PAT
-      # with `repo` (and `read:packages` for the registry later).
-      - name: Authenticate git for the private live-mix dependency
-        run: |
-          git config --global url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "git@github.com:"
-        env:
-          LIVE_MIX_NPM_TOKEN: ${{ secrets.LIVE_MIX_NPM_TOKEN }}
-
       - name: Install JS dependencies
-        run: npm ci
+        run: script/install-js
 
       - name: Run System Tests
         env:

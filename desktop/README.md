@@ -81,7 +81,7 @@ Linux, the packages are listed in live-mix's `native/host/README.md`.
 From the repository root:
 
 ```bash
-npm ci                    # the page's dependencies, live-mix among them
+script/install-js         # the page's locked dependencies, live-mix among them
 npm run desktop:install   # Electron, into desktop/node_modules
 npm run desktop:host      # the plug-in host, into desktop/build/host
 npm run desktop           # build the page and open the app

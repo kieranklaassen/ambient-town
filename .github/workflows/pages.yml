@@ -37,17 +37,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Same git access as CI: @kieranklaassen/live-mix is a github: dependency.
-      - name: Authenticate git for the live-mix dependency
-        run: |
-          git config --global url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "https://github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
-          git config --global --add url."https://x-access-token:${LIVE_MIX_NPM_TOKEN}@github.com/".insteadOf "git@github.com:"
-        env:
-          LIVE_MIX_NPM_TOKEN: ${{ secrets.LIVE_MIX_NPM_TOKEN }}
-
       - name: Install JS dependencies
-        run: npm ci
+        run: script/install-js
 
       - name: Build the standalone site
         run: npm run standalone

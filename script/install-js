@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+# npm prepares the public engine from source. Its declaration build needs
+# more heap than Node gives the smaller hosted runners by default.
+export NODE_OPTIONS="--max-old-space-size=4096${NODE_OPTIONS:+ $NODE_OPTIONS}"
+
+# npm records GitHub dependencies as SSH URLs even for public repositories.
+index=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_${index}=url.https://github.com/.insteadOf"
+export "GIT_CONFIG_VALUE_${index}=ssh://git@github.com/"
+export GIT_CONFIG_COUNT=$((index + 1))
+exec npm ci "$@"

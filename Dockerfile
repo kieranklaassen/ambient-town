@@ -107,12 +107,10 @@ RUN bundle install && \
     # -j 1 disable parallel compilation to avoid a QEMU bug: https://github.com/rails/bootsnap/issues/495
     bundle exec bootsnap precompile -j 1 --gemfile
 
-# Install node modules. live-mix and swiss-grid are github: dependencies that
-# package-lock.json records as git+ssh; both are public, so fetch them over https.
+# The lockfiles and installer are the inputs to the dependency layer.
 COPY package.json package-lock.json ./
-RUN git config --global url."https://github.com/".insteadOf "ssh://git@github.com/" && \
-    git config --global --add url."https://github.com/".insteadOf "git@github.com:" && \
-    npm ci
+COPY script/install-js script/install-js
+RUN script/install-js
 
 # Copy application code
 COPY . .
