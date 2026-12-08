@@ -22,8 +22,8 @@ class Every::SignInsController < ApplicationController
     session[:every_verifier] = SecureRandom.urlsafe_base64(64)
     session[:every_back_to] = back_to
 
-    redirect_to Every::Client.new.authorize_url(redirect_uri: every_callback_url, state: session[:every_state], verifier: session[:every_verifier]),
-      allow_other_host: true
+    destination = Every::Client.new.authorize_url(redirect_uri: every_callback_url, state: session[:every_state], verifier: session[:every_verifier])
+    redirect_to destination, allow_other_host: URI(destination).origin == URI(Every.site_base).origin
   end
 
   def callback

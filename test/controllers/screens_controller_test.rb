@@ -24,8 +24,8 @@ class ScreensControllerTest < ActionDispatch::IntegrationTest
     get screen_path
 
     assert_select "link[rel=stylesheet]" do |sheets|
-      sheet = Rails.public_path.join(sheets.sole["href"].delete_prefix("/")).read
-      assert_match(/font-family:\s*["']?Jost Variable/, sheet)
+      css = sheets.map { |link| Rails.public_path.join(link["href"].delete_prefix("/")).read }.join("\n")
+      assert_match(/font-family:\s*["']?Jost Variable/, css)
     end
   end
 
