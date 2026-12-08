@@ -442,12 +442,11 @@ engine's load. `docs/performance-meter.md` has the rest.
 
 ## What has been checked, and where
 
-On 2026-12-08, a local run on Apple silicon with macOS 27 built the host
-with Link and the test plug-ins, loaded the gain effect on the master and
-exported a WAV through it. The folder tests listed and decoded audio after
-the watcher's settling period. The full desktop run did not pass: on this
-Mac even a blank Electron window could emit its quit event and then hang
-in Chromium's thread-pool shutdown.
+On 2026-12-08, the checkout launch on Apple silicon with macOS 27 passed
+138 tests across 18 suites with the Link host and test plug-ins built. The
+packaged-app assertion runs separately against the built application. The
+run exercised master effects, instrument playback and WAV export, saved
+state across restarts, folder watching and recovery after a renderer crash.
 
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export

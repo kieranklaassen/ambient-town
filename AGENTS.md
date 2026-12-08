@@ -64,10 +64,9 @@ Run these yourself. Do not count on CI to have run them.
   It does not look for Electron's binary
   ([what to do](docs/solutions/electrons-binary-is-missing-after-an-install.md)).
   With no screen: `xvfb-run -a -s "-screen 0 1920x1080x24" npm run desktop:test`.
-  Each file is cut at 180 seconds (`--test-timeout`). When tests in the launch
-  file wait out their own limits it is cut before its last groups ran: run
-  it by itself then, `node --test --test-timeout=2400000 test/desktop.test.mjs`
-  in `desktop/`.
+  Each plain Node file has a three-minute limit. The launch file then runs
+  on its own, with three minutes per suite and forty minutes for the full
+  sequence of launches.
 - `script/test-engine` runs the native tests of `engine/`.
 
 Judge a whole run by its exit code, not by its count of passed tests

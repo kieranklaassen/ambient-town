@@ -315,7 +315,13 @@ async function pickInstrument(page, name) {
   await picker.waitFor({ state: 'detached' })
 }
 
-describe('Ambient Town desktop', { skip }, () => {
+// The file launches the app for several independent scenarios. Each suite
+// keeps the same three-minute limit as a shell unit-test file.
+function desktopSuite(name, options, run) {
+  return describe(name, { ...options, timeout: 180_000 }, run)
+}
+
+desktopSuite('Ambient Town desktop', { skip }, () => {
   let home
   let app
   let page
@@ -695,7 +701,7 @@ describe('Ambient Town desktop', { skip }, () => {
 })
 
 // A packaged app always has its host: there is no build to be missing.
-describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolean(packaged) }, () => {
+desktopSuite('Ambient Town desktop without its plug-in host', { skip: skip || Boolean(packaged) }, () => {
   it('still opens, and the Plug-ins list says what to do', async () => {
     const home = makeHome()
     const { app, page } = await launch(home, {
@@ -728,7 +734,7 @@ describe('Ambient Town desktop without its plug-in host', { skip: skip || Boolea
 })
 
 // The trouble plug-in comes with the host's test plug-ins; a packaged app is not built with them.
-describe(
+desktopSuite(
   'Ambient Town desktop with a plug-in that never finishes',
   { skip: skip || Boolean(packaged) || !existsSync(troublePlugin) },
   () => {
@@ -833,7 +839,7 @@ function outsideAgent({ port, token }, name) {
   }
 }
 
-describe(
+desktopSuite(
   'Ambient Town desktop and an outside agent',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -1054,7 +1060,7 @@ function keyless(home, model) {
   }
 }
 
-describe(
+desktopSuite(
   'Ambient Town desktop and the key its agent window runs on',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -1474,7 +1480,7 @@ const pickFromFileMenu = (app, label, recent = false) =>
     [label, recent],
   )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and a session in a file',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -1708,7 +1714,7 @@ function aiffTone(seconds = 0.4) {
   return Buffer.concat([Buffer.from('FORM'), bigEndian(body.length, 4), body])
 }
 
-describe(
+desktopSuite(
   'Ambient Town desktop and a folder of sounds',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -1893,7 +1899,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and the colours a Mac tags files with',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -2043,7 +2049,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and two files of one name',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -2273,7 +2279,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and a folder it watches',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -2927,7 +2933,7 @@ async function standInAccount({ email, password, name = null }) {
   }
 }
 
-describe(
+desktopSuite(
   'Ambient Town desktop and a session in the account',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -3306,7 +3312,7 @@ function wavTone(seconds = 0.4) {
   return Buffer.concat([head, samples])
 }
 
-describe(
+desktopSuite(
   'Ambient Town desktop and a piece someone else shares',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -3541,7 +3547,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and the key its account keeps',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -3668,7 +3674,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and the line to its account’s stations',
   // The shell is given a page of the test's own, and a packaged app loads only the one it carries.
   { skip: packaged ? 'a packaged app loads the page it carries' : false },
@@ -3823,7 +3829,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and the audio its account keeps',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -4091,7 +4097,7 @@ async function standInUpdates() {
   return site
 }
 
-describe(
+desktopSuite(
   'Ambient Town desktop and a newer build of itself',
   { skip: packaged ? 'the packaged app reads its own stamp' : existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -4270,7 +4276,7 @@ describe(
   },
 )
 
-describe(
+desktopSuite(
   'Ambient Town desktop and the picture in a window of its own',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
@@ -4426,7 +4432,7 @@ describe(
   },
 )
 
-describe('Ambient Town desktop when its page’s process dies', { skip }, () => {
+desktopSuite('Ambient Town desktop when its page’s process dies', { skip }, () => {
   let home
   let app
   let page
