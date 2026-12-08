@@ -337,15 +337,16 @@ export const patchTools: AgentTool[] = [
         return args.pack === FACTORY_PACK ? entry.pack === undefined : entry.pack === args.pack
       }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-      const rows = allPatches(host)
+      const entries = allPatches(host)
         .filter((entry) => !args.type || entry.type === args.type)
         .filter((entry) => !args.category || entry.patch.category === args.category)
         .filter(inPack)
         .filter((entry) => direction === undefined || entry.direction?.toLowerCase() === direction)
         .filter((entry) => !args.instrument || entry.patch.instrument?.deviceId === args.instrument)
         .filter((entry) => args.made === undefined || entry.made === args.made)
-        .map(describePatch)
-        .filter((row) => {
+        .filter((entry) => {
+          if (words.length === 0) return true
+          const row = describePatch(entry)
           const asked = devicesWords([...(row.instrument ? [row.instrument] : []), ...row.effects])
           const text = `${row.name} ${row.description} ${row.instrument ?? ''} ${row.effects.join(' ')}`.toLowerCase()
           return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
@@ -361,13 +362,13 @@ export const patchTools: AgentTool[] = [
         ...(ofPacks && presetsAsked && packPresets().length === 0 ? ['presets'] : []),
         ...(ofPacks && chainsAsked && PACKS.some((pack) => pack.chains > 0) && !packChainsArrived() ? ['chains'] : []),
       ]
-      const patches = asMuchAsFits(rows.slice(offset, offset + (args.limit ?? 80)))
+      const patches = asMuchAsFits(entries.slice(offset, offset + (args.limit ?? 80)).map(describePatch))
       const next = offset + patches.length
       return {
-        total: rows.length,
+        total: entries.length,
         offset,
         patches,
-        ...(patches.length > 0 && next < rows.length ? { next } : {}),
+        ...(patches.length > 0 && next < entries.length ? { next } : {}),
         ...(lacking.length > 0 ? { note: notFetched(lacking.join(' and ')) } : {}),
       }
     },
