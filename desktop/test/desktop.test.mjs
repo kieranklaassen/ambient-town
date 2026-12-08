@@ -38,7 +38,7 @@ import {
 } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -745,27 +745,25 @@ desktopSuite(
 
     it('stops the scan when asked, keeps what it found, and scans no more by itself', async () => {
       const home = makeHome()
-      // The plug-in keeps a processor busy for as long as it is looked at,
-      // which only the scan's two minutes for a plug-in would end.
-      const surroundings = { LIVE_MIX_TEST_TROUBLE: 'spin' }
+      // A fresh scan walks these roots in order. Both working plug-ins are
+      // discovered in the same scan the test stops at the trouble plug-in.
+      const surroundings = {
+        AMBIENT_LIVE_PLUGIN_FOLDERS: [pluginFolder(home), troublePlugin].join(delimiter),
+        LIVE_MIX_TEST_TROUBLE: 'spin',
+      }
       let { app, page } = await launch(home, surroundings)
       try {
-        // Let the initial scan find both working plug-ins before introducing the one that hangs.
-        // The filesystem determines the order when several unseen bundles arrive together.
-        await waitForPlugins(page)
-        const found = await page.getByTestId('plugin-row').allTextContents()
-        assert.equal(found.length, 2)
-        for (const bundle of bundles(troublePlugin)) {
-          cpSync(bundle, join(pluginFolder(home), basename(bundle)), { recursive: true })
-        }
-        await page.getByTestId('plugin-host-scan').click()
+        await show(page, 'plugins')
         const status = page.getByTestId('plugin-host-status')
         await status.filter({ hasText: 'Scanning LiveMix Test Trouble' }).waitFor({ timeout: 60000 })
         await page.getByTestId('plugin-host-stop').click()
         await page.locator('[data-testid=plugin-host-status][data-status=ready]').waitFor()
         assert.equal(await page.getByTestId('plugin-host-stopped').textContent(), stoppedLine)
         // The two it had found are there, and the one it was on is not held against it.
-        assert.deepEqual(await page.getByTestId('plugin-row').allTextContents(), found)
+        const found = await page.getByTestId('plugin-row').allTextContents()
+        assert.equal(found.length, 2)
+        assert.ok(found.some((row) => row.startsWith('LiveMix Test Gain')))
+        assert.ok(found.some((row) => row.startsWith('LiveMix Test Sine')))
         assert.equal(await page.getByTestId('plugin-host-crashed').count(), 0)
         assert.equal(await page.getByTestId('plugin-host-stop').count(), 0)
 
