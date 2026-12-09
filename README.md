@@ -3,7 +3,7 @@
 [![Every Frontier: Open source](https://frontier.every.to/badge/v2/open-source.svg)](https://frontier.every.to/experiments/ambient-town?utm_source=frontier&utm_medium=readme&utm_content=ambient-town_badge)
 [![Agents welcome](https://frontier.every.to/badge/v2/welcome.svg)](compound.yaml)
 
-A browser-based ambient music instrument and DAW at [ambient.town](https://ambient.town).
+A browser-based ambient music instrument and DAW — **[play at ambient.town](https://ambient.town)** or **[download the Mac app](https://ambient.town/download)** (adds VST3 & Audio Unit plug-ins and Ableton Link).
 
 **Painting is playing.** Paint a sound onto a slow loop: it plays in real time under the brush, stays where you put it, and comes round on every pass. Length is how long it plays, brush height is how loud, and row is how far back in the room it sits.
 
@@ -37,7 +37,7 @@ npm run standalone
 npm run standalone:preview
 ```
 
-For the **Mac app** (VST3 & Audio Unit plug-ins), download it at [ambient.town/download](https://ambient.town/download) or build from source (requires CMake and a C++ compiler):
+To build the **Mac app** from source (requires CMake and a C++ compiler):
 
 ```bash
 npm run desktop:install   # once
