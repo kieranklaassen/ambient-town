@@ -1,6 +1,7 @@
 {
   "name": "ambient-live",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "devDependencies": {
     "@inertiajs/core": "^3.6.1",
@@ -38,7 +39,7 @@
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
     "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#1c26b8ef7dac89d9849e8e368edf37d6c24e3acb",
-    "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
+    "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid#6083e185b7782c3fda768ba89d5ec3e24a17912b",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.3.3",

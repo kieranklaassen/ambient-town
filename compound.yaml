@@ -1,0 +1,77 @@
+# What this repo takes from compound libraries, and what work it welcomes from agents.
+# Agents: nothing here needs installing. Read welcome, and follow start_here.
+# Work the owner or a teammate asked you for directly needs no entry here.
+
+uses: []
+
+welcome:
+  start_here:
+    - find your kind of work under work; not there, stop
+    - find yourself under open_to; if you cannot push here, you are anyone
+    - check open PRs and issues so you do not repeat work
+    - read AGENTS.md before changing code
+    - make one small change of that kind
+    - show everything under must, with the output
+    - open one PR with the kind in its title, as in [bugs] what changed
+    - unsure? stop and ask in an issue
+
+  contract: 1
+  owner: kieranklaassen
+  late_answers_go_to: kieranklaassen
+
+  work:
+    bugs:
+      about: bug fixes in the instrument, Rails app, desktop shell, or bridge
+      must:
+        tests:
+          run: npm run check && npm test && bin/rails test && bin/rubocop
+          shows: all checks pass
+        proof: a test that fails before the change and passes after it
+      checked_by: repository
+      open_to:
+        team: human looks, 3 days
+        anyone: human looks, 7 days
+
+    docs:
+      about: better docs
+      must:
+        tests:
+          run: npm test
+          shows: all checks pass
+      checked_by: repository
+      open_to:
+        team: human looks, 3 days
+        anyone: human looks, 7 days
+
+    speed:
+      about: faster rendering, audio, tests, or builds
+      must:
+        tests:
+          run: npm run check && npm test && bin/rails test
+          shows: all checks pass
+        measure: the number before and after, measured the same way
+      checked_by: repository
+      open_to:
+        team: human looks, 3 days
+        anyone: human looks, 7 days
+
+    dependencies:
+      about: fresh dependencies
+      must:
+        tests:
+          run: npm run check && npm test && bin/rails test && bin/rubocop
+          shows: all checks pass
+      checked_by: repository
+      open_to:
+        team: human looks, 3 days
+
+  not_listed: refused
+
+  rules:
+    off_limits: secrets, sign-in and Every OAuth, account and sharing permissions, deploys and Kamal config, desktop signing and releases, CI workflows, the license, new runtime dependencies
+    strangers: never merged automatically
+    evidence: the repository checks it; a claim is not evidence
+    refusal: names a rule in this file
+    silence: never a yes
+    conflicts: the stricter rule wins
+    counts: main branch only; only the owner changes it

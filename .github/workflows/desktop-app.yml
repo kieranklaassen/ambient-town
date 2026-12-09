@@ -5,9 +5,9 @@ name: Desktop app
 # `desktop-latest`.
 #
 # Run it by hand (Actions → Desktop app → Run workflow) when a new download is
-# wanted. It does not run on every push: a Mac runner costs several times a
-# Linux one on a private repository. A pull request that changes how the app
-# is packaged builds and tests it too, without publishing.
+# wanted. It does not run on every push to avoid unnecessary macOS runner runs.
+# A pull request that changes how the app is packaged builds and tests it too,
+# without publishing.
 
 on:
   workflow_dispatch:

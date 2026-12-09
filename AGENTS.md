@@ -162,10 +162,20 @@ Read the doc named beside a group before changing its area.
   checked, and where" does in [desktop/README.md](desktop/README.md). Keep
   doing so, and change the sentence in the change that proves it.
 
+## Contributing from outside
+
+Before starting work here, read `welcome` in compound.yaml
+on the main branch. If your kind of work is
+not listed there, stop.
+
+Work that a teammate asked you for directly is not from outside.
+
 ## Git
 
-Work on a branch, and when the work is done, merge it into `main` yourself.
-Open no pull request, and commit nothing to `main` directly. The live site
+External contributors open a pull request on a branch per `compound.yaml`.
+
+Maintainers with push access work on a branch, and when the work is done, merge
+it into `main` directly. Commit nothing to `main` directly. The live site
 follows `main` within the hour, so a merge goes live: run the checks above,
 the tests and `npm run standalone` among them, and merge only when they pass.
 Fetch `main` just before and bring it into the branch if it moved.
