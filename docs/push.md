@@ -394,9 +394,7 @@ Checked, without a Push:
 - A whole session in that page, with a recorded guitar phrase as the
   microphone: takes with Record and the second pedal, Keep, the field on the
   pads, every page, an export, and every button of both models pressed one
-  after another with the piece put back between presses. What it found and
-  what was fixed is in
-  `docs/dogfood-reports/2026-10-03-claude-project-thread-8dgl5b-dogfood.md`.
+  after another with the piece put back between presses.
 
 Not checked:
 
