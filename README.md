@@ -1,6 +1,6 @@
 # Ambient Town
 
-[![Every Frontier: Open source](https://frontier.every.to/badge/v2/open-source.svg)](https://frontier.every.to/experiments/ambient-town?utm_source=frontier&utm_medium=readme&utm_content=ambient-live_badge)
+[![Every Frontier: Open source](https://frontier.every.to/badge/v2/open-source.svg)](https://frontier.every.to/experiments/ambient-town?utm_source=frontier&utm_medium=readme&utm_content=ambient-town_badge)
 [![Agents welcome](https://frontier.every.to/badge/v2/welcome.svg)](compound.yaml)
 
 A browser-based ambient music instrument and DAW at [ambient.town](https://ambient.town).
@@ -88,4 +88,4 @@ Not on the list? Then it's a no, and you know before you start. [Read the terms]
 
 The desktop plug-in host is built from `@kieranklaassen/live-mix/native/host` with [JUCE](https://juce.com) (AGPLv3 unless under a commercial JUCE license) and [Ableton Link](https://github.com/Ableton/link) (GPLv2+ unless built with `--no-link` or Ableton's proprietary license). Those terms apply to compiled desktop binaries you distribute.
 
-[![Every Frontier. Made by Every's Frontier team. Subscribe to Every](https://frontier.every.to/badge/v2/strip.svg)](https://every.to/subscribe?utm_source=frontier&utm_medium=readme&utm_content=ambient-live_footer)
+[![Every Frontier. Made by Every's Frontier team. Subscribe to Every](https://frontier.every.to/badge/v2/strip.svg)](https://every.to/subscribe?utm_source=frontier&utm_medium=readme&utm_content=ambient-town_footer)
