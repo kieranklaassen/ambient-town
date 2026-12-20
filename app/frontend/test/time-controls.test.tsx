@@ -560,7 +560,7 @@ describe('The Time rows of the settings', () => {
     // A screen with a status bar: the group is at its foot.
     rows({ by: 'bpm', cellsAt: 'foot' })
     expect(screen.getByTestId('time-note').textContent).toBe(
-      'The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. Length is typed in bars.',
+      'The tempo, the signature, the grid and the click are at the foot of the page too. Length is typed in bars.',
     )
     expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are at the foot of the page,')
     cleanup()

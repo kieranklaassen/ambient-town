@@ -5,6 +5,7 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 import { inControlMode } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
 import HeaderPanel from './header-panel'
+import { TOP_BAR_RANKS } from './top-bar-ranks'
 import {
   CONTROL_MODE,
   PLAY_HERE,
@@ -202,12 +203,12 @@ export default function StationCell({ station, walk }: { station: StationNotes; 
       open={open}
       onOpenChange={setOpen}
       label={<span className="truncate">{cell.label}</span>}
-      cellClassName="w-20 border-l border-r-0"
+      cellClassName="al-gap al-topbar__station"
       name={STATION_LIST}
       width={LIST_WIDTH}
       align="right"
       testId="station-cell"
-      cellProps={{ 'data-role': station.snapshot?.role }}
+      cellProps={{ 'data-role': station.snapshot?.role, 'data-rank': String(TOP_BAR_RANKS.station) }}
       info={infoProps(cell.heading, cell.info)}
     >
       <StationList station={station} walk={walk} />
@@ -229,7 +230,7 @@ export function StationMark({ station, walk }: { station: StationNotes; walk?: W
   const inControl = inControlMode(station.role)
   return (
     // The ground is the corner's own: the cell on it still lights while its list is open.
-    <div className="absolute top-0 right-0 z-20 flex bg-al-panel">
+    <div className="al-station-mark">
       <HeaderPanel
         open={open}
         onOpenChange={setOpen}
@@ -240,7 +241,7 @@ export function StationMark({ station, walk }: { station: StationNotes; walk?: W
           </svg>
         }
         title={cell.label}
-        cellClassName="size-5 border-b border-l border-r-0 px-0 pointer-coarse:size-10"
+        cellClassName="px-0 pointer-coarse:size-10"
         name={STATION_LIST}
         width={LIST_WIDTH}
         align="right"

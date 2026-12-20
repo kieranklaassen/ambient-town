@@ -61,23 +61,20 @@ describe('StatusBar', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('puts what it is handed for the view before Perform and Mix, as one group with them', () => {
-    bar({ view: <button type="button" className="al-cell al-gap" data-testid="view-cell" /> })
-    const row = screen.getByTestId('status-bar').firstElementChild!
-    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(-4)).toEqual([
-      'readouts',
-      'view-cell',
-      'perform-toggle',
-      'mixer-toggle',
-    ])
-    // The group's gap is the handed cell's: Perform and Mix start none of their own.
-    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(false)
-    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
-    cleanup()
-    bar()
-    // With nothing handed, Perform starts the group.
-    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(true)
-    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
+  it('puts what it is handed for the view before Perform and Mix, which are a group of their own', () => {
+    for (const view of [<button key="view" type="button" className="al-cell al-gap" data-testid="view-cell" />, undefined]) {
+      bar({ view })
+      const row = screen.getByTestId('status-bar').firstElementChild!
+      expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(view ? -4 : -3)).toEqual([
+        'readouts',
+        ...(view ? ['view-cell'] : []),
+        'perform-toggle',
+        'mixer-toggle',
+      ])
+      expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(true)
+      expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
+      cleanup()
+    }
   })
 
   it('shows and hides the info view', () => {
@@ -105,13 +102,6 @@ describe('StatusBar', () => {
     })
     fireEvent.click(cell)
     expect(props.onFind).toHaveBeenCalledTimes(1)
-  })
-
-  it('gives Find and Perform whole widths on the grid, so what stands beside them starts on a whole pixel', () => {
-    bar({ performing: true })
-    expect(screen.getByTestId('find-toggle').classList.contains('w-20')).toBe(true)
-    // With its dot or without it: the cells beside it do not move when something is performed.
-    expect(screen.getByTestId('perform-toggle').classList.contains('w-[60px]')).toBe(true)
   })
 })
 

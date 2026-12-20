@@ -15,6 +15,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 /** The highest rank there is: `look/base.css` has a rule for each. */
 export const MOST_RANKS = 14
 
+/** A cell of the row whose own panel or menu is open. */
+const OPENED = '[aria-haspopup][aria-expanded="true"]:not([data-more])'
+
 /** What the row needs to be told of itself: how wide it is, how wide what stands in it is, and what is away. */
 export interface FoldableRow {
   /** The ranks that cells of the row have, the first to go first. */
@@ -55,6 +58,13 @@ function write(el: HTMLElement, away: readonly number[]): void {
   else delete el.dataset.away
 }
 
+/**
+ * What of the row decides how wide it is: its words, and how many things are in it. Figures are of one width, so
+ * one that counts on changes nothing. To fit the row is to lay it out once for each rank, which is some
+ * milliseconds; the page renders many times for each time this changes.
+ */
+const heldBy = (el: HTMLElement): string => `${el.querySelectorAll('*').length} ${el.textContent?.replace(/\d/g, '0') ?? ''}`
+
 export interface BarFold {
   open: boolean
   setOpen: (open: boolean) => void
@@ -68,20 +78,25 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true): BarFo
   const [asked, setOpen] = useState(false)
   const open = asked && on
   const opened = useRef(open)
+  /** What the row held when it was last fitted; null where it has to be fitted again whatever it holds. */
+  const fitted = useRef<string | null>(null)
 
   const fit = useCallback(() => {
     const el = ref.current
+    fitted.current = null
     // Open, the cells that were away are in the second row: what the first needs is asked again as it shuts.
     if (!el || opened.current) return
     if (!on) return write(el, [])
     write(el, ranksAway(rowOf(el)))
+    fitted.current = heldBy(el)
   }, [ref, on])
 
   // Before it is painted: a cell that comes or goes with the piece never shows for a frame where it has no room.
   useLayoutEffect(() => {
     opened.current = open
-    ref.current?.toggleAttribute('data-open', open)
-    fit()
+    const el = ref.current
+    el?.toggleAttribute('data-open', open)
+    if (!el || fitted.current === null || fitted.current !== heldBy(el)) fit()
   })
 
   useEffect(() => {
@@ -98,11 +113,15 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true): BarFo
   useEffect(() => {
     if (!open) return
     const inside = (target: EventTarget | null) => target instanceof Node && ref.current?.contains(target)
+    // What a cell of the row opened hangs beside the row and not in it: it is worked, and shut, before the row is.
+    const hasPanel = () => ref.current?.querySelector(OPENED) != null
     const press = (event: PointerEvent) => {
-      if (!inside(event.target)) setOpen(false)
+      if (inside(event.target)) return
+      if (hasPanel() && event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
+      setOpen(false)
     }
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.key !== 'Escape' || event.defaultPrevented || hasPanel()) return
       event.preventDefault()
       event.stopPropagation()
       setOpen(false)
@@ -137,12 +156,14 @@ export function MoreCell({ fold, of, testId }: MoreCellProps) {
       title={fold.open ? 'Close' : 'More'}
       className="al-cell al-more"
       data-more=""
+      // It works in the mapping modes too: what is behind it can be given a key or a knob.
+      data-map-skip=""
       data-testid={testId}
       {...infoProps(
         'More',
         fold.open
           ? `Puts the rest of the ${of} away again. So does Escape, or a press anywhere else.`
-          : `Opens the rest of the ${of} under this row: what has no room in a window this wide. A wider window, or a narrower browser, shows it in the row.`,
+          : `Opens the rest of the ${of} under this row: what has no room in it as it stands. A wider window shows it in the row.`,
       )}
     >
       <svg viewBox="0 0 14 4" className="h-1 w-3.5" aria-hidden="true" fill="currentColor">

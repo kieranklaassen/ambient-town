@@ -15,6 +15,7 @@ import { sessionFailure, shareEndedLine } from './share-ended'
 import SharePanel, { peopleCount } from './share-panel'
 import SharedRows from './shared-rows'
 import { remoteSessionCell, switchedOffInfo, switchedOffLine } from './station-words'
+import { TOP_BAR_RANKS } from './top-bar-ranks'
 import { EverySignInCell } from './every-sign-in'
 import { SERVER_SHARES_NONE, type SavedSessions } from './use-saved-sessions'
 import type { StationNotes } from './use-station-notes'
@@ -631,7 +632,7 @@ function SilentPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: 
           {...infoProps(
             'OK',
             infoText(
-              'Shuts the panel. The line in the top bar stays until the session is saved or another is opened, and Why beside it shows this again.',
+              'Shuts the panel. The note under the top bar stays until the session is saved or another is opened, and Why beside it shows this again.',
               keyLine('overlay.dismiss'),
             ),
           )}
@@ -880,6 +881,11 @@ interface SessionControlsProps extends PanelState {
    * so wherever there is no account.
    */
   menu?: boolean
+  /**
+   * The account is the page's own server's: Open lists what is in it, and signing in has a cell of its own.
+   * Where the three are lines of one cell there too, the lines and their panels say so.
+   */
+  hosted?: boolean
   /** The account's server as a person would name it ("ambient.town"), where the app signs in to one that is not its own page. */
   serverName?: string | null
   /** Save to account, under File: the session goes to the account too, from this save on. */
@@ -914,22 +920,23 @@ function RemoteSessionCells({ remote, compact }: { remote: NonNullable<StationNo
     </button>
   )
   return (
-    <div className="flex items-stretch" role="group" aria-label="Session">
+    <div className="al-session" role="group" aria-label="Session">
       {compact ? (
-        cell('File', 'al-gap w-10', 'session-menu')
+        cell('File', 'al-gap', 'session-menu')
       ) : (
-        <>
-          {cell('New', 'al-gap w-10', 'session-new')}
-          {cell('Open', 'w-10', 'session-open')}
-          {cell('Save', 'w-10', 'session-save')}
-        </>
+        <div className="al-gap al-joined">
+          {cell('New', '', 'session-new')}
+          {cell('Open', '', 'session-open')}
+          {cell('Save', '', 'session-save')}
+        </div>
       )}
       <button
         type="button"
         disabled
         title={`${name.label}. ${line}`}
         // The name is read, not pressed: it keeps its ink.
-        className={`al-cell gap-1 px-1.5 text-[10px] disabled:opacity-100 ${compact ? 'w-[60px]' : 'max-w-[140px] min-w-[60px]'}`}
+        className="al-cell al-session__name"
+        data-rank={TOP_BAR_RANKS.session}
         data-testid="save-state"
         data-session-name={session?.name ?? undefined}
         data-session-edited={session?.unsaved}
@@ -977,6 +984,7 @@ export default function SessionControls({
   onOpenFile,
   fileAsk,
   menu,
+  hosted = false,
   serverName = null,
   onSaveToAccount,
   remote = null,
@@ -1143,7 +1151,7 @@ export default function SessionControls({
   )
   const keys = (shortcut: string) => formatShortcutKeys(shortcut, mac)
 
-  /** The session's name, or how it is kept: in the File cell's row, it is as wide as the state it took the place of. */
+  /** The session's name, or how it is kept. */
   // A session of the account that is on no file has a name to change; one on a file is saved as another.
   const renames = signedIn && current !== null && current.id !== null && !onFile
   // Where Save is a line under File and no cell of its own, the name is the cell to save with while there is something to save.
@@ -1157,7 +1165,8 @@ export default function SessionControls({
         else if (renames) onPanelChange(panel === 'save' ? null : 'save')
         else onSaveFile()
       }}
-      className={`al-cell gap-1 px-1.5 text-[10px] ${compact ? 'w-[60px]' : 'max-w-[140px] min-w-[60px]'}`}
+      className="al-cell al-session__name"
+      data-rank={TOP_BAR_RANKS.session}
       title={
         saves
           ? `${current.name}. ${stateTitle} ${sharedTitle}Click to save.`
@@ -1211,7 +1220,8 @@ export default function SessionControls({
       type="button"
       onClick={pressSave}
       disabled={saving}
-      className={`al-cell w-[60px] text-[10px] disabled:opacity-100 ${failed ? 'text-al-danger' : 'text-al-dim'}`}
+      className={`al-cell al-session__name ${failed ? 'text-al-danger' : ''}`}
+      data-rank={TOP_BAR_RANKS.session}
       title={`${stateTitle}. Click to save it${nameable ? ' under a name' : ' to a file'}.`}
       data-testid="save-state"
       data-save-state={saveState}
@@ -1219,6 +1229,22 @@ export default function SessionControls({
     >
       {label}
     </button>
+  )
+
+  /** What Open and Save show beside an account, under a cell of their own or under File. */
+  const openPanelBody = account ? (
+    <OpenPanel sessions={sessions} onClose={close} fileRow={openFileRow} />
+  ) : (
+    <>
+      <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+      {openFileRow}
+    </>
+  )
+  const savePanelBody = (
+    <>
+      {account ? <SavePanel sessions={sessions} onClose={close} /> : <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />}
+      {saveFileRow}
+    </>
   )
 
   if (compact) {
@@ -1231,21 +1257,25 @@ export default function SessionControls({
     }
     /** Back to the lines: a panel reached from one of them goes back to them. */
     const back = () => onPanelChange('file')
+    // Signing in to the page's own server has its cell, which shows the form under itself.
+    const elsewhere = hosted && panel === 'sign-in'
     return (
-      <div className="flex items-stretch" role="group" aria-label="Session">
+      <div className="al-session" role="group" aria-label="Session">
         <HeaderPanel
-          open={panel !== null}
+          open={panel !== null && !elsewhere}
           onOpenChange={(open) => onPanelChange(open ? 'file' : null)}
           label="File"
           title="New, Open and Save for the session"
-          cellClassName="al-gap w-10"
+          cellClassName="al-gap"
           name="File"
-          width={260}
+          width={hosted && (panel === 'open' || panel === 'save') ? 300 : 260}
           testId="session-menu"
           showing={panel ?? undefined}
           info={infoProps(
             'File',
-            files
+            hosted
+              ? `New, Open and Save for the session. Open lists the sessions saved to your account and Save puts this one there; either goes to a file from the same panel. Each line names its key.`
+              : files
               ? `New, Open and Save for the session. Save writes it to a .${SESSION_FILE_EXTENSION} file on disk and Open reads one back${files.keepsPaths ? '; the files opened lately are listed here too' : ''}. Each line names its key.${available ? ' Your account is here as well: a session kept there opens on another machine.' : ''}`
               : 'Starts a new session, after asking.',
           )}
@@ -1267,6 +1297,10 @@ export default function SessionControls({
             />
           ) : panel === 'account' && signedIn ? (
             <OpenPanel sessions={sessions} onClose={close} />
+          ) : hosted && panel === 'open' ? (
+            openPanelBody
+          ) : hosted && panel === 'save' ? (
+            savePanelBody
           ) : panel === 'save' && signedIn ? (
             <SavePanel sessions={sessions} onClose={close} />
           ) : (
@@ -1285,7 +1319,9 @@ export default function SessionControls({
                   keys={keys('Mod+O')}
                   name="Open"
                   info={infoText(
-                    'Opens a session from a file, in place of what is on the field. It asks first when the field has changes that were not saved.',
+                    hosted
+                      ? openInfo
+                      : 'Opens a session from a file, in place of what is on the field. It asks first when the field has changes that were not saved.',
                     keyLine('session.open'),
                   )}
                   onPress={hand(onOpen)}
@@ -1336,7 +1372,7 @@ export default function SessionControls({
                   testId="session-save-as"
                 />
               )}
-              {available && !account && (
+              {available && !hosted && !account && (
                 <MenuRow
                   label={`Sign in to ${where}…`}
                   name="Sign in"
@@ -1345,7 +1381,7 @@ export default function SessionControls({
                   testId="session-sign-in"
                 />
               )}
-              {signedIn && (
+              {signedIn && !hosted && (
                 <MenuRow
                   label="Open from account…"
                   name="Open from account"
@@ -1359,7 +1395,7 @@ export default function SessionControls({
                   testId="session-account-open"
                 />
               )}
-              {signedIn && (
+              {signedIn && !hosted && (
                 <MenuRow
                   label={inAccount ? (whose ? `Shared by ${whose}` : 'In your account') : 'Save to account'}
                   keys={accountState ?? undefined}
@@ -1394,7 +1430,7 @@ export default function SessionControls({
                   testId="session-account-save"
                 />
               )}
-              {signedIn && (
+              {signedIn && !hosted && (
                 <MenuRow
                   label="Sign out"
                   keys={account.email}
@@ -1413,74 +1449,61 @@ export default function SessionControls({
   }
 
   return (
-    <div className="flex items-stretch" role="group" aria-label="Session">
-      <HeaderPanel
-        open={panel === 'new'}
-        onOpenChange={toggle('new')}
-        label="New"
-        title="Start a new session: clears the field, the instrument and the effects, after asking"
-        cellClassName="al-gap w-10"
-        name="New session"
-        width={260}
-        testId="session-new"
-        info={infoProps('New', newInfo)}
-      >
-        <NewPanel sessions={sessions} onClose={close} />
-      </HeaderPanel>
-      <HeaderPanel
-        open={panel === 'open' || panel === 'silent'}
-        onOpenChange={toggle('open')}
-        onCellPress={pressOpen}
-        showing={panel ?? undefined}
-        disabled={sessions.busy === 'opening'}
-        label="Open"
-        title={`Open a session (${formatShortcutKeys('Mod+O', mac)})`}
-        cellClassName="w-10"
-        name="Open a session"
-        width={300}
-        testId="session-open"
-        info={infoProps('Open', infoText(openInfo, keyLine('session.open')))}
-      >
-        {panel === 'silent' ? (
-          <SilentPanel sessions={sessions} onClose={close} />
-        ) : fileAsk ? (
-          <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
-        ) : account ? (
-          <OpenPanel sessions={sessions} onClose={close} fileRow={openFileRow} />
-        ) : (
-          <>
-            <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
-            {openFileRow}
-          </>
-        )}
-      </HeaderPanel>
-      <HeaderPanel
-        open={panel === 'save' || panel === 'newer'}
-        onOpenChange={toggle('save')}
-        onCellPress={pressSave}
-        showing={panel ?? undefined}
-        disabled={saving}
-        label="Save"
-        title={`Save the session (${formatShortcutKeys('Mod+S', mac)})`}
-        cellClassName="w-10"
-        name="Save the session"
-        width={300}
-        testId="session-save"
-        info={infoProps('Save', infoText(saveInfo, keyLine('session.save')))}
-      >
-        {panel === 'newer' && sessions.newer ? (
-          <NewerPanel sessions={sessions} onClose={close} />
-        ) : (
-          <>
-            {account ? (
-              <SavePanel sessions={sessions} onClose={close} />
-            ) : (
-              <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
-            )}
-            {saveFileRow}
-          </>
-        )}
-      </HeaderPanel>
+    <div className="al-session" role="group" aria-label="Session">
+      <div className="al-gap al-joined">
+        <HeaderPanel
+          open={panel === 'new'}
+          onOpenChange={toggle('new')}
+          label="New"
+          title="Start a new session: clears the field, the instrument and the effects, after asking"
+          name="New session"
+          width={260}
+          testId="session-new"
+          info={infoProps('New', newInfo)}
+        >
+          <NewPanel sessions={sessions} onClose={close} />
+        </HeaderPanel>
+        <HeaderPanel
+          open={panel === 'open' || panel === 'silent'}
+          onOpenChange={toggle('open')}
+          onCellPress={pressOpen}
+          showing={panel ?? undefined}
+          disabled={sessions.busy === 'opening'}
+          label="Open"
+          title={`Open a session (${formatShortcutKeys('Mod+O', mac)})`}
+          name="Open a session"
+          width={300}
+          testId="session-open"
+          info={infoProps('Open', infoText(openInfo, keyLine('session.open')))}
+        >
+          {panel === 'silent' ? (
+            <SilentPanel sessions={sessions} onClose={close} />
+          ) : fileAsk ? (
+            <FileAskPanel path={fileAsk.path} onOpen={onOpenFile} onClose={close} />
+          ) : (
+            openPanelBody
+          )}
+        </HeaderPanel>
+        <HeaderPanel
+          open={panel === 'save' || panel === 'newer'}
+          onOpenChange={toggle('save')}
+          onCellPress={pressSave}
+          showing={panel ?? undefined}
+          disabled={saving}
+          label="Save"
+          title={`Save the session (${formatShortcutKeys('Mod+S', mac)})`}
+          name="Save the session"
+          width={300}
+          testId="session-save"
+          info={infoProps('Save', infoText(saveInfo, keyLine('session.save')))}
+        >
+          {panel === 'newer' && sessions.newer ? (
+            <NewerPanel sessions={sessions} onClose={close} />
+          ) : (
+            savePanelBody
+          )}
+        </HeaderPanel>
+      </div>
       {nameCell}
     </div>
   )
@@ -1495,7 +1518,8 @@ export function SignInCell({ sessions, panel, onPanelChange }: PanelState & { se
       onOpenChange={(open) => onPanelChange(open ? 'sign-in' : null)}
       label="Sign in"
       title="Sign in to save sessions, and for your library and the agent"
-      cellClassName="w-[60px] border-l border-r-0"
+      cellClassName="al-gap"
+      cellProps={{ 'data-rank': String(TOP_BAR_RANKS.signIn) }}
       name="Sign in"
       width={240}
       align="right"

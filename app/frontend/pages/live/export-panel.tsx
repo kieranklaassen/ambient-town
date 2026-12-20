@@ -488,21 +488,15 @@ export default function ExportPanel({
       align="right"
       testId="export"
       title={`Export the piece to a file (${shortcutLabel('session.export')})`}
-      cellClassName="al-gap relative w-20 border-l border-r-0"
+      cellClassName="al-gap al-export-cell"
       cellProps={{ 'aria-busy': exporting ? 'true' : undefined }}
       info={infoProps('Export', infoText(cellInfo, keyLine('session.export')))}
       showing={page}
       label={
         exporting ? (
           <>
-            <span className="font-mono text-[10px] tabular-nums" data-testid="export-percent">
-              {percent}%
-            </span>
-            <span
-              aria-hidden="true"
-              className="absolute bottom-0 left-0 h-0.5 bg-al-accent"
-              style={{ width: `${percent}%` }}
-            />
+            <span data-testid="export-percent">{percent}%</span>
+            <span aria-hidden="true" className="al-export-cell__done" style={{ width: `${percent}%` }} />
           </>
         ) : (
           'Export'

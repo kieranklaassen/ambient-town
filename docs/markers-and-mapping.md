@@ -43,8 +43,8 @@ the other.
 
 Both are modes of the whole page.
 
-1. Turn the mode on: **Key** or **MIDI** in the top bar, **Mod+Shift+K** or
-   **Mod+M**. Every control that can be mapped gets a box, and the browser
+1. Turn the mode on: **Key map** or **MIDI map** in the status bar,
+   **Mod+Shift+K** or **Mod+M**. Every control that can be mapped gets a box, and the browser
    pane shows the list of mappings.
 2. Click a control (or its row in the list). It is picked: the click does not
    work it. Shift and a click works a control as usual, to switch a tab or

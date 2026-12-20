@@ -70,7 +70,9 @@ describe('KeyControl', () => {
     const { container, rerender } = render(<KeyControl {...props} tuning="equal" />)
     const picker = select('master-key-tuning')
     const text = () => findInfo(picker, container)?.entry.text ?? ''
-    expect(select('master-key-scale').nextElementSibling).toBe(picker)
+    // In a group of its own after the scale's: it goes behind the bar's More before the key does.
+    expect(select('master-key-scale').compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(picker.closest('[data-rank]')).not.toBe(select('master-key-scale').closest('[data-rank]'))
     expect([...picker.options].map((option) => option.value)).toEqual([...KEY_TUNINGS])
     expect([...picker.options].map((option) => option.textContent)).toEqual([
       'Equal',

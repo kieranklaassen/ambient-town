@@ -48,9 +48,9 @@ as another after it. A tempo that comes from a Link session is not a step
 (below). Arrangements saved
 before there was a tempo open at 120, exactly as they were.
 
-In the top bar **Link** sits after the pass count. Where the window is too
-narrow for the bar's cells in one row, the right half of the bar goes onto a
-second row; nothing gives up its place.
+In the top bar **Link** sits after the pass count. Where the window has no
+room for it, it is behind **More** at the bar's right end, and a dot on More
+says when it is on.
 
 For the agent: `set_tempo`, and every state says `bpm`, `loopLengthSec` and
 `snapSec` as they are now.
@@ -276,7 +276,7 @@ Link Audio in:
 - The built page (`npm run standalone`) in headless Chromium with the real
   host, and a second peer on the same machine (Ableton's library) sending a
   44.1 kHz stereo channel with a click on every beat:
-  - Joining Link puts `Other app: Drums is on Link` in the top bar; **Use as
+  - Joining Link puts `Other app: Drums is on Link` among the top bar's notes; **Use as
     input** makes it the input, and it plays (`link.state: "playing"`) with a
     delay that settled between 24 and 35 ms from run to run.
   - Monitored, the clicks go out on the master and back to the peer on this

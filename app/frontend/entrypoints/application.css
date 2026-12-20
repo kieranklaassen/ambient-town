@@ -389,12 +389,10 @@
 */
 @layer components {
   /*
-    The top bar and the bars inside a pane: rows of one height
-    (`--al-bar-h`: two cells of the module, one where the bar is a small
-    screen's menu). Its cells stand in one row where the window is wide
-    enough. Where it is not, the right half (`al-topbar__end`) goes onto a
-    second row as one, and in a window narrower still the cells wrap one by
-    one. The notes between the halves keep at least three cells of their row.
+    A bar whose cells wrap: the bars inside a pane, and a small screen's menu.
+    Its rows are of one height (`--al-bar-h`: two cells of the module, one
+    where the bar is a small screen's menu). The wide top bar is one row
+    (`pro/look/top.css`).
   */
   .al-topbar,
   .al-wrapbar {
@@ -406,6 +404,7 @@
   }
 
   .al-topbar > *,
+  .al-topbar__cells > *,
   .al-topbar__end > *,
   .al-wrapbar > * {
     box-sizing: border-box;
@@ -418,18 +417,10 @@
     block-size: 0;
   }
 
-  .al-topbar__notes {
-    display: flex;
-    flex: 1 1 60px;
-    align-items: center;
-    justify-content: flex-end;
-    min-inline-size: 0;
-  }
-
   /*
     A note with presses in it: as tall as its row, so its presses are cells
-    like the bar's own, with the words giving way to them. Under a one-row
-    bar the notes let a press through to the field; this one takes it.
+    like the bar's own, with the words giving way to them. Under a small
+    screen's bar the notes let a press through to the field; this one takes it.
   */
   .al-note-cells {
     display: flex;
@@ -442,33 +433,6 @@
   .al-note-cells > .al-cell {
     flex: 0 0 auto;
     align-self: stretch;
-  }
-
-  .al-topbar > .al-topbar__end {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    align-items: stretch;
-    justify-content: flex-end;
-    max-inline-size: 100%;
-    block-size: auto;
-    margin-inline-start: auto;
-  }
-
-  /* The transport: a row of cells. In the top bar they are the bar's own, so
-     where the bar is too narrow they wrap one by one. */
-  .al-topbar__cells {
-    display: flex;
-    align-items: stretch;
-  }
-
-  .al-topbar > .al-topbar__cells {
-    display: contents;
-  }
-
-  .al-topbar > .al-topbar__cells > * {
-    box-sizing: border-box;
-    block-size: var(--al-bar-h, 20px);
   }
 
   /*
@@ -489,15 +453,12 @@
     inset-inline: 0;
     max-block-size: 20px;
     overflow: hidden;
-    background: var(--color-al-panel);
   }
 
   [data-menu='open'] > .al-topbar {
     max-block-size: calc((var(--al-row-count) - 1) * 20px);
     overflow-y: auto;
     overscroll-behavior: contain;
-    outline: 1px solid var(--color-al-rule);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
   }
 
   [data-menu] .al-topbar [data-lead] {
@@ -506,33 +467,6 @@
 
   [data-menu] .al-topbar [data-lead='first'] {
     order: -2;
-  }
-
-  /* In the menu the right half is cells like the rest: they follow on, left to right. */
-  [data-menu] .al-topbar > .al-topbar__end {
-    display: contents;
-  }
-
-  /* What the bar has to say, under its one row: over the field's edge, and never in the way of a press. */
-  .al-toasts {
-    position: absolute;
-    inset-block-start: 20px;
-    inset-inline-end: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    max-inline-size: 100%;
-    pointer-events: none;
-  }
-
-  .al-toasts > * {
-    box-sizing: border-box;
-    max-inline-size: 100%;
-    block-size: 20px;
-    border-block-end: 1px solid var(--color-al-rule);
-    border-inline-start: 1px solid var(--color-al-rule);
-    background: var(--color-al-panel);
-    line-height: 19px;
   }
 
   /*
@@ -934,7 +868,7 @@
   */
   .al-tape {
     position: absolute;
-    inset-block-end: 2px;
+    inset-block-end: 0;
     inset-inline-start: 50%;
     inline-size: 50%;
     block-size: 2px;
@@ -963,27 +897,6 @@
 
   .al-pip--on {
     background: var(--lm-muted);
-  }
-
-  /* The record cell: the one control in the bar that is red, lit while a take is running. */
-  .al-record {
-    color: var(--lm-danger);
-  }
-
-  .al-record:hover:not(:disabled) {
-    color: var(--lm-danger);
-  }
-
-  .al-record--on,
-  .al-record--on:hover:not(:disabled) {
-    background: var(--lm-danger);
-    color: var(--lm-bg);
-  }
-
-  /* The last press could not record: the dot is ringed until the next one, and a note hangs under it. */
-  .al-record--refused {
-    outline: 1px solid var(--lm-danger);
-    outline-offset: -2px;
   }
 
   /* A take while it is being recorded: drawn as a stroke, not yet one to take hold of. */
@@ -3027,35 +2940,6 @@
 }
 
 /*
-  The stations' offer under a one-row bar: on the field's foot, as it is in
-  focus mode. The bar's notes lie over the tool row there, and a press meant
-  for a tool must not answer a question the browser remembers the answer to.
-  Its edge is a shadow, so its cells keep every pixel of its height. The
-  line that names what this build lacks stands there too, under the offer:
-  it stays for as long as the piece holds the thing, and would hide the
-  tools for as long.
-*/
-.al-field-offer {
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  pointer-events: none;
-}
-
-.al-field-offer > * {
-  box-sizing: border-box;
-  max-inline-size: 100%;
-  block-size: 20px;
-  background: var(--color-al-panel);
-  box-shadow: 0 0 0 1px var(--color-al-rule);
-  line-height: 20px;
-}
-
-/*
   The gap over the bottom bar is the foot of the panes above it, not the head
   of the bar: the bar and the info view beside it keep every pixel of their
   rows, so a chain's rows are the height its upright plates are drawn
@@ -3098,15 +2982,6 @@
   background: var(--lm-bar);
 }
 
-/*
-  The top bar and the tools over the field: cells in blocks on the bar's
-  ground. The rule that closed every row is now a gap: two pixels of the bar's
-  ground over the top and the foot of each row, so two rows, and the bar and
-  the pane under it, stand four apart. A group starts four pixels of that ground after the one
-  before it (`al-gap`), except where the bar folds into a menu.
-*/
-.al-top.workstation-region,
-.al-foot.workstation-region,
 .al-toolbar {
   background: var(--lm-bar);
 }
@@ -3134,31 +3009,6 @@
 .al-statusbar > * {
   box-sizing: border-box;
   block-size: 20px;
-}
-
-/*
-  A window a little too narrow for the top bar's one row: the app's name gives
-  up its place and its dot stays, and the output level keeps half its width.
-  So the bar is still one row down to a window 1280 wide.
-*/
-@media (max-width: 1379px) {
-  .al-top:not([data-menu]) .al-topbar__name {
-    justify-content: center;
-    inline-size: 20px;
-  }
-
-  .al-top:not([data-menu]) .al-topbar__name > h1 {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .al-top:not([data-menu]) .al-topbar__meter {
-    inline-size: 40px;
-  }
 }
 
 /* Cells of a wrapping bar that belong together, and still go onto the next row one by one where the bar is narrower than they are. */
@@ -6006,14 +5856,12 @@ html.al-number-dragging * {
 
 /* ---- The bars: cells of a group are told apart by the quiet line, groups by the gap ---- */
 
-.al-top .al-topbar,
 .al-toolbar,
-.al-statusbar,
 .al-strokebar {
   --color-al-border: var(--al-line-quiet);
 }
 
-:is(.al-top .al-topbar, .al-toolbar, .al-statusbar, .al-strokebar) .al-cell {
+:is(.al-toolbar, .al-strokebar) .al-cell {
   border-color: var(--al-line-quiet);
 }
 
@@ -6021,13 +5869,13 @@ html.al-number-dragging * {
   A value in a bar stands on the bar's own block, in the text ink, beside its
   caption: a well for every number made the bars a row of light and dark
   teeth. It is raised under the pointer, as a cell is, and sunken while it is
-  typed in. The one well left in the top bar is the time.
+  typed in.
 */
-:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:not(:focus) {
+:is(.al-toolbar, .al-strokebar) .al-field:not(:focus) {
   background-color: transparent;
 }
 
-:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:hover:not(:focus, :disabled) {
+:is(.al-toolbar, .al-strokebar) .al-field:hover:not(:focus, :disabled) {
   background-color: var(--lm-raised);
 }
 
@@ -6108,15 +5956,6 @@ html.al-number-dragging * {
   .al-mix__gap > span:not([data-testid]) {
     display: none;
   }
-}
-
-/*
-  The status bar's line is a sentence to be read, on the bar's own ground,
-  where the muted ink alone is 4.3 to 1 in Sand: it is brought a fifth of the
-  way to the text ink.
-*/
-.al-statusbar > p {
-  color: color-mix(in srgb, var(--lm-muted) 80%, var(--lm-text));
 }
 
 /* ---- Panels over the page: the same quiet lines, and a head for each section ---- */
@@ -6652,18 +6491,6 @@ html.al-number-dragging * {
 }
 
 /* ---- Lamps ---- */
-
-/* The audio lamp beside the name: lit once the audio has started. */
-.al-topbar__name > [data-audio-status='live'] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--lm-accent) 28%, transparent),
-    0 0 7px color-mix(in srgb, var(--lm-accent) 70%, transparent);
-}
-
-/* Record's dot glows a little at rest, as an armed lamp does; while a take runs the whole button is the lamp (in the transport's own section). */
-.al-record:not(.al-record--on, :disabled) > svg {
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lm-danger) 75%, transparent));
-}
 
 /* A meter's clip lamp, lit. */
 .lm-meter__clip[data-on]:not(.lm-plate *) {
@@ -9595,180 +9422,6 @@ html.al-number-dragging * {
   }
 }
 
-/* ---- The transport, redrawn ---- */
-
-/*
-  The transport's row of the top bar and the key after it, in named groups
-  (`BarGroup`). A group is a block of the bar like any cell, with the cut that
-  starts a group before it, and its parts stand inside the block's bevel, which
-  leaves them fourteen pixels of the row (the group is `low`).
-*/
-.al-top .al-topbar .lm-bar-group {
-  padding-inline: 5px;
-}
-
-.al-top:not([data-menu]) .al-topbar .lm-bar-group.al-gap {
-  padding-inline-start: 9px;
-}
-
-/* The bar's rings stand three pixels in, for a cell as tall as the row: a part of a group is lower, and has its ring at its edge. */
-.al-top .al-topbar .lm-bar-group :focus-visible {
-  outline-offset: -1px;
-}
-
-/* Where the playhead is and how long the loop is: read, not pressed, so it is sunken where the parts beside it are raised. */
-.al-transport__readout {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  box-sizing: border-box;
-  block-size: 14px;
-  padding: 0 5px;
-  border: 1px solid var(--lm-border);
-  border-radius: var(--lm-radius);
-  background: var(--lm-sunken);
-  color: var(--lm-muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.al-transport__of {
-  padding-inline: 4px;
-  color: var(--lm-dim);
-  font-family: var(--lm-font);
-  font-size: 10.5px;
-}
-
-/* Record is the one red thing in the bar, filled while a take runs; after a press that could not record its dot is ringed. */
-.al-transport .al-record,
-.al-transport .al-record:hover {
-  color: var(--lm-danger);
-}
-
-.al-transport .al-record--on,
-.al-transport .al-record--on:hover {
-  border-color: var(--lm-danger);
-  background: var(--lm-danger);
-  box-shadow: inset 0 0 6px color-mix(in srgb, var(--lm-text) 45%, transparent);
-  color: var(--lm-bg);
-}
-
-.al-top .al-topbar .al-transport .al-record--refused {
-  outline-offset: 1px;
-}
-
-/* Keep is held before the sound is on and while it keeps, and looks no dimmer for it; with something to keep it is ringed. */
-.al-transport__keep:disabled {
-  opacity: 1;
-}
-
-.al-transport__keep[data-held='true']:not([data-on]) {
-  box-shadow: inset 0 0 0 1px var(--lm-accent);
-}
-
-.al-transport__source {
-  inline-size: 68px;
-}
-
-/* The pass, between its two steps: figures, as wide as two of them. */
-.al-transport__count {
-  justify-content: center;
-  min-inline-size: 26px;
-  padding: 0 5px;
-  color: var(--lm-control-value);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-/*
-  Link is a session you are in more than a switch that is on: its part is
-  filled with the accent while it is in one, and the arrow beside it with it,
-  open or shut.
-*/
-.al-transport__link[aria-pressed='true'] {
-  background: var(--lm-accent);
-  color: var(--lm-bg);
-}
-
-.al-transport__link[aria-pressed='true'] > i {
-  border-color: currentColor;
-  background: currentColor;
-}
-
-/* A hand on the tape: the pointer says which way it goes, and the mark lies on the button's foot. */
-.al-transport [data-tape='held'] {
-  cursor: ew-resize;
-}
-
-.al-transport .al-tape {
-  inset-block-end: 0;
-}
-
-.al-key-control__root {
-  inline-size: 42px;
-}
-
-.al-key-control__scale {
-  inline-size: 100px;
-}
-
-.al-key-control__tuning {
-  inline-size: 90px;
-}
-
-/*
-  A small screen's one row: Play, Stop, Record and Keep lead it, so the two
-  groups they are in give up their blocks and their parts are the bar's own,
-  each a cell wide, wrapping one by one as its cells do. A finger has the
-  whole height of the row to press them by.
-*/
-.al-top[data-menu] .al-transport__loose {
-  display: contents;
-}
-
-.al-top[data-menu] .al-transport__loose > :is(.lm-plain-action, .lm-dropdown) {
-  position: relative;
-  align-self: center;
-  margin-inline: 3px;
-}
-
-.al-top[data-menu] .al-transport__loose > .lm-plain-action[data-alone] {
-  inline-size: 24px;
-}
-
-.al-top[data-menu] .al-transport__loose > .lm-plain-action::after {
-  content: '';
-  position: absolute;
-  inset: -4px -3px;
-}
-
-/* A choice has no such area around it: it is the row's own height. */
-.al-top[data-menu] .al-transport__loose > .lm-dropdown {
-  block-size: 20px;
-}
-
-/* The arrow beside Link is narrower than a cell: it is the end of Link's frame, not a button apart. */
-.al-transport .lm-joined > [aria-haspopup] {
-  min-inline-size: 16px;
-  padding: 0;
-}
-
-/*
-  Tight: a window near 1280 wide, where the bar's one row has no room to
-  spare. The groups stand closer, in the transport and the key after it, so the
-  row is no wider than the row of cells it took the place of.
-*/
-.al-top .al-topbar :is(.al-transport[data-room='tight'] .lm-bar-group, .al-transport[data-room='tight'] ~ .lm-bar-group) {
-  gap: 3px;
-  padding-inline: 3px;
-}
-
-.al-top:not([data-menu]) .al-topbar :is(.al-transport[data-room='tight'] .lm-bar-group, .al-transport[data-room='tight'] ~ .lm-bar-group).al-gap {
-  padding-inline-start: 7px;
-}
-
 /* ---- The browser's head, redrawn ---- */
 
 /*
@@ -11802,15 +11455,6 @@ html.al-number-dragging * {
     block-size: 40px;
   }
 
-  /* The lines between the rows: one row of the module, then rows of 40. */
-  .al-top[data-menu='open'] > .al-topbar::after {
-    background:
-      linear-gradient(to bottom, var(--lm-bar) 0 2px, transparent 2px 18px, var(--lm-bar) 18px 20px) 0 0 / 100% 20px
-        no-repeat,
-      repeating-linear-gradient(to bottom, var(--lm-bar) 0 2px, transparent 2px 38px, var(--lm-bar) 38px 40px) 0 20px /
-        100% 100% no-repeat;
-  }
-
   .al-top[data-menu='open'] .al-topbar .al-cell:not([data-lead]) {
     min-inline-size: 40px;
   }
@@ -11822,7 +11466,7 @@ html.al-number-dragging * {
   .al-top[data-menu='open']
     .al-topbar
     .lm-bar-group
-    > :is(.lm-plain-action, .lm-joined, .lm-figure, .al-transport__readout):not([data-lead]) {
+    > :is(.lm-plain-action, .lm-joined, .lm-figure):not([data-lead]) {
     block-size: 28px;
   }
 

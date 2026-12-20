@@ -17,8 +17,8 @@ BPM based shows them and lets them be something other than four four.
   the piece is read. With BPM chosen the section also has the tempo, the
   signature, the grid (its step, **Triplets**, **Snap**), **Tap** and
   **Click**.
-- **The status bar**, in a BPM based piece only, has one group before undo
-  and redo: **Tap**, the tempo (`120 bpm`, typed or dragged), the signature
+- **The status bar**, in a BPM based piece only, has one group more, right
+  after the hint: **Tap**, the tempo (`120 bpm`, typed or dragged), the signature
   (`4/4`), **Grid** (`1/4`, a menu) and **Click**. A time based piece's
   status bar is as it was.
 - **A small screen** (a phone) has no status bar. There the same group is
@@ -43,8 +43,9 @@ BPM based shows them and lets them be something other than four four.
   has room (counts, bars, then bars in twos and fours). What strokes land on
   is still the step that was set.
 
-The tempo and the signature are not in the top bar because it is full: it
-already gives up its words to stay on one row. The status bar had the room.
+The tempo and the signature are not in the top bar because it is full: in a
+window under some 1,720 px part of it is already behind its **More**. The
+status bar has the room.
 
 ## The signature
 

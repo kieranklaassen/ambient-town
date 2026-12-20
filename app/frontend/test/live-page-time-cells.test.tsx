@@ -48,11 +48,11 @@ const SMALL = { width: 800, height: 480 }
 /** A screen with room for one. */
 const WIDE = { width: 1440, height: 900 }
 
-/** What the top bar said of itself on a small screen and on a wide one before a piece could be read by BPM, to the letter. */
+/** What the top bar says of itself with a piece read by time, on a small screen and on a wide one, to the letter. */
 const TOP_BAR_SMALL =
   'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
 const TOP_BAR_WIDE =
-  'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
+  'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Keep, the markers, the pass, Link and the key. On the right: the output level, the agent and Export, which publishes too. What has no room in a window this wide is behind More, at the right end. Notes about the audio, exports and uploads show under the bar. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
 /** What the Time choice says of itself in the settings, then and now, and what the BPM choice said then, on every screen. */
 const TIME_CHOICE =
   'The piece is read in seconds: the ruler counts time, lengths are seconds, and the field is open, with no bars or grid drawn. What is placed still lands on the beats of the tempo underneath, which Find sets. It is how every piece starts.'
@@ -188,7 +188,7 @@ describe('where the page has the tempo and the grid of a piece read by BPM', () 
     expect(says('time-base-time')).toBe(TIME_CHOICE)
   }, 60_000)
 
-  it('on a screen with a status bar, a piece read by time says of the tempo and of BPM what it said, to the letter', async () => {
+  it('on a screen with a status bar, a piece read by time says that the tempo has no cell, and what BPM would change', async () => {
     await open(WIDE, 'time')
     expect(one('status-bar')).not.toBeNull()
     expect(all('time-cells')).toHaveLength(0)
@@ -210,12 +210,12 @@ describe('where the page has the tempo and the grid of a piece read by BPM', () 
     expect(topBarSays()).toBe(
       TOP_BAR_WIDE.replace(
         ' The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
-        ' The tempo, the time signature and the grid are at the foot of the page, beside undo.',
+        ' The tempo, the time signature and the grid are at the foot of the page.',
       ),
     )
     expect(topBarSays()).not.toBe(TOP_BAR_WIDE)
     expect(await timeNote()).toBe(
-      'The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. Length is typed in bars.',
+      'The tempo, the signature, the grid and the click are at the foot of the page too. Length is typed in bars.',
     )
     expect(says('time-base-bpm')).toBe(BPM_CHOICE_AT_THE_FOOT)
   }, 60_000)

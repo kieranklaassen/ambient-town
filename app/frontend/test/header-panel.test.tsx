@@ -27,7 +27,8 @@ function windowWithBarAt(top: number) {
   })
 }
 
-function Bar({ panels }: { panels?: 'up' }) {
+/** `more`: the bar has a More, which the cell may be behind. */
+function Bar({ panels, more = false }: { panels?: 'up'; more?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <main data-lm-theme="graphite" data-testid="shell">
@@ -37,6 +38,7 @@ function Bar({ panels }: { panels?: 'up' }) {
             <button type="button">In the panel</button>
             <input aria-label="A field of words" data-testid="words" />
           </HeaderPanel>
+          {more && <span data-more="" />}
         </div>
       </div>
     </main>
@@ -55,6 +57,25 @@ describe('HeaderPanel', () => {
     expect(panel.style.bottom).toBe('')
     expect(panel.style.left).toBe('780px')
     expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+  })
+
+  it('hangs its panel from the bar’s More while its cell is behind it and has no place of its own', () => {
+    windowWithBarAt(0)
+    const laidOut = vi.spyOn(HTMLElement.prototype, 'getClientRects')
+    const boxes = (of: HTMLElement) => (of.dataset.testid === 'cell' ? [] : [new DOMRect(1240, 0, 32, 20)]) as unknown as DOMRectList
+    laidOut.mockImplementation(function (this: HTMLElement) {
+      return boxes(this)
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'cell') return new DOMRect(0, 0, 0, 0)
+      return this.hasAttribute('data-more') ? new DOMRect(1240, 0, 32, 20) : new DOMRect(0, 0, 1280, 20)
+    })
+    render(<Bar more />)
+    // Opened from the keyboard or by the agent: the cell itself is not to be pressed.
+    fireEvent.click(screen.getByTestId('cell'))
+    const panel = screen.getByTestId('cell-panel')
+    expect(panel.style.top).toBe('20px')
+    expect(panel.style.left).toBe('972px')
   })
 
   it('opens upward from a cell of the status bar at the foot', () => {

@@ -30,7 +30,7 @@ interface PerformanceMeterProps {
   onOpenChange: (open: boolean) => void
   /** What a kind of device is called; the engine knows it by its id. */
   deviceName?: (deviceId: string) => string
-  /** The load alone, as a cell two cells wide: the top bar's. */
+  /** The load alone, with its name: the status bar's cell. */
   bare?: boolean
 }
 
@@ -241,9 +241,9 @@ function PerformancePanel({
  * The CPU and memory cell, and the panel it opens. The cell shows the audio
  * engine's load where the page can measure it and the computer's pressure
  * where it cannot, with a bar under it, and beside it the memory the app
- * holds; it turns red for a moment when the output ran dry. At the right end
- * of the top bar it is the load alone (`bare`), and the memory is in the
- * panel. The panel says where each figure comes from. Like the settings panel
+ * holds; it turns red for a moment when the output ran dry. In the status bar
+ * it is the load alone (`bare`), and the memory is in the panel. The panel
+ * says where each figure comes from. Like the settings panel
  * it is rendered into the shell, since the header clips what hangs out of it.
  */
 export default function PerformanceMeter({
@@ -350,24 +350,16 @@ export default function PerformanceMeter({
           aria-expanded={open}
           aria-controls="performance-panel"
           title={meterTitle(reading)}
-          className={`al-cell al-gap relative w-10 shrink-0 border-l border-r-0 px-0 ${open ? 'al-cell--on' : ''}`}
+          className={`al-cell al-gap al-load ${open ? 'al-cell--on' : ''}`}
           data-testid="performance-meter"
           data-tone={tone}
           {...cellInfo}
         >
-          <span className="sr-only">CPU</span>
-          <span
-            className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
-            data-testid="performance-cpu"
-          >
+          <span className="al-load__name">CPU</span>
+          <span className={TONE_TEXT[tone]} data-testid="performance-cpu">
             {cpu.text}
           </span>
-          {/* The bar's ground covers two pixels at the foot of its row: the load is drawn over them. */}
-          <span
-            aria-hidden="true"
-            className={`absolute bottom-0.5 left-1 h-0.5 ${TONE_BAR[tone]}`}
-            style={{ width: `calc((100% - 4px) * ${cpu.level})` }}
-          />
+          <span aria-hidden="true" className={`al-load__line ${TONE_BAR[tone]}`} style={{ width: `${cpu.level * 100}%` }} />
         </button>
       ) : (
         <>

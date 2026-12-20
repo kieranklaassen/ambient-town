@@ -86,9 +86,15 @@ What went is behind More at the row's end: a press lets those cells down on a
 second line over what is under the bar, and nothing moves. Every control is
 drawn once, so its test id and its mapping are the same wherever it stands.
 
-What never goes: in the top bar Play, Stop, Loop, Record, the time, Agent and
-Export; in the tools' row the tools, the name of what is in hand with its Size
-and Level, and Delete.
+What never goes: in the top bar the browser's switch, the mark, File, Play,
+Stop, Loop, Record, the time, Agent and Export; in the tools' row the tools,
+the name of what is in hand with its Size and Level, and Delete. The order the
+rest of the top bar goes in is in `app/frontend/pages/live/top-bar-ranks.ts`.
+
+What the page has to say hangs under the bar as notes, at its right, and goes
+when it is done (`.al-toasts`). Two notes stay until they are answered: the
+offer of another station, and what a piece holds that this build does not. They
+stand on the field's foot.
 
 ## What was checked, and where
 

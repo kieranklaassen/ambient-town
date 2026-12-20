@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MoreCell, ranksAway, useBarFold, type FoldableRow } from '@/pro/bar-row'
 
+import { MAP_SKIP } from '@/pages/live/map-targets'
+
 import { undescribedControls } from './info-coverage'
 
 afterEach(() => {
@@ -44,18 +46,24 @@ describe('what goes behind More', () => {
   })
 })
 
-function Bar({ on = true, onPick = () => {} }: { on?: boolean; onPick?: () => void }) {
+/** `panel`: Pick has a panel, and it is open. */
+function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed' }: { on?: boolean; onPick?: () => void; panel?: boolean; words?: string }) {
   const row = useRef<HTMLDivElement>(null)
   const fold = useBarFold(row, on)
   return (
     <>
       <div ref={row} className="al-fold" data-testid="row">
-        <span data-rank="2">Seed</span>
-        <button type="button" data-rank="1" onClick={onPick} data-testid="pick">
+        <span data-rank="2">{words}</span>
+        <button type="button" data-rank="1" onClick={onPick} data-testid="pick" aria-haspopup={panel ? 'dialog' : undefined} aria-expanded={panel || undefined}>
           Pick
         </button>
         <MoreCell fold={fold} of="tools" testId="more" />
       </div>
+      {panel && (
+        <div role="dialog" aria-label="Pick">
+          <span data-testid="in-panel" />
+        </div>
+      )}
       <p data-testid="field" />
     </>
   )
@@ -83,6 +91,19 @@ describe('a bar of one row', () => {
     expect(screen.getByTestId('row').dataset.away).toBeUndefined()
   })
 
+  it('is laid out again when what it holds changes, and not for every render', () => {
+    laidOut(150)
+    const asked = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    const { rerender } = render(<Bar words="Seed 1" />)
+    const once = asked.mock.calls.length
+    expect(once).toBeGreaterThan(0)
+    rerender(<Bar words="Seed 1" />)
+    rerender(<Bar words="Seed 2" />)
+    expect(asked.mock.calls.length).toBe(once)
+    rerender(<Bar words="Seed of the piece" />)
+    expect(asked.mock.calls.length).toBeGreaterThan(once)
+  })
+
   it('opens from More, and shuts by Escape with the keyboard back on More', () => {
     laidOut(150)
     render(<Bar />)
@@ -108,6 +129,28 @@ describe('a bar of one row', () => {
     expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('true')
     act(() => void fireEvent.pointerDown(screen.getByTestId('field')))
     expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('lets the panel of one of its cells be worked and shut first', () => {
+    laidOut(150)
+    render(<Bar panel />)
+    const more = screen.getByTestId('more')
+    fireEvent.click(more)
+    // In the panel, which hangs beside the row and not in it.
+    fireEvent.pointerDown(screen.getByTestId('in-panel'))
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    // Escape is the panel's: the row lets it through and stays.
+    expect(fireEvent.keyDown(screen.getByTestId('in-panel'), { key: 'Escape' })).toBe(true)
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    // Anywhere else is still outside, panel or no panel.
+    act(() => void fireEvent.pointerDown(screen.getByTestId('field')))
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('has More at hand while controls are being given keys and knobs', () => {
+    laidOut(150)
+    render(<Bar />)
+    expect(screen.getByTestId('more').hasAttribute(MAP_SKIP)).toBe(true)
   })
 
   it('has a sentence for More, open and shut', () => {

@@ -89,7 +89,7 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   })
 
   it('draws a part of a group 28 px tall in such a row, and lays its press over the 40', () => {
-    expect(menu).toMatch(/> :is\(\.lm-plain-action, \.lm-joined, \.lm-figure, \.al-transport__readout\):not\(\[data-lead\]\) \{\s*block-size: 28px;/)
+    expect(menu).toMatch(/> :is\(\.lm-plain-action, \.lm-joined, \.lm-figure\):not\(\[data-lead\]\) \{\s*block-size: 28px;/)
     // 26 px within the part's edges, and 7 over and under them.
     expect(menu).toMatch(/\.lm-bar-group > \.lm-plain-action:not\(\[data-lead\]\)::after \{\s*position: absolute;\s*inset: -7px 0;/)
     expect(menu).toMatch(/\.lm-joined > ::after \{\s*position: absolute;\s*inset: -7px 0;/)

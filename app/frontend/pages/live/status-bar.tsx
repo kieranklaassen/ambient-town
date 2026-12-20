@@ -27,7 +27,7 @@ export interface StatusBarProps {
   /** Something is being performed: a sound is out, a dial is off its rest, a scene is in play. */
   performing: boolean
   onPerformShownChange: (shown: boolean) => void
-  /** What else switches what shows round the field (the way into focus mode): it starts the group Perform and Mix close. */
+  /** What else switches what shows round the field: the way into focus mode, before Perform and Mix. */
   view?: ReactNode
   /** The cells hold the way to the Mac app (a browser tab, where the site has it to download): the bar's own text names it. */
   macApp?: boolean
@@ -68,7 +68,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
+        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then the computer keyboard, the Key map and MIDI map modes and the load of the audio engine, undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
       )}
     >
       <div className="al-bar al-statusbar">
@@ -76,7 +76,7 @@ export default function StatusBar({
           type="button"
           onClick={() => onInfoViewChange(!infoView)}
           aria-pressed={infoView}
-          className={`al-cell w-10 ${infoView ? 'al-cell--on' : ''}`}
+          className={`al-cell ${infoView ? 'al-cell--on' : ''}`}
           data-testid="info-toggle"
           {...infoProps(
             'Info',
@@ -95,7 +95,7 @@ export default function StatusBar({
           onClick={onFind}
           aria-haspopup="dialog"
           title={`Find anything the app does and do it (${shortcutLabel('overlay.palette')})`}
-          className="al-cell w-20 gap-1.5 px-1.5"
+          className="al-cell"
           data-testid="find-toggle"
           {...infoProps(
             'Find',
@@ -106,12 +106,12 @@ export default function StatusBar({
           )}
         >
           <span>Find</span>
-          <span className="font-mono text-[10px] text-al-dim">{shortcutLabel('overlay.palette')}</span>
+          <span className="al-statusbar__key">{shortcutLabel('overlay.palette')}</span>
         </button>
         {/* The hint takes what room is left and gives it up first: with no room for a few words it says nothing. */}
         {agentLine ?? (
           <p
-            className="@container min-w-0 flex-1 text-[10px] leading-5 text-al-muted"
+            className="al-gap @container min-w-0 flex-1"
             title={hint}
             aria-live={hintIsHover ? 'off' : 'polite'}
             data-testid="tool-hint"
@@ -120,7 +120,7 @@ export default function StatusBar({
               'One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer.',
             )}
           >
-            <span className="block truncate px-1.5 @max-[79px]:hidden">{hint}</span>
+            <span className="block truncate @max-[79px]:hidden">{hint}</span>
           </p>
         )}
         {children}
@@ -134,7 +134,7 @@ export default function StatusBar({
               : 'Perform the piece: scenes, the sounds that are in, dials and cues in the bottom bar'
           } (${shortcutLabel('view.perform')})`}
           onClick={() => onPerformShownChange(!performShown)}
-          className={`al-cell ${view ? '' : 'al-gap'} w-[60px] gap-1.5 ${performShown ? 'al-cell--on' : ''}`}
+          className={`al-cell al-gap al-statusbar__perform ${performShown ? 'al-cell--on' : ''}`}
           data-testid="perform-toggle"
           data-performing={performing ? '' : undefined}
           {...infoProps(
@@ -161,7 +161,7 @@ export default function StatusBar({
               : 'Show the mix in the bottom bar: a strip for every sound, the keys, the mic and the master'
           } (${shortcutLabel('view.mixer')})`}
           onClick={() => onMixShownChange(!mixShown)}
-          className={`al-cell w-10 border-r-0 ${mixShown ? 'al-cell--on' : ''}`}
+          className={`al-cell ${mixShown ? 'al-cell--on' : ''}`}
           data-testid="mixer-toggle"
           {...infoProps(
             'Mix',

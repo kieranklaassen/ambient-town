@@ -1,0 +1,62 @@
+// What the sheet of the shell, the top bar and the status bar promises the rest of the page, and jsdom cannot
+// lay out: what a cell may take at most, and what has the same room whatever it says, so nothing beside it moves.
+
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+import { TOP_BAR_RANKS } from '@/pages/live/top-bar-ranks'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, '../pro/look/top.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+/** Every rule of the sheet, those in an `@media` too: its selectors and what it sets. */
+const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector: selector.trim(), body }))
+
+/** What the rules whose selector ends on this set the property to. */
+const sets = (end: string, property: string) =>
+  rules
+    .filter(({ selector }) => selector.split(/,\s*\n/).some((each) => each.endsWith(end)))
+    .flatMap(({ body }) => [...body.matchAll(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`, 'g'))].map(([, value]) => value))
+
+describe('the sheet of the top bar and the status bar', () => {
+  it('is all under the shell, so nothing of it reaches another page', () => {
+    for (const { selector } of rules) {
+      for (const each of selector.split(/,\s*\n/)) expect(each.trim()).toMatch(/^\.workstation-shell\.sg-grid\b/)
+    }
+  })
+
+  it('holds a session’s name to a cell in both forms of the bar', () => {
+    expect(sets('.al-session__name', 'max-inline-size')).toEqual(['168px', '160px'])
+  })
+
+  it('gives Perform the room of its dot, and the load the room of its longest figure', () => {
+    expect(sets('.al-statusbar__perform', 'min-inline-size')).toEqual(['76px'])
+    expect(sets('.al-load', 'min-inline-size')).toEqual(['72px'])
+  })
+
+  it('means by the rank of each rule what the bar means by it', () => {
+    // The sheet can only write ranks as figures: each rule that asks for one, by what it is about.
+    const about: Record<string, number[]> = {
+      '.al-says-itself > .lm-bar-group__name': [TOP_BAR_RANKS.markers, TOP_BAR_RANKS.link, TOP_BAR_RANKS.tuning],
+      '.al-fold [words]': [TOP_BAR_RANKS.words],
+      '.al-topbar__name': [TOP_BAR_RANKS.name],
+      '.al-transport__keep': [TOP_BAR_RANKS.keepSource],
+      '.al-transport__source': [TOP_BAR_RANKS.keepSource],
+      '.al-key-control__scale': [TOP_BAR_RANKS.tuning],
+      '.al-key-control__last': [TOP_BAR_RANKS.tuning],
+      '.al-key-control__tuning': [TOP_BAR_RANKS.tuning],
+      '.al-more': [TOP_BAR_RANKS.longListen, TOP_BAR_RANKS.link],
+    }
+    const found: Record<string, number[]> = {}
+    for (const each of rules.flatMap(({ selector }) => selector.split(/,\s*\n/))) {
+      const rank = /\[data-away~='(\d+)'\]/.exec(each)?.[1]
+      if (rank === undefined) continue
+      const own = /\[data-(?:rank|lit)~?='(\d+)'\]/.exec(each)?.[1]
+      if (own !== undefined) expect(own, each).toBe(rank)
+      const subject = Object.keys(about).find((name) => each.includes(name)) ?? '.al-fold [words]'
+      ;(found[subject] ??= []).push(Number(rank))
+    }
+    expect(found).toEqual(about)
+  })
+})

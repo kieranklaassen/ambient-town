@@ -389,7 +389,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /** The line under the rows of a piece read by tempo: where else on this screen they are, when they are. */
 export function timeNote(cellsAt?: TimeCellsPlace): string {
   const length = 'Length is typed in bars.'
-  if (cellsAt === 'foot') return `The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. ${length}`
+  if (cellsAt === 'foot') return `The tempo, the signature, the grid and the click are at the foot of the page too. ${length}`
   if (cellsAt === 'menu') return `The tempo, the signature, the grid and the click are in the menu at the top of the page too, before Key. ${length}`
   return length
 }

@@ -63,12 +63,15 @@ export default function OpenWindowCell({
   tools,
   plain = false,
   word = false,
+  rank,
 }: {
   enabled: boolean
   tools: OpenWindowTools
   /** In a bar of named groups: a plain action of the kit, and with `word` it says what it is for beside its sign. */
   plain?: boolean
   word?: boolean
+  /** When it goes behind the bar's More (`pro/bar-row.tsx`). */
+  rank?: number
 }) {
   const { listening, sinceMs, moments, standOut, hearing, busy, keeping, note, onListeningChange, onStandOutChange, onHear, onKeep, onDrop, onToGrains, onClear } = tools
   const [open, setOpen] = useState(false)
@@ -81,14 +84,14 @@ export default function OpenWindowCell({
       label={<WindowSign />}
       word={word ? 'Long listen' : undefined}
       title={listening ? `The window is open: listening since ${clockTime(sinceMs ?? 0)}` : 'Open window: listen for a long while and keep what stood out'}
-      cellClassName={plain ? '' : `w-5 ${listening ? 'al-cell--on' : ''}`}
+      cellClassName={plain ? 'al-quiet-press' : `w-5 ${listening ? 'al-cell--on' : ''}`}
       plain={plain}
       lit={listening}
       name="Open window"
       width={OPEN_WINDOW_WIDTH}
       testId="open-window"
       // Where the cell says Long listen, a reader hears that word first.
-      cellProps={{ 'aria-label': `${word ? 'Long listen: the open window' : 'Open window'}${listening ? (word ? ', listening' : ': listening') : ''}`, 'data-listening': listening ? '' : undefined }}
+      cellProps={{ 'aria-label': `${word ? 'Long listen: the open window' : 'Open window'}${listening ? (word ? ', listening' : ': listening') : ''}`, 'data-listening': listening ? '' : undefined, 'data-rank': rank === undefined ? undefined : String(rank) }}
       info={infoProps(
         'Open window',
         infoText(

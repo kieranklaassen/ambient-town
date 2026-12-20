@@ -107,11 +107,13 @@ export default function HeaderPanel({
       if (!button || !host) return
       // The bar's rule is below its cells: the panel starts under it, on the next row.
       const bar = button.closest<HTMLElement>('.al-bar') ?? button
+      // A cell that is behind the bar's More has no place of its own: its panel hangs from More.
+      const more = button.getClientRects().length === 0 ? bar.querySelector('[data-more]') : null
       setAnchor({
         host,
         top: Math.max(0, bar.getBoundingClientRect().bottom),
         left: panelLeft(
-          button.getBoundingClientRect(),
+          (more ?? button).getBoundingClientRect(),
           width,
           document.documentElement.clientWidth,
           align,

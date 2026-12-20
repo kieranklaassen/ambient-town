@@ -905,6 +905,8 @@ describe('The playhead readout of a piece read by BPM', () => {
     )
     return { playhead, readout: screen.getByTestId('playhead-readout') }
   }
+  /** The least room the length has after the stroke that parts it from the time. */
+  const lengthRoom = (readout: HTMLElement) => (readout.lastElementChild!.lastElementChild as HTMLElement).style.minWidth
 
   it('says where the playhead is as bar, beat and sixteenth, and the loop as a count of bars', () => {
     const { playhead, readout } = bar()
@@ -913,7 +915,7 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(place.textContent).toBe('1.1.1')
     // A cell as wide as the last place of the piece is written (`al-ticking`), written to as the playhead moves: no render, so no `act`.
     expect(place.dataset.figures).toBe('00.0.0')
-    expect(readout.textContent).toBe('1.1.1of16')
+    expect(readout.textContent).toBe('1.1.1/ 16 bars')
     // At 120 a beat is half a second: 2.25 s is four and a half beats, the third sixteenth of the first beat of bar two.
     playhead.set(2.25)
     expect(place.textContent).toBe('2.1.3')
@@ -969,38 +971,35 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(screen.getByTestId('playhead-bars').textContent).toBe('1.3.2')
   })
 
-  it('says the count alone in every room of the bar, and keeps the tape its room', () => {
-    for (const room of ['wide', 'mid', 'tight'] as const) {
-      expect(bar({ room }).readout.textContent, room).toBe('1.1.1of16')
-      cleanup()
-    }
-    // With the tape in the bar the count has the room the drift takes in its place ("+6.0%"): nothing moves when
-    // a hand takes it, and the readout is as wide as the one in seconds (five figures and six), not wider.
+  it('says the same in a small screen\'s bar, and keeps the tape its room', () => {
+    expect(bar({ menu: true }).readout.textContent).toBe('1.1.1/ 16 bars')
+    cleanup()
+    // With the tape in the bar the count and the drift in its place ("+6.0%") have one room, the longer's: nothing
+    // moves when a hand takes it.
     const tape = { speed: 1, held: false, locked: false, onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), answered: () => false }
     const { readout } = bar({ tape })
-    expect((readout.lastElementChild as HTMLElement).style.width).toBe('5ch')
-    expect(readout.lastElementChild?.textContent).toBe('16')
+    expect(lengthRoom(readout)).toBe('7ch')
     cleanup()
     bar({ tape: { ...tape, held: true, speed: 1.06 } })
-    expect(screen.getByTestId('tape-speed').style.width).toBe('5ch')
+    expect(screen.getByTestId('tape-speed').style.minWidth).toBe('7ch')
     expect(screen.getByTestId('tape-speed').textContent).toBe('+6.0%')
     cleanup()
-    // The longest piece keeps the room too: three figures are fewer than the drift's five.
-    expect((bar({ bars: 256, tape }).readout.lastElementChild as HTMLElement).style.width).toBe('5ch')
+    // The longest piece has a figure more.
+    expect(lengthRoom(bar({ bars: 256, tape }).readout)).toBe('8ch')
   })
 
   it('says one bar as one', () => {
     const { readout } = bar({ bars: 1 })
-    expect(readout.textContent).toBe('1.1.1of1')
+    expect(readout.textContent).toBe('1.1.1/ 1 bar')
     expect(screen.getByTestId('playhead-bars').dataset.figures).toBe('0.0.0')
   })
 
   it('says seconds, as it always did, with no signature handed to it', () => {
     const { playhead, readout } = bar({ signature: undefined })
     expect(screen.queryByTestId('playhead-bars')).toBeNull()
-    expect(readout.textContent).toBe('00.00of32s')
+    expect(readout.textContent).toBe('00.00/ 32 s')
     playhead.set(2.25)
-    expect(readout.textContent).toBe('02.25of32s')
+    expect(readout.textContent).toBe('02.25/ 32 s')
     expect(infoOf('playhead-readout')?.text).toContain('in seconds from the start of the piece')
   })
 })

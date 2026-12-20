@@ -75,7 +75,7 @@ The keys are the familiar ones of music software wherever there is a usual key f
 
 The letters do one of two jobs, and **N** switches between them (the usual key for it is M, which is the mixer here):
 
-- **On** (the keyboard cell in the top bar, left of **Key**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
+- **On** (the keyboard cell in the status bar, left of **Key map**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
 - **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
 
 **B**, **M**, **N**, **Q** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme.
@@ -106,7 +106,7 @@ There is no usual key for these, and the usual keys leave them free, bar Mod+K a
 
 ## Keys you map yourself
 
-In Key Map mode (**Mod+Shift+K**, or **Key** in the top bar) any button, marker, or mixer or device knob can be given a key: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 5 from the tools.
+In Key Map mode (**Mod+Shift+K**, or **Key map** in the status bar) any button, marker, or mixer or device knob can be given a key: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 5 from the tools.
 
 Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a shortcut, and Esc, Enter, Tab and Delete stay the app's. See `docs/markers-and-mapping.md`.
 

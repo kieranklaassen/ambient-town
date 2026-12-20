@@ -97,7 +97,7 @@ describe('the way to the Mac app on the page', () => {
     expect(link.getAttribute('data-lm-info')).toBe(MAC_APP_INFO)
     expect(undescribedControls(one('status-bar')!)).toEqual([])
     // The bar's own text names it among its cells, where it has one.
-    expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('then undo and redo, the way to the Mac app, the settings, focus mode')
+    expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('undo and redo, the way to the Mac app, the settings, focus mode')
     // The browser has the press: nothing here stops it, and the settings stay shut.
     expect(fireEvent.click(link)).toBe(true)
     expect(one('settings-panel')).toBeNull()
@@ -146,7 +146,7 @@ describe('the way to the Mac app on the page', () => {
       await open(desktopApp)
       expect(cell(), String(desktopApp)).toBeNull()
       // Neither bar's text names a cell it does not have.
-      expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('then undo and redo, the settings, focus mode')
+      expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('undo and redo, the settings, focus mode')
       cleanup()
     }
   }, 60_000)

@@ -500,8 +500,10 @@ describe('The readouts that count with the playhead', () => {
     const readout = screen.getByTestId('playhead-readout')
     const seconds = readout.firstElementChild as HTMLElement
     // A cell as wide as its figures (`al-ticking`), written to as the playhead moves: no render, so no `act`.
-    expect(seconds.className).toBe('al-ticking text-al-control-value')
+    expect([...seconds.classList]).toContain('al-ticking')
     expect(seconds.textContent).toBe('03.50')
+    // The hundredths are a part of their own, which is drawn quieter.
+    expect(seconds.querySelector('.al-time__rest')?.textContent).toBe('50')
     expect(seconds.dataset.figures).toBe('00.00')
     playhead.set(3.516)
     expect(seconds.textContent).toBe('03.52')

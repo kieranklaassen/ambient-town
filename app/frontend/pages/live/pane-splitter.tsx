@@ -44,13 +44,8 @@ export default function PaneSplitter({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      className={
-        vertical
-          ? // It is grabbed on six pixels and lit on the four against the gap, so the light is clear of the pane's last cells.
-            `absolute top-0 ${edge === 'left' ? 'left-0 hover:shadow-[inset_4px_0_0_var(--color-al-accent)]' : 'right-0 hover:shadow-[inset_-4px_0_0_var(--color-al-accent)]'} z-20 h-full w-1.5 cursor-col-resize touch-none border-0 bg-transparent p-0`
-          : // Grabbed on six pixels too, and lit on the two at the bar's top edge: the row it lies on keeps its words.
-            'absolute top-0 right-0 left-0 z-20 h-1.5 w-full cursor-row-resize touch-none border-0 bg-transparent p-0 hover:shadow-[inset_0_2px_0_var(--color-al-accent)]'
-      }
+      // Grabbed on six pixels along the whole edge; what shows of it under the pointer is a short grip (`look/top.css`).
+      className={`al-splitter ${vertical ? `al-splitter--${edge}` : 'al-splitter--top'}`}
     />
   )
 }

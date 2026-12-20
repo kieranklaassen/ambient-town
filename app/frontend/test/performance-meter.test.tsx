@@ -137,11 +137,12 @@ describe('PerformanceMeter', () => {
     expect(meter.title).toMatch(/CPU: not available on this page/)
   })
 
-  it('is the load alone at the right end of the top bar, with the memory in its panel', () => {
+  it('is the load alone in the status bar, with its name, and the memory is in its panel', () => {
     const { meter, show } = setup(MEASURED, false, true)
-    // Two cells wide: a figure and the bar under it.
-    expect(meter.className).toContain('w-10')
     expect(meter.textContent).toBe('CPU12%')
+    // The name is to be seen, and the line along the cell's foot is as long as the load.
+    expect(screen.getByText('CPU').className).not.toContain('sr-only')
+    expect(meter.querySelector<HTMLElement>('.al-load__line')?.style.width).toBe('12.4%')
     expect(screen.queryByTestId('performance-ram')).toBeNull()
     expect(meter.title).toMatch(/share of real time the audio engine takes/)
     expect(resolveInfo(meter, document.body)).toMatchObject({

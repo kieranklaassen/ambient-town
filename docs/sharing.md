@@ -203,7 +203,7 @@ Checked, all on one machine, in headless Chromium, against the app run locally i
 Not checked:
 
 - Nothing was listened to, and no two real people were involved: every person is a browser context on one machine.
-- No real phone or tablet. The panels were pressed at one window size (1,440 by 900) and looked at in pictures there and at 1,100, 820 and 390 wide, in one theme; focus mode and the other theme were not looked at with them. At 1,440 wide the note that a piece was shared has room for a few letters of its sentence beside Show and ×, as the top bar's notes do; the whole sentence is its title and in the info view.
+- No real phone or tablet. The panels were pressed at one window size (1,440 by 900) and looked at in pictures there and at 1,100, 820 and 390 wide, in one theme; focus mode and the other theme were not looked at with them. The note that a piece was shared hangs under the top bar with the others, up to 560px wide; the whole sentence is its title and in the info view.
 - The Mac app in Applications against a server with this change was not run: the script stands in for it with a page of the build before, started afresh against the newer server.
 - No turn of the agent was asked of a model: the tools were called in the page as an agent's call arrives, and whose key a turn would run on was read.
 - The proxy the live site shares was not in the chain: Thruster and Puma were. A recording of up to 96 MB through it is as large as an upload could already be.
