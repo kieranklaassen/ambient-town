@@ -53,10 +53,11 @@ describe('HeaderPanel', () => {
     const panel = screen.getByTestId('cell-panel')
     // In the shell, not in the bar, which clips what hangs out of it.
     expect(panel.parentElement).toBe(screen.getByTestId('shell'))
-    expect(panel.style.top).toBe('20px')
+    // It hangs 4 px off the bar, and keeps 8 px between itself and the foot of the window.
+    expect(panel.style.top).toBe('24px')
     expect(panel.style.bottom).toBe('')
     expect(panel.style.left).toBe('780px')
-    expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+    expect(panel.style.maxHeight).toBe('calc(100dvh - 32px)')
   })
 
   it('hangs its panel from the bar’s More while its cell is behind it and has no place of its own', () => {
@@ -74,7 +75,7 @@ describe('HeaderPanel', () => {
     // Opened from the keyboard or by the agent: the cell itself is not to be pressed.
     fireEvent.click(screen.getByTestId('cell'))
     const panel = screen.getByTestId('cell-panel')
-    expect(panel.style.top).toBe('20px')
+    expect(panel.style.top).toBe('24px')
     expect(panel.style.left).toBe('972px')
   })
 
@@ -83,11 +84,11 @@ describe('HeaderPanel', () => {
     render(<Bar panels="up" />)
     fireEvent.click(screen.getByTestId('cell'))
     const panel = screen.getByTestId('cell-panel')
-    // Its foot is on the bar's top, and it is no taller than the screen over the bar.
-    expect(panel.style.bottom).toBe('20px')
+    // Its foot is 4 px over the bar's top, and it is no taller than the screen over the bar.
+    expect(panel.style.bottom).toBe('24px')
     expect(panel.style.top).toBe('')
     expect(panel.style.left).toBe('780px')
-    expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+    expect(panel.style.maxHeight).toBe('calc(100dvh - 32px)')
   })
 
   it('stays open on an Escape that only calls off a word being composed in one of its fields', () => {

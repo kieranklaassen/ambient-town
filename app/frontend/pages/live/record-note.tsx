@@ -9,8 +9,9 @@ import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { PanelNote, panelLeft } from './header-panel'
+import { panelLeft } from './header-panel'
 import { keyLine } from './info-keys'
+import { PanelStatus } from './panel-parts'
 
 /** The note's width in px: a whole number of 20px cells. */
 export const RECORD_NOTE_WIDTH = 320
@@ -97,9 +98,9 @@ export default function RecordNote({ buttonRef, heading, text, onShowInput, onDi
       data-testid="record-note"
     >
       <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">{heading}</p>
-      <PanelNote tone="error" testId="record-note-text">
+      <PanelStatus tone="error" testId="record-note-text">
         {text}
-      </PanelNote>
+      </PanelStatus>
       <div className="al-bar flex h-5">
         {onShowInput && (
           <button

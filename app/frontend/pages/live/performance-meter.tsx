@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -22,6 +14,7 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
+import { PanelHeading, PanelReading, PanelStatus } from './panel-parts'
 import { panelBlock, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
 
 interface PerformanceMeterProps {
@@ -34,8 +27,8 @@ interface PerformanceMeterProps {
   bare?: boolean
 }
 
-/** The panel's width: thirteen cells. */
-const PANEL_WIDTH = 260
+/** The panel's width: a name and two figures. */
+const PANEL_WIDTH = 300
 
 /** How many kinds of device the panel lists before it sums the rest. */
 const DEVICE_ROWS = 6
@@ -70,44 +63,6 @@ export function meterTitle(reading: PerformanceReading): string {
   return `${cpu}. ${ram}. Click for the detail.`
 }
 
-function Heading({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex h-5 items-center border-b border-al-border bg-al-sunken px-1.5 text-al-dim">
-      {children}
-    </p>
-  )
-}
-
-function Row({
-  label,
-  value,
-  detail,
-  testId,
-}: {
-  label: ReactNode
-  value: ReactNode
-  /** A second figure, left of the value. */
-  detail?: ReactNode
-  testId?: string
-}) {
-  return (
-    <p
-      className="flex h-5 items-center gap-1.5 border-b border-al-border px-1.5"
-      data-testid={testId}
-    >
-      <span className="min-w-0 flex-1 truncate text-al-muted">{label}</span>
-      {detail !== undefined && (
-        <span className="w-14 shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-al-dim">
-          {detail}
-        </span>
-      )}
-      <span className="w-16 shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-al-text">
-        {value}
-      </span>
-    </p>
-  )
-}
-
 const NONE = '—'
 
 const sameName = (deviceId: string) => deviceId
@@ -125,17 +80,17 @@ function PerformancePanel({
   const rest = audio.devices.slice(DEVICE_ROWS)
   return (
     <>
-      <Heading>Audio engine</Heading>
-      <Row
+      <PanelHeading>Audio engine</PanelHeading>
+      <PanelReading
         label="Load"
         value={measured && audio.load !== null ? formatShare(audio.load) : NONE}
         testId="performance-load"
       />
-      <Row
+      <PanelReading
         label="Peak, last 10 s"
         value={measured && audio.peak !== null ? formatShare(audio.peak) : NONE}
       />
-      <Row
+      <PanelReading
         label="Dropouts"
         value={audio.dropouts === null ? 'not counted' : audio.dropouts}
         detail={
@@ -144,7 +99,7 @@ function PerformancePanel({
         testId="performance-dropouts"
       />
       {audio.sampleRate !== null && (
-        <Row
+        <PanelReading
           label="Output"
           value={`${(audio.sampleRate / 1000).toFixed(1)} kHz`}
           detail={
@@ -155,7 +110,7 @@ function PerformancePanel({
         />
       )}
       {!measured && (
-        <Row
+        <PanelReading
           label="Computer"
           value={pressure ? `${CPU_PRESSURES.indexOf(pressure) + 1} of 4` : NONE}
           detail={pressure ? PRESSURE_WORDS[pressure] : undefined}
@@ -163,9 +118,9 @@ function PerformancePanel({
         />
       )}
 
-      {listed.length > 0 && <Heading>Devices</Heading>}
+      {listed.length > 0 && <PanelHeading>Devices</PanelHeading>}
       {listed.map((device) => (
-        <Row
+        <PanelReading
           key={device.label}
           label={
             device.count > 1
@@ -178,7 +133,7 @@ function PerformancePanel({
         />
       ))}
       {rest.length > 0 && (
-        <Row
+        <PanelReading
           label={`${rest.reduce((sum, device) => sum + device.count, 0)} more`}
           detail={
             measured ? formatShare(rest.reduce((sum, device) => sum + device.load, 0)) : undefined
@@ -187,51 +142,49 @@ function PerformancePanel({
         />
       )}
 
-      <Heading>Memory</Heading>
-      <Row
+      <PanelHeading>Memory</PanelHeading>
+      <PanelReading
         label={`Sounds (${memory.sampleCount})`}
         value={formatBytes(memory.samplesBytes)}
         testId="performance-sounds"
       />
-      <Row label={`Devices (${memory.deviceCount})`} value={formatBytes(memory.devicesBytes)} />
-      <Row
+      <PanelReading label={`Devices (${memory.deviceCount})`} value={formatBytes(memory.devicesBytes)} />
+      <PanelReading
         label="Page script"
         value={memory.heapBytes === null ? NONE : formatBytes(memory.heapBytes)}
       />
       {system && (
         <>
-          <Row
+          <PanelReading
             label="App, as the system sees it"
             value={formatBytes(system.app.memoryBytes)}
             testId="performance-app-memory"
           />
-          {system.host && <Row label="Plug-in host" value={formatBytes(system.host.memoryBytes)} />}
-          <Row
+          {system.host && <PanelReading label="Plug-in host" value={formatBytes(system.host.memoryBytes)} />}
+          <PanelReading
             label={`Computer, of ${formatBytes(system.system.memoryBytes)}`}
             value={formatBytes(system.system.memoryBytes - system.system.freeMemoryBytes)}
           />
-          <Heading>Processor</Heading>
-          <Row
+          <PanelHeading>Processor</PanelHeading>
+          <PanelReading
             label="App, of one core"
             value={system.app.cpu === null ? NONE : formatShare(system.app.cpu)}
             testId="performance-app-cpu"
           />
           {system.host && (
-            <Row
+            <PanelReading
               label="Plug-in host, of one core"
               value={system.host.cpu === null ? NONE : formatShare(system.host.cpu)}
             />
           )}
-          <Row
+          <PanelReading
             label={`Computer, ${system.system.cores} cores`}
             value={system.system.cpu === null ? NONE : formatShare(system.system.cpu)}
           />
         </>
       )}
       {performanceNotes(reading).map((note) => (
-        <p key={note} className="border-b border-al-border px-1.5 py-[3px] leading-[14px] text-al-dim last:border-b-0">
-          {note}
-        </p>
+        <PanelStatus key={note}>{note}</PanelStatus>
       ))}
     </>
   )
@@ -416,7 +369,7 @@ export default function PerformanceMeter({
             id="performance-panel"
             role="dialog"
             aria-label="Processor and memory"
-            className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+            className="al-panel fixed z-40"
             style={{ right: anchor.right, width: PANEL_WIDTH, ...panelBlock(anchor) }}
             data-testid="performance-panel"
             {...infoProps(

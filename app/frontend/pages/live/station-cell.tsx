@@ -5,6 +5,18 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 import { inControlMode } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
 import HeaderPanel from './header-panel'
+import {
+  PanelAction,
+  PanelActionRow,
+  PanelChoice,
+  PanelGroup,
+  PanelHeading,
+  PanelItem,
+  PanelList,
+  PanelRow,
+  PanelStatus,
+  PanelSwitch,
+} from './panel-parts'
 import { TOP_BAR_RANKS } from './top-bar-ranks'
 import {
   CONTROL_MODE,
@@ -21,8 +33,8 @@ import { controlTarget, type StationNotes } from './use-station-notes'
 import type { Walk } from './use-walk'
 import { WALK, walkAutoPlaceInfo, walkCatchInfo, walkCatchLabel } from './walk-words'
 
-/** The panel's width in px: a whole number of 20px cells, and narrower than a phone held upright. */
-const LIST_WIDTH = 260
+/** The panel's width in px: narrower than a phone held upright. */
+const LIST_WIDTH = 340
 
 /** The stations in the order the list shows them: the main station first, then the others as the roster has them. */
 function listed(snapshot: StationSnapshot) {
@@ -31,61 +43,52 @@ function listed(snapshot: StationSnapshot) {
 }
 
 /**
- * What the station cell and the mark on the field's corner open: the
- * stations that are open, each with what it does, then the switch between
- * Control mode and Play here, and how this station's own line stands.
- */
-/**
  * Walk, on a remote: Catch records from this station's own microphone and
  * sends what it caught to the main station as a take; Auto place has each
- * laid at the playhead there. Under a finger its cells are 40px tall.
+ * laid at the playhead there.
  */
 function WalkCells({ walk, main }: { walk: Walk; main: string | null }) {
   const busy = walk.phase === 'opening' || walk.phase === 'sending'
   return (
-    <>
-      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim" {...infoProps(WALK.heading, WALK.info)}>
-        {WALK.label}
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border pointer-coarse:h-[41px]" data-testid="walk">
-        <button
-          type="button"
+    <PanelGroup data-testid="walk">
+      <PanelHeading {...infoProps(WALK.heading, WALK.info)}>{WALK.label}</PanelHeading>
+      <PanelSwitch
+        label={WALK.autoPlace}
+        on={walk.autoPlace}
+        role="switch"
+        aria-checked={walk.autoPlace}
+        aria-pressed={undefined}
+        onClick={() => walk.setAutoPlace(!walk.autoPlace)}
+        data-testid="walk-auto-place"
+        {...infoProps(WALK.autoPlace, walkAutoPlaceInfo(walk.autoPlace, main))}
+      />
+      <PanelActionRow>
+        <PanelAction
           disabled={busy}
           aria-pressed={walk.phase === 'recording'}
           onClick={() => void walk.press()}
-          className={`al-cell flex-1 ${walk.phase === 'recording' ? 'al-cell--on' : ''}`}
+          className="al-panel__action--wide"
           data-testid="walk-catch"
           data-phase={walk.phase}
           {...infoProps(WALK.catch, walkCatchInfo(walk.phase, main))}
         >
           {walkCatchLabel(walk.phase, walk.clock, walk.sent)}
-        </button>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={walk.autoPlace}
-          onClick={() => walk.setAutoPlace(!walk.autoPlace)}
-          className={`al-cell w-24 border-r-0 ${walk.autoPlace ? 'al-cell--on' : ''}`}
-          data-testid="walk-auto-place"
-          {...infoProps(WALK.autoPlace, walkAutoPlaceInfo(walk.autoPlace, main))}
-        >
-          {WALK.autoPlace}
-        </button>
-      </div>
+        </PanelAction>
+      </PanelActionRow>
       {walk.note && (
-        <p
-          className={`border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 ${walk.note.error ? 'text-al-danger' : 'text-al-muted'}`}
-          role="status"
-          data-testid="walk-note"
-          {...infoProps(WALK.heading, WALK.noteInfo)}
-        >
+        <PanelStatus tone={walk.note.error ? 'error' : 'plain'} role="status" data-testid="walk-note" {...infoProps(WALK.heading, WALK.noteInfo)}>
           {walk.note.text}
-        </p>
+        </PanelStatus>
       )}
-    </>
+    </PanelGroup>
   )
 }
 
+/**
+ * What the station cell and the mark on the field's corner open: the
+ * stations that are open, each with what it does, then the switch between
+ * Control mode and Play here, and how this station's own line stands.
+ */
 function StationList({ station, walk }: { station: StationNotes; walk?: Walk }) {
   const { snapshot, role, main } = station
   if (!snapshot || !role) return null
@@ -93,97 +96,76 @@ function StationList({ station, walk }: { station: StationNotes; walk?: Walk }) 
   // The station Control mode would make this one a remote of. One that does not pair has no button: its row says why.
   const target = controlTarget(snapshot)
   const line = lineState(snapshot.line)
-  const side = 'al-cell flex-1 last:border-r-0'
   return (
     <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-        {...infoProps(STATION_LIST, stationCell(role, main).info)}
-      >
-        {STATION_LIST}
-      </p>
-      <ul data-testid="station-list">
-        {listed(snapshot).map((entry) => {
-          const words = stationRow(entry, snapshot, station.updater)
-          return (
-            <li
-              key={entry.id}
-              className="border-b border-al-border px-1.5"
-              data-testid="station-row"
-              data-station={entry.id}
-              data-self={entry.self ? '' : undefined}
-              data-main={entry.id === snapshot.main?.id ? '' : undefined}
-            >
-              <p className="flex min-h-5 items-center gap-1.5">
-                <span className={`min-w-0 truncate ${entry.self ? 'text-al-text' : 'text-al-muted'}`}>{words.name}</span>
-                <span className="shrink-0 text-[10px] text-al-dim">{words.says}</span>
-                {words.build && (
-                  <span className="ml-auto shrink-0 text-[10px] text-al-dim" data-testid="station-build">
-                    {words.build}
-                  </span>
-                )}
-              </p>
-              {words.older && (
-                <p
-                  className="pb-1 text-[10px] leading-4 text-al-muted"
-                  data-testid="station-older"
-                  {...infoProps(words.older.heading, words.older.info)}
-                >
-                  {words.older.text}
-                </p>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-        {...infoProps(STATION_SWITCH.heading, STATION_SWITCH.info)}
-      >
-        {STATION_SWITCH.label}
-      </p>
-      {/* Under a finger the two are as tall as the offer's: what is pressed here is remembered too. */}
-      <div
-        className="al-bar flex h-5 border-b border-al-border pointer-coarse:h-10"
-        role="radiogroup"
-        aria-label={STATION_SWITCH.label}
-        data-testid="station-switch"
-      >
-        {(!target || target.pairs) && (
-          <button
-            type="button"
-            role="radio"
-            aria-checked={inControl}
-            onClick={() => station.choose('control')}
-            className={`${side} ${inControl ? 'al-cell--on' : ''}`}
-            data-testid="station-control"
-            {...infoProps(CONTROL_MODE, controlModeInfo(target?.name ?? null, target ? null : 'no-main'))}
-          >
-            {CONTROL_MODE}
-          </button>
-        )}
-        <button
-          type="button"
-          role="radio"
-          aria-checked={!inControl}
-          onClick={() => station.choose('play')}
-          className={`${side} ${inControl ? '' : 'al-cell--on'}`}
-          data-testid="station-play"
-          {...infoProps(PLAY_HERE, playHereInfo(snapshot.role, main))}
-        >
-          {PLAY_HERE}
-        </button>
-      </div>
+      <PanelGroup>
+        <PanelHeading {...infoProps(STATION_LIST, stationCell(role, main).info)}>{STATION_LIST}</PanelHeading>
+        <PanelList data-testid="station-list">
+          {listed(snapshot).map((entry) => {
+            const words = stationRow(entry, snapshot, station.updater)
+            return (
+              <PanelItem
+                key={entry.id}
+                mark={entry.self}
+                name={words.name}
+                figures={[
+                  words.says,
+                  ...(words.build
+                    ? [
+                        <span key="build" data-testid="station-build">
+                          {words.build}
+                        </span>,
+                      ]
+                    : []),
+                ]}
+                note={
+                  words.older && (
+                    <span data-testid="station-older" {...infoProps(words.older.heading, words.older.info)}>
+                      {words.older.text}
+                    </span>
+                  )
+                }
+                data-testid="station-row"
+                data-station={entry.id}
+                data-self={entry.self ? '' : undefined}
+                data-main={entry.id === snapshot.main?.id ? '' : undefined}
+              />
+            )
+          })}
+        </PanelList>
+      </PanelGroup>
+      <PanelGroup>
+        <PanelRow label={STATION_SWITCH.label} info={infoProps(STATION_SWITCH.heading, STATION_SWITCH.info)}>
+          <PanelChoice
+            aria-label={STATION_SWITCH.label}
+            data-testid="station-switch"
+            value={inControl ? 'control' : 'play'}
+            onChoose={(choice) => station.choose(choice)}
+            options={[
+              ...(!target || target.pairs
+                ? [
+                    {
+                      value: 'control' as const,
+                      label: CONTROL_MODE,
+                      testId: 'station-control',
+                      info: infoProps(CONTROL_MODE, controlModeInfo(target?.name ?? null, target ? null : 'no-main')),
+                    },
+                  ]
+                : []),
+              {
+                value: 'play' as const,
+                label: PLAY_HERE,
+                testId: 'station-play',
+                info: infoProps(PLAY_HERE, playHereInfo(snapshot.role, main)),
+              },
+            ]}
+          />
+        </PanelRow>
+        <PanelStatus role="status" data-testid="station-line" data-line={snapshot.line} {...infoProps(line.heading, line.info)}>
+          {line.label}
+        </PanelStatus>
+      </PanelGroup>
       {inControl && walk?.remote && <WalkCells walk={walk} main={main} />}
-      <p
-        className="flex min-h-5 items-center px-1.5 text-[10px] text-al-muted"
-        role="status"
-        data-testid="station-line"
-        data-line={snapshot.line}
-        {...infoProps(line.heading, line.info)}
-      >
-        {line.label}
-      </p>
     </>
   )
 }

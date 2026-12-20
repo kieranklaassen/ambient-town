@@ -17,10 +17,12 @@ import {
   type MadeInstrument,
   type SoundEdit,
 } from '@/audio/made-instruments'
-import { keyLine, keysLine } from './info-keys'
+import { keysLine } from './info-keys'
 import { levelReadout } from './paint-tools'
+import { PanelAction, PanelStatus } from './panel-parts'
 import { commaAsPoint } from './time-text'
 import type { EditScope } from './instrument-edits'
+import { WaveWindow, type WaveZoom } from './wave-window'
 
 /** Edit sounds, as the page holds it and the window shows it. */
 export interface InstrumentEditorTools {
@@ -65,9 +67,6 @@ export function scopeLine(where: EditScope, own: boolean, differs: number, sound
   if (differs === 0) return 'Edits stay in this piece · the same as your library now'
   return `Edits stay in this piece · ${differs} of ${sounds} ${sounds === 1 ? 'sound differs' : 'sounds differ'} from your library`
 }
-
-/** How much of the sound the wave shows across the window: 1 is all of it. */
-export const EDITOR_ZOOMS = [1, 4, 16] as const
 
 /** What one press of an arrow key moves a handle by, in seconds; with Shift, ten times that. */
 const NUDGE_SEC = 0.001
@@ -151,31 +150,34 @@ function FigureCell({ label, value, min, max, step, write, unit, onCommit, info,
     if (text.trim() !== '' && Number.isFinite(typed) && held(typed) !== value) onCommit(held(typed))
   }
   return (
-    <label className="al-sounds__figure flex shrink-0 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted" {...infoProps(label, infoText(info, `Return keeps what is typed; Esc leaves it as it was. Up and Down step by ${step} ${unit}.`))}>
-      <span className="pr-1 whitespace-nowrap">{label}</span>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={draft ?? write(value)}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => commit(draft)}
-        onKeyDown={(event) => {
-          // The keys typed here are the field's: none of them reaches the page's own.
-          event.stopPropagation()
-          if (event.key === 'Enter') commit(draft)
-          else if (event.key === 'Escape') setDraft(null)
-          else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-            event.preventDefault()
-            const from = draft === null ? value : Number(commaAsPoint(draft.trim()))
-            const next = held((Number.isFinite(from) ? from : value) + (event.key === 'ArrowUp' ? step : -step))
-            setDraft(null)
-            if (next !== value) onCommit(next)
-          }
-        }}
-        aria-label={`${label}, in ${unit}`}
-        className="al-field w-12 grow px-1 font-mono text-[10px]"
-        data-testid={testId}
-      />
+    <label className="al-window__set" {...infoProps(label, infoText(info, `Return keeps what is typed; Esc leaves it as it was. Up and Down step by ${step} ${unit}.`))}>
+      <span>{label}</span>
+      <span className="al-panel__figure">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={draft ?? write(value)}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => commit(draft)}
+          onKeyDown={(event) => {
+            // The keys typed here are the field's: none of them reaches the page's own.
+            event.stopPropagation()
+            if (event.key === 'Enter') commit(draft)
+            else if (event.key === 'Escape') setDraft(null)
+            else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault()
+              const from = draft === null ? value : Number(commaAsPoint(draft.trim()))
+              const next = held((Number.isFinite(from) ? from : value) + (event.key === 'ArrowUp' ? step : -step))
+              setDraft(null)
+              if (next !== value) onCommit(next)
+            }
+          }}
+          aria-label={`${label}, in ${unit}`}
+          className="al-field"
+          data-testid={testId}
+        />
+        <span aria-hidden="true">{unit}</span>
+      </span>
     </label>
   )
 }
@@ -190,7 +192,7 @@ function FigureCell({ label, value, min, max, step, write, unit, onCommit, info,
 export default function InstrumentEditorWindow({ enabled, editor }: { enabled: boolean; editor: InstrumentEditorTools }) {
   const { instrument, take, sound, hearing, note, where, own, differs, onPick, onEdit, onSave, onSaveAs, onRevert, onHear, onClose } = editor
   const playing = where === 'piece'
-  const [zoom, setZoom] = useState<(typeof EDITOR_ZOOMS)[number]>(1)
+  const [zoom, setZoom] = useState<WaveZoom>(1)
   /** The name being typed for Save as new, and the instrument it is for; null while none is asked for. */
   const [naming, setNaming] = useState<{ id: string; name: string } | null>(null)
   /** The edit as a drag has it, until the drag is let go and it is kept. */
@@ -288,341 +290,311 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
   const hot = (part: Part) => drag?.part === part
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-al-chrome/70 sg-p-2"
-      role="presentation"
-      data-testid="instrument-editor-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-      {...infoProps('Dimmed page', infoText('The page is dimmed while Edit sounds is open. A press here closes it; every edit made is kept.', keyLine('overlay.dismiss')))}
+    <WaveWindow
+      name="instrument-editor"
+      title="Edit sounds"
+      about={
+        <>
+          {instrument.name} · {instrument.sounds.length} {instrument.sounds.length === 1 ? 'sound' : 'sounds'}
+          {playing ? ' · on Keys now' : ''}
+        </>
+      }
+      zoom={zoom}
+      onZoom={setZoom}
+      zoomFor="to set a start or a fade closely"
+      closeSays=". Every edit made is kept already."
+      shadeSays="every edit made is kept."
+      onClose={onClose}
+      data-testid="instrument-editor"
+      data-instrument-id={instrument.id}
+      {...infoProps(
+        'Edit sounds',
+        infoText(
+          'The sounds of an instrument of your own, each as a wave: where it starts and stops, how it fades in and out, and its level beside the others. An edit is kept as it is made. The recording that holds the sounds is never changed, so Reset puts a sound back as it was made.',
+          playing
+            ? 'This piece plays the instrument, so an edit stays in this piece, as a device\'s settings stay in a set: the instrument in your library is left as it is until you save to it.'
+            : 'This piece does not play the instrument, so an edit goes to the instrument in your library.',
+        ),
+      )}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="instrument-editor-title"
-        className="al-sounds flex w-full max-w-[960px] flex-col border border-al-border bg-al-panel text-[11px]"
-        data-testid="instrument-editor"
-        data-instrument-id={instrument.id}
-        {...infoProps(
-          'Edit sounds',
-          infoText(
-            'The sounds of an instrument of your own, each as a wave: where it starts and stops, how it fades in and out, and its level beside the others. An edit is kept as it is made. The recording that holds the sounds is never changed, so Reset puts a sound back as it was made.',
-            playing
-              ? 'This piece plays the instrument, so an edit stays in this piece, as a device\'s settings stay in a set: the instrument in your library is left as it is until you save to it.'
-              : 'This piece does not play the instrument, so an edit goes to the instrument in your library.',
-          ),
-        )}
-      >
-        <div className="al-bar al-sounds__head flex shrink-0 items-stretch border-b border-al-border bg-al-raised" data-testid="instrument-editor-head">
-          <h2 id="instrument-editor-title" className="al-sounds__title flex min-w-0 items-center truncate px-1.5 text-[10px] text-al-text" data-testid="instrument-editor-title">
-            Edit sounds · {instrument.name} · {instrument.sounds.length} {instrument.sounds.length === 1 ? 'sound' : 'sounds'}
-            {playing ? ' · on Keys now' : ''}
-          </h2>
-          {EDITOR_ZOOMS.map((times) => (
-            <button
-              key={times}
-              type="button"
-              aria-pressed={zoom === times}
-              onClick={() => setZoom(times)}
-              className={`al-cell w-10 border-l border-r-0 ${zoom === times ? 'al-cell--on' : ''}`}
-              data-testid={`instrument-editor-zoom-${times}`}
-              {...infoProps(`Zoom ${times}×`, times === 1 ? 'Shows the whole sound across the window.' : `Shows the wave ${times} times as wide, to set a start or a fade closely; the wave then scrolls sideways.`)}
-            >
-              {times}×
-            </button>
-          ))}
-          <button type="button" onClick={onClose} className="al-cell w-[60px] border-l border-r-0" data-testid="instrument-editor-close" {...infoProps('Close', infoText('Closes Edit sounds. Every edit made is kept already.', keyLine('overlay.dismiss')))}>
-            Close
-          </button>
-        </div>
-        <div className="al-bar al-sounds__scope flex shrink-0 items-stretch border-b border-al-border" data-testid="instrument-editor-scope" data-where={where} data-own={own || undefined} data-differs={differs}>
-          {typing ? (
-            <>
-              <label htmlFor="instrument-editor-new-name" className="flex shrink-0 items-center px-1.5 text-[10px] whitespace-nowrap text-al-muted">
-                New instrument
-              </label>
-              <input
-                id="instrument-editor-new-name"
-                autoFocus
-                value={typing.name}
-                maxLength={INSTRUMENT_NAME_MAX}
-                onChange={(event) => setNaming({ id: instrument.id, name: event.target.value })}
-                onFocus={(event) => event.currentTarget.select()}
-                onKeyDown={(event) => {
-                  // The keys typed here are the field's: Esc lets go of the name, and the window stays open.
-                  event.stopPropagation()
-                  if (event.key === 'Enter') saveAs()
-                  if (event.key === 'Escape') setNaming(null)
-                }}
-                className="al-field min-w-0 flex-1 px-1 text-[10px]"
-                data-testid="instrument-editor-new-name"
-                {...infoProps('Name of the new instrument', infoText('The name the new instrument is listed under in your library. A name another instrument has is given a number. Esc lets go of it, and nothing is saved.', keysLine('Enter')))}
-              />
-              <button type="button" onClick={saveAs} className="al-cell w-[50px] shrink-0 border-l" data-testid="instrument-editor-new-save" {...infoProps('Save', 'Saves the instrument as this piece plays it as a new instrument of your library under this name, and has this piece play that one. The instrument it played is left as it is.')}>
-                Save
-              </button>
-              <button type="button" onClick={() => setNaming(null)} className="al-cell w-[56px] shrink-0 border-r-0" data-testid="instrument-editor-new-cancel" {...infoProps('Cancel', 'Lets go of the name. Nothing is saved, and this piece keeps its edits.')}>
-                Cancel
-              </button>
-            </>
-          ) : (
-            <>
-              <span
-                role="status"
-                className="al-sounds__where flex min-w-0 items-center px-1.5 text-[10px] text-al-muted"
-                data-testid="instrument-editor-where"
-                {...infoProps(
-                  'Where an edit goes',
-                  playing
-                    ? infoText(
-                        'This piece plays the instrument, so an edit made here stays in this piece, as a device\'s settings stay in a set: it is saved with the piece, it is on Undo, and it is under the keys as soon as it is made. The instrument in your library is left as it is, for every other piece, until you press Save to instrument or Save as new.',
-                        !own
-                          ? 'No edit has been made in this piece yet: it plays the instrument as your library has it, and follows it when the library\'s is changed.'
-                          : differs === 0
-                            ? 'This piece keeps edits of its own, and they are the same as the library\'s now. It keeps them when the library\'s is changed.'
-                            : `This piece keeps edits of its own: ${differs} of its ${instrument.sounds.length} ${instrument.sounds.length === 1 ? 'sound plays' : 'sounds play'} otherwise here than in your library.`,
-                      )
-                    : 'This piece does not play the instrument, so an edit made here goes to the instrument in your library: every piece that plays it as the library has it plays it so. A piece that keeps edits of its own for it is left as it is. An edit here is not on Undo; Reset puts a sound back.',
-                )}
-              >
-                <span>{scopeLine(where, own, differs, instrument.sounds.length)}</span>
-              </span>
-              {playing && (
-                <>
-                  <button
-                    type="button"
-                    disabled={!own || differs === 0}
-                    onClick={onSave}
-                    className="al-cell w-[104px] shrink-0"
-                    data-testid="instrument-editor-save"
-                    {...infoProps(
-                      'Save to instrument',
+      <div className="al-window__line" data-testid="instrument-editor-scope" data-where={where} data-own={own || undefined} data-differs={differs}>
+        {typing ? (
+          <>
+            <label htmlFor="instrument-editor-new-name">
+              New instrument
+            </label>
+            <input
+              id="instrument-editor-new-name"
+              autoFocus
+              value={typing.name}
+              maxLength={INSTRUMENT_NAME_MAX}
+              onChange={(event) => setNaming({ id: instrument.id, name: event.target.value })}
+              onFocus={(event) => event.currentTarget.select()}
+              onKeyDown={(event) => {
+                // The keys typed here are the field's: Esc lets go of the name, and the window stays open.
+                event.stopPropagation()
+                if (event.key === 'Enter') saveAs()
+                if (event.key === 'Escape') setNaming(null)
+              }}
+              className="al-field"
+              data-testid="instrument-editor-new-name"
+              {...infoProps('Name of the new instrument', infoText('The name the new instrument is listed under in your library. A name another instrument has is given a number. Esc lets go of it, and nothing is saved.', keysLine('Enter')))}
+            />
+            <PanelAction onClick={saveAs} data-testid="instrument-editor-new-save" {...infoProps('Save', 'Saves the instrument as this piece plays it as a new instrument of your library under this name, and has this piece play that one. The instrument it played is left as it is.')}>
+              Save
+            </PanelAction>
+            <PanelAction onClick={() => setNaming(null)} data-testid="instrument-editor-new-cancel" {...infoProps('Cancel', 'Lets go of the name. Nothing is saved, and this piece keeps its edits.')}>
+              Cancel
+            </PanelAction>
+          </>
+        ) : (
+          <>
+            <PanelStatus
+              role="status"
+              data-testid="instrument-editor-where"
+              {...infoProps(
+                'Where an edit goes',
+                playing
+                  ? infoText(
+                      'This piece plays the instrument, so an edit made here stays in this piece, as a device\'s settings stay in a set: it is saved with the piece, it is on Undo, and it is under the keys as soon as it is made. The instrument in your library is left as it is, for every other piece, until you press Save to instrument or Save as new.',
                       !own
-                        ? 'This piece has no edits of its own to save: it plays the instrument as your library has it.'
+                        ? 'No edit has been made in this piece yet: it plays the instrument as your library has it, and follows it when the library\'s is changed.'
                         : differs === 0
-                          ? 'The instrument in your library already has this piece\'s edits.'
-                          : `Writes this piece's edits over the ones “${instrument.name}” has in your library: ${differs} ${differs === 1 ? 'sound changes' : 'sounds change'} there. Every piece that plays it as the library has it plays it so from then on. This piece keeps its own edits.`,
-                    )}
-                  >
-                    Save to instrument
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNaming({ id: instrument.id, name: instrument.name })}
-                    className="al-cell w-[76px] shrink-0"
-                    data-testid="instrument-editor-save-new"
-                    {...infoProps('Save as new', `Saves the instrument as this piece plays it as a new instrument of your library, on the same recording, and has this piece play that one. “${instrument.name}” is left as it is. A name is asked for first.`)}
-                  >
-                    Save as new
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!own}
-                    onClick={onRevert}
-                    className="al-cell w-[50px] shrink-0 border-r-0"
-                    data-testid="instrument-editor-revert"
-                    {...infoProps(
-                      'Revert',
-                      !own
-                        ? 'This piece plays the instrument as your library has it: there is nothing to let go of.'
-                        : `Lets go of this piece's own edits: it plays “${instrument.name}” as your library has it again, and follows it from then on. One undo step brings them back.`,
-                    )}
-                  >
-                    Revert
-                  </button>
-                </>
+                          ? 'This piece keeps edits of its own, and they are the same as the library\'s now. It keeps them when the library\'s is changed.'
+                          : `This piece keeps edits of its own: ${differs} of its ${instrument.sounds.length} ${instrument.sounds.length === 1 ? 'sound plays' : 'sounds play'} otherwise here than in your library.`,
+                    )
+                  : 'This piece does not play the instrument, so an edit made here goes to the instrument in your library: every piece that plays it as the library has it plays it so. A piece that keeps edits of its own for it is left as it is. An edit here is not on Undo; Reset puts a sound back.',
               )}
-            </>
-          )}
-        </div>
-        <div className="al-sounds__body flex shrink-0 items-stretch">
-          <ul
-            role="list"
-            aria-label="The sounds of the instrument"
-            className="al-list al-sounds__list shrink-0 overflow-y-auto bg-al-sunken"
-            data-testid="instrument-editor-sounds"
-            {...infoProps('Sounds', 'Every sound of the instrument, in the order they lie in its recording. A press picks one to edit. The figure is how long it plays; a mark says it was edited.')}
-          >
-            {instrument.sounds.map((one) => {
-              const mine = soundEdit(one)
-              const changed = isSoundEdited(one)
-              const on = one.name === sound.name
-              return (
-                <li key={one.name} className={`flex h-5 items-stretch border-b border-al-line ${on ? 'bg-al-raised' : 'hover:bg-al-raised'}`}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => onPick(one.name)}
-                    className="flex min-w-0 flex-1 items-center gap-1 px-1.5 text-left text-al-text"
-                    data-testid="instrument-editor-sound"
-                    data-sound={one.name}
-                    data-edited={changed || undefined}
-                    {...infoProps(
-                      `Sound: ${one.name}`,
-                      infoText(
-                        on ? 'Picked: its wave is shown, and the fields under it are its own.' : 'Picks this sound: its wave is shown, and the fields under it are then its own.',
-                        `It plays ${secondsRead(sec(mine.end - mine.start))}${changed ? ` of the ${secondsRead(sec(one.frames))} it was made with` : ', as it was made'}${keysOf(instrument, one.name) ? `, on ${keysOf(instrument, one.name)}` : ''}.`,
-                      ),
-                    )}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{one.name}</span>
-                    {changed && <span aria-hidden="true" className="size-[5px] shrink-0 bg-[var(--lm-accent)]" data-testid="instrument-editor-edited" />}
-                    <span className={`shrink-0 font-mono text-[9px] ${on ? 'text-al-muted' : 'text-al-dim'}`}>{secondsRead(sec(mine.end - mine.start))}</span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-          <div className="relative min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-al-sunken" data-testid="instrument-editor-display">
-            <div
-              ref={waveRef}
-              role="group"
-              aria-label={`The sound ${sound.name}`}
-              className="relative h-full touch-none select-none"
-              style={{ width: `${zoom * 100}%` }}
-              data-testid="instrument-editor-wave"
-              data-start={edit.start}
-              data-end={edit.end}
-              data-fade-in={edit.fadeIn}
-              data-fade-out={edit.fadeOut}
-              {...infoProps('The wave', 'The picked sound as it was made, from its start on the left to its end on the right. The lit part is what plays; the sloping line at each end is its fade. Drag an end to trim it, a top corner to fade it.')}
             >
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden="true" fill="none">
-                <path d={wave} stroke="var(--lm-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" data-testid="instrument-editor-wave-path" />
-                {/* How loud it plays from its start to its end: up through the fade in, level, down through the fade out. */}
-                <path
-                  d={`M${(edit.start / frames) * 100} 100L${((edit.start + edit.fadeIn) / frames) * 100} 0L${((edit.end - edit.fadeOut) / frames) * 100} 0L${(edit.end / frames) * 100} 100`}
-                  stroke="var(--lm-accent)"
-                  strokeWidth="1"
-                  vectorEffect="non-scaling-stroke"
-                  data-testid="instrument-editor-shape"
-                />
-              </svg>
-              {/* What a trim leaves out, dimmed on either side. */}
-              {edit.start > 0 && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 bg-al-chrome/70" style={{ width: at(edit.start) }} data-testid="instrument-editor-cut-start" />}
-              {edit.end < frames && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 bg-al-chrome/70" style={{ left: at(edit.end) }} data-testid="instrument-editor-cut-end" />}
-              {/* The ends: a grip of two ticks, as a stroke has on the field. */}
-              <div
-                {...slider('start', sec(edit.start), `Starts at ${secondsRead(sec(edit.start))}`)}
-                {...handle('start')}
-                className={`absolute inset-y-0 z-[1] w-[11px] cursor-ew-resize border-l ${hot('start') ? 'border-al-text' : 'border-[var(--lm-accent)]'}`}
-                style={{ left: at(edit.start) }}
-                data-testid="instrument-editor-trim-start"
-              >
-                <span aria-hidden="true" className="absolute top-1/2 left-[4px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
-                <span aria-hidden="true" className="absolute top-1/2 left-[7px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
-              </div>
-              <div
-                {...slider('end', sec(edit.end), `Stops at ${secondsRead(sec(edit.end))}`)}
-                {...handle('end')}
-                className={`absolute inset-y-0 z-[1] w-[11px] -translate-x-full cursor-ew-resize border-r ${hot('end') ? 'border-al-text' : 'border-[var(--lm-accent)]'}`}
-                style={{ left: at(edit.end) }}
-                data-testid="instrument-editor-trim-end"
-              >
-                <span aria-hidden="true" className="absolute top-1/2 right-[4px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
-                <span aria-hidden="true" className="absolute top-1/2 right-[7px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
-              </div>
-              {/* The top corners: a knob each, as a stroke has on the field. */}
-              <div
-                {...slider('fade-in', sec(edit.fadeIn), `Fades in over ${secondsRead(sec(edit.fadeIn))}`)}
-                {...handle('fade-in')}
-                className={`absolute top-0 z-[2] size-[7px] cursor-ew-resize border border-al-text ${hot('fade-in') || edit.fadeIn > 0 ? 'bg-al-text' : 'bg-al-sunken'}`}
-                style={{ left: at(edit.start + edit.fadeIn), transform: edit.start + edit.fadeIn === 0 ? undefined : 'translateX(-50%)' }}
-                data-testid="instrument-editor-fade-in"
+              {scopeLine(where, own, differs, instrument.sounds.length)}
+            </PanelStatus>
+            {playing && (
+              <>
+                <PanelAction
+                  disabled={!own || differs === 0}
+                  onClick={onSave}
+                  data-testid="instrument-editor-save"
+                  {...infoProps(
+                    'Save to instrument',
+                    !own
+                      ? 'This piece has no edits of its own to save: it plays the instrument as your library has it.'
+                      : differs === 0
+                        ? 'The instrument in your library already has this piece\'s edits.'
+                        : `Writes this piece's edits over the ones “${instrument.name}” has in your library: ${differs} ${differs === 1 ? 'sound changes' : 'sounds change'} there. Every piece that plays it as the library has it plays it so from then on. This piece keeps its own edits.`,
+                  )}
+                >
+                  Save to instrument
+                </PanelAction>
+                <PanelAction
+                  onClick={() => setNaming({ id: instrument.id, name: instrument.name })}
+                  data-testid="instrument-editor-save-new"
+                  {...infoProps('Save as new', `Saves the instrument as this piece plays it as a new instrument of your library, on the same recording, and has this piece play that one. “${instrument.name}” is left as it is. A name is asked for first.`)}
+                >
+                  Save as new
+                </PanelAction>
+                <PanelAction
+                  disabled={!own}
+                  onClick={onRevert}
+                  data-testid="instrument-editor-revert"
+                  {...infoProps(
+                    'Revert',
+                    !own
+                      ? 'This piece plays the instrument as your library has it: there is nothing to let go of.'
+                      : `Lets go of this piece's own edits: it plays “${instrument.name}” as your library has it again, and follows it from then on. One undo step brings them back.`,
+                  )}
+                >
+                  Revert
+                </PanelAction>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <div className="al-window__body">
+        <ul
+          role="list"
+          aria-label="The sounds of the instrument"
+          className="al-window__list"
+          data-testid="instrument-editor-sounds"
+          {...infoProps('Sounds', 'Every sound of the instrument, in the order they lie in its recording. A press picks one to edit. The figure is how long it plays; a mark says it was edited.')}
+        >
+          {instrument.sounds.map((one) => {
+            const mine = soundEdit(one)
+            const changed = isSoundEdited(one)
+            const on = one.name === sound.name
+            return (
+              <li key={one.name}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => onPick(one.name)}
+                  className="al-window__sound"
+                  data-testid="instrument-editor-sound"
+                  data-sound={one.name}
+                  data-edited={changed || undefined}
+                  {...infoProps(
+                    `Sound: ${one.name}`,
+                    infoText(
+                      on ? 'Picked: its wave is shown, and the fields under it are its own.' : 'Picks this sound: its wave is shown, and the fields under it are then its own.',
+                      `It plays ${secondsRead(sec(mine.end - mine.start))}${changed ? ` of the ${secondsRead(sec(one.frames))} it was made with` : ', as it was made'}${keysOf(instrument, one.name) ? `, on ${keysOf(instrument, one.name)}` : ''}.`,
+                    ),
+                  )}
+                >
+                  <span className="al-panel__words">{one.name}</span>
+                  {changed && <span aria-hidden="true" className="al-panel__mark al-panel__mark--on" data-testid="instrument-editor-edited" />}
+                  <span className="al-panel__aside">{secondsRead(sec(mine.end - mine.start))}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+        <div className="al-window__wave" data-testid="instrument-editor-display">
+          <div
+            ref={waveRef}
+            role="group"
+            aria-label={`The sound ${sound.name}`}
+            className="relative h-full touch-none select-none"
+            style={{ width: `${zoom * 100}%` }}
+            data-testid="instrument-editor-wave"
+            data-start={edit.start}
+            data-end={edit.end}
+            data-fade-in={edit.fadeIn}
+            data-fade-out={edit.fadeOut}
+            {...infoProps('The wave', 'The picked sound as it was made, from its start on the left to its end on the right. The lit part is what plays; the sloping line at each end is its fade. Drag an end to trim it, a top corner to fade it.')}
+          >
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden="true" fill="none">
+              <path d={wave} stroke="var(--lm-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" data-testid="instrument-editor-wave-path" />
+              {/* How loud it plays from its start to its end: up through the fade in, level, down through the fade out. */}
+              <path
+                d={`M${(edit.start / frames) * 100} 100L${((edit.start + edit.fadeIn) / frames) * 100} 0L${((edit.end - edit.fadeOut) / frames) * 100} 0L${(edit.end / frames) * 100} 100`}
+                stroke="var(--lm-accent)"
+                strokeWidth="1"
+                vectorEffect="non-scaling-stroke"
+                data-testid="instrument-editor-shape"
               />
-              <div
-                {...slider('fade-out', sec(edit.fadeOut), `Fades out over ${secondsRead(sec(edit.fadeOut))}`)}
-                {...handle('fade-out')}
-                className={`absolute top-0 z-[2] size-[7px] cursor-ew-resize border border-al-text ${hot('fade-out') || edit.fadeOut > 0 ? 'bg-al-text' : 'bg-al-sunken'}`}
-                style={{ left: at(edit.end - edit.fadeOut), transform: edit.end - edit.fadeOut === frames ? 'translateX(-100%)' : 'translateX(-50%)' }}
-                data-testid="instrument-editor-fade-out"
-              />
+            </svg>
+            {/* What a trim leaves out, dimmed on either side. */}
+            {edit.start > 0 && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 bg-al-chrome/70" style={{ width: at(edit.start) }} data-testid="instrument-editor-cut-start" />}
+            {edit.end < frames && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 bg-al-chrome/70" style={{ left: at(edit.end) }} data-testid="instrument-editor-cut-end" />}
+            {/* The ends: a grip of two ticks, as a stroke has on the field. */}
+            <div
+              {...slider('start', sec(edit.start), `Starts at ${secondsRead(sec(edit.start))}`)}
+              {...handle('start')}
+              className={`absolute inset-y-0 z-[1] w-[11px] cursor-ew-resize border-l ${hot('start') ? 'border-al-text' : 'border-[var(--lm-accent)]'}`}
+              style={{ left: at(edit.start) }}
+              data-testid="instrument-editor-trim-start"
+            >
+              <span aria-hidden="true" className="absolute top-1/2 left-[4px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
+              <span aria-hidden="true" className="absolute top-1/2 left-[7px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
             </div>
+            <div
+              {...slider('end', sec(edit.end), `Stops at ${secondsRead(sec(edit.end))}`)}
+              {...handle('end')}
+              className={`absolute inset-y-0 z-[1] w-[11px] -translate-x-full cursor-ew-resize border-r ${hot('end') ? 'border-al-text' : 'border-[var(--lm-accent)]'}`}
+              style={{ left: at(edit.end) }}
+              data-testid="instrument-editor-trim-end"
+            >
+              <span aria-hidden="true" className="absolute top-1/2 right-[4px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
+              <span aria-hidden="true" className="absolute top-1/2 right-[7px] h-[10px] w-px -translate-y-1/2 bg-al-text" />
+            </div>
+            {/* The top corners: a knob each, as a stroke has on the field. */}
+            <div
+              {...slider('fade-in', sec(edit.fadeIn), `Fades in over ${secondsRead(sec(edit.fadeIn))}`)}
+              {...handle('fade-in')}
+              className={`absolute top-0 z-[2] size-[7px] cursor-ew-resize border border-al-text ${hot('fade-in') || edit.fadeIn > 0 ? 'bg-al-text' : 'bg-al-sunken'}`}
+              style={{ left: at(edit.start + edit.fadeIn), transform: edit.start + edit.fadeIn === 0 ? undefined : 'translateX(-50%)' }}
+              data-testid="instrument-editor-fade-in"
+            />
+            <div
+              {...slider('fade-out', sec(edit.fadeOut), `Fades out over ${secondsRead(sec(edit.fadeOut))}`)}
+              {...handle('fade-out')}
+              className={`absolute top-0 z-[2] size-[7px] cursor-ew-resize border border-al-text ${hot('fade-out') || edit.fadeOut > 0 ? 'bg-al-text' : 'bg-al-sunken'}`}
+              style={{ left: at(edit.end - edit.fadeOut), transform: edit.end - edit.fadeOut === frames ? 'translateX(-100%)' : 'translateX(-50%)' }}
+              data-testid="instrument-editor-fade-out"
+            />
           </div>
         </div>
-        <div className="al-bar al-sounds__foot flex shrink-0 items-stretch border-t border-al-border" data-testid="instrument-editor-foot">
-          <FigureCell
-            label="Start"
-            value={sec(edit.start)}
-            min={0}
-            max={sec(edit.end - Math.min(SOUND_FRAMES_MIN, frames))}
-            step={FIELD_STEP_SEC}
-            write={secondsField}
-            unit="s"
-            onCommit={(value) => onEdit(sound.name, { start: Math.round(value * rate) })}
-            info="Where the sound starts, in seconds from where it was made to begin: what is before it no longer plays. The left end of the wave sets the same."
-            testId="instrument-editor-start"
-          />
-          <FigureCell
-            label="End"
-            value={sec(edit.end)}
-            min={sec(edit.start + Math.min(SOUND_FRAMES_MIN, frames))}
-            max={sec(frames)}
-            step={FIELD_STEP_SEC}
-            write={secondsField}
-            unit="s"
-            onCommit={(value) => onEdit(sound.name, { end: Math.max(1, Math.round(value * rate)) })}
-            info={`Where the sound stops, in seconds from where it was made to begin: what is after it no longer plays. It was made ${secondsRead(sec(frames))} long. The right end of the wave sets the same.`}
-            testId="instrument-editor-end"
-          />
-          <FigureCell
-            label="Fade in"
-            value={sec(edit.fadeIn)}
-            min={0}
-            max={sec(edit.end - edit.start - edit.fadeOut)}
-            step={FIELD_STEP_SEC}
-            write={secondsField}
-            unit="s"
-            onCommit={(value) => onEdit(sound.name, { fadeIn: Math.round(value * rate) })}
-            info="How long the sound takes to rise from silence, in seconds from where it starts; at most up to where the fade out begins. A few thousandths take a click off a start that was cut into the sound. The left knob on the top edge sets the same."
-            testId="instrument-editor-fade-in-field"
-          />
-          <FigureCell
-            label="Fade out"
-            value={sec(edit.fadeOut)}
-            min={0}
-            max={sec(edit.end - edit.start - edit.fadeIn)}
-            step={FIELD_STEP_SEC}
-            write={secondsField}
-            unit="s"
-            onCommit={(value) => onEdit(sound.name, { fadeOut: Math.round(value * rate) })}
-            info="How long the sound takes to fall to silence, in seconds to where it stops; at most back to where the fade in ends. The right knob on the top edge sets the same."
-            testId="instrument-editor-fade-out-field"
-          />
-          <FigureCell
-            label="Level"
-            value={edit.gainDb}
-            min={SOUND_GAIN_MIN_DB}
-            max={SOUND_GAIN_MAX_DB}
-            step={1}
-            write={(value) => String(Math.round(value * 10) / 10 || 0)}
-            unit="dB"
-            onCommit={(value) => onEdit(sound.name, { gainDb: value })}
-            info={`This sound's level beside the others of its instrument, in dB, from ${SOUND_GAIN_MIN_DB} to +${SOUND_GAIN_MAX_DB}: ${levelReadout(edit.gainDb)} now. At 0 it plays as it was made. The Zone Sampler's Volume sets the level of the whole instrument.`}
-            testId="instrument-editor-level"
-          />
-          <span
-            className="al-sounds__readout flex min-w-[80px] items-center truncate border-r border-al-border px-1.5 font-mono text-[10px] text-al-muted"
-            role="status"
-            data-testid="instrument-editor-readout"
-            {...infoProps(
-              'What plays',
-              infoText(
-                `“${sound.name}” plays ${secondsRead(sec(edit.end - edit.start))} of the ${secondsRead(sec(frames))} it was made with${keys ? `, on ${keys}` : ''}.`,
-                edited === 0 ? 'No sound of this instrument is edited.' : `${edited} of its ${instrument.sounds.length} ${instrument.sounds.length === 1 ? 'sound is' : 'sounds are'} edited.`,
-                playing ? 'This piece plays the instrument: an edit is under the keys as soon as it is made, and stays in this piece.' : null,
-              ),
-            )}
-          >
-            <span className="truncate">{note ?? `${keys ? `${keys} · ` : ''}${secondsRead(sec(edit.end - edit.start))} of ${secondsRead(sec(frames))} · ${edited} edited`}</span>
-          </span>
-          <button
-            type="button"
+      </div>
+      <div className="al-window__foot" data-testid="instrument-editor-foot">
+        <FigureCell
+          label="Start"
+          value={sec(edit.start)}
+          min={0}
+          max={sec(edit.end - Math.min(SOUND_FRAMES_MIN, frames))}
+          step={FIELD_STEP_SEC}
+          write={secondsField}
+          unit="s"
+          onCommit={(value) => onEdit(sound.name, { start: Math.round(value * rate) })}
+          info="Where the sound starts, in seconds from where it was made to begin: what is before it no longer plays. The left end of the wave sets the same."
+          testId="instrument-editor-start"
+        />
+        <FigureCell
+          label="End"
+          value={sec(edit.end)}
+          min={sec(edit.start + Math.min(SOUND_FRAMES_MIN, frames))}
+          max={sec(frames)}
+          step={FIELD_STEP_SEC}
+          write={secondsField}
+          unit="s"
+          onCommit={(value) => onEdit(sound.name, { end: Math.max(1, Math.round(value * rate)) })}
+          info={`Where the sound stops, in seconds from where it was made to begin: what is after it no longer plays. It was made ${secondsRead(sec(frames))} long. The right end of the wave sets the same.`}
+          testId="instrument-editor-end"
+        />
+        <FigureCell
+          label="Fade in"
+          value={sec(edit.fadeIn)}
+          min={0}
+          max={sec(edit.end - edit.start - edit.fadeOut)}
+          step={FIELD_STEP_SEC}
+          write={secondsField}
+          unit="s"
+          onCommit={(value) => onEdit(sound.name, { fadeIn: Math.round(value * rate) })}
+          info="How long the sound takes to rise from silence, in seconds from where it starts; at most up to where the fade out begins. A few thousandths take a click off a start that was cut into the sound. The left knob on the top edge sets the same."
+          testId="instrument-editor-fade-in-field"
+        />
+        <FigureCell
+          label="Fade out"
+          value={sec(edit.fadeOut)}
+          min={0}
+          max={sec(edit.end - edit.start - edit.fadeIn)}
+          step={FIELD_STEP_SEC}
+          write={secondsField}
+          unit="s"
+          onCommit={(value) => onEdit(sound.name, { fadeOut: Math.round(value * rate) })}
+          info="How long the sound takes to fall to silence, in seconds to where it stops; at most back to where the fade in ends. The right knob on the top edge sets the same."
+          testId="instrument-editor-fade-out-field"
+        />
+        <FigureCell
+          label="Level"
+          value={edit.gainDb}
+          min={SOUND_GAIN_MIN_DB}
+          max={SOUND_GAIN_MAX_DB}
+          step={1}
+          write={(value) => String(Math.round(value * 10) / 10 || 0)}
+          unit="dB"
+          onCommit={(value) => onEdit(sound.name, { gainDb: value })}
+          info={`This sound's level beside the others of its instrument, in dB, from ${SOUND_GAIN_MIN_DB} to +${SOUND_GAIN_MAX_DB}: ${levelReadout(edit.gainDb)} now. At 0 it plays as it was made. The Zone Sampler's Volume sets the level of the whole instrument.`}
+          testId="instrument-editor-level"
+        />
+        <PanelStatus
+          role="status"
+          data-testid="instrument-editor-readout"
+          {...infoProps(
+            'What plays',
+            infoText(
+              `“${sound.name}” plays ${secondsRead(sec(edit.end - edit.start))} of the ${secondsRead(sec(frames))} it was made with${keys ? `, on ${keys}` : ''}.`,
+              edited === 0 ? 'No sound of this instrument is edited.' : `${edited} of its ${instrument.sounds.length} ${instrument.sounds.length === 1 ? 'sound is' : 'sounds are'} edited.`,
+              playing ? 'This piece plays the instrument: an edit is under the keys as soon as it is made, and stays in this piece.' : null,
+            ),
+          )}
+        >
+          {note ?? `${keys ? `${keys} · ` : ''}${secondsRead(sec(edit.end - edit.start))} of ${secondsRead(sec(frames))} · ${edited} edited`}
+        </PanelStatus>
+        <div className="al-window__answers">
+          <PanelAction
             disabled={!enabled}
             aria-pressed={hearing === sound.name}
             onClick={() => onHear(hearing === sound.name ? null : sound.name)}
-            className={`al-cell w-[50px] shrink-0 ${hearing === sound.name ? 'al-cell--on' : ''}`}
             data-testid="instrument-editor-hear"
             {...infoProps(
               hearing === sound.name ? 'Stop' : 'Hear',
@@ -630,12 +602,10 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
             )}
           >
             {hearing === sound.name ? 'Stop' : 'Hear'}
-          </button>
-          <button
-            type="button"
+          </PanelAction>
+          <PanelAction
             disabled={instrument.sounds.length < 2}
             onClick={() => onEdit(null, { fadeIn: kept.fadeIn, fadeOut: kept.fadeOut })}
-            className="al-cell w-[80px] shrink-0"
             data-testid="instrument-editor-fades-to-all"
             {...infoProps(
               'Fades to all',
@@ -645,29 +615,25 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
             )}
           >
             Fades to all
-          </button>
-          <button
-            type="button"
+          </PanelAction>
+          <PanelAction
             disabled={!isSoundEdited(sound)}
             onClick={() => onEdit(sound.name, null)}
-            className="al-cell w-[50px] shrink-0"
             data-testid="instrument-editor-reset"
             {...infoProps('Reset', isSoundEdited(sound) ? 'Puts the picked sound back as it was made: whole, with no fade, at its own level.' : 'The picked sound is as it was made.')}
           >
             Reset
-          </button>
-          <button
-            type="button"
+          </PanelAction>
+          <PanelAction
             disabled={edited === 0}
             onClick={() => onEdit(null, null)}
-            className="al-cell w-[66px] shrink-0 border-r-0"
             data-testid="instrument-editor-reset-all"
             {...infoProps('Reset all', edited === 0 ? 'Every sound of the instrument is as it was made.' : `Puts every sound of the instrument back as it was made: ${edited} ${edited === 1 ? 'is' : 'are'} edited now.`)}
           >
             Reset all
-          </button>
+          </PanelAction>
         </div>
       </div>
-    </div>
+    </WaveWindow>
   )
 }

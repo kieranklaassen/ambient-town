@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
+import { PanelAction, PanelEntry, PanelGroup, PanelHeading, PanelRow, PanelStatus } from './panel-parts'
 import { savedWhen } from './saved-sessions'
 import type { Invitation, Invitations } from './use-invitations'
 
@@ -53,7 +54,7 @@ function InvitationField({ invitations }: { invitations: Invitations }) {
   }
 
   return (
-    <form className="al-bar flex h-5 border-b border-al-border" onSubmit={(event) => void submit(event)}>
+    <PanelEntry onSubmit={(event) => void submit(event)}>
       <input
         // Text, and not an email field: what is no address is said in the server's sentence, in the panel.
         type="text"
@@ -66,7 +67,7 @@ function InvitationField({ invitations }: { invitations: Invitations }) {
         aria-label="Email address to invite"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        className="al-field min-w-0 flex-1"
+        className="al-field"
         data-testid="invitation-email"
         {...infoProps(
           'Email address to invite',
@@ -76,10 +77,9 @@ function InvitationField({ invitations }: { invitations: Invitations }) {
           ),
         )}
       />
-      <button
+      <PanelAction
         type="submit"
         disabled={!given || invitations.busy}
-        className={`al-cell w-[60px] border-l border-r-0 ${given && !invitations.busy ? 'al-cell--on' : ''}`}
         data-testid="invitation-make"
         {...infoProps(
           'Invite',
@@ -91,8 +91,8 @@ function InvitationField({ invitations }: { invitations: Invitations }) {
         )}
       >
         {invitations.busy ? '…' : 'Invite'}
-      </button>
-    </form>
+      </PanelAction>
+    </PanelEntry>
   )
 }
 
@@ -111,63 +111,52 @@ export default function InvitationRows({ invitations }: { invitations: Invitatio
 
   const line = listLine(invitations)
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps(
           'Invitations',
           'An account on this site is made by an invitation, and only you make them: one for an email address, good once and for a week. No mail is sent: you send the invitation’s address on yourself.',
         )}
       >
         Invitations
-      </p>
-      <p
-        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
-        data-testid="invitation-cost"
+      </PanelHeading>
+      <InvitationField invitations={invitations} />
+      <PanelStatus
+        testId="invitation-cost"
         {...infoProps(
           'What an account costs',
           'An account keeps its pieces and their audio on this server’s disk, with no allowance of its own: one account can fill the disk, and removing that account is the remedy. The server’s API key stays yours alone: an invited account’s agent runs on a key of its own.',
         )}
       >
         Each account keeps its pieces and audio on this server, and nothing limits how much.
-      </p>
-      <InvitationField invitations={invitations} />
+      </PanelStatus>
       {line && (
-        <p
-          className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${invitations.note ? 'text-al-danger' : 'text-al-muted'}`}
+        <PanelStatus
+          tone={invitations.note ? 'error' : 'plain'}
           role="status"
           data-testid="invitation-status"
           {...infoProps('Invitations', line.info)}
         >
           {line.text}
-        </p>
+        </PanelStatus>
       )}
       {rows?.map((invitation) => (
-        <div
+        <PanelRow
           key={invitation.id}
-          className="flex h-10 border-b border-al-border"
+          label={
+            <span data-testid="invitation-for" title={invitation.email}>
+              {invitation.email}
+            </span>
+          }
+          note={<span data-testid="invitation-state">{invitationLine(invitation)}</span>}
           data-testid="invitation"
           data-state={invitation.state}
           {...infoProps('Invitation', invitationInfo(invitation))}
         >
-          <div className="flex min-w-0 flex-1 flex-col px-1.5" title={invitation.email}>
-            <span className="flex h-5 items-center">
-              <span className="min-w-0 truncate text-al-text" data-testid="invitation-for">
-                {invitation.email}
-              </span>
-            </span>
-            <span className="flex h-5 items-center">
-              <span className="min-w-0 truncate text-[10px] text-al-muted" data-testid="invitation-state">
-                {invitationLine(invitation)}
-              </span>
-            </span>
-          </div>
           {invitation.state === 'waiting' && (
-            <button
-              type="button"
+            <PanelAction
               onClick={() => void invitations.cancel(invitation.id)}
               disabled={invitations.busy}
-              className="al-cell w-[60px] border-l border-r-0"
               data-testid="invitation-cancel"
               {...infoProps(
                 'Cancel invitation',
@@ -175,10 +164,10 @@ export default function InvitationRows({ invitations }: { invitations: Invitatio
               )}
             >
               Cancel
-            </button>
+            </PanelAction>
           )}
-        </div>
+        </PanelRow>
       ))}
-    </>
+    </PanelGroup>
   )
 }

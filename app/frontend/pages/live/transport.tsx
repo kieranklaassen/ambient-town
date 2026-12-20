@@ -5,6 +5,7 @@ import { BarGroup, Dropdown, infoProps, infoText, Joined, PlainAction, Tick } fr
 import type { LinkAudioState } from '@/audio/link-sync'
 import { TAPE_MAX_DRIFT, tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
+import { PanelLine, PanelMenu, PanelTick } from './panel-parts'
 import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
 import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, barBeatsOf, barPlaceLabel, beatSecAt, bpmLabel, loopLengthAt, type TimeSignature } from '@/audio/tempo'
@@ -1086,15 +1087,6 @@ function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadSt
 const LINK_MENU_INFO =
   'Opens Link\'s menu: whether Play and Stop are shared with the session, whether the master is sent to it as audio, the programs in it, and the way to the rest of Link in the settings.'
 
-/** The mark a row of the menu has while it is on, in a column of its own so the words line up. */
-function MenuTick({ on }: { on: boolean }) {
-  return (
-    <span className="w-3 shrink-0" aria-hidden="true">
-      {on ? '\u2713' : ''}
-    </span>
-  )
-}
-
 /**
  * The arrow beside the Link cell and the menu under it:
  * lit with the cell while Link is on, and a button of its own in the
@@ -1124,85 +1116,81 @@ function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefin
       lit={on}
       disabled={menu === undefined}
       name="Ableton Link"
-      width={220}
+      width={260}
       testId="transport-link-menu"
       cellProps={{ 'aria-label': 'Link menu' }}
       info={infoProps('Link menu', LINK_MENU_INFO)}
     >
       {menu && (
-        <>
-          <button
-            type="button"
-            onClick={() => menu.onStartStopSyncChange(!menu.startStopSync)}
-            aria-pressed={menu.startStopSync}
-            className="al-tab w-full gap-1"
-            title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
-            data-testid="link-menu-start-stop"
-            data-autofocus
-            {...infoProps(
-              'Link Start Stop Sync',
-              infoText(
-                'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
-                !on && 'It takes effect once Link is on: the Link cell beside the arrow.',
-              ),
-            )}
-          >
-            <MenuTick on={menu.startStopSync} />
-            Link Start Stop Sync
-          </button>
-          <button
-            type="button"
-            onClick={() => menu.onAudioChange(menu.audio === 'off')}
-            aria-pressed={audioOn}
-            className="al-tab w-full gap-1"
-            title={
-              menu.audioError ??
-              `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${on ? '' : ' It sends once Link is on.'}`
-            }
-            data-testid="link-menu-audio"
-            data-audio={menu.audio}
-            {...infoProps(
-              'Link Audio',
-              infoText(
-                'The master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
-                menu.audioError !== null && `It is not sending: ${menu.audioError}`,
-                !on && 'It sends once Link is on: the Link cell beside the arrow.',
-              ),
-            )}
-          >
-            <MenuTick on={audioOn} />
-            Link Audio
-            {audioStands !== '' && <span className="ml-auto text-al-dim">{audioStands}</span>}
-          </button>
-          {peers.map((peer) => (
-            <p
-              key={peer.name}
-              className="flex h-5 items-center gap-1 border-b border-al-border px-1.5 text-al-text"
-              data-testid="link-menu-peer"
+        <PanelMenu>
+          <li>
+            <PanelLine
+              onClick={() => menu.onStartStopSyncChange(!menu.startStopSync)}
+              tick={menu.startStopSync}
+              aria-pressed={menu.startStopSync}
+              title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
+              data-testid="link-menu-start-stop"
+              data-autofocus
+              {...infoProps(
+                'Link Start Stop Sync',
+                infoText(
+                  'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+                  !on && 'It takes effect once Link is on: the Link cell beside the arrow.',
+                ),
+              )}
             >
-              <MenuTick on={false} />
-              <span className="min-w-0 truncate">{peer.name}</span>
-              <span className="ml-auto shrink-0 pl-1.5 text-al-dim">{peer.stands}</span>
-            </p>
+              Link Start Stop Sync
+            </PanelLine>
+          </li>
+          <li>
+            <PanelLine
+              onClick={() => menu.onAudioChange(menu.audio === 'off')}
+              tick={audioOn}
+              aside={audioStands === '' ? undefined : audioStands}
+              aria-pressed={audioOn}
+              title={
+                menu.audioError ??
+                `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${on ? '' : ' It sends once Link is on.'}`
+              }
+              data-testid="link-menu-audio"
+              data-audio={menu.audio}
+              {...infoProps(
+                'Link Audio',
+                infoText(
+                  'The master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
+                  menu.audioError !== null && `It is not sending: ${menu.audioError}`,
+                  !on && 'It sends once Link is on: the Link cell beside the arrow.',
+                ),
+              )}
+            >
+              Link Audio
+            </PanelLine>
+          </li>
+          {peers.map((peer) => (
+            <li key={peer.name} className="al-panel__line" data-testid="link-menu-peer">
+              <PanelTick on={false} />
+              <span className="al-panel__words">{peer.name}</span>
+              <span className="al-panel__aside">{peer.stands}</span>
+            </li>
           ))}
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false)
-              menu.onConfigure()
-            }}
-            className="al-tab w-full gap-1"
-            title="Opens the settings at Link, where the rest of it is"
-            data-testid="link-menu-configure"
-            {...infoProps(
-              'Configure Link',
-              'Opens the settings at their Link section, where the rest of Link is: its two switches again, and where audio from the session comes in.',
-            )}
-          >
-            <MenuTick on={false} />
-            Configure Link…
-          </button>
-        </>
+          <li className="al-panel__apart">
+            <PanelLine
+              onClick={() => {
+                setOpen(false)
+                menu.onConfigure()
+              }}
+              tick={false}
+              title="Opens the settings at Link, where the rest of it is"
+              data-testid="link-menu-configure"
+              {...infoProps(
+                'Configure Link',
+                'Opens the settings at their Link section, where the rest of Link is: its two switches again, and where audio from the session comes in.',
+              )}
+            >
+              Configure Link…
+            </PanelLine>
+          </li>
+        </PanelMenu>
       )}
     </HeaderPanel>
   )

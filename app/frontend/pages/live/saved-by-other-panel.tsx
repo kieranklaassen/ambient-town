@@ -1,8 +1,7 @@
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
-import { PanelNote } from './header-panel'
+import { PanelAction, PanelActions, PanelStatus, PanelTitle } from './panel-parts'
 import type { SavedSessions } from './saved-sessions-contract'
-import { PanelActions } from './session-panel-parts'
 
 interface SavedByOtherPanelProps {
   sessions: Pick<SavedSessions, 'busy' | 'current' | 'save' | 'settle'>
@@ -33,19 +32,17 @@ export default function SavedByOtherPanel({ sessions, who, name, when, error, an
 
   return (
     <div data-testid="session-newer">
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">
-        <span className="truncate">{who === 'someone else' ? 'Someone else' : who} saved this session</span>
-      </p>
-      <PanelNote>
+      <PanelTitle>{who === 'someone else' ? 'Someone else' : who} saved this session</PanelTitle>
+      <PanelStatus>
         “{name}” was saved by {who}
         {when ? ` (${when})` : ''} since it was opened here. There is one copy for everyone, and theirs went over
         the one this started from. Opening it loses what is here and not in it; keeping this one saves it over
         theirs; a copy keeps both, this one as a session of your own.
-      </PanelNote>
+      </PanelStatus>
       {error && (
-        <PanelNote tone="error" testId="session-newer-error">
+        <PanelStatus tone="error" testId="session-newer-error">
           {error}
-        </PanelNote>
+        </PanelStatus>
       )}
       <PanelActions
         action={sessions.busy === 'opening' ? 'Opening…' : 'Open it'}
@@ -53,14 +50,11 @@ export default function SavedByOtherPanel({ sessions, who, name, when, error, an
         onAction={() => settle('theirs')}
         onCancel={onClose}
         disabled={working}
-        wide
         testId="session-newer-open"
       >
-        <button
-          type="button"
+        <PanelAction
           onClick={() => settle('mine')}
           disabled={working}
-          className="al-cell flex-1"
           data-testid="session-newer-keep"
           {...infoProps(
             'Keep mine',
@@ -68,12 +62,10 @@ export default function SavedByOtherPanel({ sessions, who, name, when, error, an
           )}
         >
           Keep mine
-        </button>
-        <button
-          type="button"
+        </PanelAction>
+        <PanelAction
           onClick={() => void answer(() => sessions.save(undefined, { copy: true }))}
           disabled={working}
-          className="al-cell flex-1 border-r-0"
           data-testid="session-newer-copy"
           {...infoProps(
             'Save a copy',
@@ -81,7 +73,7 @@ export default function SavedByOtherPanel({ sessions, who, name, when, error, an
           )}
         >
           Save a copy
-        </button>
+        </PanelAction>
       </PanelActions>
     </div>
   )

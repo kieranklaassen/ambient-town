@@ -67,6 +67,8 @@ const LIST = { exports: [DUSK, DAWN], limits: { files: 100, bytes: 5120 * MEGABY
 
 const text = (testId: string) => screen.getByTestId(testId).textContent
 const button = (testId: string) => screen.getByTestId(testId) as HTMLButtonElement
+/** The word at the end of a switch's row, which is what it stands at. */
+const stands = (testId: string) => screen.getByTestId(testId).querySelector('.al-panel__says')?.textContent
 
 describe('the lines under the exported files', () => {
   it('say that exports are kept in the account, with a switch that turns it off', () => {
@@ -74,7 +76,7 @@ describe('the lines under the exported files', () => {
     const { container } = render(<KeepingLines kept={state} />)
     expect(text('export-keeping-line')).toBe('Exports are kept in your account')
     expect(button('export-keep-switch').getAttribute('aria-checked')).toBe('true')
-    expect(text('export-keep-switch')).toBe('On')
+    expect(stands('export-keep-switch')).toBe('On')
     expect(screen.queryByTestId('export-keep-now')).toBeNull()
     fireEvent.click(button('export-keep-switch'))
     expect(state.setKeeping).toHaveBeenCalledExactlyOnceWith(false)
@@ -94,8 +96,8 @@ describe('the lines under the exported files', () => {
         })}
       />,
     )
-    expect(text('export-keeping-wav')).toBe('WAVSending to your account, 40%')
-    expect(text('export-keeping-mp3')).toBe('MP3Not kept: The server could not be reached.')
+    expect(text('export-keeping-wav')).toBe('WAV Sending to your account, 40%')
+    expect(text('export-keeping-mp3')).toBe('MP3 Not kept: The server could not be reached.')
     expect(screen.getByTestId('export-keeping-mp3').getAttribute('role')).toBe('alert')
     expect(undescribedControls(container)).toEqual([])
   })
@@ -111,7 +113,7 @@ describe('the lines under the exported files', () => {
     const state = kept({ state: 'off', keeping: false, canKeepLast: true })
     const { container } = render(<KeepingLines kept={state} />)
     expect(text('export-keeping-line')).toBe('Exports stay on this computer')
-    expect(text('export-keep-switch')).toBe('Off')
+    expect(stands('export-keep-switch')).toBe('Off')
     fireEvent.click(button('export-keep-now'))
     expect(state.keepLast).toHaveBeenCalledOnce()
     fireEvent.click(button('export-keep-switch'))
@@ -123,7 +125,7 @@ describe('the lines under the exported files', () => {
     const signedOut = render(<KeepingLines kept={kept({ state: 'signed-out' })} />)
     expect(text('export-keeping-line')).toBe(KEEP_SIGNED_OUT)
     expect(button('export-keep-switch').disabled).toBe(true)
-    expect(text('export-keep-switch')).toBe('Off')
+    expect(stands('export-keep-switch')).toBe('Off')
     expect(undescribedControls(signedOut.container)).toEqual([])
     signedOut.unmount()
 
@@ -138,8 +140,8 @@ describe('the Kept page', () => {
     expect(text('kept-room')).toBe('2 of 100 files, 18.7 MB of 5.4 GB')
     const rows = screen.getAllByTestId('kept-export')
     expect(rows.map((row) => row.getAttribute('data-uid'))).toEqual([DUSK.uid, DAWN.uid])
-    expect(rows[0].textContent).toBe('WAVDusk.wav1:0217.3 MBPlaySave×')
-    expect(rows[1].textContent).toBe('MP3Dawn.mp31:021.4 MBPlaySave×')
+    expect(rows[0].textContent).toBe('WAVDusk.wav1:0217.3 MBPlaySave')
+    expect(rows[1].textContent).toBe('MP3Dawn.mp31:021.4 MBPlaySave')
     // Which piece, which machine and when are said of the row where it is pointed at.
     expect(rows[0].querySelector('[title]')!.getAttribute('title')).toBe('Dusk.wav. An export of Dusk made in the Mac app on 8 Oct 2026.')
     expect(rows[1].querySelector('[title]')!.getAttribute('title')).toBe('Dawn.mp3. An export made in the website on 8 Oct 2026.')
@@ -295,7 +297,7 @@ describe('the Export panel with an account', () => {
     before.unmount()
 
     const after = panel({ keeping: lines, result: result() })
-    expect(text('export-keeping-wav')).toBe('WAVIn your account')
+    expect(text('export-keeping-wav')).toBe('WAV In your account')
     const files = screen.getByTestId('export-files')
     const keeping = screen.getByTestId('export-keeping')
     expect(files.compareDocumentPosition(keeping) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

@@ -66,9 +66,9 @@ describe('the plate look row', () => {
     const flat = screen.getByTestId('plate-look-flat')
     // What is in use is Flat, and the row says so; Studio has nothing to switch here.
     expect(flat.getAttribute('aria-checked')).toBe('true')
-    expect(flat.className).toContain('al-cell--on')
+    expect(flat.className).toContain('al-panel__option--on')
     expect(studio.getAttribute('aria-checked')).toBe('false')
-    expect(studio.className).not.toContain('al-cell--on')
+    expect(studio.className).not.toContain('al-panel__option--on')
     expect(studio.disabled).toBe(true)
     // The word why is on the page, not only in the info view.
     const note = screen.getByTestId('plate-look-note')

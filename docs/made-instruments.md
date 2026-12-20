@@ -67,16 +67,13 @@ them at the left, and the picked one as a wave, as it was made.
   it, while this piece plays the instrument, are **Save to instrument**,
   **Save as new** and **Revert**.
 
-The window is 960 px wide where there is room, and its foot is then one row.
-In a narrower one, under 932 px, the foot is two rows: the five figures
-across the first, what plays and the cells in the second, so what plays is
-said whole and no cell stands in a row alone. Under 642 px the line over the
-wave has a row of its own and its three cells share the row under it. Under
-522 px (a phone) the title has a row of its own over the zooms and Close, the
-sounds lie over the wave three at a time, the line over the wave takes two
-lines where one does not hold it, what plays is said in a row of its own
-under the wave, and the figures and cells wrap under it, so none is past the
-window's edge (`.al-sounds` in `application.css`, by the window's own width).
+The window is 960 px wide where there is room. The sounds are listed beside
+the wave, and under it stand the five figures with what plays, then the cells
+at the right end. Where the window is narrower the foot goes on to more rows,
+so none of it is past the window's edge. On a screen no wider than 640 px (a
+phone) the title and Close have a row of their own over the zooms, the sounds
+lie over the wave, a few at a time, and the window scrolls inside
+(`.al-window` in `pro/look/panels.css`).
 
 An edit is a few numbers on the sound in the instrument's recipe (`edit`:
 `start`, `end`, `fadeIn`, `fadeOut` in frames of the take, and `gainDb`).

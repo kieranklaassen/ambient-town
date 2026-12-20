@@ -173,13 +173,6 @@
   mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
 }
 
-/* A channel's level in its row of the list. On the lit row the bar would be
-   the row's own colour, so there it is drawn in the text colour instead. */
-.al-tab--on .lm-meter__fill:not(.lm-meter__fill--hot),
-.al-tab--on .lm-meter__hold:not(.lm-meter__hold--hot) {
-  background: var(--lm-text);
-}
-
 /*
   The kit's fader and meter inside a mixer strip (`al-strip`, below). The
   fader is as tall as the strip leaves it and wears the kit's cap: a slot and
@@ -1189,46 +1182,6 @@
     font-size: 10px;
   }
 
-  /* A row in a vertical list of tabs: one cell high, the selected one lit. */
-  .al-tab {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    block-size: 20px;
-    padding: 0 6px;
-    border: 0;
-    border-block-end: 1px solid var(--lm-border);
-    border-radius: 0;
-    background: transparent;
-    color: var(--lm-muted);
-    font: inherit;
-    font-size: var(--lm-font-size);
-    line-height: 1;
-    text-align: start;
-    white-space: nowrap;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  .al-tab:hover {
-    background: var(--lm-raised);
-    color: var(--lm-text);
-  }
-
-  .al-tab--on,
-  .al-tab--on:hover {
-    background: var(--lm-accent);
-    color: var(--lm-bg);
-  }
-
-  .al-tab:disabled,
-  .al-tab:disabled:hover {
-    background: transparent;
-    color: var(--lm-muted);
-    opacity: 0.45;
-    cursor: default;
-  }
-
   /*
     The Mix view of the bottom bar: one upright strip per channel, 80px wide
     (the Master 120px), split by hairlines. A strip is rows of the module
@@ -1686,26 +1639,6 @@
     scrollbar-color: var(--lm-dim) transparent;
   }
 
-  /* How much of an upload the server has: a thin bar in the accent, on the sunken ground. */
-  .al-sent {
-    appearance: none;
-    block-size: 4px;
-    border: 0;
-    background: var(--lm-sunken);
-  }
-
-  .al-sent::-webkit-progress-bar {
-    background: var(--lm-sunken);
-  }
-
-  .al-sent::-webkit-progress-value {
-    background: var(--lm-accent);
-  }
-
-  .al-sent::-moz-progress-bar {
-    background: var(--lm-accent);
-  }
-
   .al-field::placeholder {
     color: var(--lm-dim);
   }
@@ -1726,172 +1659,6 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
-  }
-}
-
-/*
-  Edit sounds, the window over the page. Its foot wraps where the window is
-  not wide enough for it in one row, so every figure and every cell is in
-  the window and none is past its edge. In a narrow window (a phone has 366px
-  across for it at most) the title has a row of its own over the zooms and
-  Close, the sounds lie over the wave, three at a time, not beside it, so the
-  wave has the whole width, and what plays is said in a row of its own. Each
-  row is the 20px a row is with its line, as the one row was; the line between
-  two rows of the foot is drawn on the foot, in a gap of its own, and not on
-  its cells, so a lit cell does not break it. Between the two, where the window
-  is under its full width, the foot is two rows: the five figures across the
-  first, what plays and the cells in the second. In one row what plays was cut
-  to its first words there, and where the row broke by itself the last cell
-  could stand in a row alone.
-*/
-@layer components {
-  .al-sounds {
-    container-type: inline-size;
-  }
-
-  .al-sounds__head {
-    block-size: 20px;
-  }
-
-  .al-sounds__title {
-    flex: 1 1 0%;
-  }
-
-  /* Where an edit goes, and the cells that save a piece's edits: one row, 19px and its line. */
-  .al-sounds__scope {
-    flex-wrap: wrap;
-  }
-
-  .al-sounds__scope > * {
-    block-size: 19px;
-  }
-
-  .al-sounds__where {
-    flex: 1 1 0%;
-    overflow: hidden;
-    white-space: nowrap;
-    border-inline-end: 1px solid var(--color-al-border);
-  }
-
-  /* The library's line has no cells after it. */
-  .al-sounds__where:last-child {
-    border-inline-end: 0;
-  }
-
-  .al-sounds__body {
-    block-size: 180px;
-  }
-
-  .al-sounds__list {
-    inline-size: 150px;
-    border-inline-end: 1px solid var(--color-al-border);
-  }
-
-  .al-sounds__foot {
-    flex-wrap: wrap;
-    row-gap: 1px;
-    background-image: repeating-linear-gradient(to bottom, transparent 0 19px, var(--color-al-border) 19px 20px);
-  }
-
-  .al-sounds__foot > * {
-    block-size: 19px;
-  }
-
-  .al-sounds__readout {
-    flex: 1 1 0%;
-  }
-
-  /* One row holds what plays whole from 930px on (42 letters of it); under that the figures, a fifth of the row each, fill the first row. */
-  @container (520px <= width < 930px) {
-    .al-sounds__figure {
-      flex: 1 1 20%;
-    }
-  }
-
-  /* Under 640px the line and its three cells do not fit one row: the line has the first row whole, the cells share the second. */
-  @container (width < 640px) {
-    .al-sounds__where {
-      flex-basis: 100%;
-      block-size: 20px;
-      border-inline-end: 0;
-      border-block-end: 1px solid var(--color-al-border);
-    }
-
-    .al-sounds__where ~ .al-cell {
-      flex: 1 1 0;
-    }
-
-    /* The library's line has no cells under it: its own line would double the row's. */
-    .al-sounds__where:last-child {
-      block-size: 19px;
-      border-block-end: 0;
-    }
-  }
-
-  /* Under 520px, a width between two whole pixels too (a zoomed page has those). */
-  @container (width < 520px) {
-    /*
-      The line is said whole on a phone too, in two lines where one does not hold it. Each line of words is
-      20px, and the line under them is drawn in the last pixel and not added to it, so the row is 20px or 40px.
-    */
-    .al-sounds__where {
-      block-size: auto;
-      min-block-size: 20px;
-      line-height: 20px;
-      white-space: normal;
-      border-block-end: 0;
-      box-shadow: inset 0 -1px 0 var(--color-al-border);
-    }
-
-    /* The library's line: the row's own line is its last pixel. */
-    .al-sounds__where:last-child {
-      block-size: auto;
-      min-block-size: 20px;
-      margin-block-end: -1px;
-      box-shadow: none;
-    }
-
-    .al-sounds__head {
-      flex-wrap: wrap;
-      block-size: auto;
-    }
-
-    .al-sounds__title {
-      flex-basis: 100%;
-      block-size: 20px;
-      border-block-end: 1px solid var(--color-al-border);
-    }
-
-    .al-sounds__head > .al-cell {
-      flex: 1 1 0;
-      block-size: 19px;
-    }
-
-    .al-sounds__head > .al-cell:first-of-type {
-      border-inline-start-width: 0;
-    }
-
-    .al-sounds__body {
-      flex-direction: column;
-    }
-
-    .al-sounds__list {
-      flex: none;
-      inline-size: auto;
-      block-size: 60px;
-      border-inline-end: 0;
-      border-block-end: 1px solid var(--color-al-border);
-    }
-
-    .al-sounds__foot > * {
-      flex-grow: 1;
-    }
-
-    /* What plays is said in a row of its own under the wave, over the figures: beside them it was cut to its first words. */
-    .al-sounds__readout {
-      order: -1;
-      flex-basis: 100%;
-    }
   }
 }
 
@@ -3066,8 +2833,6 @@
 */
 .workstation-shell [role='tab'].al-cell--on,
 .workstation-shell [role='tab'].al-cell--on:hover:not(:disabled),
-.workstation-shell .al-tab--on,
-.workstation-shell .al-tab--on:hover,
 .workstation-shell [role='radio'].al-cell--on:not(.al-cell--here),
 .workstation-shell [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled),
 .workstation-shell .al-here--head {
@@ -5958,35 +5723,7 @@ html.al-number-dragging * {
   }
 }
 
-/* ---- Panels over the page: the same quiet lines, and a head for each section ---- */
-
-/* The head of a section in a panel (`al-heading`): the head's ground and spaced capitals, and what it reads out beside its name as figures. */
-.al-heading {
-  border-block-end-color: transparent;
-  background: var(--lm-head);
-  color: var(--lm-muted);
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.al-heading > span {
-  color: var(--al-ink-quiet);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-[data-testid='settings-panel'] :is(.al-cell, .al-tab, p, div, span) {
-  border-color: var(--al-line-quiet);
-}
-
-[data-testid='settings-panel'] [role='tabpanel'] span:first-child:not(:only-child) {
-  color: var(--al-ink-quiet);
-}
-
-[data-testid='settings-panel'] > div:last-child {
-  border-block-end-color: var(--lm-border);
-}
+/* ---- Find, over the page: the same quiet lines ---- */
 
 .al-palette__in {
   border-block-end-color: var(--al-line-quiet);
@@ -6441,8 +6178,7 @@ html.al-number-dragging * {
 
 /* ---- Touch: a cell answers the press ---- */
 
-.workstation-shell .al-cell:active:not(:disabled, .al-cell--on, .al-record--on, .al-pad, .al-add__cell),
-.workstation-shell .al-tab:active:not(.al-tab--on) {
+.workstation-shell .al-cell:active:not(:disabled, .al-cell--on, .al-record--on, .al-pad, .al-add__cell) {
   background-color: var(--al-press);
   color: var(--lm-text);
   box-shadow: inset 0 1px 2px var(--lm-shade-in);
@@ -6470,7 +6206,6 @@ html.al-number-dragging * {
 */
 @media (prefers-reduced-motion: no-preference) {
   .workstation-shell .al-cell:not(.al-pad, .al-add__cell),
-  .workstation-shell .al-tab,
   .workstation-shell .al-star,
   .al-list li,
   .al-pick__row,
@@ -6481,7 +6216,6 @@ html.al-number-dragging * {
   }
 
   .workstation-shell .al-cell:is(:hover, :active, :focus-visible),
-  .workstation-shell .al-tab:is(:hover, :active),
   .workstation-shell .al-star:hover,
   .al-list li:is(:hover, :active),
   .al-pick__row:is(:hover, :active),
@@ -11530,35 +11264,6 @@ html.al-number-dragging * {
     min-inline-size: 30px;
     margin: -7px -5px;
     padding: 7px 5px;
-  }
-}
-
-/*
-  The settings under a finger: a section's name, a row with something to
-  press in it, and Close are 40 px tall, and Close as wide. A heading and a
-  line that is only read keep their height. The window is taller on a screen
-  that has the room, so a section's rows fit it as they did.
-*/
-@media (pointer: coarse) {
-  [data-testid='settings-panel'] {
-    min-block-size: min(100%, 480px);
-  }
-
-  [data-testid='settings-panel'] > div:last-child {
-    block-size: 40px;
-  }
-
-  [data-testid='settings-panel'] :is(.al-tab, .al-cell, .al-field) {
-    block-size: 40px;
-  }
-
-  [data-testid='settings-panel'] > div:last-child > .al-cell {
-    inline-size: 40px;
-  }
-
-  [data-testid='settings-panel'] [role='tabpanel'] .al-bar {
-    block-size: auto;
-    min-block-size: 40px;
   }
 }
 

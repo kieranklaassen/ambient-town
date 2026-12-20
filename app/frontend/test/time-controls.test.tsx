@@ -528,8 +528,8 @@ describe('The Time rows of the settings', () => {
       ['Time', 'true'],
       ['BPM', 'false'],
     ])
-    expect(screen.getByTestId('time-base-time').className).toContain('al-cell--on')
-    expect(screen.getByTestId('time-base-bpm').className).not.toContain('al-cell--on')
+    expect(screen.getByTestId('time-base-time').className).toContain('al-panel__option--on')
+    expect(screen.getByTestId('time-base-bpm').className).not.toContain('al-panel__option--on')
     for (const id of BY_TEMPO_ROWS) expect(screen.queryByTestId(id), id).toBeNull()
     const note = screen.getByTestId('time-note').textContent
     expect(note).toContain('The page says seconds and draws no grid.')

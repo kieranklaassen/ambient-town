@@ -58,17 +58,16 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   const from = css.indexOf("/* --- Finger sizes for the phone's opened menu and Settings (round five) --- */")
   const next = css.indexOf('\n/* --- ', from + 1)
   const five = css.slice(from, next < 0 ? undefined : next)
-  const menu = five.slice(five.indexOf('@media (pointer: coarse) {'), five.indexOf('The settings under a finger'))
-  const settings = five.slice(five.indexOf('The settings under a finger'), five.indexOf('Sing in a narrow panel under a finger'))
+  const menu = five.slice(five.indexOf('@media (pointer: coarse) {'), five.indexOf('Sing in a narrow panel under a finger'))
   const sing = five.slice(five.indexOf('Sing in a narrow panel under a finger'), five.indexOf('The Play block of the Keys under a finger'))
   const play = five.slice(five.indexOf('The Play block of the Keys under a finger'), five.indexOf('The sheet of what plays the Keys under a finger'))
   const sheet = five.slice(five.indexOf('The sheet of what plays the Keys under a finger'), five.indexOf('The line of kinds where the head is folded'))
   const kinds = five.slice(five.indexOf('The line of kinds where the head is folded'))
 
-  it('sizes the menu and the settings for a finger alone', () => {
+  it('sizes the menu for a finger alone', () => {
     expect(from).toBeGreaterThan(0)
-    // Every rule of the menu, the settings, the Play block and its sheet is inside a query for a finger: a mouse has the rows of the module.
-    for (const part of [menu, settings, play, sheet]) {
+    // Every rule of the menu, the Play block and its sheet is inside a query for a finger: a mouse has the rows of the module.
+    for (const part of [menu, play, sheet]) {
       const outer = part.slice(part.indexOf('@media')).split('\n').filter((line) => /^\S/.test(line))
       expect(outer.filter((line) => !['/*', '*/', '}'].includes(line))).toEqual(['@media (pointer: coarse) {'])
     }
@@ -97,11 +96,17 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(menu).toMatch(/\.lm-dropdown \{\s*block-size: 40px;[^}]*border-width: 6px 0;\s*background-clip: padding-box;/)
   })
 
-  it('makes a section, a cell, a field and Close of the settings 40 px tall, and no cell wider than its row lets it be', () => {
-    expect(settings).toMatch(/\[data-testid='settings-panel'\] :is\(\.al-tab, \.al-cell, \.al-field\) \{\s*block-size: 40px;\s*\}/)
-    expect(settings).toMatch(/> div:last-child > \.al-cell \{\s*inline-size: 40px;/)
-    // The window is taller where the screen is, and never taller than the screen.
-    expect(settings).toMatch(/\[data-testid='settings-panel'\] \{\s*min-block-size: min\(100%, 480px\);/)
+  it('makes what is pressed in a panel or the settings 40 px tall, and the settings no taller than the screen', () => {
+    const panels = readFileSync(join(here, '../pro/look/panels.css'), 'utf8')
+    const finger = panels.slice(panels.indexOf('@media (pointer: coarse) {'), panels.indexOf('@media (max-width: 640px) {'))
+    // A cell, a segment, a stepper and a list's press all take the height a part has.
+    expect(finger).toMatch(/:is\(\.al-panel, \.al-parts, \.al-window__foot\) \{\s*--al-part: 40px;/)
+    expect(panels).toMatch(/\.al-panel__action \{[^}]*block-size: var\(--al-part\);/)
+    // A place of the settings and a line of a menu are rows of their own.
+    expect(finger).toMatch(/:is\([^{]*\.al-panel__line, \.al-settings__place,[^{]*\{\s*min-block-size: 40px;/)
+    expect(finger).toMatch(/\.al-field:not\(\.al-field--lines\) \{\s*block-size: 40px;/)
+    expect(finger).toMatch(/\.al-panel__close \{\s*inline-size: 40px;\s*block-size: 40px;/)
+    expect(panels).toMatch(/\.al-settings \{[^}]*block-size: min\(560px, calc\(100% - 16px\)\);/)
   })
 
   it('says what Sing listens for between Stop and Keep in a narrow panel, so that switching it on moves nothing', () => {

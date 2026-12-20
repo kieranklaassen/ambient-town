@@ -135,7 +135,7 @@ describe('the open window', () => {
     show(windowTools({ moments }))
     open()
     const rows = screen.getAllByTestId('open-window-moment')
-    expect(rows.map((row) => row.textContent)).toEqual(['▶14:03:221.8 s+15 dBKeep×', '▶15:02:006 s+22 dBKeep×'])
+    expect(rows.map((row) => row.textContent)).toEqual(['14:03:221.8 s+15 dBPlayKeep', '15:02:006 s+22 dBPlayKeep'])
     expect(screen.getAllByTestId('open-window-time').map((cell) => cell.textContent)).toEqual(['14:03:22', '15:02:00'])
   })
 
@@ -147,7 +147,8 @@ describe('the open window', () => {
     fireEvent.click(hearFirst!)
     expect(tools.onHear).toHaveBeenLastCalledWith(1)
     expect(hearSecond!.getAttribute('aria-pressed')).toBe('true')
-    expect(hearSecond!.textContent).toBe('■')
+    expect(hearSecond!.textContent).toBe('Stop')
+    expect(hearFirst!.textContent).toBe('Play')
     fireEvent.click(screen.getAllByTestId('open-window-keep')[1]!)
     expect(tools.onKeep).toHaveBeenLastCalledWith(2)
     fireEvent.click(screen.getAllByTestId('open-window-drop')[0]!)

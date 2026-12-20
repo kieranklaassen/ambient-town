@@ -63,17 +63,44 @@ export function storeScheme(storage: StorageLike | null, scheme: Scheme): void {
 interface SchemeSwitchProps {
   scheme: Scheme
   onSchemeChange: (scheme: Scheme) => void
-  className?: string
 }
 
-/** The schemes as rows of three cells, each cell one row high and a third of the row wide; it sits in the Look section of the settings. */
-export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }: SchemeSwitchProps) {
+/**
+ * A page as a scheme draws it, small: the bar with Play, the field with four
+ * strokes and the playhead. The kit's colours belong to whatever carries
+ * `data-lm-theme`, so the picture is drawn from the scheme's own and nothing
+ * is loaded for it.
+ */
+function SchemePicture({ scheme }: { scheme: Scheme }) {
+  return (
+    <svg className="al-scheme__page" data-lm-theme={scheme} viewBox="0 0 96 60" preserveAspectRatio="none" aria-hidden="true">
+      <rect width="96" height="60" fill="var(--lm-pane)" />
+      <rect width="96" height="60" fill="var(--lm-accent)" opacity="0.1" />
+      <rect width="96" height="9" fill="var(--lm-bar)" />
+      <rect x="4" y="3" width="9" height="3" rx="1.5" fill="var(--lm-accent)" />
+      <g fill="var(--lm-muted)">
+        <rect x="16" y="3.5" width="6" height="2" rx="1" />
+        <rect x="80" y="3.5" width="12" height="2" rx="1" />
+      </g>
+      <g fill="none" strokeLinecap="round">
+        <path d="M10 24 C24 17 38 21 54 19" stroke="var(--lm-brush-1)" strokeWidth="8" />
+        <path d="M34 36 C50 32 66 39 84 33" stroke="var(--lm-brush-5)" strokeWidth="6" />
+        <path d="M12 47 C22 44 30 49 40 46" stroke="var(--lm-brush-7)" strokeWidth="7" />
+        <path d="M58 49 C68 47 76 51 86 49" stroke="var(--lm-brush-2)" strokeWidth="4" />
+      </g>
+      <path d="M48 9V60" stroke="var(--lm-playhead)" />
+    </svg>
+  )
+}
+
+/** The schemes as nine small pictures of the page, each with its name under it, in the Look section of the settings. The one in use is ringed. */
+export default function SchemeSwitch({ scheme, onSchemeChange }: SchemeSwitchProps) {
   return (
     <div
-      className={`grid grid-cols-3 ${className}`}
+      className="al-schemes"
       role="radiogroup"
       aria-label="Colour scheme"
-      {...infoProps('Colour scheme', 'Nine sets of colours for the whole page, four dark and five light. The lit one is in use.')}
+      {...infoProps('Colour scheme', 'Nine sets of colours for the whole page, four dark and five light. The ringed one is in use.')}
     >
       {SCHEMES.map((entry) => (
         <button
@@ -82,13 +109,14 @@ export default function SchemeSwitch({ scheme, onSchemeChange, className = '' }:
           role="radio"
           aria-checked={scheme === entry.scheme}
           onClick={() => onSchemeChange(entry.scheme)}
-          className={`al-cell h-5 border-b border-al-border nth-[3n]:border-r-0 ${scheme === entry.scheme ? 'al-cell--on' : ''}`}
+          className="al-scheme"
           data-testid={`scheme-${entry.scheme}`}
           {...infoProps(
             entry.label,
             `${SCHEME_INFO[entry.scheme]}${scheme === entry.scheme ? ' In use now.' : ''}`,
           )}
         >
+          <SchemePicture scheme={entry.scheme} />
           {entry.label}
         </button>
       ))}

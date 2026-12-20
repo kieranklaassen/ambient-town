@@ -1049,7 +1049,8 @@ describe('a page among stations', () => {
     it('is in the mark\'s list in focus mode, under a finger', async () => {
       await remoteOf({ focus: true, media: microphone().media })
       fireEvent.click(screen.getByTestId('station-mark'))
-      expect(screen.getByTestId('walk').className).toContain('pointer-coarse:h-\[41px\]')
+      // It is a group of the list's own panel, whose parts the sheet makes 40 px tall under a finger.
+      expect(screen.getByTestId('walk').closest('.al-panel')).toBe(screen.getByTestId('station-mark-panel'))
       expect(screen.getByTestId('walk-catch').textContent).toBe('Catch')
       expect(undescribedControls(document.body)).toEqual([])
     })

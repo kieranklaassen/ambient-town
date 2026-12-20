@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -56,6 +55,20 @@ import { shortcutLabel } from './keymap'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
+import {
+  CloseSign,
+  PanelAction,
+  PanelActionRow,
+  PanelChoice,
+  PanelGroup,
+  PanelHeading,
+  PanelRow,
+  PanelSelect,
+  PanelStands,
+  PanelStatus,
+  PanelSwitch,
+  PanelTitle,
+} from './panel-parts'
 import PlateLookSwitch from './plate-look'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import { TimeRows, type PieceTimeControls } from './time-controls'
@@ -214,10 +227,6 @@ const SECTION_INFO: Record<SettingsSection, string> = {
   general: 'The list of keyboard shortcuts, where the Mac app is downloaded, and clearing the field.',
 }
 
-/** The settings window's size, where the screen has room for it: twenty-one cells by eighteen rows. */
-const WINDOW_WIDTH = 420
-const WINDOW_HEIGHT = 360
-
 /** Which of the sections there is something to show in, given what the page handed the window. */
 export function settingsSections(has: {
   time?: boolean
@@ -259,19 +268,23 @@ interface Box {
   right: number
 }
 
+/** How far a panel stands off its bar, and off the edges of the screen. */
+export const PANEL_GAP = 4
+export const PANEL_EDGE = 8
+
 /**
  * The panel's place in the viewport under a cell, kept on screen: its right
  * edge on the cell's, unless the panel (`width`) would then start left of the
  * screen, as under a cell at the left of a phone's menu.
  */
 export function panelPlace(cell: Box, viewportWidth: number, width = 0): { top: number; right: number } {
-  const right = Math.min(viewportWidth - cell.right, viewportWidth - width)
-  return { top: Math.max(0, cell.bottom), right: Math.max(0, right) }
+  const right = Math.min(viewportWidth - cell.right, viewportWidth - PANEL_EDGE - width)
+  return { top: Math.max(0, cell.bottom), right: Math.max(PANEL_EDGE, right) }
 }
 
-/** A panel under the top bar is no taller than the screen under it: what does not fit scrolls inside it. */
+/** A panel that starts this far down is no taller than the screen under it, and no wider: what does not fit scrolls inside it. */
 export function panelFit(top: number): { maxHeight: string; maxWidth: string; overflowY: 'auto' } {
-  return { maxHeight: `calc(100dvh - ${top}px)`, maxWidth: '100vw', overflowY: 'auto' }
+  return { maxHeight: `calc(100dvh - ${top + PANEL_EDGE}px)`, maxWidth: `calc(100vw - ${2 * PANEL_EDGE}px)`, overflowY: 'auto' }
 }
 
 /**
@@ -286,9 +299,8 @@ export function panelLift(bar: HTMLElement, viewportHeight: number): number | nu
 
 /** Where a panel is put up and down, and how tall it may be: under its bar, or over one at the foot. */
 export function panelBlock(anchor: Pick<PanelAnchor, 'top' | 'lift'>) {
-  return anchor.lift === null
-    ? { top: anchor.top, ...panelFit(anchor.top) }
-    : { bottom: anchor.lift, ...panelFit(anchor.lift) }
+  const off = (anchor.lift ?? anchor.top) + PANEL_GAP
+  return anchor.lift === null ? { top: off, ...panelFit(off) } : { bottom: off, ...panelFit(off) }
 }
 
 /** Which row takes focus after `key`, among `count` rows with the `at`th focused; null when the key moves nothing. */
@@ -374,69 +386,59 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
 
   const commands = agent.on ? agent.commands : null
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-        {...infoProps(
+    <PanelGroup>
+      <PanelRow
+        label="Outside agent"
+        info={infoProps(
           'Outside agent',
           'Whether an agent outside the app, such as Claude Code or Codex, may work in it. It reaches the app over a bridge on this machine and uses the same tools as the agent window.',
         )}
       >
-        Outside agent
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Outside agent">
-        {[false, true].map((on) => (
-          <button
-            key={String(on)}
-            type="button"
-            role="radio"
-            aria-checked={agent.on === on}
-            onClick={() => agent.setOn(on)}
-            title={
-              on
-                ? 'Let an agent outside the app, such as Claude Code or Codex, work in it over the bridge on this machine'
-                : 'Shut the bridge: no agent outside the app can reach it'
-            }
-            className={`al-cell flex-1 last:border-r-0 ${agent.on === on ? 'al-cell--on' : ''}`}
-            data-testid={`outside-agent-${on ? 'on' : 'off'}`}
-            {...infoProps(on ? 'Outside agent on' : 'Outside agent off', outsideAgentSwitchInfo(on, agent))}
-          >
-            {on ? 'On' : 'Off'}
-          </button>
-        ))}
-      </div>
-      <p
-        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        <PanelChoice
+          aria-label="Outside agent"
+          value={agent.on}
+          onChoose={(on) => agent.setOn(on)}
+          options={[false, true].map((on) => ({
+            value: on,
+            label: on ? 'On' : 'Off',
+            testId: `outside-agent-${on ? 'on' : 'off'}`,
+            title: on
+              ? 'Let an agent outside the app, such as Claude Code or Codex, work in it over the bridge on this machine'
+              : 'Shut the bridge: no agent outside the app can reach it',
+            info: infoProps(on ? 'Outside agent on' : 'Outside agent off', outsideAgentSwitchInfo(on, agent)),
+          }))}
+        />
+      </PanelRow>
+      <PanelStatus
         role="status"
         data-testid="outside-agent-status"
         data-status={agent.status}
         {...infoProps('Bridge', outsideAgentStatusInfo(agent))}
       >
         {outsideAgentStatus(agent)}
-      </p>
-      {commands &&
-        (
-          [
+      </PanelStatus>
+      {commands && (
+        <PanelActionRow>
+          {([
             ['claude-code', 'Copy line for Claude Code', commands.claudeCode],
             ['codex', 'Copy line for Codex', commands.codex],
-          ] as const
-        ).map(([which, label, line]) => (
-          <button
-            key={which}
-            type="button"
-            onClick={() => copy(which, line)}
-            className="al-tab w-full"
-            title={`Run once in a terminal: ${line}`}
-            data-testid={`outside-agent-copy-${which}`}
-            {...infoProps(
-              label,
-              `Copies the line that tells ${which === 'codex' ? 'Codex' : 'Claude Code'} where the app is. Run it once in a terminal; after that the agent finds the app whenever this switch is on.`,
-            )}
-          >
-            {copied === which ? 'Copied' : label}
-          </button>
-        ))}
-    </>
+          ] as const).map(([which, label, line]) => (
+            <PanelAction
+              key={which}
+              onClick={() => copy(which, line)}
+              title={`Run once in a terminal: ${line}`}
+              data-testid={`outside-agent-copy-${which}`}
+              {...infoProps(
+                label,
+                `Copies the line that tells ${which === 'codex' ? 'Codex' : 'Claude Code'} where the app is. Run it once in a terminal; after that the agent finds the app whenever this switch is on.`,
+              )}
+            >
+              {copied === which ? 'Copied' : label}
+            </PanelAction>
+          ))}
+        </PanelActionRow>
+      )}
+    </PanelGroup>
   )
 }
 
@@ -451,18 +453,17 @@ function WatchedFolderRows({ watched, privacy }: { watched: WatchedFolder; priva
   const folder = status?.folder ?? null
   const trouble = watched.note !== null || (status?.error ?? null) !== null
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps(
           'Voice memos folder',
           'The folder on this computer your voice memos are recorded into, such as the one the Mac’s Voice Memos uses. The app watches it and lists its recordings first under Local: each time the app opens, and a new one a moment after it is finished. The files are read where they are and never changed. Any other folder is added under Local, with Add folder.',
         )}
       >
         Voice memos folder
-      </p>
-      <p
-        className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${trouble ? 'text-al-danger' : 'text-al-muted'}`}
+      </PanelHeading>
+      <PanelStatus
+        tone={trouble ? 'error' : 'plain'}
         role="status"
         title={folder?.path}
         data-testid="watched-folder-status"
@@ -473,44 +474,42 @@ function WatchedFolderRows({ watched, privacy }: { watched: WatchedFolder; priva
         )}
       >
         {watched.note ?? watchedFolderLine(status)}
-      </p>
-      <button
-        type="button"
-        onClick={() => void watched.choose()}
-        disabled={watched.busy || !status}
-        className="al-tab w-full"
-        title="Pick the folder to watch in the system’s folder panel"
-        data-testid="watched-folder-choose"
-        {...infoProps(
-          folder ? 'Choose another folder' : 'Choose folder',
-          infoText(
-            'Shows the system’s folder panel. The folder you pick there is watched from then on, and its audio files are listed under Local, the newest first.',
-            folder
-              ? 'It takes the place of the folder watched now.'
-              : 'On a Mac the panel starts in the folder Voice Memos records into, when it is there.',
-          ),
-        )}
-      >
-        {folder ? 'Choose another folder…' : 'Choose folder…'}
-      </button>
-      {folder && (
-        <button
-          type="button"
-          onClick={() => void watched.forget()}
-          disabled={watched.busy}
-          className="al-tab w-full"
-          title="Stop watching the folder; nothing in it is touched"
-          data-testid="watched-folder-stop"
+      </PanelStatus>
+      <PanelActionRow>
+        <PanelAction
+          onClick={() => void watched.choose()}
+          disabled={watched.busy || !status}
+          title="Pick the folder to watch in the system’s folder panel"
+          data-testid="watched-folder-choose"
           {...infoProps(
-            'Stop watching',
-            'Stops watching the folder and takes its files off the Local list. Nothing in the folder is touched. Strokes painted with its recordings stay on the field and fall silent until the folder is watched again.',
+            folder ? 'Choose another folder' : 'Choose folder',
+            infoText(
+              'Shows the system’s folder panel. The folder you pick there is watched from then on, and its audio files are listed under Local, the newest first.',
+              folder
+                ? 'It takes the place of the folder watched now.'
+                : 'On a Mac the panel starts in the folder Voice Memos records into, when it is there.',
+            ),
           )}
         >
-          Stop watching
-        </button>
-      )}
+          {folder ? 'Choose another folder…' : 'Choose folder…'}
+        </PanelAction>
+        {folder && (
+          <PanelAction
+            onClick={() => void watched.forget()}
+            disabled={watched.busy}
+            title="Stop watching the folder; nothing in it is touched"
+            data-testid="watched-folder-stop"
+            {...infoProps(
+              'Stop watching',
+              'Stops watching the folder and takes its files off the Local list. Nothing in the folder is touched. Strokes painted with its recordings stay on the field and fall silent until the folder is watched again.',
+            )}
+          >
+            Stop watching
+          </PanelAction>
+        )}
+      </PanelActionRow>
       {privacy && keptOutOfFolder(privacy.status, status?.error ?? null) && <KeptOutRows privacy={privacy} />}
-    </>
+    </PanelGroup>
   )
 }
 
@@ -522,30 +521,26 @@ function WatchedFolderRows({ watched, privacy }: { watched: WatchedFolder; priva
 function KeptOutRows({ privacy }: { privacy: AppPrivacy }) {
   const label = appPermissionDeedLabel('files', 'settings')
   return (
-    <>
-      <button
-        type="button"
+    <PanelActionRow>
+      <PanelAction
         onClick={() => void privacy.ask('files')}
         disabled={privacy.busy}
-        className="al-tab w-full"
         title="Open System Settings where the app is let into the folder"
         data-testid="watched-folder-allow"
         {...infoProps(label, KEPT_OUT_ALLOW_INFO)}
       >
         {label}
-      </button>
-      <button
-        type="button"
+      </PanelAction>
+      <PanelAction
         onClick={() => void privacy.reopen()}
         disabled={privacy.busy}
-        className="al-tab w-full"
         title="Quit the app and start it again, once it is allowed"
         data-testid="watched-folder-reopen"
         {...infoProps(APP_PRIVACY_REOPEN, KEPT_OUT_REOPEN_INFO)}
       >
         {APP_PRIVACY_REOPEN}
-      </button>
-    </>
+      </PanelAction>
+    </PanelActionRow>
   )
 }
 
@@ -560,48 +555,45 @@ function AppPrivacyRows({ privacy }: { privacy: AppPrivacy }) {
   const { status } = privacy
   const trouble = privacy.note ?? status?.error ?? null
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps(APP_PRIVACY_HEADING, APP_PRIVACY_GROUP_INFO)}
       >
         {APP_PRIVACY_HEADING}
-      </p>
+      </PanelHeading>
       {APP_PERMISSIONS.map((permission) => {
         const line = appPermissionLine(permission, status)
         const deed = appPermissionDeed(permission, status)
         if (line === null) return null
         return (
-          <Fragment key={permission}>
-            <p
-              className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${appPermissionKept(permission, status) ? 'text-al-danger' : 'text-al-muted'}`}
+          <PanelStands key={permission}>
+            <PanelStatus
+              tone={appPermissionKept(permission, status) ? 'error' : 'plain'}
               role="status"
               data-testid={`app-privacy-${permission}`}
               data-state={status?.[permission] ?? ''}
               {...infoProps(APP_PRIVACY_HEADING, appPermissionInfo(permission, status))}
             >
               {line}
-            </p>
+            </PanelStatus>
             {deed && (
-              <button
-                type="button"
+              <PanelAction
                 onClick={() => void privacy.ask(permission)}
                 disabled={privacy.busy}
-                className="al-tab w-full"
                 title={deed === 'ask' ? 'Have the Mac ask whether the app may use it' : 'Open System Settings where it is switched on'}
                 data-testid={`app-privacy-${permission}-deed`}
                 data-deed={deed}
                 {...infoProps(appPermissionDeedLabel(permission, deed), appPermissionDeedInfo(permission, deed))}
               >
                 {appPermissionDeedLabel(permission, deed)}
-              </button>
+              </PanelAction>
             )}
-          </Fragment>
+          </PanelStands>
         )
       })}
       {trouble && (
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+        <PanelStatus
+          tone="error"
           role="status"
           data-testid="app-privacy-error"
           {...infoProps(
@@ -610,22 +602,22 @@ function AppPrivacyRows({ privacy }: { privacy: AppPrivacy }) {
           )}
         >
           {trouble}
-        </p>
+        </PanelStatus>
       )}
       {appPrivacyOffersReopen(status) && (
-        <button
-          type="button"
-          onClick={() => void privacy.reopen()}
-          disabled={privacy.busy}
-          className="al-tab w-full"
-          title="Quit the app and start it again, once it is allowed"
-          data-testid="app-privacy-reopen"
-          {...infoProps(APP_PRIVACY_REOPEN, APP_PRIVACY_REOPEN_INFO)}
-        >
-          {APP_PRIVACY_REOPEN}
-        </button>
+        <PanelActionRow>
+          <PanelAction
+            onClick={() => void privacy.reopen()}
+            disabled={privacy.busy}
+            title="Quit the app and start it again, once it is allowed"
+            data-testid="app-privacy-reopen"
+            {...infoProps(APP_PRIVACY_REOPEN, APP_PRIVACY_REOPEN_INFO)}
+          >
+            {APP_PRIVACY_REOPEN}
+          </PanelAction>
+        </PanelActionRow>
       )}
-    </>
+    </PanelGroup>
   )
 }
 
@@ -645,36 +637,33 @@ function AppUpdateRows({ update }: { update: AppUpdate }) {
   // Until the app has answered, the switch reads as the app starts: looking by itself.
   const automatic = status?.automatic ?? true
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps('Updates', appUpdateGroupInfo(status))}
       >
         Updates
-      </p>
+      </PanelHeading>
       {status && (
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        <PanelStatus
           data-testid="app-update-copy"
           {...infoProps('This copy', appCopyInfo(status.current))}
         >
           {appCopyName(status.current)}
-        </p>
+        </PanelStatus>
       )}
       {line && (
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        <PanelStatus
           role="status"
           data-testid="app-update-status"
           data-state={status?.state ?? ''}
           {...infoProps('Updates', appUpdateInfo(status))}
         >
           {line}
-        </p>
+        </PanelStatus>
       )}
       {trouble && (
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+        <PanelStatus
+          tone="error"
           role="status"
           data-testid="app-update-error"
           {...infoProps(
@@ -683,34 +672,30 @@ function AppUpdateRows({ update }: { update: AppUpdate }) {
           )}
         >
           {trouble}
-        </p>
+        </PanelStatus>
       )}
-      <button
-        type="button"
-        onClick={() => void update[deed]()}
-        disabled={update.busy || !status || appUpdateUnderWay(status)}
-        className="al-tab w-full"
-        title={APP_UPDATE_DEED_TITLE[deed]}
-        data-testid="app-update-deed"
-        data-deed={deed}
-        {...infoProps(APP_UPDATE_DEED_LABEL[deed], appUpdateDeedInfo(status))}
-      >
-        {APP_UPDATE_DEED_LABEL[deed]}
-      </button>
-      <button
-        type="button"
+      <PanelActionRow>
+        <PanelAction
+          onClick={() => void update[deed]()}
+          disabled={update.busy || !status || appUpdateUnderWay(status)}
+          title={APP_UPDATE_DEED_TITLE[deed]}
+          data-testid="app-update-deed"
+          data-deed={deed}
+          {...infoProps(APP_UPDATE_DEED_LABEL[deed], appUpdateDeedInfo(status))}
+        >
+          {APP_UPDATE_DEED_LABEL[deed]}
+        </PanelAction>
+      </PanelActionRow>
+      <PanelSwitch
+        label={APP_UPDATE_AUTOMATIC}
+        on={automatic}
         onClick={() => void update.setAutomatic(!automatic)}
-        aria-pressed={automatic}
         disabled={!status}
-        className="al-tab w-full justify-between"
         title="Whether the app asks the site for a newer version by itself"
         data-testid="app-update-automatic"
         {...infoProps(APP_UPDATE_AUTOMATIC, appUpdateAutomaticInfo(automatic))}
-      >
-        {APP_UPDATE_AUTOMATIC}
-        <span className={automatic ? 'text-al-control-value' : 'text-al-dim'}>{automatic ? 'On' : 'Off'}</span>
-      </button>
-    </>
+      />
+    </PanelGroup>
   )
 }
 
@@ -799,18 +784,17 @@ function accountKeptInfo(account: AccountKeyKept | null): string {
  */
 function AccountKeyRows({ accountKey }: { accountKey: AccountKey }) {
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps(
           'Agent key',
           'The Anthropic API key the agent asks its model with. Your account can keep one of your own, which comes before the server’s. It is kept encrypted on the server and never sent back to the page.',
         )}
       >
         Agent key
-      </p>
-      <p
-        className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${accountKey.note ? 'text-al-danger' : 'text-al-muted'}`}
+      </PanelHeading>
+      <PanelStatus
+        tone={accountKey.note ? 'error' : 'plain'}
         role="status"
         data-testid="account-key-status"
         data-source={accountKey.status.source ?? ''}
@@ -822,25 +806,25 @@ function AccountKeyRows({ accountKey }: { accountKey: AccountKey }) {
         )}
       >
         {accountKeyLine(accountKey)}
-      </p>
+      </PanelStatus>
       <AccountKeyField accountKey={accountKey} testId="account-key" />
       {accountKey.status.hint !== null && (
-        <button
-          type="button"
-          onClick={accountKey.forget}
-          disabled={accountKey.busy}
-          className="al-tab w-full"
-          title="Have your account forget the API key it keeps"
-          data-testid="account-key-forget"
-          {...infoProps(
-            'Forget key',
-            'Has your account forget the API key it keeps. The agent is back on the server’s own key, if the server has one.',
-          )}
-        >
-          Forget key
-        </button>
+        <PanelActionRow>
+          <PanelAction
+            onClick={accountKey.forget}
+            disabled={accountKey.busy}
+            title="Have your account forget the API key it keeps"
+            data-testid="account-key-forget"
+            {...infoProps(
+              'Forget key',
+              'Has your account forget the API key it keeps. The agent is back on the server’s own key, if the server has one.',
+            )}
+          >
+            Forget key
+          </PanelAction>
+        </PanelActionRow>
       )}
-    </>
+    </PanelGroup>
   )
 }
 
@@ -851,28 +835,27 @@ function AccountKeyRows({ accountKey }: { accountKey: AccountKey }) {
  */
 function AccountNameRows({ accountName }: { accountName: AccountName }) {
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps(
           'Your name',
           'What other people are shown of your account: a name, never its address. An account made by an invitation gave its name there; one from before has none until it is given here.',
         )}
       >
         Your name
-      </p>
+      </PanelHeading>
       <AccountNameField accountName={accountName} testId="account-name" />
       {accountName.note && (
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+        <PanelStatus
+          tone="error"
           role="status"
           data-testid="account-name-status"
           {...infoProps('Your name', 'Why the server did not take the name that was typed. Nothing was changed.')}
         >
           {accountName.note}
-        </p>
+        </PanelStatus>
       )}
-    </>
+    </PanelGroup>
   )
 }
 
@@ -887,33 +870,29 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
   const automatic = status?.automatic ?? true
   const account = signedIn ? (status?.account ?? null) : null
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+    <PanelGroup>
+      <PanelHeading
         {...infoProps(
           'Agent key',
           'The Anthropic API key the agent window asks its model with. The app looks for one on this computer so that nothing has to be set up. The key leaves it to ask Anthropic for an answer and, when you send it there, for your own account to keep; it goes nowhere else.',
         )}
       >
         Agent key
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Agent key">
-        {[true, false].map((on) => (
-          <button
-            key={String(on)}
-            type="button"
-            role="radio"
-            aria-checked={automatic === on}
-            disabled={!status}
-            onClick={() => agentKey.setAutomatic(on)}
-            title={
-              on
-                ? 'Look for an Anthropic API key on this computer and use it for the agent window'
-                : 'Look nowhere: use only a key given to the app'
-            }
-            className={`al-cell flex-1 last:border-r-0 ${automatic === on ? 'al-cell--on' : ''}`}
-            data-testid={`agent-key-${on ? 'automatic' : 'off'}`}
-            {...infoProps(
+      </PanelHeading>
+      <PanelRow label="Look on this computer" info={infoProps('Look on this computer', 'Whether the app looks for a key on this computer by itself, or uses only one it was given.')}>
+        <PanelChoice
+          aria-label="Agent key"
+          value={automatic}
+          onChoose={(on) => agentKey.setAutomatic(on)}
+          disabled={!status}
+          options={[true, false].map((on) => ({
+            value: on,
+            label: on ? 'Automatic' : 'Off',
+            testId: `agent-key-${on ? 'automatic' : 'off'}`,
+            title: on
+              ? 'Look for an Anthropic API key on this computer and use it for the agent window'
+              : 'Look nowhere: use only a key given to the app',
+            info: infoProps(
               on ? 'Find a key' : 'Do not look',
               on
                 ? infoText(
@@ -924,128 +903,111 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
                     'The app looks nowhere for a key. Only one you gave it with Use key on clipboard is used.',
                     !automatic && 'It is off.',
                   ),
-            )}
-          >
-            {on ? 'Automatic' : 'Off'}
-          </button>
-        ))}
-      </div>
-      <p
-        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+            ),
+          }))}
+        />
+      </PanelRow>
+      <PanelStatus
         role="status"
         data-testid="agent-key-status"
         data-source={status?.source ?? ''}
         {...infoProps('Agent key', agentKeyLineInfo(agentKey))}
       >
         {agentKeyLine(agentKey)}
-      </p>
-      {automatic && (
-        <button
-          type="button"
-          onClick={agentKey.lookAgain}
-          disabled={agentKey.busy || !status}
-          className="al-tab w-full"
-          title="Look again for an API key on this computer"
-          data-testid="agent-key-look"
-          {...infoProps(
-            'Look again',
-            'Looks again where a key can be, for instance after you have set ANTHROPIC_API_KEY in your shell. The app also looks each time it starts.',
-          )}
-        >
-          Look again
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={agentKey.useClipboard}
-        disabled={agentKey.busy || !status}
-        className="al-tab w-full"
-        title="Keep the API key you have copied as the app’s own"
-        data-testid="agent-key-clipboard"
-        {...infoProps(
-          'Use key on clipboard',
-          infoText(
-            'Keeps the API key you have copied as the app’s own and uses it ahead of any it finds. The app reads the clipboard itself, so the key is never on the page; it is kept in ~/.ambient-live/agent.json, which only your user can read.',
-            signedIn && 'You are signed in, so it is sent to your account as well, where it is kept encrypted for the agent on the site.',
-          ),
+      </PanelStatus>
+      <PanelActionRow>
+        {automatic && (
+          <PanelAction
+            onClick={agentKey.lookAgain}
+            disabled={agentKey.busy || !status}
+            title="Look again for an API key on this computer"
+            data-testid="agent-key-look"
+            {...infoProps(
+              'Look again',
+              'Looks again where a key can be, for instance after you have set ANTHROPIC_API_KEY in your shell. The app also looks each time it starts.',
+            )}
+          >
+            Look again
+          </PanelAction>
         )}
-      >
-        Use key on clipboard
-      </button>
-      {status?.source === 'given' && (
-        <button
-          type="button"
-          onClick={agentKey.forget}
-          disabled={agentKey.busy}
-          className="al-tab w-full"
-          title="Take the key you gave out of the app’s file"
-          data-testid="agent-key-forget"
+        <PanelAction
+          onClick={agentKey.useClipboard}
+          disabled={agentKey.busy || !status}
+          title="Keep the API key you have copied as the app’s own"
+          data-testid="agent-key-clipboard"
           {...infoProps(
-            'Forget given key',
-            'Takes the key you gave out of the app’s file. The agent window goes back to a key the app finds, when Automatic is on.',
+            'Use key on clipboard',
+            infoText(
+              'Keeps the API key you have copied as the app’s own and uses it ahead of any it finds. The app reads the clipboard itself, so the key is never on the page; it is kept in ~/.ambient-live/agent.json, which only your user can read.',
+              signedIn && 'You are signed in, so it is sent to your account as well, where it is kept encrypted for the agent on the site.',
+            ),
           )}
         >
-          Forget given key
-        </button>
-      )}
+          Use key on clipboard
+        </PanelAction>
+        {status?.source === 'given' && (
+          <PanelAction
+            onClick={agentKey.forget}
+            disabled={agentKey.busy}
+            title="Take the key you gave out of the app’s file"
+            data-testid="agent-key-forget"
+            {...infoProps(
+              'Forget given key',
+              'Takes the key you gave out of the app’s file. The agent window goes back to a key the app finds, when Automatic is on.',
+            )}
+          >
+            Forget given key
+          </PanelAction>
+        )}
+      </PanelActionRow>
       {signedIn && (
         <>
-          <p
-            className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+          <PanelStatus
             role="status"
             data-testid="agent-key-account"
             data-kept={account?.kept ?? ''}
             {...infoProps('Key in your account', accountKeptInfo(account))}
           >
             {accountKeptLine(account)}
-          </p>
-          <button
-            type="button"
-            onClick={agentKey.sendToAccount}
-            disabled={agentKey.busy || !status?.available}
-            className="al-tab w-full"
-            title="Give your account the API key the app is using"
-            data-testid="agent-key-send"
-            {...infoProps(
-              'Send key to account',
-              status?.available
-                ? 'Gives your account the API key the app is using, in place of any it keeps. The app sends it itself, so the key is never on the page; the server keeps it encrypted and never sends it back. The agent on the site then asks with it.'
-                : 'The app has no API key to send. Use key on clipboard gives it one.',
-            )}
-          >
-            Send key to account
-          </button>
-          {account?.kept && (
-            <button
-              type="button"
-              onClick={agentKey.forgetAccountKey}
-              disabled={agentKey.busy}
-              className="al-tab w-full"
-              title="Have your account forget the API key it keeps"
-              data-testid="agent-key-forget-account"
+          </PanelStatus>
+          <PanelActionRow>
+            <PanelAction
+              onClick={agentKey.sendToAccount}
+              disabled={agentKey.busy || !status?.available}
+              title="Give your account the API key the app is using"
+              data-testid="agent-key-send"
               {...infoProps(
-                'Forget account’s key',
-                'Has your account forget the API key it keeps on the server. The key the app uses on this computer stays as it is.',
+                'Send key to account',
+                status?.available
+                  ? 'Gives your account the API key the app is using, in place of any it keeps. The app sends it itself, so the key is never on the page; the server keeps it encrypted and never sends it back. The agent on the site then asks with it.'
+                  : 'The app has no API key to send. Use key on clipboard gives it one.',
               )}
             >
-              Forget account’s key
-            </button>
-          )}
+              Send key to account
+            </PanelAction>
+            {account?.kept && (
+              <PanelAction
+                onClick={agentKey.forgetAccountKey}
+                disabled={agentKey.busy}
+                title="Have your account forget the API key it keeps"
+                data-testid="agent-key-forget-account"
+                {...infoProps(
+                  'Forget account’s key',
+                  'Has your account forget the API key it keeps on the server. The key the app uses on this computer stays as it is.',
+                )}
+              >
+                Forget account’s key
+              </PanelAction>
+            )}
+          </PanelActionRow>
         </>
       )}
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <span
-          className="flex w-[60px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim"
-          {...infoProps('Agent model', agentModelInfo(status))}
-        >
-          Model
-        </span>
-        <select
+      <PanelRow wide label="Model" info={infoProps('Agent model', agentModelInfo(status))}>
+        <PanelSelect
           aria-label="Agent model"
           value={status?.model ?? ''}
           disabled={agentKey.busy || !status}
           onChange={(event) => agentKey.setModel(event.target.value)}
-          className="al-field min-w-0 flex-1"
           data-testid="agent-model-select"
           {...infoProps('Agent model', agentModelInfo(status))}
         >
@@ -1054,9 +1016,9 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
               {model.name}
             </option>
           ))}
-        </select>
-      </div>
-    </>
+        </PanelSelect>
+      </PanelRow>
+    </PanelGroup>
   )
 }
 
@@ -1198,74 +1160,57 @@ export default function SettingsMenu({
   const panes: Record<SettingsSection, ReactNode> = {
     look: (
       <>
-        <p
-          className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-          {...infoProps(
-            'Colour scheme',
-            'The rows below pick the colours the whole page is drawn in. The choice is kept in this browser.',
-          )}
-        >
-          Colour scheme
-        </p>
-        <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} className="al-bar" />
-        {plates && (
-          <>
-            <p
-              className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-              {...infoProps(
-                'Effects and instruments',
-                'The row below picks how the effects and the instruments are drawn: as boxes photographed from above, or flat. Nothing on them changes but the look. The choice is kept in this browser.',
-              )}
-            >
-              Effects and instruments
-            </p>
-            <PlateLookSwitch look={plates.look} drawn={plates.drawn} onLookChange={plates.onChange} className="al-bar" />
-          </>
-        )}
-        {displaySize && (
-          <>
-            <p
-              className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-              {...infoProps(
-                'Size',
-                'The row below picks how large the whole page is drawn on this touch screen. Larger is easier for a finger and shows less. The choice is kept in this browser.',
-              )}
-            >
-              Size
-            </p>
-            <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Size">
-              {DISPLAY_SIZES.map((size) => (
-                <button
-                  key={size}
-                  type="button"
-                  role="radio"
-                  aria-checked={displaySize.size === size}
-                  onClick={() => displaySize.onChange(size)}
-                  className={`al-cell flex-1 last:border-r-0 ${displaySize.size === size ? 'al-cell--on' : ''}`}
-                  data-testid={`display-size-${size}`}
-                  {...infoProps(
-                    `Size ${size}%`,
-                    infoText(DISPLAY_SIZE_INFO[size], displaySize.restarts && size > 100 && RESTARTS_INFO),
-                  )}
-                >
-                  {size}%
-                </button>
-              ))}
-            </div>
-          </>
+        <PanelGroup>
+          <PanelHeading
+            {...infoProps(
+              'Colour scheme',
+              'The pictures below pick the colours the whole page is drawn in. The choice is kept in this browser.',
+            )}
+          >
+            Colour scheme
+          </PanelHeading>
+          <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} />
+        </PanelGroup>
+        {(plates || displaySize) && (
+          <PanelGroup>
+            {plates && <PlateLookSwitch look={plates.look} drawn={plates.drawn} onLookChange={plates.onChange} />}
+            {displaySize && (
+              <PanelRow
+                label="Size"
+                info={infoProps(
+                  'Size',
+                  'How large the whole page is drawn on this touch screen. Larger is easier for a finger and shows less. The choice is kept in this browser.',
+                )}
+              >
+                <PanelChoice
+                  aria-label="Size"
+                  value={displaySize.size}
+                  onChoose={displaySize.onChange}
+                  options={DISPLAY_SIZES.map((size) => ({
+                    value: size,
+                    label: `${size}%`,
+                    testId: `display-size-${size}`,
+                    info: infoProps(
+                      `Size ${size}%`,
+                      infoText(DISPLAY_SIZE_INFO[size], displaySize.restarts && size > 100 && RESTARTS_INFO),
+                    ),
+                  }))}
+                />
+              </PanelRow>
+            )}
+          </PanelGroup>
         )}
       </>
     ),
     time: time && <TimeRows time={time} />,
     audio: audio && <AudioRows audio={audio} />,
     link: link && (
-      <>
-        <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Ableton Link</p>
-        <button
-          type="button"
+      <PanelGroup>
+        <PanelSwitch
+          label="Start and stop together"
+          note="Play and Stop here and in the other apps of the session."
+          on={link.startStopSync}
           onClick={() => link.onStartStopSyncChange(!link.startStopSync)}
-          aria-pressed={link.startStopSync}
-          className="al-tab w-full justify-between"
           title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${link.on ? '' : ' It takes effect once Link is on (the Link cell in the transport).'}`}
           data-testid="link-start-stop"
           {...infoProps(
@@ -1275,17 +1220,13 @@ export default function SettingsMenu({
               !link.on && 'It takes effect once Link is on: the Link cell in the transport.',
             ),
           )}
-        >
-          Start and stop together
-          <span className={link.startStopSync ? 'text-al-control-value' : 'text-al-dim'}>
-            {link.startStopSync ? 'On' : 'Off'}
-          </span>
-        </button>
-        <button
-          type="button"
+        />
+        <PanelSwitch
+          label="Send audio to Link"
+          note="The master, as a channel named Main."
+          on={link.audio !== 'off'}
+          says={linkAudioLabel(link.audio)}
           onClick={() => link.onAudioChange(link.audio === 'off')}
-          aria-pressed={link.audio !== 'off'}
-          className="al-tab w-full justify-between"
           title={
             link.audioError ??
             `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${link.on ? '' : ' It sends once Link is on (the Link cell in the transport).'}`
@@ -1300,22 +1241,16 @@ export default function SettingsMenu({
               !link.on && 'It sends once Link is on: the Link cell in the transport.',
             ),
           )}
-        >
-          Send audio to Link
-          <span className={link.audio === 'open' ? 'text-al-control-value' : 'text-al-dim'}>
-            {linkAudioLabel(link.audio)}
-          </span>
-        </button>
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        />
+        <PanelStatus
           role="status"
           data-testid="link-receive"
           data-can-receive={link.canReceive !== false}
           {...infoProps('Audio from Link', linkReceiveInfo(link))}
         >
           {linkReceiveLine(link)}
-        </p>
-      </>
+        </PanelStatus>
+      </PanelGroup>
     ),
     files: watchedFolder && <WatchedFolderRows watched={watchedFolder} privacy={appPrivacy} />,
     agent: (
@@ -1330,64 +1265,69 @@ export default function SettingsMenu({
         {accountName && <AccountNameRows accountName={accountName} />}
         {invitations && <InvitationRows invitations={invitations} />}
         {account && (
-          <button
-            type="button"
-            onClick={() => run(onSignOut)}
-            className="al-tab w-full justify-between gap-1.5"
-            title={`Signed in as ${account}`}
-            data-testid="sign-out"
-            {...infoProps(
-              'Sign out',
-              `Signs ${account} out. What is on the field stays in this browser; the sessions saved to the account wait there until you sign in again.`,
-            )}
-          >
-            Sign out
-            <span className="min-w-0 truncate text-[10px] text-al-dim">{account}</span>
-          </button>
+          <PanelGroup>
+            <PanelRow label={account} note="Signed in">
+              <PanelAction
+                onClick={() => run(onSignOut)}
+                title={`Signed in as ${account}`}
+                data-testid="sign-out"
+                {...infoProps(
+                  'Sign out',
+                  `Signs ${account} out. What is on the field stays in this browser; the sessions saved to the account wait there until you sign in again.`,
+                )}
+              >
+                Sign out
+              </PanelAction>
+            </PanelRow>
+          </PanelGroup>
         )}
       </>
     ),
     general: (
       <>
-        <button
-          type="button"
-          onClick={() => run(onShortcuts)}
-          className="al-tab w-full justify-between"
-          data-testid="settings-shortcuts"
-          {...infoProps(
-            'Keyboard shortcuts',
-            infoText('Opens the list of every key the page answers to, with what each one does.', keyLine('overlay.shortcuts')),
+        <PanelGroup>
+          <PanelRow label="Keys" note="Every key the page answers to, and what it does.">
+            <PanelAction
+              onClick={() => run(onShortcuts)}
+              data-testid="settings-shortcuts"
+              {...infoProps(
+                'Keyboard shortcuts',
+                infoText('Opens the list of every key the page answers to, with what each one does.', keyLine('overlay.shortcuts')),
+              )}
+            >
+              Keyboard shortcuts
+              {/* From the keymap, as the info text's line is: a bare ? is the info view's key. */}
+              <kbd className="al-panel__aside">{shortcutLabel('overlay.shortcuts')}</kbd>
+            </PanelAction>
+          </PanelRow>
+          {desktopApp && (
+            <PanelRow label="On the Mac" note="The same instrument in a window of its own, with plug-ins and Link.">
+              {/* Leaving for another tab shuts the window, as every row that goes somewhere does. */}
+              <MacAppLink
+                url={desktopApp.url}
+                className="al-panel__action"
+                onClick={() => onOpenChange(false)}
+                testId="settings-mac-app"
+              />
+            </PanelRow>
           )}
-        >
-          Keyboard shortcuts
-          {/* From the keymap, as the info text's line is: a bare ? is the info view's key. */}
-          <kbd className="font-mono text-[10px] text-al-dim">{shortcutLabel('overlay.shortcuts')}</kbd>
-        </button>
-        {desktopApp && (
-          // Leaving for another tab shuts the window, as every row that goes somewhere does.
-          <MacAppLink
-            url={desktopApp.url}
-            className="al-tab w-full"
-            onClick={() => onOpenChange(false)}
-            testId="settings-mac-app"
-          />
-        )}
-        <button
-          type="button"
-          onClick={() => run(onClear)}
-          disabled={!canClear}
-          className="al-tab w-full"
-          title="Take every stroke off the field (undo brings them back)"
-          data-testid="clear-field"
-          {...infoProps(
-            'Clear field',
-            canClear
-              ? 'Takes every stroke off the field in one step. Undo brings them back.'
-              : 'The field is empty already: there are no strokes to take off.',
-          )}
-        >
-          Clear field
-        </button>
+          <PanelRow label="The field" note="Takes every stroke off in one step. Undo brings them back.">
+            <PanelAction
+              onClick={() => run(onClear)}
+              disabled={!canClear}
+              title="Take every stroke off the field (undo brings them back)"
+              data-testid="clear-field"
+              {...infoProps(
+                'Clear field',
+                canClear
+                  ? 'Takes every stroke off the field in one step. Undo brings them back.'
+                  : 'The field is empty already: there are no strokes to take off.',
+              )}
+            >
+              Clear field
+            </PanelAction>
+          </PanelRow>
+        </PanelGroup>
         {appUpdate && <AppUpdateRows update={appUpdate} />}
         {appPrivacy && <AppPrivacyRows privacy={appPrivacy} />}
       </>
@@ -1421,8 +1361,7 @@ export default function SettingsMenu({
             id="settings-panel"
             role="dialog"
             aria-label="Settings"
-            className="fixed inset-0 z-40 m-auto flex flex-col bg-al-panel text-[11px] outline outline-al-rule"
-            style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT, maxWidth: '100%', maxHeight: '100%' }}
+            className="al-panel al-settings fixed inset-0 z-40 m-auto"
             onKeyDown={handleKeyDown}
             data-testid="settings-panel"
             {...infoProps(
@@ -1430,70 +1369,70 @@ export default function SettingsMenu({
               'The settings, a section at a time: pick one at the left and its rows show at the right. On the sections the up and down arrows go from one to the next; Tab and the arrow keys move through the rows; Esc, Close or a press outside closes the window.',
             )}
           >
-            <div className="flex min-h-0 flex-1">
-              <div
-                role="tablist"
-                aria-label="Settings sections"
-                aria-orientation="vertical"
-                className="shrink-0 overflow-y-auto border-r border-al-border bg-al-sunken"
-                style={{ width: 'clamp(80px, 30%, 120px)' }}
-                data-testid="settings-sections"
-              >
-                {sections.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    id={`settings-tab-${id}`}
-                    aria-selected={id === section}
-                    aria-controls={`settings-pane-${id}`}
-                    tabIndex={id === section ? 0 : -1}
-                    onClick={() => setPicked(id)}
-                    className={`al-tab w-full ${id === section ? 'al-tab--on' : ''}`}
-                    data-section={id}
-                    data-testid={`settings-section-${id}`}
-                    {...infoProps(
-                      SECTION_NAME[id],
-                      infoText(
-                        // In an app with an updater General has no way to the Mac app, and has the update's rows.
-                        id === 'general' && appUpdate ? GENERAL_SECTION_INFO_WITH_UPDATES : SECTION_INFO[id],
-                        // And in the Mac app it has what the Mac allows the app.
-                        id === 'general' && appPrivacy && GENERAL_SECTION_INFO_PERMISSIONS,
-                        id === section && 'It is the section that shows.',
-                      ),
-                    )}
-                  >
-                    {SECTION_NAME[id]}
-                  </button>
-                ))}
-              </div>
-              <div className="min-w-0 flex-1 overflow-y-auto">
-                {sections.map((id) => (
-                  <div
-                    key={id}
-                    role="tabpanel"
-                    id={`settings-pane-${id}`}
-                    aria-labelledby={`settings-tab-${id}`}
-                    hidden={id !== section}
-                    data-testid={`settings-pane-${id}`}
-                  >
-                    {panes[id]}
-                  </div>
-                ))}
-              </div>
+            <div
+              role="tablist"
+              aria-label="Settings sections"
+              aria-orientation="vertical"
+              className="al-settings__places"
+              data-testid="settings-sections"
+            >
+              {sections.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`settings-tab-${id}`}
+                  aria-selected={id === section}
+                  aria-controls={`settings-pane-${id}`}
+                  tabIndex={id === section ? 0 : -1}
+                  onClick={() => setPicked(id)}
+                  className="al-settings__place"
+                  data-section={id}
+                  data-testid={`settings-section-${id}`}
+                  {...infoProps(
+                    SECTION_NAME[id],
+                    infoText(
+                      // In an app with an updater General has no way to the Mac app, and has the update's rows.
+                      id === 'general' && appUpdate ? GENERAL_SECTION_INFO_WITH_UPDATES : SECTION_INFO[id],
+                      // And in the Mac app it has what the Mac allows the app.
+                      id === 'general' && appPrivacy && GENERAL_SECTION_INFO_PERMISSIONS,
+                      id === section && 'It is the section that shows.',
+                    ),
+                  )}
+                >
+                  {SECTION_NAME[id]}
+                </button>
+              ))}
+            </div>
+            <div className="al-settings__page">
+              {sections.map((id) => (
+                <div
+                  key={id}
+                  role="tabpanel"
+                  id={`settings-pane-${id}`}
+                  aria-labelledby={`settings-tab-${id}`}
+                  hidden={id !== section}
+                  data-testid={`settings-pane-${id}`}
+                >
+                  {panes[id]}
+                </div>
+              ))}
             </div>
             {/* Drawn at the top, and the last thing Tab comes to: the sections and their rows come first. */}
-            <div className="order-first flex h-5 shrink-0 border-b border-al-border bg-al-raised">
-              <p className="flex min-w-0 flex-1 items-center px-1.5 text-al-text">Settings</p>
+            <p className="al-settings__name" aria-hidden="true">
+              Settings
+            </p>
+            <div className="al-settings__head">
+              <PanelTitle>{SECTION_NAME[section]}</PanelTitle>
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
                 aria-label="Close the settings"
-                className="al-cell w-5 border-l border-r-0 px-0"
+                className="al-panel__close"
                 data-testid="settings-close"
                 {...infoProps('Close', infoText('Closes the settings. A press anywhere outside the window does the same.', keyLine('overlay.dismiss')))}
               >
-                ×
+                <CloseSign />
               </button>
             </div>
           </div>,

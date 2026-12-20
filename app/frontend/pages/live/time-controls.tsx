@@ -14,7 +14,7 @@
 // then none of these are on the page but the choice itself, in the settings:
 // the tempo is still Find's and the agent's to set, and the page says seconds.
 
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -39,6 +39,7 @@ import {
 import ContextMenu, { MenuCell, MenuCells, MenuSection, type MenuAt } from './context-menu'
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
+import { PanelAction, PanelChoice, PanelGroup, PanelRow, PanelSelect, PanelStatus, PanelSwitch } from './panel-parts'
 import { commaAsPoint } from './time-text'
 
 /**
@@ -159,7 +160,7 @@ function signatureInfo(signature: TimeSignature): string {
 }
 
 /** The time signature, picked from the common ones; one set elsewhere that is none of them is listed while it is the piece's. */
-function SignatureSelect({ signature, onChange, testId, className = '' }: { signature: TimeSignature; onChange: (signature: TimeSignature) => void; testId: string; className?: string }) {
+function SignatureSelect({ signature, onChange, testId, className }: { signature: TimeSignature; onChange: (signature: TimeSignature) => void; testId: string; className: string }) {
   const listed = COMMON_SIGNATURES.some((one) => sameSignature(one, signature))
   return (
     <select
@@ -169,7 +170,7 @@ function SignatureSelect({ signature, onChange, testId, className = '' }: { sign
         const next = signatureFrom(event.target.value)
         if (next) onChange(next)
       }}
-      className={`al-field px-1 font-mono text-[10px] tabular-nums ${className}`}
+      className={className}
       data-testid={testId}
       {...infoProps('Time signature', signatureInfo(signature))}
     >
@@ -211,7 +212,7 @@ export function TimeCells({ time }: { time: PieceTimeControls }) {
           bpm
         </span>
       </label>
-      <SignatureSelect signature={time.signature} onChange={time.onSignatureChange} testId="signature-select" className="w-11 border-r border-al-border" />
+      <SignatureSelect signature={time.signature} onChange={time.onSignatureChange} testId="signature-select" className="al-field w-11 border-r border-al-border px-1 font-mono text-[10px] tabular-nums" />
       <GridCell grid={time.grid} onChange={time.onGridChange} />
       <ClickCell on={time.click} onChange={time.onClickChange} testId="click-cell" className="w-10" />
     </div>
@@ -373,19 +374,6 @@ export function GridCell({ grid, onChange, className = '' }: { grid: FieldGrid; 
   )
 }
 
-const LABEL_CELL = 'flex w-20 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted'
-const HEADING = 'al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim'
-
-/** A row of the settings window: what it sets, and the control that sets it. */
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="al-bar flex h-5 border-b border-al-border">
-      <span className={LABEL_CELL}>{label}</span>
-      {children}
-    </div>
-  )
-}
-
 /** The line under the rows of a piece read by tempo: where else on this screen they are, when they are. */
 export function timeNote(cellsAt?: TimeCellsPlace): string {
   const length = 'Length is typed in bars.'
@@ -401,50 +389,61 @@ export function timeNote(cellsAt?: TimeCellsPlace): string {
  */
 export function TimeRows({ time }: { time: PieceTimeControls }) {
   const byTempo = time.by === 'bpm'
+  const note = (
+    <PanelStatus testId="time-note">
+      {byTempo ? (
+        timeNote(time.cellsAt)
+      ) : (
+        <>
+          The page says seconds and draws no grid. The tempo underneath is {bpmLabel(time.bpm)} bpm: Find sets it, typed as "tempo 96". BPM puts the tempo, a time signature and a grid on the page.
+        </>
+      )}
+    </PanelStatus>
+  )
   return (
     <>
-      <p
-        className={HEADING}
-        {...infoProps(
-          'Time',
-          'The row below picks how this piece is read: in seconds, or in bars and beats on a grid. The choice is saved with the piece and is one undo step.',
-        )}
-      >
-        This piece is read by
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="How the piece is read">
-        {(['time', 'bpm'] as const).map((by) => (
-          <button
-            key={by}
-            type="button"
-            role="radio"
-            aria-checked={time.by === by}
-            onClick={() => time.onByChange(by)}
-            className={`al-cell flex-1 last:border-r-0 ${time.by === by ? 'al-cell--on' : ''}`}
-            data-testid={`time-base-${by}`}
-            {...infoProps(`${TIME_BASE_NAME[by]} based`, timeBaseInfo(by, time.cellsAt))}
-          >
-            {TIME_BASE_NAME[by]}
-          </button>
-        ))}
-      </div>
-      {byTempo ? (
-        <>
-          <Row label="Tempo">
-            <TempoField bpm={time.bpm} onChange={time.onTempoChange} testId="settings-tempo" className="min-w-0 flex-1 text-left" />
-            <span className="flex items-center bg-al-sunken pr-1.5 font-mono text-[10px] text-al-dim" aria-hidden="true">
-              bpm
+      <PanelGroup>
+        <PanelRow
+          label="This piece is read by"
+          info={infoProps(
+            'Time',
+            'The row below picks how this piece is read: in seconds, or in bars and beats on a grid. The choice is saved with the piece and is one undo step.',
+          )}
+        >
+          <PanelChoice
+            aria-label="How the piece is read"
+            value={time.by}
+            onChoose={time.onByChange}
+            options={(['time', 'bpm'] as const).map((by) => ({
+              value: by,
+              label: TIME_BASE_NAME[by],
+              testId: `time-base-${by}`,
+              info: infoProps(`${TIME_BASE_NAME[by]} based`, timeBaseInfo(by, time.cellsAt)),
+            }))}
+          />
+        </PanelRow>
+        {!byTempo && note}
+      </PanelGroup>
+      {byTempo && (
+        <PanelGroup>
+          <PanelRow label="Tempo">
+            <PanelAction onClick={time.onTap} data-testid="settings-tempo-tap" {...infoProps('Tap tempo', TAP_INFO)}>
+              Tap tempo
+            </PanelAction>
+            <span className="al-panel__figure">
+              <TempoField bpm={time.bpm} onChange={time.onTempoChange} testId="settings-tempo" />
+              <span aria-hidden="true">bpm</span>
             </span>
-          </Row>
-          <Row label="Signature">
-            <SignatureSelect signature={time.signature} onChange={time.onSignatureChange} testId="settings-signature" className="min-w-0 flex-1" />
-          </Row>
-          <Row label="Grid">
-            <select
+          </PanelRow>
+          <PanelRow label="Signature">
+            <SignatureSelect signature={time.signature} onChange={time.onSignatureChange} testId="settings-signature" className="lm-dropdown al-panel__short" />
+          </PanelRow>
+          <PanelRow label="Grid">
+            <PanelSelect
               aria-label="Grid"
               value={time.grid.step}
               onChange={(event) => time.onGridChange({ ...time.grid, step: event.target.value as GridStep })}
-              className="al-field min-w-0 flex-1 px-1 font-mono text-[10px]"
+              className="al-panel__short"
               data-testid="settings-grid"
               {...infoProps('Grid', gridInfo(time.grid))}
             >
@@ -453,56 +452,38 @@ export function TimeRows({ time }: { time: PieceTimeControls }) {
                   {step}
                 </option>
               ))}
-            </select>
-          </Row>
-          <div className="al-bar flex h-5 border-b border-al-border">
-            <button
-              type="button"
-              onClick={() => time.onGridChange({ ...time.grid, triplet: !time.grid.triplet })}
-              aria-pressed={time.grid.triplet}
-              className={`al-cell flex-1 ${time.grid.triplet ? 'al-cell--on' : ''}`}
-              data-testid="settings-grid-triplet"
-              {...infoProps(
-                'Triplet grid',
-                infoText('Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.', keyLine('grid.triplet')),
-              )}
-            >
-              Triplets
-            </button>
-            <button
-              type="button"
-              onClick={() => time.onGridChange({ ...time.grid, snap: !time.grid.snap })}
-              aria-pressed={time.grid.snap}
-              className={`al-cell flex-1 border-r-0 ${time.grid.snap ? 'al-cell--on' : ''}`}
-              data-testid="settings-grid-snap"
-              {...infoProps(
-                'Snap to grid',
-                infoText('On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.', keyLine('grid.snap')),
-              )}
-            >
-              Snap
-            </button>
-          </div>
-          <div className="al-bar flex h-5 border-b border-al-border">
-            <button
-              type="button"
-              onClick={time.onTap}
-              className="al-cell flex-1"
-              data-testid="settings-tempo-tap"
-              {...infoProps('Tap tempo', TAP_INFO)}
-            >
-              Tap tempo
-            </button>
-            <ClickCell on={time.click} onChange={time.onClickChange} testId="settings-click" className="flex-1 border-r-0" />
-          </div>
-          <p className="border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid="time-note">
-            {timeNote(time.cellsAt)}
-          </p>
-        </>
-      ) : (
-        <p className="border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid="time-note">
-          The page says seconds and draws no grid. The tempo underneath is {bpmLabel(time.bpm)} bpm: Find sets it, typed as "tempo 96". BPM puts the tempo, a time signature and a grid on the page.
-        </p>
+            </PanelSelect>
+          </PanelRow>
+          <PanelSwitch
+            label="Triplets"
+            on={time.grid.triplet}
+            onClick={() => time.onGridChange({ ...time.grid, triplet: !time.grid.triplet })}
+            data-testid="settings-grid-triplet"
+            {...infoProps(
+              'Triplet grid',
+              infoText('Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.', keyLine('grid.triplet')),
+            )}
+          />
+          <PanelSwitch
+            label="Snap"
+            on={time.grid.snap}
+            onClick={() => time.onGridChange({ ...time.grid, snap: !time.grid.snap })}
+            data-testid="settings-grid-snap"
+            {...infoProps(
+              'Snap to grid',
+              infoText('On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.', keyLine('grid.snap')),
+            )}
+          />
+          <PanelSwitch
+            label="Click"
+            on={time.click}
+            onClick={() => time.onClickChange(!time.click)}
+            title={time.click ? 'The click is on: a tick on every count while the piece plays' : 'Click: a tick on every count while the piece plays'}
+            data-testid="settings-click"
+            {...infoProps('Click', clickInfo(time.click))}
+          />
+          {note}
+        </PanelGroup>
       )}
     </>
   )

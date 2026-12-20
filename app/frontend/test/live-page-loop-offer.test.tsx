@@ -162,7 +162,7 @@ describe('the page with a sound dropped on a loop it is longer than', () => {
     expect(one('loop-offer-extend')!.dataset.bars).toBe(String(TO_BARS))
     // The window has the keyboard, and Enter is its lit answer.
     expect(document.activeElement).toBe(asks)
-    expect(one('loop-offer-extend')!.className.split(' ')).toContain('al-cell--on')
+    expect(one('loop-offer-extend')!.className.split(' ')).toContain('al-panel__action--main')
     expect(undescribedControls(one('loop-offer-backdrop')!.parentElement!)).toEqual([])
 
     await act(async () => void fireEvent.keyDown(asks, { key: 'Enter', code: 'Enter' }))

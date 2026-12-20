@@ -1055,9 +1055,9 @@ describe('the cover', () => {
     expect(chosen('style', COVER_STYLES)).toEqual(['brush'])
     expect(chosen('ground', COVER_GROUNDS)).toEqual(['plain'])
     expect(chosen('texture', COVER_TEXTURES)).toEqual(['tape'])
-    expect(button('cover-style-brush').className).toContain('al-tab--on')
-    expect(button('cover-ground-plain').className).toContain('al-cell--on')
-    expect(button('cover-style-rings').className).not.toContain('al-tab--on')
+    expect(button('cover-style-brush').className).toContain('al-panel__option--on')
+    expect(button('cover-ground-plain').className).toContain('al-panel__option--on')
+    expect(button('cover-style-rings').className).not.toContain('al-panel__option--on')
     // Each group is one choice, said so to a screen reader.
     for (const name of ['Cover style', 'Cover ground', 'Cover texture']) {
       expect(screen.getByRole('radiogroup', { name })).toBeTruthy()
@@ -1362,9 +1362,9 @@ describe('what goes up', () => {
     expect(mp3Cell.textContent).toBe('MP3')
     // The WAV goes up until the MP3 is asked for.
     expect(wavCell.getAttribute('aria-checked')).toBe('true')
-    expect(wavCell.className).toContain('al-cell--on')
+    expect(wavCell.className).toContain('al-panel__option--on')
     expect(mp3Cell.getAttribute('aria-checked')).toBe('false')
-    expect(mp3Cell.className).not.toContain('al-cell--on')
+    expect(mp3Cell.className).not.toContain('al-panel__option--on')
     expect(info('soundcloud-file-wav')).toMatch(/^Sends the exported WAV.* Chosen now\.$/)
     expect(info('soundcloud-file-mp3')).toMatch(/^Sends the exported MP3/)
     expect(info('soundcloud-file-mp3')).not.toContain('Chosen now.')

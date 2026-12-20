@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
+import { PanelAction, PanelEntry } from './panel-parts'
 import type { AccountName } from './use-account-name'
 
 interface AccountNameFieldProps {
@@ -30,7 +31,7 @@ export default function AccountNameField({ accountName, testId }: AccountNameFie
   }
 
   return (
-    <form className="al-bar flex h-5 border-b border-al-border" onSubmit={(event) => void submit(event)}>
+    <PanelEntry onSubmit={(event) => void submit(event)}>
       <input
         type="text"
         autoComplete="off"
@@ -39,7 +40,7 @@ export default function AccountNameField({ accountName, testId }: AccountNameFie
         aria-label="Your name"
         value={draft ?? kept}
         onChange={(event) => setDraft(event.target.value)}
-        className="al-field min-w-0 flex-1"
+        className="al-field"
         data-testid={testId}
         {...infoProps(
           'Your name',
@@ -49,10 +50,9 @@ export default function AccountNameField({ accountName, testId }: AccountNameFie
           ),
         )}
       />
-      <button
+      <PanelAction
         type="submit"
         disabled={!changed || accountName.busy}
-        className={`al-cell w-[60px] border-l border-r-0 ${changed && !accountName.busy ? 'al-cell--on' : ''}`}
         data-testid={`${testId}-save`}
         {...infoProps(
           'Save name',
@@ -66,7 +66,7 @@ export default function AccountNameField({ accountName, testId }: AccountNameFie
         )}
       >
         {accountName.busy ? '…' : 'Save'}
-      </button>
-    </form>
+      </PanelAction>
+    </PanelEntry>
   )
 }

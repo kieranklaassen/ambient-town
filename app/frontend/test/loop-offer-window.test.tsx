@@ -60,8 +60,8 @@ describe('The window that offers to extend the loop', () => {
     const extend = screen.getByRole('button', { name: 'Extend the loop' })
     const keep = screen.getByRole('button', { name: 'Keep the loop' })
     expect(extend.dataset.bars).toBe('23')
-    expect(extend.className.split(' ')).toContain('al-cell--on')
-    expect(keep.className.split(' ')).not.toContain('al-cell--on')
+    expect(extend.className.split(' ')).toContain('al-panel__action--main')
+    expect(keep.className.split(' ')).not.toContain('al-panel__action--main')
     // The keyboard is on the window, not on an answer: a space typed as it opens presses nothing, and Enter extends.
     const dialog = screen.getByTestId('loop-offer')
     expect(document.activeElement).toBe(dialog)
@@ -72,8 +72,9 @@ describe('The window that offers to extend the loop', () => {
     // Enter on an answer is that answer's own press, and not a second one of the lit answer.
     fireEvent.keyDown(keep, { key: 'Enter' })
     expect(onAnswer).toHaveBeenCalledTimes(1)
-    // Two rows tall, under a pointer and a finger alike.
-    expect(extend.parentElement!.className.split(' ')).toContain('h-10')
+    // The answers are a panel's foot, which the sheet makes 28 px tall under a pointer and 40 under a finger.
+    expect(extend.parentElement!.className.split(' ')).toContain('al-panel__foot')
+    expect(keep.parentElement).toBe(extend.parentElement)
   })
 
   it('gives the focus back where it was when it closes', () => {

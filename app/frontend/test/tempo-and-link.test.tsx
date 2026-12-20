@@ -209,7 +209,7 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     )
   }
 
-  const rows = () => [...screen.getByTestId('transport-link-menu-panel').children].map((row) => row.textContent)
+  const rows = () => [...screen.getByTestId('transport-link-menu-panel').querySelectorAll('li')].map((row) => row.textContent)
 
   it('is a button of its own after the Link cell, lit with it while Link is on', () => {
     renderInShell({ ...ON, peers: 1 }, menu())
@@ -251,7 +251,10 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     fireEvent.click(screen.getByTestId('transport-link-menu'))
     const sync = screen.getByTestId('link-menu-start-stop')
     const audio = screen.getByTestId('link-menu-audio')
-    expect(sync.textContent).toBe('✓Link Start Stop Sync')
+    expect(sync.textContent).toBe('Link Start Stop Sync')
+    // Each row has the tick's place, so the words are in line whether it is on or not.
+    expect([sync, audio].map((row) => row.querySelector('.al-panel__tick') !== null)).toEqual([true, true])
+    expect([sync, audio].map((row) => row.querySelector('.al-panel__tick path') !== null)).toEqual([true, false])
     expect(sync.getAttribute('aria-pressed')).toBe('true')
     expect(audio.textContent).toBe('Link Audio')
     expect(audio.getAttribute('aria-pressed')).toBe('false')
@@ -270,7 +273,7 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     renderInShell(ON, menu({ audio: 'waiting', audioError: 'No output device' }))
     fireEvent.click(screen.getByTestId('transport-link-menu'))
     const audio = screen.getByTestId('link-menu-audio')
-    expect(audio.textContent).toBe('✓Link AudioWaiting')
+    expect(audio.textContent).toBe('Link AudioWaiting')
     expect(audio.getAttribute('title')).toBe('No output device')
   })
 
@@ -424,7 +427,8 @@ describe('Link in the settings panel', () => {
   it('flips start and stop together, and stays open for the next switch', () => {
     const { onStartStopSyncChange } = renderSettings({})
     const row = screen.getByTestId('link-start-stop')
-    expect(row.textContent).toBe('Start and stop togetherOff')
+    expect(row.querySelector('.al-panel__label')?.textContent).toBe('Start and stop together')
+    expect(row.querySelector('.al-panel__says')?.textContent).toBe('Off')
     fireEvent.click(row)
     expect(onStartStopSyncChange).toHaveBeenCalledWith(true)
     expect(screen.getByTestId('settings-panel')).toBeTruthy()
@@ -433,7 +437,8 @@ describe('Link in the settings panel', () => {
   it('switches Link Audio on and off, and says whether it is sending', () => {
     const { onAudioChange } = renderSettings({ audio: 'open' })
     const row = screen.getByTestId('link-audio')
-    expect(row.textContent).toBe('Send audio to LinkSending')
+    expect(row.querySelector('.al-panel__label')?.textContent).toBe('Send audio to Link')
+    expect(row.querySelector('.al-panel__says')?.textContent).toBe('Sending')
     expect(row.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(row)
     expect(onAudioChange).toHaveBeenCalledWith(false)

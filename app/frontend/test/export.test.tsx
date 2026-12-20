@@ -631,7 +631,8 @@ describe('ExportPanel', () => {
     for (const id of ['export-page-export', 'export-page-publish', 'export-publish', 'publish-export-first']) {
       expect(screen.queryByTestId(id), id).toBeNull()
     }
-    expect(screen.queryByText('Exported')).toBeNull()
+    // Its files stand under their heading once, as they do on the export's own page.
+    expect(screen.getAllByText('Exported')).toHaveLength(1)
     expect(button('export-format-wav').getAttribute('aria-checked')).toBe('true')
     expect(button('export-run').disabled).toBe(false)
     expect(screen.getAllByTestId('export-file')).toHaveLength(2)
