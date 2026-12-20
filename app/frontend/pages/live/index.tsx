@@ -8856,7 +8856,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}
-          rows={layout.deviceRows}
+          // The rows of what the bar shows: the row of its tabs is over them.
+          rows={layout.deviceRows - layout.barTabsRows}
           fillsFoot={layout.statusRows === 0}
           open={barOpen}
           // In focus mode there is no folded row to leave: the bar goes away whole.

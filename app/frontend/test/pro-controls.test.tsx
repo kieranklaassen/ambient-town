@@ -111,6 +111,42 @@ describe('a control of a number', () => {
     expect(screen.getByTestId('meter').assignedSlot?.name).toBe('meter')
   })
 
+  it('is called by its name where the name is not drawn over it', async () => {
+    const drawnOf = async (hideLabel: boolean) => {
+      const { unmount } = render(<Fader label="Keys level" hideLabel={hideLabel} value={0} min={-60} max={6} usual={0} data-testid="level" />)
+      await drawn()
+      const host = screen.getByTestId('level')
+      const said = { name: sliderPart(host).getAttribute('aria-label'), over: host.shadowRoot!.querySelector('.head .label')!.textContent }
+      unmount()
+      return said
+    }
+    expect(await drawnOf(false)).toEqual({ name: 'Keys level', over: 'Keys level' })
+    expect(await drawnOf(true)).toEqual({ name: 'Keys level', over: '' })
+  })
+
+  it('reads a pan by its side and how far, whatever number is its far right', async () => {
+    const reads = async (value: number, range: number | undefined) => {
+      const { unmount } = render(
+        <Knob label="Pan" value={value} min={-(range ?? 50)} max={range ?? 50} usual={0} unit="pan" panRange={range} taper="linear" data-testid="pan" />,
+      )
+      await drawn()
+      const text = sliderPart(screen.getByTestId('pan')).getAttribute('aria-valuetext')
+      unmount()
+      return text
+    }
+    expect([await reads(-0.36, 1), await reads(0, 1), await reads(1, 1)]).toEqual(['L 36', 'C', 'R 100'])
+    // As the library has it where nothing is said of its range.
+    expect(await reads(20, undefined)).toBe('R 20')
+  })
+
+  it('stands at whole steps alone where it is told to', async () => {
+    const done = vi.fn()
+    render(<Knob label="Speed" whole value={50} min={0} max={100} step={25} usual={50} unit="%" taper="linear" data-testid="speed" onDone={done} />)
+    await drawn()
+    await handSets(screen.getByTestId('speed'), 70)
+    expect(done.mock.calls).toEqual([[75]])
+  })
+
   it('can be picked for a key or a controller by the element itself', async () => {
     render(<Knob label="Pan" value={0} min={-1} max={1} usual={0} data-testid="mixer-strip-7-pan" />)
     await drawn()

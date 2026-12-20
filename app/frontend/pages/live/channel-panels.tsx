@@ -21,8 +21,15 @@ import { Keycap, cursorStep, pickerPlace, type PickerPlace } from './picker'
 // is about, takes the keys while it is open, and closes on Escape or a press
 // outside it.
 
-/** One row of the module. */
-const ROW_PX = 20
+/**
+ * How high the parts of a panel are, as the bar's sheet draws them
+ * (`pro/look/bar.css`): the line at the head, the note under it, a row, and
+ * the room under the last one with the edge round it all.
+ */
+const HEAD_PX = 32
+const NOTE_PX = 22
+const ROW_PX = 28
+const FOOT_PX = 8
 const PANEL_WIDTH = 300
 
 /** How many effects of a chain a row names before it counts the rest. */
@@ -43,8 +50,10 @@ interface ChannelPanelProps {
   /** The strip's name: the panel opens over it, and the focus goes back to it. */
   anchor: HTMLElement | null
   label: string
-  /** How many rows of the module it holds. */
+  /** How many rows it holds under its head. */
   rows: number
+  /** A note stands between the head and the rows. */
+  noted?: boolean
   onClose: () => void
   /** Where the focus goes when the panel does, when not back to the anchor. */
   returnTo?: () => HTMLElement | null
@@ -58,11 +67,10 @@ function rowsOf(panel: HTMLElement): HTMLElement[] {
   return [...panel.querySelectorAll<HTMLElement>('button[data-row]:not(:disabled)')]
 }
 
-function ChannelPanel({ anchor, label, rows, onClose, returnTo, testId, info, children }: ChannelPanelProps) {
+function ChannelPanel({ anchor, label, rows, noted = false, onClose, returnTo, testId, info, children }: ChannelPanelProps) {
   const panelRef = useRef<HTMLDivElement | null>(null)
   const [place, setPlace] = useState<(PickerPlace & { host: HTMLElement }) | null>(null)
-  // A rule along the top, as every picker has.
-  const height = rows * ROW_PX + 1
+  const height = HEAD_PX + (noted ? NOTE_PX : 0) + rows * ROW_PX + FOOT_PX
 
   useLayoutEffect(() => {
     if (!anchor) {
@@ -265,7 +273,7 @@ export function MergeAskPanel({
     >
       <Dot colour={side.colour} />
       <span className="al-channel-panel__sound">{side.name}</span>
-      <span className="al-strip__plates al-channel-panel__plates" aria-hidden="true">
+      <span className="al-channel-panel__plates" aria-hidden="true">
         {side.plates.map((plate, index) => (
           <i key={index} style={plate ? { background: plate } : undefined} />
         ))}
@@ -279,7 +287,8 @@ export function MergeAskPanel({
     <ChannelPanel
       anchor={anchor}
       label={`Merge ${from.name} into ${into.name}`}
-      rows={4}
+      rows={2}
+      noted
       onClose={onClose}
       testId="merge-ask"
       info={infoProps(
@@ -335,7 +344,7 @@ export function CarriedPanel({
     <ChannelPanel
       anchor={anchor}
       label={`Sounds merged into ${name}`}
-      rows={1 + sounds.length + (several ? 1 : 0)}
+      rows={sounds.length + (several ? 1 : 0)}
       onClose={onClose}
       returnTo={() => (split.current ? nameAnchor : null)}
       testId="merged-sounds"

@@ -261,10 +261,11 @@ export function OtherKnobMenu() {
     const onContextMenu = (event: MouseEvent) => {
       // Answered already: a chain of effects opened its own menu, or an open menu took the press.
       if (event.defaultPrevented || !(event.target instanceof Element)) return
-      const knob = event.target.closest<HTMLElement>('.lm-knob')
+      // Pro UI's knob keeps its parts to itself: what is pressed in it is seen as a press on the whole.
+      const knob = event.target.closest<HTMLElement>('.lm-knob, pro-knob')
       if (!knob) return
       event.preventDefault()
-      const name = knob.querySelector('[role="slider"]')?.getAttribute('aria-label') || 'This knob'
+      const name = (knob.shadowRoot ?? knob).querySelector('[role="slider"]')?.getAttribute('aria-label') || 'This knob'
       setMenu({ ...menuAt(event, knob), name })
     }
     document.addEventListener('contextmenu', onContextMenu)

@@ -135,7 +135,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
   return (
     <DeviceFrame
       title="Record"
-      actions={<span className="al-ways__says">Seven ways to catch what you play</span>}
+      actions={<span className="al-recway__says">Seven ways to catch what you play</span>}
       info={infoText(
         'Ways of recording that give something back, beside the input they listen to. Each row is one way; a press goes into it, and Record at the head of its controls comes back to the list.',
         'What a way makes is kept with its own Keep, as a take with its stroke on the field.',
@@ -197,7 +197,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
             {RECORD_BODIES[mode]({ enabled, instrument, record })}
           </>
         ) : (
-          <div className="al-ways" role="group" aria-label="Way of recording" data-testid="record-modes">
+          <div className="al-recway__list" role="group" aria-label="Way of recording" data-testid="record-modes">
             {RECORD_MODES.map((one) => {
               const state = RECORD_STATES[one.id](record)
               return (

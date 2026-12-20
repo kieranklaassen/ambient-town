@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const bar = readFileSync(join(here, '../pro/look/bar.css'), 'utf8')
 const section = css.slice(css.indexOf('/* --- Small mends after the join (round three) --- */'))
 
 /** The declarations of the rule with this selector, in the section. */
@@ -15,12 +16,17 @@ function rule(selector: string): string {
 
 describe('what a finger presses, mended at the end of the stylesheet', () => {
   it("gives the Mic strip's switch a press a finger tall under a finger only, and moves nothing of the strip", () => {
-    const coarse = section.slice(section.indexOf('@media (pointer: coarse) {'), section.indexOf('Record under a finger'))
-    expect(coarse).toContain('.al-mix .al-strip > .al-strip__note:has(> .lm-tick) {\n    position: relative;')
-    // 20 px of the name over the row, the row's 19 and the line under it: 40 px.
-    expect(coarse).toMatch(/\.al-mix \.al-strip > \.al-strip__note > \.lm-tick::after \{[^}]*inset: -20px 0 -1px;/)
-    // The press is laid over the strip: no rule there gives the switch or its row a size.
-    expect(coarse).not.toMatch(/block-size|padding|margin/)
+    const press = '.workstation-shell.sg-grid .al-strip__head .lm-tick::after {'
+    const coarse = bar.slice(bar.indexOf('@media (pointer: coarse) {'), bar.indexOf('As narrow as a phone'))
+    // The bar's sheet has it once, under a finger.
+    expect(bar.split(press)).toHaveLength(2)
+    const at = coarse.indexOf(press)
+    expect(at).toBeGreaterThan(0)
+    // 8 px of the head over the switch, its own 20 and the head's 12 under it: 40 px.
+    expect(coarse.slice(at, coarse.indexOf('}', at))).toContain('inset: -8px -4px -12px;')
+    // The press is laid over the head: it is held to the switch, and no rule there gives the switch or its head a size.
+    expect(coarse).toMatch(/\.al-strip__head \.lm-tick,[^{]*\{\s*position: relative;\s*\}/)
+    expect(coarse).not.toMatch(/\.al-strip__head[^{]*\{[^}]*(?:block-size|padding|margin)/)
   })
 
   it("makes a row of Sing's with a fader a finger tall, and the fader's track pressed anywhere in it", () => {
