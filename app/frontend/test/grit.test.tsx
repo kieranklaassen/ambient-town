@@ -22,11 +22,13 @@ describe('Grit', () => {
     }
   })
 
-  it('lies over the shell as a still picture that nothing can press or read', () => {
-    render(<Grit scheme="paper" />)
+  it('lies over the field as a still picture that nothing can press or read', () => {
+    render(<Grit scheme="paper" topPx={40} />)
     const grit = screen.getByTestId('grit')
     expect(grit.getAttribute('aria-hidden')).toBe('true')
     expect(grit.dataset.scheme).toBe('paper')
+    // It begins where the field does: the ruler and the markers over it are read, and stay clear.
+    expect(grit.style.insetBlockStart || grit.style.getPropertyValue('inset-block-start')).toBe('40px')
     const layers = [...grit.querySelectorAll('i')]
     expect(layers).toHaveLength(2)
     for (const layer of layers) {

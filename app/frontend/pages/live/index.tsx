@@ -287,9 +287,8 @@ import { usePeaksOfPiece } from './peak-holds'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
-import Grit from './grit'
 import { plateLookDrawn, readStoredPlateLook, storePlateLook } from './plate-look'
-import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
+import { isLightScheme, readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
   clampZoom,
@@ -525,6 +524,7 @@ import { EverySignIn } from './every-sign-in'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
 import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import '../../pro/look/index.css'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -6469,7 +6469,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     previewVolumeDb: previewVolume,
     computerKeys,
     // The rows of the bar's view: across a narrow shell the bar's side is a row of its own over them.
-    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barSideRows },
+    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barTabsRows },
     stripView,
     mixer: mixerShown,
     agentPane,
@@ -7873,6 +7873,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
         style={{ '--al-row-count': layout.rowCount, '--al-shell-spare': `${footSparePx}px` } as CSSProperties}
         data-lm-theme={scheme}
+        data-pro-scheme={isLightScheme(scheme) ? 'own-light' : 'own'}
+        // The keys written on a control are read there. The page's own table is what presses them (`keymap.ts`).
+        data-pro-keys="shown"
+        // Under a finger the page has sizes of its own (docs/small-screens.md).
+        data-pro-size="mouse"
         data-bottom-bar={bottomBarShows ? '' : undefined}
       >
         <Head title="Ambient Town" />
@@ -8654,6 +8659,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             />
           }
           visuals={timelineVisuals}
+          scheme={scheme}
           markers={{
             list: markers,
             selectedId: selectedMarker?.id ?? null,
@@ -9311,7 +9317,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onClose={() => setSampleMenu(null)}
           />
         )}
-        <Grit scheme={scheme} />
       </main>
       </EverySignIn>
       </SwitchedOffContext>

@@ -1,0 +1,98 @@
+# The look of the page: Pro UI round a painting
+
+The field is the painting: its strokes, its grain, its light, the pedals and
+the visuals. Everything round it (the bars, the browser, the mixer, the
+panels, the menus) is a calm flat frame that is read at once. The frame is
+drawn to the measures of Pro UI (`@kieranklaassen/live-mix/pro-ui`), whose
+colours come from the scheme that is picked.
+
+- **Tokens**: `app/frontend/pro/tokens.css`. `--pro-*` for every colour, size
+  and face, worked out on the shell from the scheme's `--lm-*`. No scheme is
+  written down twice.
+- **The look**: `app/frontend/pro/look/`, one sheet for what is shared
+  (`base.css`) and one for each surface (`top`, `tools`, `browser`, `bar`,
+  `panels`, `over`). They come after `application.css` and read tokens alone.
+- **The elements**: `app/frontend/pro/`, thin React wrappers round Pro UI's
+  slider, knob and fader (`numbers.tsx`).
+- **A bar of one row**: `app/frontend/pro/bar-row.tsx`, with More at its end.
+
+## The measures
+
+| Thing | Measure |
+| --- | --- |
+| A bar (top, tools, the browser's tabs, the bottom bar's tabs) | 40 px, one hairline under it, 8 px at its ends, 16 px between groups, 8 px inside one |
+| A control in a bar or a panel | 24 px high, radius 3; quiet until the pointer is on it, or an edge of 1 px where it holds a value |
+| The one main button (Export, a dialog's answer) | 28 px high, filled |
+| A joined group (the transport, the tools, a segment) | one edge round all of it, hairlines between, the chosen one filled |
+| A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
+| A row of a panel | its name at the left, 12 px and muted, its control at the right, 32 px from row to row |
+| A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
+| Find | a field of 40 px, rows of 28 |
+| The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
+| The time | 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
+| Type | 13 what is read and pressed, 12 a name beside a control and a figure, 11 a hint, a unit, a count and a key, 18 a title, 22 the time |
+
+Nothing in the frame is under 11 px. The plates of effects and instruments,
+the perform deck and the hand keep their own sizes. A window's cell is still
+20 px: a bar is two of them.
+
+## How a thing is on
+
+| State | Look | Where |
+| --- | --- | --- |
+| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the strip in hand, Loop in the transport |
+| A switch that is on | the accent's soft ground, words in `--al-on-soft` | Play on click, Info, Follow, Computer keys, Browser, Agent |
+| A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar, Settings |
+| Its panel is open | lifted (`--pro-raised`) | File, Export, a list's button |
+| Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
+| Under the pointer | `--pro-quiet-over`, or a lighter edge where there is one | everything pressed |
+| Off | words in `--pro-off`, whole and not faded | everything pressed |
+| Something is on behind More | a dot of the accent on More | the two bars |
+| Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
+
+The accent fills nothing else. A sound's own colour is on its glyph, its
+stroke, its tab, the top of its strip and the wave of its preview.
+
+`pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
+under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, and two of
+the four fills that are too near each other to be told apart.
+
+## What is an element of Pro UI, and what is not
+
+A slider, a knob and a fader in the frame are Pro UI's elements. They bring
+Shift for fine, a double click for the usual value, a number that can be
+typed, and arrows. The wrappers keep what the page needs of them: React owns
+the value, one gesture is one step of undo, the test id, the info entry and
+the key and MIDI mapping are on the host, and the keyboard goes back to the
+page when the pointer lets go (so Space plays, and the tools' keys work).
+
+A button, a tab, a segment, a row of a list, a menu and a strip stay the
+page's own, in the light DOM, drawn from the same tokens. Pro UI's keep their
+parts in a shadow root, where one part's test id, info entry and mapping
+cannot be reached. A number that is typed, a list to choose from, the search
+fields, the time and the meters stay as they were too: they hold more of the
+page's own (a hint beside each value, the piece's own keys, the engine's
+frames) than an element would give.
+
+What asks "is this a control?" knows the elements (`app/frontend/pro/inner.ts`):
+the keys (`keymap.ts`), the walk of the arrows, and `undescribedControls` in
+the tests.
+
+## A bar that does not fit
+
+A bar is one row at every width. Each cell that may go carries a rank
+(`data-rank`, 1 goes first), and the row works out how many ranks have to go.
+What went is behind More at the row's end: a press lets those cells down on a
+second line over what is under the bar, and nothing moves. Every control is
+drawn once, so its test id and its mapping are the same wherever it stands.
+
+What never goes: in the top bar Play, Stop, Loop, Record, the time, Agent and
+Export; in the tools' row the tools, the name of what is in hand with its Size
+and Level, and Delete.
+
+## What was checked, and where
+
+See the end of this page's plan,
+[2026-12-20-2150](plans/2026-12-20-2150-feat-pro-ui-in-the-app-plan.md), for what
+was measured before. What was checked of the finished page is written here
+with the change that proves it.

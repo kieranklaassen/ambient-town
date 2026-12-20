@@ -245,12 +245,12 @@ describe('the room the transport measures off the bar', () => {
     const { measure } = renderRoomBar(oneRow(560))
     expect(measure()).toBe('wide')
     // The right half on a second row, and no room that would have it back: the first row's room stays the transport's.
-    const endUnder: Measures = { bar: { width: 900, height: 40 }, notes: { width: 200, top: 0 }, end: { width: 700, top: 20 } }
+    const endUnder: Measures = { bar: { width: 900, height: 80 }, notes: { width: 200, top: 0 }, end: { width: 700, top: 40 } }
     expect(measure(endUnder)).toBe('wide')
     // Giving up the names would have the right half back in the row: they go.
-    expect(measure({ ...endUnder, notes: { width: 380, top: 0 }, end: { width: 500, top: 20 } })).toBe('mid')
+    expect(measure({ ...endUnder, notes: { width: 380, top: 0 }, end: { width: 500, top: 40 } })).toBe('mid')
     // The notes under the transport: its own row has wrapped, and the room below is tried.
-    expect(measure({ ...endUnder, notes: { width: 900, top: 20 }, end: { width: 700, top: 40 } })).toBe('tight')
+    expect(measure({ ...endUnder, notes: { width: 900, top: 40 }, end: { width: 700, top: 80 } })).toBe('tight')
   })
 
   it('measures afresh when the bar is shown again', () => {

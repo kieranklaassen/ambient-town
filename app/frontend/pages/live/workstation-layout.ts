@@ -14,35 +14,38 @@ export const MIN_BROWSER_PANE_COLS = 11
 export const MIN_TIMELINE_COLS = 12
 export const MIN_AGENT_COLS = 12
 export const MIN_DEVICE_ROWS = 2
-export const MIN_TIMELINE_ROWS = 6
+/** The least rows of the field's pane: two for its tools, one for the ruler, one for the markers, and three to paint on. */
+export const MIN_TIMELINE_ROWS = 7
 /**
  * In focus mode the field's pane holds the bar on its foot as well (the hand
  * or the perform bar, up to two rows of two cells): the mixer brought up
  * under it leaves the pane this many rows.
  */
-export const MIN_FOCUS_ROWS = MIN_TIMELINE_ROWS + 4
+export const MIN_FOCUS_ROWS = 10
 
 /**
  * A shell fewer cells across than this is narrow (a phone held upright, an
  * iPad sharing its screen): the browser is a drawer over the field, the info
  * view a strip above the bottom bar, the top bar one row with a menu, and
- * the bottom bar starts folded to one row.
+ * the bottom bar starts folded to its tabs.
  */
 export const NARROW_COLS = 36
 /**
  * A shell fewer rows down than this is short (a phone on its side): the top
- * bar is one row with a menu, and the bottom bar starts folded to one row.
+ * bar is one row with a menu, and the bottom bar starts folded to its tabs.
  */
 export const SHORT_ROWS = 28
-/** The bottom bar folded away: its one row says what it holds and opens it. */
-export const FOLDED_DEVICE_ROWS = 1
 /**
- * Across a narrow shell the open bar's side (where you are, the way back,
- * the fold) lies in a row of its own on top of the view. The bar is that row
- * taller there, so the view keeps the rows it was given: a device is as tall
- * on a phone as anywhere.
+ * The bottom bar opens with a row of tabs over the view, 40 px as the other
+ * bars are. The bar is those two rows taller than the view it was given, so
+ * a view keeps its rows whatever stands over it.
  */
-export const BAR_SIDE_ROWS = 1
+export const BAR_TABS_ROWS = 2
+/** Folded away the bar is its tabs alone: they say what it holds, and a press on one opens it. */
+export const FOLDED_BAR_ROWS = BAR_TABS_ROWS
+/** The perform deck has a head of its own and no tabs over it: one row across a narrow shell, and one row folded. */
+export const NARROW_DECK_ROWS = 1
+export const FOLDED_DECK_ROWS = 1
 /** The info view as a strip: its title row and three lines of text. */
 export const INFO_STRIP_ROWS = 4
 /** The browser as a drawer is at most this wide, */
@@ -58,16 +61,17 @@ export interface WorkstationSize {
 
 export interface WorkstationPaneIntent {
   browserCols: number
+  /** The rows asked for the bottom bar's view; its tabs' rows come on top of them. */
   deviceRows: number
+  /** The perform deck stands in the bottom bar's place, with a head of its own and no tabs. Absent means it does not. */
+  deck?: boolean
   /** The width asked for the agent pane while it is docked and open; absent or 0 when it is not. */
   agentCols?: number
   /** Whether the info view shows in the bottom left corner; absent means it does not. */
   infoView?: boolean
-  /** The rows the top bar's cells wrap onto at this width; absent means one. */
-  headerRows?: number
   /** Whether the browser shows: a pane beside the field, or a drawer over it in a narrow shell. Absent means it does. */
   browser?: boolean
-  /** Whether the bottom bar is open; folded, it is one row. Absent means it is open. */
+  /** Whether the bottom bar is open; folded, it is its tabs. Absent means it is open. */
   barOpen?: boolean
   /** Focus mode: the field has the whole shell, and every bar and pane round it is put away. Absent means it is off. */
   focus?: boolean
@@ -111,11 +115,11 @@ export interface WorkstationLayout {
   deviceStart: number
   deviceRows: number
   /**
-   * The rows of the open bar that its side takes across a narrow shell: the
-   * view under it has `deviceRows - barSideRows`. 0 where the side stands at
-   * the bar's left, and while the bar is folded.
+   * The rows of the open bar that its tabs take: the view under them has
+   * `deviceRows - barTabsRows`. 0 under the perform deck on a wide shell, and
+   * while the bar is folded.
    */
-  barSideRows: number
+  barTabsRows: number
   /**
    * The info view's width: it sits under the browser, at the left of the
    * bottom bar, which starts right after it. 0 while it is hidden.
@@ -141,7 +145,7 @@ export interface WorkstationLayout {
   menuBar: boolean
   /** As a drawer the browser takes no columns from the field: `browserCols` is the drawer's width. */
   browser: BrowserPlace
-  /** The bottom bar is open; folded, `deviceRows` is its one row. */
+  /** The bottom bar is open; folded, `deviceRows` is its tabs' rows. */
   barOpen: boolean
   /**
    * The info view as a strip across a narrow shell, right above the bottom
@@ -160,21 +164,21 @@ export interface WorkstationLayout {
 
 /** Fallback used before the shell is measured (SSR / first layout). */
 export const FALLBACK_LAYOUT: WorkstationLayout = {
-  headerRows: 1,
+  headerRows: 2,
   statusRows: 1,
   statusStart: 30,
-  browserCols: 12,
-  timelineCol: 13,
-  timelineCols: 36,
+  browserCols: 14,
+  timelineCol: 15,
+  timelineCols: 34,
   agentCols: 0,
-  contentStart: 2,
-  contentRows: 21,
+  contentStart: 3,
+  contentRows: 20,
   deviceStart: 23,
   deviceRows: 7,
-  barSideRows: 0,
+  barTabsRows: 2,
   infoCols: 0,
   infoCornerRows: 0,
-  browserRows: 21,
+  browserRows: 20,
   colCount: 48,
   rowCount: 30,
   narrow: false,
@@ -186,19 +190,19 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   focus: false,
 }
 
-/** The header is one row of the module. */
-export const HEADER_ROWS = 1
-/** So is the status bar at the foot, where the shell has one. */
+/** A row of the top bar is two rows of the module, 40 px, and one such row is the least it has. */
+export const HEADER_ROWS = 2
+/** On a small screen the top bar is a menu's one row, and the field has the rest. */
+export const MENU_BAR_ROWS = 1
+/** The status bar at the foot is one row, where the shell has one. */
 export const STATUS_ROWS = 1
 
 /** The rows the status bar takes on this kind of screen: none on a small one, where the top bar's menu holds its cells. */
 export function statusRowsFor(form: WorkstationForm): number {
   return form.narrow || form.short ? 0 : STATUS_ROWS
 }
-/** The most rows the top bar takes from the field, however narrow the window. */
-export const MAX_HEADER_ROWS = 4
-/** Six columns of the module: room for a sample's swatch, icon, name and length. */
-export const DEFAULT_BROWSER_COLS = 12
+/** Seven columns of the module: room for a sample's glyph, its name in the size of what is read, and its length. */
+export const DEFAULT_BROWSER_COLS = 14
 /**
  * Fifteen rows: the least a chain's effects stand upright in, as pedals on a board, each 300 px high as the kit
  * draws it (`upright-plates.ts`). It is the least a taller view gives way to in a low window, not what a chain
@@ -217,7 +221,7 @@ export type StripView = (typeof STRIP_VIEWS)[number]
 export type BarView = Exclude<StripView, 'perform'>
 
 export const DEFAULT_STRIP_VIEW: BarView = 'mix'
-/** Eighteen rows: the seven one-row lines of a mixer strip around a fader eleven rows long. */
+/** Eighteen rows of view under the tabs: the lines of a mixer strip around a long fader. */
 export const DEFAULT_MIX_ROWS = 18
 /** A head row, a row of labels, and eighteen for the blocks: four rows of scene pads four cells tall, six of sounds and cues (`perform-size.ts`). */
 export const DEFAULT_PERFORM_ROWS = 20
@@ -231,14 +235,16 @@ export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
   perform: DEFAULT_PERFORM_ROWS,
 }
 /**
- * A view gives way in a low window: until its divider is dragged it has at
- * most 44% of the shell's rows (all twenty of the perform deck from a window
- * 900 px high, eighteen at 800, seventeen at 768; the chain and the mix their
- * eighteen from 800), and never fewer than the fifteen a chain's effects
- * stand upright in, so the field and the browser's lists
- * keep the rest. A shell not measured yet (no rows) gives the view its own.
+ * A view gives way in a low window. Until its divider is dragged the bar, its
+ * tabs with it, has at most two fifths of the shell's rows: the view has its
+ * eighteen from a window 1000 px high and sixteen at 900. The perform deck, which has
+ * no tabs over it, has at most 44% (all twenty of its rows from 900 px,
+ * eighteen at 800). Neither goes under the fifteen a chain's effects stand upright
+ * in, so the field and the browser's lists keep the rest. A shell not
+ * measured yet (no rows) gives the view its own.
  */
-export const DEFAULT_BAR_SHARE = 0.44
+export const DEFAULT_BAR_SHARE = 0.4
+export const DEFAULT_DECK_SHARE = 0.44
 /** Whose height a view has: the chain and the mix share the bar's, the perform deck keeps its own. */
 export type BarHeight = 'bar' | 'perform'
 export function barHeightOf(view: StripView): BarHeight {
@@ -247,17 +253,21 @@ export function barHeightOf(view: StripView): BarHeight {
 export function defaultViewRows(view: StripView, rowCount: number): number {
   const own = DEFAULT_VIEW_ROWS[view]
   if (rowCount <= 0) return own
-  return Math.min(own, Math.max(DEFAULT_DEVICE_ROWS, Math.round(rowCount * DEFAULT_BAR_SHARE)))
+  const room =
+    view === 'perform'
+      ? Math.round(rowCount * DEFAULT_DECK_SHARE)
+      : Math.round(rowCount * DEFAULT_BAR_SHARE) - BAR_TABS_ROWS
+  return Math.min(own, Math.max(DEFAULT_DEVICE_ROWS, room))
 }
 /** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
-export const LOW_BROWSER_ROWS = 24
+export const LOW_BROWSER_ROWS = 25
 /**
  * A browser of fewer rows than this folds the head of its lists (`al-browser--folds`): the groups stand closer, the
  * kinds are one line that scrolls, and Make a new sound gives up its sentence and, under Factory, waits behind a
- * press. It is every pane but a very tall one: unfolded, the head leaves a pane of 52 rows the thirty rows of
- * sounds a window 1080 high has with it folded.
+ * press. It is every pane but a very tall one: unfolded, the head leaves a pane of 53 rows about as many rows of
+ * sounds as a window 1080 high has with it folded.
  */
-export const FOLDED_HEAD_ROWS = 52
+export const FOLDED_HEAD_ROWS = 53
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 
 export function isStripView(value: unknown): value is StripView {
@@ -426,6 +436,12 @@ function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
   return { ...fallback, agentCols, timelineCols: fallback.timelineCols - agentCols }
 }
 
+/** The rows that stand over the bar's view while it is open: its tabs, or, for the perform deck, the row its head takes across a narrow shell. */
+export function rowsOverView(deck: boolean, narrow: boolean): number {
+  if (!deck) return BAR_TABS_ROWS
+  return narrow ? NARROW_DECK_ROWS : 0
+}
+
 /** The rows asked for the mixer in focus mode: none while it is away. */
 function mixerRows(intent: WorkstationPaneIntent): number {
   return intent.focusMixer ? intent.deviceRows : 0
@@ -443,9 +459,9 @@ function mixerRows(intent: WorkstationPaneIntent): number {
  */
 function focusLayout(colCount: number, rowCount: number, form: WorkstationForm, barRows = 0): WorkstationLayout {
   const maxDeviceRows = rowCount - MIN_FOCUS_ROWS
-  const barOpen = barRows > 0 && maxDeviceRows >= MIN_DEVICE_ROWS
-  const barSideRows = barOpen && form.narrow ? BAR_SIDE_ROWS : 0
-  const deviceRows = barOpen ? clamp(barRows + barSideRows, MIN_DEVICE_ROWS, maxDeviceRows) : 0
+  const barOpen = barRows > 0 && maxDeviceRows >= MIN_DEVICE_ROWS + BAR_TABS_ROWS
+  const barTabsRows = barOpen ? BAR_TABS_ROWS : 0
+  const deviceRows = barOpen ? clamp(barRows + barTabsRows, MIN_DEVICE_ROWS + BAR_TABS_ROWS, maxDeviceRows) : 0
   const contentRows = rowCount - deviceRows
   return {
     headerRows: 0,
@@ -459,7 +475,7 @@ function focusLayout(colCount: number, rowCount: number, form: WorkstationForm, 
     contentRows,
     deviceStart: contentRows + 1,
     deviceRows,
-    barSideRows,
+    barTabsRows,
     infoCols: 0,
     infoCornerRows: 0,
     browserRows: contentRows,
@@ -496,9 +512,9 @@ export function workstationForm(size: WorkstationSize): WorkstationForm {
  * Header + content + devices + status bar always consume every complete row in the viewport.
  *
  * A narrow or a short shell (a phone, an iPad sharing its screen) keeps the
- * field in the middle and gives it the room: the top bar is one row with a
+ * field in the middle and gives it the room: the top bar is one cell high with a
  * menu, the browser is a drawer over the field, the info view a strip, and
- * the bottom bar folds to one row.
+ * the bottom bar folds to its tabs.
  *
  * In focus mode the field is the whole shell, on any screen, bar the mixer
  * while it is brought up under it.
@@ -517,12 +533,12 @@ export function layoutWorkstation(
     return rowCount >= 1 ? focusLayout(colCount, rowCount, { narrow, short }, mixerRows(intent)) : fallbackLayout(intent)
   }
   const menuBar = narrow || short
-  // The top bar is as many rows as its cells wrap onto. A shell with rows to spare for that is never short.
-  const headerRows = menuBar
-    ? HEADER_ROWS
-    : clamp(Math.round(intent.headerRows ?? HEADER_ROWS), HEADER_ROWS, MAX_HEADER_ROWS)
+  // What has no room in a wide shell's bar is behind More (`pro/bar-row.tsx`): it is one row of its own whatever it holds.
+  const headerRows = menuBar ? MENU_BAR_ROWS : HEADER_ROWS
   const statusRows = statusRowsFor({ narrow, short })
-  if (rowCount < headerRows + MIN_TIMELINE_ROWS + FOLDED_DEVICE_ROWS + statusRows) return fallbackLayout(intent)
+  const deck = intent.deck ?? false
+  const foldedRows = deck ? FOLDED_DECK_ROWS : FOLDED_BAR_ROWS
+  if (rowCount < headerRows + MIN_TIMELINE_ROWS + foldedRows + statusRows) return fallbackLayout(intent)
 
   const shown = intent.browser ?? true
   const browser: BrowserPlace = !shown ? 'hidden' : narrow ? 'drawer' : 'pane'
@@ -540,16 +556,17 @@ export function layoutWorkstation(
     : 0
 
   // In a narrow shell the info view is a strip above the bottom bar, where there are rows for it.
-  const stripFits = rowCount - headerRows - statusRows - FOLDED_DEVICE_ROWS - MIN_TIMELINE_ROWS >= INFO_STRIP_ROWS
+  const stripFits = rowCount - headerRows - statusRows - foldedRows - MIN_TIMELINE_ROWS >= INFO_STRIP_ROWS
   const infoRows = intent.infoView && narrow && stripFits ? INFO_STRIP_ROWS : 0
 
   // The bar is open only where the field keeps its least over it.
   const maxDeviceRows = rowCount - headerRows - statusRows - infoRows - MIN_TIMELINE_ROWS
-  const barOpen = (intent.barOpen ?? true) && maxDeviceRows >= MIN_DEVICE_ROWS
-  const barSideRows = barOpen && narrow ? BAR_SIDE_ROWS : 0
+  const overView = rowsOverView(deck, narrow)
+  const barOpen = (intent.barOpen ?? true) && maxDeviceRows >= MIN_DEVICE_ROWS + overView
+  const barTabsRows = barOpen ? overView : 0
   const deviceRows = barOpen
-    ? clamp(intent.deviceRows + barSideRows, MIN_DEVICE_ROWS, maxDeviceRows)
-    : FOLDED_DEVICE_ROWS
+    ? clamp(intent.deviceRows + overView, MIN_DEVICE_ROWS + overView, maxDeviceRows)
+    : foldedRows
 
   const contentStart = headerRows + 1
   const contentRows = rowCount - headerRows - statusRows - infoRows - deviceRows
@@ -575,7 +592,7 @@ export function layoutWorkstation(
     contentRows,
     deviceStart,
     deviceRows,
-    barSideRows,
+    barTabsRows,
     infoCols,
     infoCornerRows,
     browserRows,

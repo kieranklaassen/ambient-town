@@ -15,8 +15,9 @@ import PaneSplitter from '@/pages/live/pane-splitter'
 import { useWorkstationPanes, type WorkstationPanes } from '@/pages/live/use-workstation-panes'
 import {
   AGENT_PANE_STORAGE_KEY,
-  BAR_SIDE_ROWS,
+  BAR_TABS_ROWS,
   DEFAULT_AGENT_COLS,
+  DEFAULT_BROWSER_COLS,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
   DEFAULT_PERFORM_ROWS,
@@ -200,14 +201,14 @@ describe('the bottom bar’s view and its height', () => {
       shell.panes.setStripView('mix')
       shell.panes.setPanes({ deviceRows: 14 })
     })
-    expect(shell.rows).toBe(14)
+    expect(shell.rows).toBe(14 + BAR_TABS_ROWS)
     act(() => shell.panes.setStripView('chain'))
-    expect(shell.rows).toBe(14)
+    expect(shell.rows).toBe(14 + BAR_TABS_ROWS)
     act(() => shell.panes.setPanes({ deviceRows: 5, browserCols: 20 }))
-    expect(shell.rows).toBe(5)
+    expect(shell.rows).toBe(5 + BAR_TABS_ROWS)
     expect(shell.panes.layout.browserCols).toBe(20)
     act(() => shell.panes.setStripView('mix'))
-    expect(shell.rows).toBe(5)
+    expect(shell.rows).toBe(5 + BAR_TABS_ROWS)
     // Asked for on the perform deck, the rows are the deck's and the other two keep theirs.
     act(() => {
       shell.panes.setStripView('perform')
@@ -215,7 +216,7 @@ describe('the bottom bar’s view and its height', () => {
     })
     expect(shell.rows).toBe(11)
     act(() => shell.panes.setStripView('chain'))
-    expect(shell.rows).toBe(5)
+    expect(shell.rows).toBe(5 + BAR_TABS_ROWS)
     act(() => shell.panes.setStripView('perform'))
     expect(shell.rows).toBe(11)
   })
@@ -225,7 +226,7 @@ describe('the bottom bar’s view and its height', () => {
     act(() => shell.panes.setStripView('mix'))
     act(() => shell.panes.setPanes({ deviceRows: 400 }))
     // 45 rows of window, less the header, the status bar and the least the timeline keeps.
-    expect(shell.rows).toBe(37)
+    expect(shell.rows).toBe(35)
   })
 
   it('keeps the picked view in storage and comes back to it', () => {
@@ -336,20 +337,20 @@ describe('the bottom bar in a narrow shell', () => {
     })
   })
 
-  it('is a row taller than its view, and keeps the view’s rows when its divider is dragged', () => {
+  it('is its tabs taller than its view, and keeps the view’s rows when its divider is dragged', () => {
     onAPhone()
     const shell = mount()
     expect(shell.panes.layout.narrow).toBe(true)
-    // A phone starts with the bar folded: opened, the chain has the rows the mix has in a window 37 rows high, sixteen, under the side's row.
+    // A phone starts with the bar folded: opened, the chain has the rows the mix has in a window 37 rows high, fifteen, under the tabs.
     act(() => {
       shell.panes.setBarOpen(true)
       shell.panes.setStripView('chain')
     })
-    expect(shell.rows).toBe(16 + BAR_SIDE_ROWS)
-    expect(defaultViewRows('chain', 37)).toBe(16)
-    expect(defaultViewRows('mix', 37)).toBe(16)
+    expect(shell.rows).toBe(15 + BAR_TABS_ROWS)
+    expect(defaultViewRows('chain', 37)).toBe(15)
+    expect(defaultViewRows('mix', 37)).toBe(15)
 
-    // Dragged to ten rows the bar is ten rows, nine of them the view's.
+    // Dragged to ten rows the bar is ten rows, eight of them the view's.
     const dragTo = (rows: number) => {
       const divider = screen.getByTestId('pane-splitter-devices')
       const at = { pointerId: 1, clientY: PHONE.height - rows * 20 }
@@ -359,11 +360,11 @@ describe('the bottom bar in a narrow shell', () => {
     }
     dragTo(10)
     expect(shell.rows).toBe(10)
-    expect(shell.rows - shell.panes.layout.barSideRows).toBe(9)
+    expect(shell.rows - shell.panes.layout.barTabsRows).toBe(8)
 
     // Asked for in rows, as an agent does, it is the view that gets them.
     act(() => shell.panes.setPanes({ deviceRows: 7 }))
-    expect(shell.rows).toBe(7 + BAR_SIDE_ROWS)
+    expect(shell.rows).toBe(7 + BAR_TABS_ROWS)
   })
 })
 
@@ -373,7 +374,7 @@ describe('the agent pane', () => {
     expect(shell.panes.agentPane).toBe('docked')
     expect(shell.panes.agentFits).toBe(true)
     expect(shell.panes.layout.agentCols).toBe(0)
-    expect(shell.panes.layout.timelineCols).toBe(60)
+    expect(shell.panes.layout.timelineCols).toBe(58)
     // The width it comes back to.
     expect(shell.panes.agentCols).toBe(DEFAULT_AGENT_COLS)
   })
@@ -381,11 +382,11 @@ describe('the agent pane', () => {
   it('docks at the right of the field once the agent is open, and gives the columns back when floated', () => {
     const shell = mount(null, true)
     expect(shell.panes.layout.agentCols).toBe(DEFAULT_AGENT_COLS)
-    expect(shell.panes.layout.timelineCols).toBe(60 - DEFAULT_AGENT_COLS)
+    expect(shell.panes.layout.timelineCols).toBe(58 - DEFAULT_AGENT_COLS)
     act(() => shell.panes.setAgentPane('floating'))
     expect(shell.panes.agentPane).toBe('floating')
     expect(shell.panes.layout.agentCols).toBe(0)
-    expect(shell.panes.layout.timelineCols).toBe(60)
+    expect(shell.panes.layout.timelineCols).toBe(58)
     act(() => shell.panes.setAgentPane('docked'))
     expect(shell.panes.layout.agentCols).toBe(DEFAULT_AGENT_COLS)
   })
@@ -402,7 +403,7 @@ describe('the agent pane', () => {
     expect(shell.panes.layout.agentCols).toBe(MIN_AGENT_COLS)
     shell.dragAgentTo(70)
     // 72 cells of shell, less the browser and the least the field keeps.
-    expect(shell.panes.layout.agentCols).toBe(48)
+    expect(shell.panes.layout.agentCols).toBe(46)
     expect(shell.panes.layout.timelineCols).toBe(12)
   })
 
@@ -410,7 +411,7 @@ describe('the agent pane', () => {
     const shell = mount(null, true)
     act(() => shell.panes.setPanes({ agentCols: 30 }))
     expect(shell.panes.layout.agentCols).toBe(30)
-    expect(shell.panes.layout.browserCols).toBe(12)
+    expect(shell.panes.layout.browserCols).toBe(DEFAULT_BROWSER_COLS)
     act(() => shell.panes.setAgentPane('floating'))
     expect(shell.panes.agentCols).toBe(30)
     act(() => shell.panes.setAgentPane('docked'))

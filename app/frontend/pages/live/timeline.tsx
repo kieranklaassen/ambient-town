@@ -53,6 +53,7 @@ import {
 } from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
+import { type Scheme } from './scheme-switch'
 import { movedAcross } from './moved-across'
 import { carriesVisual, readVisualDragData } from './visual-drag'
 import VisualLane, { VISUAL_ROW_PX, visualLaneRows } from './visual-lane'
@@ -130,6 +131,7 @@ import {
   type StrokeRange,
 } from './stroke-range'
 import type { StrokeMenuPlace } from './stroke-split'
+import Grit from './grit'
 import { LOOP_WHOLE_HOW } from './loop-selection'
 import TimelineClip, { strokeSize } from './timeline-clip'
 import {
@@ -883,6 +885,8 @@ export interface TimelineProps {
   markers?: TimelineMarkers
   /** The visuals: their section under the ruler while it is shown, and the tag on a stroke that carries one. Left out, the timeline has neither. */
   visuals?: TimelineVisuals
+  /** The scheme whose paper the field is painted on (`grit.tsx`). Left out, the field is bare. */
+  scheme?: Scheme
   className?: string
   style?: CSSProperties
 }
@@ -992,6 +996,7 @@ export default function Timeline({
   emptyNote,
   markers,
   visuals,
+  scheme,
   className = '',
   style,
 }: TimelineProps) {
@@ -3182,6 +3187,11 @@ export default function Timeline({
   const overEntry = ghostEntry ?? heardEntry
   const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth, pencil: handSelects })
 
+  // Where the field begins in its pane: under the ruler, the markers' row and the pictures' rows.
+  const fieldTopPx = focus
+    ? 0
+    : LANE_PX + (markers ? LANE_PX : 0) + (visuals?.control.sectionShown ? visualLaneRows(visuals.control.set) * VISUAL_ROW_PX : 0)
+
   return (
     <section
       className={`workstation-region lm-pane al-field-pane flex flex-col border-l border-al-border bg-al-chrome ${className}`}
@@ -3234,9 +3244,7 @@ export default function Timeline({
         )}
         <div className={`relative flex min-w-0 flex-1 flex-col${visuals?.behind ? ' al-behind-room' : ''}`} data-testid="timeline-pane">
           {/* Under the strokes, and behind the pane as it is zoomed and scrolled: a screen stands still while the piece goes by before it. */}
-          {visuals?.behind?.(
-            focus ? 0 : LANE_PX + (markers ? LANE_PX : 0) + (visuals.control.sectionShown ? visualLaneRows(visuals.control.set) * VISUAL_ROW_PX : 0),
-          )}
+          {visuals?.behind?.(fieldTopPx)}
           <div
             ref={viewRef}
             className="al-timeline-view flex min-h-0 flex-1 flex-col"
@@ -3760,6 +3768,7 @@ export default function Timeline({
               <ViewWindow scroll={scroll} contentPx={size.width} zoom={zoom} />
             </div>
           )}
+          {scheme && <Grit scheme={scheme} topPx={fieldTopPx} />}
         </div>
       </div>
       {footer}

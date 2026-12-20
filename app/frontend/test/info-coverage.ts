@@ -1,6 +1,9 @@
 import { findInfo, isInfoControl } from '@kieranklaassen/live-mix/react'
 
-const CONTROLS = 'button, a[href], input, select, textarea, summary, [role]'
+import { PRO_CONTROLS } from '@/pro/inner'
+
+/** An element of Pro UI is a control as a whole: its parts are inside it, where nothing outside can be written on them. */
+const CONTROLS = `button, a[href], input, select, textarea, summary, [role], ${PRO_CONTROLS}`
 
 /** How a control is named in a failure: its test id, else its label, else its text. */
 function nameOf(element: Element): string {
@@ -13,7 +16,7 @@ function nameOf(element: Element): string {
 
 function controlsIn(root: Element): Element[] {
   return [...root.querySelectorAll(CONTROLS)].filter(
-    (element) => isInfoControl(element) && !element.closest('[hidden], [aria-hidden="true"]'),
+    (element) => (isInfoControl(element) || element.matches(PRO_CONTROLS)) && !element.closest('[hidden], [aria-hidden="true"]'),
   )
 }
 

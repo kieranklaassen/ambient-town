@@ -901,7 +901,7 @@ describe('AgentWindow place', () => {
 
   it('opens in the top right corner under the header, on the grid', () => {
     show()
-    expect(place()).toEqual({ left: '620px', top: '40px', width: '380px' })
+    expect(place()).toEqual({ left: '620px', top: '60px', width: '380px' })
     // On a screen narrower than the window it is the screen's width, not cut off at its edge.
     expect(screen.getByTestId('agent-window').style.maxWidth).toBe('100vw')
   })
@@ -921,13 +921,13 @@ describe('AgentWindow place', () => {
 
     storage.setItem(AGENT_WINDOW_PLACE_KEY, JSON.stringify({ left: -300, top: -300 }))
     const off = show({}, storage)
-    expect(place()).toMatchObject({ left: '0px', top: '20px' })
+    expect(place()).toMatchObject({ left: '0px', top: '40px' })
     off.unmount()
 
     for (const unreadable of ['not json', '{"left":"12"}', 'null']) {
       storage.setItem(AGENT_WINDOW_PLACE_KEY, unreadable)
       const view = show({}, storage)
-      expect(place(), unreadable).toMatchObject({ left: '620px', top: '40px' })
+      expect(place(), unreadable).toMatchObject({ left: '620px', top: '60px' })
       view.unmount()
     }
   })
@@ -940,18 +940,18 @@ describe('AgentWindow place', () => {
     expect(capture).toHaveBeenCalledWith(1)
     // Another pointer does not move it.
     fireEvent.pointerMove(bar(), { pointerId: 2, clientX: 100, clientY: 100 })
-    expect(place()).toMatchObject({ left: '620px', top: '40px' })
+    expect(place()).toMatchObject({ left: '620px', top: '60px' })
 
     fireEvent.pointerMove(bar(), { pointerId: 1, clientX: 497, clientY: 212 })
-    expect(place()).toMatchObject({ left: '420px', top: '200px' })
+    expect(place()).toMatchObject({ left: '420px', top: '220px' })
     expect(storage.getItem(AGENT_WINDOW_PLACE_KEY)).toBeNull()
 
     fireEvent.pointerUp(bar(), { pointerId: 1, clientX: 497, clientY: 212 })
-    expect(JSON.parse(storage.getItem(AGENT_WINDOW_PLACE_KEY)!)).toEqual({ left: 420, top: 200 })
+    expect(JSON.parse(storage.getItem(AGENT_WINDOW_PLACE_KEY)!)).toEqual({ left: 420, top: 220 })
 
     // Let go: a pointer passing over the bar moves nothing.
     fireEvent.pointerMove(bar(), { pointerId: 1, clientX: 0, clientY: 0 })
-    expect(place()).toMatchObject({ left: '420px', top: '200px' })
+    expect(place()).toMatchObject({ left: '420px', top: '220px' })
   })
 
   it('does not start a move from a press on New or ×', () => {
@@ -959,14 +959,14 @@ describe('AgentWindow place', () => {
     fireEvent.pointerDown(screen.getByTestId('agent-close'), { pointerId: 1, clientX: 990, clientY: 50 })
     fireEvent.pointerMove(bar(), { pointerId: 1, clientX: 400, clientY: 300 })
     expect(capture).not.toHaveBeenCalled()
-    expect(place()).toMatchObject({ left: '620px', top: '40px' })
+    expect(place()).toMatchObject({ left: '620px', top: '60px' })
   })
 
   it('stays on screen when the browser window gets smaller', () => {
     show()
     window.innerWidth = 800
     fireEvent(window, new Event('resize'))
-    expect(place()).toMatchObject({ left: '420px', top: '40px' })
+    expect(place()).toMatchObject({ left: '420px', top: '60px' })
   })
 })
 

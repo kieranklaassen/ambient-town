@@ -154,7 +154,7 @@ type WideRoom = Exclude<TransportRoom, 'menu'>
  */
 const ROOM_TAKES: Record<WideRoom, number> = { tight: 0, mid: 171, wide: 419 }
 /** A row of the bar, in px: notes this far down it are under the transport's row, which has wrapped. */
-const BAR_ROW_PX = 20
+const BAR_ROW_PX = 40
 /** The row's notes keep this much of it whatever is said in the bar (the first width of `al-topbar__notes`). */
 const NOTES_PX = 60
 /** A room is given while the row would have this much to spare with it, */

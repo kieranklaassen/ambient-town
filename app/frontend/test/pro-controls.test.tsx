@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+//
+// The controls of a number from Pro UI as the page draws them (`app/frontend/pro`).
+
+import { infoProps } from '@kieranklaassen/live-mix/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { isTextEntryTarget, isTypingTarget, sliderOf, takesArrowKeys } from '@/pages/live/keymap'
+import { mapTargetFor } from '@/pages/live/map-targets'
+import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
+import { Fader, Knob, Slider } from '@/pro'
+import { inHand, PRO_TAGS } from '@/pro/inner'
+
+import { undescribedControls } from './info-coverage'
+import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
+
+afterEach(cleanup)
+
+const depth = { label: 'Depth', min: 0, max: 100, usual: 100, unit: '%' }
+
+/** A slider whose value React keeps, with a line of what was told. */
+function Kept({ told }: { told: (line: string) => void }) {
+  const [value, setValue] = useState(100)
+  return (
+    <Slider
+      {...depth}
+      value={value}
+      data-testid="depth"
+      onGrab={() => told('grab')}
+      onMove={(next) => {
+        told(`move ${next}`)
+        setValue(next)
+      }}
+      onDone={(next) => told(`done ${next}`)}
+      onRelease={(changed) => told(`release ${changed}`)}
+      {...infoProps('Depth', 'How much the height of a stroke does to its sound.')}
+    />
+  )
+}
+
+describe('a control of a number', () => {
+  it('tells one gesture as one: it is taken, it moves, it is done once', async () => {
+    const lines: string[] = []
+    render(<Kept told={(line) => lines.push(line)} />)
+    await drawn()
+    await handSets(screen.getByTestId('depth'), 40)
+    expect(lines.filter((line) => line.startsWith('done'))).toEqual(['done 40'])
+    expect(lines.filter((line) => line.startsWith('move')).at(-1)).toBe('move 40')
+    expect(sliderPart(screen.getByTestId('depth')).getAttribute('aria-valuenow')).toBe('40')
+  })
+
+  it('goes back to what React holds when the page does not take a value', async () => {
+    render(<Slider {...depth} value={100} data-testid="depth" onMove={() => {}} />)
+    await drawn()
+    await handSets(screen.getByTestId('depth'), 40)
+    await drawn()
+    expect(numberHost(screen.getByTestId('depth')).value).toBe(100)
+  })
+
+  it('takes an arrow as a hand does, and the page leaves it to it', async () => {
+    const moved = vi.fn()
+    render(<Knob label="Pan" value={0} min={-1} max={1} step={0.01} usual={0} taper="linear" data-testid="pan" onMove={moved} />)
+    await drawn()
+    const host = screen.getByTestId('pan')
+    const part = sliderPart(host)
+    act(() => part.focus())
+    // Seen from the page the key is the element's own. What it is, is said by the part that has it.
+    expect(document.activeElement).toBe(host)
+    expect(inHand(host)).toBe(part)
+    expect(takesArrowKeys(host)).toBe(true)
+    expect(sliderOf(host)).toBe(part)
+    expect(isTypingTarget(host)).toBe(false)
+    expect(isTextEntryTarget(host)).toBe(false)
+    fireEvent.keyDown(part, { key: 'ArrowUp' })
+    await drawn()
+    expect(moved.mock.calls.at(-1)![0]).toBeGreaterThan(0)
+  })
+
+  it('gives the keys back to the page when a pointer lets go of it', async () => {
+    render(<Slider {...depth} value={40} data-testid="depth" onMove={() => {}} />)
+    await drawn()
+    const host = screen.getByTestId('depth')
+    act(() => sliderPart(host).focus())
+    fireEvent.pointerUp(host)
+    await drawn()
+    // The tools' keys, the arrows and Delete are the piece's again.
+    expect(document.activeElement).toBe(document.body)
+    act(() => sliderPart(host).focus())
+    fireEvent.keyUp(host, { key: 'Tab' })
+    await drawn()
+    expect(document.activeElement).toBe(host)
+  })
+
+  it('goes back to its usual value by the key that resets what is in hand', async () => {
+    const done = vi.fn()
+    render(<Fader label="Level" value={-12} min={-60} max={6} step={0.1} usual={0} taper="db" data-testid="level" onDone={done} onMove={() => {}} />)
+    await drawn()
+    act(() => sliderPart(screen.getByTestId('level')).focus())
+    await act(async () => expect(resetFocusedControl()).toBe(true))
+    await drawn()
+    expect(done).toHaveBeenCalledWith(0)
+  })
+
+  it('draws the meter it is given beside its line', async () => {
+    render(
+      <Fader label="Level" value={0} min={-60} max={6} usual={0} data-testid="level" meter={<span slot="meter" data-testid="meter" />} />,
+    )
+    await drawn()
+    expect(screen.getByTestId('meter').assignedSlot?.name).toBe('meter')
+  })
+
+  it('can be picked for a key or a controller by the element itself', async () => {
+    render(<Knob label="Pan" value={0} min={-1} max={1} usual={0} data-testid="mixer-strip-7-pan" />)
+    await drawn()
+    expect(mapTargetFor(screen.getByTestId('mixer-strip-7-pan'), null)?.target).toMatchObject({ kind: 'strip', control: 'pan' })
+  })
+
+  it('is held to an info entry of its own, as every control is', async () => {
+    const { container, rerender } = render(<Slider {...depth} value={1} data-testid="depth" />)
+    await drawn()
+    expect(undescribedControls(container)).toEqual(['[data-testid="depth"]'])
+    rerender(<Slider {...depth} value={1} data-testid="depth" {...infoProps('Depth', 'How much height does.')} />)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('is one of the tags the page knows for its own', async () => {
+    render(
+      <>
+        <Slider {...depth} value={1} data-testid="a" />
+        <Knob {...depth} value={1} data-testid="b" />
+        <Fader {...depth} value={1} data-testid="c" />
+      </>,
+    )
+    await drawn()
+    expect(['a', 'b', 'c'].map((id) => screen.getByTestId(id).tagName.toLowerCase()).toSorted()).toEqual([...PRO_TAGS].toSorted())
+  })
+})

@@ -1,0 +1,433 @@
+/*
+  What every surface shares: the grounds, the type, a cell and its states, a
+  field, a tab, a heading, and the kit's small parts. The heights of bars and
+  rows are each surface's own.
+
+  The deck, the hand, the plates and what is drawn on the field are things of
+  their own and are left out (`:where(:not(…))`, which adds no weight, so a
+  surface's rule decides over a rule here with one class more).
+*/
+
+/* ---- The grounds: one tone round the field, parted by one line ---- */
+
+.workstation-shell.sg-grid {
+  background: var(--pro-line);
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid > :is(.al-top, .al-foot, .al-bottom, .al-browser, .al-info-pane).workstation-region,
+.workstation-shell.sg-grid .al-toolbar {
+  background: var(--pro-panel);
+  box-shadow: none;
+}
+
+/* One line between the panes and the bars. */
+.workstation-shell.sg-grid > .al-top.workstation-region:not([data-menu]),
+.workstation-shell.sg-grid .al-toolbar {
+  box-shadow: inset 0 -1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid > .al-foot.workstation-region {
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid > :is(.al-browser, .al-info-pane).workstation-region {
+  border-inline-end-color: var(--pro-line);
+}
+
+/* A bar's row. A small screen's menu keeps one cell of the module, so the field has the rest. */
+.workstation-shell.sg-grid {
+  --al-bar-h: 40px;
+}
+
+.workstation-shell.sg-grid > .al-top[data-menu] {
+  --al-bar-h: 20px;
+}
+
+/*
+  ---- A bar of one row, and More (`pro/bar-row.tsx`) ----
+
+  The row stands in a room as high as a bar (`al-fold-room`) and never wraps.
+  The ranks that have no place in it are written on it, and what is of such a
+  rank is not drawn, so neither Tab nor a screen reader comes to it. Opened,
+  those cells follow on a line of their own, which hangs under the bar over
+  what is below it: nothing moves for it.
+*/
+.workstation-shell.sg-grid .al-fold-room {
+  position: relative;
+  flex: none;
+  block-size: var(--al-bar-h);
+}
+
+.workstation-shell.sg-grid .al-fold-room[data-open] {
+  z-index: 30;
+  overflow: visible;
+}
+
+.workstation-shell.sg-grid .al-fold {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  flex-wrap: nowrap;
+}
+
+.workstation-shell.sg-grid .al-fold > .al-more {
+  display: none;
+  order: 1;
+  inline-size: 32px;
+}
+
+.workstation-shell.sg-grid .al-fold[data-away] > .al-more {
+  display: inline-flex;
+}
+
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='1'] [data-rank='1'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='2'] [data-rank='2'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='3'] [data-rank='3'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='4'] [data-rank='4'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='5'] [data-rank='5'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='6'] [data-rank='6'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='7'] [data-rank='7'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='8'] [data-rank='8'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='9'] [data-rank='9'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='10'] [data-rank='10'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='11'] [data-rank='11'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='12'] [data-rank='12'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='13'] [data-rank='13'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='14'] [data-rank='14'] {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-fold[data-open] {
+  flex-wrap: wrap;
+  border-end-start-radius: var(--pro-panel-radius);
+  border-end-end-radius: var(--pro-panel-radius);
+  background: var(--pro-panel);
+  box-shadow: var(--pro-shadow);
+}
+
+/* The second line starts here, after More. */
+.workstation-shell.sg-grid .al-fold[data-open]::after {
+  order: 2;
+  flex: 0 0 100%;
+  block-size: 1px;
+  background: var(--pro-line);
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='1'] [data-rank='1'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='2'] [data-rank='2'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='3'] [data-rank='3'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='4'] [data-rank='4'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='5'] [data-rank='5'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='6'] [data-rank='6'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='7'] [data-rank='7'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='8'] [data-rank='8'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='9'] [data-rank='9'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='10'] [data-rank='10'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='11'] [data-rank='11'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='12'] [data-rank='12'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='13'] [data-rank='13'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='14'] [data-rank='14'] {
+  order: 3;
+}
+
+/* ---- Type ---- */
+
+.workstation-shell.sg-grid :is(.text-\[9px\], .text-\[10px\]) {
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .text-\[11px\] {
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .uppercase {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.workstation-shell.sg-grid .font-mono {
+  font-family: var(--pro-figures);
+}
+
+/* ---- A cell: a word that is pressed. No box until the pointer is on it. ---- */
+
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)) {
+  border-color: transparent;
+  border-radius: var(--pro-radius);
+  background: transparent;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  box-shadow: none;
+}
+
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)):hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)):active:not(:disabled) {
+  background: var(--pro-accent-soft);
+}
+
+/* Off: its words in the ink of what is off, whole, where they were faded to under half. */
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
+  color: var(--pro-off);
+  opacity: 1;
+}
+
+/*
+  How a cell is on. The one that is chosen (a tool, a value of a row of
+  values, a view) is filled with the accent, and nothing else is. A switch
+  that is on has the accent's soft ground and its ink. A tab has a line of the
+  accent under it. A cell whose panel is open is lifted, since what is chosen
+  is in the panel.
+*/
+.workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+  font-weight: 500;
+  box-shadow: none;
+  filter: none;
+}
+
+.workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid [aria-expanded='true'].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid [aria-expanded='true'].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
+  background: var(--pro-raised);
+  color: var(--pro-text);
+  box-shadow: none;
+}
+
+.workstation-shell.sg-grid :is([role='tab'].al-cell, .al-tab) {
+  border-radius: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-text-size);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.workstation-shell.sg-grid :is([role='tab'].al-cell, .al-tab):hover:not(:disabled) {
+  background: transparent;
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid :is([role='tab'].al-cell--on, .al-tab--on, .al-here--head),
+.workstation-shell.sg-grid :is([role='tab'].al-cell--on, .al-tab--on, .al-here--head):is(:hover, :active):not(:disabled) {
+  background: transparent;
+  color: var(--pro-text);
+  font-weight: 500;
+  box-shadow: inset 0 -2px 0 var(--pro-accent);
+}
+
+/* A cell with something waiting is ringed; Record while it records is red. */
+.workstation-shell.sg-grid .al-cell--target:not(.al-cell--on) {
+  box-shadow: inset 0 0 0 1px var(--pro-accent);
+}
+
+.workstation-shell.sg-grid :is(.al-record--on, .al-cell--armed),
+.workstation-shell.sg-grid :is(.al-record--on, .al-cell--armed):hover:not(:disabled) {
+  background: var(--pro-record);
+  color: var(--pro-on-record);
+}
+
+/* The keyboard's place, the same ring everywhere. */
+.workstation-shell.sg-grid :focus-visible:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate, .al-surface) *)) {
+  outline: 2px solid var(--pro-accent);
+  outline-offset: -2px;
+}
+
+.workstation-shell.sg-grid :is(.al-cell--on, .al-record--on, .al-pick-chip--on, .al-pick__action):focus-visible:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  outline-color: var(--pro-text);
+}
+
+/* In a bar a cell is one control high, in the middle of its row. */
+.workstation-shell.sg-grid :is(.al-topbar, .al-topbar__cells, .al-topbar__end, .al-toolbar, .al-wrapbar__group, .al-wrapbar__spare, .al-toolbar__stroke) > .al-cell {
+  block-size: min(var(--pro-row), var(--al-bar-h));
+  margin-block: calc((var(--al-bar-h) - min(var(--pro-row), var(--al-bar-h))) / 2);
+}
+
+/* ---- A field: what is typed in, and a list to choose from ---- */
+
+.workstation-shell.sg-grid .al-field:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  border-radius: var(--pro-radius);
+  background-color: var(--pro-field);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-field::placeholder {
+  color: var(--pro-muted);
+  opacity: 1;
+}
+
+/* ---- A heading over rows: written as a sentence is, a step quieter than what it stands over ---- */
+
+.workstation-shell.sg-grid :is(.al-heading, [data-pinned-head], [data-pinned-head] button, .al-browser h3) {
+  background: var(--pro-panel);
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ---- The kit's parts, one row high ---- */
+
+.workstation-shell.sg-grid .lm-button:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  border-color: var(--pro-edge);
+  border-radius: var(--pro-radius);
+  background: transparent;
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.workstation-shell.sg-grid .lm-button--on.lm-button--accent:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  border-color: var(--pro-accent);
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid :is(.lm-choice, .lm-joined):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  border-color: var(--pro-edge);
+  border-radius: var(--pro-radius);
+}
+
+.workstation-shell.sg-grid .lm-choice:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *))[data-wrap] {
+  background: var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  block-size: calc(var(--al-part, var(--pro-row)) - 2px);
+  border-color: var(--pro-edge);
+  background: var(--pro-panel);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
+  background: var(--pro-raised);
+}
+
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is([aria-pressed='true'], [aria-checked='true']) {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+  font-weight: 500;
+}
+
+/* A list to choose from: a field with one arrow, drawn as a hand draws one. */
+.workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  --al-arrow: linear-gradient(var(--pro-muted), var(--pro-muted));
+
+  block-size: var(--al-part, var(--pro-row));
+  padding: 0 24px 0 8px;
+  border-color: var(--pro-edge);
+  border-radius: var(--pro-radius);
+  background-color: var(--pro-field);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--pro-muted) 50% calc(50% + 1.5px), transparent calc(50% + 1.5px)),
+    linear-gradient(-45deg, transparent 50%, var(--pro-muted) 50% calc(50% + 1.5px), transparent calc(50% + 1.5px));
+  background-position:
+    right 12px center,
+    right 7px center;
+  background-size: 6px 6px;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid :is(.lm-dropdown, .lm-plain-action):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
+  border-color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  block-size: var(--al-part, var(--pro-row));
+  gap: 6px;
+  padding-inline: 10px;
+  border-color: var(--pro-edge);
+  border-radius: var(--pro-radius);
+  background: transparent;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .lm-plain-action[data-alone]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  min-inline-size: var(--al-part, var(--pro-row));
+  padding-inline: 4px;
+}
+
+/* A tick: a word with a small box before it, filled when it is on. The word has no box of its own. */
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  block-size: var(--al-part, var(--pro-row));
+  gap: 7px;
+  padding-inline: 4px 6px;
+  border-color: transparent;
+  border-radius: var(--pro-radius);
+  background: transparent;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > i {
+  inline-size: 14px;
+  block-size: 14px;
+  border-color: var(--pro-edge);
+  border-radius: 3px;
+}
+
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *))[aria-pressed='true'] > i {
+  border-color: var(--pro-accent);
+  background:
+    linear-gradient(45deg, transparent 36%, var(--pro-on-accent) 36% 50%, transparent 50%) 1px 3px / 6px 6px no-repeat,
+    linear-gradient(-45deg, transparent 42%, var(--pro-on-accent) 42% 58%, transparent 58%) 3px 2px / 8px 8px no-repeat,
+    var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .lm-figure:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  block-size: var(--al-part, var(--pro-row));
+  border-color: var(--pro-edge);
+  border-radius: var(--pro-radius);
+  background: var(--pro-field);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid :is(.lm-bar-group__name, .lm-group__name, .lm-block-row__name, .lm-block-head__title):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.workstation-shell.sg-grid :is(.lm-tally, .lm-named-chip__count, .lm-hint, .lm-says, .lm-place__note, .lm-choice-list__line):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid :is(.lm-choice-list__name, .lm-place__name):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  font-size: var(--pro-text-size);
+}
+
+/* The one filled button of a panel. */
+.workstation-shell.sg-grid .lm-main-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  border-radius: var(--pro-radius);
+  font-size: var(--pro-text-size);
+  font-weight: 500;
+}

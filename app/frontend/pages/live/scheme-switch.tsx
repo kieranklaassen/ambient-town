@@ -32,6 +32,13 @@ const SCHEME_INFO: Record<Scheme, string> = {
 }
 export const SCHEME_STORAGE_KEY = 'ambient-live.scheme'
 
+/** The schemes with dark ink on a light ground: Pro UI is told which of the two it stands on. */
+const LIGHT: ReadonlySet<Scheme> = new Set<Scheme>(['paper', 'sand', 'groovebox', 'chalk', 'mist'])
+
+export function isLightScheme(scheme: Scheme): boolean {
+  return LIGHT.has(scheme)
+}
+
 export function isScheme(value: unknown): value is Scheme {
   return SCHEMES.some((entry) => entry.scheme === value)
 }

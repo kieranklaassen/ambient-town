@@ -1,0 +1,148 @@
+// Pro UI's controls of a number, for React: a slider, a knob and a fader.
+//
+// The library's elements are drawn by `@kieranklaassen/live-mix/pro-ui`. What
+// is added here is what each of them has to have in this app and what is easy
+// to get wrong (docs/pro-ui.md):
+//
+// - React holds the value (`controlled`): a value the app did not take is not
+//   left standing on the control.
+// - One gesture is told as one: `onGrab`, `onMove` for each value on the way,
+//   and `onDone` once, so a caller makes one step of undo of it.
+// - The test id, the info entry and the spot for a key or a MIDI mapping are
+//   on the element itself, which is what a click or a hover anywhere in it
+//   is seen as from outside.
+// - A pointer that lets go gives the keyboard back to the page. The keys of
+//   the tools, the arrows and Delete are the piece's after a drag; a control
+//   that Tab came to keeps them, and one that is being typed in does too.
+
+import '@kieranklaassen/live-mix/pro-ui/numbers'
+import type {} from '@kieranklaassen/live-mix/pro-ui/react'
+import type { ProFader, ProKnob, ProSlider } from '@kieranklaassen/live-mix/pro-ui'
+import type { CSSProperties, ReactNode, Ref } from 'react'
+
+import { inHand } from './inner'
+
+/** What every one of them takes. */
+interface NumberProps {
+  /** Its name: what is read beside it, and what a screen reader says. */
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  /** Where a double click puts it. */
+  usual: number
+  unit?: string
+  /** How the value is written, where the unit and the step do not say it. */
+  format?: (value: number) => string
+  disabled?: boolean
+  /** Why it is off. It can then still be reached, and says so. */
+  why?: string
+  className?: string
+  style?: CSSProperties
+  /** A hand took it. */
+  onGrab?: () => void
+  /** Each value on the way. */
+  onMove?: (value: number) => void
+  /** Once, when it is done: what the hand left it at. */
+  onDone?: (value: number) => void
+  /** The hand let go; `changed` says whether anything came of it. */
+  onRelease?: (changed: boolean) => void
+}
+
+/** `data-testid`, `data-lm-info` (from `infoProps`), `data-map-target`: written on the element as they are. */
+type DataProps = { [name: `data-${string}`]: string | number | undefined; id?: string }
+
+function told({ onGrab, onMove, onDone, onRelease }: NumberProps) {
+  return {
+    ongrab: onGrab && (() => onGrab()),
+    onrelease: onRelease && ((event: { detail: { changed: boolean } }) => onRelease(event.detail.changed)),
+    onInput: onMove && ((event: { nativeEvent: Event }) => onMove((event.nativeEvent as CustomEvent<{ value: number }>).detail.value)),
+    onChange: onDone && ((event: { nativeEvent: Event }) => onDone((event.nativeEvent as CustomEvent<{ to: number }>).detail.to)),
+  }
+}
+
+/** After the element's own answer to the pointer, which may be to open its number to be typed. */
+function givesTheKeysBack(event: { currentTarget: HTMLElement }) {
+  const host = event.currentTarget
+  setTimeout(() => {
+    if (document.activeElement !== host) return
+    const part = inHand(host)
+    if (part instanceof HTMLElement && !(part instanceof HTMLInputElement)) part.blur()
+  })
+}
+
+/** Only what is said: a property set to `undefined` is one the element would read as said. */
+function said(props: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined))
+}
+
+/** What the props of a number come to on the element, without its own few. */
+function numberProps(props: NumberProps) {
+  const { label, value, min, max, step, usual, unit, format, disabled, why, className, style } = props
+  return said({
+    controlled: true, label, value, min, max, step, default: usual, unit, format, disabled: disabled === true, why, className, style,
+    onPointerUp: givesTheKeysBack,
+    ...told(props),
+  })
+}
+
+const OWN = new Set(['label', 'value', 'min', 'max', 'step', 'usual', 'unit', 'format', 'disabled', 'why', 'className', 'style', 'onGrab', 'onMove', 'onDone', 'onRelease'])
+
+/** The rest: data attributes, and what only one of them takes. */
+function rest(props: object, own: readonly string[] = []): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(props).filter(([name]) => !OWN.has(name) && !own.includes(name)))
+}
+
+export interface SliderProps extends NumberProps, DataProps {
+  ref?: Ref<ProSlider>
+  /** Its name is not drawn: it is said beside it, or by its place. */
+  bare?: boolean
+  thin?: boolean
+}
+
+/** A number along a line: Depth, the amount of a Vibe. */
+export function Slider({ ref, bare, thin, ...props }: SliderProps) {
+  return <pro-slider ref={ref} {...numberProps(props)} {...rest(props)} {...said({ bare, thin })} />
+}
+
+export interface KnobProps extends NumberProps, DataProps {
+  ref?: Ref<ProKnob>
+  /** How wide the dial is, from 28. */
+  size?: number
+  /** `pan` writes L 20, C, R 20; a frequency is `log`, a level `db`. */
+  taper?: 'linear' | 'log' | 'db'
+  hideLabel?: boolean
+  hideValue?: boolean
+}
+
+/** A number that is turned: a strip's pan. */
+export function Knob({ ref, size, taper, hideLabel, hideValue, ...props }: KnobProps) {
+  return <pro-knob ref={ref} {...numberProps(props)} {...rest(props)} {...said({ size, taper, hideLabel, hideValue })} />
+}
+
+export interface FaderProps extends NumberProps, DataProps {
+  ref?: Ref<ProFader>
+  taper?: 'linear' | 'db'
+  /** The numbers of its scale, such as `6 0 -6 -12`. */
+  marks?: string
+  /** Without its scale, where a strip is thin. */
+  narrow?: boolean
+  flat?: boolean
+  /** It goes no further than this, and why. */
+  limit?: number
+  limitWhy?: string
+  /** What is written at the least value. */
+  floor?: string
+  /** What stands beside its line, on the same scale: the meter. */
+  meter?: ReactNode
+}
+
+/** A level: its cap runs along a line, with the scale and the meter beside it. */
+export function Fader({ ref, taper, marks, narrow, flat, limit, limitWhy, floor, meter, ...props }: FaderProps) {
+  return (
+    <pro-fader ref={ref} {...numberProps(props)} {...rest(props)} {...said({ taper, marks, narrow, flat, limit, limitWhy, floor, byStep: true })}>
+      {meter}
+    </pro-fader>
+  )
+}

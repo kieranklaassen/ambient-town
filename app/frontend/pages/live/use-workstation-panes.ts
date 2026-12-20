@@ -3,14 +3,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import {
-  BAR_SIDE_ROWS,
   BAR_STORAGE_KEY,
   BROWSER_STORAGE_KEY,
   DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
   DEFAULT_STRIP_VIEW,
   defaultViewRows,
-  HEADER_ROWS,
   MIN_DEVICE_ROWS,
   NARROW_INFO_STORAGE_KEY,
   RANDOMIZE_STORAGE_KEY,
@@ -24,6 +22,7 @@ import {
   readStoredInfoView,
   readStoredStripView,
   readStoredSwitch,
+  rowsOverView,
   snapCount,
   storeAgentPane,
   storeInfoView,
@@ -154,7 +153,6 @@ export function useWorkstationPanes(
 ): WorkstationPanes {
   const shellRef = useRef<HTMLElement | null>(null)
   const barRef = useRef<HTMLDivElement | null>(null)
-  const [headerRows, setHeaderRows] = useState(HEADER_ROWS)
   const dragRef = useRef<DragState | null>(null)
   const [cellPx, setCellPx] = useState(WORKSTATION_CELL)
   const [shellSize, setShellSize] = useState({ widthPx: 0, heightPx: 0 })
@@ -275,29 +273,14 @@ export function useWorkstationPanes(
     return () => observer.disconnect()
   }, [measure])
 
-  // The top bar's cells wrap where they do not fit; the bar is as many rows as they take.
-  useLayoutEffect(() => {
-    const el = barRef.current
-    if (!el) return
-    const count = () => {
-      // A bar not laid out has no height to read: the row count stays.
-      if (el.offsetHeight > 0 && cellPx > 0) setHeaderRows(Math.max(HEADER_ROWS, Math.round(el.offsetHeight / cellPx)))
-    }
-    count()
-    const observer = new ResizeObserver(count)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [cellPx])
-
-  // As a menu the top bar is one row whatever was counted: its height is then the open menu's.
   const layout = layoutWorkstation(
     { widthPx: shellSize.widthPx, heightPx: shellSize.heightPx, cellPx },
     {
       browserCols,
       deviceRows,
+      deck: shownView === 'perform',
       agentCols: agentOpen && agentPane === 'docked' ? agentCols : 0,
       infoView,
-      headerRows,
       browser: browserShown,
       barOpen: barWanted,
       focus,
@@ -339,7 +322,7 @@ export function useWorkstationPanes(
     [cellPx],
   )
 
-  // Dragged down to its last row the bar folds; dragged up from there it opens at that height.
+  // Dragged down to its tabs the bar folds; dragged up from there it opens at that height.
   const moveDeviceDrag = useCallback(
     (event: PointerEvent<HTMLButtonElement>) => {
       const drag = dragRef.current
@@ -349,21 +332,22 @@ export function useWorkstationPanes(
       const foot = shell.getBoundingClientRect().bottom - (Number.parseFloat(style.paddingBottom) || 0)
       // The status bar lies under the bottom bar: the bar's rows are counted from its top.
       const rows = snapCount(foot - event.clientY, cellPx) - (small || focus ? 0 : STATUS_ROWS)
+      // What is kept is the view's rows: the bar's tabs have theirs over them.
+      const viewRows = rows - rowsOverView(shownView === 'perform', form.narrow)
       if (focus) {
         // The mixer under the field in focus mode: dragged down to nothing, it is put away.
-        if (rows < MIN_DEVICE_ROWS) setFocusMixer(false)
-        else setDeviceRows(Math.max(MIN_DEVICE_ROWS, rows - (form.narrow ? BAR_SIDE_ROWS : 0)))
+        if (viewRows < MIN_DEVICE_ROWS) setFocusMixer(false)
+        else setDeviceRows(viewRows)
         return
       }
-      if (rows < MIN_DEVICE_ROWS) {
+      if (viewRows < MIN_DEVICE_ROWS) {
         if (barWanted) setBarOpen(false)
         return
       }
       if (!barWanted) setBarOpen(true)
-      // What is kept is the view's rows: across a narrow shell the bar's side has a row of its own over them.
-      setDeviceRows(Math.max(MIN_DEVICE_ROWS, rows - (form.narrow ? BAR_SIDE_ROWS : 0)))
+      setDeviceRows(viewRows)
     },
-    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow, small, focus],
+    [cellPx, setDeviceRows, barWanted, setBarOpen, form.narrow, small, focus, shownView],
   )
 
   // The agent pane's divider is its left edge: its width is measured from the shell's right.

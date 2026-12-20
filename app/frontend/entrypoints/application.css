@@ -389,12 +389,12 @@
 */
 @layer components {
   /*
-    The top bar: rows of the module, 20px each. Its cells stand in one row
-    where the window is wide enough. Where it is not, the right half
-    (`al-topbar__end`) goes onto a second row as one, and in a window
-    narrower still the cells wrap one by one. The notes between the halves
-    keep at least three cells of their row. A hairline closes every row,
-    drawn over the cells so a lit cell does not cover it.
+    The top bar and the bars inside a pane: rows of one height
+    (`--al-bar-h`: two cells of the module, one where the bar is a small
+    screen's menu). Its cells stand in one row where the window is wide
+    enough. Where it is not, the right half (`al-topbar__end`) goes onto a
+    second row as one, and in a window narrower still the cells wrap one by
+    one. The notes between the halves keep at least three cells of their row.
   */
   .al-topbar,
   .al-wrapbar {
@@ -409,31 +409,13 @@
   .al-topbar__end > *,
   .al-wrapbar > * {
     box-sizing: border-box;
-    block-size: 20px;
+    block-size: var(--al-bar-h, 20px);
   }
 
   /* What follows starts a new row. */
   .al-wrapbar > .al-wrapbar__break {
     flex-basis: 100%;
     block-size: 0;
-  }
-
-  .al-topbar::after,
-  .al-wrapbar::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: repeating-linear-gradient(
-      to bottom,
-      transparent 0 19px,
-      var(--al-bar-rule, var(--color-al-rule)) 19px 20px
-    );
-    pointer-events: none;
-  }
-
-  /* A bar inside a pane is ruled like the pane's other rows. */
-  .al-wrapbar {
-    --al-bar-rule: var(--color-al-border);
   }
 
   .al-topbar__notes {
@@ -486,7 +468,7 @@
 
   .al-topbar > .al-topbar__cells > * {
     box-sizing: border-box;
-    block-size: 20px;
+    block-size: var(--al-bar-h, 20px);
   }
 
   /*
@@ -3035,7 +3017,7 @@
 
 /* The gaps between the panes: each pane's own edge, in the bar's ground. */
 .al-browser.workstation-region {
-  border-inline-end-width: 4px;
+  border-inline-end-width: 1px;
   background: var(--lm-bar);
 }
 
@@ -3091,11 +3073,11 @@
   every drawing of the page for each box that is added anywhere in it.
 */
 .workstation-shell.sg-grid[data-bottom-bar] > .workstation-region:not(.al-top, .al-foot, .al-bottom, .al-info-pane) {
-  margin-block-end: calc(4px - var(--al-shell-spare, 0px));
+  margin-block-end: calc(1px - var(--al-shell-spare, 0px));
 }
 
 .workstation-shell > .al-info-pane.sg-span-edge {
-  margin-block-end: 4px;
+  margin-block-end: 1px;
 }
 
 .workstation-shell.sg-grid[data-bottom-bar] > :is(.al-bottom, .al-info-pane) {
@@ -3108,7 +3090,7 @@
 
 .al-info-pane.workstation-region {
   border-block-start-width: 0;
-  border-inline-end-width: 4px;
+  border-inline-end-width: 1px;
 }
 
 .al-bottom.workstation-region {
@@ -3154,13 +3136,6 @@
   block-size: 20px;
 }
 
-.al-statusbar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
 /*
   A window a little too narrow for the top bar's one row: the app's name gives
   up its place and its dot stays, and the output level keeps half its width.
@@ -3196,7 +3171,7 @@
 
 .al-wrapbar__group > * {
   box-sizing: border-box;
-  block-size: 20px;
+  block-size: var(--al-bar-h, 20px);
 }
 
 /*
@@ -3218,7 +3193,7 @@
 
 .al-wrapbar__spare > * {
   box-sizing: border-box;
-  block-size: 20px;
+  block-size: var(--al-bar-h, 20px);
 }
 
 /* What room a row has left, between its cells: the bar's ground shows there. */
@@ -3227,135 +3202,6 @@
   min-inline-size: 0;
 }
 
-.al-top .al-topbar::after,
-.al-statusbar::after,
-.al-toolbar.al-wrapbar::after {
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--lm-bar) 0 2px,
-    transparent 2px 18px,
-    var(--lm-bar) 18px 20px
-  );
-}
-
-.al-top .al-topbar > :not(.al-topbar__cells, .al-topbar__end, .al-topbar__notes),
-.al-top .al-topbar__cells > *,
-.al-top .al-topbar__end > *,
-.al-statusbar > :not(p),
-.al-toolbar > :not(p, .al-toolbar__space) {
-  background-color: var(--lm-panel);
-  box-shadow:
-    inset 0 3px 0 var(--lm-light),
-    inset 0 -3px 0 var(--lm-shade-in);
-}
-
-/*
-  The gap is cut into the group's first cell, not put before it, so a bar is no
-  wider for its groups and takes no more rows than it did. The cut is a shade,
-  and a cell that is on writes its shades anew, so each way to be on carries the
-  cut: it is nothing on a cell that starts no group.
-*/
-@property --al-gap-cut {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-.al-top:not([data-menu]) .al-gap,
-.al-statusbar .al-gap,
-.al-toolbar .al-gap {
-  --al-gap-cut: 4px;
-
-  box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
-    inset 0 3px 0 var(--lm-light),
-    inset 0 -3px 0 var(--lm-shade-in);
-}
-
-/*
-  A block's ground and bevel are unlayered, so they decide over what a cell
-  says of itself in the components layer. A cell that is a block, or that
-  starts one inside a group, says here again what it shows by its ground or
-  its shades: the pointer over it, on with no more said (Play while it plays,
-  Keep while it keeps), and Record while a take runs. They are flat, as any
-  other cell inside a group is. The three ways to be on come after and write
-  their own.
-*/
-:is(.al-top .al-topbar, .al-top .al-topbar__cells, .al-top .al-topbar__end, .al-statusbar, .al-toolbar)
-  > .al-cell:hover:not(:disabled, .al-cell--on, .al-record--on),
-:is(.al-top, .al-statusbar, .al-toolbar) .al-cell.al-gap:hover:not(:disabled, .al-cell--on, .al-record--on) {
-  background-color: var(--lm-raised);
-  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
-}
-
-:is(.al-top .al-topbar, .al-top .al-topbar__cells, .al-top .al-topbar__end, .al-statusbar, .al-toolbar)
-  > .al-cell--on {
-  background-color: var(--lm-accent);
-  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
-}
-
-:is(.al-top .al-topbar, .al-top .al-topbar__cells, .al-top .al-topbar__end, .al-statusbar, .al-toolbar)
-  > .al-record--on {
-  background-color: var(--lm-danger);
-  box-shadow: inset var(--al-gap-cut) 0 0 var(--lm-bar);
-}
-
-/*
-  The ring of a cell with something waiting: inside the row's gaps, which
-  cover two pixels at the top and the foot of every cell in a bar, and after
-  the cut.
-*/
-:is(.al-top, .al-statusbar, .al-toolbar) .al-cell--target:not(.al-cell--on),
-:is(.al-top, .al-statusbar, .al-toolbar) .al-cell--target:not(.al-cell--on):hover:not(:disabled) {
-  box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
-    inset calc(var(--al-gap-cut) + 1px) 0 0 var(--lm-accent),
-    inset -1px 0 0 var(--lm-accent),
-    inset 0 3px 0 var(--lm-accent),
-    inset 0 -3px 0 var(--lm-accent);
-}
-
-/* The same gaps would cover the ring of the cell the keyboard is on, and the bar cuts off what is outside it: the ring goes inside them. */
-.al-top .al-topbar :focus-visible,
-.al-statusbar :focus-visible,
-.al-toolbar :focus-visible,
-.al-top .al-topbar .al-field:focus,
-.al-toolbar .al-field:focus {
-  outline-offset: -3px;
-}
-
-/* The ring round Record's dot after a press that could not record is an outline too: the gaps left only its sides, so it stands inside them like the others. */
-.al-top .al-topbar .al-record--refused {
-  outline-offset: -3px;
-}
-
-/*
-  A cell filled with the accent, or with Record's red, has its ring in the ink
-  of its words, which is near the bar's own ground. At the edge of the fill its
-  top and its foot ran into the row's gaps and only its sides were left: a
-  pixel further in the fill stands on both sides of it, and it is a ring.
-*/
-:is(.al-top .al-topbar, .al-statusbar, .al-toolbar)
-  :is(.al-cell--here.al-cell--on, .al-cell--on:not([aria-pressed='true'], [aria-expanded='true'], [role]), .al-record--on):focus-visible {
-  outline-offset: -4px;
-}
-
-/*
-  The stroke in hand has a bar of its own under the tools. It scrolls
-  sideways, so the two pixels of gap at its top and its foot are its own
-  edges, not laid over it, and its blocks are bevelled inside them.
-*/
-.al-strokebar {
-  border-block: 2px solid var(--lm-bar);
-  background: var(--lm-bar);
-}
-
-.al-strokebar > * {
-  background-color: var(--lm-panel);
-  box-shadow:
-    inset 0 1px 0 var(--lm-light),
-    inset 0 -1px 0 var(--lm-shade-in);
-}
 
 /* Its cells show whole, so a ring at their own edge is inside what the bar cuts off. */
 .al-strokebar :focus-visible {
@@ -3363,11 +3209,10 @@
 }
 
 /*
-  Three ways to be on. Here: the tool in hand and the channel you are in keep
-  the accent (`al-cell--here`, `al-here`). Chosen: a tab, a value picked from
-  a row of values, the name of the view: the text ink and a line under it.
-  Switched on: a toggle, or a cell whose panel is open, a tint of the accent
-  and the text ink.
+  How a cell is on, on the perform deck, on the hand and on a plate. The
+  chrome's cells say it as `pro/look/base.css` draws it. Here: the accent
+  (`al-cell--here`). Chosen: a tab, a value picked from a row of values: the
+  text ink and a line under it. Switched on: a lifted ground, further down.
 */
 .workstation-shell [role='tab'].al-cell--on,
 .workstation-shell [role='tab'].al-cell--on:hover:not(:disabled),
@@ -3379,7 +3224,6 @@
   background: transparent;
   color: var(--lm-text);
   box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 -2px 0 var(--lm-accent);
 }
 
@@ -3388,45 +3232,6 @@
   background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
   color: var(--lm-text);
   box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
-    inset 0 1px 2px var(--lm-shade-in);
-}
-
-/* In a bar the blocks have a ground of their own, and its row gaps cover two pixels at the foot. */
-.al-top [role='radio'].al-cell--on:not(.al-cell--here),
-.al-top [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled),
-.al-toolbar [role='radio'].al-cell--on:not(.al-cell--here),
-.al-toolbar [role='radio'].al-cell--on:not(.al-cell--here):hover:not(:disabled) {
-  background: var(--lm-panel);
-  box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
-    inset 0 -4px 0 var(--lm-accent);
-}
-
-.al-top [aria-pressed='true'].al-cell--on,
-.al-top [aria-pressed='true'].al-cell--on:hover:not(:disabled),
-.al-statusbar [aria-pressed='true'].al-cell--on,
-.al-statusbar [aria-pressed='true'].al-cell--on:hover:not(:disabled),
-.al-toolbar [aria-pressed='true'].al-cell--on,
-.al-toolbar [aria-pressed='true'].al-cell--on:hover:not(:disabled),
-.al-top [aria-expanded='true'].al-cell--on,
-.al-statusbar [aria-expanded='true'].al-cell--on,
-.al-toolbar [aria-expanded='true'].al-cell--on {
-  background:
-    linear-gradient(
-      color-mix(in srgb, var(--lm-accent) 26%, transparent),
-      color-mix(in srgb, var(--lm-accent) 26%, transparent)
-    ),
-    var(--lm-panel);
-}
-
-/* In a bar a cell whose panel is open is switched on the same way: on the panel's ground the accent's own ink would not read. */
-.al-top [aria-expanded='true'].al-cell--on,
-.al-statusbar [aria-expanded='true'].al-cell--on,
-.al-toolbar [aria-expanded='true'].al-cell--on {
-  color: var(--lm-text);
-  box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 1px 2px var(--lm-shade-in);
 }
 
@@ -3495,44 +3300,13 @@
 }
 
 /*
-  The browser in groups: what narrows the list, and the list. A list stands
-  on its pane. The head of a list, with its search row, is laid out at the
-  end of this file (`al-head`).
+  The accent line of a list that has the keys. It lies on the list's top
+  edge, where the head of the first group, which stays at the top, cannot
+  cover it.
 */
-.al-browser > div {
-  background-color: var(--lm-panel);
-  box-shadow:
-    inset 0 1px 0 var(--lm-light),
-    0 1px 2px var(--lm-shade);
-}
 
-.al-browser > .al-list {
-  margin-block-start: 4px;
-  background-color: var(--lm-panel);
-}
-
-/*
-  The accent line of a list that has the keys, said again here: the block's
-  own shadow above is outside the layers and took it. It lies on the list's
-  top edge from outside, in the gap over it, where the head of the first
-  group, which stays at the top, cannot cover it.
-*/
 .al-browser > .al-list:focus {
-  box-shadow:
-    0 -1px 0 var(--lm-accent),
-    0 1px 2px var(--lm-shade);
-}
-
-/*
-  The row that makes a new preset or chain is of the list, not of what
-  narrows it: the gap is over the row, and the list follows it at once.
-*/
-.al-browser > .al-browser__list-head {
-  margin-block-start: 4px;
-}
-
-.al-browser > .al-browser__list-head + .al-list {
-  margin-block-start: 0;
+  box-shadow: 0 -1px 0 var(--lm-accent);
 }
 
 /*
@@ -3766,18 +3540,15 @@
   box-shadow: inset 0 2px 4px var(--lm-shade-in);
 }
 
-/*
-  The grit of a theme (`grit.tsx`): still pictures over the whole shell. They
-  take no pointer, and the shell's own stacking keeps them over the panes.
-*/
-.workstation-shell.sg-grid > .al-grit,
+/* The grit of a theme (`grit.tsx`): still pictures over the field, under every pointer. */
+.al-grit,
 .al-grit > i {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-.workstation-shell.sg-grid > .al-grit {
+.al-grit {
   z-index: 5;
 }
 
@@ -3796,7 +3567,6 @@
 .workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working,
 .workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working:hover:not(:disabled) {
   box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 0 0 1px var(--lm-meter-warm),
     inset 0 1px 2px var(--lm-shade-in);
 }
@@ -6802,19 +6572,7 @@ html.al-number-dragging * {
   background: var(--al-on);
   color: var(--lm-text);
   box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 2px 0 var(--lm-accent);
-}
-
-:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on,
-:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on:hover:not(:disabled),
-:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on,
-:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on:hover:not(:disabled) {
-  background: var(--al-on);
-  color: var(--lm-text);
-  box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
-    inset 0 4px 0 var(--lm-accent);
 }
 
 /* The arrow to a strip's chain is quiet until the strip is pointed at or is the one selected. */
@@ -6849,14 +6607,6 @@ html.al-number-dragging * {
   background-color: var(--al-press);
   color: var(--lm-text);
   box-shadow: inset 0 1px 2px var(--lm-shade-in);
-}
-
-/* In a bar the press is written with the cut of the cell's group, and clear of the two pixels the row's gaps cover. */
-.workstation-shell :is(.al-top .al-topbar, .al-statusbar, .al-toolbar) .al-cell:active:not(:disabled, .al-cell--on, .al-record--on) {
-  background-color: var(--al-press);
-  box-shadow:
-    inset var(--al-gap-cut) 0 0 var(--lm-bar),
-    inset 0 4px 3px var(--lm-shade-in);
 }
 
 /* What is filled (in hand, or the accent's own) darkens a little under the press. */
@@ -6910,11 +6660,6 @@ html.al-number-dragging * {
     0 0 7px color-mix(in srgb, var(--lm-accent) 70%, transparent);
 }
 
-/* The name of the piece's instrument stands on the head's ground, as the head of a pane does. */
-.al-top .al-topbar > .al-topbar__name {
-  background-image: linear-gradient(var(--lm-head), var(--lm-panel));
-}
-
 /* Record's dot glows a little at rest, as an armed lamp does; while a take runs the whole button is the lamp (in the transport's own section). */
 .al-record:not(.al-record--on, :disabled) > svg {
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lm-danger) 75%, transparent));
@@ -6955,17 +6700,6 @@ html.al-number-dragging * {
     linear-gradient(var(--al-strip-hue, var(--lm-accent)), var(--al-strip-hue, var(--lm-accent))) center / 100% 2px no-repeat,
     repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in srgb, var(--lm-cap-edge) 55%, transparent) 2px 3px),
     var(--lm-cap);
-}
-
-/* ---- The bars: seated against the taller bottom bar ---- */
-
-/* A line of light along the top of the window, and the status bar's own along its top: the two bars close the page as a frame does. */
-.al-top {
-  box-shadow: inset 0 1px 0 var(--lm-light);
-}
-
-.al-statusbar {
-  box-shadow: inset 0 1px 0 var(--lm-light);
 }
 
 /* ---- The right-click menu ---- */

@@ -1,0 +1,151 @@
+/*
+  Pro UI's tokens for the live page (docs/pro-ui.md).
+
+  The library's elements and the page's own classes (`look/`) are drawn from
+  one set of tokens, `--pro-*`. Its colours are worked out here from the
+  scheme the shell carries (`data-lm-theme`, the kit's `--lm-*`), so a scheme
+  is written down once, in the kit. Its sizes are set here, and nowhere else.
+
+  A share (`--al-read-…`) is how far a colour of the scheme is brought toward
+  the text ink until it reads: 4.5 to 1 for words, 3 to 1 for the edge of a
+  control, on every ground it stands on. `test/pro-tokens.test.ts` works the
+  contrasts out for all nine schemes and fails one that is short.
+*/
+@import '@kieranklaassen/live-mix/pro-ui/pro-ui.css';
+
+/* The library says dark for the whole document. Only the shell says which it is; any page of the app that says it for itself still does. */
+:where(:root) {
+  color-scheme: normal;
+}
+
+.workstation-shell.sg-grid[data-pro-scheme] {
+  /* ---- Colours, from the scheme ---- */
+  --pro-ground: var(--lm-bar);
+  --pro-panel: var(--al-pane-ground, var(--lm-pane));
+  --pro-raised: var(--al-pro-raised, var(--lm-raised));
+  --pro-sunken: var(--lm-sunken);
+  --pro-field: var(--lm-sunken);
+  --pro-line: color-mix(in srgb, var(--lm-pane), var(--lm-text) 13%);
+  --pro-edge: color-mix(in srgb, var(--lm-dim), var(--lm-text) 10%);
+  --pro-text: var(--lm-text);
+  --pro-off: var(--lm-dim);
+  --pro-on-off: var(--lm-bg);
+  --pro-muted: color-mix(in srgb, var(--lm-muted), var(--lm-text) var(--al-read-muted));
+  --pro-accent: color-mix(in srgb, var(--lm-accent), var(--lm-text) var(--al-read-accent));
+  --pro-on-accent: var(--lm-bg);
+  /* The accent as a fill is the scheme's own, whole; as a word (`--pro-accent`) it is brought to where it reads. */
+  --al-accent-fill: var(--lm-accent);
+  --pro-accent-soft: var(--lm-accent-soft);
+  /* The words of a switch that is on, on the accent's soft ground. */
+  --al-on-soft: color-mix(in srgb, var(--lm-accent), var(--lm-text) var(--al-read-on));
+  --pro-good: var(--pro-accent);
+  --pro-danger: color-mix(in srgb, var(--lm-danger), var(--lm-text) var(--al-read-danger));
+  --pro-on-danger: var(--lm-bg);
+  --pro-record: #d7364b;
+  --pro-on-record: #ffffff;
+  --pro-warn: color-mix(in srgb, var(--lm-meter-warm), var(--lm-text) var(--al-read-warn));
+  --pro-on-warn: var(--lm-bg);
+  /*
+    One colour, one meaning: orange is mute, yellow is solo, red is record.
+    The three fills are the page's own in every scheme, so they are as far
+    from each other and from the accent as they need to be told apart.
+  */
+  --pro-mute: color-mix(in srgb, var(--pro-mute-fill), var(--lm-text) var(--al-read-mute));
+  --pro-mute-fill: #f0740f;
+  --pro-on-mute: #1f1003;
+  --pro-solo: color-mix(in srgb, var(--lm-solo), var(--lm-text) var(--al-read-solo));
+  --pro-on-solo: var(--lm-bg);
+  --pro-solo-fill: #f0cf3c;
+  --pro-on-solo-fill: #1f1603;
+  --pro-automation: color-mix(in srgb, var(--lm-automation), var(--lm-text) var(--al-read-auto));
+  --pro-on-automation: var(--lm-bg);
+  --pro-note: color-mix(in srgb, var(--lm-note), var(--lm-text) var(--al-read-note));
+  --pro-guide: var(--pro-note);
+  /* The Keys' own colour on their tab and their strip: the scheme's amber would stand beside Mute's orange. */
+  --al-ch-keys: var(--lm-note);
+  --pro-playhead: var(--lm-playhead);
+  --pro-clip-1: var(--lm-brush-1);
+  --pro-clip-2: var(--lm-brush-2);
+  --pro-clip-3: var(--lm-brush-3);
+  --pro-clip-4: var(--lm-brush-4);
+  --pro-clip-5: var(--lm-brush-5);
+  --pro-clip-6: var(--lm-brush-6);
+  --pro-clip-7: var(--lm-brush-7);
+  --pro-clip-8: var(--lm-brush-8);
+  --pro-shadow: 0 0 0 1px color-mix(in srgb, var(--lm-text) 14%, transparent), 0 10px 32px rgb(0 0 0 / 0.38);
+
+  /* ---- Type: the app's face for words and for figures, figures of one width ---- */
+  --pro-font: var(--font-ui);
+  --pro-figures: var(--font-ui);
+  --pro-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --pro-text-size: 13px; /* What is read and what is pressed. */
+  --pro-label-size: 12px; /* A name beside a control. */
+  --pro-number-size: 12px;
+  --pro-hint-size: 11px; /* A unit, a count, a key, a hint. Nothing is smaller. */
+  --pro-title-size: 18px; /* The title of a panel, light. */
+  --pro-time-size: 22px; /* The time beside Play. */
+
+  /* ---- Sizes the page adds to the library's own ---- */
+  --pro-panel-radius: 6px;
+}
+
+.workstation-shell[data-lm-theme='graphite'] { --al-read-muted: 1%; --al-read-accent: 0%; --al-read-danger: 28%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 30%; --al-read-on: 41%; }
+.workstation-shell[data-lm-theme='paper'] { --al-read-muted: 0%; --al-read-accent: 5%; --al-read-danger: 11%; --al-read-solo: 57%; --al-read-auto: 10%; --al-read-note: 0%; --al-read-warn: 47%; --al-read-mute: 45%; --al-read-on: 11%; }
+.workstation-shell[data-lm-theme='water'] { --al-read-muted: 0%; --al-read-accent: 4%; --al-read-danger: 24%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 22%; --al-read-on: 68%; }
+.workstation-shell[data-lm-theme='dusk'] { --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 5%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 19%; --al-read-on: 22%; }
+.workstation-shell[data-lm-theme='night'] { --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 25%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 0%; --al-read-on: 56%; --al-pro-raised: color-mix(in srgb, var(--lm-pane), var(--lm-text) 6%); }
+.workstation-shell[data-lm-theme='sand'] { --al-read-muted: 6%; --al-read-accent: 21%; --al-read-danger: 5%; --al-read-solo: 66%; --al-read-auto: 0%; --al-read-note: 19%; --al-read-warn: 57%; --al-read-mute: 59%; --al-read-on: 27%; }
+.workstation-shell[data-lm-theme='groovebox'] { --al-read-muted: 0%; --al-read-accent: 31%; --al-read-danger: 29%; --al-read-solo: 64%; --al-read-auto: 21%; --al-read-note: 26%; --al-read-warn: 56%; --al-read-mute: 57%; --al-read-on: 31%; }
+.workstation-shell[data-lm-theme='chalk'] { --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 0%; --al-read-solo: 43%; --al-read-auto: 1%; --al-read-note: 0%; --al-read-warn: 30%; --al-read-mute: 31%; --al-read-on: 1%; --al-pro-raised: #ffffff; }
+.workstation-shell[data-lm-theme='mist'] { --al-read-muted: 0%; --al-read-accent: 16%; --al-read-danger: 4%; --al-read-solo: 63%; --al-read-auto: 11%; --al-read-note: 0%; --al-read-warn: 50%; --al-read-mute: 49%; --al-read-on: 29%; }
+
+.workstation-shell[data-pro-scheme='own-light'] {
+  --pro-on-clip: #141414;
+}
+
+.workstation-shell:is([data-lm-theme='graphite'], [data-lm-theme='water']) {
+  --pro-on-clip: #101413;
+  --pro-on-clip-7: #fff;
+  --pro-on-clip-8: #fff;
+}
+
+/* On a control of a number the accent is a fill: how far it is turned up. */
+.workstation-shell :is(pro-slider, pro-knob, pro-fader) {
+  --pro-accent: var(--al-accent-fill);
+}
+
+/*
+  The kit's own parts read two sizes and a face for figures from tokens. In
+  the chrome they are Pro UI's; on a plate, on the perform deck and on the
+  hand, which are drawn as things of their own, they stay as they were.
+  Figures are of one width wherever they stand.
+*/
+.workstation-shell.sg-grid {
+  --lm-font-size: 12px;
+  --lm-label-size: 11px;
+  --lm-font-mono: var(--font-ui);
+  --font-mono: var(--font-ui);
+  /* The chrome is flat: no line of light over a block and no shade in its foot. */
+  --lm-light: transparent;
+  --lm-shade-in: transparent;
+
+  font-variant-numeric: tabular-nums;
+}
+
+.workstation-shell :is(.lm-plate, .al-deck, .al-stage, .al-hand) {
+  --lm-font-size: 11px;
+  --lm-label-size: 9px;
+  --lm-font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+/* What is drawn with depth keeps its light: a plate, the deck, the hand, and the field, which is sunken. */
+.workstation-shell :is(.lm-plate, .al-deck, .al-stage, .al-hand, .al-surface) {
+  --lm-light: rgb(255 255 255 / 0.7);
+  --lm-shade-in: rgb(0 0 0 / 0.1);
+}
+
+.workstation-shell[data-pro-scheme='own'] :is(.lm-plate, .al-deck, .al-stage, .al-hand, .al-surface) {
+  --lm-light: color-mix(in srgb, var(--lm-text) 11%, transparent);
+  --lm-shade-in: rgb(0 0 0 / 0.4);
+}

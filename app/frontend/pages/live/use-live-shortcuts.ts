@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent } from 'react'
 
+import { proHost } from '../../pro/inner'
 import {
   isTextEntryTarget,
   isTypingTarget,
@@ -88,12 +89,18 @@ export function useNumberFieldReturn(): void {
  * step of undo, so the key hands it one. A slider with no default (the end of
  * the loop's brace) hears it and stays where it is. So does a switch of the
  * kit (a knob of two places): a double-click is two presses to it, and
- * nothing here puts it back. The kit takes Delete and Backspace on its own
+ * nothing here puts it back. A knob, fader or slider of Pro UI is asked by
+ * its own call: it takes no double-click a hand did not make. The kit takes Delete and Backspace on its own
  * knobs before the page hears them, and puts a switch back itself.
  */
 export function resetFocusedControl(): boolean {
   const control = sliderOf(document.activeElement)
   if (!control) return false
+  const host = proHost(control)
+  if (host && 'reset' in host && typeof host.reset === 'function') {
+    host.reset()
+    return true
+  }
   control.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
   return true
 }

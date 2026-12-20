@@ -20,7 +20,7 @@ import AccountKeyField from './account-key-field'
 import { keysLine } from './info-keys'
 import type { AccountKey } from './use-account-key'
 import type { AgentProgress, AgentWindowModel, TranscriptEntry } from './use-agent'
-import { WORKSTATION_CELL } from './workstation-layout'
+import { HEADER_ROWS, WORKSTATION_CELL } from './workstation-layout'
 
 interface AgentWindowProps {
   model: AgentWindowModel
@@ -68,16 +68,19 @@ interface Place {
   top: number
 }
 
+/** The window is never over the top bar, which is this tall. */
+const UNDER_BAR_PX = HEADER_ROWS * WORKSTATION_CELL
+
 /** Kept on the grid and on screen. */
 function placeWithin(place: Place): Place {
   const snap = (px: number) => Math.round(px / WORKSTATION_CELL) * WORKSTATION_CELL
   // The last grid line the whole window still fits before.
   const within = (px: number) => Math.floor(px / WORKSTATION_CELL) * WORKSTATION_CELL
   const maxLeft = Math.max(0, within(window.innerWidth - WIDTH))
-  const maxTop = Math.max(WORKSTATION_CELL, within(window.innerHeight - 2 * WORKSTATION_CELL))
+  const maxTop = Math.max(UNDER_BAR_PX, within(window.innerHeight - 2 * WORKSTATION_CELL))
   return {
     left: Math.min(maxLeft, Math.max(0, snap(place.left))),
-    top: Math.min(maxTop, Math.max(WORKSTATION_CELL, snap(place.top))),
+    top: Math.min(maxTop, Math.max(UNDER_BAR_PX, snap(place.top))),
   }
 }
 
@@ -91,7 +94,7 @@ function readPlace(storage: StorageLike | null): Place {
   } catch {
     // Unreadable: the default place.
   }
-  return placeWithin({ left: window.innerWidth - WIDTH - WORKSTATION_CELL, top: 2 * WORKSTATION_CELL })
+  return placeWithin({ left: window.innerWidth - WIDTH - WORKSTATION_CELL, top: UNDER_BAR_PX + WORKSTATION_CELL })
 }
 
 /** A call's arguments in a few words: what a row shows beside the tool's name. */

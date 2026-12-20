@@ -24,6 +24,8 @@
  * laid.
  */
 
+import { inHand } from '../../pro/inner'
+
 export type ShortcutAction =
   | 'transport.spaceStop'
   | 'transport.continue'
@@ -683,9 +685,10 @@ export function formatShortcutKeys(keys: string, isMac: boolean): string {
   return isMac ? withMod.split('Alt').join('⌥') : withMod
 }
 
-export function isTypingTarget(target: EventTarget | null): boolean {
+export function isTypingTarget(at: EventTarget | null): boolean {
   // Node/unit tests may lack DOM globals — treat as non-typing.
   if (typeof Element === 'undefined' || typeof HTMLElement === 'undefined') return false
+  const target = inHand(at)
   if (!(target instanceof Element)) return false
   if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) {
     const type = target.type
@@ -718,20 +721,23 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 /** A typing target that holds text of its own, with the browser's undo for it: every one but a list. */
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!isTypingTarget(target)) return false
-  return !(typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement)
+  return !(typeof HTMLSelectElement !== 'undefined' && inHand(target) instanceof HTMLSelectElement)
 }
 
 /** Controls the arrow keys already move: a stroke is not nudged from inside one. */
 const ARROW_CONTROLS =
   'input, select, textarea, [role="slider"], [role="spinbutton"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="dialog"]'
 
-export function takesArrowKeys(target: EventTarget | null): boolean {
-  if (typeof Element === 'undefined' || !(target instanceof Element)) return false
-  return target.closest(ARROW_CONTROLS) !== null
+export function takesArrowKeys(at: EventTarget | null): boolean {
+  if (typeof Element === 'undefined' || !(at instanceof Element)) return false
+  const target = inHand(at)
+  // The part inside an element of the library that has the keys, and what the element itself stands in.
+  return (target instanceof Element && target.closest(ARROW_CONTROLS) !== null) || at.closest(ARROW_CONTROLS) !== null
 }
 
 /** The knob, fader or dial a key press is on, when it is on one. */
-export function sliderOf(target: EventTarget | null): HTMLElement | null {
+export function sliderOf(at: EventTarget | null): HTMLElement | null {
+  const target = inHand(at)
   if (typeof Element === 'undefined' || !(target instanceof Element)) return null
   return target.closest<HTMLElement>('[role="slider"]')
 }
