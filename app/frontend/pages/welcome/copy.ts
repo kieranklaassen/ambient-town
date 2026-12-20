@@ -453,7 +453,7 @@ export const COUNTS = {
   /** The packs that have sounds and effect chains beside their presets. */
   wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1912,
+  bankPresets: 1913,
   /** Effect chains in the bank. */
   bankChains: 385,
   /** The presets the effects have between them. */
