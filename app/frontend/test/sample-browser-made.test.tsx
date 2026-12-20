@@ -95,59 +95,79 @@ const rows = () => screen.queryAllByTestId('sample-row')
 const row = (name: string) => rows().find((item) => item.textContent!.includes(name))!
 
 describe('SampleBrowser Made tab', () => {
-  it('folds the ways to make a sound behind a press under Factory, and never under Made or over what went wrong', () => {
+  it('has the ways to make a sound behind the plus: folded under Factory, open under Made and over what went wrong', () => {
     const { rerender, props } = show({ generate: GENERATE })
     const offer = () => screen.getByTestId('generate')
-    // Where the head is folded the stylesheet shows the frame alone while it says shut: every way stays in the page.
+    // Shut is the stylesheet's to act on: every way stays in the page.
     expect(offer().dataset.folds).toBe('shut')
     expect(within(offer()).getByTestId('generate-drone')).toBeTruthy()
     const unfold = () => screen.getByTestId('generate-unfold')
     expect(unfold().getAttribute('aria-expanded')).toBe('false')
-    expect(unfold().getAttribute('data-lm-info')).toContain('Shows the chord and the kinds')
+    expect(unfold().getAttribute('data-lm-info')).toContain('Shows the ways to make a new sound: by its kind, on a chord of the key of the piece')
     fireEvent.click(unfold())
     expect(offer().dataset.folds).toBe('open')
     expect(unfold().getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(unfold())
     expect(offer().dataset.folds).toBe('shut')
 
-    // Why the last sound was not made is inside the frame, so the frame is open while it is said.
+    // Why the last sound was not made is said among them, so they are open while it is said.
     rerender(<SampleBrowser {...props} generate={{ ...GENERATE, error: 'The sound could not be rendered.' }} />)
     expect(offer().dataset.folds).toBe('open')
     expect(screen.getByTestId('generate-error')).toBeTruthy()
     rerender(<SampleBrowser {...props} generate={GENERATE} />)
 
-    // Under Made making is what the source is for: nothing folds, and there is no cell to fold it with.
+    // Under Made making is what the source is for: they are open there, and the plus folds them away for the list's sake.
     fireEvent.click(tab('made'))
-    expect(offer().dataset.folds).toBeUndefined()
-    expect(screen.queryByTestId('generate-unfold')).toBeNull()
+    expect(offer().dataset.folds).toBe('open')
+    fireEvent.click(unfold())
+    expect(offer().dataset.folds).toBe('shut')
+    // Each source stays as it was left.
+    fireEvent.click(tab('factory'))
+    fireEvent.click(unfold())
+    expect(offer().dataset.folds).toBe('open')
+    fireEvent.click(tab('made'))
+    expect(offer().dataset.folds).toBe('shut')
   })
 
-  it('reads from the top: the search, From with what the picked source holds, Show only, and Make a new sound in a frame of its own', () => {
+  it('has the plus of the source that shows: a file for the library, a folder on this computer, and none for the takes', () => {
+    show({
+      generate: GENERATE,
+      takes: [],
+      library: { state: 'ready' },
+      localFolders: { way: 'file-input', kept: false, busy: false, note: null, folders: [], add: async () => {}, addFiles: () => {}, remove: () => {} } as unknown as Props['localFolders'],
+    })
+    const plus = () => ['generate-unfold', 'library-unfold', 'add-local-folder'].filter((id) => screen.queryByTestId(id) !== null)
+    expect(plus()).toEqual(['generate-unfold'])
+    fireEvent.click(tab('library'))
+    expect(plus()).toEqual(['library-unfold'])
+    // The library is empty here, so the row that adds to it is open.
+    expect(screen.getByTestId('sample-upload-form').dataset.folds).toBe('open')
+    fireEvent.click(screen.getByTestId('library-unfold'))
+    expect(screen.getByTestId('sample-upload-form').dataset.folds).toBe('shut')
+    fireEvent.click(tab('local'))
+    expect(plus()).toEqual(['add-local-folder'])
+    fireEvent.click(tab('takes'))
+    expect(plus()).toEqual([])
+  })
+
+  it('reads from the top: the search, the sources with the plus at their end, what the plus shows, and what narrows the list', () => {
     const pad: FactorySampleItem = { ...FACTORY[0], id: FACTORY[0].id + 1, name: 'Shipped pad', url: '/shipped-pad', kind: 'pad' }
     show({ factorySamples: [...FACTORY, pad], generate: GENERATE, onPreviewModeChange: () => {} })
     const head = screen.getByTestId('sample-head')
-    const order = ['sample-filter', 'preview-mode', 'browser-tab-factory', 'sample-scope', 'generate'].map((id) => within(head).getByTestId(id))
+    const order = ['sample-filter', 'preview-mode', 'browser-tab-factory', 'generate-unfold', 'generate', 'sample-scope', 'sample-kinds'].map((id) => within(head).getByTestId(id))
     for (let index = 1; index < order.length; index++) {
       expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
-    // The source is one choice in a group that says what the picked one holds.
-    const from = within(head).getByRole('group', { name: 'From' })
-    expect(within(from).getByRole('group', { name: 'Browser source' })).toBeTruthy()
-    expect(screen.getByTestId('source-holds').textContent).toBe('The sounds that ship with the app')
-    fireEvent.click(tab('made'))
-    expect(screen.getByTestId('source-holds').textContent).toBe('Sounds made here, kept in this browser')
-    // What narrows the list is a group of its own, All first, and the kinds of the factory sounds are in it.
-    const only = within(head).getByRole('group', { name: 'Show only' })
-    expect(within(only).getByTestId('sample-scope').firstElementChild).toBe(screen.getByTestId('sample-scope-all'))
-    fireEvent.click(tab('factory'))
-    expect(within(only).getByTestId('sample-kinds')).toBeTruthy()
-    expect(only.textContent).toContain('Press a kind to see it alone')
-    // Making is not narrowing: it stands after both, named, with one sentence and the chord beside its name.
+    // The sources are one choice; what each holds is said in the info view, and the head has no sentence for it.
+    expect(within(head).getByRole('group', { name: 'Browser source' })).toBeTruthy()
+    expect(findInfo(tab('made'), document.body)?.entry.text).toContain('Lists the sounds made in the app, kept in this browser')
+    // What narrows the list has All first.
+    expect(within(head).getByTestId('sample-scope').firstElementChild).toBe(screen.getByTestId('sample-scope-all'))
+    // Making is named, with one sentence and the chord beside its name.
     const offer = within(head).getByRole('group', { name: 'Make a new sound' })
     expect(offer).toBe(screen.getByTestId('generate'))
     expect(within(offer).getByTestId('generate-key').textContent).toBe('Press a kind for a new one in C major, the key of the piece, kept under Made.')
     expect(within(offer).getByTestId('generate-chord')).toBeTruthy()
-    expect(only.contains(offer)).toBe(false)
   })
 
   it('is there once the page hands it the made sounds, even before any is made', () => {
@@ -173,9 +193,9 @@ describe('SampleBrowser Made tab', () => {
     fireEvent.click(tab('made'))
     expect(selected('made')).toBe(true)
     expect(rows().map((item) => item.textContent)).toEqual([
-      `Glass pad${formatLength(24)}×`,
-      `Rain on tin${formatLength(75)}×`,
-      `Night bell${formatLength(6)}×`,
+      `Glass pad${formatLength(24)}`,
+      `Rain on tin${formatLength(75)}`,
+      `Night bell${formatLength(6)}`,
     ])
     expect(row('Rain on tin').textContent).toContain('1:15')
     expect(row('Glass pad').querySelector('svg')).not.toBeNull()
@@ -229,7 +249,7 @@ describe('SampleBrowser Made tab', () => {
     fireEvent.doubleClick(within(row('Glass pad')).getByTestId('made-delete'))
     expect(onOpenChain).toHaveBeenCalledTimes(1)
     expect(findInfo(row('Glass pad'), document.body)?.entry.text).toContain(
-      'A double-click opens its effects in the bottom bar.',
+      'A double-click opens its effects.',
     )
     expect(undescribedControls(container)).toEqual([])
   })
@@ -437,7 +457,7 @@ describe('SampleBrowser Made tab', () => {
     show()
     fireEvent.click(tab('made'))
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'RAIN' } })
-    expect(rows().map((item) => item.textContent)).toEqual([`Rain on tin${formatLength(75)}×`])
+    expect(rows().map((item) => item.textContent)).toEqual([`Rain on tin${formatLength(75)}`])
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'tuba' } })
     expect(rows()).toHaveLength(0)
     expect(screen.getByTestId('sample-browser').textContent).toContain('No match.')

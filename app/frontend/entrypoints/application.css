@@ -204,19 +204,16 @@
   }
 }
 
-/* A level along a row: a strip's in the side of the mix, and the preview volume at the foot of the browser. */
-.al-strip__pan .lm-fader--horizontal .lm-fader__track,
-.al-preview-volume .lm-fader--horizontal .lm-fader__track {
+/* A level along a row: a strip's in the side of the mix. */
+.al-strip__pan .lm-fader--horizontal .lm-fader__track {
   height: 8px;
 }
 
-.al-strip__pan .lm-fader__fill,
-.al-preview-volume .lm-fader__fill {
+.al-strip__pan .lm-fader__fill {
   display: none;
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__thumb,
-.al-preview-volume .lm-fader--horizontal .lm-fader__thumb {
+.al-strip__pan .lm-fader--horizontal .lm-fader__thumb {
   top: -1px;
   bottom: -1px;
   width: 2px;
@@ -224,8 +221,7 @@
   transform: translateX(-1px);
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__tick,
-.al-preview-volume .lm-fader--horizontal .lm-fader__tick {
+.al-strip__pan .lm-fader--horizontal .lm-fader__tick {
   top: 0;
   bottom: 0;
   height: auto;
@@ -288,8 +284,7 @@
 */
 @media (pointer: coarse) {
   .al-strip .lm-fader--vertical .lm-fader__track::after,
-  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after,
-  .al-preview-volume .lm-fader--horizontal .lm-fader__track::after {
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
     position: absolute;
     content: '';
   }
@@ -298,8 +293,7 @@
     inset: 0 -8px;
   }
 
-  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after,
-  .al-preview-volume .lm-fader--horizontal .lm-fader__track::after {
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
     inset: -6px 0;
   }
 }
@@ -587,25 +581,6 @@
     color: var(--lm-text);
   }
 
-  /* The cell that opens the rows under a row of a list: a row of the effects, with its presets. */
-  .al-fold {
-    display: inline-flex;
-    flex: 0 0 14px;
-    align-items: center;
-    justify-content: center;
-    align-self: stretch;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: var(--lm-muted);
-    cursor: pointer;
-  }
-
-  .al-fold:hover {
-    color: var(--lm-text);
-  }
-
   .al-cell:disabled {
     opacity: 0.45;
     cursor: default;
@@ -644,38 +619,9 @@
     opacity: 0.45;
   }
 
-  /*
-    One that takes no room at rest either, so the name beside it keeps its
-    own. Under the pointer, or with the focus in its row, it opens to a cell
-    of the grid and the row's tempo figure makes way for it: the name is as
-    wide as it was.
-  */
-  .al-on-hover--folds {
-    inline-size: 0;
-    padding-inline: 0;
-    border-inline-start-width: 0;
-    overflow: hidden;
-  }
-
-  .group:is(:hover, :has(:focus-visible)) .al-on-hover--folds {
-    inline-size: 20px;
-    padding-inline: 4px;
-    border-inline-start-width: 1px;
-  }
-
-  .group:is(:hover, :has(:focus-visible)):has(.al-on-hover--folds) .al-list__aside--yields {
-    display: none;
-  }
-
   @media (hover: none) {
     .al-on-hover {
       opacity: 1;
-    }
-
-    .al-on-hover--folds {
-      inline-size: 20px;
-      padding-inline: 4px;
-      border-inline-start-width: 1px;
     }
 
     .al-cell.al-on-hover:disabled {
@@ -844,69 +790,6 @@
     display: none;
   }
 
-  /*
-    The line along a browser row while it sounds: it grows from the play cell
-    to the row's end over the length of what plays (the element's
-    animation-duration) and is gone when that has run out.
-  */
-  .al-progress {
-    transform: scaleX(0);
-    transform-origin: left;
-    animation: al-progress linear 1;
-  }
-
-  /*
-    The preview position, over the preview volume at the foot of the browser's
-    pane: the waveform of the sound being heard, the part of it that has
-    played tinted, and a line where the play stands. The tint and the line are
-    moved by their transform alone, every frame the sound plays. A finger that
-    slides along it carries the play and does not scroll the page.
-  */
-  .al-preview-scrub__track {
-    color: var(--color-al-dim);
-    cursor: pointer;
-    touch-action: none;
-  }
-
-  .al-preview-scrub__track:disabled {
-    cursor: default;
-  }
-
-  .al-preview-scrub__track:disabled .al-preview-scrub__wave {
-    opacity: 0.5;
-  }
-
-  .al-preview-scrub__wave {
-    position: absolute;
-    inset: 2px 0;
-    width: 100%;
-    height: calc(100% - 4px);
-    pointer-events: none;
-  }
-
-  .al-preview-scrub__played,
-  .al-preview-scrub__head {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    transform-origin: left;
-  }
-
-  .al-preview-scrub__played {
-    background: var(--color-al-accent-soft);
-    transform: scaleX(0);
-  }
-
-  .al-preview-scrub__head {
-    border-left: 2px solid var(--color-al-accent);
-    margin-left: -1px;
-  }
-
-  /* Silent, the play is at the start and the line would only mark the edge. */
-  .al-preview-scrub[data-state='idle'] .al-preview-scrub__head {
-    visibility: hidden;
-  }
-
   @keyframes al-reading {
     from {
       background-position: 100% 0;
@@ -914,16 +797,6 @@
 
     to {
       background-position: 0 0;
-    }
-  }
-
-  @keyframes al-progress {
-    from {
-      transform: scaleX(0);
-    }
-
-    to {
-      transform: scaleX(1);
     }
   }
 
@@ -1982,13 +1855,7 @@
   }
 }
 
-/*
-  The browser's lists (r9): the letters a search found, the star that ends a
-  row and the chips a chain's row names its effects with. As a drawer the pane
-  can be as narrow as six cells (beside the field its least is eleven), so a
-  row gives up everything but its name. The head of a list, with the search
-  row, the chips and the kinds, is laid out at the end of this file (`al-head`).
-*/
+/* The letters a search found in a name, in a list and in a picker, and the chips a chain's row in a picker names its effects with. */
 @layer components {
   /* The letters a search found in a name. */
   .al-match {
@@ -2002,97 +1869,11 @@
     text-decoration: underline;
   }
 
-  /* A star not yet given is dim; given, it is the accent. */
-  .al-star {
-    align-self: flex-start;
-    block-size: 19px;
-    color: var(--lm-dim);
-  }
-
-  .al-star--on,
-  .al-star--on:hover:not(:disabled) {
-    color: var(--lm-accent);
-  }
-
-  /* A list measures itself: under nine cells a row keeps its name and gives
-     up what stands beside it (a length, an instrument, a chain's effects),
-     and a chain's row is one line again. The footer still says the rest. */
-  .al-list {
-    container-type: inline-size;
-  }
-
   /* A group's head stays at the top of its list and is one row high: where a
      list holds one, a row brought into view stops that far short of the top,
      below the head and not under it. A list with no head leaves no gap. */
-  .al-list:has([data-pinned-head]),
   .al-pick__list:has([data-pinned-head]) {
     scroll-padding-block-start: 20px;
-  }
-
-  /* The list has the keys: up and down pick, Space plays. An accent line
-     along its top says so, after a click as much as after Tab. */
-  .al-list:focus {
-    outline: none;
-    box-shadow: inset 0 1px 0 var(--lm-accent);
-  }
-
-  .al-row--tall {
-    min-block-size: 40px;
-  }
-
-  /* A chain's effects in order, under its name. A line of them is one cell
-     high, and where there are more than the list is wide they run on to
-     another line, so that no effect's name is cut short. */
-  .al-steps {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-  }
-
-  .al-steps > * {
-    block-size: 20px;
-    max-inline-size: 100%;
-  }
-
-  /* A chain of one effect names it on the line of its own name, and on a
-     line under it where the list is too narrow for both: the row is then
-     two cells, as a longer chain's is. */
-  .al-row__line--wraps {
-    flex-wrap: wrap;
-    row-gap: 1px;
-  }
-
-  .al-row__line--wraps > * {
-    block-size: 19px;
-    line-height: 19px;
-  }
-
-  /* The row of what is loaded says which channel it is on, between its name
-     and the dim text at its right. Where the three do not fit, that text
-     gives way whole, as it does in a narrow list: "16 p…" says nothing. The
-     line runs on to a second one, which is not shown. */
-  .al-row__line--yields {
-    flex-wrap: wrap;
-    overflow: hidden;
-  }
-
-  .al-row__line--yields > * {
-    block-size: 19px;
-    line-height: 19px;
-  }
-
-  .al-row__line--yields > .al-list__aside {
-    flex-shrink: 0;
-  }
-
-  /* The channel is not carried off with that text: a wrap takes whatever does
-     not fit, and on a narrow line the name's seven tenths and the channel
-     together are wider than the line. The name is held to what leaves room
-     for "on Strokes", the longest of the channels at 40px, and the two gaps
-     of 4px: more than that cuts "Ambient Compressor" in the narrowest list
-     with room left over beside it. */
-  .al-row__line--yields > .al-list__name {
-    max-inline-size: min(70%, 100% - 48px);
   }
 
   /* One effect of a chain, named on its row; the arrow between two is the
@@ -2115,33 +1896,10 @@
   the instrument whose presets show, what is loaded) the dim ink is too near
   its ground in the dark themes: what stands beside the name is in the muted
   ink there. Unlayered, so it holds over the `text-al-dim` utility on the same
-  element. A row of the browser's lists is raised the same way under the
-  pointer and when it is picked, and what stands beside its name is read the
-  same way. So is the name of a sound that cannot be read, which is dim to say
-  so, under the pointer and as the brush.
+  element.
 */
-.al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim,
-.al-list li:is(:hover, [data-picked]) .al-list__aside.text-al-dim,
-.al-list li[data-unreadable]:is(:hover, [aria-current='true']) .text-al-dim {
+.al-pick__row:is(:hover, .al-pick__row--cursor, .al-pick__row--shown, .bg-al-accent-soft) .text-al-dim {
   color: var(--lm-muted);
-}
-
-/* Unlayered, so it holds over a `flex` utility on the same element. */
-@container (max-width: 179px) {
-  .al-list__aside {
-    display: none;
-  }
-
-  /* With nothing beside it, a name has the whole line. */
-  .al-list__name {
-    flex-shrink: 1;
-    min-inline-size: 0;
-    max-inline-size: none;
-  }
-
-  .al-row--tall {
-    min-block-size: 20px;
-  }
 }
 
 /* Unlayered, as `al-arrow` is. */
@@ -3016,11 +2774,6 @@
 }
 
 /* The gaps between the panes: each pane's own edge, in the bar's ground. */
-.al-browser.workstation-region {
-  border-inline-end-width: 1px;
-  background: var(--lm-bar);
-}
-
 .al-field-pane.workstation-region {
   border-inline-start-width: 0;
   background: var(--color-al-chrome);
@@ -3086,11 +2839,6 @@
 
 .workstation-shell.sg-grid[data-bottom-bar] > .al-foot {
   margin-block-start: var(--al-shell-spare, 0px);
-}
-
-.al-info-pane.workstation-region {
-  border-block-start-width: 0;
-  border-inline-end-width: 1px;
 }
 
 .al-bottom.workstation-region {
@@ -3245,105 +2993,15 @@
   font-family: var(--font-mono);
 }
 
-/* The head of a pane: its first row, a ground of its own and small capitals. */
-.al-browser > .al-bar:first-child,
-.al-mix-side > :first-child,
-.al-info-pane .lm-info__header {
+/* The head of the mix's side: its first row, a ground of its own and small capitals. */
+.al-mix-side > :first-child {
   background: var(--lm-head);
 }
 
-.al-browser > .al-bar:first-child > [role='tab'],
-.workstation-shell .al-here--head,
-.al-info-pane .lm-info__title {
+.workstation-shell .al-here--head {
   font-size: 10px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-}
-
-/*
-  On a phone 320 wide the drawer is 180, and the four names of the head with
-  their letters spaced are 180 by themselves: in four equal cells Samples lay
-  over the drawer's edge and the names ran together. There the letters stand
-  as they are set and each cell is as wide as its name and its share of what
-  is left, so every name is whole with the same room each side.
-*/
-@container (max-width: 279px) {
-  .al-browser > .al-bar:first-child > [role='tab'] {
-    flex-basis: auto;
-    padding-inline: 0;
-    letter-spacing: 0;
-  }
-}
-
-/*
-  With Visuals the head has five names, and spaced they are wider than the
-  pane as it opens, 240. The head is then measured by itself: under 330 the
-  names stand as on the phone, and where even those do not fit one row, as
-  in the phone's drawer, they take two.
-*/
-.al-browser > .al-bar:first-child:has(> [role='tab']:nth-child(5)) {
-  container-type: inline-size;
-  flex-wrap: wrap;
-  block-size: auto;
-}
-
-.al-browser > .al-bar:first-child:has(> [role='tab']:nth-child(5)) > [role='tab'] {
-  block-size: 19px;
-}
-
-@container (max-width: 329px) {
-  .al-browser > .al-bar:first-child:has(> [role='tab']:nth-child(5)) > [role='tab'] {
-    flex-basis: auto;
-    padding-inline: 0;
-    letter-spacing: 0;
-  }
-}
-
-/*
-  The accent line of a list that has the keys. It lies on the list's top
-  edge, where the head of the first group, which stays at the top, cannot
-  cover it.
-*/
-
-.al-browser > .al-list:focus {
-  box-shadow: 0 -1px 0 var(--lm-accent);
-}
-
-/*
-  The browser as a drawer, on a phone. An open bottom bar can leave it less
-  height than its own parts take: the list was then left no row at all, and
-  the foot's action ran on under the bar. Here the drawer scrolls as one,
-  and the list keeps four rows: a group's head and three rows of it.
-*/
-.al-browser.al-drawer {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.al-browser.al-drawer > .al-list {
-  min-block-size: 80px;
-}
-
-/*
-  A drawer with more in it than it has height for holds the list and what
-  stands under it (a line on what went wrong, the picked row's foot) at its
-  own foot, in sight, while what narrows the list goes up under them, to be
-  scrolled back. The page says when (`data-held`) and tells each how much
-  stands under it (`drawer-foot.ts`). It says neither in a drawer so low
-  that they would fill it, where every part scrolls in its own place, nor
-  in one with room for everything, which is drawn as it always was.
-  Unlayered, as the rules above are: the list is written with utilities that
-  would decide over these.
-*/
-.al-browser.al-drawer[data-held] > .al-list,
-.al-browser.al-drawer[data-held] > .al-list ~ :is(p, div) {
-  position: sticky;
-  inset-block-end: var(--al-held, auto);
-}
-
-/* The line on what went wrong has no ground of its own: the pane's shows through it, and held so would the cells it lies over. */
-.al-browser.al-drawer[data-held] > .al-list ~ p {
-  background-color: var(--lm-bar);
 }
 
 /*
@@ -5909,65 +5567,21 @@ html.al-number-dragging * {
 /* ---- Lists: rows stand on the pane with no rule under each ---- */
 
 .al-list li,
-.al-list li + button,
-.al-list > button,
 .al-pick__row,
 .al-palette__row {
   border-block-end-color: transparent;
 }
 
-/* The play cell and what a row can do are furniture until the row is pointed at. */
-.al-list li > .al-cell:first-child {
-  border-inline-end-color: transparent;
-  color: var(--al-ink-quiet);
-}
-
-.al-list li:is(:hover, [aria-current='true'], [data-picked]) > .al-cell:first-child:not(.al-cell--on) {
-  color: var(--lm-text);
-}
-
-.al-list li .al-bar > .al-cell {
-  border-inline-start-color: transparent;
-}
-
-/* A star not yet given is nearly the ground: twenty of them at rest were the busiest column of the list. */
-.al-star:not(.al-star--on) {
-  color: color-mix(in srgb, var(--al-ink-quiet) 38%, transparent);
-}
-
-.al-list li:hover .al-star:not(.al-star--on),
-.al-pick__row:hover .al-star:not(.al-star--on),
-.al-star:not(.al-star--on):focus-visible {
-  color: var(--lm-muted);
-}
-
-.al-star:not(.al-star--on):hover {
-  color: var(--lm-text);
-}
-
-@media (hover: none) {
-  .al-star:not(.al-star--on) {
-    color: var(--al-ink-quiet);
-  }
-}
-
 /* The head of a group: a ground of its own and spaced capitals, as the head of a pane has. */
-.al-list [data-pinned-head],
 .al-pick__list [data-pinned-head] {
   border-block-end-color: transparent;
   background: var(--lm-head);
 }
 
-.al-list [data-pinned-head] button,
-.al-browser h3 {
-  letter-spacing: 0.1em;
-}
-
 /* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
 
 .al-pick-chip__count,
-[data-pinned-head] > span:last-child,
-.al-browser h3 > span + span {
+[data-pinned-head] > span:last-child {
   color: var(--al-ink-quiet);
   font-family: var(--font-mono);
   font-size: 9px;
@@ -5979,29 +5593,6 @@ html.al-number-dragging * {
 .al-cell--on > span + span,
 .al-pick-chip--on .al-pick-chip__count {
   color: var(--lm-muted);
-}
-
-/* ---- The browser: what narrows the list is one block, its rows told apart by the quiet line ---- */
-
-.al-browser > div:not(.al-list) {
-  border-block-end-color: var(--al-line-quiet);
-  box-shadow: none;
-}
-
-.al-browser .al-bar > span:first-child,
-.al-browser .al-bar > .al-cell {
-  border-inline-color: var(--al-line-quiet);
-}
-
-/* What narrows the list stands a step under the pane, and the list on the pane: the eye goes to the list. */
-.al-browser > div:not(.al-list, :first-child),
-.al-browser > .al-bar:not(:first-child) {
-  background-color: var(--al-ground-low);
-}
-
-/* A caption before a value (Pack, Onto, New in) is furniture; the value is what is read. */
-.al-browser .al-bar > span:first-child {
-  color: var(--al-ink-quiet);
 }
 
 /* ---- The bars: cells of a group are told apart by the quiet line, groups by the gap ---- */
@@ -6167,31 +5758,9 @@ html.al-number-dragging * {
   font-size: 12px;
 }
 
-.al-list li .al-cell,
-.al-list li .al-step {
-  font-size: var(--lm-font-size);
-}
-
-/* The larger name takes a twelfth more of the row: it is given back by the gaps beside it, so a long name is cut no sooner than it was. */
-.al-list li > span.flex-1 {
-  gap: 4px;
-  padding-inline: 4px 2px;
-}
-
-/*
-  A browser pane of fewer than 24 rows is low (a laptop's window with the
-  bottom bar at its height): the list is what is left of it, so what stands
-  around the list gives way. The foot says what is picked in one line, and
-  the groups of the head stand without their names (at the end of this file).
-*/
-.al-browser--low .al-foot-note > span {
-  -webkit-line-clamp: 1;
-}
-
 .al-toolbar label > span:first-child,
 .al-toolbar [role='radiogroup'] > span:first-child,
-.al-toolbar [role='group'] > span:first-child,
-.al-browser .al-bar > span:first-child {
+.al-toolbar [role='group'] > span:first-child {
   font-size: 10px;
 }
 
@@ -6453,34 +6022,6 @@ html.al-number-dragging * {
   --al-filetag-gray: color-mix(in srgb, #8e8e93 88%, var(--lm-text));
 }
 
-/* The dots stand right after the file's name, lapping over each other, the tag given last on top. */
-.al-filetags {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding-inline-start: 2px;
-}
-
-.al-filetag {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--al-filetag, var(--lm-dim));
-  /* A ring of the list's own ground keeps two dots apart where they lap. */
-  box-shadow: 0 0 0 1px var(--lm-sunken);
-}
-
-.al-filetag + .al-filetag {
-  margin-inline-start: -2px;
-}
-
-/* A file whose tags have no colour: one hollow dot, as the Mac draws a tag with none. */
-.al-filetag[data-colour='none'] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--lm-muted);
-}
-
 .al-filetag[data-colour='red'], [data-testid='local-tag-red'] { --al-filetag: var(--al-filetag-red); }
 .al-filetag[data-colour='orange'], [data-testid='local-tag-orange'] { --al-filetag: var(--al-filetag-orange); }
 .al-filetag[data-colour='yellow'], [data-testid='local-tag-yellow'] { --al-filetag: var(--al-filetag-yellow); }
@@ -6488,23 +6029,6 @@ html.al-number-dragging * {
 .al-filetag[data-colour='blue'], [data-testid='local-tag-blue'] { --al-filetag: var(--al-filetag-blue); }
 .al-filetag[data-colour='purple'], [data-testid='local-tag-purple'] { --al-filetag: var(--al-filetag-purple); }
 .al-filetag[data-colour='gray'], [data-testid='local-tag-gray'] { --al-filetag: var(--al-filetag-gray); }
-
-/*
-  The pip beside a sound's kind in the sound list: a stroke of this sound can
-  differ from pass to pass. The same bar a stroke draws for each of its
-  different passes (4 by 3 px, on the row's lower half as it is on a
-  stroke's lower edge), in the colour of the kind beside it.
-*/
-.al-passpip {
-  width: 4px;
-  height: 3px;
-  flex: none;
-  align-self: flex-end;
-  margin-block-end: 4px;
-  margin-inline-start: -3px;
-  background: var(--lm-muted);
-  pointer-events: none;
-}
 
 /* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
 
@@ -6542,7 +6066,7 @@ html.al-number-dragging * {
 
 /* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
 
-/* Onto: each channel's option has its colour, which it wears as a band at its head (`al-head__onto`, at the end of this file). */
+/* Onto: each channel's option has its colour, which it wears as a dot before its name (`al-head__onto`, in `pro/look/browser.css`). */
 [data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
 [data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
 [data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
@@ -6632,7 +6156,6 @@ html.al-number-dragging * {
 @media (prefers-reduced-motion: no-preference) {
   .workstation-shell .al-cell:not(.al-pad, .al-add__cell),
   .workstation-shell .al-tab,
-  .workstation-shell .al-star,
   .al-list li,
   .al-pick__row,
   .al-strip__chain > .al-arrow {
@@ -6643,7 +6166,6 @@ html.al-number-dragging * {
 
   .workstation-shell .al-cell:is(:hover, :active, :focus-visible),
   .workstation-shell .al-tab:is(:hover, :active),
-  .workstation-shell .al-star:hover,
   .al-list li:is(:hover, :active),
   .al-pick__row:is(:hover, :active),
   .al-strip__chain:hover > .al-arrow {
@@ -6668,11 +6190,6 @@ html.al-number-dragging * {
 /* A meter's clip lamp, lit. */
 .lm-meter__clip[data-on]:not(.lm-plate *) {
   box-shadow: 0 0 5px var(--lm-meter-hot);
-}
-
-/* A star that is given. */
-.al-star--on > svg {
-  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--lm-accent) 60%, transparent));
 }
 
 /* ---- Meters ---- */
@@ -9769,192 +9286,6 @@ html.al-number-dragging * {
   padding-inline-start: 7px;
 }
 
-/* ---- The browser's head, redrawn ---- */
-
-/*
-  The head of the Samples list reads from the top: the search with Play on
-  click beside it, From (where the list comes from, and what belongs to that
-  source), Show only (what narrows it) and Make a new sound in a frame of its
-  own. It is built of the kit's parts; what is here is how they lie in a pane
-  that is eleven cells wide at the least, six as a phone's drawer.
-*/
-.al-head {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 6px 4px;
-  border-block-end: 1px solid var(--lm-border);
-  container: al-head / inline-size;
-}
-
-/* The search row: the field takes what the switch leaves, and the switch goes under it where the pane is too narrow for both. */
-.al-search {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-}
-
-.al-search > .lm-search-field {
-  flex: 1 1 110px;
-  container: al-search-field / inline-size;
-}
-
-/* A field too narrow for what is typed and how many it found keeps what is typed: the choice under it counts what was found too. */
-@container al-search-field (max-width: 179px) {
-  .al-search .lm-tally {
-    display: none;
-  }
-}
-
-.al-search > .lm-tick {
-  block-size: 20px;
-}
-
-.al-head .lm-group {
-  gap: 4px;
-}
-
-/* A row of the head: a name as wide as its word, and the picker takes the rest. */
-.al-head .lm-block-row {
-  gap: 6px;
-  min-block-size: 20px;
-}
-
-.al-head .lm-block-row__name {
-  flex-basis: auto;
-}
-
-.al-head .lm-block-row > .lm-dropdown {
-  flex: 1 1 0;
-}
-
-.al-head__pack,
-.al-head__local {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-inline-size: 0;
-}
-
-.al-head__row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-inline-size: 0;
-}
-
-.al-head__folder {
-  flex: 1 1 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A line of the head that says how things stand: under what it is about, on as many rows as it needs. */
-.al-head__line {
-  display: block;
-}
-
-.al-head .al-head__line--one {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.al-head .al-head__line--alarm {
-  color: var(--color-al-danger);
-}
-
-/* The line of a fetch that failed is the button that mends it: it reads as the line it is, underlined. */
-.al-head__retry {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--lm-text);
-  font: inherit;
-  text-align: start;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-/* A row of cells from before the kit (a name and a file to upload, the words a sound is made from) stands in the head in a frame. */
-.al-head__bar {
-  overflow: hidden;
-  border: 1px solid var(--lm-edge);
-  border-radius: var(--lm-radius);
-  background: var(--lm-raised);
-}
-
-.al-head__bar > div {
-  border-block-end-width: 0;
-}
-
-/*
-  The kinds in three columns, each as wide as the longest name in it with its
-  count, sharing out what is left: at the pane's own width the six are whole
-  on two rows. A pane dragged narrower has them in two columns, and a phone's
-  drawer at its narrowest in one.
-*/
-.al-head__kinds {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, auto));
-  gap: 3px;
-  min-inline-size: 0;
-}
-
-@container al-head (max-width: 227px) {
-  .al-head__kinds {
-    grid-template-columns: repeat(2, minmax(0, auto));
-  }
-}
-
-@container al-head (max-width: 159px) {
-  .al-head__kinds {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.al-head__kinds > .lm-named-chip {
-  gap: 3px;
-  block-size: 20px;
-  max-inline-size: none;
-  min-inline-size: 0;
-  padding: 0 4px 0 3px;
-  font-size: 10px;
-}
-
-/* The kinds a sound is made of: each button as wide as its word, on to a second row where the pane is narrow. */
-.al-head__makes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-inline-size: 0;
-}
-
-.al-head__makes > .lm-plain-action {
-  flex: 1 0 auto;
-  justify-content: center;
-  padding: 0 4px;
-}
-
-.al-head .lm-offer__beside > .lm-dropdown {
-  block-size: 18px;
-  padding-inline-end: 15px;
-}
-
-/*
-  The list is what the head leaves of the pane, so in a pane that is not tall
-  the head gives way. Under 52 rows it folds (`al-browser--folds`): Make a new
-  sound gives up its sentence, which its buttons' tooltips and the info view
-  still say; how close the groups stand then, and the kinds in one line that
-  scrolls sideways, are laid out with the head's other rows at the end of this
-  file. Under 24 rows (`al-browser--low`) the groups give up their names too.
-*/
-.al-browser--folds .al-head .lm-offer__line {
-  display: none;
-}
-
 /* ---- The piece row, redrawn ---- */
 
 /*
@@ -11172,189 +10503,6 @@ html.al-number-dragging * {
   }
 }
 
-/* --- The browser's head, lower and one look (round three, a) --- */
-
-/*
-  The four lists of the browser have one head: the search with Play on click,
-  then rows that say what the list holds and where a pick goes (From, Pack,
-  Onto), then Show only with its chips and the kinds, all of the kit's parts.
-  The list is what the head leaves of the pane, so in every pane but a very
-  tall one the head is folded (`al-browser--folds`): the kinds are one line
-  that scrolls sideways with a picker of every kind at its end, and under
-  Factory the ways to make a new sound wait behind a press on their frame.
-*/
-
-/* A row of the head has its name before it, as wide as the longest of them (Onto), so the controls of two rows start on one line. */
-.al-head .lm-block-row__name {
-  min-inline-size: 30px;
-}
-
-.al-head .lm-block-row > .lm-choice {
-  min-inline-size: 0;
-}
-
-/* How many a chip holds stands a little off its name. */
-.al-head__count {
-  margin-inline-start: 4px;
-}
-
-/* Onto: each channel's option wears its colour as a band at its head, as its strip does in the Mix. */
-.al-head__onto > .lm-choice__option[data-testid] {
-  background-image: linear-gradient(var(--al-ch), var(--al-ch));
-  background-position: top;
-  background-size: 100% 2px;
-  background-repeat: no-repeat;
-}
-
-/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
-.al-head__onto > .lm-choice__option[data-testid$='-target-sound'] {
-  background-image: linear-gradient(to right, var(--lm-brush-1) 0 25%, var(--lm-brush-2) 0 50%, var(--lm-brush-5) 0 75%, var(--lm-brush-4) 0);
-}
-
-/* The sound a chain or an effect goes onto, under Onto: a dot in its colour on the field, then its name. */
-.al-head .al-head__sound {
-  padding-inline-start: 36px;
-}
-
-.al-head__sound > i {
-  display: inline-block;
-  box-sizing: border-box;
-  inline-size: 8px;
-  block-size: 8px;
-  margin-inline-end: 5px;
-  border: 1px solid var(--lm-hairline);
-  border-radius: 50%;
-}
-
-/* The kinds, with the picker of every kind at the end of their line: in a tall pane every chip is in sight and there is no picker. */
-.al-head__kindline {
-  display: flex;
-  gap: 3px;
-  min-inline-size: 0;
-}
-
-.al-head__kindline > .al-head__kinds {
-  flex: 1 1 0;
-}
-
-.al-head .al-head__kinds-all {
-  display: none;
-}
-
-/* The chord and the kinds of Make a new sound are one part of its head's row; the cell that folds them away shows only where the head is folded. */
-.al-head__on {
-  display: contents;
-}
-
-.al-head__unfold {
-  display: none;
-}
-
-/* Folded: the groups stand closer still, a name close over what it names. */
-.al-browser--folds .al-head {
-  gap: 4px;
-  padding-block: 3px 2px;
-}
-
-.al-browser--folds .al-head .lm-group {
-  gap: 2px;
-}
-
-.al-browser--folds .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
-  margin-block-end: -1px;
-}
-
-/* The kinds in one line: as wide as their words, on past the edge, where the last in sight fade out under the picker. */
-.al-browser--folds .al-head__kinds {
-  display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.al-browser--folds .al-head__kinds::-webkit-scrollbar {
-  display: none;
-}
-
-.al-browser--folds .al-head__kinds > .lm-named-chip {
-  flex: 0 0 auto;
-}
-
-.al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds {
-  padding-inline-end: 14px;
-  mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
-}
-
-/* The picker is its arrow alone, a cell wide: what it lists is every kind, and the chip that is lit says which is picked. */
-.al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds-all {
-  display: block;
-  flex: none;
-  inline-size: 20px;
-  padding: 0 19px 0 0;
-  background-position:
-    right 9px center,
-    right 5px center;
-}
-
-/* Make a new sound, folded: a low frame, and under Factory one row until it is pressed. */
-.al-browser--folds .al-head .lm-offer {
-  gap: 3px;
-  padding: 2px 4px;
-}
-
-.al-browser--folds .al-head .lm-offer[data-folds] .al-head__unfold {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  inline-size: 14px;
-  block-size: 16px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--lm-radius);
-  background: none;
-  color: var(--lm-muted);
-  cursor: pointer;
-}
-
-.al-head__unfold:focus-visible {
-  outline: 1px solid var(--lm-focus);
-  outline-offset: -1px;
-}
-
-.al-head__unfold[aria-expanded='true'] > svg {
-  transform: rotate(90deg);
-}
-
-/* The word before the chord gives its room to that cell. */
-.al-browser--folds .al-head .lm-offer[data-folds] .al-head__on > span {
-  display: none;
-}
-
-.al-browser--folds .al-head .lm-offer[data-folds='shut'] {
-  position: relative;
-}
-
-.al-browser--folds .al-head .lm-offer[data-folds='shut'] > :not(.lm-offer__head),
-.al-browser--folds .al-head .lm-offer[data-folds='shut'] .al-head__on {
-  display: none;
-}
-
-/* Shut, the whole frame is the press that opens it. */
-.al-browser--folds .al-head .lm-offer[data-folds='shut'] .al-head__unfold::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-}
-
-.al-browser--folds .al-head .lm-offer[data-folds='shut']:hover {
-  border-color: var(--lm-text);
-}
-
-.al-browser--folds .al-head .lm-offer[data-folds='shut']:hover .al-head__unfold {
-  color: var(--lm-text);
-}
-
 /*
   The three families that have a group of their own in the Samples list
   (Bass, Drums, Glitch) have a colour each, as a kind has. The six brush hues
@@ -11376,11 +10524,6 @@ html.al-number-dragging * {
 .workstation-shell .al-family--bass { color: var(--al-kind-bass); }
 .workstation-shell .al-family--drums { color: var(--al-kind-drums); }
 .workstation-shell .al-family--glitch { color: var(--al-kind-glitch); }
-
-/* A low pane (under 24 rows): the groups of the head stand without their names, which each control's title and the info view still say. */
-.al-browser--low .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
-  display: none;
-}
 
 /* --- The piece row keeps its names, and a selected stroke moves nothing (round three, b) --- */
 
@@ -12051,43 +11194,6 @@ html.al-number-dragging * {
   }
 }
 
-/*
-  The line of kinds where the head is folded, under a finger and a mouse
-  alike: scrolled on from its start, the kinds that have gone past its
-  leading edge fade out there, as those to come fade out under the picker, so
-  each end of the line says whether more lies past it. At the line's start
-  nothing is faded there, and at its end the last kind stands whole before the
-  fade. A kind brought into sight stops short of either (`KIND_LINE_END` in
-  browser-list.tsx). A browser that cannot tie the fade to the scroll has it
-  at the trailing end alone, as before.
-*/
-@property --al-kinds-lead {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@keyframes al-kinds-lead {
-  to {
-    --al-kinds-lead: 14px;
-  }
-}
-
-@supports (animation-timeline: scroll()) {
-  .al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds {
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      black var(--al-kinds-lead),
-      black calc(100% - 14px),
-      transparent
-    );
-    animation: al-kinds-lead linear both;
-    animation-timeline: scroll(self inline);
-    animation-range: 0 14px;
-  }
-}
-
 /* --- A chain stands in its bar: no arrows, no scroll bars (round seven) --- */
 
 /*
@@ -12396,530 +11502,6 @@ html.al-number-dragging * {
   visibility: hidden;
 }
 
-/* --- The Visuals tab: stills, tiles, layers and the picture behind the strokes --- */
-
-/* A still fills the room it is given, whatever its own size. */
-.al-still {
-  position: relative;
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--lm-sunken) 70%, #000);
-  color: var(--lm-muted);
-}
-
-.al-still > img,
-.al-still > svg {
-  position: absolute;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: cover;
-}
-
-.al-still > svg {
-  padding: 14%;
-}
-
-.al-still > .al-still__under {
-  opacity: 0.35;
-  filter: saturate(0.4);
-}
-
-/* The name over a still: white on the foot of the picture, whatever the theme, since the picture is what it stands on. */
-.al-tile-name {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 0;
-  display: block;
-  padding: 12px 5px 2px;
-  overflow: hidden;
-  color: #f4f5f3;
-  background: linear-gradient(transparent, rgb(0 0 0 / 0.72) 62%);
-  font-size: 10px;
-  line-height: 13px;
-  text-align: start;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.al-tile-name .al-list__name {
-  color: inherit;
-}
-
-.al-tile-of {
-  display: block;
-  overflow: hidden;
-  color: rgb(244 245 243 / 0.7);
-  font-size: 9px;
-  line-height: 11px;
-  text-overflow: ellipsis;
-}
-
-.al-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 4px;
-  padding: 4px;
-}
-
-.al-list li.al-tile {
-  position: relative;
-  min-inline-size: 0;
-  aspect-ratio: 16 / 9;
-}
-
-.al-tile__press {
-  position: relative;
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  overflow: hidden;
-}
-
-.al-tile__press:hover::after,
-.al-strip-tile:hover::after {
-  position: absolute;
-  inset: 0;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.55);
-  content: '';
-}
-
-.al-tile[data-picked] .al-tile__press::after,
-.al-strip-tile[aria-pressed='true']::after {
-  position: absolute;
-  inset: 0;
-  box-shadow:
-    inset 0 0 0 2px var(--lm-accent),
-    inset 0 0 0 3px rgb(0 0 0 / 0.5);
-  content: '';
-}
-
-/* The star and the cross of a tile come with the pointer; a star that is given stays. */
-.al-tile__cells {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
-  display: flex;
-  block-size: 18px;
-  opacity: 0;
-}
-
-.al-tile:hover .al-tile__cells,
-.al-tile__cells:focus-within,
-.al-tile__cells[data-starred] {
-  opacity: 1;
-}
-
-.al-tile__cells > .al-cell {
-  inline-size: 18px;
-  border: 0;
-  color: #f4f5f3;
-  background: rgb(0 0 0 / 0.5);
-}
-
-.al-tile:not(:hover) .al-tile__cells[data-starred]:not(:focus-within) > .al-cell:not(.al-star--on) {
-  display: none;
-}
-
-.al-tile__cells > .al-cell:hover {
-  color: #fff;
-  background: rgb(0 0 0 / 0.75);
-}
-
-.al-tile__cells > .al-star--on {
-  color: var(--lm-accent);
-}
-
-@media (hover: none) {
-  .al-tile__cells {
-    opacity: 1;
-  }
-}
-
-/* What a style can be drawn in: a strip of small stills, with a step to either side. */
-.al-strip-row {
-  display: flex;
-  flex-shrink: 0;
-  block-size: 46px;
-  border-block-end: 1px solid var(--al-line-quiet);
-}
-
-.al-strip-step {
-  flex: none;
-  display: grid;
-  place-items: center;
-  inline-size: 16px;
-  color: var(--lm-muted);
-}
-
-.al-strip-step:hover:not(:disabled) {
-  color: var(--lm-text);
-  background: var(--lm-raised);
-}
-
-.al-strip-step:disabled {
-  opacity: 0.4;
-}
-
-.al-strip-view {
-  position: relative;
-  display: flex;
-  flex: 1;
-  gap: 3px;
-  min-inline-size: 0;
-  padding-block: 3px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.al-strip-view::-webkit-scrollbar {
-  display: none;
-}
-
-.al-strip-tile {
-  position: relative;
-  display: block;
-  inline-size: 68px;
-  block-size: 40px;
-  overflow: hidden;
-}
-
-.al-strip-tile .al-tile-name {
-  padding: 8px 4px 1px;
-  font-size: 9px;
-  line-height: 11px;
-}
-
-.al-tile-star {
-  position: absolute;
-  inset-block-start: 1px;
-  inset-inline-end: 3px;
-  color: var(--lm-accent);
-  font-size: 9px;
-  line-height: 11px;
-  text-shadow: 0 0 3px #000;
-}
-
-.al-strip-lead {
-  display: grid;
-  place-items: center;
-  margin-inline: 2px 4px;
-  color: var(--al-ink-quiet);
-  font-size: 9px;
-  line-height: 1;
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-}
-
-.al-strip-lead--wait {
-  writing-mode: horizontal-tb;
-  transform: none;
-}
-
-/* The foot's first line: what is picked, and Add. */
-.al-foot-head {
-  display: flex;
-  flex-shrink: 0;
-  align-items: stretch;
-  block-size: 24px;
-  border-block-end: 1px solid var(--al-line-quiet);
-}
-
-.al-foot-head__name {
-  flex: 0 1 auto;
-  min-inline-size: 0;
-  padding-inline-start: 6px;
-  overflow: hidden;
-  color: var(--lm-text);
-  font-size: 12px;
-  line-height: 24px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.al-foot-head__meta {
-  flex: 1 1 0;
-  min-inline-size: 0;
-  padding-inline: 6px;
-  overflow: hidden;
-  color: var(--al-ink-quiet);
-  font-size: 9px;
-  line-height: 25px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.al-foot-head__add {
-  flex: none;
-  inline-size: 52px;
-  background: var(--lm-accent);
-  color: var(--lm-bg);
-  font-size: 11px;
-}
-
-.al-foot-head__add:hover {
-  filter: brightness(1.08);
-}
-
-.al-foot-note {
-  overflow-wrap: anywhere;
-}
-
-/* A live bar: a hair of a track, and as much of it lit as there is. */
-.al-live {
-  position: relative;
-  display: block;
-  block-size: 2px;
-  overflow: hidden;
-  background: var(--al-line-quiet);
-}
-
-.al-live > i {
-  position: absolute;
-  inset: 0;
-  background: var(--lm-muted);
-  transform: scaleX(0);
-  transform-origin: 0 50%;
-}
-
-.al-live--on > i {
-  background: var(--lm-accent);
-}
-
-.al-live--upright {
-  block-size: 100%;
-}
-
-.al-live--upright > i {
-  transform: scaleY(0);
-  transform-origin: 50% 100%;
-}
-
-.al-music__head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  inline-size: 100%;
-  block-size: 20px;
-  padding-inline: 6px;
-  color: var(--lm-muted);
-  font-size: 10px;
-}
-
-.al-music__head:hover {
-  color: var(--lm-text);
-}
-
-.al-music__bars {
-  display: flex;
-  flex: 1;
-  gap: 2px;
-  justify-content: flex-end;
-  block-size: 12px;
-}
-
-.al-music__bars > .al-live {
-  flex: 0 1 7px;
-}
-
-.al-music__list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 0 10px;
-  padding: 0 6px 4px;
-}
-
-.al-music__row {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  gap: 6px;
-  align-items: center;
-  block-size: 16px;
-  font-size: 10px;
-}
-
-.al-vtone {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  block-size: 28px;
-  padding-inline: 6px;
-  border-block-end: 1px solid var(--al-line-quiet);
-}
-
-/* A visual of the piece as a layer: its still, what it is and where, and how much of it shows now. */
-.al-list li.al-layer {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  block-size: 36px;
-  font-size: 11px;
-}
-
-.al-layer > .al-cell {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-}
-
-.al-layer__press {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 7px;
-  min-inline-size: 0;
-  padding-inline: 4px 6px;
-  color: var(--lm-text);
-  text-align: start;
-}
-
-.al-layer__still {
-  flex: none;
-  inline-size: 54px;
-  block-size: 30px;
-}
-
-.al-layer__words {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-inline-size: 0;
-  line-height: 13px;
-}
-
-.al-vknobs {
-  flex-shrink: 0;
-  padding: 2px 6px 4px;
-}
-
-.al-vknobs__head {
-  display: grid;
-  grid-template-columns: 1fr 108px;
-  color: var(--al-ink-quiet);
-  font-size: 9px;
-  letter-spacing: 0.1em;
-  line-height: 14px;
-  text-transform: uppercase;
-}
-
-.al-vknob {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 108px;
-  gap: 6px;
-  align-items: center;
-  block-size: 34px;
-}
-
-.al-vknob__name {
-  display: flex;
-  flex-direction: column;
-  min-inline-size: 0;
-  font-size: 11px;
-  line-height: 13px;
-}
-
-.al-vknob__by {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-inline-size: 0;
-}
-
-.al-vknob:not([data-followed]) .al-vknob__by select {
-  color: var(--al-ink-quiet);
-}
-
-/* Over the picture: what it shows, and what makes it larger. On the picture, so in white on a dark of its own in every theme. */
-.al-vshows {
-  position: absolute;
-  inset-block-end: 4px;
-  inset-inline-start: 4px;
-  display: flex;
-  max-inline-size: calc(100% - 8px);
-  padding-inline: 5px;
-  color: #f4f5f3;
-  background: rgb(0 0 0 / 0.5);
-  font-size: 10px;
-  line-height: 15px;
-}
-
-.al-vshows[data-tried] {
-  box-shadow: inset 2px 0 0 var(--lm-accent);
-}
-
-.al-vover {
-  position: absolute;
-  inset-block-start: 4px;
-  inset-inline-end: 4px;
-  display: flex;
-  gap: 2px;
-}
-
-.al-vover__cell {
-  display: grid;
-  place-items: center;
-  inline-size: 20px;
-  block-size: 20px;
-  color: #f4f5f3;
-  background: rgb(0 0 0 / 0.5);
-}
-
-.al-vover__cell:hover {
-  background: rgb(0 0 0 / 0.75);
-}
-
-.al-vover__cell[aria-pressed='true'] {
-  color: var(--lm-bg);
-  background: var(--lm-accent);
-}
-
-.al-vbehind {
-  display: flex;
-  flex-shrink: 0;
-  align-items: stretch;
-  block-size: 20px;
-  border-block-end: 1px solid var(--al-line-quiet);
-  background: var(--al-ground-low);
-}
-
-.al-vbehind__fader {
-  flex: 1;
-  align-self: center;
-  min-inline-size: 0;
-  padding-inline: 6px;
-}
-
-.al-vbehind__name {
-  flex: none;
-  padding-inline-start: 6px;
-  color: var(--al-ink-quiet);
-  font-size: 10px;
-  line-height: 20px;
-}
-
-.al-vbehind__value {
-  flex: none;
-  inline-size: 34px;
-  padding-inline-end: 5px;
-  color: var(--lm-muted);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 20px;
-  text-align: end;
-}
-
-.al-vcount {
-  margin-inline-start: 5px;
-  color: var(--al-ink-quiet);
-  font-family: var(--font-mono);
-  font-size: 9px;
-}
-
 /* The picture behind the strokes. It lies under all the field draws, in a stacking of the field's own, and the field
    gives up its ground to it: the lines and the strokes stay. The ground is under the picture, so that it fades into
    the theme as it is made fainter. A stroke has a body of its own over it, or its name and its wave are lost in what
@@ -12967,36 +11549,4 @@ html.al-number-dragging * {
   box-shadow:
     0 0 0 1px rgb(255 255 255 / 0.4),
     0 0 10px rgb(0 0 0 / 0.5);
-}
-
-/* The picture is as wide as the pane and 16 by 9. In a low pane it gives up height, and then what can be done without
-   goes, so that there is always a line of tiles or a visual and its knobs under it. */
-.al-vbrowser {
-  container: visuals / size;
-}
-
-.al-vpicture {
-  aspect-ratio: 16 / 9;
-}
-
-@container visuals (max-height: 460px) {
-  .al-vpicture {
-    aspect-ratio: auto;
-    block-size: 88px;
-  }
-
-  .al-vbrowser .al-foot-note {
-    display: none;
-  }
-}
-
-@container visuals (max-height: 310px) {
-  .al-vpicture {
-    block-size: 60px;
-  }
-
-  .al-vbehind,
-  .al-vbrowser [data-testid='visual-footer'] > .al-strip-row {
-    display: none;
-  }
 }

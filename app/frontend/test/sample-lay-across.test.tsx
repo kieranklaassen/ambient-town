@@ -216,8 +216,8 @@ describe('Return in the Samples list', () => {
   it('is said by the list, by each row and by the info view', () => {
     const view = show()
     expect(list().getAttribute('aria-label')).toContain('Return lays the picked one across the piece')
-    expect(resolveInfo(list())!.text).toContain('Return lays it across the whole piece')
-    expect(resolveInfo(row('Air.aif'))!.text).toContain('Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.')
+    expect(resolveInfo(list())!.text).toContain('Return lays it across the whole piece on the first free rows, or nothing when none are free')
+    expect(resolveInfo(row('Air.aif'))!.text).toContain('Return lays it across the whole piece.')
     // A row that cannot be read says why instead.
     expect(resolveInfo(row('Broken.m4a'))!.text).not.toContain('Return')
     expect(undescribedControls(view.container)).toEqual([])
@@ -230,7 +230,7 @@ describe('Return in the Samples list', () => {
     expect(said.textContent).toBe(note)
     expect(said.getAttribute('role')).toBe('status')
     expect(screen.getByTestId('sample-footer').contains(said)).toBe(true)
-    expect(resolveInfo(screen.getByTestId('sample-footer'))!.text).toContain('When Return finds no rows free across the whole piece it lays nothing')
+    expect(resolveInfo(screen.getByTestId('sample-footer'))!.text).toContain('It also says when Return found no rows free across the whole piece, and so laid nothing.')
     expect(undescribedControls(view.container)).toEqual([])
     view.unmount()
     // No note, no line.

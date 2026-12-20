@@ -142,11 +142,11 @@ export function PresetStrip({ kind, styleName, here, choices, worn, value, onCha
         onClick={() => beside && onChange(beside)}
         aria-label={next}
         title={beside?.name ?? next}
-        className="al-strip-step"
+        className="al-cell al-strip-step"
         data-testid={by === 1 ? 'visual-preset-next' : 'visual-preset-previous'}
         {...infoProps(next, `${does}${beside === null ? '.' : `: ${beside.name} is beside it.`} Press it again and again to go through all of them.`)}
       >
-        <svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3">
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3">
           <path d={by === 1 ? 'M3.5 1.5L7 5L3.5 8.5' : 'M6.5 1.5L3 5L6.5 8.5'} />
         </svg>
       </button>
@@ -188,7 +188,7 @@ export function PresetStrip({ kind, styleName, here, choices, worn, value, onCha
           const on = choice.key === value
           const lead = choice.group !== tiles[index - 1]?.group ? LEADS[choice.group] : null
           return (
-            <span key={choice.key} className="flex shrink-0 items-stretch">
+            <span key={choice.key} className="al-strip-one">
               {lead !== null && (
                 <span className="al-strip-lead" aria-hidden="true">
                   {lead}

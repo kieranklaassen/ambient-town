@@ -107,14 +107,14 @@ export function LookCells({ looks, worn, styleName, lookNow, nothingToSave, onRa
   }
 
   return (
-    <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-line" role="group" aria-label="Look" data-testid="visual-look">
+    <div className="al-list-foot__own al-vlook" role="group" aria-label="Look" data-testid="visual-look">
       <button
         type="button"
         aria-disabled={busy || undefined}
         aria-busy={busy || undefined}
         onClick={() => void randomize()}
         title={`A new variation of ${styleName}, made by chance`}
-        className={`al-cell min-w-0 flex-1 gap-1.5 ${busy ? 'al-cell--on' : ''}`}
+        className={`al-cell ${busy ? 'al-cell--on' : ''}`}
         data-testid="visual-randomize"
         {...infoProps(
           'Randomize',
@@ -127,7 +127,7 @@ export function LookCells({ looks, worn, styleName, lookNow, nothingToSave, onRa
         )}
       >
         <RandomGlyph />
-        <span className="truncate">{busy ? 'Making' : 'Randomize'}</span>
+        {busy ? 'Making' : 'Randomize'}
       </button>
       <button
         ref={anchor}
@@ -137,7 +137,7 @@ export function LookCells({ looks, worn, styleName, lookNow, nothingToSave, onRa
         aria-expanded={saving}
         onClick={() => setSaving((open) => !open)}
         title={kept ? `${kept.name} is saved: save it again under a name` : `Save ${name} as a preset of your own`}
-        className="al-cell min-w-0 flex-1"
+        className="al-cell"
         data-testid="visual-save"
         {...infoProps(
           'Save look',
@@ -148,7 +148,7 @@ export function LookCells({ looks, worn, styleName, lookNow, nothingToSave, onRa
             ),
         )}
       >
-        <span className="truncate">{kept ? 'Saved' : 'Save'}</span>
+        {kept ? 'Saved' : 'Save'}
       </button>
       <StarCell
         on={on}

@@ -58,6 +58,7 @@ import { laidPedals, type PedalDevice } from '@/pages/live/visual-pedals'
 import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
 
 import { undescribedControls } from './info-coverage'
+import { drawn, handSets, sliderPart } from './pro-hand'
 
 
 afterEach(cleanup)
@@ -531,7 +532,7 @@ describe('Styles', () => {
     expect(styleRow('dot-wall').getAttribute('aria-pressed')).toBe('true')
 
     const foot = screen.getByTestId('visual-footer')
-    expect(foot.querySelector('.al-foot-head__name')?.textContent).toBe('Dot wall')
+    expect(foot.querySelector('.al-list-foot__name')?.textContent).toBe('Dot wall')
     // What moves it is said: what it looks like is seen.
     expect(within(foot).getByText(style.follows)).toBeTruthy()
     expect(presetTile('drawn:0').getAttribute('aria-label')).toBe(style.variations[0])
@@ -1308,7 +1309,7 @@ describe('In piece', () => {
     expect(store.visuals.list).toHaveLength(0)
   })
 
-  it('sets the palette that lies over every visual, and the grain as one gesture', () => {
+  it('sets the palette that lies over every visual, and the grain as one gesture', async () => {
     const { store } = draw(pieceOf({ kind: 'dot-screen' }))
     const palette = screen.getByTestId('visual-palette') as HTMLSelectElement
     expect(optionsOf(palette)).toEqual(VISUAL_PALETTES.map((entry) => entry.name))
@@ -1321,12 +1322,15 @@ describe('In piece', () => {
     expect(palette.value).toBe('sea')
     expect(infoOf(palette)?.text).toContain('The piece is in Sea now.')
 
-    const grain = within(screen.getByTestId('visual-grain')).getByRole('slider')
-    expect(grain.getAttribute('aria-valuenow')).toBe('50')
-    fireEvent.keyDown(grain, { key: 'ArrowUp' })
-    expect(store.gestures[0]).toBe('begin')
-    expect(store.visuals.grain).toBeGreaterThan(0.5)
+    await drawn()
+    const grain = screen.getByTestId('visual-grain')
+    expect(sliderPart(grain).getAttribute('aria-valuenow')).toBe('50')
+    await handSets(grain, 62)
+    expect(store.gestures).toEqual(['begin', 'end'])
+    expect(store.visuals.grain).toBeCloseTo(0.62)
     expect(store.labels).toContain('Change grain')
+    await drawn()
+    expect(sliderPart(grain).getAttribute('aria-valuenow')).toBe('62')
   })
 
   it('carries a visual the piece has by its id when its row is dragged out', () => {
@@ -1344,16 +1348,19 @@ describe('In piece', () => {
 })
 
 describe('Behind the strokes', () => {
-  it('is on until it is switched off, and has its strength and Stay under it while it is on', () => {
+  it('is on until it is switched off, and has its strength and Stay under it while it is on', async () => {
     const { container, kept } = draw()
     const behind = screen.getByTestId('visual-behind')
     expect(behind.getAttribute('aria-pressed')).toBe('true')
     expect(infoOf(behind)?.text).toContain('for as long as this tab is open')
-    const strength = within(screen.getByTestId('visual-behind-strength')).getByRole('slider')
-    expect(strength.getAttribute('aria-valuenow')).toBe(String(BEHIND_FIRST * 100))
-    fireEvent.keyDown(strength, { key: 'ArrowDown' })
-    expect(kept.now.behind.strength).toBeLessThan(BEHIND_FIRST)
-    expect(screen.getByTestId('visual-behind-row').textContent).toContain(`${Math.round(kept.now.behind.strength * 100)} %`)
+    await drawn()
+    const strength = screen.getByTestId('visual-behind-strength')
+    expect(sliderPart(strength).getAttribute('aria-valuenow')).toBe(String(BEHIND_FIRST * 100))
+    await handSets(strength, 40)
+    expect(kept.now.behind.strength).toBeCloseTo(0.4)
+    await drawn()
+    expect(sliderPart(strength).getAttribute('aria-valuenow')).toBe('40')
+    expect(sliderPart(strength).getAttribute('aria-valuetext')).toMatch(/^40\s?%$/)
 
     fireEvent.click(screen.getByTestId('visual-behind-stays'))
     expect(kept.now.behind.stays).toBe(true)

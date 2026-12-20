@@ -10,7 +10,7 @@ import {
   type FactoryPreset,
   type FactorySound,
 } from '@kieranklaassen/live-mix/dsp'
-import { Choice, Dropdown, Hint, infoProps, PlainAction, Row, Tally } from '@kieranklaassen/live-mix/react'
+import { Choice, Dropdown, Hint, infoProps, Row } from '@kieranklaassen/live-mix/react'
 
 import {
   CHAINS,
@@ -26,7 +26,7 @@ import type { MadeInstrument } from '@/audio/made-instruments'
 import { soundTempo } from '@/audio/render-jobs'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
-import type { PreviewModeProps } from './browser-list'
+import { CrossMark, type PreviewModeProps } from './browser-list'
 import PatchBrowser, { type PatchContext, type PatchRow } from './patch-browser'
 import { chainKey, soundKey } from './pick-prefs'
 import type { FactorySampleItem } from './sample-browser'
@@ -245,7 +245,7 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
   )
   return (
     <div className="al-head__pack" data-testid={`${noun}-packs`} data-pack={value}>
-      <Row name="Pack" title={`Which ${plural} the list holds: every pack, the factory ${plural}, or one pack`}>
+      <div className="al-head__field" data-one={value === ALL_PACKS ? undefined : ''} title={`Which ${plural} the list holds: every pack, the factory ${plural}, or one pack`}>
         <Dropdown
           label="Pack"
           value={value}
@@ -272,9 +272,11 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
               ))
             : packs.map(option)}
         </Dropdown>
-        {/* On one pack the list is a few hundred of thousands, and the field alone does not say so: the way back to all of them is a button, with their count. */}
+        {/* On one pack the list is a few hundred of thousands, and the field alone does not say so: a cross in the place of the field's arrow is the way back to all of them. */}
         {value !== ALL_PACKS && (
-          <PlainAction
+          <button
+            type="button"
+            className="al-cell"
             onClick={() => onChange(ALL_PACKS)}
             data-testid={`${noun}-pack-all`}
             {...infoProps(
@@ -282,10 +284,11 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
               `The list holds ${chosen ? `one pack's ${plural}` : `the factory ${plural} alone`}. A press shows every ${noun} again${waiting ? '' : `, ${bankCount + packCount} in all`}.`,
             )}
           >
-            All{!waiting && <> <Tally>{bankCount + packCount}</Tally></>}
-          </PlainAction>
+            <CrossMark />
+            <span className="sr-only">All{!waiting && ` ${bankCount + packCount}`}</span>
+          </button>
         )}
-      </Row>
+      </div>
       {chosen && (
         <Hint
           className="al-head__line"
@@ -293,7 +296,7 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
           data-testid={`${noun}-pack-note`}
           {...infoProps(chosen.name, `What this pack is: ${chosen.description}`)}
         >
-          <span className="line-clamp-3">{chosen.description}</span>
+          <span className="line-clamp-2">{chosen.description}</span>
         </Hint>
       )}
       {waiting && value !== FACTORY_ONLY && (
@@ -435,6 +438,7 @@ export function PresetBrowser({
     const name = instrumentName(instrumentId)
     return {
       label: name,
+      sign: 'keys',
       title: `The sounds made for ${name}, the instrument on ${keys} now`,
       has: (row) => row.patch.instrument.deviceId === instrumentId,
       rest: 'in other instruments',
@@ -492,16 +496,17 @@ export function PresetBrowser({
       }}
       onStopPreview={preview.stop}
       loadLabel={`Load onto ${keys}`}
+      addName="Make a new preset"
+      addShows="Shows the ways to add an instrument preset: in words, which the agent makes, and from an instrument file of another tool."
       loadHint={`Puts this instrument and its effects on ${keys}, in place of what is there`}
       auditionInfo="Eight seconds of the preset playing a phrase. A granular synth or sampler is heard on the brush."
       loadInfo={`Puts this instrument, with its settings and its effects, on ${keys} in place of what is there. The bottom bar turns to ${keys} to show it, and undo takes it back.`}
       holdInfo="Held while another instrument is loading. The preset can load once that one has landed."
-      detailInfo={categories === FACTORY_PRESET_CATEGORIES ? 'The dim text at the right names its instrument.' : 'The dim text at the right says what kind of preset it is.'}
+      detailInfo={categories === FACTORY_PRESET_CATEGORIES ? 'At the right is its instrument.' : 'At the right is what kind of preset it is.'}
       error={error ?? preview.error}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
-    >
-      {PACKS.length > 0 && (
+      pack={PACKS.length > 0 ? (
         <PackBar
           noun="preset"
           packs={PACKS}
@@ -515,8 +520,8 @@ export function PresetBrowser({
           bankInfo={`The list holds the ${PRESETS.length} factory presets alone, twenty or more for each instrument. All packs adds the ${PACKS.length} packs: a hundred presets each, and five hundred in an instrument's own.`}
           allInfo={`Which presets the list holds. A pack is a hundred presets that share one idea: a scene carried across every instrument, or one thing in harmony, melody, time or playing, on the instruments it is for. A pack under Instruments is one instrument's own five hundred, in ten directions. There are ${PACKS.length}. Typing the name of a pack in the search lists its presets.`}
         />
-      )}
-    </PatchBrowser>
+      ) : undefined}
+    />
   )
 }
 
@@ -539,7 +544,7 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
   const chain = noun === 'chain'
   const one = chain ? 'a chain' : 'an effect'
   return (
-    <div className="al-head__pack">
+    <div className="al-head__under">
       <Row
         name="Onto"
         title={`The channel ${one} goes on: the one shown in the device strip`}
@@ -671,6 +676,7 @@ export function ChainBrowser({
     const lead = CHAIN_GROUPS_FOR[channel]
     return {
       label: `For ${target}`,
+      sign: 'channel',
       title: `Puts the chains that suit ${target} first: ${lead.map((id) => CATEGORY_LABELS.get(id) ?? id).join(', ')}`,
       has: (row) => lead.includes(row.patch.category),
       lead,
@@ -698,6 +704,8 @@ export function ChainBrowser({
       onPreview={onPreview}
       onStopPreview={preview.stop}
       loadLabel={`Load onto ${target}`}
+      addName="Make a new chain"
+      addShows="Shows the row that makes a chain of effects from a few words: the agent picks the effects and their settings."
       loadHint={`Replaces the effects on ${channel === 'sound' && sound ? `${target} (${sound.name})` : target} with this chain`}
       auditionInfo={
         channel === 'sound' && sound
@@ -708,14 +716,12 @@ export function ChainBrowser({
       }
       loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="The chips on the row name its effects, in the order the signal runs through them."
+      detailInfo="Its effects are beside its name, or under it in the order the signal runs through them."
       error={error ?? preview.error}
       previewMode={previewMode}
       onPreviewModeChange={onPreviewModeChange}
-    >
-      <OntoBar noun="chain" channel={channel} onChannelChange={onChannelChange} sound={sound} />
-      {/* Only the packs that have chains are offered; with none, the list is the factory chains and has no Pack bar. */}
-      {CHAIN_PACKS.length > 0 && (
+      // Only the packs that have chains are offered; with none, the list is the factory chains and has no pack field.
+      pack={CHAIN_PACKS.length > 0 ? (
         <PackBar
           noun="chain"
           packs={CHAIN_PACKS}
@@ -729,7 +735,9 @@ export function ChainBrowser({
           bankInfo={`The list holds the ${CHAINS.length} factory chains alone. All packs adds the ${PACK_CHAIN_COUNT} chains of the packs.`}
           allInfo={`Which chains the list holds. A pack's chains are effect chains in the pack's own idea of sound, for any channel; ${CHAIN_PACKS.length === 1 ? 'one pack has' : `${CHAIN_PACKS.length} packs have`} them.`}
         />
-      )}
+      ) : undefined}
+    >
+      <OntoBar noun="chain" channel={channel} onChannelChange={onChannelChange} sound={sound} />
     </PatchBrowser>
   )
 }

@@ -62,8 +62,7 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   const settings = five.slice(five.indexOf('The settings under a finger'), five.indexOf('Sing in a narrow panel under a finger'))
   const sing = five.slice(five.indexOf('Sing in a narrow panel under a finger'), five.indexOf('The Play block of the Keys under a finger'))
   const play = five.slice(five.indexOf('The Play block of the Keys under a finger'), five.indexOf('The sheet of what plays the Keys under a finger'))
-  const sheet = five.slice(five.indexOf('The sheet of what plays the Keys under a finger'), five.indexOf('The line of kinds where the head is folded'))
-  const kinds = five.slice(five.indexOf('The line of kinds where the head is folded'))
+  const sheet = five.slice(five.indexOf('The sheet of what plays the Keys under a finger'))
 
   it('sizes the menu and the settings for a finger alone', () => {
     expect(from).toBeGreaterThan(0)
@@ -163,18 +162,17 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(sheet).toMatch(/\.al-inputs__list \{\s*max-block-size: none;/)
   })
 
-  it('fades the line of kinds at its leading edge once it is scrolled on, where the browser can tie that to the scroll', () => {
-    // The fade grows with the first 14 px scrolled: at the line's start there is none.
-    expect(kinds).toMatch(/@property --al-kinds-lead \{\s*syntax: '<length>';\s*inherits: false;\s*initial-value: 0px;/)
-    expect(kinds).toMatch(/@keyframes al-kinds-lead \{\s*to \{\s*--al-kinds-lead: 14px;/)
-    const tied = kinds.slice(kinds.indexOf('@supports (animation-timeline: scroll()) {'))
-    expect(tied).toMatch(/\.al-browser--folds \.al-head__kindline\[data-spills\] > \.al-head__kinds \{/)
-    expect(tied).toMatch(/black var\(--al-kinds-lead\),\s*black calc\(100% - 14px\),\s*transparent/)
-    expect(tied).toMatch(/animation: al-kinds-lead linear both;\s*animation-timeline: scroll\(self inline\);\s*animation-range: 0 14px;/)
-    // Outside that query the section says nothing of the line: the fade at its end is the earlier rule's.
-    expect(kinds.slice(0, kinds.indexOf('@supports'))).not.toContain('.al-head__kinds')
-    // A kind brought into sight stops short of the fade at either end.
-    const list = readFileSync(join(here, '../pages/live/browser-list.tsx'), 'utf8')
-    expect(list).toContain('if (start < row.scrollLeft + KIND_LINE_END) row.scrollLeft = Math.max(0, start - KIND_LINE_END)')
+  it('keeps every kind of the browser whole: what has no room is on a line under the first, brought up a line at a time', () => {
+    const look = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
+    const line = /\.sg-grid \.al-kinds__line \{([^}]*)\}/.exec(look)?.[1]
+    expect(line).toMatch(/flex-wrap: wrap;/)
+    // A line of chips is 22px high with 4px under it, and the box is as high as its lines.
+    expect(line).toMatch(/max-block-size: calc\(var\(--al-lines\) \* 26px - 4px\);/)
+    expect(line).toMatch(/overflow: hidden auto;/)
+    expect(line).toMatch(/scroll-snap-type: y mandatory;/)
+    expect(look).toMatch(/\.al-kinds \.lm-named-chip \{[^}]*scroll-snap-align: start;/)
+    // One line, and two only in a pane tall enough for a head that is not folded.
+    expect(look).toMatch(/\.sg-grid \.al-kinds \{\s*--al-lines: 1;/)
+    expect(look).toMatch(/\.al-browser:not\(\.al-browser--folds\) \.al-kinds \{\s*--al-lines: 2;/)
   })
 })

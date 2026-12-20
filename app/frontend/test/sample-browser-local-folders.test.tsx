@@ -76,7 +76,7 @@ const count = (label: string) => within(head(label)).getByTestId('group-count').
 const rowsOf = (label: string) =>
   [...folder(label).querySelectorAll('[data-testid="local-subfolder"], [data-testid="sample-row"]')].map((row) =>
     row.getAttribute('data-testid') === 'local-subfolder'
-      ? `[${row.querySelector('.truncate')!.textContent} ${within(row as HTMLElement).getByTestId('local-subfolder-count').textContent}]`
+      ? `[${row.querySelector('.al-row__name')!.textContent} ${within(row as HTMLElement).getByTestId('local-subfolder-count').textContent}]`
       : row.querySelector('[data-depth]')!.textContent,
   )
 const depthOf = (name: string) => Number(screen.getByText(name).closest('[data-depth]')!.getAttribute('data-depth'))
@@ -200,7 +200,9 @@ describe('the Local tab as a tree of folders', () => {
   it('adds a folder with Add folder in the desktop app, and never replaces what is listed', () => {
     const { localFolders } = show([MEMOS, SOUNDS])
     const add = screen.getByTestId('add-local-folder')
-    expect(add.textContent).toBe('Add folder')
+    // A plus at the end of the sources, named for a screen reader and in its tooltip.
+    expect(add.getAttribute('aria-label')).toBe('Add folder')
+    expect(add.title).toBe('Add folder')
     expect(resolveInfo(add)!.text).toContain('The app keeps it listed and watches it.')
     fireEvent.click(add)
     expect(localFolders.add).toHaveBeenCalledTimes(1)
@@ -212,7 +214,7 @@ describe('the Local tab as a tree of folders', () => {
   it('says Adding while a folder is being added, and why the last press added none', () => {
     show([SOUNDS], { busy: true, note: '32 folders are listed, which is as many as are kept. Take one off the list to add another.' })
     const add = screen.getByTestId('add-local-folder') as HTMLButtonElement
-    expect(add.textContent).toBe('Adding…')
+    expect(add.getAttribute('aria-label')).toBe('Adding…')
     expect(add.disabled).toBe(true)
     expect(screen.getByTestId('local-folders-note').textContent).toContain('32 folders are listed')
     expect(screen.getByTestId('local-folders-note').getAttribute('role')).toBe('alert')
@@ -237,10 +239,10 @@ describe('the Local tab as a tree of folders', () => {
     show([memosFolder('Recordings', [], { error: gone }), { ...SOUNDS, more: 40 }, addedFolder('empty', 'Empty', [])])
     const line = (label: string) => within(folder(label)).getByTestId('local-folder-line')
     expect(line('Voice memos').textContent).toBe(gone)
-    expect(line('Voice memos').className).toContain('text-al-danger')
+    expect(line('Voice memos').className).toContain('al-list__line--alarm')
     expect(line('Voice memos').getAttribute('role')).toBe('alert')
     expect(line('Sounds').textContent).toBe('It holds 40 more than are listed.')
-    expect(line('Sounds').className).not.toContain('text-al-danger')
+    expect(line('Sounds').className).not.toContain('al-list__line--alarm')
     expect(line('Empty').textContent).toBe('No audio files in it.')
   })
 
@@ -294,10 +296,10 @@ describe('the Local tab as a tree of folders', () => {
     it('adds through the file input in the press itself, and says what is added is listed until the page closes', () => {
       const { localFolders } = show([], { way: 'file-input', kept: false })
       const add = screen.getByTestId('add-local-folder')
-      expect(add.textContent).toBe('Add files')
+      expect(add.getAttribute('aria-label')).toBe('Add files')
       expect(screen.getByTestId('local-folders-kept').textContent).toBe('Listed until the page closes')
       expect(resolveInfo(add)!.text).toContain('They are listed until the page closes')
-      expect(screen.getByText('Add a folder of audio files to browse them here.')).toBeTruthy()
+      expect(screen.getByText('Add a folder of audio files with the plus above, and browse them here.')).toBeTruthy()
       const input = screen.getByTestId('local-file-input') as HTMLInputElement
       const opened = vi.spyOn(input, 'click').mockImplementation(() => {})
       fireEvent.click(add)

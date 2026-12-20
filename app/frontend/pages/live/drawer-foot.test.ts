@@ -9,11 +9,14 @@ import { PICKER_PHONE_WIDTH } from './picker'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../../entrypoints/application.css'), 'utf8')
+const look = readFileSync(join(here, '../../pro/look/browser.css'), 'utf8')
+/** What every rule of the browser's sheet for the drawer starts with. */
+const DRAWER = '.workstation-shell.sg-grid > .al-browser.al-drawer'
 
-/** The body of the rule whose selector is exactly `selector`, at the start of a line: an unlayered one. */
+/** The body of the rule of the browser's sheet whose selector is exactly `selector`, at the start of a line. */
 function block(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const match = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(css)
+  const match = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(look)
   if (!match) throw new Error(`no ${selector} block`)
   return match[1]
 }
@@ -126,21 +129,22 @@ describe('the pane tells its blocks', () => {
 
 describe('the stylesheet, for a phone', () => {
   it('lets the drawer scroll as one, and keeps the list a head and three rows', () => {
-    expect(block('.al-browser.al-drawer')).toMatch(/overflow-y:\s*auto/)
-    expect(block('.al-browser.al-drawer > .al-list')).toMatch(/min-block-size:\s*80px/)
+    expect(block(DRAWER)).toMatch(/overflow-y:\s*auto/)
+    // A head and three rows of 24px.
+    expect(block(`${DRAWER} > .al-list`)).toMatch(/min-block-size:\s*96px/)
   })
 
   it('holds the list and what stands under it only when the page says so, by what it tells them', () => {
-    const held = block(`.al-browser.al-drawer[${HELD_ATTR}] > .al-list,\n.al-browser.al-drawer[${HELD_ATTR}] > .al-list ~ :is(p, div)`)
+    const held = block(`${DRAWER}[${HELD_ATTR}] > .al-list,\n${DRAWER}[${HELD_ATTR}] > .al-list ~ :is(p, div)`)
     expect(held).toMatch(/position:\s*sticky/)
     expect(held).toContain(`inset-block-end: var(${HELD_VAR}, auto)`)
   })
 
   it('says none of it for the browser as a pane', () => {
     // The one rule that holds is the drawer's own, and only while the page says it holds: a tablet and a desktop window have no drawer.
-    const rules = [...css.matchAll(/([^{}]*)\{[^{}]*var\(--al-held[^{}]*\}/g)].map(([, selector]) => selector.split('*/').at(-1)!.trim())
+    const rules = [...`${css}\n${look}`.matchAll(/([^{}]*)\{[^{}]*var\(--al-held[^{}]*\}/g)].map(([, selector]) => selector.split('*/').at(-1)!.trim())
     expect(rules).toHaveLength(1)
-    for (const selector of rules[0].split(',\n')) expect(selector.trim().startsWith(`.al-browser.al-drawer[${HELD_ATTR}] > `)).toBe(true)
+    for (const selector of rules[0].split(',\n')) expect(selector.trim().startsWith(`${DRAWER}[${HELD_ATTR}] > `)).toBe(true)
   })
 
   it('breaks a chip row too full into a second in a panel as narrow as a phone', () => {

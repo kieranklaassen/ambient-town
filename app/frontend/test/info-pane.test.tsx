@@ -4,12 +4,16 @@
 // over inside the shell and says what it does, says what it is itself while
 // the pointer is over nothing, and has a cell that hides it.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { infoProps } from '@kieranklaassen/live-mix/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import InfoPane, { INFO_ABOUT } from '@/pages/live/info-pane'
+import InfoPane, { INFO_ABOUT, INFO_GROWS, INFO_NEAR_ATTR, underInfo } from '@/pages/live/info-pane'
 import { keyLine } from '@/pages/live/info-keys'
 
 import { undescribedControls } from './info-coverage'
@@ -73,6 +77,45 @@ describe('the info pane', () => {
     fireEvent.click(hide)
     expect(onHide).toHaveBeenCalledTimes(1)
     expect(undescribedControls(screen.getByTestId('info-pane'))).toEqual([])
+  })
+})
+
+describe('a text longer than the corner', () => {
+  /** jsdom lays nothing out: where each thing stands is given. The pane is the corner of a window 1000 high. */
+  const at = (element: HTMLElement, left: number, top: number, right: number, bottom: number) => {
+    element.getBoundingClientRect = () => ({ left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) })
+  }
+  const PANE = { left: 0, top: 760, right: 280, bottom: 960 }
+
+  it('may run up over what stands above the pane, and says when that is what is described', () => {
+    // A row of the browser's foot, a row of its list, and a control of the field beside it.
+    expect(underInfo({ left: 12, top: 720, right: 268, bottom: 744 }, PANE)).toBe(true)
+    expect(underInfo({ left: 0, top: 500, right: 280, bottom: 524 }, PANE)).toBe(false)
+    expect(underInfo({ left: 280, top: 720, right: 900, bottom: 744 }, PANE)).toBe(false)
+    // A control that only reaches down to it counts, and one in the pane itself does not.
+    expect(underInfo({ left: 0, top: 400, right: 280, bottom: PANE.top - INFO_GROWS + 1 }, PANE)).toBe(true)
+    expect(underInfo({ left: 0, top: PANE.top, right: 280, bottom: PANE.bottom }, PANE)).toBe(false)
+  })
+
+  it('keeps to its own rows over a control it would cover, and not over the next', () => {
+    render(<Shell />)
+    const pane = screen.getByTestId('info-pane')
+    at(pane, 0, 760, 280, 960)
+    at(screen.getByTestId('loop'), 12, 720, 268, 744)
+    at(screen.getByTestId('plain'), 300, 100, 900, 124)
+    fireEvent.pointerOver(screen.getByTestId('loop'))
+    expect(pane.hasAttribute(INFO_NEAR_ATTR)).toBe(true)
+    fireEvent.pointerOver(screen.getByTestId('plain'))
+    expect(pane.hasAttribute(INFO_NEAR_ATTR)).toBe(false)
+    // The keyboard's place is described as the pointer's is.
+    fireEvent.focusIn(screen.getByTestId('loop'))
+    expect(pane.hasAttribute(INFO_NEAR_ATTR)).toBe(true)
+  })
+
+  it('has the stylesheet let it grow as far as the page reckons with, and no further', () => {
+    const look = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/browser.css'), 'utf8')
+    expect(look).toContain(`max-block-size: calc(100% + ${INFO_GROWS}px);`)
+    expect(look).toMatch(new RegExp(`\\.al-info-pane\\[${INFO_NEAR_ATTR}\\] > \\.lm-info \\{\\s*max-block-size: 100%;`))
   })
 })
 

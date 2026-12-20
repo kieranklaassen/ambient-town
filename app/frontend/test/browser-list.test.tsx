@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Patch, SoundKind } from '@kieranklaassen/live-mix'
@@ -75,7 +75,7 @@ const SOUNDS: FactorySampleItem[] = Array.from({ length: 9 }, (_, at) => ({
   description: `Sound ${at + 1}: as it sounds.`,
 }))
 
-function samples() {
+function samples(overrides: Partial<ComponentProps<typeof SampleBrowser>> = {}) {
   render(
     <SampleBrowser
       samples={[]}
@@ -90,6 +90,7 @@ function samples() {
       onPickBrush={() => {}}
       brushColours={new Map()}
       sampleInfo={new Map()}
+      {...overrides}
     />,
   )
   return screen.getByTestId('sample-keys')
@@ -97,14 +98,20 @@ function samples() {
 
 /** The heads that stay at the top of a list while its rows scroll under them. */
 const pinnedHeads = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>('[data-pinned-head]')]
-const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const look = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
 
 describe('the head of a group, which stays at the top of its list', () => {
   it('has the stylesheet stop a row a head\u2019s height short of the top, in a list that holds a head', () => {
     // Room at the list's top, not a margin on each row: a browser brings a row to the top's edge whatever margin the row has.
-    expect(css).toMatch(
-      /\.al-list:has\(\[data-pinned-head\]\),\s*\.al-pick__list:has\(\[data-pinned-head\]\) \{\s*scroll-padding-block-start: 20px;/,
-    )
+    expect(css).toMatch(/\.al-pick__list:has\(\[data-pinned-head\]\) \{\s*scroll-padding-block-start: 20px;/)
+    // The browser's heads are as high as its rows.
+    expect(look).toMatch(/\.al-list:has\(\[data-pinned-head\]\) \{\s*scroll-padding-block-start: 24px;/)
+    const head = /\.sg-grid \.al-group \{([^}]*)\}/.exec(look)?.[1]
+    expect(head).toMatch(/position: sticky;/)
+    expect(head).toMatch(/inset-block-start: 0;/)
+    expect(head).toMatch(/block-size: 24px;/)
   })
 
   for (const [name, draw, filter] of [
@@ -115,9 +122,8 @@ describe('the head of a group, which stays at the top of its list', () => {
       const list = draw()
       const heads = pinnedHeads(list)
       expect(heads.length).toBeGreaterThan(1)
-      // Every head that stays at the top says so, is one row high, and is in a list the stylesheet's rule is for.
-      expect([...list.querySelectorAll('.sticky')]).toEqual(heads)
-      for (const head of heads) expect(head.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'top-0', 'h-5']))
+      // Every head that stays at the top says so, and is in a list the stylesheet's rule is for.
+      expect([...list.querySelectorAll('.al-group')]).toEqual(heads)
       expect(list.classList.contains('al-list')).toBe(true)
       expect(list.querySelectorAll('[data-row-key]').length).toBeGreaterThan(0)
     })
@@ -127,9 +133,56 @@ describe('the head of a group, which stays at the top of its list', () => {
       fireEvent.change(screen.getByTestId(filter), { target: { value: 'a' } })
       expect(list.querySelectorAll('[data-row-key]').length).toBeGreaterThan(0)
       expect(pinnedHeads(list)).toEqual([])
-      expect(list.querySelectorAll('.sticky')).toHaveLength(0)
+      expect(list.querySelectorAll('.al-group')).toHaveLength(0)
     })
   }
+})
+
+describe('a row of the browser', () => {
+  /** The declarations of the first rule of the browser's sheet that one of its selectors, less the shell, begins. */
+  const rule = (selector: string) => {
+    const at = look.indexOf(`.workstation-shell.sg-grid ${selector}`)
+    expect(at, selector).toBeGreaterThan(-1)
+    return look.slice(look.indexOf('{', at) + 1, look.indexOf('}', at))
+  }
+
+  it('hides what it can do until it is in hand, where Tab still finds it', () => {
+    // Not undrawn and not made invisible: either would take the cells out of the order of Tab.
+    for (const cell of ['.al-row > .al-cell[data-row-play] {', '.al-row .al-row__cells > .al-cell {']) {
+      expect(rule(cell)).toMatch(/opacity: 0;/)
+      expect(rule(cell)).not.toMatch(/display: none|visibility: hidden/)
+    }
+    // In hand is under the pointer, or the keyboard's place: in the row, or the picked row of a list that has the keys.
+    const shown = rule('.al-row:is(:hover, :focus-within) > .al-cell[data-row-play],')
+    expect(shown).toMatch(/opacity: 1;/)
+    const finger = look.slice(look.indexOf('@media (hover: none), (pointer: coarse) {'))
+    expect(finger).toMatch(/\.al-row > \.al-cell\[data-row-play\] \{\s*opacity: 1;/)
+  })
+
+  it('gives up its length to the cells of a sound that can go, and to none on one that ships with the app', () => {
+    const rows = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>('[data-row-key]')]
+    // Its star has a place of its own at the row's end, and its menu is a right-click.
+    expect(rows(samples({ onRowMenu: () => {} })).some((row) => row.hasAttribute('data-cells'))).toBe(false)
+    cleanup()
+    const made = samples({ madeSamples: SOUNDS, onDeleteMade: () => {}, view: { mode: 'samples', tab: 'made' } })
+    expect(rows(made).length).toBeGreaterThan(0)
+    expect(rows(made).every((row) => row.hasAttribute('data-cells'))).toBe(true)
+  })
+
+  it('carries the colour of its kind, for the play cell that has the glyph\u2019s place under a finger', () => {
+    const row = samples().querySelector<HTMLElement>('[data-row-key]')!
+    expect(row.style.getPropertyValue('--al-kind')).toBe('var(--al-kind-drone)')
+  })
+
+  it('says with a dot which sounds are in the piece, and which is the brush, in the colour they are painted in', () => {
+    const [painted, brush, walked] = SOUNDS.filter((sound) => sound.kind === 'drone')
+    const list = samples({ brushSampleId: brush.id, inPiece: new Set([painted.id]), brushColours: new Map([[painted.id, 3], [brush.id, 5], [walked.id, 7]]) })
+    const dot = (id: number) => list.querySelector<HTMLElement>(`[data-row-key="${id}"] [data-testid="sample-dot"]`)
+    expect(dot(painted.id)?.style.background).toBe('var(--lm-brush-3)')
+    expect(dot(brush.id)?.style.background).toBe('var(--lm-brush-5)')
+    // A sound the arrows only passed was given a colour, and shows none.
+    expect(dot(walked.id)).toBeNull()
+  })
 })
 
 describe('the page keys of a list that has the keys', () => {

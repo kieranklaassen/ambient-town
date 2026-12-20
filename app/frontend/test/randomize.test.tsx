@@ -549,11 +549,11 @@ describe('a right-click on a sample in the list', () => {
 
   it('says in the info view that the row has a menu and what is in it, only where it has one', () => {
     showBrowser({ onRowMenu: vi.fn() })
-    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click opens its menu: Clean audio, which cuts its sudden loud parts out of a copy, Pull instrument, which makes an instrument of the notes and hits in it, and Randomize')
+    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click: Clean audio, Pull instrument and Randomize.')
     cleanup()
     // On a remote the two windows are the main station's to work, and the menu has neither.
     showBrowser({ onRowMenu: vi.fn(), remote: { main: 'Studio', library: false } })
-    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click opens its menu: Randomize')
+    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click: Randomize.')
     cleanup()
     showBrowser()
     expect(resolveInfo(row('Shipped drone'), document.body)?.text).not.toContain('right-click')
@@ -566,8 +566,12 @@ describe('a right-click on a sample in the list', () => {
     expect(more.getAttribute('aria-label')).toBe('Menu of Shipped drone')
     expect(more.getAttribute('aria-haspopup')).toBe('menu')
     // Shown under a coarse pointer alone: a mouse has the right-click, and the row keeps its room.
-    expect(more.className).toContain('hidden')
-    expect(more.className).toContain('pointer-coarse:inline-flex')
+    expect(more.classList.contains('al-row__menu')).toBe(true)
+    const look = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
+    expect(look).toMatch(/\.al-row__cells > \.al-row__menu \{\s*display: none;/)
+    const finger = look.slice(look.indexOf('@media (hover: none), (pointer: coarse) {'))
+    expect(finger).toMatch(/\.al-row__cells > \.al-row__menu \{\s*display: inline-flex;/)
+    // What the cell does is said on it, and what is in the menu.
     expect(resolveInfo(more, document.body)).toMatchObject({ title: 'Menu', text: expect.stringContaining('Clean audio') })
     more.getBoundingClientRect = () => ({ left: 190, top: 300, right: 210, bottom: 320, width: 20, height: 20, x: 190, y: 300, toJSON: () => ({}) })
     fireEvent.click(more)
