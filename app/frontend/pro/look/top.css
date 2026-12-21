@@ -557,7 +557,8 @@
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold[data-away~='2'][data-lit~='2'] > .al-more::after,
-.workstation-shell.sg-grid .al-topbar.al-fold[data-away~='4'][data-lit~='4'] > .al-more::after {
+.workstation-shell.sg-grid .al-topbar.al-fold[data-away~='4'][data-lit~='4'] > .al-more::after,
+.workstation-shell.sg-grid .al-topbar.al-fold[data-away~='14']:has(.al-transport__keep[data-held='true']) > .al-more::after {
   position: absolute;
   inset-block-start: 3px;
   inset-inline-end: 5px;

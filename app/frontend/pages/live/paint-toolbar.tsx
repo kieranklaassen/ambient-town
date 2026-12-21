@@ -121,10 +121,12 @@ interface PaintToolbarProps {
   depth: number;
   onDepthChange: (depth: number) => void;
   /**
-   * A hand takes the slider of Depth or of the vibe's amount: the undo step
-   * before is closed, so what the hand does is a step of its own.
+   * What undo is told of a hand on the slider of Depth or of the vibe's
+   * amount: `begin` when it takes it, `end` when it lets go, not kept when it
+   * had moved it and put it back, as Escape does. The strokes wait to age for
+   * as long.
    */
-  onSliderGrab?: () => void;
+  turning?: TypedStep;
   /**
    * How far each new stroke of a factory sound is from the sound as listed,
    * kind by kind in whole percent; left out, the bar has no Vary. Only a
@@ -492,8 +494,8 @@ interface AmountSliderProps {
   /** Where a double click puts it, 0 to 1. */
   usual: number;
   onChange: (amount: number) => void;
-  /** A hand takes it: the undo step before this one is closed. */
-  onGrab?: () => void;
+  /** What undo is told of the hand on it. */
+  turning?: TypedStep;
   disabled?: boolean;
   testId: string;
   /** What it does, for the info view, where the group it is in has another control beside it. */
@@ -506,17 +508,20 @@ function AmountSlider({
   amount,
   usual,
   onChange,
-  onGrab,
+  turning,
   disabled,
   testId,
   info,
 }: AmountSliderProps) {
+  // What the hand on it found, which may lie between two of its percents, and whether it has set anything since.
+  const hand = useRef({ found: amount, moved: false });
+  const percentOf = (part: number) => Math.round(part * 100);
   return (
     <span className="al-amount">
       <Slider
         bare
         label={label}
-        value={Math.round(amount * 100)}
+        value={percentOf(amount)}
         min={0}
         max={100}
         step={1}
@@ -524,8 +529,18 @@ function AmountSlider({
         unit="%"
         usual={usual * 100}
         disabled={disabled}
-        onGrab={onGrab}
-        onMove={(percent) => onChange(percent / 100)}
+        onGrab={() => {
+          hand.current = { found: amount, moved: false };
+          turning?.begin();
+        }}
+        onMove={(percent) => {
+          hand.current.moved = true;
+          const { found } = hand.current;
+          // Back where the hand took it, it is the amount that was there.
+          onChange(percent === percentOf(found) ? found : percent / 100);
+        }}
+        // A hand that set nothing has nothing to give up.
+        onRelease={(changed) => turning?.end(changed || !hand.current.moved)}
         data-testid={testId}
         {...info}
       />
@@ -536,11 +551,11 @@ function AmountSlider({
 interface DepthFieldProps {
   depth: number;
   onChange: (depth: number) => void;
-  onGrab?: () => void;
+  turning?: TypedStep;
 }
 
 /** How much the field's depth does, in percent: 100 is all of it, 0 a flat field. */
-function DepthField({ depth, onChange, onGrab }: DepthFieldProps) {
+function DepthField({ depth, onChange, turning }: DepthFieldProps) {
   return (
     <BarGroup
       name="Depth"
@@ -559,7 +574,7 @@ function DepthField({ depth, onChange, onGrab }: DepthFieldProps) {
         amount={depth}
         usual={DEFAULT_DEPTH_AMOUNT}
         onChange={onChange}
-        onGrab={onGrab}
+        turning={turning}
         testId="depth-field"
       />
     </BarGroup>
@@ -788,7 +803,7 @@ const AGE_INFO = `How fast strokes left alone sink through the room each time th
 interface VibeFieldProps {
   vibe: VibeSetting;
   onChange: (change: Partial<VibeSetting>) => void;
-  onGrab?: () => void;
+  turning?: TypedStep;
 }
 
 /** What the Vibe picker says in the info view: what a vibe is, then the one that is picked. */
@@ -801,7 +816,7 @@ const CLEAN_HAS_NONE =
   "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first.";
 
 /** The vibe of the piece: which one, and how much of it in percent. */
-function VibeField({ vibe, onChange, onGrab }: VibeFieldProps) {
+function VibeField({ vibe, onChange, turning }: VibeFieldProps) {
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;
   return (
@@ -837,7 +852,7 @@ function VibeField({ vibe, onChange, onGrab }: VibeFieldProps) {
         usual={DEFAULT_VIBE_AMOUNT}
         disabled={clean}
         onChange={(amount) => onChange({ amount })}
-        onGrab={onGrab}
+        turning={turning}
         testId="vibe-amount"
         info={infoProps(
           "Vibe amount",
@@ -964,7 +979,7 @@ export default function PaintToolbar({
   selectedChords = null,
   depth,
   onDepthChange,
-  onSliderGrab,
+  turning,
   vary,
   age,
   onAgeChange,
@@ -1335,11 +1350,11 @@ export default function PaintToolbar({
           lanes={realign.lanes}
         />
       )}
-      <VibeField vibe={vibe} onChange={onVibeChange} onGrab={onSliderGrab} />
+      <VibeField vibe={vibe} onChange={onVibeChange} turning={turning} />
       <DepthField
         depth={depth}
         onChange={onDepthChange}
-        onGrab={onSliderGrab}
+        turning={turning}
       />
       <AgeField age={age} onChange={onAgeChange} />
       {compact && realign && (

@@ -290,6 +290,129 @@ describe('a bar of one row', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('leaves Escape to a panel in front of it that no cell of it opened, and is shut by the next', () => {
+    laidOut(150)
+    const panels = (['dialog', 'menu', 'listbox'] as const).map((role) => (
+      <div key={role} role={role} aria-label={role} data-testid={role} />
+    ))
+    for (const panel of panels) {
+      // Opened by its key, or from a cell that says nothing of it: the keyboard is still on the row.
+      const { rerender, unmount } = render(<Bar />)
+      const more = screen.getByTestId('more')
+      fireEvent.click(more)
+      more.focus()
+      rerender(<><Bar />{panel}</>)
+      expect(screen.getByTestId('more'), 'the same row').toBe(more)
+      expect(fireEvent.keyDown(more, { key: 'Escape' })).toBe(true)
+      expect(more.getAttribute('aria-expanded')).toBe('true')
+      rerender(<><Bar /></>)
+      expect(fireEvent.keyDown(more, { key: 'Escape' })).toBe(false)
+      expect(more.getAttribute('aria-expanded')).toBe('false')
+      unmount()
+    }
+  })
+
+  it('takes Escape beside the agent’s window, which stands open and is not shut by it', () => {
+    laidOut(150)
+    render(
+      <>
+        <Bar />
+        <section role="dialog" aria-label="Agent" className="al-agent" />
+        {/* Kept on the page while it is shut. */}
+        <div role="dialog" aria-label="Shut" ref={(panel) => void (panel && Object.assign(panel, { checkVisibility: () => false }))} />
+      </>,
+    )
+    const more = screen.getByTestId('more')
+    fireEvent.click(more)
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false)
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  describe('when More goes out of sight while it is open', () => {
+    let resized = () => {}
+    /** The row has another width. More is drawn as `look/base.css` draws it: with something away. */
+    function widens(to: number) {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(to)
+      act(() => resized())
+    }
+    function opened(sheet = '') {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(told: () => void) {
+            resized = told
+          }
+          observe() {}
+          disconnect() {}
+        },
+      )
+      laidOut(150)
+      const onField = vi.fn()
+      const { rerender } = render(
+        <>
+          <style>{`.al-fold > .al-more { display: none } .al-fold[data-away] > .al-more { display: inline-flex } ${sheet}`}</style>
+          <Bar onField={onField} />
+        </>,
+      )
+      fireEvent.click(screen.getByTestId('more'))
+      expect(screen.getByTestId('row').hasAttribute('data-open')).toBe(true)
+      return { onField, rerender }
+    }
+    /** It is shut, and neither the next press on the field nor the next Escape is for it. */
+    function isShut(onField: ReturnType<typeof vi.fn>) {
+      expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+      expect(screen.getByTestId('row').hasAttribute('data-open')).toBe(false)
+      expect(screen.getByTestId('row').querySelector('[data-more-sheet]')).toBeNull()
+      expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(true)
+      fireEvent.pointerDown(screen.getByTestId('field'))
+      expect(onField).toHaveBeenCalledOnce()
+    }
+    afterEach(() => void vi.unstubAllGlobals())
+
+    it('is shut with it in a window wide enough for every cell', () => {
+      const { onField } = opened()
+      widens(500)
+      expect(screen.getByTestId('row').dataset.away).toBeUndefined()
+      isShut(onField)
+      // It does not come back open by itself.
+      widens(150)
+      expect(screen.getByTestId('row').dataset.away).toBe('1')
+      expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+    })
+
+    it('is shut with it when the whole bar is put away, as in focus mode', () => {
+      const { onField } = opened()
+      widens(0)
+      isShut(onField)
+    })
+
+    it('is shut with it where what is away is let go of and not put behind it', () => {
+      // Of the tools the first rank is only words: More does not stand for them (`look/tools.css`).
+      const { onField } = opened(`.al-fold[data-away='1'] > .al-more { display: none }`)
+      widens(140)
+      expect(screen.getByTestId('row').dataset.away).toBe('1')
+      isShut(onField)
+    })
+
+    it('stays open while more or fewer cells are behind it', () => {
+      opened()
+      widens(40)
+      expect(screen.getByTestId('row').dataset.away).toBe('1 2')
+      expect(screen.getByTestId('row').hasAttribute('data-open')).toBe(true)
+      expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('is shut with it where the bar goes over to a menu of its own', () => {
+      laidOut(150)
+      const { rerender } = render(<Bar />)
+      fireEvent.click(screen.getByTestId('more'))
+      rerender(<Bar on={false} />)
+      rerender(<Bar />)
+      expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+      expect(screen.getByTestId('row').hasAttribute('data-open')).toBe(false)
+    })
+  })
+
   it('has More at hand while controls are being given keys and knobs', () => {
     laidOut(150)
     render(<Bar />)

@@ -18,6 +18,7 @@ import { inHand } from './inner'
 import { onlyShuts } from './only-shuts'
 
 const OPENED = '[aria-haspopup][aria-expanded="true"]:not([data-more])'
+const PANEL = '[role="dialog"], [role="menu"], [role="listbox"]'
 const TYPED = 'input:is([type="text"], [type="number"], :not([type]))'
 
 /** What the row needs to be told of itself: how wide it is, how wide what stands in it is, and what is away. */
@@ -131,6 +132,12 @@ function letDown(el: HTMLElement): void {
   placeSheet(el)
 }
 
+/** Whether More is drawn: not with every cell in the row, nor in a bar that is put away whole. */
+const showsMore = (el: HTMLElement): boolean => {
+  const more = el.querySelector(':scope > [data-more]')
+  return more !== null && getComputedStyle(more).display !== 'none'
+}
+
 function putUp(el: HTMLElement): void {
   el.removeAttribute('data-open')
   for (const cell of el.querySelectorAll<HTMLElement>('[data-held-wide]')) {
@@ -164,6 +171,8 @@ const NOTHING_FROM: ShownFrom = {}
 export function useBarFold(ref: RefObject<HTMLElement | null>, on = true, from = NOTHING_FROM): BarFold {
   const [asked, setOpen] = useState(false)
   const open = asked && on
+  // It does not come back open by itself once the bar has its row again.
+  if (asked && !on) setOpen(false)
   const opened = useRef(false)
   const widthWhenFitted = useRef(0)
   const heldWhenFitted = useRef<string | null>(null)
@@ -179,7 +188,11 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true, from =
       widthWhenFitted.current = el.clientWidth
       tell(el, 'shows', on ? shownAt(el.clientWidth, from) : '')
       write(el, on ? ranksAway(rowOf(el), lastAway(el)) : [])
-      if (opened.current) letDown(el)
+      if (opened.current) {
+        if (showsMore(el)) letDown(el)
+        // Open with nothing to show for it, it would take the next press on the field, and the next Escape.
+        else setOpen(false)
+      }
     }
     heldWhenFitted.current = on ? heldBy(el) : LET_BE
   }, [ref, on, from])
@@ -215,14 +228,18 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true, from =
     const inside = (target: EventTarget | null) => target instanceof Node && ref.current?.contains(target)
     // What a cell of the row opened hangs beside the row and not in it: it is worked, and shut, before the row is.
     const hasPanel = () => ref.current?.querySelector(OPENED) != null
+    // So is one that no cell of the row says is its own: it was opened by a key, or stands for the whole page. The
+    // agent's window is none of them: it stays open beside what is done on the page, and Escape does not shut it.
+    const inFront = () =>
+      [...document.querySelectorAll(PANEL)].some((el) => !inside(el) && !el.closest('.al-agent') && (el.checkVisibility?.() ?? true))
     const press = (event: PointerEvent) => {
       if (inside(event.target)) return
-      if (hasPanel() && event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
+      if (hasPanel() && event.target instanceof Element && event.target.closest(PANEL)) return
       onlyShuts(event)
       setOpen(false)
     }
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || hasPanel()) return
+      if (event.key !== 'Escape' || event.defaultPrevented || hasPanel() || inFront()) return
       // In a figure being typed it is the figure's: it puts back what was there, and the row stays.
       const typed = inHand(document.activeElement)
       if (typed instanceof Element && inside(document.activeElement) && typed.matches(TYPED)) return

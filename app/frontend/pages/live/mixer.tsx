@@ -49,6 +49,7 @@ import {
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
 
+import type { LiveControlId } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { StripToolId } from '@/audio/strip-tools'
 import { Fader, Knob } from '@/pro'
@@ -109,6 +110,12 @@ export interface MixKeys {
   onPanChange: (pan: number) => void
 }
 
+/**
+ * A hand took a fader or a pan that the page keeps, those of the keys, the mic and the Master, or let it go: what it
+ * turns meanwhile is one step of undo, and none where it was called off. A sound's strip keeps its own.
+ */
+export type ControlHeld = (id: LiveControlId, held: boolean) => void
+
 /** What the page hands the Mix view: the painted sounds, and the keys' level and pan. */
 export interface MixProps {
   channels: readonly MixChannel[]
@@ -118,6 +125,7 @@ export interface MixProps {
   keys: MixKeys
   /** Where a fixed control (keys, mic, master) stops, as a linear level. */
   maxLevel: number
+  onHeld?: ControlHeld
   /** Left out, the strips cannot be merged. */
   merging?: MixMerging
 }
@@ -415,6 +423,10 @@ function Strip({
   const testId = `mixer-strip-${id}`
   const stop = maxLevel === undefined ? FADER_MAX_DB : levelToFaderDb(maxLevel)
   const stops = maxLevel !== undefined && stop < FADER_MAX_DB
+  // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two. So where a hand
+  // took it, it is the level that was there: a move that is called off leaves nothing to undo.
+  const shownDb = Math.round(levelToFaderDb(level) * 10) / 10
+  const taken = useRef({ db: shownDb, level })
   // A press on the peak lets go of the meter's mark and lamp too: the meter is drawn anew.
   const resets = usePeakResets(peak)
   const meterProps = {
@@ -557,8 +569,7 @@ function Strip({
       <Fader
         label={`${name} level`}
         hideLabel
-        // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two.
-        value={Math.round(levelToFaderDb(level) * 10) / 10}
+        value={shownDb}
         min={FADER_MIN_DB}
         max={FADER_MAX_DB}
         step={0.1}
@@ -569,9 +580,12 @@ function Strip({
         marks={SCALE_MARKS}
         flat={flat}
         disabled={disabled}
-        onGrab={onLevelStart}
+        onGrab={() => {
+          taken.current = { db: shownDb, level }
+          onLevelStart?.()
+        }}
         // Where it stops short of the top it is held there by the level it is handed back.
-        onMove={(db) => onLevelChange(faderDbToLevel(Math.min(db, stop)))}
+        onMove={(db) => onLevelChange(db === taken.current.db ? taken.current.level : faderDbToLevel(Math.min(db, stop)))}
         onRelease={onLevelEnd}
         className="al-strip__fader"
         data-testid={`${testId}-fader`}
@@ -964,6 +978,7 @@ export default function MixView({
   onSelect,
   keys,
   maxLevel,
+  onHeld,
   instrument,
   mic,
   master,
@@ -1028,6 +1043,7 @@ export default function MixView({
   }
   const carriedChannel = carry.carried && channels.find((channel) => channel.sampleId === carry.carried?.from)
   const overChannel = carry.carried && channels.find((channel) => channel.sampleId === carry.carried?.over)
+  const handOn = (id: LiveControlId) => ({ onStart: () => onHeld?.(id, true), onEnd: () => onHeld?.(id, false) })
   const keysStrip = (s: UseStripResult | null) => (
     <Strip
       id="keys"
@@ -1037,7 +1053,7 @@ export default function MixView({
       noteIcon={<KeysIcon />}
       disabled={!s}
       quiet={s ? s.mute || s.implicitlyMuted : false}
-      pan={{ value: keys.pan, onChange: keys.onPanChange }}
+      pan={{ value: keys.pan, onChange: keys.onPanChange, ...handOn('synth.pan') }}
       mute={{ on: s?.mute ?? false, onChange: (mute) => s?.setMute(mute) }}
       number={channels.length + 1}
       peak="instrument"
@@ -1053,6 +1069,8 @@ export default function MixView({
       }
       level={keys.level}
       onLevelChange={keys.onLevelChange}
+      onLevelStart={handOn('synth.level').onStart}
+      onLevelEnd={handOn('synth.level').onEnd}
       maxLevel={maxLevel}
       meter={meters.keys}
       effects={s?.inserts.length ?? 0}
@@ -1100,7 +1118,7 @@ export default function MixView({
       disabled={!s}
       // Mute is the monitor switch turned round: muted, the mic is not heard.
       quiet={!mic.on || !mic.monitor || (s?.implicitlyMuted ?? false)}
-      pan={{ value: mic.pan, onChange: mic.onPanChange }}
+      pan={{ value: mic.pan, onChange: mic.onPanChange, ...handOn('input.pan') }}
       mute={{ on: !mic.monitor, onChange: (mute) => mic.onMonitorChange(!mute) }}
       number={channels.length + 2}
       peak="input"
@@ -1116,6 +1134,8 @@ export default function MixView({
       }
       level={mic.level}
       onLevelChange={mic.onLevelChange}
+      onLevelStart={handOn('input.level').onStart}
+      onLevelEnd={handOn('input.level').onEnd}
       maxLevel={maxLevel}
       meter={meters.mic}
       effects={s?.inserts.length ?? 0}
@@ -1198,6 +1218,8 @@ export default function MixView({
       reduction={<ToolReductionMeter target={masterEffects} tool="limit" testId="mixer-strip-master-reduction" />}
       level={master.level}
       onLevelChange={master.onLevelChange}
+      onLevelStart={handOn('master.gain').onStart}
+      onLevelEnd={handOn('master.gain').onEnd}
       maxLevel={maxLevel}
       meter={live?.engine.master ?? null}
       effects={effects}

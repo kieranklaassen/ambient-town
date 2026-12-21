@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { TOOL_RANKS } from '@/pages/live/tool-ranks'
-import { TOP_BAR_RANKS } from '@/pages/live/top-bar-ranks'
+import { LIT_RANKS, TOP_BAR_RANKS } from '@/pages/live/top-bar-ranks'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../pro/look/top.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -48,6 +48,17 @@ describe('the sheet of the top bar and the status bar', () => {
     expect(sets("[data-testid='transport-loop'][data-on]", 'background')).toEqual(['var(--pro-accent-soft)'])
   })
 
+  it('marks More for each thing that is on behind it, Keep with something held among them', () => {
+    const dot = rules.filter(({ selector }) => selector.includes('> .al-more::after'))
+    expect(dot).toHaveLength(1)
+    const bar = '.workstation-shell.sg-grid .al-topbar.al-fold'
+    expect(dot[0].selector.split(/,\s*\n/).map((each) => each.trim())).toEqual([
+      ...Object.values(LIT_RANKS).map((rank) => `${bar}[data-away~='${rank}'][data-lit~='${rank}'] > .al-more::after`),
+      `${bar}[data-away~='${TOP_BAR_RANKS.keep}']:has(.al-transport__keep[data-held='true']) > .al-more::after`,
+    ])
+    expect(dot[0].body).toContain('var(--pro-accent)')
+  })
+
   it('means by the rank of each rule what the bar means by it', () => {
     // The sheet can only write ranks as figures: each rule that asks for one, by what it is about.
     const about: Record<string, number[]> = {
@@ -55,7 +66,8 @@ describe('the sheet of the top bar and the status bar', () => {
       '.al-says-itself > .lm-bar-group__name': [TOP_BAR_RANKS.markers, TOP_BAR_RANKS.link, TOP_BAR_RANKS.tuning],
       '.al-fold [words]': [TOP_BAR_RANKS.words],
       '.al-topbar__name': [TOP_BAR_RANKS.name],
-      '.al-transport__keep': [TOP_BAR_RANKS.keepSource],
+      // The second is the dot on More while something is held that Keep could keep: the button knows it, and not the page.
+      '.al-transport__keep': [TOP_BAR_RANKS.keepSource, TOP_BAR_RANKS.keep],
       '.al-transport__source': [TOP_BAR_RANKS.keepSource],
       '.al-key-control__scale': [TOP_BAR_RANKS.tuning],
       '.al-key-control__last': [TOP_BAR_RANKS.tuning],

@@ -4769,6 +4769,68 @@ describe('The mix', () => {
     await waitFor(() => expect(fader(7, 'pan').getAttribute('aria-valuetext')).toBe('R 36'))
   })
 
+  it('has the very level it had when a move of its fader is called off, one between two of its tenths too', async () => {
+    const { live, channels } = await mixOf(RAIN)
+    live.arbiter.apply({ type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.8 })
+    await live.whenRendered()
+    render(<Strip live={live} view="mix" mix={{ channels }} />)
+    const { strip } = live.brushTrack(7)!.track
+    const { score } = live.arbiter
+    await waitFor(() => expect(db(7)).toBe('−1.9 dB'))
+    pulls(part(7, 'fader'), { y: 40 })
+    await waitFor(() => expect(strip.level).toBeLessThan(0.8))
+    act(() => fader(7).focus())
+    fireEvent.keyDown(fader(7), { key: 'Escape' })
+    fireEvent.pointerUp(window, { pointerId: 1 })
+    await waitFor(() => expect(strip.level).toBe(0.8))
+    expect(live.arbiter.score).toEqual(score)
+  })
+
+  it('tells the page of a hand on the faders and pans it keeps, for as long as the hand holds one, in the chain too', async () => {
+    const { live, channels } = await mixOf(RAIN)
+    const told: string[] = []
+    const onHeld = (id: string, held: boolean) => told.push(`${id} ${held ? 'taken' : 'let go'}`)
+    const input = { ...liveInput, input: { ...liveInput.input, enabled: true } }
+    const held = async (control: HTMLElement, letsGo: () => void) => {
+      told.length = 0
+      await drawn()
+      pulls(control, { x: 20, y: 20 })
+      const taken = [...told]
+      letsGo()
+      return [taken, told.slice(taken.length)]
+    }
+    const up = () => fireEvent.pointerUp(window, { pointerId: 1 })
+    const holds = (id: string) => [[`${id} taken`], [`${id} let go`]]
+
+    const { rerender } = render(<Strip live={live} view="mix" mix={{ channels, onHeld }} input={input} />)
+    for (const [id, name, control] of [
+      ['keys', 'pan', 'synth.pan'],
+      ['keys', 'fader', 'synth.level'],
+      ['mic', 'pan', 'input.pan'],
+      ['mic', 'fader', 'input.level'],
+      ['master', 'fader', 'master.gain'],
+    ]) {
+      expect(await held(part(id, name), up)).toEqual(holds(control))
+      // Called off is let go of too, once, and the pointer that comes up after it is nothing more.
+      const escape = () => {
+        fireEvent.keyDown(fader(id, name), { key: 'Escape' })
+        up()
+      }
+      expect(await held(part(id, name), escape)).toEqual(holds(control))
+    }
+    // A sound's strip is no control of the page: its own strip hears of the hand.
+    expect(await held(part(7, 'fader'), up)).toEqual([[], []])
+
+    for (const [channel, control, id] of [
+      ['input', 'live-input-level', 'input.level'],
+      ['input', 'live-input-pan', 'input.pan'],
+      ['master', 'master-gain', 'master.gain'],
+    ] as const) {
+      rerender(<Strip live={live} view="chain" channel={channel} mix={{ channels, onHeld }} input={input} />)
+      expect(await held(screen.getByTestId(control), up)).toEqual(holds(id))
+    }
+  })
+
   it('lets go of a fader that leaves the page in the middle of a move, so nothing holds it for good', async () => {
     const { live, channels } = await mixOf(RAIN)
     const { rerender } = render(<Strip live={live} view="mix" mix={{ channels }} />)

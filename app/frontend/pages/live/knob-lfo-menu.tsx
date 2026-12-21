@@ -52,10 +52,21 @@ import { Slider } from '@/pro'
 import ContextMenu, { MenuItem, MenuNote, type MenuAt } from './context-menu'
 import { keysLine } from './info-keys'
 import { Keycap, pickerPlace, tabStops, type PickerPlace } from './picker'
+import { resetFocusedControl } from './use-live-shortcuts'
 
-/** The rate's slider reads a typed figure as this page writes it: `8 s` is one cycle in eight seconds. */
+/**
+ * The rate's slider reads a typed figure as this page writes it: `8 s` is one cycle in eight seconds. A figure
+ * says less than the rate it stands for, so one that was opened and left as it stood is none: NaN changes nothing.
+ */
 function readsRates(slider: ProSlider | null) {
-  if (slider) slider.parse = (text) => readKnobLfoRate(text, slider.value)
+  if (slider) slider.parse = (text) => (text.trim() === formatKnobLfoRate(slider.value) ? NaN : readKnobLfoRate(text, slider.value))
+}
+
+/** The depth's slider reads a typed figure with the sign it is written with too: `±65%` is 65. */
+function readsDepths(slider: ProSlider | null) {
+  if (!slider) return
+  const { parse } = Object.getPrototypeOf(slider) as ProSlider
+  slider.parse = (text) => parse.call(slider, text.replace('±', ''))
 }
 
 const depthText = (percent: number) => formatKnobLfoDepth(percent / 100)
@@ -308,6 +319,8 @@ function KnobLfoPanel({
   const name = knobName(live, spot)
   /** Counts the drags of the two faders, so each is an undo step of its own. */
   const drags = useRef(0)
+  /** The depth a hand on its slider found. It may lie between two of the percents the slider shows. */
+  const found = useRef(lfo?.depth ?? 0)
 
   // The LFO went (undone, or its effect was taken out): there is nothing left to set.
   const gone = lfo === null
@@ -398,6 +411,12 @@ function KnobLfoPanel({
       to.focus()
       return
     }
+    // A drag of a slider leaves the keys with the panel, and Delete is still about that slider.
+    if ((event.key === 'Delete' || event.key === 'Backspace') && event.target === panel) {
+      event.preventDefault()
+      resetFocusedControl()
+      return
+    }
     // Left and Right step through the shapes while one of them has the keys.
     const cell = (event.target as HTMLElement).closest<HTMLElement>('[data-lfo-shape]')
     if (cell && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
@@ -420,8 +439,10 @@ function KnobLfoPanel({
       live.arbiter.apply(op, { label: 'Change LFO', gesture: `knob-lfo:${id}:${spot.param}:${drag}#${drags.current}` })
     }
   }
+  const percent = Math.round(lfo.depth * 100)
   const dragStart = () => {
     drags.current += 1
+    found.current = lfo.depth
   }
   const dragEnd = () => live.arbiter.endGesture()
 
@@ -510,9 +531,10 @@ function KnobLfoPanel({
           Depth
         </span>
         <Slider
+          ref={readsDepths}
           label="LFO depth"
           bare
-          value={Math.round(lfo.depth * 100)}
+          value={percent}
           usual={KNOB_LFO_DEFAULT.depth * 100}
           min={0}
           max={100}
@@ -520,7 +542,8 @@ function KnobLfoPanel({
           whole
           format={depthText}
           onGrab={dragStart}
-          onMove={(percent) => change({ depth: percent / 100 }, 'depth')}
+          // Back where the hand took it, it is the depth that was there.
+          onMove={(to) => change({ depth: to === Math.round(found.current * 100) ? found.current : to / 100 }, 'depth')}
           onRelease={dragEnd}
           data-testid="knob-lfo-depth"
           {...infoProps(

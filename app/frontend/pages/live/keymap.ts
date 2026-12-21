@@ -200,7 +200,7 @@ export interface KeyEventDescriptor {
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
-  /** True when the target is a knob, a fader or a dial: Delete is about it, and not about what is selected on the field. */
+  /** True when the target is a knob, a fader or a dial, or a pointer has just let go of one: Delete is about it, and not about what is selected on the field. */
   onSlider?: boolean
   /** A marker is selected in its lane: Rename is about it. */
   markerSelected?: boolean
