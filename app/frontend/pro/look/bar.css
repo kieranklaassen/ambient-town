@@ -91,25 +91,46 @@
 }
 
 /*
-  The mark of whose tab it is, close to its word: a foot in the whole colour of
-  the channel, and over it the trough its level rises in, so a channel that is
-  heard stands up and a silent one is still known by its colour.
+  Whose tab it is, by the sign that stands at the head of its strip in the
+  Mix, in the same colour. The meter before it is empty while the channel is
+  silent and rises while it is heard.
 */
+.workstation-shell.sg-grid .al-bar-tab__sign {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 14px;
+  margin-inline: -2px;
+  color: color-mix(in srgb, var(--al-tab-hue, var(--pro-muted)), var(--pro-text) var(--al-ink-share, 0%));
+}
+
+.workstation-shell.sg-grid .al-bar-tab__sign > svg {
+  inline-size: 14px;
+  block-size: 14px;
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .al-bar-tab__sign > i {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 .workstation-shell.sg-grid .al-bar-tab .lm-meter {
   flex: none;
   overflow: clip;
-  box-sizing: border-box;
-  inline-size: 7px;
+  inline-size: 4px;
   block-size: 16px;
   min-block-size: 0;
-  margin-block-end: 2px;
-  margin-inline-end: -2px;
-  border-block-end: 5px solid var(--al-tab-hue, var(--pro-muted));
+  /* Closer to its sign than the tabs are to each other, or it reads as a line between two of them. */
+  margin-inline-end: -3px;
   border-radius: 1px;
 }
 
 .workstation-shell.sg-grid .al-bar-tab .lm-meter__bar {
-  inline-size: 7px;
+  inline-size: 4px;
   border: 0;
   border-radius: 0;
   background: var(--al-trough);
@@ -144,24 +165,22 @@
   font-size: var(--pro-label-size);
 }
 
-/* What it folds is under it and no panel of its own, so an open bar does not lift it. */
-.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold:not(:hover) {
-  background: transparent;
-}
-
-.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold {
-  inline-size: var(--pro-row);
-  padding: 0;
-}
-
+/* What the fold puts away is under it and no panel of its own, so an open bar does not lift it. */
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold,
 .workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset {
   background: var(--al-press);
   color: var(--al-press-muted);
 }
 
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold:hover,
 .workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset:hover {
   background: var(--al-press-over);
   color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold {
+  inline-size: 28px;
+  padding: 0;
 }
 
 .workstation-shell.sg-grid .al-bar-tabs__reset > svg {
@@ -259,12 +278,12 @@
     padding-inline: 6px;
   }
 
-  .workstation-shell.sg-grid .al-bar-tab .lm-meter {
+  .workstation-shell.sg-grid .al-bar-tab .lm-meter,
+  .workstation-shell.sg-grid .al-bar-tab__sign {
     margin-inline-end: 0;
   }
 
   .workstation-shell.sg-grid .al-bar-tabs__end {
-    gap: 0;
     padding-inline-start: 4px;
   }
 
@@ -273,10 +292,14 @@
   }
 }
 
-/* The narrowest phone: every tab's name is whole. */
+/* The narrowest phone: every tab's name is whole, and its sign gives way to it. */
 @container al-bar-tabs (max-width: 299px) {
   .workstation-shell.sg-grid .al-bar-tab {
     padding-inline: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-bar-tab__sign {
+    display: none;
   }
 
   .workstation-shell.sg-grid .al-bar-tabs__channel > select {

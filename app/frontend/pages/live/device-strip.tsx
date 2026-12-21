@@ -22,7 +22,7 @@ import LiveInputControls, { type LiveInputPanelProps } from './live-input-contro
 import SecondInputControls from './second-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
-import MixView, { MixActs, soundsOf, soundsText, type MixProps } from './mixer'
+import MixView, { MixActs, soundsOf, soundsText, type MixChannel, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
 import NotesBlock, { type NoteMakerTools } from './notes-block'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
@@ -166,6 +166,8 @@ interface DeviceStripProps {
   /** Hearing an effect on one of its own presets before it is loaded, from the effect's preset list. */
   effectPreview?: EffectPreview | null
   sound: ActiveSound | null
+  /** What kind of sound that is, where it is known: its tab wears the sign of it. */
+  soundKind?: MixChannel['kind']
   /**
    * The Sound channel is showing a sound that has no track yet (a brush not
    * painted with so far): give it one, so effects can be set up first.
@@ -400,6 +402,7 @@ export default function DeviceStrip({
   presetPreview = null,
   effectPreview = null,
   sound,
+  soundKind = null,
   onSoundNeeded,
   randomize,
   channel: shownChannel,
@@ -559,7 +562,7 @@ export default function DeviceStrip({
       }}
       atWork={(record?.running.length ?? 0) > 0}
       levels={levels}
-      sound={sound && { name: sound.name, hue: sound.colour ? `var(--lm-brush-${sound.colour})` : null }}
+      sound={sound && { name: sound.name, hue: sound.colour ? `var(--lm-brush-${sound.colour})` : null, kind: soundKind }}
       onShow={(next) => {
         if (next === 'mix') setView('mix')
         else {

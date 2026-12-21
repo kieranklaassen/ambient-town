@@ -865,10 +865,10 @@
 /*
   ---- The status bar: one cell of the module, its controls as high ----
 
-  What is here is seldom needed, so its words are quiet until the pointer is on
-  them, and what is on is lit. Its groups are what is done to the piece, what plays
-  it, the app itself and what shows, each parted from the next by space, as
-  the groups of the top bar are.
+  What is here is seldom needed, so its words are a step quieter than those of
+  the bars over it until the pointer is on them, and what is on is lit. Its
+  groups are what is done to the piece, what plays it, the app itself and what
+  shows, each parted from the next by twice the space there is in one.
 */
 
 .workstation-shell.sg-grid .al-statusbar {
@@ -884,7 +884,7 @@
 }
 
 .workstation-shell.sg-grid .al-statusbar .al-cell:not(.al-cell--on, :hover, :disabled) {
-  color: var(--pro-muted);
+  color: var(--al-press-muted);
 }
 
 /* Undo is needed in a hurry, and whether there is anything to undo is seen from it. */
@@ -893,7 +893,7 @@
 }
 
 .workstation-shell.sg-grid .al-statusbar .al-gap {
-  margin-inline-start: 16px;
+  margin-inline-start: 20px;
 }
 
 /* Focus, Perform and Mix are three things the page can show, and one group. */
@@ -924,8 +924,9 @@
 }
 
 /* The load is a short scale with its figure: quiet while there is room, and in the colour of an alarm when there is none. */
-.workstation-shell.sg-grid .al-statusbar .al-load {
-  min-inline-size: 104px;
+.workstation-shell.sg-grid .al-load__figure {
+  min-inline-size: 24px;
+  text-align: start;
 }
 
 .workstation-shell.sg-grid .al-load__scale {
@@ -943,7 +944,14 @@
 }
 
 .workstation-shell.sg-grid .al-load:not(:hover, [aria-expanded='true']) > .al-load__figure:not(.text-al-danger) {
-  color: var(--pro-muted);
+  color: var(--al-press-muted);
+}
+
+/* The word of the keyboard's switch goes first: its sign is a keyboard, and its name is said under the pointer. */
+@media (max-width: 1239px) {
+  .workstation-shell.sg-grid .al-statusbar__word {
+    display: none;
+  }
 }
 
 .workstation-shell.sg-grid .al-statusbar .al-field,

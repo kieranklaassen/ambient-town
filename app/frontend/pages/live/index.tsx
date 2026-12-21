@@ -7641,6 +7641,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           <path d="M0.5 0.5 H12.5 V9.5 H0.5 Z M4.5 5.5 V9.5 M8.5 5.5 V9.5" />
           <path d="M3 1 H6 V5.5 H3 Z M7 1 H10 V5.5 H7 Z" fill="currentColor" stroke="none" />
         </svg>
+        <span className="al-statusbar__word in-data-menu:hidden">Computer keys</span>
       </button>
       <div className="flex items-stretch" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
       <button
@@ -8919,6 +8920,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               : null
           }
           sound={activeSound}
+          soundKind={activeSound ? kindOfSound(activeSound.sampleId) : null}
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}
           chainAsked={chainAsked}

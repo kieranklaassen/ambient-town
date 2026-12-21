@@ -31,7 +31,7 @@ colours come from the scheme that is picked.
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
 | Find | a field of 40 px, rows of 28; where a name and its place do not fit on one line the place is under the name, and what was typed is never cut off |
 | The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
-| The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, muted until the pointer is on them; 16 px more between its groups, which are what is done to the piece, what plays it, the app itself and what shows |
+| The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, a step quieter than full ink until the pointer is on them; 20 px between its groups, which are what is done to the piece, what plays it, the app itself and what shows. Under 1240 px the switch of the computer's keys is its sign alone |
 | A strip of the mix | two columns under its name: what is set (pan, the fader and its figure, EQ) and what is heard (mute, solo, the meter and its peak, Comp), and a line across both for the way into its chain: the word, a chip in the colour of each effect's plate, and an arrow. A chip gives way to a number where there are more than fit. The figures of the scale stand on the Master alone, which has its peak at its head |
 | A value at its usual place | a step quieter than full ink: pan in the middle, a level at 0 dB. Once it is moved it is in full ink (`data-usual`). The quietest ink is for what is not heard; mute and solo are in full ink always |
 | The time | minutes and seconds, as on the ruler: 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
