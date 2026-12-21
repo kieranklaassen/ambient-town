@@ -46,7 +46,7 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
         }
         on={kept.keeping && !signedOut}
         role="switch"
-        // What was chosen is still said while nobody is signed in and the row stands at Off.
+        // What was chosen, and the slide is drawn by it: with nobody signed in only the word says Off.
         aria-checked={kept.keeping}
         aria-label="Keep exports in your account"
         disabled={signedOut}
