@@ -231,16 +231,15 @@ software WebGL, on 20 and 21 December 2026.
   (`pro-tokens.test.ts`), and the page was looked at in each.
 - **How long a frame takes**: with eight strokes playing, by
   `script/perf/bench.mjs`, three times each on a machine that did nothing
-  else, the work of a frame was 4.6 to 4.8 ms before and after, 8.4 to 9.3 ms
-  for the slowest of twenty, and the main thread was busy for 27 to 29 % of the
-  time, at 60 frames a second. That was before the last fifty rounds over the
-  look. The page with those was timed once beside the page from before it all,
-  on a machine that was busy with other work, and was not the slower of the two
-  while it played.
+  else, the page from before the look beside the page with all of it: the work
+  of a frame was 4.5 to 4.8 ms before and 4.6 to 5.1 ms now, 8.6 to 9.6 and 8.9
+  to 9.8 ms for the slowest of twenty, and the main thread was busy for 27 to 29
+  and 28 to 31 % of the time. Both played at 60 frames a second, with no frame
+  left out.
 - **What the page weighs**: the script it asks for as it opens went from
-  8,137 to 8,340 kB (2,522 to 2,600 with gzip) and its style from 432 to
-  624 kB (73 to 95 with gzip).
-- **The tests**: `npm run check`, the 13,939 tests of `npm test` in 570 files, the
+  8,137 to 8,344 kB (2,522 to 2,602 with gzip) and its style from 432 to
+  638 kB (73 to 97 with gzip).
+- **The tests**: `npm run check`, the 14,035 tests of `npm test` in 570 files, the
   standalone build, and the desktop shell's tests: 557 of the plain ones, with
   one skipped that asks for a user who may not write everywhere, and 123 of
   the launch file, whose groups that need the plug-in host were skipped, as it
