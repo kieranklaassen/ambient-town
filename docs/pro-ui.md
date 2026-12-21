@@ -58,8 +58,14 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
 
 The accent fills nothing else. A sound's own colour is on its glyph, its
-stroke, its tab, the top of its strip and the wave of its preview. A dot of it
-in a list has a thin ring in a darker shade, so a pale one is seen on paper.
+stroke, its tab, the top of its strip and the wave of its preview. In the list
+of samples the glyph of a sound that is on the field lies on a short stroke of
+that colour, with a thin ring in a darker shade, so a pale one is seen on paper.
+
+A preset, an effect and each step of a chain have their plate in the browser's
+lists as small as a letter (`plate-mark.tsx`), in the colours the plate has at
+the bottom of the page. Its name is always said too: beside it, in the tooltip,
+in the info view, and at the foot once the row is picked.
 
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
 under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, and two of

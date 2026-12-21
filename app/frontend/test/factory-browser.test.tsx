@@ -1842,10 +1842,14 @@ describe('PresetBrowser and ChainBrowser', () => {
     const steps = chainSteps(two)
     expect(steps).toHaveLength(two.effects.length)
     const row = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === two.id)!
-    // The row names them in order, on a line under its name, with a sign between each and the next.
+    // The row has them in order at its end, each as its pedal with its name to it.
     expect(row.textContent).toBe(`${two.name}${steps.join('')}`)
-    expect(within(row).getByTestId('chain-row-steps').children).toHaveLength(steps.length)
-    expect(row.querySelectorAll('.al-steps__to')).toHaveLength(steps.length - 1)
+    const board = within(row).getByTestId('chain-row-steps')
+    expect([...board.children].map((one) => one.textContent)).toEqual(steps)
+    expect([...board.querySelectorAll<SVGElement>('[data-plate]')].map((mark) => mark.dataset.plate)).toEqual(two.effects.map((effect) => effect.deviceId))
+    // The names are in its tooltip and in the info view, in the order the sound runs through them.
+    expect(within(row).getByTestId('chain-pick').title).toContain(steps.join(' > '))
+    expect(resolveInfo(within(row).getByTestId('chain-pick'))!.text).toContain(`It runs through ${steps.join(', then ')}.`)
 
     fireEvent.click(within(row).getByTestId('chain-pick'))
     expect(screen.getByTestId('chain-steps').textContent).toBe(steps.join(''))
@@ -1859,16 +1863,15 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(screen.getByTestId('chain-footer').textContent).not.toContain('1 effects')
   })
 
-  it('lets a long chain run on to another line, on the row and in the footer, so no effect is cut short', () => {
+  it('lets a long chain run on to another line in the footer, so no effect is cut short, and keeps its row one line high', () => {
     chains(null)
     const long = CHAINS.find((chain) => chain.effects.length > 3)!
     const row = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === long.id)!
-    // The line of effects wraps, and the row is as tall as its lines: a least height, never a fixed one.
-    expect(within(row).getByTestId('chain-row-steps').classList.contains('al-steps')).toBe(true)
-    expect(row.classList.contains('al-row--tall')).toBe(true)
+    // On the row they are pedals side by side, and every row is of one height.
+    expect(within(row).getByTestId('chain-row-steps').children).toHaveLength(long.effects.length)
+    // In the footer they are words, on as many lines as they need.
     expect(look).toMatch(/\.al-browser \.al-steps \{[^}]*flex-wrap: wrap;/)
     expect(look).toMatch(/\.al-browser \.al-row \{[^}]*min-block-size: 24px;/)
-    expect(look).not.toMatch(/\.al-row(--tall)? \{[^}]*[^-]block-size:/)
 
     fireEvent.click(within(row).getByTestId('chain-pick'))
     const foot = screen.getByTestId('chain-steps')
@@ -1881,8 +1884,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     const nameOf = (row: HTMLElement) => row.querySelector<HTMLElement>('.al-list__name')!
     const one = CHAINS.find((chain) => chain.effects.length === 1)!
     const lone = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === one.id)!
-    // The one effect of a chain stands on the name's line, as a preset's instrument does: the row is one line high.
-    expect(lone.classList.contains('al-row--tall')).toBe(false)
+    // The one effect of a chain stands on the name's line, as a preset's instrument does.
     expect(within(lone).getByTestId('chain-row-steps').textContent).toBe(chainSteps(one)[0])
     expect(within(lone).getByTestId('chain-row-steps').parentElement).toBe(nameOf(lone).parentElement)
     // Each row says its chain's name.

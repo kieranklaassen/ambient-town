@@ -359,7 +359,7 @@ const TAG_NOUN = {
   about: 'The colours are the tags given to the files on this Mac, in its own file window; the app reads them and changes none.',
 }
 /** What the pip after a sound's name says, in the row's info text: the mark a stroke shows its passes with. */
-export const PASS_PIP_WORDS = 'The bar by its name: its passes can differ.'
+export const PASS_PIP_WORDS = 'The two bars by its name: its passes can differ.'
 
 /**
  * What the stylesheet is told of a row: how deep it stands in the Local tree, set in a step for each folder it is
@@ -757,6 +757,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         data-row-key={sample.id}
         data-warm={warmTarget('sample', sample.id)}
         data-unreadable={fault ? '' : undefined}
+        data-painted={colour ? '' : undefined}
         {...(fault
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field for one stroke${laid}.`, opens, moves && PASS_PIP_WORDS, dots.length > 0 && `Its file is tagged ${tagsInShort(tagged)} on this Mac.`)))}

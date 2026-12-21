@@ -71,10 +71,9 @@ export function effectBrowserRows(
   for (const effect of effects) {
     const head = effectPatch(effect)
     keys.set(head.id, deviceKey(effect.id))
-    const count = effect.presets.length
     rows.push({
       patch: head,
-      detail: count === 0 ? undefined : `${count} ${count === 1 ? 'preset' : 'presets'}`,
+      plate: { deviceId: effect.id, shape: 'effect' },
       meta: `${effect.kind} · ${effect.plugin ? [effect.format ?? 'plug-in', effect.maker].filter(Boolean).join(' · ') : 'built in'}`,
     })
     effect.presets.forEach((preset, index) => {
@@ -83,6 +82,7 @@ export function effectBrowserRows(
       keys.set(patch.id, presetKey(effect.id, preset))
       rows.push({
         patch,
+        plate: { deviceId: effect.id, shape: 'effect' },
         under: head.id,
         detail: own ? `yours · ${effect.name}` : effect.name,
         meta: own ? `Your preset of ${effect.name}` : `Preset of ${effect.name}`,
@@ -218,8 +218,8 @@ export default function EffectBrowser({
       }
       loadInfo={`Adds the picked effect after the effects on ${onto}${channel === 'master' ? ', in front of the limiter while that is last' : ''}: as it starts, or on the preset whose row is picked. The bottom bar turns to ${target} and scrolls to it, and undo takes it out. To put it between two effects, drag its row onto the chain in the bottom bar.`}
       holdInfo={`Held until there is a sound: ${target} has none to put an effect on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="At the right is how many presets it has, or whose preset it is."
-      groupInfo="One kind of effect. Each effect of it is a row that adds it as it starts; the cell in front of its name opens its own presets under it."
+      detailInfo="At the right is how many presets it has, or, of a preset the search found, whose it is. The pedal before its name is in the colours of its plate."
+      groupInfo="One kind of effect. Each effect of it is a row that adds it as it starts; the figure at its end opens its own presets under it."
       onDragRow={(patch, dataTransfer) => {
         const { deviceId, preset, params } = patch.effects[0]
         setEffectDragData(dataTransfer, {

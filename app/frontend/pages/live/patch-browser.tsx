@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -39,11 +39,12 @@ import {
   type ScopeSign,
 } from './browser-list'
 import { keysLine } from './info-keys'
-import { queryWords, searchRows, type Searchable } from './pick-search'
+import { matchRanges, queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { useSwitchedOff } from './use-station-notes'
 import { warmTarget } from './warm-intent'
+import { PlateMark } from './plate-mark'
 
 /** What one row needs beyond the patch itself. */
 export interface PatchRow<T extends Patch> {
@@ -54,6 +55,10 @@ export interface PatchRow<T extends Patch> {
   meta?: string
   /** A chain's effects by name, in signal order: the footer draws them as the bottom bar does. */
   steps?: readonly string[]
+  /** The same effects by device id: the row draws each as its plate. */
+  board?: readonly string[]
+  /** The device the row is of, drawn as its plate before the name: a preset's instrument, an effect. */
+  plate?: { deviceId: string; shape: 'instrument' | 'effect' }
   /** The group the row stands in, by its id among the list's categories, where that is not the patch's own category: the direction of a preset in its instrument's pack. */
   groupId?: string
   /** Where the row comes from, when the list holds rows from several places: the name of its pack, with its direction in an instrument's pack. A search finds it by this, and the footer says it. */
@@ -257,6 +262,25 @@ function useSoundOffInfo(): string {
   return useSwitchedOff('chain')?.info ?? SOUND_OFF_INFO
 }
 
+/**
+ * A chain's effects at the end of its row, as the pedals they are on the
+ * bottom bar, in the order the signal runs through them. Their names are read
+ * out, stand in the tooltip and the foot, and are drawn where the pane has the
+ * room; one that a search found is drawn anywhere, since it is why the row is there.
+ */
+function Board({ steps, board, query, testId }: { steps: readonly string[]; board: readonly string[]; query: string; testId: string }) {
+  return (
+    <span className="al-board" data-testid={testId} style={{ '--al-pedals': steps.length } as CSSProperties}>
+      {steps.map((step, index) => (
+        <span key={index} className="al-board__one" data-found={query !== '' && matchRanges(step, query).length > 0 ? '' : undefined}>
+          <span className="al-board__name"><Matched text={step} query={query} /></span>
+          {board[index] !== undefined && <PlateMark deviceId={board[index]} shape="effect" />}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 /** A chain's effects in order, as words with the chain's arrow between two: each whole, on to another line where the row is too narrow. */
 function Steps({ steps }: { steps: readonly string[] }) {
   return (
@@ -312,6 +336,8 @@ interface ListRowProps<T extends Patch> {
   unfolded: boolean
   /** It stands under another row that shows above it: set in a step. */
   nested: boolean
+  /** The row above says the same at its end: this one says it once it is in hand. */
+  said: boolean
   draggable: boolean
   dragInfo: string | undefined
   deleteInfo: string | undefined
@@ -320,7 +346,7 @@ interface ListRowProps<T extends Patch> {
 }
 
 function ListRow<T extends Patch>({
-  row: { patch, detail, steps, what, auditionInfo: rowAuditionInfo, deleteNoun: rowDeleteNoun, deleteInfo: rowDeleteInfo },
+  row: { patch, detail, steps, board, plate, own, what, auditionInfo: rowAuditionInfo, deleteNoun: rowDeleteNoun, deleteInfo: rowDeleteInfo },
   noun,
   rowTitle: listRowTitle,
   where,
@@ -342,6 +368,7 @@ function ListRow<T extends Patch>({
   rowsUnder,
   unfolded,
   nested,
+  said,
   draggable,
   dragInfo,
   deleteInfo: listDeleteInfo,
@@ -355,14 +382,13 @@ function ListRow<T extends Patch>({
   const auditionInfo = rowAuditionInfo ?? listAuditionInfo
   const deleteNoun = rowDeleteNoun ?? listDeleteNoun
   const deleteInfo = rowDeleteInfo ?? listDeleteInfo
-  // A chain of one effect names it beside its own name; a longer one has a line of them under it.
-  const only = steps?.length === 1 ? steps[0] : null
-  const under = steps && only === null ? steps : null
+  // Under its effect a preset need not say whose it is, only that it is the person's own; how many an effect has is on the cell that opens them.
+  const aside = nested ? (own ? 'yours' : undefined) : rowsUnder > 0 ? undefined : detail
   const reach = rowReach(isPicked)
   return (
     <li
       aria-current={where ? 'true' : undefined}
-      className={`al-row al-row--patch group ${under ? 'al-row--tall' : ''} ${isPicked ? 'al-row--chosen' : ''}`}
+      className={`al-row al-row--patch group ${isPicked ? 'al-row--chosen' : ''}`}
       data-testid={`${noun}-row`}
       data-patch-id={patch.id}
       data-row-key={patch.id}
@@ -419,6 +445,7 @@ function ListRow<T extends Patch>({
           )}
         >
           <FoldMark open={unfolded} />
+          {rowsUnder}
         </button>
       )}
       <button
@@ -428,7 +455,7 @@ function ListRow<T extends Patch>({
         onClick={(event) => acts.current.press(patch, event.detail)}
         onDoubleClick={() => loadable && acts.current.load(patch)}
         aria-pressed={isPicked}
-        title={patch.description}
+        title={steps && steps.length > 0 ? `${steps.join(' > ')}. ${patch.description}` : patch.description}
         className="al-row__text"
         data-testid={`${noun}-pick`}
         data-row-name=""
@@ -443,7 +470,8 @@ function ListRow<T extends Patch>({
             [
               where &&
                 `Loaded on ${where} now, until what it put there is changed.`,
-              loading ? 'It is loading now.' : (detail || steps) && detailInfo,
+              steps && steps.length > 0 && `It runs through ${steps.join(', then ')}.`,
+              loading ? 'It is loading now.' : (aside || steps || rowsUnder > 0) && detailInfo,
               draggable && dragInfo,
             ]
               .filter(Boolean)
@@ -451,6 +479,7 @@ function ListRow<T extends Patch>({
           ),
         )}
       >
+        {plate && !nested && <PlateMark {...plate} className="al-row__glyph" />}
         <span className="al-row__line">
           <span className="al-row__name al-list__name">
             <Matched text={patch.name} query={filter} />
@@ -462,19 +491,12 @@ function ListRow<T extends Patch>({
           )}
           {loading ? (
             <span className="al-list__aside al-row__detail">…</span>
+          ) : steps && board ? (
+            <Board steps={steps} board={board} query={filter} testId={`${noun}-row-steps`} />
           ) : (
-            (only !== null || (detail && !steps)) && (
-              <span className="al-list__aside al-row__detail" data-testid={only === null ? undefined : `${noun}-row-steps`}>
-                {only ?? detail}
-              </span>
-            )
+            aside && <span className="al-list__aside al-row__detail" data-said={said || undefined}>{aside}</span>
           )}
         </span>
-        {under && (
-          <span className="al-steps" data-testid={`${noun}-row-steps`}>
-            <Steps steps={under} />
-          </span>
-        )}
       </button>
       <span className="al-row__cells">
         {deletable && (
@@ -855,7 +877,7 @@ export default function PatchBrowser<T extends Patch>({
     },
   }
 
-  const renderRow = ({ row, group }: Entry<T>) => {
+  const renderRow = ({ row, group }: Entry<T>, at: number, drawnRows: readonly Entry<T>[]) => {
     const id = row.patch.id
     const key = pickKey(id)
     const playing = previewingId === id
@@ -884,6 +906,7 @@ export default function PatchBrowser<T extends Patch>({
         rowsUnder={nesting ? (under.get(id) ?? 0) : 0}
         unfolded={unfolded.has(id)}
         nested={nesting && row.under !== undefined}
+        said={at > 0 && row.detail !== undefined && drawnRows[at - 1].row.detail === row.detail}
         draggable={onDragRow !== undefined}
         dragInfo={dragInfo}
         deleteInfo={deleteInfo}

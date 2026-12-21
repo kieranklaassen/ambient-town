@@ -823,9 +823,12 @@
 /*
   ---- The list ----
 
-  The names are what the pane is for. A row has a glyph in its kind's colour,
-  its name, and how long it lasts; in the piece it has a dot in the colour it
-  is painted in. What a row can do comes up on the one in hand (under the
+  The names are what the pane is for, and before each stands the one lively
+  thing of its row. A sound has a glyph in its kind's colour, and in the piece
+  that glyph lies on a short stroke in the colour it is painted in. A preset
+  has its instrument's plate and an effect its pedal. At a row's end is what
+  tells it from the next: a length, an instrument where another begins, the
+  pedals of a chain. What a row can do comes up on the one in hand (under the
   pointer, or the keyboard's place) over what stands there, so nothing moves:
   play over the glyph, and at the end the star and the cells that take it
   away over the length. A finger has no hover: there they always show, each
@@ -1080,17 +1083,39 @@
   color: inherit;
 }
 
+/* What is on the field lies on a short stroke of its colour, with the glyph in the ink of the pane. */
 .workstation-shell.sg-grid .al-row__dot {
-  flex: none;
-  inline-size: 8px;
-  block-size: 8px;
-  margin-inline-start: 8px;
-  border-radius: 50%;
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: calc(var(--al-in) - 3px);
+  inline-size: 20px;
+  block-size: 16px;
+  border-radius: 8px;
   background: var(--al-dot);
+}
+
+.workstation-shell.sg-grid .al-browser .al-row[data-painted] .al-row__glyph,
+.workstation-shell.sg-grid .al-browser .al-row[data-painted] > .al-cell[data-row-play]:is(*, :hover, :active):not(:disabled) {
+  z-index: 1;
+  color: var(--pro-panel);
 }
 
 .workstation-shell.sg-grid .al-browser .al-row--chosen .al-row__dot {
   box-shadow: 0 0 0 1.5px var(--pro-on-accent);
+}
+
+/* A plate as small as a letter: its body in the plate's colour, with an edge that shows it on a pane of the same shade. */
+.workstation-shell.sg-grid .al-plate-mark {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-plate-mark > rect {
+  fill: var(--al-plate);
+  stroke: color-mix(in srgb, var(--al-plate) 55%, var(--pro-text));
+}
+
+.workstation-shell.sg-grid .al-row > .al-row__text > .al-plate-mark {
+  inset-block-start: 5px;
 }
 
 .workstation-shell.sg-grid .al-row .al-row__length {
@@ -1141,15 +1166,16 @@
   outline-color: var(--pro-on-accent);
 }
 
-/* A stroke of it can be played a way: the mark a stroke shows its passes with, on the row in hand alone. */
+/* A stroke of it can be played a way: two of the bars a stroke shows its passes with, on the row in hand alone. */
 .workstation-shell.sg-grid .al-row .al-passpip {
   display: none;
   align-self: center;
-  inline-size: 8px;
+  inline-size: 5px;
   block-size: 3px;
-  margin: 0 0 0 6px;
-  border-radius: 2px;
+  margin: 0 7px 0 7px;
+  border-radius: 1px;
   background: var(--al-row-quiet);
+  box-shadow: 7px 0 0 var(--al-row-quiet);
 }
 
 /* ---- What a row can do ---- */
@@ -1175,7 +1201,7 @@
   position: absolute;
   z-index: 1;
   inset-block-start: 0;
-  inset-inline-end: calc(var(--al-side) - 10px);
+  inset-inline-end: calc(var(--al-side) - 5px);
 }
 
 .workstation-shell.sg-grid .al-row .al-row__cells > .al-cell {
@@ -1218,7 +1244,7 @@
 
 .workstation-shell.sg-grid .al-row:is(:hover, :focus-within) .al-row__glyph,
 .workstation-shell.sg-grid .al-list:focus .al-row--chosen .al-row__glyph,
-.workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']) + .al-row__text > .al-row__glyph,
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']) ~ .al-row__text > .al-row__glyph,
 .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__length,
 .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__dot,
 .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__length,
@@ -1334,8 +1360,9 @@
 
 /* ---- A row of a preset, a chain or an effect ---- */
 
-.workstation-shell.sg-grid .al-row--patch > .al-row__text {
-  display: block;
+/* What the row above says at its end too is said once: this row says it while it is in hand. */
+.workstation-shell.sg-grid .al-row:not(:hover, :focus-within, .al-row--chosen) .al-row__detail[data-said] {
+  opacity: 0;
 }
 
 /*
@@ -1391,25 +1418,80 @@
   visibility: hidden;
 }
 
-/* A chain's effects in order, under its name, whole: they run on to another line and are never cut. */
+/* A chain at the end of its row: its pedals side by side as they stand on the bottom bar. They are always whole; a name beside one gives way before the chain's own. */
+.workstation-shell.sg-grid .al-row__line:has(> .al-board) {
+  flex-wrap: nowrap;
+}
+
+.workstation-shell.sg-grid .al-board {
+  display: flex;
+  flex: 1 1000 auto;
+  align-items: center;
+  align-self: center;
+  justify-content: flex-end;
+  gap: 3px;
+  min-inline-size: calc(12px * var(--al-pedals));
+}
+
+.workstation-shell.sg-grid .al-board__one {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-board .al-plate-mark {
+  inline-size: 9px;
+  block-size: 13px;
+}
+
+.workstation-shell.sg-grid .al-board__name {
+  overflow: hidden;
+  color: var(--al-row-quiet);
+  font-size: var(--pro-hint-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one a search found is said, since it is why the row is here. */
+.workstation-shell.sg-grid .al-board__one:not([data-found]) > .al-board__name {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.workstation-shell.sg-grid .al-board__one + .al-board__one[data-found] {
+  margin-inline-start: 5px;
+}
+
+/* A pane dragged wide has room for every name. */
+@container al-browser (min-width: 440px) {
+  .workstation-shell.sg-grid .al-board {
+    gap: 10px;
+    min-inline-size: calc(20px * var(--al-pedals));
+  }
+
+  .workstation-shell.sg-grid .al-board__one:not([data-found]) > .al-board__name {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    clip-path: none;
+  }
+
+  .workstation-shell.sg-grid .al-board__one + .al-board__one[data-found] {
+    margin-inline-start: 0;
+  }
+}
+
+/* A chain's effects in order, in the foot, whole: they run on to another line and are never cut. */
 .workstation-shell.sg-grid .al-browser .al-steps {
   display: flex;
   flex-wrap: wrap;
   color: var(--pro-muted);
   font-size: var(--pro-hint-size);
   line-height: 16px;
-}
-
-.workstation-shell.sg-grid .al-browser .al-row--tall {
-  padding-block-end: 5px;
-}
-
-.workstation-shell.sg-grid .al-browser .al-row--tall .al-row__line {
-  block-size: 21px;
-}
-
-.workstation-shell.sg-grid .al-browser .al-row .al-steps {
-  color: var(--al-row-quiet);
 }
 
 .workstation-shell.sg-grid .al-steps__one {
@@ -1429,30 +1511,43 @@
   transform: rotate(45deg);
 }
 
-/* An effect has its presets under it: what opens them stands before its name, and they are set in a step more. */
-.workstation-shell.sg-grid .al-browser .al-row[data-holds] > .al-row__text {
-  padding-inline-start: calc(var(--al-in) + 38px);
+/* An effect has its presets under it, set in a step: how many there are is at its end, and opens them. */
+.workstation-shell.sg-grid .al-browser .al-row[data-nested] {
+  --al-in: calc(var(--al-side) + 14px);
 }
 
 .workstation-shell.sg-grid .al-row__fold {
   display: inline-flex;
-  position: absolute;
-  z-index: 1;
-  inset-block-start: 0;
-  inset-inline-start: calc(var(--al-in) + 19px);
+  flex: none;
+  order: 1;
   align-items: center;
-  justify-content: center;
-  inline-size: 18px;
-  block-size: 24px;
-  padding: 0;
+  justify-content: flex-end;
+  gap: 5px;
+  min-inline-size: 38px;
+  block-size: 20px;
+  margin-inline: 4px -6px;
+  padding: 0 6px;
   border: 0;
+  border-radius: var(--pro-radius);
   background: transparent;
   color: var(--al-row-quiet);
+  font-size: var(--pro-hint-size);
   cursor: pointer;
 }
 
-.workstation-shell.sg-grid .al-row__fold:hover {
+.workstation-shell.sg-grid .al-row:hover > .al-row__fold {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-row > .al-row__fold:hover {
+  background: var(--al-press-over);
   color: var(--al-row-ink);
+}
+
+.workstation-shell.sg-grid .al-row--chosen > .al-row__fold,
+.workstation-shell.sg-grid .al-row--chosen > .al-row__fold:hover {
+  background: transparent;
+  color: inherit;
 }
 
 /*
@@ -2883,7 +2978,7 @@
     color: var(--al-kind, var(--pro-muted));
   }
 
-  .workstation-shell.sg-grid .al-row > .al-cell[data-row-play] + .al-row__text > .al-row__glyph {
+  .workstation-shell.sg-grid .al-row > .al-cell[data-row-play] ~ .al-row__text > .al-row__glyph {
     visibility: hidden;
   }
 

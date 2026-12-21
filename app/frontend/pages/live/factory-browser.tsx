@@ -104,7 +104,7 @@ const CATEGORY_LABELS = new Map(
 function presetRow(patch: PresetPatch): PatchRow<PresetPatch> {
   const instrument = instrumentName(patch.instrument.deviceId)
   const category = CATEGORY_LABELS.get(patch.category) ?? patch.category
-  return { patch, detail: instrument, meta: `${instrument} · ${category}` }
+  return { patch, plate: { deviceId: patch.instrument.deviceId, shape: 'instrument' }, detail: instrument, meta: `${instrument} · ${category}` }
 }
 
 /** A pack's preset as a row: found by its pack's name too, and in an instrument's pack by its direction, which the footer says. */
@@ -138,13 +138,14 @@ function storedPackChoice(key: string, packs: readonly FactoryPack[]): PackChoic
   return ALL_PACKS
 }
 
-/** A chain with its devices by name in order: its row draws them as chips, and a search finds it by them. */
+/** A chain with its devices in order: its row draws them as their pedals, and a search finds it by their names. */
 function chainRow(patch: ChainPatch): PatchRow<ChainPatch> {
   const steps = chainSteps(patch)
   return {
     patch,
     meta: `${steps.length} ${steps.length === 1 ? 'effect' : 'effects'}`,
     steps,
+    board: patch.effects.map(({ deviceId }) => deviceId),
   }
 }
 
@@ -703,7 +704,7 @@ export function ChainBrowser({
       }
       loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="Its effects are beside its name, or under it in the order the signal runs through them."
+      detailInfo="The pedals at its end are those effects, each in the colours of its plate."
       error={error ?? preview.error}
       previewMode={previewMode}
       onePack={pack !== ALL_PACKS}
