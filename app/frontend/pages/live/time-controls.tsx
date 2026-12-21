@@ -399,21 +399,23 @@ export function timeNote(cellsAt?: TimeCellsPlace): string {
 export function TimeRows({ time }: { time: PieceTimeControls }) {
   const byTempo = time.by === 'bpm'
   const note = (
-    <PanelStatus data-testid="time-note">
-      {byTempo ? (
-        timeNote(time.cellsAt)
-      ) : (
-        <>
-          The page says seconds and draws no grid. The tempo underneath is {bpmLabel(time.bpm)} bpm: Find sets it, typed as "tempo 96". BPM puts the tempo, a time signature and a grid on the page.
-        </>
+    <PanelStatus
+      data-testid="time-note"
+      {...infoProps(
+        byTempo ? 'Read by BPM' : 'Read by time',
+        byTempo
+          ? 'Where else on this screen the tempo, the signature, the grid and the click are.'
+          : 'The page says seconds and draws no grid. The tempo underneath is what a sound that keeps time is played at. BPM puts the tempo, a time signature and a grid on the page.',
       )}
+    >
+      {byTempo ? timeNote(time.cellsAt) : `No grid. The tempo underneath is ${bpmLabel(time.bpm)} bpm: Find sets it, typed as "tempo 96".`}
     </PanelStatus>
   )
   return (
     <>
       <PanelGroup>
         <PanelRow
-          label="This piece is read by"
+          label="Read the piece in"
           info={infoProps(
             'Time',
             'The row below picks how this piece is read: in seconds, or in bars and beats on a grid. The choice is saved with the piece and is one undo step.',

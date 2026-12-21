@@ -143,12 +143,16 @@
   flex: 1;
   min-inline-size: 0;
   overflow: hidden;
-  color: var(--pro-muted);
+  color: var(--pro-text);
   font-size: var(--pro-label-size);
   font-weight: 400;
   text-align: end;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-menu__aside[data-usual] {
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-menu__arrow {
@@ -207,6 +211,7 @@
 }
 
 .workstation-shell.sg-grid .al-menu__inside .al-menu__word {
+  inline-size: 52px;
   padding-inline-start: 4px;
 }
 
@@ -257,7 +262,7 @@
   inline-size: auto;
 }
 
-/* An amount: a step down, its figure and a step up are one thing, and the places it jumps to stand beside it. */
+/* An amount: its scale, and after it a step down, its figure and a step up, which are one thing at the row's right end. */
 .workstation-shell.sg-grid .al-menu__sign {
   flex: none;
   inline-size: 24px;
@@ -286,16 +291,56 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workstation-shell.sg-grid .al-menu__jump {
+/* The scale is dragged along; a finger that goes up or down moves the menu. It has a line along its foot as far as the amount goes. The three places to jump to stand over it where
+   they are, clear of the line, so their words are on one ground whatever the amount is. */
+.workstation-shell.sg-grid .al-menu__scale {
+  position: relative;
+  display: flex;
   flex: 1;
-  color: var(--pro-muted);
+  margin-inline-end: 8px;
+  overflow: hidden;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+  touch-action: pan-y;
 }
 
-/* The figure says what an amount is; the place it stands at says so too, in ink alone. */
+.workstation-shell.sg-grid .al-menu__scale::before {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  inline-size: var(--al-menu-amount);
+  block-size: 3px;
+  background: var(--al-accent-fill);
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-menu__jump {
+  position: relative;
+  flex: 1;
+  min-inline-size: 0;
+  padding-inline: 6px;
+  border-radius: 0;
+  color: var(--al-press-muted);
+  cursor: ew-resize;
+}
+
+.workstation-shell.sg-grid .al-menu__jump:first-child {
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-menu__jump:last-child {
+  text-align: end;
+}
+
+/* The line and the figure say what an amount is; the place it stands at says so too, in ink alone. */
+.workstation-shell.sg-grid .al-menu__jump:hover:not(:disabled) {
+  color: var(--pro-text);
+}
+
 .workstation-shell.sg-grid .al-menu__jump.al-menu__cell--on,
 .workstation-shell.sg-grid .al-menu__jump.al-menu__cell--on:is(:hover, :active):not(:disabled) {
   background: transparent;
-  color: var(--pro-accent);
+  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-menu__unit {
@@ -356,8 +401,12 @@
     inline-size: 40px;
   }
 
-  .workstation-shell.sg-grid .al-menu__jump:nth-last-child(2) {
+  .workstation-shell.sg-grid .al-menu__jump:nth-child(2) {
     display: none;
+  }
+
+  .workstation-shell.sg-grid .al-menu__scale > .al-menu__jump {
+    font-size: var(--pro-label-size);
   }
 }
 
@@ -705,6 +754,11 @@
   background: none;
   color: inherit;
   font-weight: 600;
+}
+
+/* Down the long list of Find they are what the eye runs along: in the accent, but for the row that is lit. */
+.workstation-shell.sg-grid .al-palette__row:not(.al-palette__row--on, .al-palette__row--off) .al-match {
+  color: var(--pro-accent);
 }
 
 /* The star is there on the row in hand, and stays where it is set. */
@@ -1379,6 +1433,13 @@
   color: var(--pro-on-accent);
 }
 
+/* The whole accent is for a row Enter does. A place is only read: a part of it is enough to find the row by. */
+.workstation-shell.sg-grid .al-palette__row--on[data-kind='place'],
+.workstation-shell.sg-grid .al-palette__row--on[data-kind='place']:hover {
+  background: color-mix(in srgb, var(--pro-raised), var(--al-accent-fill) 28%);
+  color: var(--pro-text);
+}
+
 /* A name is read whole, on as many lines as it takes: the word it was found by may be its last. */
 .workstation-shell.sg-grid .al-palette__t {
   flex: 1 1 auto;
@@ -1423,6 +1484,23 @@
 .workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__w[data-found],
 .workstation-shell.sg-grid .al-palette__row[data-kind='place'].al-palette__row--open > .al-palette__w {
   white-space: normal;
+}
+
+/* A place begins with an arrow, so a row that says where a thing is done is told from one that does it. A second line of it starts under its words. */
+.workstation-shell.sg-grid .al-palette__place {
+  padding-inline-start: 18px;
+}
+
+.workstation-shell.sg-grid .al-palette__place::before {
+  display: inline-block;
+  inline-size: 18px;
+  margin-inline-start: -18px;
+  color: var(--pro-accent);
+  content: '→' / '';
+}
+
+.workstation-shell.sg-grid .al-palette__row--on > .al-palette__place::before {
+  color: inherit;
 }
 
 /* A command's group is one or two words, read whole: the name beside it gives way, as it does to the key. */
@@ -1513,7 +1591,11 @@
 }
 
 .workstation-shell.sg-grid .al-palette__foot {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
   margin: 0;
   padding: 7px 16px 8px;
   border-block-start: 1px solid var(--pro-line);
@@ -1700,7 +1782,10 @@
 }
 
 .workstation-shell.sg-grid .al-sheet__foot {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  gap: 0 24px;
   margin: 0;
   padding: 9px 24px 10px;
   border-block-start: 1px solid var(--pro-line);
@@ -1887,6 +1972,34 @@
   background: var(--pro-quiet-over);
 }
 
+/* The steps before the last few of a stretch are behind one line, which stands where a step's mark and name do. */
+.workstation-shell.sg-grid .al-agent__earlier {
+  display: flex;
+  inline-size: calc(100% + 16px);
+  min-block-size: 24px;
+  align-items: center;
+  gap: 8px;
+  margin-inline: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--al-over-radius) - 4px);
+  background: transparent;
+  color: var(--pro-muted);
+  font: inherit;
+  font-size: var(--pro-label-size);
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-agent__earlier:hover {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-agent__earlier > svg {
+  flex: none;
+  margin-inline: 1.5px;
+}
+
 .workstation-shell.sg-grid .al-agent__step {
   display: flex;
   flex: 1;
@@ -1922,11 +2035,10 @@
   place-items: center;
 }
 
+/* A step that failed is told by its sign and by why. The agent goes on from it, so it is no alarm. */
 .workstation-shell.sg-grid .al-agent__mark[data-state='failed'] {
-  border-radius: 50%;
-  background: var(--pro-danger);
-  color: var(--pro-on-danger);
-  font-size: 11px;
+  color: var(--pro-danger);
+  font-size: var(--pro-text-size);
   font-weight: 700;
   line-height: 12px;
 }
@@ -1959,7 +2071,28 @@
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid .al-agent__by,
+/* Why a step failed is read whole, under its name. */
+.workstation-shell.sg-grid .al-agent__step[data-failed] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.workstation-shell.sg-grid .al-agent__step[data-failed] > .al-agent__with {
+  flex-basis: 100%;
+  padding-block-end: 4px;
+  padding-inline-start: 20px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.workstation-shell.sg-grid .al-agent__by {
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 20px;
+}
+
 .workstation-shell.sg-grid .al-agent__fate {
   flex: none;
   font-size: var(--pro-hint-size);
@@ -2165,6 +2298,11 @@
   border-radius: 8px;
   background: var(--pro-field);
   box-shadow: inset 0 0 0 1px var(--pro-line);
+}
+
+/* With no model to talk to there is nothing to write in: why is said at the top, and the list has the room. */
+.workstation-shell.sg-grid .al-agent__write[data-off] {
+  display: none;
 }
 
 .workstation-shell.sg-grid .al-agent__write:focus-within {

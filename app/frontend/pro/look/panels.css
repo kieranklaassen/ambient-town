@@ -179,21 +179,23 @@
 }
 
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option:hover:not(:disabled) {
-  background: var(--al-press-over);
+  background: color-mix(in srgb, transparent, var(--pro-text) 9%);
 }
 
+/* A panel has many of these, one under another, and one main button: what is chosen is in a part of the accent, found at
+   once and quieter than the button. */
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on,
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on:hover:not(:disabled) {
-  background: var(--al-accent-fill);
-  color: var(--pro-on-accent);
+  background: color-mix(in srgb, transparent, var(--al-accent-fill) 18%);
+  color: var(--pro-text);
   font-weight: 500;
 }
 
-/* The one that stands for nothing done (Off) is lifted where it is chosen. */
+/* The one that stands for nothing done (Off) is lifted where it is chosen. The row under it is lifted already, so a
+   smaller part of the ink is enough, and the word on both still reads in a dark scheme. */
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral],
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral]:hover:not(:disabled) {
-  background: var(--al-press-chosen);
-  color: var(--pro-text);
+  background: color-mix(in srgb, transparent, var(--pro-text) 12%);
 }
 
 /* Tabs over what they change: a line of the accent under the one that shows. */
@@ -388,6 +390,57 @@
   padding-inline: 12px;
 }
 
+/* What the press will make stands beside it: how long it is, and under that what kind of file. */
+.workstation-shell.sg-grid .al-panel__makes {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The file an export writes, drawn: its start, its passes, its end ---- */
+
+.workstation-shell.sg-grid .al-outline {
+  display: flex;
+  gap: 8px;
+  margin-block: 16px 0;
+}
+
+.workstation-shell.sg-grid .al-outline > svg {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 24px;
+  overflow: hidden;
+  fill: color-mix(in srgb, var(--al-accent-fill) 55%, transparent);
+}
+
+/* By layer it is three bands, each as high as its name. */
+.workstation-shell.sg-grid .al-outline__layers {
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 14px;
+}
+
+.workstation-shell.sg-grid .al-outline__layers > span {
+  display: block;
+}
+
+.workstation-shell.sg-grid .al-outline__layers + svg {
+  block-size: 42px;
+}
+
+.workstation-shell.sg-grid .al-outline .al-outline__after {
+  opacity: 0.4;
+}
+
+/* Between two passes the panel's ground shows through. */
+.workstation-shell.sg-grid .al-outline line {
+  stroke: var(--pro-raised);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
 /* ---- What is typed in and chosen from ---- */
 
 .workstation-shell.sg-grid :is(.al-panel, .al-parts) .al-field {
@@ -398,9 +451,10 @@
   border: 1px solid var(--pro-edge);
 }
 
+/* Five whole lines: with no room under the last, a sixth does not begin to show. */
 .workstation-shell.sg-grid .al-panel .al-field--lines {
-  block-size: 92px;
-  padding-block: 4px;
+  block-size: 96px;
+  padding-block: 4px 0;
   line-height: 18px;
 }
 
@@ -561,11 +615,6 @@
   background: var(--al-press-over);
 }
 
-.workstation-shell.sg-grid .al-panel__step:disabled {
-  color: var(--pro-off);
-  cursor: default;
-}
-
 .workstation-shell.sg-grid .al-panel__stepper .al-field {
   appearance: textfield;
   display: block;
@@ -577,8 +626,35 @@
   text-align: center;
 }
 
+.workstation-shell.sg-grid .al-panel__step:disabled,
+.workstation-shell.sg-grid .al-panel__stepper .al-field:disabled {
+  color: var(--pro-off);
+  cursor: default;
+}
+
 .workstation-shell.sg-grid .al-panel__stepper .al-field::-webkit-inner-spin-button {
   appearance: none;
+}
+
+/* What the number counts stands behind it, on the same sunken ground. */
+.workstation-shell.sg-grid .al-panel__stepper .al-panel__measured {
+  position: relative;
+}
+
+.workstation-shell.sg-grid .al-panel__measured > .al-field {
+  padding-inline-end: 18px;
+  text-align: end;
+}
+
+.workstation-shell.sg-grid .al-panel__measured > span {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 8px;
+  display: grid;
+  align-items: center;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  pointer-events: none;
 }
 
 /* Figures that are read, one under another. */
@@ -600,8 +676,49 @@
   text-align: end;
 }
 
-.workstation-shell.sg-grid .al-panel__reading + .al-panel__heading {
+.workstation-shell.sg-grid .al-panel__reading + .al-panel__heading,
+.workstation-shell.sg-grid .al-panel__status + .al-panel__heading {
   margin-block-start: 12px;
+}
+
+/* The load, over what is behind it: the one figure to read, with its bar. Where the computer says it in four steps the bar is cut in four. */
+.workstation-shell.sg-grid .al-load-lead {
+  margin-block-end: 8px;
+}
+
+.workstation-shell.sg-grid .al-load-lead > .al-panel__reading > .al-panel__words {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-load-lead > .al-panel__reading > :last-child {
+  font-size: var(--pro-title-size);
+}
+
+.workstation-shell.sg-grid .al-load-lead[data-tone='over'] > .al-panel__reading > :last-child {
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-load-lead__bar {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  block-size: 4px;
+  margin-block-start: 4px;
+  border-radius: 2px;
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-load-lead__bar > span {
+  display: block;
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-load-lead[data-steps] > .al-load-lead__bar::after {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), var(--pro-raised) calc(25% - 1px) calc(25% + 1px));
+  background-position-x: 1px;
+  content: '';
 }
 
 /* ---- A list: files, pieces, people ---- */
@@ -623,11 +740,6 @@
   margin-inline: -8px;
   padding-inline: 8px;
   border-radius: var(--pro-radius);
-}
-
-/* A press with no edge has room round its words, which the row's own room takes in at the end of it. */
-.workstation-shell.sg-grid .al-panel__item > .al-panel__action--bare:nth-last-child(1 of .al-panel__action) {
-  margin-inline-end: -8px;
 }
 
 .workstation-shell.sg-grid .al-panel__item:is(:hover, :focus-within) {
@@ -831,33 +943,25 @@
 /*
   ---- Settings: its places down the left, and one of them at the right ----
 
-  The window keeps its size from place to place, so nothing jumps, and what
-  does not fit scrolls under the place's name.
+  The window is as tall as what the place holds. It hangs from one line, so
+  the places stand still while the foot moves, and the place that shows is
+  said once, by its row. What does not fit scrolls under the window's name.
 */
 .workstation-shell.sg-grid .al-settings {
   display: grid;
-  grid-template: 56px minmax(0, 1fr) / 180px minmax(0, 1fr);
-  inline-size: min(760px, calc(100% - 16px));
-  block-size: min(560px, calc(100% - 16px));
+  grid-template: 48px minmax(0, auto) / 132px minmax(0, 1fr);
+  inline-size: min(712px, calc(100% - 16px));
+  block-size: fit-content;
+  max-block-size: min(640px, calc(100% - max(8px, 12vh) - 8px));
+  margin-block: max(8px, 12vh) auto;
   padding: 0;
   overflow: hidden;
 }
 
-.workstation-shell.sg-grid .al-settings__name {
-  grid-area: 1 / 1;
-  padding-inline: 16px 8px;
-  background: var(--pro-panel);
-  color: var(--pro-muted);
-  font-size: var(--pro-label-size);
-  font-weight: 500;
-  line-height: 56px;
-}
-
 .workstation-shell.sg-grid .al-settings__places {
   grid-area: 2 / 1;
-  padding: 0 8px 8px;
+  padding: 4px 0 16px 8px;
   overflow-y: auto;
-  background: var(--pro-panel);
 }
 
 .workstation-shell.sg-grid .al-settings__place {
@@ -872,22 +976,22 @@
 }
 
 .workstation-shell.sg-grid .al-settings__place:hover {
+  background: var(--pro-quiet-over);
   color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-settings__place[aria-selected='true'] {
-  border-radius: 0;
-  box-shadow: inset 2px 0 0 var(--pro-accent);
+  background: var(--al-press);
   color: var(--pro-text);
   font-weight: 500;
 }
 
 .workstation-shell.sg-grid .al-settings__head {
-  grid-area: 1 / 2;
+  grid-area: 1 / 1 / auto / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline: 24px 16px;
+  padding-inline: 16px;
 }
 
 .workstation-shell.sg-grid .al-settings__head > .al-panel__title {
@@ -896,12 +1000,17 @@
 
 .workstation-shell.sg-grid .al-settings__page {
   grid-area: 2 / 2;
-  padding: 4px 24px 24px;
+  padding: 2px 16px 20px 24px;
   overflow-y: auto;
 }
 
 .workstation-shell.sg-grid .al-settings__page .al-panel__group + .al-panel__group {
   margin-block-start: 20px;
+}
+
+/* What is pressed by itself under the rows stands where their controls do. */
+.workstation-shell.sg-grid .al-settings__page .al-panel__actions {
+  justify-content: flex-end;
 }
 
 /* ---- A scheme, as a small page ---- */
@@ -1254,7 +1363,7 @@
   background: var(--pro-panel);
 }
 
-.workstation-shell.sg-grid .al-map__list > ul + .al-panel__heading {
+.workstation-shell.sg-grid .al-map__list > * + .al-panel__heading {
   margin-block-start: 12px;
 }
 
@@ -1294,13 +1403,43 @@
   font-size: var(--pro-label-size);
 }
 
-.workstation-shell.sg-grid .al-map__source[data-stands='none'] {
-  color: var(--pro-muted);
+/* What a row has is a key, and looks like the one at the control's corner. */
+.workstation-shell.sg-grid .al-map__source[data-stands='mapped'] {
+  padding-inline: 6px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press-over);
+  line-height: 18px;
+}
+
+/* The nine markers in two columns, so what has nothing yet takes half the room; the three lines after them are longer. */
+.workstation-shell.sg-grid .al-map__markers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.workstation-shell.sg-grid .al-map__markers > .al-map__row:nth-child(n + 10) {
+  grid-column: 1 / -1;
+}
+
+/* The dot of the legend is the one on the page. */
+.workstation-shell.sg-grid .al-map__dot {
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--pro-accent);
+  vertical-align: 1px;
 }
 
 .workstation-shell.sg-grid .al-map__row[data-selected] .al-map__source,
 .workstation-shell.sg-grid .al-map__row[data-selected] .al-panel__action--sign {
   color: inherit;
+}
+
+/* The key of a row stands on a ground, and the sign that takes it off has one under the pointer only. */
+.workstation-shell.sg-grid .al-map__row > .al-panel__action--sign:not(:hover) {
+  background: transparent;
 }
 
 .workstation-shell.sg-grid .al-map__row > .al-panel__action--sign:disabled {
@@ -1316,11 +1455,11 @@
 }
 
 /*
-  Over every control that can be given a key or a controller, an edge and no
-  ground, so a switch that is on is read as ever. The layer is only drawn and
-  takes no press. What a control has stands on its edge at the right-hand
-  corner: 5 px of it lie in the control, over the control's letters, and in
-  the top bar a few more, where it would stand out of the window.
+  Every control that can be given a key or a controller has a dot at its
+  right-hand corner, and the page under it is read as ever. What a control has
+  stands where its dot was, with an edge round the control: 5 px of it lie in
+  the control, over the control's letters, and in the top bar a few more, where
+  it would stand out of the window. The layer is only drawn and takes no press.
 */
 .workstation-shell.sg-grid .al-map-layer {
   position: fixed;
@@ -1333,18 +1472,33 @@
 .workstation-shell.sg-grid .al-map-box {
   position: fixed;
   box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--pro-accent) 60%, transparent);
   border-radius: var(--pro-radius);
-  /* On a plate the accent may be as light, or as dark, as what it lies on: a hair of the page's ground round it is seen there, and nowhere else. */
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pro-ground) 40%, transparent);
+}
+
+/* On a plate the accent may be as light, or as dark, as what it lies on: a hair of the page's ground round it is seen there, and nowhere else. */
+.workstation-shell.sg-grid .al-map-box:not(.al-map-box--mapped, .al-map-box--selected)::after {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--pro-accent);
+  box-shadow: 0 0 0 1px var(--pro-ground);
+  content: '';
 }
 
 .workstation-shell.sg-grid .al-map-box--mapped {
-  border-color: var(--pro-accent);
+  border: 1px solid var(--pro-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pro-ground) 40%, transparent);
 }
 
+/* The one in hand: what is pressed or moved next is its own. Its edge stands off it, so it is seen round a control that is filled as well. */
 .workstation-shell.sg-grid .al-map-box--selected {
-  border: 2px solid var(--pro-accent);
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--pro-ground),
+    0 0 0 4px var(--pro-accent);
 }
 
 .workstation-shell.sg-grid .al-map-box__source {
@@ -1458,11 +1612,9 @@
 @media (max-width: 640px) {
   /* The places go across, so a row of a place has the whole width of the window. */
   .workstation-shell.sg-grid .al-settings {
-    grid-template: 48px auto minmax(0, 1fr) / minmax(0, 1fr);
-  }
-
-  .workstation-shell.sg-grid .al-settings__name {
-    display: none;
+    grid-template: 48px auto minmax(0, auto) / minmax(0, 1fr);
+    max-block-size: min(640px, calc(100% - 16px));
+    margin-block: 8px auto;
   }
 
   .workstation-shell.sg-grid .al-settings__head {
@@ -1486,6 +1638,8 @@
   }
 
   .workstation-shell.sg-grid .al-settings__place[aria-selected='true'] {
+    border-radius: 0;
+    background: none;
     box-shadow: inset 0 -2px 0 var(--pro-accent);
   }
 

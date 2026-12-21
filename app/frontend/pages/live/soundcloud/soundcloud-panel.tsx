@@ -177,6 +177,7 @@ function CoverChoice<Value extends string>({
         value,
         label: words[value].label,
         testId: `cover-${name.toLowerCase()}-${value}`,
+        neutral: value === 'none',
         info: infoProps(
           `${name}: ${words[value].label}`,
           `${words[value].info}${chosen === value ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
@@ -239,11 +240,11 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
           onClick={soundcloud.another}
           data-testid="soundcloud-another"
           {...infoProps(
-            'Another',
+            'Another cover',
             'Draws a different cover from the same piece, in the same style on the same ground. The title and the rest of the text stay as they are.',
           )}
         >
-          Another
+          Another cover
         </PanelAction>
         <PanelAction
           onClick={() => void download()}

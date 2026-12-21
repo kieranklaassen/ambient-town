@@ -15,6 +15,8 @@
 // and not in the piece (`stroke-variants.ts`); how often a stroke sounds is
 // the stroke's own and is saved with it (`audio/passes.ts`).
 
+import { useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+
 import type { VariationKind } from '@kieranklaassen/live-mix/dsp'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -93,8 +95,65 @@ export const AGAIN_SAYS =
 
 // The section of a right-click menu ----------------------------------------------------------------------------
 
-/** How often a stroke sounds, as a cell names it: a share of the passes, or every one. */
-const chanceCell = (choice: (typeof CHANCE_CHOICES)[number]): string => (choice.value === 1 ? 'Every' : choice.short)
+/** How often a stroke sounds, as a cell names it: a share of the passes, or always. */
+const chanceCell = (choice: (typeof CHANCE_CHOICES)[number]): string => (choice.value === 1 ? 'Always' : choice.short)
+
+/** A press that moves less than this is a press on the place it lies on, and not a drag. */
+const DRAG_FROM_PX = 3
+
+/**
+ * The scale of an amount. A press on one of its places jumps there; a drag
+ * along it sets the amount to where the pointer is, in the steps every amount
+ * is kept in. The keyboard has the places, and the steps beside the scale.
+ */
+function AmountScale({ amount, onSet, children }: { amount: number; onSet: (amount: number) => void; children: ReactNode }) {
+  const drag = useRef<{ fromX: number; pulled: boolean } | null>(null)
+  const justPulled = useRef(false)
+  const move = (event: PointerEvent<HTMLElement>) => {
+    const held = drag.current
+    if (!held) return
+    // Let go outside the scale before it was a drag: the scale heard nothing of it.
+    if (event.buttons === 0) {
+      drag.current = null
+      return
+    }
+    if (!held.pulled) {
+      if (Math.abs(event.clientX - held.fromX) < DRAG_FROM_PX) return
+      held.pulled = true
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    }
+    const { left, width } = event.currentTarget.getBoundingClientRect()
+    if (width === 0) return
+    const next = clampVaryAmount(((event.clientX - left) / width) * 100)
+    if (next !== amount) onSet(next)
+  }
+  const end = () => {
+    // The click a browser sends at the end of a drag is no press on a place. It comes at once or not at all.
+    if (drag.current?.pulled) {
+      justPulled.current = true
+      setTimeout(() => (justPulled.current = false))
+    }
+    drag.current = null
+  }
+  return (
+    <span
+      role="none"
+      className="al-menu__scale"
+      style={{ '--al-menu-amount': `${amount}%` } as CSSProperties}
+      onPointerDown={(event) => {
+        if (event.button === 0) drag.current = { fromX: event.clientX, pulled: false }
+      }}
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onClickCapture={(event) => {
+        if (justPulled.current) event.stopPropagation()
+      }}
+    >
+      {children}
+    </span>
+  )
+}
 
 interface RandomizeSectionProps {
   amounts: VaryAmounts
@@ -110,9 +169,9 @@ interface RandomizeSectionProps {
 
 /**
  * Randomize, as a section of a right-click menu: an amount for each kind of
- * Vary, and how often the stroke sounds. An amount has a step down
- * and up, its figure between them, and three places to jump to. The menu
- * stays open while they are set.
+ * Vary, and how often the stroke sounds. An amount is drawn on a scale from
+ * 0 to 100, which is dragged along and has three places to jump to, and after
+ * it are a step down and up with its figure between them. The menu stays open while they are set.
  */
 export function RandomizeSection({ amounts, onChange, held, chance, fold, testId }: RandomizeSectionProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
@@ -120,7 +179,13 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
   const why = off ? off.text : held
   const picked = chance ? chanceChoice(chance.value) : null
   return (
-    <MenuSection title="Randomize" aside={chance && `sounds ${chanceLabel(chance.value)}`} fold={fold} testId={testId}>
+    <MenuSection
+      title="Randomize"
+      aside={chance ? `sounds ${chanceLabel(chance.value)}` : why ? undefined : 'how far new strokes vary'}
+      usual={chance === undefined || picked?.value === 1}
+      fold={fold}
+      testId={testId}
+    >
       {why ? (
         <MenuNote testId={`${testId}-held`}>{why}</MenuNote>
       ) : (
@@ -130,6 +195,23 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
           const set = (next: number) => onChange({ [kind]: clampVaryAmount(next) })
           return (
             <MenuCells key={kind} label={label} testId={`${testId}-${kind}`}>
+              <AmountScale amount={amount} onSet={set}>
+                {[0, 50, 100].map((place) => (
+                  <MenuCell
+                    key={place}
+                    label={String(place)}
+                    name={`${label} at ${place}`}
+                    width="al-menu__jump"
+                    on={amount === place}
+                    info={{
+                      title: `Vary: ${label}`,
+                      text: `${place === 0 ? `Sets it to 0: no new stroke varies in its ${label.toLowerCase()}. ${VARY_FOR_ALL}` : `Sets it to ${place} per cent. ${says}`} A drag along the scale sets what lies between.`,
+                    }}
+                    onPick={() => set(place)}
+                    testId={`${testId}-${kind}-${place}`}
+                  />
+                ))}
+              </AmountScale>
               <MenuCell
                 label="−"
                 name={`${label}, now ${amount}: ${VARY_STEP} less`}
@@ -155,21 +237,6 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
                 onPick={() => set(amount + VARY_STEP)}
                 testId={`${testId}-${kind}-more`}
               />
-              {[0, 50, 100].map((place) => (
-                <MenuCell
-                  key={place}
-                  label={String(place)}
-                  name={`${label} at ${place}`}
-                  width="al-menu__jump"
-                  on={amount === place}
-                  info={{
-                    title: `Vary: ${label}`,
-                    text: place === 0 ? `Sets it to 0: no new stroke varies in its ${label.toLowerCase()}. ${VARY_FOR_ALL}` : `Sets it to ${place} per cent. ${says}`,
-                  }}
-                  onPick={() => set(place)}
-                  testId={`${testId}-${kind}-${place}`}
-                />
-              ))}
             </MenuCells>
           )
         })

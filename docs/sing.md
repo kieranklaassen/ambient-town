@@ -65,7 +65,7 @@ Feel:
 Moves:
 
 - **Vowel** and **Loud** each have a bar that shows where the voice stands
-  and **Pick a knob**: every knob and fader that has a position is boxed,
+  and **Pick a knob**: every knob and fader that has a position has a dot at its corner,
   and the one that is clicked is moved by that source from then on, from
   where it stands to the top of its travel. Two lists beside it set another
   range; × takes it off. **Add a filter** puts a low-pass on the Keys and
@@ -206,7 +206,7 @@ what is wanted on the field is what the instrument played, not the humming
 that played it. So for as long as Sing is on, hears a Voice, has Play notes
 on and Keep my voice too off, the microphone itself is in no take:
 
-- **Keep** in the top bar, set to Played, holds the notes the instrument
+- **Keep** in the top bar, set to what I played, holds the notes the instrument
   played and no longer the microphone beside them. No Input section is drawn
   on the field, and Keep makes `Keys N` takes alone. Pointed at Input, Keep
   was asked for the voice and still holds it.
@@ -223,7 +223,7 @@ on and Keep my voice too off, the microphone itself is in no take:
   (`LoopRecorder.retake`), so no layer holds some of each and each is placed
   by its own delay.
 
-Before this, with Sing on, Keep from Played held both the notes and the
+Before this, with Sing on, Keep from what I played held both the notes and the
 microphone, drew both on the field and kept both (`Keys N` and `Input N`),
 and Record recorded the microphone and none of the instrument. Only Keep in
 this panel left the voice out.
@@ -362,7 +362,7 @@ harmonics.
   Record panel and by an agent, and out on Hits; a press from Hits puts Sing
   on a voice with its notes. With no microphone the Mic chain comes up on
   Sing, which says why.
-- Keep, on Played, holds one section of the Keys with its three notes and
+- Keep, on what I played, holds one section of the Keys with its three notes and
   nothing of the input, draws no Input section and makes `Keys 1` alone.
   Pointed at Input it holds the voice.
 - Record's take plays 60, 64 and 67 as a sine and nothing at the pitches

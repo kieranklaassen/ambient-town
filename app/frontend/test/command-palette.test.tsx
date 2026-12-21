@@ -341,7 +341,7 @@ describe('CommandPalette', () => {
     // Lit, the row is opened out: its text wraps instead of being cut.
     expect(row.className).toContain('al-palette__row--open')
     expect(screen.getByTestId('command-palette-foot').textContent).toBe(
-      '1 of 7 shown. The lit one is done where its row says.',
+      '1 of 7 shown. Not done from here: its row says where.',
     )
     press('Enter')
     expect(run).not.toHaveBeenCalled()

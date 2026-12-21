@@ -374,6 +374,8 @@ interface MenuSectionProps {
   title: string
   /** Said at the right of the heading: how the part stands. */
   aside?: string
+  /** It stands as nobody set it: it is said quietly, and what was set is what is read down the menu. */
+  usual?: boolean
   /**
    * The part is shut until its heading is pressed, and is left as it was put (`leftOpen`, under `id`). `asked`: the
    * menu was opened for this part, which then stands open whatever it was left as.
@@ -384,10 +386,10 @@ interface MenuSectionProps {
 }
 
 /** A headed group of rows: a part of the menu that is about one thing. */
-export function MenuSection({ title, aside, fold, children, testId }: MenuSectionProps) {
+export function MenuSection({ title, aside, usual = false, fold, children, testId }: MenuSectionProps) {
   const [open, setOpen] = useState(() => fold === undefined || fold.asked === true || leftOpen.has(fold.id))
   const says = aside && (
-    <span className="al-menu__aside" data-testid={testId ? `${testId}-aside` : undefined}>
+    <span className="al-menu__aside" data-usual={usual || undefined} data-testid={testId ? `${testId}-aside` : undefined}>
       {aside}
     </span>
   )

@@ -33,6 +33,24 @@ const ON_FILLS = [
   ['--pro-on-solo-fill', '--pro-solo-fill'],
 ] as const
 
+/** What a rule of a sheet gives the first selector it is written for. */
+function given(sheet: string, selector: string, property: string): string {
+  const css = readFileSync(join(LOOK, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  for (const [, selectors, body] of css.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    if (!splitTop(selectors, ',').includes(`.workstation-shell.sg-grid ${selector}`)) continue
+    const value = new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`).exec(body)?.[1]
+    if (value !== undefined) return value.trim()
+  }
+  throw new Error(`${sheet} gives ${selector} no ${property}`)
+}
+/** A value that lies on a row with the ground of what is pressed: the two lie on each other. */
+const ON_A_PRESSED_ROW = [
+  ['panels.css', '.al-panel__choice--segment > .al-panel__option--on[data-neutral]'],
+  ['panels.css', '.al-panel__choice--segment > .al-panel__option:hover:not(:disabled)'],
+  ['panels.css', '.al-panel__choice--segment > .al-panel__option--on'],
+  ['tools.css', ':is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on'],
+] as const
+
 describe.each(SCHEMES.map(({ scheme }) => scheme))('the tokens in %s', (scheme) => {
   const tokens = tokensOf(scheme, isLightScheme(scheme))
   const colour = (token: string) => colourOf(`var(${token})`, tokens)
@@ -68,6 +86,25 @@ describe.each(SCHEMES.map(({ scheme }) => scheme))('the tokens in %s', (scheme) 
           expect(contrast(under, colour(ground)), `the ground on ${ground}`).toBeGreaterThanOrEqual(1.14)
         }
       }
+    }
+  })
+
+  it('has words that read on a value lifted in a row that has a ground already', () => {
+    for (const ground of ['--pro-ground', '--pro-panel', '--pro-raised']) {
+      const row = over(colour('--al-press'), colour(ground))
+      for (const [sheet, selector] of ON_A_PRESSED_ROW) {
+        const under = over(colourOf(given(sheet, selector, 'background'), tokens), row)
+        expect(contrast(colour('--pro-text'), under), `${selector} on ${ground}`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(under, row), `${selector} from its row on ${ground}`).toBeGreaterThanOrEqual(1.14)
+      }
+    }
+  })
+
+  it("has a line along a menu's scale that shows on the scale", () => {
+    const line = colourOf(given('over.css', '.al-menu__scale::before', 'background'), tokens)
+    for (const ground of ['--pro-panel', '--pro-raised']) {
+      const scale = over(colourOf(given('over.css', '.al-menu__scale', 'background'), tokens), colour(ground))
+      expect(contrast(line, scale), `on ${ground}`).toBeGreaterThanOrEqual(3)
     }
   })
 

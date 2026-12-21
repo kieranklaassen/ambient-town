@@ -641,6 +641,10 @@ describe('the list of mappings', () => {
     expect(mapHint('midi', null, false)).toMatch(/move a knob or fader or hit a pad/)
     expect(mapHint('midi', 'Loop', true)).toMatch(/^Loop: move a knob/)
     expect(mapHint('midi', 'Loop', false)).toMatch(/^Loop: mapped/)
+    // Delete is named only where there is something to take away.
+    expect(mapHint('key', 'Loop', false, true)).toBe('Loop: press a key. Delete takes its key away.')
+    expect(mapHint('key', 'Loop', false, false)).toBe('Loop: press a key.')
+    expect(mapHint('midi', 'Loop', true, false)).toBe('Loop: move a knob or fader, or hit a pad.')
   })
 
   it.each(['key', 'midi'] as const)('has Done at its foot, last of all, where no line that opens under the top bar lies over it (%s)', (kind) => {
@@ -676,7 +680,7 @@ describe('the list of mappings', () => {
     expect(mark(first).textContent).toBe('…')
     // The sheet draws each by what it says here (`.al-map__source` in panels.css).
     expect(mark(first).dataset.stands).toBe('waiting')
-    expect(mark(second).textContent).toBe('—')
+    expect(mark(second).textContent).toBe('')
     expect(mark(second).dataset.stands).toBe('none')
   })
 

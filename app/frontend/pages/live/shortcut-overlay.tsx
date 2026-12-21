@@ -71,17 +71,16 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
   const line = (entry: ShortcutHelpEntry) => {
     // A letter the computer keyboard is playing as a note right now.
     const asleep = entry.keysOff === true && computerKeys
-    // What is out of reach steps back, and the line that says why does not: it is the part to be read.
+    // What is out of reach steps back, and the line that says why does not: it is the part to be read. For the letters that
+    // play notes that line is the sheet's own, at its foot, since it is the same for each of them.
     const off = entry.deferred || asleep ? 'al-sheet__off' : ''
     const { does, more } = lineParts(placeWords(entry.description, isMac))
     return (
-      <li key={`${entry.keys}-${entry.description}`} className="al-sheet__line" data-asleep={asleep ? '' : undefined}>
+      <li key={`${entry.keys}-${entry.description}`} className="al-sheet__line" data-asleep={asleep ? '' : undefined} aria-describedby={asleep ? 'shortcut-overlay-asleep' : undefined}>
         <div className="al-sheet__says">
           <p className={off}>{does}</p>
-          {entry.keysOff && (asleep || details) && (
-            <p className="al-sheet__more">
-              With the computer keyboard off ({shortcutKeys('keyboard.toggle')}){asleep ? ': it is on, so this letter plays a note' : ''}
-            </p>
+          {entry.keysOff && details && (
+            <p className="al-sheet__more">With the computer keyboard off ({shortcutKeys('keyboard.toggle')})</p>
           )}
           {entry.deferred && entry.deferredReason ? <p className="al-sheet__more">{entry.deferredReason}</p> : null}
           {details && more && <p className="al-sheet__more">{more}</p>}
@@ -161,7 +160,12 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
           ))}
         </div>
         <p className="al-sheet__foot">
-          The keys are the usual ones of music software wherever there is one. {formatShortcutKeys(shortcutKeys('overlay.shortcuts'), isMac)} opens this list again.
+          {computerKeys && (
+            <span id="shortcut-overlay-asleep" data-testid="shortcut-overlay-asleep">
+              A dim letter plays a note while the computer keyboard is on: {shortcutKeys('keyboard.toggle')} turns it off.
+            </span>
+          )}
+          <span>{formatShortcutKeys(shortcutKeys('overlay.shortcuts'), isMac)} opens this list again.</span>
         </p>
       </div>
     </div>

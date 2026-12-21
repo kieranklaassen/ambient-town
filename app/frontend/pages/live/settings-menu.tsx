@@ -1285,7 +1285,7 @@ export default function SettingsMenu({
     general: (
       <>
         <PanelGroup>
-          <PanelRow label="Keys" note="Every key the page answers to, and what it does.">
+          <PanelRow label="Keys" note="Every key, and what it does.">
             <PanelAction
               onClick={() => run(onShortcuts)}
               data-testid="settings-shortcuts"
@@ -1310,7 +1310,7 @@ export default function SettingsMenu({
               />
             </PanelRow>
           )}
-          <PanelRow label="The field" note="Takes every stroke off in one step. Undo brings them back.">
+          <PanelRow label="Strokes" note="Takes every one off the field. Undo brings them back.">
             <PanelAction
               onClick={() => run(onClear)}
               disabled={!canClear}
@@ -1417,12 +1417,9 @@ export default function SettingsMenu({
                 </div>
               ))}
             </div>
-            {/* Drawn at the top, and the last thing Tab comes to: the sections and their rows come first. */}
-            <p className="al-settings__name" aria-hidden="true">
-              Settings
-            </p>
+            {/* Drawn at the top, and the last thing Tab comes to: the sections and their rows come first. The section that shows is said by its row. */}
             <div className="al-settings__head">
-              <PanelTitle>{SECTION_NAME[section]}</PanelTitle>
+              <PanelTitle>Settings</PanelTitle>
               <PanelClose
                 onClick={() => onOpenChange(false)}
                 aria-label="Close the settings"

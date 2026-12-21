@@ -42,11 +42,12 @@ pointer is on it.
 | The one main button (Export, a dialog's answer) | 28 px high, filled |
 | A button that starts what goes on by itself (Play the loop, Start listening, Rec) | the soft ground while it is off, its sign in the accent; filled while it runs |
 | A joined group (the transport, the tools, a segment) | one soft ground for all of it and nothing between, the chosen one filled, with a radius of 2; the tools 28 px high, and everything else in their row 24 on the same middle line |
-| What is seldom used in the top bar (Keep and what it keeps, Pass, the key's three lists) | no edge and no ground until the pointer or the keyboard is on it (`al-quiet-group`); the arrow of a list stands behind the name that shows |
+| What is seldom used in the top bar (Keep and what it keeps, Pass, the key's three lists) | no edge and no ground until the pointer or the keyboard is on it (`al-quiet-group`); the arrow of a list stands behind the name that shows, and each list is as wide as that name. What Keep keeps is said in words (what I played, the mic); the usual tuning is a step quieter |
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
-| Find | a field of 40 px, rows of 28; where a name and its place do not fit on one line the place is under the name, and what was typed is never cut off |
+| Find | a field of 40 px, rows of 28; a place begins with an arrow, stands at the right or, where it does not fit, under the name, and what was typed is never cut off. Its foot says how many are shown at the left and what Enter does at the right |
+| A right-click menu | what is done at once, by groups, then what is set, each with what it is set to at the right. A row that opens shows an amount as a scale with a line along its foot as far as the amount goes, which is dragged along and has places to press, and its figure with less and more beside it |
 | The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, a step quieter than full ink until the pointer is on them; 20 px between its groups, which are what is done to the piece, what plays it, the app itself and what shows. Under 1240 px the switch of the computer's keys is its sign alone |
 | A strip of the mix | two columns under its name: what is set (pan, the fader and its figure, EQ) and what is heard (mute, solo, the meter and its peak, Comp), and a line across both for the way into its chain: the word, a chip in the colour of each effect's plate, and an arrow. A chip gives way to a number where there are more than fit. The figures of the scale stand on the Master alone, which has its peak at its head |
@@ -62,17 +63,21 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 
 | State | Look | Where |
 | --- | --- | --- |
-| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the name of the strip in hand (with a line of 1 px in the same colour round its column), Play while the piece plays |
-| Chosen, and it stands for nothing done | lifted (`--al-press-chosen`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
+| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment in the browser and the bottom bar, a value in a menu, the row in hand, the name of the strip in hand (with a line of 1 px in the same colour round its column), Play while the piece plays |
+| Chosen, where many are chosen at once or something beside it is filled | a part of the accent (18 % of `--al-accent-fill` over the segment's own ground), words in `--pro-text` | a value of a segment in a panel (Settings, Export, Publish), the size of a stroke |
+| Chosen, and it stands for nothing done | lifted (`--al-press-chosen`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off and None in a row of values |
+| Set to its usual value | words in `--pro-muted` in a menu, and in a bar half-way from there to `--pro-text`, where it is read all day; what was changed is in `--pro-text`. By `data-usual` | the tuning, the level at 0 dB, what a menu's row is set to |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Focus, Perform, Mix |
-| A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar, Settings |
+| A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar |
+| A page of a panel, chosen from a list at its side | the pressed ground (`--al-press`), words in `--pro-text` | Settings |
+| The row Enter goes to | filled where Enter does it, in a part of the accent where it is only shown where it is done | Find |
 | Its panel is open | lifted (`--pro-raised`) | File, Export, a list's button |
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
 | Under the pointer | `--al-press-over` on what has a ground, `--pro-quiet-over` on what has none | everything pressed |
 | The keyboard is on it | a ring of 2 px inside its edge, in the accent; on what is filled or on, in the ink of its words and a pixel further in | everything pressed |
 | Off | words in `--pro-off`, whole and not faded; a sentence to be read is never in it | everything pressed |
-| It can be given a key or a controller | an edge in the accent and no ground, its key at the corner of the edge | everything pressed, in a map mode |
+| It can be given a key or a controller | a dot of the accent at its right-hand corner; once it has one, an edge in the accent and its key; the one in hand, a ring of 2 px that stands off it, so what is on is drawn as ever | everything pressed, in a map mode |
 | Something is on behind More | a dot of the accent on More | the two bars |
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
 

@@ -4,24 +4,24 @@
  * mark, File, Play, Stop, Loop, Record, the time, the agent and Export.
  */
 export const TOP_BAR_RANKS = {
-  markers: 1,
   /** The computer keyboard's switch, the mapping modes and the load, in a window whose status bar has no room for them. */
   maps: 1,
-  longListen: 2,
-  pass: 3,
-  link: 4,
-  tuning: 5,
+  markers: 2,
+  longListen: 3,
+  pass: 4,
+  link: 5,
+  tuning: 6,
   /** The words beside the signs of Loop and Record. They are dropped and not moved: the signs stay. */
-  words: 6,
-  keepSource: 7,
+  words: 7,
+  keepSource: 8,
   /** The app's name beside its mark. Dropped too: the mark says it. */
-  name: 8,
-  meter: 9,
-  station: 10,
-  signIn: 11,
-  key: 12,
-  session: 13,
-  keep: 14,
+  name: 9,
+  meter: 10,
+  station: 11,
+  signIn: 12,
+  key: 13,
+  session: 14,
+  keep: 15,
 } as const
 
 /**

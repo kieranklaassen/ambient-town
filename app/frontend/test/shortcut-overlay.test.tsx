@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The sheet of shortcuts: a key that is out of reach is faded, and the line
-// under it that says why is not.
+// that says why is not.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -22,24 +22,26 @@ function faded(element: Element): boolean {
 }
 
 describe('ShortcutOverlay', () => {
-  it('fades a letter the computer keyboard is playing, and leaves the line that says so at full strength', () => {
+  it('fades a letter the computer keyboard is playing, and says why once, at full strength', () => {
     render(<ShortcutOverlay open onClose={() => {}} computerKeys />)
     const rows = [...screen.getByTestId('shortcut-overlay').querySelectorAll('li[data-asleep]')]
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {
-      const [description, ...reasons] = row.querySelectorAll('p')
-      expect(faded(description)).toBe(true)
+      expect(faded(row.querySelector('p')!)).toBe(true)
       expect(faded(row.querySelector('kbd')!)).toBe(true)
-      expect(reasons.length).toBeGreaterThan(0)
-      for (const reason of reasons) expect(faded(reason)).toBe(false)
-      expect(reasons[0].textContent).toMatch(/it is on, so this letter plays a note$/)
+      // Each of them leads to the one line that says why, for who hears the list read.
+      const reason = document.getElementById(row.getAttribute('aria-describedby')!)!
+      expect(faded(reason)).toBe(false)
+      expect(reason.textContent).toBe('A dim letter plays a note while the computer keyboard is on: N turns it off.')
     }
+    expect(screen.getAllByTestId('shortcut-overlay-asleep')).toHaveLength(1)
   })
 
   it('fades nothing of those letters while the computer keyboard is off', () => {
     render(<ShortcutOverlay open onClose={() => {}} computerKeys={false} />)
     const sheet = screen.getByTestId('shortcut-overlay')
     expect(sheet.querySelector('li[data-asleep]')).toBeNull()
+    expect(screen.queryByTestId('shortcut-overlay-asleep')).toBeNull()
   })
 
   it('says what each key does in a line, and the rest of it once Details is pressed', () => {
@@ -82,8 +84,8 @@ describe('ShortcutOverlay', () => {
       const keys = line.querySelector('kbd')!
       return { text: keys.textContent, caps: [...keys.querySelectorAll('.al-keycap')].map((cap) => cap.textContent) }
     }
-    expect(keysOf('Merge the selected strokes into one stroke of one new sound, rendered to audio')).toEqual({ text: 'Ctrl+J', caps: ['Ctrl', 'J'] })
-    expect(keysOf('Zoom the timeline in or out (Ctrl+wheel zooms where the pointer is)')).toEqual({ text: '+ / -', caps: ['+', '-'] })
+    expect(keysOf('Merge the selected strokes')).toEqual({ text: 'Ctrl+J', caps: ['Ctrl', 'J'] })
+    expect(keysOf('Zoom the timeline in or out')).toEqual({ text: '+ / -', caps: ['+', '-'] })
     expect(keysOf('Open the settings')).toEqual({ text: 'Ctrl+,', caps: ['Ctrl', ','] })
     expect(keysOf('With Select: add the stroke to the selection, or take it out')).toEqual({ text: 'Shift+click a stroke', caps: ['Shift'] })
     expect(keysOf('Open the effects of its sound in the bottom bar')).toEqual({ text: 'Double-click a stroke', caps: [] })

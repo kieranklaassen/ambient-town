@@ -204,7 +204,8 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
     onChords(next)
   }
   // What the stroke plays, said beside the heading: its chords in order, and how long each lasts.
-  const aside = draft.steps.length === 1 ? name(draft.steps[0]) : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
+  // One chord says that it stays: by itself its letter would be read as a key to press, as at the right of the rows above.
+  const aside = draft.steps.length === 1 ? `${name(draft.steps[0])} every pass` : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
   const everyChoices = CHORD_PASS_CHOICES.includes(draft.every) ? CHORD_PASS_CHOICES : [...CHORD_PASS_CHOICES, draft.every].sort((a, b) => a - b)
   // A stroke with a way has it where chords in turn would be: a second chord and Random are held, and say so.
   const turnsHeld = wayTurnsRefusal(stroke) ?? undefined
@@ -417,6 +418,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
         <MenuSection
           title="Chords"
           aside={refusal ? 'none' : aside}
+          usual={refusal !== null || (draft.steps.length === 1 && draft.steps[0] === ownChordStep(stroke))}
           fold={{ id: 'chords', asked: startsOnChords, info: { title: 'Chords', text: 'Opens and shuts the chords this stroke plays: which ones, in what order, and how many passes each lasts.' } }}
           testId="stroke-menu-chords"
         >
@@ -524,7 +526,8 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
         </MenuSection>
         <MenuSection
           title="Way"
-          aside={wayAside ?? 'none'}
+          aside={wayAside ?? 'as written'}
+          usual={!wayAside}
           fold={{ id: 'way', asked: startsOnWay, info: { title: 'Way', text: 'Opens and shuts the ways this stroke can be played: the same notes, in another order or with some left out, from pass to pass.' } }}
           testId="stroke-menu-way"
         >
@@ -662,6 +665,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
         <MenuSection
           title="Passes"
           aside={passesAside ?? 'all the same'}
+          usual={!passesAside}
           fold={{ id: 'passes', info: { title: 'Passes', text: 'Opens and shuts the passes this stroke is coming to: what it plays on each, and Stay, which keeps it on one.' } }}
           testId="stroke-menu-passes"
         >
@@ -711,7 +715,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
       {sound && (
         // Of the stroke's whole sound, whatever part of it the stroke plays and however many are selected: the window opens one sound.
         <MenuGroup ends>
-          <MenuSection title="Sound" aside={stroke.name} testId="stroke-menu-sound">
+          <MenuSection title="Sound" aside={stroke.name} usual testId="stroke-menu-sound">
             <SoundRows tools={sound} of="stroke" testId="stroke-menu" />
           </MenuSection>
         </MenuGroup>

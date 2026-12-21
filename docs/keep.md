@@ -30,18 +30,19 @@ the middle or left pedal of a MIDI keyboard (controllers 66 and 67). It keeps
 everything that is drawn, each section as a take of its own, in one undo
 step. The cell lights when there is something to keep.
 
-**Keep from.** The picker beside the cell says what runs into the buffer:
+**Keep from.** The picker beside the cell says what runs into the buffer, and
+the two are read as one sentence, "Keep what I played":
 
 | | What is heard | What a Keep makes |
 |---|---|---|
-| Played | Everything played by hand: the Keys row and, while the live input is on, the Input row, each in a buffer of its own. The default | Strokes on the field, where they were played, a take for each section of either |
-| Keys | The instrument after its effects and level: keys, MIDI, Push, the chords, an agent's notes | Strokes on the field, where they were played |
-| Input | The live input, as takes are recorded (with or without its effects, as the Mic tab says) | Strokes on the field, where they were played |
-| Strokes | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
-| Mix | Everything, as it leaves the master | One take, made the brush |
+| What I played | Everything played by hand: the Keys row and, while the live input is on, the Input row, each in a buffer of its own. The default | Strokes on the field, where they were played, a take for each section of either |
+| The keys | The instrument after its effects and level: keys, MIDI, Push, the chords, an agent's notes | Strokes on the field, where they were played |
+| The mic | The live input, as takes are recorded (with or without its effects, as the Mic tab says) | Strokes on the field, where they were played |
+| The strokes | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
+| The mix | Everything, as it leaves the master | One take, made the brush |
 
 Changing it lets go of what was held of a channel it no longer listens to.
-Played and Input both listen to the input, so its phrases stay drawn when the
+What I played and the mic both listen to the input, so its phrases stay drawn when the
 picker goes from the one to the other. The choice is kept for the next visit.
 
 ## What a section is
@@ -72,8 +73,8 @@ and the last pass of the loop is there to keep.
 - **How far back it reaches.** One pass of the loop, as for the keys: 32
   seconds unless the piece is longer or shorter, or its tempo is another. A phrase is taken away as the
   playhead comes round to where it was played.
-- **When it listens.** Whenever the live input is on and Keep is set to Played
-  or Input. The monitor switch does not matter. With the input off there is
+- **When it listens.** Whenever the live input is on and Keep is set to what I
+  played or the mic. The monitor switch does not matter. With the input off there is
   nothing to hear, and nothing asks for the microphone: Record and the Input
   tab open it, Keep never does.
 - **What silence is.** An input is never silent: a microphone, a preamp and a
@@ -97,7 +98,7 @@ and the last pass of the loop is there to keep.
   A take keeps, on the Mic tab.
 - **A voice that plays the Keys** (Sing, hearing a Voice with its notes on:
   Voice in the Play block of the Keys) is not held beside the notes it
-  played while Keep is set to Played: the notes are what was played, and the
+  played while Keep is set to what I played: the notes are what was played, and the
   microphone is how. Keep my voice too, in Sing, holds it again, and so does
   setting Keep to Input (`docs/sing.md`).
 - **While a take is being recorded** the input is not held here as well: the
@@ -155,12 +156,12 @@ loop.
   transport, remembers the notes, cuts sections out and tells the page what
   to draw about eight times a second.
 - `LiveEngine.keepBuffer()` makes it on first use and taps it onto the
-  channel `setKeepSource` names (the keys, for Played). Notes reach it from
+  channel `setKeepSource` names (the keys, for what I played). Notes reach it from
   `LiveEngine.noteOn` and `noteOff`, which everything that plays the
   instrument goes through.
 - `LiveEngine.keepInputBuffer()` makes a second one, with a recorder of its
-  own, for the live input beside the keys. It holds the input under Played and
-  under Input alike, so pointing Keep from the one to the other keeps what it
+  own, for the live input beside the keys. It holds the input under what I played and
+  under the mic alike, so pointing Keep from the one to the other keeps what it
   has heard. `use-keep.ts` asks for it once the input is on and Keep listens
   to it, and merges what the two buffers hold into one list of ghosts, each
   with the channel it is from. `holdKeepInput` keeps the input out of it
@@ -232,7 +233,7 @@ which is twice what counts as silence on a channel made in the page:
 - While a take was recorded nothing of the input was held, and what had been
   held was let go; with the recording over it was held again.
 - With a microphone that hardly pauses (`after-record.mjs` beside it, 13
-  checks): the picker taken from Played to Input and back kept the phrase
+  checks): the picker taken from what I played to the mic and back kept the phrase
   drawn, from where it began; and playing that ran on past the end of a
   recording was held again a tenth of a second after the press, from the
   press on.

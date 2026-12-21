@@ -81,12 +81,10 @@ describe('the sheet of the top bar and the status bar', () => {
       '.al-says-itself > .lm-bar-group__name': [TOP_BAR_RANKS.markers, TOP_BAR_RANKS.link, TOP_BAR_RANKS.tuning],
       '.al-fold [words]': [TOP_BAR_RANKS.words],
       '.al-topbar__name': [TOP_BAR_RANKS.name],
-      // The second is the dot on More while something is held that Keep could keep: the button knows it, and not the page.
-      '.al-transport__keep': [TOP_BAR_RANKS.keepSource, TOP_BAR_RANKS.keep],
+      // The dot on More while something is held that Keep could keep: the button knows it, and not the page.
+      '.al-transport__keep': [TOP_BAR_RANKS.keep],
       '.al-transport__source': [TOP_BAR_RANKS.keepSource],
-      '.al-key-control__scale': [TOP_BAR_RANKS.tuning],
       '.al-key-control__last': [TOP_BAR_RANKS.tuning],
-      '.al-key-control__tuning': [TOP_BAR_RANKS.tuning],
       '.al-more': [TOP_BAR_RANKS.longListen, TOP_BAR_RANKS.link],
     }
     const found: Record<string, number[]> = {}

@@ -107,13 +107,19 @@ describe('KeyControl', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
-  it('tells the sheet how long the name that shows is, so the arrow of a list stands behind it and not beside the next', () => {
+  it('has the name that shows behind each list, which makes the list as wide as it, so its arrow stands beside its name and not beside the next', () => {
     const props = { onScaleChange: vi.fn(), onTuningChange: vi.fn() }
-    const letters = (testId: string) => select(testId).style.getPropertyValue('--al-letters')
+    const behind = (testId: string) => {
+      const name = select(testId).previousElementSibling!
+      // It is for the eye's room alone: the list itself says what is chosen.
+      expect(name.getAttribute('aria-hidden')).toBe('true')
+      return name.textContent
+    }
+    const letters = () => ['master-key-root', 'master-key-scale', 'master-key-tuning'].map(behind)
     const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning="equal" />)
-    expect([letters('master-key-scale'), letters('master-key-tuning')]).toEqual(['5', '5'])
+    expect(letters()).toEqual(['E', 'Minor', 'Equal'])
     rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning="pythagorean" />)
-    expect([letters('master-key-scale'), letters('master-key-tuning')]).toEqual(['16', '11'])
+    expect(letters()).toEqual(['E', 'Major pentatonic', 'Pythagorean'])
   })
 })
 

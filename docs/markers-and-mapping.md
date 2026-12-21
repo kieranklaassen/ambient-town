@@ -46,8 +46,8 @@ Both are modes of the whole page.
 
 1. Turn the mode on: **Key Map** or **MIDI Map** in the status bar (in a
    narrow window of a piece read by BPM, behind More of the top bar),
-   **Mod+Shift+K** or **Mod+M**. Every control that can be mapped gets a box, and the browser
-   pane shows the list of mappings.
+   **Mod+Shift+K** or **Mod+M**. Every control that can be mapped gets a dot at its corner, one that is
+   mapped has an edge and its key, and the browser pane shows the list of mappings.
 2. Click a control (or its row in the list). It is picked: the click does not
    work it. Shift and a click works a control as usual, to switch a tab or
    open a view without leaving the mode. On a touch screen a tap picks as a
@@ -130,7 +130,7 @@ the mixer's and devices' values work from anywhere.
   `takeKey`, which every key press goes through before it is a shortcut or a
   note (`use-live-shortcuts.ts` listens in the capture phase and stops the
   press when it was the mapping's).
-- **`map-overlay.tsx`** draws the boxes and keeps presses from the controls
+- **`map-overlay.tsx`** draws the marks and keeps presses from the controls
   under them; **`map-panel.tsx`** is the list.
 - **`map-holds.ts`** is for the buttons that are held. The surface fires an
   action on a press and says nothing of the release, so `followHeldActions`
@@ -145,7 +145,7 @@ the mixer's and devices' values work from anywhere.
   `use-voice-map.ts`, kept at `ambient-live:voice-map`): the vowel a voice
   shapes and how loud it is are two sources, each the position of a fader,
   that Sing feeds while it listens (`docs/sing.md`). It has no mode of its
-  own: Pick a knob in Sing lays the same boxes over the page, on the knobs
+  own: Pick a knob in Sing lays the same marks over the page, on the knobs
   and faders only (`MapOverlay` with `only`), and the knob that is clicked
   is the source's. A table of it is held to "the position sets the knob"
   (`withVoiceSemantics`, the `semantics` of `createLiveControlSurface`), and

@@ -100,7 +100,8 @@
 .workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='11'] [data-rank='11'],
 .workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='12'] [data-rank='12'],
 .workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='13'] [data-rank='13'],
-.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='14'] [data-rank='14'] {
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='14'] [data-rank='14'],
+.workstation-shell.sg-grid .al-fold:not([data-open])[data-away~='15'] [data-rank='15'] {
   display: none;
 }
 
@@ -151,7 +152,8 @@
 .workstation-shell.sg-grid .al-fold[data-open][data-away~='11'] [data-rank='11'],
 .workstation-shell.sg-grid .al-fold[data-open][data-away~='12'] [data-rank='12'],
 .workstation-shell.sg-grid .al-fold[data-open][data-away~='13'] [data-rank='13'],
-.workstation-shell.sg-grid .al-fold[data-open][data-away~='14'] [data-rank='14'] {
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='14'] [data-rank='14'],
+.workstation-shell.sg-grid .al-fold[data-open][data-away~='15'] [data-rank='15'] {
   order: 3;
 }
 

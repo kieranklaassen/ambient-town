@@ -17,7 +17,7 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
-import PerformanceMeter, { meterTitle } from '@/pages/live/performance-meter'
+import PerformanceMeter, { meterTitle, performanceAdvice } from '@/pages/live/performance-meter'
 
 afterEach(() => {
   cleanup()
@@ -227,8 +227,12 @@ describe('PerformanceMeter', () => {
     // No system figures in a tab, and no pressure row beside a measured load.
     expect(screen.queryByTestId('performance-app-memory')).toBeNull()
     expect(screen.queryByTestId('performance-pressure')).toBeNull()
-    expect(panel.textContent).toMatch(/Load is measured/)
-    expect(panel.textContent).toMatch(/A browser tab cannot see its true size/)
+    // Where a figure comes from is said by the figure, in the info view.
+    const says = (testId: string) => resolveInfo(within(panel).getByTestId(testId), document.body)?.text
+    expect(says('performance-load')).toMatch(/Load is measured/)
+    expect(says('performance-memory')).toMatch(/A browser tab cannot see its true size/)
+    // All is well: there is nothing to do about it.
+    expect(screen.queryByTestId('performance-advice')).toBeNull()
 
     // A press anywhere else closes it; one on the panel does not.
     fireEvent.pointerDown(panel)
@@ -285,18 +289,17 @@ describe('PerformanceMeter', () => {
 
   it('says what is missing on a page that cannot measure', () => {
     const { show } = setup({ ...UNMEASURED, pressure: 'fair' }, true)
-    expect(rowText('performance-load')).toBe('Load—')
+    // The computer stands where the load would: a load that cannot be read has no row of its own.
+    expect(screen.queryByTestId('performance-load')).toBeNull()
     expect(rowText('performance-dropouts')).toBe('Dropoutsnot counted')
-    expect(rowText('performance-pressure')).toBe('Computerfair2 of 4')
+    expect(rowText('performance-pressure')).toBe('CPUfair')
     // In the cell's own words, not the browser's.
     show({ ...UNMEASURED, pressure: 'nominal' })
-    expect(rowText('performance-pressure')).toBe('Computerlow1 of 4')
+    expect(rowText('performance-pressure')).toBe('CPUlow')
     show({ ...UNMEASURED, pressure: 'fair' })
     // The devices are still listed with what they hold, without a load.
     expect(screen.getAllByTestId('performance-device')[0].textContent).toBe('hall-reverb × 232 MB')
-    expect(screen.getByTestId('performance-panel').textContent).toMatch(
-      /This page cannot time its audio/,
-    )
+    expect(resolveInfo(screen.getByTestId('performance-pressure'), document.body)?.text).toMatch(/This page cannot time its audio/)
   })
 
   it('adds the system’s rows in the desktop app', () => {
@@ -308,7 +311,7 @@ describe('PerformanceMeter', () => {
     expect(text).toMatch(/Plug-in host, of one core3\.1 %/)
     expect(text).toMatch(/Computer, 8 cores25 %/)
     expect(text).toMatch(/Computer, of 16\.0 GB12\.0 GB/)
-    expect(text).toMatch(/the system’s own figures/)
+    expect(resolveInfo(screen.getByTestId('performance-memory'), document.body)?.text).toMatch(/the system’s own figures/)
   })
 
   it('sums the devices past the first six', () => {
@@ -321,6 +324,15 @@ describe('PerformanceMeter', () => {
     setup({ ...MEASURED, audio: { ...MEASURED.audio, devices } }, true)
     expect(screen.getAllByTestId('performance-device')).toHaveLength(6)
     expect(screen.getByTestId('performance-panel').textContent).toMatch(/2 more2\.0 %8\.0 MB/)
+  })
+
+  it('says what helps when the sound is short of time, and which of the two it is', () => {
+    const { show } = setup({ ...MEASURED, audio: { ...MEASURED.audio, load: 0.95 } }, true)
+    expect(screen.getByTestId('performance-advice').textContent).toContain('The devices below are what it goes to.')
+    // Time to spare, and the output ran dry all the same: that is the buffer.
+    show({ ...MEASURED, audio: { ...MEASURED.audio, load: 0.12, dropouts: 9 } })
+    expect(screen.getByTestId('performance-advice').textContent).toBe('A larger Buffer helps, under Audio in Settings.')
+    expect(performanceAdvice(MEASURED)).toBeNull()
   })
 
   it('reads nothing before audio has started', () => {

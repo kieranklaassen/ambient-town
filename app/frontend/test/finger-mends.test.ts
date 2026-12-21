@@ -110,6 +110,12 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(menu).toMatch(/\.lm-joined > ::after \{\s*position: absolute;\s*inset: -7px 0;/)
     // A choice cannot have such an area: it is 40 px itself, drawn 6 px inside that.
     expect(menu).toMatch(/\.lm-dropdown \{\s*block-size: 40px;[^}]*border-width: 6px 0;\s*background-clip: padding-box;/)
+    // So is one that stands in a frame of its own there, as the three of the key do.
+    const top = readFileSync(join(here, '../pro/look/top.css'), 'utf8')
+    expect(top).toMatch(
+      /@media \(pointer: coarse\) \{(?:(?!\n\}).)*\[data-menu='open'\] \.al-topbar \.lm-bar-group \.lm-dropdown \{\s*block-size: var\(--al-menu-row\);[^}]*border-width: 6px 0;/s,
+    )
+    expect(top).toMatch(/\[data-menu='open'\] \{\s*--al-menu-row: 40px;/)
   })
 
   it('makes what is pressed in a panel or the settings 40 px tall, and the settings no taller than the screen', () => {
@@ -122,7 +128,7 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(finger).toMatch(/ \.al-panel__line,\s+\S+ \.al-settings__place,[^{]*\{\s*min-block-size: 40px;/)
     expect(finger).toMatch(/\.al-field:not\(\.al-field--lines\) \{\s*block-size: 40px;/)
     expect(finger).toMatch(/\.al-panel__close \{\s*inline-size: 40px;\s*block-size: 40px;/)
-    expect(panels).toMatch(/\.al-settings \{[^}]*block-size: min\(560px, calc\(100% - 16px\)\);/)
+    expect(panels).toMatch(/\.al-settings \{[^}]*max-block-size: min\(640px, calc\(100% - 16px\)\);/)
   })
 
   it('says what Sing listens for between Stop and Keep in a narrow panel, so that switching it on moves nothing', () => {

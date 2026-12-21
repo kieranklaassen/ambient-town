@@ -15,16 +15,16 @@ import type { MappingModel } from './use-mapping'
 
 const TITLES: Record<MapKind, string> = { key: 'Key Map', midi: 'MIDI Map' }
 
-/** What to do next, by the mode and whether a control is picked. */
-export function mapHint(kind: MapKind, picked: string | null, waiting: boolean): string {
+/** What to do next, by the mode, whether a control is picked and whether that one has something to be taken away. */
+export function mapHint(kind: MapKind, picked: string | null, waiting: boolean, mapped = true): string {
   if (picked === null) {
     return kind === 'key'
       ? 'Click a control, then press the key it should have.'
       : 'Click a control, then move a knob or fader or hit a pad on your controller.'
   }
-  if (kind === 'key') return `${picked}: press a key. Delete takes its key away.`
+  if (kind === 'key') return `${picked}: press a key.${mapped ? ' Delete takes its key away.' : ''}`
   return waiting
-    ? `${picked}: move a knob or fader, or hit a pad. Delete takes its controller away.`
+    ? `${picked}: move a knob or fader, or hit a pad.${mapped ? ' Delete takes its controller away.' : ''}`
     : `${picked}: mapped. Click it again to give it another control; Delete takes it away.`
 }
 
@@ -83,13 +83,12 @@ export default function MapPanel({ model, kind, className = '', style, children 
           )}
         >
           <span className="al-panel__words">{label}</span>
-          {/* The mark of the row that waits for its key is read: it has the row's ink, not the dim of a row with nothing. */}
           <span
             className="al-map__source"
             data-stands={mapping ? 'mapped' : selected ? 'waiting' : 'none'}
             data-testid="map-row-source"
           >
-            {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : '—'}
+            {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : ''}
           </span>
         </button>
         <PanelCross
@@ -120,8 +119,8 @@ export default function MapPanel({ model, kind, className = '', style, children 
       {...infoProps(
         TITLES[kind],
         kind === 'key'
-          ? 'Every key that was given to a control, and the markers, which can be given a key before one is set. Click a boxed control on the page or a row here, then press its key.'
-          : 'Every knob, fader and pad that was given to a control, and the markers. Click a boxed control on the page or a row here, then move the controller.',
+          ? 'Every key that was given to a control, and the markers, which can be given a key before one is set. Click a marked control on the page or a row here, then press its key.'
+          : 'Every knob, fader and pad that was given to a control, and the markers. Click a marked control on the page or a row here, then move the controller.',
       )}
     >
       <div className="al-map__head">
@@ -132,8 +131,10 @@ export default function MapPanel({ model, kind, className = '', style, children 
         role="status"
         data-testid="map-hint"
       >
-        {mapHint(kind, model.selected?.label ?? null, model.waiting)}
-        <span>Shift and a click works a control as usual.</span>
+        {mapHint(kind, model.selected?.label ?? null, model.waiting, model.selected !== null && mapped.has(model.selected.key))}
+        <span>
+          <i className="al-map__dot" aria-hidden="true" />A dot marks what can be given {kind === 'key' ? 'a key' : 'a controller'}. Shift and a click works a control as usual.
+        </span>
         {kind === 'midi' && (
           <span>
             The controller has to be connected: Connect MIDI, in the sheet What plays the Keys. Set up inputs, in the Play block of the Keys, opens it.
@@ -141,16 +142,16 @@ export default function MapPanel({ model, kind, className = '', style, children 
         )}
       </p>
       <div className="al-map__list">
-        <PanelHeading>Markers</PanelHeading>
-        <ul data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
         <PanelHeading aside={<span data-testid="map-count">{table.length}</span>}>Mapped</PanelHeading>
         {others.length === 0 ? (
-          <PanelStatus data-testid="map-empty">Nothing else is mapped yet. Every boxed control on the page can be.</PanelStatus>
+          <PanelStatus data-testid="map-empty">Nothing yet.</PanelStatus>
         ) : (
           <ul data-testid="map-mapped">
             {others.map((mapping) => row(mapping.target, model.labelFor(mapping.target)))}
           </ul>
         )}
+        <PanelHeading>Markers</PanelHeading>
+        <ul className="al-map__markers" data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
       </div>
       <div className="al-map__foot">
         {kind === 'key' && (
@@ -191,7 +192,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
           {...infoProps(
             'Done',
             infoText(
-              `Leaves ${TITLES[kind]}: the boxes go, the browser comes back, and what was mapped does what it was given.`,
+              `Leaves ${TITLES[kind]}: the marks go, the browser comes back, and what was mapped does what it was given.`,
               keyLine(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
               'Esc leaves too.',
             ),

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -56,11 +57,11 @@ const SUGGESTIONS = [
 
 const CALLER_LABELS: Record<ToolCaller, string | null> = {
   window: null,
-  webmcp: 'WebMCP',
-  script: 'script',
-  bridge: 'outside',
+  webmcp: 'an assistant in the browser',
+  script: 'a script',
+  bridge: 'an agent outside the app',
   // A call from a station goes by that station's name.
-  station: 'station',
+  station: 'another station',
 }
 
 interface Place {
@@ -97,16 +98,53 @@ function readPlace(storage: StorageLike | null): Place {
   return placeWithin({ left: window.innerWidth - WIDTH - WORKSTATION_CELL, top: UNDER_BAR_PX + WORKSTATION_CELL })
 }
 
-/** A call's arguments in a few words: what a row shows beside the tool's name. */
+/** An argument's name as it is said: `stripView` is "strip view", and a unit at its end is said after the number. */
+function argumentWords(name: string): { says: string; unit: string } {
+  const unit = /Db$/.test(name) ? ' dB' : /Sec$/.test(name) ? ' s' : /Hz$/.test(name) ? ' Hz' : ''
+  const bare = unit ? name.replace(/(Db|Sec|Hz)$/, '') : name.replace(/Ids?$/, '')
+  return { says: bare.replace(/_/g, ' ').replace(/([a-z\d])([A-Z])/g, (_, end: string, start: string) => `${end} ${start.toLowerCase()}`), unit }
+}
+
+/**
+ * A call's arguments in a few words: what a row shows beside the tool's name.
+ * One word alone says itself ("paper"). Of several each has its name.
+ */
 export function summarizeArguments(value: unknown): string {
   if (typeof value !== 'object' || value === null) return ''
-  const parts = Object.entries(value as Record<string, unknown>).map(([key, entry]) => {
-    if (Array.isArray(entry)) return `${key}: ${entry.length}`
-    if (typeof entry === 'object' && entry !== null) return key
-    const text = String(entry)
-    return `${key}: ${text.length > 24 ? `${text.slice(0, 23)}…` : text}`
+  const entries = Object.entries(value as Record<string, unknown>)
+  const cut = (text: string) => (text.length > 24 ? `${text.slice(0, 23)}…` : text)
+  const parts = entries.map(([name, entry]) => {
+    const { says, unit } = argumentWords(name)
+    if (Array.isArray(entry)) return `${entry.length} ${entry.length === 1 ? says.replace(/s$/, '') : says}`
+    if (typeof entry === 'boolean') return `${says} ${entry ? 'on' : 'off'}`
+    if (entry === null || entry === undefined) return `no ${says}`
+    if (typeof entry === 'object') return says
+    if (typeof entry === 'string' && entries.length === 1) return cut(entry)
+    return `${says} ${cut(String(entry))}${typeof entry === 'number' ? unit : ''}`
   })
   return parts.join(' · ')
+}
+
+/** What each tool is called on the page, by the name an agent calls it by. */
+const TOOL_TITLES = new Map(AGENT_TOOLS.map((tool) => [tool.name, tool.title]))
+
+/** A step's name. One that asked for a tool there is not has only the name it asked by, which is said in words. */
+function stepName(title: string): string {
+  return /^[a-z\d]+(_[a-z\d]+)+$/.test(title) ? title.charAt(0).toUpperCase() + title.slice(1).replace(/_/g, ' ') : title
+}
+
+/**
+ * Why a step failed, for a person: what was wrong, with the control by the name it has on the page. What it says
+ * after that is for the agent, which is given the whole line; the row has it too, once it is opened.
+ */
+export function failedWords(error: string): string {
+  const first = /^.*?[.!?](?=\s|$)/s.exec(error)?.[0] ?? error
+  return first
+    .replace(/^Those arguments do not fit \w+: /, 'It was asked for in a way that does not fit: ')
+    .replace(/\b[a-z\d]+(?:_[a-z\d]+)+\b/g, (name) => {
+      const title = TOOL_TITLES.get(name)
+      return title === undefined ? name : `“${title}”`
+    })
 }
 
 /** How far the agent is, in words. The model never says how many steps are to come, so no total is shown. */
@@ -129,6 +167,39 @@ function StepMark({ state }: { state: 'done' | 'failed' | 'running' }) {
   )
 }
 
+/** Who asked for a step: an agent that came over the bridge and said who it is goes by its own name. Null for this window's own. */
+const callerOf = (activity: ToolActivity): string | null => activity.agent ?? CALLER_LABELS[activity.caller]
+
+/** Whose the steps under it are, once for all of them. */
+function StepsBy({ activity }: { activity: ToolActivity }) {
+  const caller = callerOf(activity)
+  if (caller === null) {
+    return (
+      <p className="al-agent__by" {...infoProps('This agent', 'The steps under it are this window’s own again: the ones above were asked for from outside.')}>
+        By the agent here
+      </p>
+    )
+  }
+  return (
+    <p
+      className="al-agent__by"
+      title="Called by an agent outside this window"
+      {...infoProps(
+        'Outside agent',
+        activity.caller === 'webmcp'
+          ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
+          : activity.caller === 'bridge'
+            ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
+            : activity.caller === 'station'
+              ? 'Asked for by an agent on another station of this account, one in control mode: what it asks for is done here, where the sound is. It goes by that station\'s name.'
+              : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
+      )}
+    >
+      By {caller}
+    </p>
+  )
+}
+
 interface ToolRowProps {
   activity: ToolActivity
   model: AgentWindowModel
@@ -137,8 +208,6 @@ interface ToolRowProps {
 function ToolRow({ activity, model }: ToolRowProps) {
   const [open, setOpen] = useState(false)
   const { outcome } = activity
-  // An agent that came over the bridge and said who it is goes by its own name.
-  const caller = activity.agent ?? CALLER_LABELS[activity.caller]
   const summary = summarizeArguments(activity.arguments)
   const undo = model.undoFor(activity)
   return (
@@ -155,6 +224,7 @@ function ToolRow({ activity, model }: ToolRowProps) {
           aria-expanded={open}
           title="What was asked and what came back"
           className="al-agent__step"
+          data-failed={outcome.ok ? undefined : ''}
           {...infoProps(
             'Step',
             outcome.ok
@@ -163,7 +233,7 @@ function ToolRow({ activity, model }: ToolRowProps) {
                     ? 'Under it is exactly what was asked and what came back; a press shuts it again.'
                     : 'A press opens it onto exactly what was asked and what came back.'
                 }`
-              : `A step that failed: the control an agent tried and what it gave it. ${
+              : `A step that failed: the control an agent tried, and why it could not. ${
                   open
                     ? 'Under it is why it failed and what was asked; a press shuts it again.'
                     : 'A press opens it onto why it failed and what was asked.'
@@ -171,26 +241,9 @@ function ToolRow({ activity, model }: ToolRowProps) {
           )}
         >
           <StepMark state={outcome.ok ? 'done' : 'failed'} />
-          <span className="al-agent__did">{activity.title}</span>
-          <span className="al-agent__with">{summary}</span>
-          {caller && (
-            <span
-              className="al-agent__by"
-              title="Called by an agent outside this window"
-              {...infoProps(
-                'Outside agent',
-                activity.caller === 'webmcp'
-                  ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
-                  : activity.caller === 'bridge'
-                    ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
-                    : activity.caller === 'station'
-                      ? 'Asked for by an agent on another station of this account, one in control mode: what it asks for is done here, where the sound is. It goes by that station\'s name.'
-                      : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
-              )}
-            >
-              {caller}
-            </span>
-          )}
+          <span className="al-agent__did">{stepName(activity.title)}</span>
+          {/* Of one that failed the reason is what is asked first, and it is read whole, on lines of its own. */}
+          <span className="al-agent__with">{outcome.ok ? summary : failedWords(outcome.error)}</span>
         </button>
         {undo === 'undone' && (
           <span
@@ -284,14 +337,78 @@ function Said({ who, text, testId }: { who: 'You' | 'Agent'; text: string; testI
   )
 }
 
-function Entry({ entry, model }: { entry: TranscriptEntry; model: AgentWindowModel }) {
+type ToolEntry = Extract<TranscriptEntry, { kind: 'tool' }>
+
+/** How many of the steps that follow one another are shown, and how many it takes before the ones above them are put behind a line. */
+const STEPS_SHOWN = 4
+const STEPS_FOLD = STEPS_SHOWN + 2
+
+/** Steps that follow one another, with nothing said between. Of many the last few are shown, and the ones before them are behind one line. */
+function Steps({ steps, model }: { steps: readonly ToolEntry[]; model: AgentWindowModel }) {
+  const [open, setOpen] = useState(false)
+  const folds = steps.length >= STEPS_FOLD
+  const earlier = folds ? steps.slice(0, -STEPS_SHOWN) : []
+  const failed = earlier.filter((step) => !step.activity.outcome.ok).length
+  const shown = folds && !open ? steps.slice(-STEPS_SHOWN) : steps
+  return (
+    <>
+      {folds && (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="al-agent__earlier"
+          data-testid="agent-earlier"
+          {...infoProps(
+            'Earlier steps',
+            open
+              ? 'Every step of this stretch is shown. A press puts all but the last few away again.'
+              : 'The steps before the ones shown here. A press shows them, each with what was asked, what came back and its Undo.',
+          )}
+        >
+          <svg viewBox="0 0 8 8" width="9" height="9" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.1">
+            <path d={open ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
+          </svg>
+          {`${earlier.length} earlier steps${failed > 0 ? `, ${failed} failed` : ''}`}
+        </button>
+      )}
+      {shown.map(({ id, activity }, index) => {
+        const before = index > 0 ? callerOf(shown[index - 1].activity) : null
+        return (
+          <Fragment key={id}>
+            {callerOf(activity) !== before && <StepsBy activity={activity} />}
+            <ToolRow activity={activity} model={model} />
+          </Fragment>
+        )
+      })}
+    </>
+  )
+}
+
+/** What was said and done, in order, with the steps that follow one another as one stretch. */
+function Entries({ entries, model }: { entries: readonly TranscriptEntry[]; model: AgentWindowModel }) {
+  const stretches: (Exclude<TranscriptEntry, ToolEntry> | ToolEntry[])[] = []
+  for (const entry of entries) {
+    const last = stretches[stretches.length - 1]
+    if (entry.kind !== 'tool') stretches.push(entry)
+    else if (Array.isArray(last)) last.push(entry)
+    else stretches.push([entry])
+  }
+  return stretches.map((stretch) =>
+    Array.isArray(stretch) ? (
+      <Steps key={`steps-${stretch[0].id}`} steps={stretch} model={model} />
+    ) : (
+      <Entry key={stretch.id} entry={stretch} />
+    ),
+  )
+}
+
+function Entry({ entry }: { entry: Exclude<TranscriptEntry, ToolEntry> }) {
   switch (entry.kind) {
     case 'person':
       return <Said who="You" text={entry.text} testId="agent-said-person" />
     case 'agent':
       return <Said who="Agent" text={entry.text} testId="agent-said-agent" />
-    case 'tool':
-      return <ToolRow activity={entry.activity} model={model} />
     case 'note':
       return (
         <p
@@ -312,8 +429,21 @@ function Entry({ entry, model }: { entry: TranscriptEntry; model: AgentWindowMod
 }
 
 /** A list under a one-row head that folds it away: its name, and how many it holds. `info` says what the list is. */
-function Group({ title, count, info, children }: { title: string; count: number; info: string; children: ReactNode }) {
-  const [open, setOpen] = useState(true)
+function Group({
+  title,
+  count,
+  info,
+  folded = false,
+  children,
+}: {
+  title: string
+  count: number
+  info: string
+  /** It is shut until its head is pressed: a list to look something up in. */
+  folded?: boolean
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(!folded)
   return (
     <>
       <button
@@ -378,8 +508,7 @@ export function ownKeyWords(key: Pick<AccountKey, 'status'>): string {
 
 /** Why the chat cannot run here, and what works all the same. */
 function Unavailable({ model }: { model: AgentWindowModel }) {
-  const outside =
-    'An agent outside this page (Codex, a browser assistant) can still work every control: through WebMCP, and through window.ambientLive.'
+  const outside = 'An agent outside this page can still work every control.'
   // Signed in to the Rails app with no key anywhere: the account can be given one of its own, here.
   const ownKey = model.server?.signedOut ? undefined : model.server?.ownKey
   const onTheServer = model.server && (
@@ -452,10 +581,22 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
         </>
       )}
       <Group
-        title="Works from outside"
+        title="What it can do"
         count={AGENT_TOOLS.length}
+        folded
         info="Every tool an agent outside the page can call, grouped by the part of the page it works."
       >
+        {/* How it gets here is for whoever sets one up, who looks at what it can do. */}
+        <p
+          className="al-agent__words"
+          data-testid="agent-outside-way"
+          {...infoProps(
+            'From outside',
+            'An assistant built into the browser finds these tools by itself, through WebMCP. A script calls them through window.ambientLive on this page: window.ambientLive.call with the name of a tool and what it is given.',
+          )}
+        >
+          A browser’s own assistant reaches them through WebMCP, and a script through <code>window.ambientLive</code>.
+        </p>
         {TOOLS_BY_AREA.map((area) => (
           <p
             key={area.id}
@@ -729,13 +870,11 @@ export default function AgentWindow({
         {!canTalk && <Unavailable model={model} />}
         {!canTalk && started && (
           <Group
-            title="From outside"
+            title="Done from outside"
             count={model.entries.length}
             info="The steps that agents outside the page have taken, in order."
           >
-            {model.entries.map((entry) => (
-              <Entry key={entry.id} entry={entry} model={model} />
-            ))}
+            <Entries entries={model.entries} model={model} />
           </Group>
         )}
         {canTalk && !started && (
@@ -763,7 +902,7 @@ export default function AgentWindow({
             </Group>
           </div>
         )}
-        {canTalk && model.entries.map((entry) => <Entry key={entry.id} entry={entry} model={model} />)}
+        {canTalk && <Entries entries={model.entries} model={model} />}
         {running && (
           <p
             className="al-agent__step al-agent__step--now"
@@ -823,6 +962,7 @@ export default function AgentWindow({
       </div>
       <form
         className="al-agent__write"
+        data-off={canTalk ? undefined : ''}
         onSubmit={(event) => {
           event.preventDefault()
           submit()
@@ -883,10 +1023,10 @@ export default function AgentWindow({
           data-testid="agent-usage"
           {...infoProps(
             'Tokens used',
-            'Tokens this conversation has used so far: in were sent to the model, out were written by it. New starts the count again.',
+            'What this conversation has used so far, in tokens, which are pieces of words: the first figure is what the model was sent to read, the second what it wrote. New starts the count again.',
           )}
         >
-          {model.usage.input.toLocaleString()} in · {model.usage.output.toLocaleString()} out
+          {model.usage.input.toLocaleString()} tokens read, {model.usage.output.toLocaleString()} written
         </p>
       )}
       {docked && children}

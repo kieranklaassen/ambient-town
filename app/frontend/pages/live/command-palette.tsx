@@ -260,24 +260,26 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
         : ask?.way
           ? `${ask.way.label}.`
           : 'The agent cannot be asked: its row says why.'
-  const foot =
+  // How much is shown, and what Enter does now: the one at the left of the foot, the other at its right.
+  const [shown, does] =
     found.length === 0
       ? askSays === null
-        ? 'Nothing by that name.'
-        : `No command by that name. ${askSays}`
-      : `${found.length} of ${total} shown. ${
+        ? ['Nothing by that name.', null]
+        : ['No command by that name.', askSays]
+      : [
+          `${found.length} of ${total} shown.`,
           current?.kind === 'ask'
             ? askSays
             : `${
                 current?.kind === 'place'
-                  ? 'The lit one is done where its row says.'
+                  ? 'Not done from here: its row says where.'
                   : current?.kind === 'command' && current.command.disabled
                     ? 'Enter leaves this one alone as things stand.'
                     : current?.kind === 'command' && current.command.fill !== undefined
                       ? 'Enter writes the lit one in the field, for its number.'
                       : 'Enter does the lit one.'
-              }${words !== null && held === null ? ` ${askKeys} asks the agent.` : ''}`
-        }`
+              }${words !== null && held === null ? ` ${askKeys} asks the agent.` : ''}`,
+        ]
 
   return (
     <div
@@ -408,7 +410,7 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                     <Found text={place.action} query={query} />
                   </span>
                   {/* On one line, as long as that is, but for a place that holds what was typed: that one is read whole. */}
-                  <span className="al-palette__w" data-found={foundIn(where, query).some(({ letters }) => letters > 0) ? '' : undefined}>
+                  <span className="al-palette__w al-palette__place" data-found={foundIn(where, query).some(({ letters }) => letters > 0) ? '' : undefined}>
                     <Found text={where} query={query} />
                   </span>
                   {note && (
@@ -459,7 +461,8 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
           })}
         </ul>
         <p className="al-palette__foot" role="status" data-testid="command-palette-foot">
-          {foot}
+          <span>{shown}</span>
+          {does !== null && <span>{` ${does}`}</span>}
         </p>
       </div>
     </div>
