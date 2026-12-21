@@ -789,20 +789,31 @@ describe('the boxes over the page', () => {
     }
   })
 
-  it('says which boxes have the height to hold their key inside: a fader, and no cell of a bar', () => {
+  it('holds the key inside the corner of a strip’s pan and its upright fader, and of nothing that has words there', () => {
+    // As the page draws them: how high each of them is.
+    const high = { 'mixer-strip-7-pan': 28, 'mixer-strip-7-mute': 24, 'mixer-strip-7-fader': 157, 'mixer-strip-mic-fader': 24, energy: 66, 'chord-1': 132 }
     const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      return this.matches('[data-testid$="-fader"]') ? new DOMRect(300, 640, 66, 157) : new DOMRect(300, 610, 36, 24)
+      return new DOMRect(300, 100, 66, high[this.getAttribute('data-testid') as keyof typeof high] ?? 0)
     })
-    document.elementFromPoint = (_x, y) => screen.getByTestId(y > 640 ? 'mixer-strip-7-fader' : 'mixer-strip-7-mute')
+    document.elementFromPoint = () => document.body
     try {
       const { container } = render(
-        <>
-          <Page onLoop={vi.fn()} />
+        <div className="workstation-shell">
+          <div data-testid="mixer-strip-7-pan" />
+          <button type="button" data-testid="mixer-strip-7-mute" />
+          <div data-testid="mixer-strip-7-fader" />
+          {/* One that lies flat has its figure in that corner. */}
+          <div data-testid="mixer-strip-mic-fader" />
+          {/* A dial of the perform deck has its name over it, and a chord's card its length: both are taller than any cell. */}
+          <div data-testid="energy" data-map-macro="perform.energy" />
+          <button type="button" data-testid="chord-1" />
           <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={vi.fn()} />
-        </>,
+        </div>,
       )
-      expect(container.querySelector('[data-map-label="Rain level"]')?.getAttribute('data-tall')).toBe('true')
-      expect(container.querySelector('[data-map-label="Rain mute"]')?.getAttribute('data-tall')).toBeNull()
+      const boxes = [...container.querySelectorAll<HTMLElement>('.al-map-box')]
+      expect(boxes).toHaveLength(Object.keys(high).length)
+      const holding = boxes.filter((box) => box.hasAttribute('data-holds')).map((box) => box.style.height)
+      expect(holding).toEqual(['28px', '157px'])
     } finally {
       rect.mockRestore()
       Reflect.deleteProperty(document, 'elementFromPoint')

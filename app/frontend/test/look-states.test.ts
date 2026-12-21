@@ -106,9 +106,9 @@ describe('the words of a chord', () => {
 })
 
 describe('the key on a box of a map mode', () => {
-  it('stands on the edge of a cell, and inside the corner of what is taller than a cell', () => {
+  it('stands on the edge of a cell, and inside the corner of what says that it holds it', () => {
     const mark = (tall: string) => look(`<div class="al-map-box" ${tall}><span class="al-map-box__source" data-it>5</span></div>`).getPropertyValue('inset-block-start')
     expect(mark('')).toContain('-10px')
-    expect(mark('data-tall="true"')).toBe('-1px')
+    expect(mark('data-holds="true"')).toBe('-1px')
   })
 })

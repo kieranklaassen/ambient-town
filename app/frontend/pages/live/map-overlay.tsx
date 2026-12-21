@@ -29,8 +29,18 @@ import {
 /** How often the boxes are put where their controls are now. */
 const SCAN_MS = 250
 
-/** Higher than this is no cell of a bar: a pan, a fader, a knob of a plate. */
-const TALL_PX = 40
+/** Higher than this a fader stands upright: one that lies flat is as low as a cell, with its figure where the mark would be. */
+const UPRIGHT_PX = 40
+
+/**
+ * True for what holds its key inside its corner: the pan of a strip, and its fader where that stands upright. Neither
+ * has a word there, and what stands over them has. Everything else says what it is along its top, a dial and a card as
+ * a cell does, so its key is on the edge.
+ */
+function holdsKey(target: ControlTarget, height: number): boolean {
+  if (target.kind !== 'strip' && target.kind !== 'master') return false
+  return target.control === 'pan' || (target.control === 'level' && height > UPRIGHT_PX)
+}
 
 interface Box {
   key: string
@@ -39,6 +49,8 @@ interface Box {
   top: number
   width: number
   height: number
+  /** Its key stands inside its corner, not on its edge. */
+  holds: boolean
 }
 
 /** What a press is to a mouse or a pen, and the click any press ends in: kept from the control, with what the browser would do of its own. */
@@ -115,6 +127,7 @@ export default function MapOverlay({ kind, only, table, selectedKey, waiting, li
           top: Math.round(bounds.top),
           width: Math.round(bounds.width),
           height: Math.round(bounds.height),
+          holds: holdsKey(spot.target, bounds.height),
         })
       }
       setBoxes((previous) => (sameBoxes(previous, next) ? previous : next))
@@ -200,8 +213,7 @@ export default function MapOverlay({ kind, only, table, selectedKey, waiting, li
             data-map-label={box.label}
             data-mapped={source ? shortSourceLabel(source) : undefined}
             data-selected={selected || undefined}
-            // Over a cell of a bar the mark stands on the edge, clear of the letters; what is taller than any cell has room for it inside.
-            data-tall={box.height > TALL_PX || undefined}
+            data-holds={box.holds || undefined}
           >
             {(source || (selected && waiting)) && (
               <span className="al-map-box__source">{source ? shortSourceLabel(source) : '…'}</span>
