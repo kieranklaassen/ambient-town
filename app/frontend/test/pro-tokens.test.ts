@@ -57,6 +57,20 @@ describe.each(SCHEMES.map(({ scheme }) => scheme))('the tokens in %s', (scheme) 
     expect(contrast([r, g, b, 1], over([r, g, b, 0.1], colour('--pro-panel')))).toBeGreaterThanOrEqual(4.5)
   })
 
+  it('has words that read on what is pressed, under the pointer and chosen too', () => {
+    for (const ground of ['--pro-ground', '--pro-panel', '--pro-raised']) {
+      for (const press of ['--al-press', '--al-press-over', '--al-press-chosen']) {
+        const under = over(colour(press), colour(ground))
+        expect(contrast(colour('--pro-text'), under), `${press} on ${ground}`).toBeGreaterThanOrEqual(4.5)
+        if (press === '--al-press') {
+          expect(contrast(colour('--al-press-muted'), under), `a second word on ${ground}`).toBeGreaterThanOrEqual(4.5)
+          // It has no edge, so the ground itself has to be seen.
+          expect(contrast(under, colour(ground)), `the ground on ${ground}`).toBeGreaterThanOrEqual(1.14)
+        }
+      }
+    }
+  })
+
   it('has a ring on Record at rest that shows on the bar and in the frame round it', () => {
     for (const ground of ['--pro-ground', '--pro-panel']) {
       expect(contrast(colour('--al-record-ring'), colour(ground)), `on ${ground}`).toBeGreaterThanOrEqual(3)

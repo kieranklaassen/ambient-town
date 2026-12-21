@@ -647,19 +647,18 @@
   min-inline-size: 0;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--pro-edge);
+  border: 1px solid transparent;
   border-radius: var(--pro-radius);
-  background: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
   font: 500 var(--pro-label-size) / 1 var(--pro-font);
   cursor: pointer;
 }
 
 .workstation-shell.sg-grid .al-strip__switch:hover:not(:disabled, [aria-pressed='true']) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
-/* Filled, it keeps its edge: where the fill is near the ground, that is what is seen of it. */
 .workstation-shell.sg-grid .al-strip__switch[aria-pressed='true'] {
   background: var(--pro-mute-fill);
   color: var(--pro-on-mute);
@@ -671,7 +670,6 @@
 }
 
 .workstation-shell.sg-grid .al-strip__switch:disabled {
-  border-color: var(--pro-line);
   color: var(--pro-off);
   cursor: default;
 }

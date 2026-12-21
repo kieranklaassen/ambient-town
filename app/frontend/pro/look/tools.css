@@ -125,7 +125,7 @@
   padding: 0;
 }
 
-/* One edge round all of it, and a line between two. */
+/* One soft ground under all of it. */
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-joined,
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-joined,
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice {
@@ -135,20 +135,16 @@
   box-sizing: border-box;
   block-size: var(--al-part, 28px);
   overflow: hidden;
-  border: 1px solid var(--pro-edge);
+  border: 1px solid transparent;
   border-radius: var(--pro-radius);
-  background: none;
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-joined, .lm-joined, .lm-choice) > * {
   block-size: 100%;
   margin: 0;
   border: 0;
-  border-radius: 0;
-}
-
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-joined, .lm-joined, .lm-choice) > * + * {
-  border-inline-start: 1px solid var(--pro-line);
+  border-radius: 2px;
 }
 
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option {

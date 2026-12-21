@@ -398,7 +398,7 @@
 }
 
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled:is([aria-pressed='true'], [aria-checked='true']) {
-  background: var(--pro-raised);
+  background: var(--al-press-chosen);
   color: var(--pro-off);
 }
 
@@ -406,10 +406,18 @@
   --al-arrow: var(--pro-off);
 }
 
+/* What is muted on the ground of what is pressed has more of the ink than on a pane. */
+.workstation-shell.sg-grid .lm-button:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled),
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled),
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled) {
+  --pro-muted: var(--al-press-muted);
+}
+
+/* What is pressed stands on a soft ground and has no edge. */
 .workstation-shell.sg-grid .lm-button:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
-  border-color: var(--pro-edge);
+  border-color: transparent;
   border-radius: var(--pro-radius);
-  background: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
   font-size: var(--pro-label-size);
   font-weight: 500;
@@ -422,27 +430,33 @@
   color: var(--pro-on-accent);
 }
 
+/* A row of values is one soft ground, and the chosen one is the only shape on it. */
 .workstation-shell.sg-grid .lm-choice:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-choice:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *))[data-wrap],
 .workstation-shell.sg-grid .lm-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
-  border-color: var(--pro-edge);
+  border-color: transparent;
   border-radius: var(--pro-radius);
+  background: var(--al-press);
 }
 
-.workstation-shell.sg-grid .lm-choice:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *))[data-wrap] {
-  background: var(--pro-edge);
+/* What is joined shares the ground of its group, and is seen by itself under the pointer. */
+.workstation-shell.sg-grid .lm-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > *,
+.workstation-shell.sg-grid .al-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > * {
+  --al-press: transparent;
 }
 
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   block-size: calc(var(--al-part, var(--pro-row)) - 2px);
-  border-color: var(--pro-edge);
-  background: var(--pro-panel);
+  border-color: transparent;
+  border-radius: 2px;
+  background: transparent;
   color: var(--pro-text);
   font-size: var(--pro-text-size);
 }
 
 /* A choice that is on stays filled under the pointer. */
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
-  background: var(--pro-raised);
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is([aria-pressed='true'], [aria-checked='true']) {
@@ -453,7 +467,7 @@
 
 /* The value that stands for nothing done (All, Never, Off) is lifted where it is the one chosen, and not filled: the accent says that something is. */
 .workstation-shell.sg-grid .lm-choice__option[data-neutral]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is([aria-pressed='true'], [aria-checked='true']):not(:disabled) {
-  background: var(--pro-raised);
+  background: var(--al-press-chosen);
   color: var(--pro-text);
 }
 
@@ -469,9 +483,9 @@
 
   block-size: var(--al-part, var(--pro-row));
   padding: 0 24px 0 8px;
-  border-color: var(--pro-edge);
+  border-color: transparent;
   border-radius: var(--pro-radius);
-  background-color: var(--pro-field);
+  background-color: var(--al-press);
   background-image:
     linear-gradient(45deg, transparent calc(50% - 1px), var(--al-arrow) calc(50% - 0.3px) calc(50% + 0.3px), transparent calc(50% + 1px)),
     linear-gradient(-45deg, transparent calc(50% - 1px), var(--al-arrow) calc(50% - 0.3px) calc(50% + 0.3px), transparent calc(50% + 1px)),
@@ -496,22 +510,19 @@
 
 .workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled),
 .workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
-  border-color: var(--pro-muted);
+  border-color: transparent;
+  background-color: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   block-size: var(--al-part, var(--pro-row));
   gap: 6px;
   padding-inline: 10px;
-  border-color: var(--pro-edge);
+  border-color: transparent;
   border-radius: var(--pro-radius);
-  background: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
   font-size: var(--pro-text-size);
-}
-
-.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
-  background: var(--pro-quiet-over);
 }
 
 .workstation-shell.sg-grid .lm-plain-action[data-alone]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {

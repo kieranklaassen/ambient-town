@@ -162,7 +162,7 @@
   white-space: nowrap;
 }
 
-/* Joined: one edge round all of it, a line between. */
+/* Joined: one soft ground under all of it. */
 .workstation-shell.sg-grid .al-topbar.al-fold .al-joined,
 .workstation-shell.sg-grid .al-topbar.al-fold .lm-joined {
   display: inline-flex;
@@ -170,9 +170,9 @@
   box-sizing: border-box;
   block-size: 24px;
   overflow: hidden;
-  border: 1px solid var(--pro-edge);
+  border: 1px solid transparent;
   border-radius: var(--pro-radius);
-  background: none;
+  background: var(--al-press);
   box-shadow: none;
 }
 
@@ -180,12 +180,8 @@
   block-size: 100%;
   margin: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 2px;
   box-shadow: none;
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold :is(.al-joined, .lm-joined) > * + * {
-  border-inline-start: 1px solid var(--pro-line);
 }
 
 /* ---- The mark, the name, the session ---- */
