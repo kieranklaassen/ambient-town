@@ -86,9 +86,9 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | The row Enter goes to | filled where Enter does it, in a part of the accent where it is only shown where it is done | Find |
 | Its panel is open | lifted (`--pro-raised`) | File, Export, a list's button |
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
-| Under the pointer | `--al-press-over` on what has a ground, `--pro-quiet-over` on what has none | everything pressed |
+| Under the pointer | `--al-press-over` on what has a ground, `--pro-quiet-over` on what has none. A quiet word at the end of a row, such as a count or a key, gets more ink there and never less | everything pressed |
 | The keyboard is on it | a ring of 2 px inside its edge, in the accent; on what is filled or on, in the ink of its words and a pixel further in | everything pressed |
-| Off | words in `--pro-off`, whole and not faded; a sentence to be read is never in it | everything pressed |
+| Off | words in `--pro-off`, whole and not faded, at 3 to 1 or more; a sheet, a menu and a picker have a lighter ground and give it an ink of its own (`--al-off-raised`). A sentence to be read is never in it | everything pressed |
 | On, and out of use now | the box lifted (`--al-press-chosen`), its tick and its word in `--pro-off`, never in the accent | every tick, such as Hear myself while the input is off |
 | It can be given a key or a controller | a dot of the accent at its right-hand corner; once it has one, an edge in the accent and its key; the one in hand, a ring of 2 px that stands off it, so what is on is drawn as ever | everything pressed, in a map mode |
 | Something is on behind More | a dot of the accent on More | the two bars |
