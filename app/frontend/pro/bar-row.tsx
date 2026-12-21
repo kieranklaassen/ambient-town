@@ -44,7 +44,7 @@ export function ranksAway(row: FoldableRow, last = 0): readonly number[] {
   for (const count of [0, 1]) if (fits(count)) return ranks.slice(0, count)
   let count = Math.max(2, ranks.filter((rank) => rank <= last).length)
   while (!fits(count)) count += 1
-  // Each rank that goes leaves more room but Follow's: once it is away a short name has 84 px to itself. So one count that does not fit is looked past.
+  // Each rank that goes leaves more room but Follow's: once it is away the short name of a brush has 84 px to itself. So one count that does not fit is looked past.
   while (count > 2 && (fits(count - 1) || (count > 3 && fits(count - 2)))) count -= 1
   return ranks.slice(0, count)
 }

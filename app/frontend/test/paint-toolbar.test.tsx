@@ -748,6 +748,9 @@ describe('PaintToolbar selection', () => {
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
     expect(css).toMatch(/\.al-in-hand__name,\s+[^{,]*\.al-in-hand__none \{[^}]*text-overflow: ellipsis/)
     expect(css).toMatch(/\.al-in-hand > \* \{[^}]*flex: none/)
+    // And it is whole until Mute is behind More: what a key or the stroke's menu does as well goes first.
+    expect(name.classList.contains('al-in-hand--last')).toBe(true)
+    expect(css).toMatch(new RegExp(`:not\\(\\[data-away~='${TOOL_RANKS.mute}'\\]\\) > \\.al-in-hand\\.al-in-hand--last \\{\\s*flex: none;`))
     expect(name.textContent).toBe('Organ drone C+3 and 3 more')
     expect(name.title).toBe('Organ drone C, picked last, and 3 more: 4 strokes are selected')
     expect(infoOf('stroke-name')?.text).toMatch(/^4 strokes are selected/)

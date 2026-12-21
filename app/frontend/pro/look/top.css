@@ -831,6 +831,18 @@
   pointer-events: auto;
 }
 
+/* A note that is a sentence turns where the page is narrower than it, up to three lines: what it came to say stands at its end. */
+.workstation-shell.sg-grid .al-toasts > p {
+  display: -webkit-box;
+  flex: none;
+  block-size: auto;
+  padding-block: 3px;
+  line-height: 18px;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 .workstation-shell.sg-grid :is(.al-toasts, .al-field-offer) > .al-note-cells {
   gap: 4px;
   padding-inline-end: 0;
