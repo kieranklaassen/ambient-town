@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { AddCell, CrossMark, FoldMark, FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, Matched, MoreRow, PlayCell, PlusMark, ProgressLine, ScopeChips, SearchRow, ShowAddProvider, StarCell, countOf, groupInReach, rowReach, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { AddCell, CrossMark, FoldMark, FooterNote, FooterTitle, EmptyList, GroupHeader, KindChips, ListFooter, Matched, MoreRow, NothingFound, PackLead, PlayCell, PlusMark, ProgressLine, ScopeChips, SearchRow, ShowAddProvider, StarCell, countOf, groupInReach, rowReach, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type ScopeChip } from './browser-list'
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, kindHue, soundKindLabel } from './family-hue'
@@ -10,7 +10,7 @@ import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
 import PreviewScrub from './preview-scrub'
-import PreviewVolumeFader, { type PreviewVolumeProps } from './preview-volume-fader'
+import PreviewVolumeFader, { type PreviewProps } from './preview-volume-fader'
 import { DEFAULT_PREVIEW_VOLUME_DB } from './preview-volume'
 import { hideDragImage, setSampleDragData } from './sample-drag'
 import { ALL_SOUND_PACKS, SoundPackBar, inSoundPack, keepSoundPack, storedSoundPack, type SoundPackChoice } from './sound-pack-bar'
@@ -82,8 +82,17 @@ export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   factory: 'No factory sounds.',
   made: 'Nothing made yet.',
   library: 'No samples yet. Upload one above, or add a folder under Local.',
-  local: 'Add a folder of audio files with the plus above, and browse them here.',
+  local: 'No folder added yet. Add one, and its audio files are listed here.',
   takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
+}
+
+/** What the sounds of a list are called where a search or a chip leaves none of them. */
+const LISTED: Record<BrowserTab, string> = {
+  factory: 'factory samples',
+  made: 'sounds made here',
+  library: 'samples of your library',
+  local: 'local files',
+  takes: 'takes',
 }
 
 /** What the info view says of each of the four lists: on its tab, and on the pane's open space while it shows. */
@@ -114,7 +123,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind, with the basses, the drums and the glitches each in a group of their own: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.',
-  library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The plus beside the sources uploads an audio file.',
+  library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The plus beside the search uploads an audio file.',
   local: 'Lists the audio files of folders on this computer as a tree, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
 }
@@ -165,7 +174,7 @@ function emptyMadeInfo({ make, generate }: MadeWays): string {
 const EMPTY_LIST_INFO: Record<Exclude<BrowserTab, 'made'>, string> = {
   factory: 'There are no factory sounds in this build. Sounds of your own go under Library or Local.',
   library: 'Your library is empty. Upload an audio file with the row above, or add a folder of files under Local.',
-  local: 'No folder has been added. Add one with the plus beside the sources and its audio files are listed here, without being uploaded.',
+  local: 'No folder has been added. Add one with the plus beside the search and its audio files are listed here, without being uploaded.',
   takes: 'Nothing is recorded yet. Turn the live input on and press Record (F9): what you play lands on the field as strokes, and each take is kept here.',
 }
 
@@ -196,7 +205,7 @@ export interface GenerateControls {
   onAnother: (sample: SampleItem) => void
 }
 
-interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
+interface SampleBrowserProps extends PreviewProps {
   /**
    * Set while this station is a remote: the lists are what the main station can play and the piece's
    * own sounds, so nothing is made, uploaded or opened from here, and an empty tab says the piece has
@@ -293,7 +302,7 @@ interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   onDragChange?: (dragged: { sample: SampleItem; durationSec: number | null } | null) => void
   /** Brush colour per sample id, for the samples that have one. */
   brushColours: ReadonlyMap<number, number>
-  /** The samples with a stroke in the open arrangement: the "In this piece" chip. Left out, there is no such chip. */
+  /** The samples with a stroke in the open arrangement: the "In piece" chip. Left out, there is no such chip. */
   inPiece?: ReadonlySet<number>
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
@@ -448,7 +457,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   const describedById = useMemo(() => new Map([...factorySamples, ...(madeSamples ?? [])].map((sample) => [sample.id, sample])), [factorySamples, madeSamples])
   // On a remote an empty tab is the piece's: it says so, and a Library the main station cannot play says that.
   const emptyOnRemote = remote ? emptyRemoteList(tab, remote) : null
-  // The chip clicked last. Until one is, All is on: "In this piece" would close the list round the brush at the first stroke.
+  // The chip clicked last. Until one is, All is on: "In piece" would close the list round the brush at the first stroke.
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<SoundGroup | null>(null)
   // The colour the Local list is narrowed to: one of the tags the Mac keeps on the files, where the desktop app reads them.
@@ -501,13 +510,13 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   const coloured = tags && tagColour !== null && colours.some((entry) => entry.colour === tagColour) ? tagColour : null
   const passes = (sample: SampleItem) => (!narrowed || kindOf(sample) === narrowed) && (!coloured || hasColour(tags?.get(sample.id), coloured))
   const visible = narrowed || coloured ? scoped.filter(passes) : scoped
-  // What "In this piece" leaves out of what was found: the last row offers it.
+  // What "In piece" leaves out of what was found: the last row offers it.
   const hidden = scope === 'context' ? found.filter((sample) => !inPiece?.has(sample.id) && passes(sample)).length : 0
   // A search is one list, best match first, and so is Recent, newest first.
   const groups = useMemo(() => (kinds && !searching && scope !== 'recent' ? groupByKind(visible, kindOf) : null), [kinds, searching, scope, visible, describedById])
   const chips: ScopeChip[] = [
     { id: 'all', label: 'All', count: counts.all, title: 'Every sample in this list', empty: false },
-    ...(inPiece ? [{ id: 'context' as const, label: 'In this piece', count: counts.context, title: 'The samples with a stroke in the piece that is open', empty: !pieceApplies }] : []),
+    ...(inPiece ? [{ id: 'context' as const, label: 'In piece', count: counts.context, title: 'The samples with a stroke in the piece that is open', empty: !pieceApplies }] : []),
     { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
@@ -908,6 +917,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
 
   const headInReach = sections && groupInReach(sections.filter(({ reached }) => reached), ({ group }) => group.rows.some((sample) => sample.id === brushSampleId))
   const packBar = tab === 'factory' && soundPacks.length > 0
+  const packLead = packBar ? soundPacks.find(({ id }) => id === soundPack) : undefined
   // Where the samples come from: the sources there are, in the order they are named.
   const sources: ChoiceOption<BrowserTab>[] = [
     ...(factorySamples.length > 0 ? [{ value: 'factory' as const, label: 'Factory', props: { 'data-testid': 'browser-tab-factory', ...infoProps('Factory', TAB_INFO.factory) } }] : []),
@@ -932,12 +942,10 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       {mode === 'visuals' && visuals}
       {mode === 'samples' && (<>
       <div className="al-head shrink-0" data-testid="sample-head">
-        <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
-        <div className="al-head__row">
-          <Choice wrap label="Browser source" className="al-sources" value={tab} onChange={setTab} options={sources} />
+        <SearchRow value={filter} onChange={setFilter} placeholder={activeList.length === 0 ? 'Search samples' : `Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed." onInto={intoList}>
+          {/* What adds one to the source shown, where the other lists have theirs. */}
           {!remote && (
-            // The place of the plus is kept under a source that has none, so the sources stand still as they are gone through.
-            <span className="al-sources__add">
+            <>
               {(tab === 'factory' ? generate : tab === 'made' ? (generate ?? make) : null) && (
                 <AddCell name="Make a new sound" open={makeOpen} onToggle={() => turnAdd(!makeOpen)} testId="generate-unfold" shows="Shows the ways to make a new sound: by its kind, on a chord of the key of the piece, and under Made in words too." />
               )}
@@ -949,9 +957,10 @@ export default function SampleBrowser({ remote = null, samples, library, factory
                   <PlusMark />
                 </button>
               )}
-            </span>
+            </>
           )}
-        </div>
+        </SearchRow>
+        <Choice wrap label="Browser source" className="al-sources" value={tab} onChange={setTab} options={sources.map((source) => ({ ...source, props: { 'data-neutral': '', ...source.props } }))} />
         {remote ? (
           tab === 'takes' ? null : (
             <Hint className="al-head__line" data-testid="sounds-on-main" {...infoProps('Sounds', switchedOffInfo('sounds', remote.main))}>{switchedOffLine('sounds', remote.main)}</Hint>
@@ -987,7 +996,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
             className="al-make"
             data-testid="generate"
             data-folds={makeOpen ? 'open' : 'shut'}
-            {...infoProps('Make a new sound', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush. The plus beside the sources shows these and folds them away.')}
+            {...infoProps('Make a new sound', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush. The plus beside the search shows these and folds them away.')}
             beside={
               <>
                 <span>on</span>
@@ -1017,10 +1026,13 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         ) : (
           tab === 'made' && !remote && make && <div className="al-make" data-folds={makeOpen ? 'open' : 'shut'}><ShowAddProvider value={() => turnAdd(true)}>{make}</ShowAddProvider></div>
         )}
-        <div className="al-head__narrow">
-          {packBar && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
-          <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" words={!packBar} />
-        </div>
+        {/* An empty list has nothing to narrow. */}
+        {(packBar || activeList.length > 0) && (
+          <div className="al-head__narrow">
+            {packBar && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
+            <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" words={!packBar || soundPack !== ALL_SOUND_PACKS} />
+          </div>
+        )}
         {kinds && kinds.length > 1 && (
           <KindChips
             kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: kindCounts.get(group.kind) ?? 0 }))}
@@ -1046,6 +1058,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         )}
       </div>
       <div ref={list} {...listKeys.props} onClickCapture={(event) => { listKeys.props.onClickCapture(); doublePress.props.onClickCapture(event) }} onDoubleClickCapture={doublePress.props.onDoubleClickCapture} aria-label={`The samples: up and down pick, Space or Shift+Return plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the scopes and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space or Shift+Return plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
+        {packLead && !searching && <PackLead {...packLead} testId="sound-pack-note" />}
         {branches ? (
           <div data-testid="sample-list" data-tree="">
             {branches.map(({ folder, open, count, reached, rows }) => {
@@ -1062,7 +1075,16 @@ export default function SampleBrowser({ remote = null, samples, library, factory
             })}
           </div>
         ) : visible.length === 0 ? (
-          <p className="al-list__line" {...(activeList.length === 0 ? (emptyOnRemote ? infoProps(emptyOnRemote.heading, emptyOnRemote.info) : infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the pack says how that stands.' : EMPTY_LIST_INFO[tab])) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the scope and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (emptyOnRemote ? emptyOnRemote.text : tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
+          activeList.length === 0 ? (
+            <EmptyList
+              says={emptyOnRemote ? emptyOnRemote.text : tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]}
+              way={tab === 'local' && localFolders && !localFolders.busy ? { does: localFolders.way === 'file-input' ? 'Add files' : 'Add folder', info: addFolderInfo(localFolders.way, localFolders.kept), act: () => void addLocalFolder() } : undefined}
+              title={emptyOnRemote ? emptyOnRemote.heading : 'Empty list'}
+              info={emptyOnRemote ? emptyOnRemote.info : tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the pack says how that stands.' : EMPTY_LIST_INFO[tab]}
+            />
+          ) : (
+            <NothingFound plural={LISTED[tab]} typed={searching ? filter.trim() : ''} narrowed={narrowed !== null || coloured !== null || scope !== 'all'} offered={hidden > 0} scope={scope} lately="picked" onAll={() => { setChosen('all'); setKind(null); setTagColour(null) }} onClear={() => setFilter('')} />
+          )
         ) : (
           <div data-testid="sample-list">
             {sections ? sections.map(({ group, open, reached, rows }) => {
@@ -1086,7 +1108,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         const from = soundPack === ALL_SOUND_PACKS && described?.pack ? packNames.get(described.pack) : undefined
         // What its group in the list is called: a drum loop's foot says Drums, as its header does.
         const group = tab === 'factory' ? sampleGroupOf(brush, kind) : kind
-        const meta = [group && SOUND_GROUP_LABELS[group], durationSec != null && formatLength(durationSec), bpm != null && `${bpm} BPM`, from].filter(Boolean).join(' · ')
+        // How long it is stands beside its wave, under this, where the pane has one.
+        const meta = [group && SOUND_GROUP_LABELS[group], !onPlayFrom && durationSec != null && formatLength(durationSec), bpm != null && `${bpm} BPM`, from].filter(Boolean).join(' · ')
         return (
           <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind, its length, the tempo found in it and its pack. The line under it says how it sounds, or why it cannot be read.${onLayAcross ? ' It also says when Return found no rows free across the whole piece, and so laid nothing.' : ''}`}>
             <FooterTitle name={brush.name} meta={meta} />
@@ -1095,6 +1118,12 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           </ListFooter>
         )
       })()}
+      {/* A sound another list holds is still the one that is heard, or the brush: its wave has its name over it. */}
+      {onPlayFrom && !brush && heard && (
+        <ListFooter testId="sample-heard" press={doublePress.props} infoTitle={heard.id === brushSampleId ? 'Brush' : 'Heard now'} info={heard.id === brushSampleId ? 'The sound you paint with. It is in another of the lists over this one.' : 'The sound that plays. It is in another of the lists over this one.'}>
+          <FooterTitle name={heard.name} meta={heard.id === brushSampleId ? 'Brush' : 'Heard now'} />
+        </ListFooter>
+      )}
       {onPlayFrom && (
         <PreviewScrub
           sound={heard ? { id: heard.id, name: heard.name, durationSec: sampleInfo.get(heard.id)?.durationSec ?? describedById.get(heard.id)?.durationSec ?? takeById.get(heard.id)?.durationSec ?? null, peaks: sampleInfo.get(heard.id)?.peaks ?? null } : null}
@@ -1115,6 +1144,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         <PreviewVolumeFader
           db={previewVolume}
           onChange={onPreviewVolumeChange}
+          playOnClick={previewMode}
+          onPlayOnClickChange={onPreviewModeChange}
           // A remote has no sound of its own: a row played from it is heard on the main station, as loud as previews are there.
           held={remote ? `Held on a remote: a row played from here is heard on ${remote.main?.trim() || 'the main station'}, at the preview volume set there.` : null}
         />

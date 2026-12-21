@@ -205,8 +205,9 @@ describe('PatchBrowser', () => {
 
   it('previews from the play cell, picks on a click on the row, and loads from the footer\u2019s one action', () => {
     const { onLoad, onPreview, onStopPreview, row, pick } = setup()
-    // Nothing is picked to begin with: the footer says how to.
-    expect(screen.getByTestId('preset-footer-hint').textContent).toContain('Pick a preset')
+    // Nothing is picked to begin with: there is no footer, and the list says in the info view how a row is picked and loaded.
+    expect(screen.queryByTestId('preset-footer')).toBeNull()
+    expect(resolveInfo(screen.getByTestId('preset-list'))?.text).toContain('A click on a row picks it and opens it at the foot of the list; a double-click loads it outright.')
     expect(screen.queryByTestId('preset-load')).toBeNull()
 
     fireEvent.click(within(row('glass')).getByTestId('preset-play'))
@@ -600,7 +601,11 @@ describe('PatchBrowser', () => {
     // Taking the last star off while Starred is on says so.
     fireEvent.click(chip('starred'))
     fireEvent.click(within(second.row('glass')).getByTestId('preset-star'))
-    expect(screen.getByTestId('preset-list').textContent).toBe('Nothing starred yet.')
+    expect(within(screen.getByTestId('preset-list')).getByText('Nothing starred yet. The star at the end of a row puts it here.')).toBeTruthy()
+    // The one thing to do about it brings the rows back.
+    fireEvent.click(screen.getByTestId('empty-list-way'))
+    expect(chip('all').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getAllByTestId('preset-row').length).toBeGreaterThan(0)
   })
 
   it('fills Recent with what is loaded, newest first, from the footer or a double-click', () => {
@@ -906,20 +911,6 @@ describe('PatchBrowser', () => {
     expect(onPreview).toHaveBeenCalledWith(ROWS[1].patch)
   })
 
-  it('has the Play on click switch beside the filter where the page holds the setting', () => {
-    const without = setup()
-    expect(screen.queryByTestId('preview-mode')).toBeNull()
-    without.unmount()
-
-    const onPreviewModeChange = vi.fn()
-    setup({ previewMode: true, onPreviewModeChange })
-    const cell = screen.getByTestId('preview-mode')
-    expect(cell.getAttribute('aria-pressed')).toBe('true')
-    expect(cell.title).toContain('a click on a row plays it')
-    fireEvent.click(cell)
-    expect(onPreviewModeChange).toHaveBeenCalledWith(false)
-  })
-
   it('searches the list and says when nothing matches', () => {
     setup({ error: 'It would not load' })
     expect(screen.getByTestId('patch-error').textContent).toBe('It would not load')
@@ -927,7 +918,11 @@ describe('PatchBrowser', () => {
     expect(screen.getAllByTestId('preset-row').map((item) => item.dataset.patchId)).toEqual(['glass'])
     fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'tuba' } })
     expect(screen.queryAllByTestId('preset-row')).toHaveLength(0)
-    expect(screen.getByTestId('preset-list').textContent).toBe('No match.')
+    expect(within(screen.getByTestId('preset-list')).getByText('No “tuba” in the presets.')).toBeTruthy()
+    expect(screen.getByTestId('empty-list-way').textContent).toBe('Clear the search')
+    fireEvent.click(screen.getByTestId('empty-list-way'))
+    expect((screen.getByTestId('patch-filter') as HTMLInputElement).value).toBe('')
+    expect(screen.getAllByTestId('preset-row').length).toBeGreaterThan(1)
   })
 
   const MADE: PatchRow<Patch>[] = [
@@ -1072,14 +1067,14 @@ describe('PatchBrowser', () => {
 
   it('says there are none only when neither the bank nor Made has any', () => {
     const empty = setup({ rows: [] })
-    expect(screen.getByTestId('preset-list').textContent).toBe('No presets.')
+    expect(screen.getByTestId('preset-list').textContent).toBe('No presets here yet.')
     empty.unmount()
 
     setup({ rows: [], made: MADE })
     expect(headings()).toEqual(['Made'])
     expect(rowIds()).toEqual(['made-tape-pad', 'made-night-bell'])
     fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'tuba' } })
-    expect(screen.getByTestId('preset-list').textContent).toBe('No match.')
+    expect(within(screen.getByTestId('preset-list')).getByText('No “tuba” in the presets.')).toBeTruthy()
   })
 
   it('says in the info view what every control does', () => {
@@ -1315,10 +1310,12 @@ describe('the packs in the Presets list', () => {
     const everything = PRESETS.length + PACK_PRESET_COUNT
     expect(chosen().value).toBe(ALL_PACKS)
     expect([...chosen().options].map((option) => option.textContent)).toEqual([
-      `All packs \u00b7 ${everything}`,
-      `Factory \u00b7 ${PRESETS.length}`,
-      ...PACKS.map((pack) => `${pack.name} \u00b7 ${pack.count}`),
+      'All packs',
+      'Factory',
+      ...PACKS.map((pack) => pack.name),
     ])
+    // How many a pack holds is said of the one that is chosen; the search says it of the list.
+    expect(resolveInfo(chosen())?.text).toContain(`${everything} in all`)
     expect(searchBox().placeholder).toBe(`Search ${everything} sounds`)
     // The cells count every preset of a kind, drawn or not.
     const pads = [...PRESETS, ...packPresets()].filter((preset) => preset.category === 'pad').length
@@ -1513,9 +1510,9 @@ describe('the packs in the Chains list', () => {
     expect(chosen().value).toBe(ALL_PACKS)
     // A pack with no chains is not offered.
     expect([...chosen().options].map((option) => [option.value, option.textContent])).toEqual([
-      [ALL_PACKS, `All packs · ${everything}`],
-      [FACTORY_ONLY, `Factory · ${CHAINS.length}`],
-      ...CHAIN_PACKS.map((one) => [one.id, `${one.name} · ${one.chains}`]),
+      [ALL_PACKS, 'All packs'],
+      [FACTORY_ONLY, 'Factory'],
+      ...CHAIN_PACKS.map((one) => [one.id, one.name]),
     ])
     expect(searchBox().placeholder).toBe(`Search ${everything} chains`)
     // The cells count every chain of a kind, drawn or not.
@@ -1706,6 +1703,8 @@ describe('PresetBrowser and ChainBrowser', () => {
     // Search, what adds to the list, what narrows it, then the list. What went wrong stands under the list,
     // over its foot: it comes and goes with a press, and no row moves from under the pointer for it.
     const parts = ['patch-filter', 'preset-unfold', 'preset-adds', 'make-row', 'preset-scope', 'preset-jump', 'preset-list', 'patch-error', 'preset-footer']
+    // The foot is there once a row is picked.
+    fireEvent.click(screen.getAllByTestId('preset-pick')[0])
     expect(order(presets.container, parts)).toEqual(parts)
     // What adds to the list is folded away until its plus is pressed, and is in the page all the while.
     const adds = screen.getByTestId('preset-adds')
@@ -2329,10 +2328,11 @@ describe('SampleBrowser with the factory bank', () => {
     expect(onPlay).not.toHaveBeenCalled()
   })
 
-  it('has the Play on click switch beside the filter, lit while it is on', () => {
+  it('has the Play on click switch at the foot, beside the preview volume, lit while it is on', () => {
     const onPreviewModeChange = vi.fn()
-    const view = factory({ previewMode: true, onPreviewModeChange })
+    const view = factory({ previewMode: true, onPreviewModeChange, previewVolume: 0, onPreviewVolumeChange: () => {} })
     const cell = () => screen.getByTestId('preview-mode')
+    expect(screen.getByTestId('preview-volume').contains(cell())).toBe(true)
     // A sign and no word: what it is is said to a screen reader, in its tooltip and in the info view.
     expect(cell().getAttribute('aria-label')).toBe('Play on click')
     expect(cell().getAttribute('data-lm-info-title')).toBe('Play on click')
@@ -2341,7 +2341,7 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(cell())
     expect(onPreviewModeChange).toHaveBeenLastCalledWith(false)
 
-    view.rerender(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} previewMode={false} onPreviewModeChange={onPreviewModeChange} />)
+    view.rerender(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} previewMode={false} onPreviewModeChange={onPreviewModeChange} previewVolume={0} onPreviewVolumeChange={() => {}} />)
     expect(cell().getAttribute('aria-pressed')).toBe('false')
     expect(cell().title).toContain('only picks it')
     fireEvent.click(cell())
@@ -2505,7 +2505,7 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.queryByTestId('sample-group')).toBeNull()
   })
 
-  it('offers "In this piece" where the page says which samples are painted, All staying on until it is clicked', () => {
+  it('offers "In piece" where the page says which samples are painted, All staying on until it is clicked', () => {
     const [first, second, third] = FACTORY_SAMPLE_ITEMS
     const none = factory()
     expect(screen.queryByTestId('sample-scope-context')).toBeNull()
@@ -2517,7 +2517,7 @@ describe('SampleBrowser with the factory bank', () => {
     empty.unmount()
 
     factory({ inPiece: new Set([first.id, third.id]) })
-    expect(sampleChip('context').textContent).toBe('In this piece 2')
+    expect(sampleChip('context').textContent).toBe('In piece 2')
     expect(sampleChip('all').getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('sample-more')).toBeNull()
     fireEvent.click(sampleChip('context'))

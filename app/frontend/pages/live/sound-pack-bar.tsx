@@ -75,8 +75,6 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
   }, [])
   const chosen = packs.find((pack) => pack.id === value)
   const packCount = packs.reduce((sum, pack) => sum + pack.sounds, 0)
-  // A count is of the sounds that are here. Until the packs' have arrived every pack's list is the bank alone and one pack's is empty: counted as they will be, the field said 2,600 over a search of 100.
-  const listed = waiting ? bankCount : bankCount + packCount
   return (
     <div className="al-head__pack" data-testid="sound-packs" data-pack={value}>
       <div className="al-head__field" data-one={value === ALL_SOUND_PACKS ? undefined : ''} title="Which factory sounds the list holds: every pack, the factory bank, or one pack">
@@ -84,7 +82,6 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
           label="Pack"
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          // In a phone's drawer at 320 wide a long pack's name and count are wider than the field. Cut plainly, "· 100" read "· 10": the cut ends in dots.
           data-testid="sound-pack"
           {...infoProps(
             'Pack',
@@ -95,12 +92,11 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
                 : `Which factory sounds the list holds. A pack is a hundred sounds played on its own presets, so they share one idea of sound; ${packs.length === 1 ? 'one pack has' : `${packs.length} packs have`} sounds. ${waiting ? `They have not arrived yet, so the list holds the ${bankCount} of the factory bank; with them it holds ${bankCount + packCount}.` : `All packs shows them with the factory bank, ${bankCount + packCount} in all.`} A pack's sound is rendered the first time it is played or painted with, and kept.`,
           )}
         >
-          <option value={ALL_SOUND_PACKS}>All packs · {listed}</option>
-          <option value={BANK_ONLY}>Factory · {bankCount}</option>
-          {packs.map(({ id, name, sounds }) => (
-            <option key={id} value={id}>
-              {waiting ? name : `${name} · ${sounds}`}
-            </option>
+          {/* The search over it says how many sounds that leaves, so the field has its room for the name. */}
+          <option value={ALL_SOUND_PACKS}>All packs</option>
+          <option value={BANK_ONLY}>Factory</option>
+          {packs.map(({ id, name }) => (
+            <option key={id} value={id}>{name}</option>
           ))}
         </Dropdown>
         {/* As the Presets' Pack bar: on one pack, or on the bank alone, a cross in the place of the field's arrow is the way back to every sound. */}
@@ -120,11 +116,6 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
           </button>
         )}
       </div>
-      {chosen && (
-        <Hint className="al-head__line" title={chosen.description} data-testid="sound-pack-note" {...infoProps(chosen.name, `What this pack is: ${chosen.description}`)}>
-          <span className="line-clamp-2">{chosen.description}</span>
-        </Hint>
-      )}
       {waiting && value !== BANK_ONLY && (
         // The words of a fetch that failed are what says a press mends it, so where the pane is too narrow for them on one row they take a second.
         <Hint className="al-head__line" data-testid="sound-packs-waiting">

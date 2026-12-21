@@ -20,7 +20,7 @@ What is published from the panel's Publish page is still the export that is in t
 
 ## The library
 
-Library, among the sources of the browser's Samples, lists the same sounds on the website and in the desktop app: the list is the account's. The plus beside the sources shows the row that uploads, and **Upload** adds a file from this computer in either, and the **×** on a row deletes a sound from both. The list is read again when the window comes back to the front, which is how a sound added on one machine turns up on the other.
+Library, among the sources of the browser's Samples, lists the same sounds on the website and in the desktop app: the list is the account's. The plus beside the search shows the row that uploads, and **Upload** adds a file from this computer in either, and the **×** on a row deletes a sound from both. The list is read again when the window comes back to the front, which is how a sound added on one machine turns up on the other.
 
 A sound of the library that a piece uses is fetched from the account in both. A saved piece carries the audio files of the library sounds it uses, as before, so a piece shared with someone else plays there too.
 

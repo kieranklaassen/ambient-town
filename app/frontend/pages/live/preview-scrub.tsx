@@ -67,8 +67,9 @@ interface Drag {
 
 /**
  * A row of the pane's foot: a play cell, the sound's waveform painted as a
- * stroke of it would be, with the play drawn on it, and how far in the play is. A press on the waveform puts the
- * play there and a drag carries it along, the sound following at each step.
+ * stroke of it would be, with the play drawn on it, and how far in the play is:
+ * silent, how long the sound is. A press on the waveform puts the play there
+ * and a drag carries it along, the sound following at each step.
  * The line and the tint move every frame, so they are drawn here and not by
  * React; the seconds change once a second, and are this leaf's own state.
  */
@@ -196,7 +197,8 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
         : durationSec === null || durationSec <= 0
           ? 'This sound has not been read yet, so how long it is is not known. Its play cell reads it.'
           : null)
-  const length = durationSec !== null && durationSec > 0 ? positionText(durationSec) : null
+  // To the nearest second, as its row says it.
+  const length = durationSec !== null && durationSec > 0 ? positionText(Math.round(durationSec)) : null
   const name = sound?.name ?? 'the picked sound'
   const sounding = playing || reading
 
@@ -208,7 +210,7 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
       aria-label="Preview position"
       data-testid="preview-scrub"
       data-state={reading ? 'reading' : playing ? 'playing' : 'idle'}
-      // With no sound to be of, the row says nothing: in a low window the list has its room.
+      // With no sound to be of, the row is not shown: the list has its room.
       data-empty={sound ? undefined : ''}
       {...infoProps('Preview position', why ?? infoText(INFO, length && `${name} is ${length} long.`))}
     >
@@ -257,9 +259,9 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
       <output
         className="al-preview-scrub__at"
         data-testid="preview-scrub-at"
-        {...infoProps('Preview position', infoText('How far into the sound the play is, in minutes and seconds.', length && `${name} is ${length} long.`, held))}
+        {...infoProps('Preview position', infoText('How long the sound is, in minutes and seconds; while it plays, how far into it the play is.', length && `${name} is ${length} long.`, held))}
       >
-        {positionText(whole)}
+        {sounding || dragging ? positionText(whole) : length}
       </output>
     </div>
   )

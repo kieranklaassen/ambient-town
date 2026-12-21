@@ -134,7 +134,6 @@ export default function EffectBrowser({
   onCarry,
   onPreview,
   previewMode,
-  onPreviewModeChange,
 }: EffectBrowserProps) {
   const needsSound = channel === 'sound' && !sound
   // A scan in the desktop app changes what the registry lists.
@@ -242,7 +241,6 @@ export default function EffectBrowser({
       dragInfo="Drag it onto the chain in the bottom bar to place it yourself."
       error={error ?? preview.error ?? unheard}
       previewMode={previewMode}
-      onPreviewModeChange={onPreviewModeChange}
     >
       <OntoBar noun="effect" channel={channel} onChannelChange={onChannelChange} sound={sound} />
     </PatchBrowser>

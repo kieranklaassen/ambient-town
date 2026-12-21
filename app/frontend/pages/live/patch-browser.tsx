@@ -15,7 +15,10 @@ import {
   KindChips,
   ListFooter,
   Matched,
+  EmptyList,
   MoreRow,
+  NothingFound,
+  PackLead,
   PlayCell,
   ProgressLine,
   ScopeChips,
@@ -117,7 +120,7 @@ export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: s
   }
 }
 
-/** The chip that leads the row of chips: the rows that suit where things stand now. */
+/** The chip after All: the rows that suit where things stand now. */
 export interface PatchContext<T extends Patch> {
   /** What the chip reads: the loaded instrument's name, "For Master". */
   label: string
@@ -142,7 +145,7 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   thing?: string
   /** What they call them all, where that is not the thing with an s: "effects and presets". */
   things?: string
-  /** What the search field says it holds, where those words are too long for the field beside Play on click: "effects", for rows that each add an effect. */
+  /** What the search field says it holds, where those words are too long for the field: "effects", for rows that each add an effect. */
   searchFor?: string
   /** For the info view, what one group of the list is; left out, a category of the factory bank. */
   groupInfo?: string
@@ -158,7 +161,7 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   categories: readonly PatchCategory[]
   /** A row's key among the stars and recent picks, from its patch id. */
   pickKey: (id: string) => string
-  /** The first chip, on until another is chosen; left out, the chips start at All. */
+  /** The chip after All; one that only puts its rows first is on until another is chosen. */
   context?: PatchContext<T>
   /** False until audio has started: the list reads, nothing loads or plays. */
   enabled: boolean
@@ -196,8 +199,11 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   reveal?: string | null
   /** A row between the search and the scopes (where a chain goes). */
   children?: ReactNode
-  /** The field that narrows the list to one pack: it shares its row with the scopes. */
+  /** The field that narrows the list to one pack: it shares its row with the scopes, and has one of its own once it does (`onePack`). */
   pack?: ReactNode
+  onePack?: boolean
+  /** The pack it is narrowed to: what it is stands over the first of its rows. */
+  packLead?: { name: string; description: string }
   /** What adds one to the list: the rows that make a new one. They wait behind a plus at the end of the search. */
   head?: ReactNode
   /** What that plus is called, and for the info view what it shows. */
@@ -553,9 +559,10 @@ export default function PatchBrowser<T extends Patch>({
   onDelete,
   reveal = null,
   previewMode = false,
-  onPreviewModeChange,
   children,
   pack,
+  onePack = false,
+  packLead,
   head,
   addName = `Make a new ${noun}`,
   addShows = `Shows the ways to make a new ${noun}.`,
@@ -812,10 +819,10 @@ export default function PatchBrowser<T extends Patch>({
   }
 
   const chips: ScopeChip[] = [
-    ...(context
-      ? [{ id: 'context' as const, label: context.label, count: counts.context, title: context.title, empty: !contextApplies, sign: context.sign }]
-      : []),
     { id: 'all', label: 'All', count: counts.all, title: `Every one of the ${plural}`, empty: false },
+    ...(context
+      ? [{ id: 'context' as const, label: context.label, count: counts.context, title: context.title, empty: !contextApplies, sign: context.sign, leads: context.lead !== undefined }]
+      : []),
     { id: 'recent', label: 'Recent', count: counts.recent, title: `The ${plural} loaded lately, newest first` },
     { id: 'starred', label: 'Starred', count: counts.starred, title: `The ${plural} you gave a star` },
   ]
@@ -893,7 +900,7 @@ export default function PatchBrowser<T extends Patch>({
         <SearchRow
           value={filter}
           onChange={setFilter}
-          placeholder={`Search ${searchFor ? `${total} ${searchFor}` : countOf(total, thing, plural)}`}
+          placeholder={`Search ${total === 0 ? plural : searchFor ? `${total} ${searchFor}` : countOf(total, thing, plural)}`}
           shown={shown.length}
           total={total}
           label={`Search ${plural}`}
@@ -901,8 +908,6 @@ export default function PatchBrowser<T extends Patch>({
           countTestId="patch-count"
           info={`Finds the ${plural} that have every word you type in their name, their kind or what they are made of. The best match comes first, in one list.`}
           onInto={intoList}
-          previewMode={previewMode}
-          onPreviewModeChange={onPreviewModeChange}
         >
           {head && <AddCell name={addName} open={adding} onToggle={() => setAdding(!adding)} testId={`${noun}-unfold`} shows={addShows} />}
         </SearchRow>
@@ -914,7 +919,7 @@ export default function PatchBrowser<T extends Patch>({
         {children}
         <div className="al-head__narrow">
           {pack}
-          <ScopeChips chips={chips} value={scope} onChange={setChosen} label={`Which ${plural} show`} testId={`${noun}-scope`} words={!pack} />
+          <ScopeChips chips={chips} value={scope} onChange={setChosen} label={`Which ${plural} show`} testId={`${noun}-scope`} words={!pack || onePack} />
         </div>
           {groups.length > 1 && (
             <KindChips
@@ -946,33 +951,30 @@ export default function PatchBrowser<T extends Patch>({
         {...infoProps(
           `${rowTitle}s`,
           infoText(
-            `The ${plural} the search, the scopes and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space or Shift+Return plays and stops it.`,
+            `The ${plural} the search, the scopes and the kinds leave. A click on a row picks it and opens it at the foot of the list; a double-click loads it outright. The list then has the keys: up and down pick a row, Space or Shift+Return plays and stops it.`,
             `${keysLine('Enter')} It loads the picked ${noun}: the row you clicked or are hearing.`,
           ),
         )}
       >
+        {packLead && !searching && <PackLead {...packLead} testId={`${noun}-pack-note`} />}
         {shown.length === 0 ? (
-          <p
-            className="al-list__line"
-            {...(total === 0
-              ? infoProps('Empty list', `There are no ${plural} in this build, and none has been made here yet.`)
-              : !searching && scope === 'starred'
-                ? infoProps('Nothing starred', `None of the ${plural} has a star yet. The star at the end of a row puts it here.`)
-                : !searching && scope === 'recent'
-                  ? infoProps('Nothing recent', `None of the ${plural} has been loaded lately. All shows every one.`)
-                  : infoProps(
-                      'No match',
-                      `None of the ${plural} has every word of the search, under the scope and the kind that are on. Empty the search, or switch to All.`,
-                    ))}
-          >
-            {total === 0
-              ? `No ${plural}.`
-              : !searching && scope === 'starred'
-                ? 'Nothing starred yet.'
-                : !searching && scope === 'recent'
-                  ? 'Nothing loaded lately.'
-                  : 'No match.'}
-          </p>
+          total === 0 ? (
+            <EmptyList says={`No ${plural} here yet.`} title="Empty list" info={`There are no ${plural} in this build, and none has been made here yet.`} />
+          ) : (
+            <NothingFound
+              plural={plural}
+              typed={searching ? filter.trim() : ''}
+              narrowed={narrowed !== null || (scope !== 'all' && !lead)}
+              offered={hidden > 0}
+              scope={scope}
+              lately="loaded"
+              onAll={() => {
+                setChosen('all')
+                setKind(null)
+              }}
+              onClear={() => setFilter('')}
+            />
+          )
         ) : flat ? (
           <ul role="list" data-testid={`${noun}-found`}>
             {walkable.map(renderRow)}
@@ -1047,18 +1049,14 @@ export default function PatchBrowser<T extends Patch>({
         </p>
       )}
       {note}
-      <ListFooter
-        testId={`${noun}-footer`}
-        press={doublePress.props}
-        infoTitle={picked ? `Picked ${picked.what ?? noun}` : `No ${noun} picked`}
-        info={
-          picked
-            ? `What you picked in the list: its name, what kind of thing it is and a line on how it sounds, with Audition and ${loadLabel} for it.`
-            : `Nothing is picked yet. A click on a row picks it and opens it here with its actions; a double-click loads it outright.`
-        }
-      >
-        {picked ? (
-          <>
+      {/* Nothing is picked, nothing is said: the list has the room. */}
+      {picked && (
+        <ListFooter
+          testId={`${noun}-footer`}
+          press={doublePress.props}
+          infoTitle={`Picked ${picked.what ?? noun}`}
+          info={`What you picked in the list: its name, what kind of thing it is and a line on how it sounds, with Audition and ${loadLabel} for it.`}
+        >
             <FooterTitle name={picked.patch.name} meta={picked.meta} />
             {picked.source && (
               <p
@@ -1130,13 +1128,8 @@ export default function PatchBrowser<T extends Patch>({
                 <span className="truncate">{loadingId === picked.patch.id ? 'Loading…' : loadLabel}</span>
               </button>
             </div>
-          </>
-        ) : (
-          <p className="al-list-foot__line" data-testid={`${noun}-footer-hint`}>
-            Pick {aNoun}. A double-click loads it.
-          </p>
-        )}
-      </ListFooter>
+        </ListFooter>
+      )}
     </>
   )
 }

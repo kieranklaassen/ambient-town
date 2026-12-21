@@ -299,11 +299,15 @@ describe('the Local tab as a tree of folders', () => {
       expect(add.getAttribute('aria-label')).toBe('Add files')
       expect(screen.getByTestId('local-folders-kept').textContent).toBe('Listed until the page closes')
       expect(resolveInfo(add)!.text).toContain('They are listed until the page closes')
-      expect(screen.getByText('Add a folder of audio files with the plus above, and browse them here.')).toBeTruthy()
+      expect(screen.getByText('No folder added yet. Add one, and its audio files are listed here.')).toBeTruthy()
       const input = screen.getByTestId('local-file-input') as HTMLInputElement
       const opened = vi.spyOn(input, 'click').mockImplementation(() => {})
       fireEvent.click(add)
       expect(opened).toHaveBeenCalledTimes(1)
+      // The empty list has the same press, in words.
+      expect(screen.getByTestId('empty-list-way').textContent).toBe('Add files')
+      fireEvent.click(screen.getByTestId('empty-list-way'))
+      expect(opened).toHaveBeenCalledTimes(2)
       // The picker is the browser's own: the page's way of adding is not asked.
       expect(localFolders.add).not.toHaveBeenCalled()
 

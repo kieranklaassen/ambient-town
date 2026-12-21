@@ -8,15 +8,13 @@ import { keyLine, keysLine } from './info-keys'
 
 // What the browser's lists share: the play cell that leads a row, the
 // line that runs along a row while it sounds, the header a group folds under,
-// the search row with the Play on click switch, the scopes and the kinds under it, the
-// star that ends a row, and the footer the picked row opens in. How they look
+// the search row, the scopes and the kinds under it, the star that ends a row,
+// the footer the picked row opens in, and the Play on click switch. How they look
 // in the browser is in `pro/look/browser.css`.
 
-/** Play on click as a list is given it: whether a click on a row also plays it, and the switch that turns that on and off. */
+/** Play on click as a list is given it: whether a click on a row also plays it. */
 export interface PreviewModeProps {
   previewMode?: boolean
-  /** Left out, the list has no Play on click switch. */
-  onPreviewModeChange?: (on: boolean) => void
 }
 
 interface PlayCellProps {
@@ -227,7 +225,7 @@ export function countOf(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
-interface SearchRowProps extends PreviewModeProps {
+interface SearchRowProps {
   value: string
   onChange: (value: string) => void
   /** What is searched and how many there are: "Search 79 sounds". */
@@ -242,19 +240,17 @@ interface SearchRowProps extends PreviewModeProps {
   info: string
   /** Return or Down in the field: the keys go to the list under it, on a row of what it shows. Left out, the two keys do nothing here. */
   onInto?: () => void
-  /** What ends the row, after Play on click: the plus of a list that has one here. */
+  /** What ends the row: the plus of a list that can be added to. */
   children?: ReactNode
 }
 
 /**
  * The search field that heads a list: a magnifier, the field, then once
  * something is typed how many rows it found and the cross that clears it.
- * At its end is the Play on click switch, a pair of headphones: its name is
- * its label, its tooltip and its info entry, and the field keeps the room.
  * Escape in the field clears it too, and Return or Down hands the keys to
- * the list.
+ * the list. What adds to the list stands at its end.
  */
-export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, info, onInto, previewMode = false, onPreviewModeChange, children }: SearchRowProps) {
+export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, info, onInto, children }: SearchRowProps) {
   const typed = value !== ''
   return (
     <div className="al-search shrink-0" role="search">
@@ -293,35 +289,43 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
           ...infoProps('Clear search', infoText('Empties the search, so the list shows everything again.', keysLine('Escape'))),
         }}
       />
-      {onPreviewModeChange && (
-        <button
-          type="button"
-          onClick={() => onPreviewModeChange(!previewMode)}
-          aria-pressed={previewMode}
-          aria-label="Play on click"
-          title={previewMode ? 'Play on click is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Play on click is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
-          className={`al-cell al-search__play ${previewMode ? 'al-cell--on' : ''}`}
-          data-testid="preview-mode"
-          data-view-switch=""
-          {...infoProps(
-            'Play on click',
-            infoText(
-              previewMode
-                ? 'Makes a click on a row play it as well as pick it. It is on now: turn it off to pick rows in silence. The play cell at the start of a row plays it either way.'
-                : 'Makes a click on a row play it as well as pick it. It is off now, so a click only picks, and the play cell at the start of a row still plays it.',
-              'One setting for samples, presets and chains, remembered in this browser.',
-            ),
-          )}
-        >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2.7 10V8a5.3 5.3 0 0 1 10.6 0v2" />
-            <rect x="2.2" y="9" width="2.6" height="4.4" rx="1.1" fill="currentColor" />
-            <rect x="11.2" y="9" width="2.6" height="4.4" rx="1.1" fill="currentColor" />
-          </svg>
-        </button>
-      )}
       {children}
     </div>
+  )
+}
+
+/**
+ * The Play on click switch, a pair of headphones: its name is its label, its
+ * tooltip and its info entry. One setting for every list, so it stands once,
+ * at the foot of the pane beside how loud its rows are heard.
+ */
+export function PlayOnClickCell({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!on)}
+      aria-pressed={on}
+      aria-label="Play on click"
+      title={on ? 'Play on click is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Play on click is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
+      className={`al-cell ${on ? 'al-cell--on' : ''}`}
+      data-testid="preview-mode"
+      data-view-switch=""
+      {...infoProps(
+        'Play on click',
+        infoText(
+          on
+            ? 'Makes a click on a row play it as well as pick it. It is on now: turn it off to pick rows in silence. The play cell at the start of a row plays it either way.'
+            : 'Makes a click on a row play it as well as pick it. It is off now, so a click only picks, and the play cell at the start of a row still plays it.',
+          'One setting for samples, presets, chains and effects, remembered in this browser.',
+        ),
+      )}
+    >
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2.7 10V8a5.3 5.3 0 0 1 10.6 0v2" />
+        <rect x="2.2" y="9" width="2.6" height="4.4" rx="1.1" fill="currentColor" />
+        <rect x="11.2" y="9" width="2.6" height="4.4" rx="1.1" fill="currentColor" />
+      </svg>
+    </button>
   )
 }
 
@@ -399,6 +403,8 @@ export interface ScopeChip {
   empty?: boolean
   /** The sign the context's chip is drawn by where there is no room for its words; left out, a stroke. */
   sign?: ScopeSign
+  /** It puts its rows first and hides none, so it is as quiet as All while it is on. */
+  leads?: boolean
 }
 
 /** What suits where things stand: a stroke for the piece's own, keys for the loaded instrument's, a target for the channel's. */
@@ -432,6 +438,9 @@ const SCOPE_SIGNS: Record<ScopeSign | 'recent' | 'starred', ReactNode> = {
   starred: <path d="M8 2.2L9.8 6L14 6.5L10.9 9.4L11.7 13.6L8 11.5L4.3 13.6L5.1 9.4L2 6.5L6.2 6Z" />,
 }
 
+/** The longest name a chip has the room to say beside the pack's field, in letters: a longer one is its sign there. */
+const SHORT_NAME = 11
+
 /** What a chip's state adds to what it is, for the info view: with how many rows it holds, which its sign has no room to say. */
 export function scopeStateInfo(on: boolean, count: number, dead: boolean): string {
   if (on) return `It is on: the list shows its ${countOf(count, 'row')}. One of them is on at a time.`
@@ -440,9 +449,10 @@ export function scopeStateInfo(on: boolean, count: number, dead: boolean): strin
 }
 
 /**
- * Which rows a list shows, one choice in one joined row. Beside the pack's
- * field there is no room for four names, so all but All are drawn as a sign;
- * the name and the count stay in the page for a screen reader, in the
+ * Which rows a list shows, one choice in one joined row: All, then what suits
+ * where things stand, then the lately used and the starred. Beside the pack's
+ * field there is room for a short name or two, and the rest are drawn as a
+ * sign; the name and the count stay in the page for a screen reader, in the
  * tooltip and in the info view. With the row to themselves they are written out.
  */
 export function ScopeChips({ chips, value, onChange, label, testId, words = false }: ScopeChipsProps) {
@@ -454,7 +464,7 @@ export function ScopeChips({ chips, value, onChange, label, testId, words = fals
       data-testid={testId}
       className="al-scopes"
       data-words={words ? '' : undefined}
-      options={chips.map(({ id, label: name, count, title, empty, sign }) => {
+      options={chips.map(({ id, label: name, count, title, empty, sign, leads }) => {
         const dead = empty ?? count === 0
         return {
           value: id,
@@ -474,7 +484,8 @@ export function ScopeChips({ chips, value, onChange, label, testId, words = fals
           disabled: value !== id && dead,
           props: {
             title: id === 'all' ? title : `${name}: ${countOf(count, 'row')}. ${title}`,
-            'data-neutral': id === 'all' ? '' : undefined,
+            'data-neutral': id === 'all' || leads ? '' : undefined,
+            'data-says': id === 'context' && name.length <= SHORT_NAME ? '' : undefined,
             'data-testid': `${testId}-${id}`,
             ...infoProps(name, infoText(/[.!?]$/.test(title) ? title : `${title}.`, scopeStateInfo(value === id, count, dead))),
           },
@@ -709,6 +720,83 @@ export function ListFooter({
     <div className="al-list-foot" data-testid={testId} {...press} {...infoProps(infoTitle, info)}>
       {children}
     </div>
+  )
+}
+
+interface EmptyListProps {
+  /** What is so, in a sentence. */
+  says: string
+  /** The one thing to do about it: what its button says and what it does. Left out, the sentence says how. */
+  way?: { does: string; info: string; act: () => void }
+  /** What the info view calls it, and says of it. */
+  title: string
+  info: string
+  testId?: string
+}
+
+/** What stands in a list with no row in it: what is so, and the one thing to do about it. */
+export function EmptyList({ says, way, title, info, testId }: EmptyListProps) {
+  return (
+    <div className="al-list__empty" data-testid={testId} {...infoProps(title, info)}>
+      <p className="al-list__line">{says}</p>
+      {way && (
+        <button type="button" onClick={way.act} className="al-cell" data-testid="empty-list-way" {...infoProps(way.does, way.info)}>
+          {way.does}
+        </button>
+      )}
+    </div>
+  )
+}
+
+interface NothingFoundProps {
+  plural: string
+  /** What is typed in the search, or nothing. */
+  typed: string
+  /** A scope, a kind or a group is on beside the search. */
+  narrowed: boolean
+  /** The row under it already offers what the search found elsewhere (`MoreRow`). */
+  offered?: boolean
+  scope: ListScope
+  /** What puts a row under Recent: "picked", "loaded". */
+  lately: string
+  onAll: () => void
+  onClear: () => void
+}
+
+/**
+ * The same for a list that has rows and shows none of them: what was looked
+ * for, and the way back to more. A search under a scope or a kind is let out
+ * of those first and keeps its words; one over the whole list is emptied.
+ */
+export function NothingFound({ plural, typed, narrowed, offered = false, scope, lately, onAll, onClear }: NothingFoundProps) {
+  const showAll = { does: 'Show all', info: `Switches to All and to every kind, so the list shows every one of the ${plural}.`, act: onAll }
+  if (typed === '') {
+    if (scope === 'starred') return <EmptyList says="Nothing starred yet. The star at the end of a row puts it here." way={showAll} title="Nothing starred" info={`None of the ${plural} has a star yet. The star at the end of a row puts it here.`} />
+    if (scope === 'recent') return <EmptyList says={`Nothing ${lately} lately.`} way={showAll} title="Nothing recent" info={`None of the ${plural} has been ${lately} lately. All shows every one.`} />
+    return <EmptyList says={`No ${plural} of this kind here.`} way={showAll} title="No match" info={`None of the ${plural} is of the kind that is on, under the scope that is on. All shows every one.`} />
+  }
+  return (
+    <EmptyList
+      says={narrowed ? `No “${typed}” among these ${plural}.` : `No “${typed}” in the ${plural}.`}
+      way={
+        offered
+          ? undefined
+          : narrowed
+            ? { does: 'Search them all', info: `Looks for the same words in every one of the ${plural}: the scope and the kind that are on are let go.`, act: onAll }
+            : { does: 'Clear the search', info: 'Empties the search, so the list shows everything again.', act: onClear }
+      }
+      title="No match"
+      info={`None of the ${plural} has every word of the search${narrowed ? ', under the scope and the kind that are on' : ''}.`}
+    />
+  )
+}
+
+/** What the pack is that the list is narrowed to, over its first row: it is read once and goes up with the rows. */
+export function PackLead({ name, description, testId }: { name: string; description: string; testId: string }) {
+  return (
+    <p className="al-list__lead" data-testid={testId} {...infoProps(name, `What this pack is: ${description}`)}>
+      {description}
+    </p>
   )
 }
 

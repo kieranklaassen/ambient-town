@@ -859,7 +859,7 @@ export const sessionTools: AgentTool[] = [
       browserMode: choice('What the browser lists: the sounds to paint with, the instrument presets, the effect chains, every effect with its own presets under it, or the visuals of the piece and the styles to add.', ['samples', 'presets', 'chains', 'effects', 'visuals']),
       browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local', 'takes']),
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
-      previewMode: boolean('The browser\'s Play on click switch, beside the search: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
+      previewMode: boolean('The browser\'s Play on click switch, at its foot: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
       previewVolumeDb: number('The preview volume, in dB: the fader at the foot of the browser. 0 is a preview as loud as it was made, lower is quieter, and at the bottom (-60) previews are silent. It turns previews up and down, never the piece. The person\'s own setting, kept across visits and not saved with a piece.', { minimum: PREVIEW_VOLUME_MIN_DB, maximum: PREVIEW_VOLUME_MAX_DB }),
       deviceRows: integer('Height in cells of the view the bottom bar shows (after stripView, when both are given).', { minimum: 2, maximum: 40 }),
       stripView: choice('What the bottom bar shows: one channel\'s chain, the mix, or the perform deck.', STRIP_VIEWS),
