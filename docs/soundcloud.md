@@ -37,11 +37,11 @@ Both are made in the page from the piece, so they work with no server and no Sou
 
 - **Title, Description, Tags** start as text written from facts about the piece: its key and chords, the instrument and preset, the sounds on the field and their strokes, its length, passes and seed (`app/frontend/pages/live/soundcloud/track-text.ts`). Once the piece is exported, the passes the text counts are the exported file's. Every field is yours to edit, and a field you typed in is left alone when the piece changes.
 - **Draft** asks the model the agent uses (with your account's own API key, or else `ANTHROPIC_API_KEY`) for better text from the same facts. It replaces every field, yours included, because you pressed it. Without a key, or when the model fails, the text stays and the panel says so. A draft stands for the piece it was written for: change the piece and the fields you have not typed in follow the facts again. A line under the fields says who wrote the text.
-- **The cover** is drawn in code from the piece (`cover-art.ts`): its strokes where they sit in time and in the room, in the colours of the current theme, with the title on it. The same piece gives the same cover. **Style**, **Ground** and **Texture** choose how it is drawn ([below](#the-covers-style-ground-and-texture)), **Another** draws a different one in the same style, and **Download cover** saves it as a 1400 px JPEG. **Copy** puts the text on the clipboard.
+- **The cover** is drawn in code from the piece (`cover-art.ts`): its strokes where they sit in time and in the room, in the colours of the current theme, with the title on it. The same piece gives the same cover. **Style**, **Ground** and **Texture** choose how it is drawn ([below](#the-covers-style-ground-and-texture)), **Another cover** draws a different one in the same style, and **Download cover** saves it as a 1400 px JPEG. **Copy** puts the text on the clipboard.
 
 ## The cover's style, ground and texture
 
-Three choices stand by the cover, each on its own, so any style goes on any ground under any texture: 8 × 4 × 4 covers of one piece, and Another draws more of each. The first of each is the cover every piece had before there was a choice, and it is drawn exactly as it was.
+Three choices stand by the cover, each on its own, so any style goes on any ground under any texture: 8 × 4 × 4 covers of one piece, and Another cover draws more of each. The first of each is the cover every piece had before there was a choice, and it is drawn exactly as it was.
 
 | Style | How the piece is drawn |
 | --- | --- |
@@ -51,13 +51,13 @@ Three choices stand by the cover, each on its own, so any style goes on any grou
 | **Rings** | The loop is a circle: time goes round clockwise from the top, the front of the room is the rim and the back wall the middle. A sound that rings past the end of the loop carries on over its start. |
 | **Ridges** | A line for each depth of the room, front to back. Where a sound plays at that depth the line lifts into a ridge, in the colour of the sound that lifts it most, all its strokes there counted together. |
 | **Stream** | One band across the square with a layer for each sound, as thick at each moment as the piece is full there, and a thread where it is silent. |
-| **Dots** | A screen of dots, each as large as the piece is loud at its place and in the colour of the loudest sound there, all its strokes counted together. Another turns the screen and changes its pitch. |
+| **Dots** | A screen of dots, each as large as the piece is loud at its place and in the colour of the loudest sound there, all its strokes counted together. Another cover turns the screen and changes its pitch. |
 | **Threads** | Each stroke is a bundle of fine lines, tied where it comes in and where it has rung out; a louder stroke has more of them. |
 
 | Ground | What is behind it |
 | --- | --- |
 | **Plain** | The field's own colour, flat. |
-| **Fade** | A gradient across the square from the colour of the piece's leading sound to that of its second. It runs one of eight ways, the first of them the piece's own, and every Another turns it three ways on. |
+| **Fade** | A gradient across the square from the colour of the piece's leading sound to that of its second. It runs one of eight ways, the first of them the piece's own, and every press of Another cover turns it three ways on. |
 | **Mesh** | Pools of the piece's leading colours, up to three, each lying where its sound sits on the field. |
 | **Glow** | Lit from where the piece is heaviest, in the colour of its leading sound, falling off toward the edges. |
 
@@ -83,7 +83,7 @@ The cover with nothing chosen is frozen in the suite (`cover-art.test.ts`, "the 
 
 What was checked, on 10 October 2026, and what was not:
 
-- **Drawn in headless Chromium** (the page's own module, at 400 px and at the two sizes that go up): every style on two pieces, a sparse one and a dense one of fourteen strokes, in the graphite and the paper theme; the four grounds in graphite, dusk and sand; the four textures; a piece of one stroke and a piece of chords only; tape and paper on each ground, and a fade through four presses of Another. The one who looked at them was the session that wrote them.
+- **Drawn in headless Chromium** (the page's own module, at 400 px and at the two sizes that go up): every style on two pieces, a sparse one and a dense one of fourteen strokes, in the graphite and the paper theme; the four grounds in graphite, dusk and sand; the four textures; a piece of one stroke and a piece of chords only; tape and paper on each ground, and a fade through four presses of Another cover. The one who looked at them was the session that wrote them.
 - **Measured there**: the largest cover as a JPEG at the first quality was 561 KB of the 2 MB it may be (Grains and Dots under Film), and the largest small cover 55 KB of 200 KB, over all 8 styles × 4 textures on a plain and a mesh ground in two themes. A painting of the 1400 px file took 20 to 595 ms (Haze on a mesh is the slow one: many soft pools), and one at 320 px 3 to 52 ms. That canvas is painted in software; a screen's is quicker. With Grains remembered and thirty strokes on the field, a stroke dragged with the panel shut built no cover in the built app (it built eighteen, 3 to 15 ms each, before the cover was made to wait until it is asked for).
 - **On the Publish page there**, 1440 wide and 390 wide: every cell pressed, each on the 20 px grid with nothing cut off; the tool and the cells agreed; a reload opened on the choice; Download cover saved the file.
 - **Not checked**: by a person's eye, which is the one that counts for a picture; Safari and Firefox, whose canvases blur and grade a little differently; a real phone; the desktop app; a cover on SoundCloud's own page or the Square's, at their sizes; how film's grain looks after SoundCloud has compressed the picture again.
@@ -94,7 +94,7 @@ There is one way a piece becomes a file, and it comes first: the Export page of 
 
 - **Export the piece** as the Export page is set: its format, its shape, its passes and its fades. The files are saved to your downloads and stay in the panel, each with **Play** and **Save**. The same rows stand at the top of the Publish page, under "Exported".
 - **What goes up is one of those files**, exactly as it was exported, measured and played back. An export of one file sends that one. Where the export wrote a WAV and an MP3, the WAV goes, and the cells **WAV** and **MP3** beside the file's name choose between them; the choice holds for later exports while the page stays open. The line there has the file's name, its length and its size.
-- **With no export**, Upload is off and says "Export the piece first.", and the top of the page says so at more length. The cover and the text work all the same.
+- **With no export**, Upload is off and says "Export the piece first.", and the top of the page says so, with a button that goes to Export. The cover and the text work all the same.
 - **While an export renders**, Upload waits for it: the files of the export before it are about to be replaced, so none of them is sent meanwhile. The top of the page shows how far the export is.
 - **The file is the piece as it was exported.** A stroke painted since is not in it: export again to send the piece as it now stands. Another piece taking the field (New, or a session opened) forgets the export, and so does a reload, so the piece is exported again before it is sent.
 

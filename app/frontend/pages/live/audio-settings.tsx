@@ -330,6 +330,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
           options={BUFFER_CHOICES.map((buffer) => ({
             value: buffer,
             label: bufferLabel(buffer),
+            neutral: buffer === 'min',
             testId: `audio-buffer-${buffer}`,
             info: infoProps(buffer === 'min' ? 'Smallest buffer' : `Buffer ${buffer}`, bufferInfo(buffer, audio)),
           }))}

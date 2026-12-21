@@ -387,6 +387,40 @@
   padding-inline: 12px;
 }
 
+/* What the press will make stands beside it: how long it is, and under that what kind of file. */
+.workstation-shell.sg-grid .al-panel__makes {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The file an export writes, drawn: its start, its passes, its end ---- */
+
+.workstation-shell.sg-grid .al-outline {
+  margin-block: 16px 0;
+}
+
+.workstation-shell.sg-grid .al-outline > svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 24px;
+  overflow: hidden;
+  fill: color-mix(in srgb, var(--al-accent-fill) 55%, transparent);
+}
+
+.workstation-shell.sg-grid .al-outline .al-outline__after {
+  opacity: 0.4;
+}
+
+/* Between two passes the panel's ground shows through. */
+.workstation-shell.sg-grid .al-outline line {
+  stroke: var(--pro-raised);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
 /* ---- What is typed in and chosen from ---- */
 
 .workstation-shell.sg-grid :is(.al-panel, .al-parts) .al-field {
@@ -830,33 +864,25 @@
 /*
   ---- Settings: its places down the left, and one of them at the right ----
 
-  The window keeps its size from place to place, so nothing jumps, and what
-  does not fit scrolls under the place's name.
+  The window is as tall as what the place holds. It hangs from one line, so
+  the places stand still while the foot moves, and the place that shows is
+  said once, by its row. What does not fit scrolls under the window's name.
 */
 .workstation-shell.sg-grid .al-settings {
   display: grid;
-  grid-template: 56px minmax(0, 1fr) / 180px minmax(0, 1fr);
-  inline-size: min(760px, calc(100% - 16px));
-  block-size: min(560px, calc(100% - 16px));
+  grid-template: 48px minmax(0, auto) / 132px minmax(0, 1fr);
+  inline-size: min(712px, calc(100% - 16px));
+  block-size: fit-content;
+  max-block-size: min(640px, calc(100% - 16px));
+  margin-block: max(8px, 12vh) auto;
   padding: 0;
   overflow: hidden;
 }
 
-.workstation-shell.sg-grid .al-settings__name {
-  grid-area: 1 / 1;
-  padding-inline: 16px 8px;
-  background: var(--pro-panel);
-  color: var(--pro-muted);
-  font-size: var(--pro-label-size);
-  font-weight: 500;
-  line-height: 56px;
-}
-
 .workstation-shell.sg-grid .al-settings__places {
   grid-area: 2 / 1;
-  padding: 0 8px 8px;
+  padding: 4px 0 16px 8px;
   overflow-y: auto;
-  background: var(--pro-panel);
 }
 
 .workstation-shell.sg-grid .al-settings__place {
@@ -875,18 +901,17 @@
 }
 
 .workstation-shell.sg-grid .al-settings__place[aria-selected='true'] {
-  border-radius: 0;
-  box-shadow: inset 2px 0 0 var(--pro-accent);
+  background: var(--al-press);
   color: var(--pro-text);
   font-weight: 500;
 }
 
 .workstation-shell.sg-grid .al-settings__head {
-  grid-area: 1 / 2;
+  grid-area: 1 / 1 / auto / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline: 24px 16px;
+  padding-inline: 16px;
 }
 
 .workstation-shell.sg-grid .al-settings__head > .al-panel__title {
@@ -895,7 +920,7 @@
 
 .workstation-shell.sg-grid .al-settings__page {
   grid-area: 2 / 2;
-  padding: 4px 24px 24px;
+  padding: 2px 16px 20px 24px;
   overflow-y: auto;
 }
 
@@ -912,6 +937,7 @@
   justify-content: space-between;
   padding-block: 8px 4px;
 }
+  background: var(--pro-quiet-over);
 
 .workstation-shell.sg-grid .al-scheme {
   color: var(--pro-muted);
@@ -942,6 +968,11 @@
 
 .workstation-shell.sg-grid .al-scheme:hover > .al-scheme__page {
   box-shadow: 0 0 0 1px var(--pro-edge);
+}
+
+/* What is pressed by itself under the rows stands where their controls do. */
+.workstation-shell.sg-grid .al-settings__page .al-panel__actions {
+  justify-content: flex-end;
 }
 
 /* The ring stands off the picture, so it is seen round a picture of any colour. */
@@ -1452,11 +1483,8 @@
 @media (max-width: 640px) {
   /* The places go across, so a row of a place has the whole width of the window. */
   .workstation-shell.sg-grid .al-settings {
-    grid-template: 48px auto minmax(0, 1fr) / minmax(0, 1fr);
-  }
-
-  .workstation-shell.sg-grid .al-settings__name {
-    display: none;
+    grid-template: 48px auto minmax(0, auto) / minmax(0, 1fr);
+    margin-block: 8px auto;
   }
 
   .workstation-shell.sg-grid .al-settings__head {
@@ -1544,6 +1572,8 @@
   .workstation-shell.sg-grid .al-window__foot > .al-window__set > span:first-child {
     min-inline-size: 48px;
   }
+    border-radius: 0;
+    background: none;
 
   .workstation-shell.sg-grid .al-window__foot > .al-window__set > .al-panel__figure,
   .workstation-shell.sg-grid .al-window__foot > .al-window__set > .lm-dropdown {

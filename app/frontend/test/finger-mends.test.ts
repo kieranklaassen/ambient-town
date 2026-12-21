@@ -122,7 +122,7 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(finger).toMatch(/ \.al-panel__line,\s+\S+ \.al-settings__place,[^{]*\{\s*min-block-size: 40px;/)
     expect(finger).toMatch(/\.al-field:not\(\.al-field--lines\) \{\s*block-size: 40px;/)
     expect(finger).toMatch(/\.al-panel__close \{\s*inline-size: 40px;\s*block-size: 40px;/)
-    expect(panels).toMatch(/\.al-settings \{[^}]*block-size: min\(560px, calc\(100% - 16px\)\);/)
+    expect(panels).toMatch(/\.al-settings \{[^}]*max-block-size: min\(640px, calc\(100% - 16px\)\);/)
   })
 
   it('says what Sing listens for between Stop and Keep in a narrow panel, so that switching it on moves nothing', () => {

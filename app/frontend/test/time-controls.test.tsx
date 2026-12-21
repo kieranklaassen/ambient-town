@@ -532,9 +532,10 @@ describe('The Time rows of the settings', () => {
     expect(screen.getByTestId('time-base-bpm').className).not.toContain('al-panel__option--on')
     for (const id of BY_TEMPO_ROWS) expect(screen.queryByTestId(id), id).toBeNull()
     const note = screen.getByTestId('time-note').textContent
-    expect(note).toContain('The page says seconds and draws no grid.')
+    expect(note).toContain('In seconds, with no grid.')
     expect(note).toContain('The tempo underneath is 98.5 bpm')
-    expect(note).toContain('typed as "tempo 96"')
+    // How to set it all the same is a thing to look up.
+    expect(infoOf('time-note')?.text).toContain('typed as "tempo 96"')
   })
 
   it('read by BPM: BPM picked, and the tempo, the signature and the grid each on a row', () => {

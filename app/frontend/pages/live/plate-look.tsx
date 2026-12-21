@@ -90,6 +90,7 @@ export default function PlateLookSwitch({ look, onLookChange, drawn = look }: Pl
               value: entry.look,
               label: entry.label,
               disabled: off,
+              neutral: entry.look === 'studio',
               testId: `plate-look-${entry.look}`,
               info: infoProps(
                 entry.label,

@@ -399,14 +399,16 @@ export function timeNote(cellsAt?: TimeCellsPlace): string {
 export function TimeRows({ time }: { time: PieceTimeControls }) {
   const byTempo = time.by === 'bpm'
   const note = (
-    <PanelStatus data-testid="time-note">
-      {byTempo ? (
-        timeNote(time.cellsAt)
-      ) : (
-        <>
-          The page says seconds and draws no grid. The tempo underneath is {bpmLabel(time.bpm)} bpm: Find sets it, typed as "tempo 96". BPM puts the tempo, a time signature and a grid on the page.
-        </>
+    <PanelStatus
+      data-testid="time-note"
+      {...infoProps(
+        byTempo ? 'Read by BPM' : 'Read by time',
+        byTempo
+          ? 'Where else on this screen the tempo, the signature, the grid and the click are.'
+          : 'The page says seconds and draws no grid. The tempo underneath is what a sound that keeps time is played at: Find sets it, typed as "tempo 96". BPM puts the tempo, a time signature and a grid on the page.',
       )}
+    >
+      {byTempo ? timeNote(time.cellsAt) : `In seconds, with no grid. The tempo underneath is ${bpmLabel(time.bpm)} bpm.`}
     </PanelStatus>
   )
   return (
@@ -426,6 +428,7 @@ export function TimeRows({ time }: { time: PieceTimeControls }) {
             options={(['time', 'bpm'] as const).map((by) => ({
               value: by,
               label: TIME_BASE_NAME[by],
+              neutral: by === 'time',
               testId: `time-base-${by}`,
               info: infoProps(`${TIME_BASE_NAME[by]} based`, timeBaseInfo(by, time.cellsAt)),
             }))}

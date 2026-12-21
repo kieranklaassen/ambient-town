@@ -24,6 +24,7 @@ import {
   type ExportResult,
 } from './export-file'
 import type { ExportPhase, ExportProgress } from './export-job'
+import ExportOutlinePicture from './export-outline'
 import {
   EXPORT_FADE_INS,
   EXPORT_FORMATS,
@@ -88,8 +89,7 @@ const PAGES: readonly { page: ExportPage; label: string; info: string }[] = [
 ]
 
 /** What the Publish page says at its top while there is no exported file to send. */
-export const EXPORT_FIRST =
-  'Nothing is exported yet. Export the piece first, under Export: set how many passes it plays and how it ends, and hear the file. What is uploaded or published from here is that file.'
+export const EXPORT_FIRST = 'Nothing is exported yet. What is sent from here is the exported file.'
 
 const PHASE_WORDS: Record<ExportPhase, string> = {
   rendering: 'Rendering',
@@ -142,9 +142,21 @@ export function shapeLine(
   if (comesRoundAt(passes, comesRound)) {
     return 'Plays through once for the tails, then writes. The sounds are back together at the end, so the file repeats as the piece does.'
   }
-  const meet =
-    comesRound === null ? 'They do not meet within an export.' : `They meet after ${comesRound} passes.`
-  return `Repeats without a gap, but with Repeats set to a time or Never the sounds are apart at the end, so the piece starts over there. ${meet}`
+  return `Repeats without a gap, but with Repeats set to a time or Never the sounds are apart at the end, so the piece starts over there. ${meetLine(comesRound)}`
+}
+
+/** After how many passes sounds that go round at their own lengths are together again. */
+function meetLine(comesRound: number | null): string {
+  return comesRound === null ? 'They do not meet within an export.' : `They meet after ${comesRound} passes.`
+}
+
+/** What a loop says on the panel itself: only that it will not repeat as the piece does, which is heard at its end and not before. */
+export function apartLine(
+  settings: Pick<ExportSettings, 'shape' | 'passes'>,
+  comesRound?: number | null,
+): string | null {
+  if (settings.shape !== 'loop' || comesRound === undefined || comesRoundAt(settings.passes, comesRound)) return null
+  return `The sounds are apart where the file ends. ${meetLine(comesRound)}`
 }
 
 /** How long the file will be: its passes, and on top of them a one shot's tail or a fade-out's fade. */
@@ -411,7 +423,14 @@ export default function ExportPanel({
   }, [fieldsGone])
   // A loop starts where its end leaves off: the choice is kept for the other shapes.
   const fadesIn = fadeInFor(settings) !== 'off'
-  const fadeInNote = fadeInLine(settings)
+  const apart = apartLine(settings, comesRound)
+  // What the file will be, in words: the name of its picture and its entry in the info view.
+  const outlineWords = [
+    shapeLine(settings.shape, settings.passes, comesRound, settings.fadeSec),
+    settings.shape === 'loop' ? null : fadeInLine(settings),
+  ]
+    .filter((line) => line !== null)
+    .join(' ')
   // Forty, or fewer when the piece is long: an export is one buffer in memory.
   const mostPasses = maxExportPasses()
   const percent = Math.round((progress?.fraction ?? 0) * 100)
@@ -571,17 +590,28 @@ export default function ExportPanel({
               {files}
             </PanelGroup>
           ) : publishNeedsExport ? (
-            <PanelStatus data-testid="publish-export-first">{EXPORT_FIRST}</PanelStatus>
+            <PanelGroup>
+              <PanelStatus data-testid="publish-export-first">{EXPORT_FIRST}</PanelStatus>
+              <PanelActionRow>
+                <PanelAction
+                  onClick={() => onPageChange?.('export')}
+                  data-testid="publish-go-export"
+                  {...infoProps(
+                    'Export first',
+                    'Turns the panel to Export, where the piece becomes a file: set how many passes it plays and how it ends, export it, and hear it. Then come back here to send it on.',
+                  )}
+                >
+                  Go to Export
+                </PanelAction>
+              </PanelActionRow>
+            </PanelGroup>
           ) : null}
           {publish}
         </>
       ) : (
         <>
           <PanelGroup>
-            <PanelRow
-              label="Format"
-              note={<span data-testid="export-format-line">{formatLine(settings.format, sampleRate)}</span>}
-            >
+            <PanelRow label="Format">
               <PanelChoice
                 aria-label="Format"
                 value={settings.format}
@@ -591,6 +621,7 @@ export default function ExportPanel({
                   value,
                   label,
                   testId: `export-format-${value}`,
+                  neutral: value === 'wav',
                   info: infoProps(
                     label,
                     value === 'wav'
@@ -612,15 +643,13 @@ export default function ExportPanel({
                   value,
                   label,
                   testId: `export-shape-${value}`,
+                  neutral: value === 'one-shot',
                   info: infoProps(label, shapeInfo(value)),
                 }))}
               />
             </PanelRow>
-            <PanelStatus data-testid="export-shape-line">
-              {shapeLine(settings.shape, settings.passes, comesRound, settings.fadeSec)}
-            </PanelStatus>
             {settings.shape === 'fade-out' && (
-              <PanelRow label="Fade" note="In seconds">
+              <PanelRow label="Seconds of fade">
                 <PanelStepper
                   aria-label="Fade"
                   less={{
@@ -656,7 +685,14 @@ export default function ExportPanel({
                 </PanelStepper>
               </PanelRow>
             )}
-            <PanelRow label="Fade in">
+            <PanelRow
+              label="Fade in"
+              note={
+                settings.shape === 'loop' && settings.fadeIn !== 'off' ? (
+                  <span data-testid="export-fade-in-line">Not in a loop</span>
+                ) : undefined
+              }
+            >
               <PanelChoice
                 aria-label="Fade in"
                 value={settings.fadeIn}
@@ -677,7 +713,7 @@ export default function ExportPanel({
               />
             </PanelRow>
             {fadesIn && (
-              <PanelRow label="All there after" note="In seconds">
+              <PanelRow label="Seconds to come in">
                 <PanelStepper
                   aria-label="Seconds to come in"
                   less={{
@@ -713,8 +749,7 @@ export default function ExportPanel({
                 </PanelStepper>
               </PanelRow>
             )}
-            {fadeInNote && <PanelStatus data-testid="export-fade-in-line">{fadeInNote}</PanelStatus>}
-            <PanelRow label="Passes" note={<span data-testid="export-length-line">{lengthLine(settings)}</span>}>
+            <PanelRow label="Passes">
               {typeof comesRound === 'number' && settings.passes !== comesRound && (
                 <PanelAction
                   disabled={exporting}
@@ -762,7 +797,10 @@ export default function ExportPanel({
                 })}
               </PanelStepper>
             </PanelRow>
+            {apart && <PanelStatus data-testid="export-apart">{apart}</PanelStatus>}
           </PanelGroup>
+
+          <ExportOutlinePicture settings={settings} words={outlineWords} />
 
           {progress ? (
             <PanelProgress
@@ -796,6 +834,12 @@ export default function ExportPanel({
               >
                 {kinds.length === 2 ? 'Export WAV and MP3' : `Export ${kinds[0].toUpperCase()}`}
               </PanelAction>
+              <div className="al-panel__makes">
+                <span data-testid="export-length-line">{lengthLine(settings)}</span>
+                <span className="al-panel__note" data-testid="export-format-line">
+                  {formatLine(settings.format, sampleRate)}
+                </span>
+              </div>
             </PanelFoot>
           )}
 

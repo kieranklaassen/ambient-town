@@ -172,7 +172,7 @@ describe('the sheet of the panels', () => {
   it('keeps a window and the settings inside the screen, scrolling inside themselves', () => {
     const of = (name: string) => rules.find(({ selector }) => selector === `.workstation-shell.sg-grid ${name}`)!.body
     expect(of('.al-window')).toMatch(/max-block-size: 100%;\s*overflow-y: auto;/)
-    expect(of('.al-settings')).toContain('inline-size: min(760px, calc(100% - 16px));')
+    expect(of('.al-settings')).toContain('inline-size: min(712px, calc(100% - 16px));')
     expect(of('.al-settings__page')).toContain('overflow-y: auto;')
   })
 })
