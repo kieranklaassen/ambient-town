@@ -33,7 +33,6 @@ import type { SoundLook } from '@/audio/sound-look'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { SAVE_DELAY_MS, readStoredArrangement, storeArrangement } from '@/pages/live/arrangement-storage'
-import { leaveMenuPartsOpen } from '@/pages/live/context-menu'
 import Live from '@/pages/live/index'
 import { DEFAULT_CHORD_PASSES, chordChoices, chordsLine, strokeAudioIds } from '@/pages/live/stroke-chords'
 import { stayOf } from '@/pages/live/stroke-passes'
@@ -61,8 +60,9 @@ import { Station } from '@/station/station'
 import { STATION_CHOICE_KEY, STATION_PAGE_KEY } from '@/station/station-storage'
 import { createTestLine, type TestLine } from '@/station/testing'
 
-// The menu's parts, as a person leaves them who has opened each of them once.
-beforeEach(() => leaveMenuPartsOpen(['chords', 'way', 'randomize', 'passes']))
+import { openEveryStrokeMenuPart } from './stroke-menu-parts'
+
+beforeEach(openEveryStrokeMenuPart)
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/take-recorder-processor?worker&url', () => ({ default: '/take-recorder-processor.js' }))

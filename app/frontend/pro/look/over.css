@@ -1165,8 +1165,7 @@
   ---- The LFO of a knob ----
 
   A panel of the pickers' ground: its name, the shapes as one row of choices,
-  a row each for how fast and how far, and the way to take it off. The heights
-  are the ones the component places the panel by.
+  a row each for how fast and how far, and the way to take it off.
 */
 .workstation-shell.sg-grid .al-lfo > .al-channel-panel__head {
   display: flex;

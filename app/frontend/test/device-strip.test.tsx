@@ -58,7 +58,7 @@ import DeviceStrip, {
 } from '@/pages/live/device-strip'
 import { CARRY_HOLD_MS } from '@/pages/live/channel-carry'
 import { mergeOps } from '@/pages/live/channel-merge'
-import { chainText } from '@/pages/live/channel-panels'
+import { HEAD_PX, NOTE_PX, ROW_PX, chainText } from '@/pages/live/channel-panels'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import { DEFAULT_MASTER_SETTINGS } from '@/pages/live/master-controls'
@@ -4038,6 +4038,19 @@ describe('The mix', () => {
       expect(chainText(['Chorus', 'Tape echo'])).toBe('Chorus, Tape echo')
       expect(chainText(['Chorus', 'Tape echo', 'Hall'])).toBe('Chorus, Tape echo +1')
       expect(chainText(['Chorus', 'Tape echo', 'Hall', 'EQ'])).toBe('Chorus, Tape echo +2')
+    })
+
+    it('draws the parts of its panels as high as it places a panel by', () => {
+      const rule = (selectors: string) => {
+        const at = BAR_CSS.indexOf(`\n${selectors} {`)
+        expect(at, selectors).toBeGreaterThan(0)
+        return BAR_CSS.slice(at, BAR_CSS.indexOf('}', at))
+      }
+      const shell = '.workstation-shell.sg-grid'
+      expect(rule(`${shell} .al-channel-panel__head`)).toContain(`flex: 0 0 ${HEAD_PX}px;`)
+      expect(rule(`${shell} .al-channel-panel__note`)).toContain(`flex: 0 0 ${NOTE_PX}px;`)
+      const rows = rule(`${shell} .al-channel-panel > .al-channel-panel__row,\n${shell} .al-channel-panel > .al-pick__action`)
+      expect(rows).toContain(`flex: 0 0 ${ROW_PX}px;`)
     })
 
     it('asks which chain to keep when both have effects, with the channel that stays as the row in hand', async () => {

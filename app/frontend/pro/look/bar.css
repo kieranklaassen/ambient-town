@@ -2028,8 +2028,7 @@
 
   The question a merge asks when both channels have effects, and the list of
   sounds a merged channel carries. A head that names it, then rows to press;
-  the row the keys are on wears the ring. The heights are the ones the
-  component places the panel by.
+  the row the keys are on wears the ring.
 */
 .workstation-shell.sg-grid .al-channel-panel:focus {
   outline: 0;

@@ -17,7 +17,6 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, isFactorySampleId, type FactorySample, type VaryAmounts } from '@/audio/factory-sounds'
-import { leaveMenuPartsOpen } from '@/pages/live/context-menu'
 import { chordChoices, chordNameOf } from '@/pages/live/stroke-chords'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { cellLabel, cellLine, passCells, stayRefusal, withStay } from '@/pages/live/stroke-passes'
@@ -25,9 +24,9 @@ import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
+import { openEveryStrokeMenuPart } from './stroke-menu-parts'
 
-// The menu's parts, as a person leaves them who has opened each of them once.
-beforeEach(() => leaveMenuPartsOpen(['chords', 'way', 'randomize', 'passes']))
+beforeEach(openEveryStrokeMenuPart)
 
 afterEach(cleanup)
 

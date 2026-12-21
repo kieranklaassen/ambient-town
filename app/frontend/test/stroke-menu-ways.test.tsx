@@ -18,7 +18,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
-import { leaveMenuPartsOpen } from '@/pages/live/context-menu'
 import { chordChoices, withChords, type StrokeChords } from '@/pages/live/stroke-chords'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { cellLabel, keptPlays, passCells, withStay } from '@/pages/live/stroke-passes'
@@ -43,9 +42,9 @@ import {
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
+import { openEveryStrokeMenuPart } from './stroke-menu-parts'
 
-// The menu's parts, as a person leaves them who has opened each of them once.
-beforeEach(() => leaveMenuPartsOpen(['chords', 'way', 'randomize', 'passes']))
+beforeEach(openEveryStrokeMenuPart)
 
 const SEED = 7
 const SOUNDS: WaySounds = { seed: SEED }
