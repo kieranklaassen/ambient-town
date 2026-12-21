@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isTextEntryTarget, isTypingTarget, sliderOf, takesArrowKeys } from '@/pages/live/keymap'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
+import * as pro from '@/pro'
 import { Fader, Knob, Slider } from '@/pro'
 import { inHand, PRO_TAGS } from '@/pro/inner'
 
@@ -211,5 +212,6 @@ describe('a control of a number', () => {
     )
     await drawn()
     expect(['a', 'b', 'c'].map((id) => screen.getByTestId(id).tagName.toLowerCase()).toSorted()).toEqual([...PRO_TAGS].toSorted())
+    expect(Object.keys(pro)).toHaveLength(PRO_TAGS.length)
   })
 })

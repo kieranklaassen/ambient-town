@@ -6,7 +6,6 @@
 // that has the keyboard. The page's questions about "the control in hand" ask
 // that part.
 
-/** The tags of the library's elements that the page draws. A page that draws another one adds it here. */
 export const PRO_TAGS = ['pro-slider', 'pro-knob', 'pro-fader'] as const
 
 /** The same as a selector, for a list of what counts as a control. */

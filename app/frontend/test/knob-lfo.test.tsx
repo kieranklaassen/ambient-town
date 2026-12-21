@@ -23,9 +23,10 @@ import type { LiveEngine } from '@/audio/live-engine'
 import EffectChain from '@/pages/live/effect-picker'
 import { OtherKnobMenu } from '@/pages/live/knob-lfo-menu'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
+import { inHand } from '@/pro/inner'
 
 import { undescribedControls } from './info-coverage'
-import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
+import { drawn, handSets, sliderPart } from './pro-hand'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -424,12 +425,19 @@ describe('The LFO panel', () => {
   })
 
   it('reads a typed rate as it is written there: seconds for a cycle, or how many a second', async () => {
-    await opened()
+    const { live, id } = await opened()
     await drawn()
-    const rate = numberHost(screen.getByTestId('knob-lfo-rate')) as unknown as { parse: (text: string) => number }
-    expect(rate.parse('8 s')).toBe(0.125)
-    expect(rate.parse('8')).toBe(0.125)
-    expect(rate.parse('2 Hz')).toBe(2)
+    const host = screen.getByTestId('knob-lfo-rate')
+    for (const [typed, rateHz] of [['8 s', 0.125], ['2 Hz', 2]] as const) {
+      act(() => sliderPart(host).focus())
+      fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
+      await drawn()
+      const box = inHand(host.shadowRoot!.activeElement) as HTMLInputElement
+      box.value = typed
+      await act(async () => void fireEvent.keyDown(box, { key: 'Enter' }))
+      await drawn()
+      expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.rateHz, typed).toBeCloseTo(rateHz)
+    }
   })
 
   it('takes the keyboard back when a slider gives it up, so Escape still closes it', async () => {

@@ -375,7 +375,6 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
           unit="%"
           onGrab={() => control.beginGesture()}
           onMove={(value) => control.setGrain(value / 100)}
-          onDone={(value) => control.setGrain(value / 100)}
           onRelease={() => control.endGesture()}
           data-testid="visual-grain"
           {...infoProps('Grain', 'Film grain over the whole picture, whatever the visuals draw: at nothing the picture is clean.')}

@@ -18,9 +18,6 @@ export interface PreviewVolumeProps {
   onPreviewVolumeChange?: (db: number) => void
 }
 
-/** It runs as a level does, with more of its line near 0 dB, and is filled from silence up. */
-const AS_A_LEVEL: object = { taper: 'db', origin: PREVIEW_VOLUME_MIN_DB }
-
 const INFO =
   'How loud a row is heard before you use it, here and in the pickers. What is sounding follows it. Nothing in the piece changes.'
 const KEPT = 'Kept in this browser, not with a piece.'
@@ -58,7 +55,9 @@ export default function PreviewVolumeFader({ db, onChange, held = null }: Previe
         {!silent && <path d="M10.4 6Q11.6 8 10.4 10M12.4 4.4Q14.6 8 12.4 11.6" />}
       </svg>
       <Slider
-        {...AS_A_LEVEL}
+        // It runs as a level does, with more of its line near 0 dB, and is filled from silence up.
+        taper="db"
+        origin={PREVIEW_VOLUME_MIN_DB}
         bare
         label="Preview volume"
         value={at}
@@ -70,7 +69,6 @@ export default function PreviewVolumeFader({ db, onChange, held = null }: Previe
         format={previewVolumeText}
         disabled={held !== null}
         onMove={(next) => onChange(clampPreviewVolume(next))}
-        onDone={(next) => onChange(clampPreviewVolume(next))}
         data-testid="preview-volume-fader"
         {...infoProps('Preview volume', infoText(held ? '' : 'In dB: 0.0 is as loud as it was made, −∞ is silent. Double-click puts it back; the number can be typed.', info))}
       />

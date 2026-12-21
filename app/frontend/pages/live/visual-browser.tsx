@@ -287,7 +287,6 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
               step={1}
               unit="%"
               onMove={(value) => control.setBehind({ strength: value / 100 })}
-              onDone={(value) => control.setBehind({ strength: value / 100 })}
               data-testid="visual-behind-strength"
               {...infoProps('Strength', 'How strong the picture is behind the strokes. Faint, the strokes are read with no effort; at full it is the picture itself.')}
             />

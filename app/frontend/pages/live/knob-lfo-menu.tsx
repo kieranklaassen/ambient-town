@@ -58,6 +58,8 @@ function readsRates(slider: ProSlider | null) {
   if (slider) slider.parse = (text) => readKnobLfoRate(text, slider.value)
 }
 
+const depthText = (percent: number) => formatKnobLfoDepth(percent / 100)
+
 /** The names the panel's cells wear: a cell is narrow, and the info view says the rest. */
 const SHAPE_CELLS: Readonly<Record<KnobLfoShape, string>> = {
   sine: 'Sine',
@@ -517,7 +519,7 @@ function KnobLfoPanel({
           max={100}
           step={1}
           whole
-          format={(percent) => formatKnobLfoDepth(percent / 100)}
+          format={depthText}
           onGrab={dragStart}
           onMove={(percent) => change({ depth: percent / 100 }, 'depth')}
           onRelease={dragEnd}
