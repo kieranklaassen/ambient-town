@@ -30,9 +30,13 @@ interface NumberProps {
   min: number
   max: number
   step?: number
+  /** It stands at whole steps alone, with Shift too. */
+  whole?: boolean
   /** Where a double click puts it. */
   usual: number
   unit?: string
+  /** With the unit `pan`, the value at its far right: 1 for a pan from -1 to 1. It is written L 20, C, R 20 all the same. */
+  panRange?: number
   /** How the value is written, where the unit and the step do not say it. */
   format?: (value: number) => string
   disabled?: boolean
@@ -124,6 +128,8 @@ export function Knob({ ref, size, taper, hideLabel, hideValue, ...props }: KnobP
 export interface FaderProps extends NumberProps, DataProps {
   ref?: Ref<ProFader>
   taper?: 'linear' | 'db'
+  /** Its name is not drawn over it: whose it is is said beside it. A screen reader has it all the same. */
+  hideLabel?: boolean
   /** The numbers of its scale, such as `6 0 -6 -12`. */
   marks?: string
   /** Without its scale, where a strip is thin. */
@@ -139,9 +145,11 @@ export interface FaderProps extends NumberProps, DataProps {
 }
 
 /** A level: its cap runs along a line, with the scale and the meter beside it. */
-export function Fader({ ref, taper, marks, narrow, flat, limit, limitWhy, floor, meter, ...props }: FaderProps) {
+export function Fader({ ref, taper, hideLabel, marks, narrow, flat, limit, limitWhy, floor, meter, ...props }: FaderProps) {
+  // The library's fader draws the name it is given, and is called by `aria-label` where it is given none.
+  const name = hideLabel ? { label: '', 'aria-label': props.label } : {}
   return (
-    <pro-fader ref={ref} {...numberProps(props)} {...rest(props)} {...said({ taper, marks, narrow, flat, limit, limitWhy, floor, byStep: true })}>
+    <pro-fader ref={ref} {...numberProps(props)} {...name} {...rest(props)} {...said({ taper, marks, narrow, flat, limit, limitWhy, floor, byStep: true })}>
       {meter}
     </pro-fader>
   )

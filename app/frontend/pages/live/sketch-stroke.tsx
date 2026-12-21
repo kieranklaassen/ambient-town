@@ -12,12 +12,13 @@ import {
   type Sketch,
 } from './sketches'
 
-/** How wide a sketch's question is, in px: sixteen cells, or as much of the loop as there is. */
+/** How wide a sketch's question is, in px, or as much of the loop as there is. */
 export const SKETCH_QUESTION_PX = 320
-/** A sketch that waits its turn says only that, and can be let go: five cells. */
+/** A sketch that waits its turn says only that, and can be let go. */
 const SKETCH_WAITING_PX = 100
-/** How tall one row of it is: a cell. */
-const QUESTION_ROW_PX = 20
+/** How tall its row is, and the line under it that says why, in px. */
+const QUESTION_ROW_PX = 28
+const QUESTION_NOTE_PX = 22
 
 /**
  * What a sketch left without words gets, where that is not the shape and the
@@ -155,10 +156,10 @@ export function SketchQuestion({
   const waiting = state === 'waiting'
   const width = Math.min(waiting ? SKETCH_WAITING_PX : SKETCH_QUESTION_PX, Math.max(loopPx, 0))
   const note = state === 'failed' ? sketch.note : asking && held !== null ? NO_MODEL_LINE : null
-  const rows = note ? 2 : 1
-  const under = box.top + box.height + rows * QUESTION_ROW_PX <= fieldPx
+  const height = QUESTION_ROW_PX + (note ? QUESTION_NOTE_PX : 0)
+  const under = box.top + box.height + height <= fieldPx
   const left = Math.max(0, Math.min(box.left, loopPx - width))
-  const top = under ? box.top + box.height : Math.max(0, box.top - rows * QUESTION_ROW_PX)
+  const top = under ? box.top + box.height : Math.max(0, box.top - height)
   // The row has room for how long it is; how its level moves is on the sketch itself, and in what the info view says.
   // With no words it is not made at all, where something else answers it.
   const answered = blank !== null && words.trim() === ''
@@ -195,7 +196,7 @@ export function SketchQuestion({
         ),
       )}
     >
-      <div className="al-bar flex items-stretch" style={{ height: QUESTION_ROW_PX }}>
+      <div className="al-sketch-question__row" style={{ height: QUESTION_ROW_PX }}>
         {asking ? (
           <input
             ref={inputRef}
@@ -212,7 +213,7 @@ export function SketchQuestion({
             maxLength={SKETCH_WORDS_MAX}
             placeholder={blank?.placeholder ?? 'Describe the sound'}
             aria-label="What the sketch should sound like"
-            className="al-field min-w-0 flex-1 text-ellipsis placeholder:text-ellipsis"
+            className="al-sketch-question__words"
             data-testid="sketch-words"
             {...infoProps(
               'Describe the sound',
@@ -226,7 +227,7 @@ export function SketchQuestion({
           />
         ) : (
           <span
-            className="flex min-w-0 flex-1 items-center bg-al-sunken px-1.5 text-al-text"
+            className="al-sketch-question__words"
             role="status"
             data-testid="sketch-step"
             {...infoProps(
@@ -241,7 +242,7 @@ export function SketchQuestion({
         )}
         {!waiting && (
           <span
-            className="flex shrink-0 items-center border-l border-al-border px-1.5 font-mono text-[10px] whitespace-nowrap text-al-muted"
+            className="al-sketch-question__length"
             title={drawn}
             data-testid="sketch-drawn"
             {...infoProps(
@@ -255,7 +256,7 @@ export function SketchQuestion({
         {asking ? (
           <button
             type="submit"
-            className="al-cell al-cell--on w-10 border-l border-r-0"
+            className="al-cell al-cell--on"
             data-testid="sketch-make"
             {...infoProps(
               answered ? blank.label : 'Make',
@@ -277,7 +278,7 @@ export function SketchQuestion({
             <button
               type="button"
               onClick={() => onStop(id)}
-              className="al-cell w-10 border-l border-r-0"
+              className="al-cell"
               data-testid="sketch-stop"
               {...infoProps('Stop', 'Stops the agent where it is. The sketch stays, with its words, to ask again or let go.')}
             >
@@ -289,7 +290,7 @@ export function SketchQuestion({
           type="button"
           onClick={() => onDrop(id)}
           aria-label="Let the sketch go"
-          className="al-cell w-5 border-l border-r-0"
+          className="al-cell al-sketch-question__drop"
           data-testid="sketch-drop"
           {...infoProps('Let go', 'Takes the sketch off the field. Nothing was laid down, so there is nothing to undo.')}
         >
@@ -298,8 +299,8 @@ export function SketchQuestion({
       </div>
       {note && (
         <p
-          className={`truncate border-t border-al-line px-1.5 text-[10px] ${state === 'failed' ? 'text-al-danger' : 'text-al-muted'}`}
-          style={{ height: QUESTION_ROW_PX, lineHeight: `${QUESTION_ROW_PX - 1}px` }}
+          className="al-sketch-question__note"
+          style={{ height: QUESTION_NOTE_PX }}
           role={state === 'failed' ? 'alert' : 'note'}
           title={state === 'failed' ? (sketch.note ?? undefined) : (held ?? undefined)}
           data-testid="sketch-note"

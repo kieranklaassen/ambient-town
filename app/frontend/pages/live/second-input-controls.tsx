@@ -1,6 +1,7 @@
-import { Choice, DeviceFrame, Dropdown, Fader, Group, Hint, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
+import { Choice, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
+import { Slider } from '@/pro'
 import { INPUT_MODE_LABELS, InputMeter, METER_FLOOR_DB } from './live-input-controls'
 import { SECOND_INPUT_GAIN_MAX, secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
@@ -170,24 +171,23 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
           <Group name="Level coming in" className="al-input__level">
             <InputMeter active={playing} readLevel={second.readLevel} naming={METER} />
             <Row name="Level">
-              <Fader
+              <Slider
                 label="Level"
-                orientation="horizontal"
-                hideLabel
+                bare
                 value={second.gain}
                 min={0}
                 max={SECOND_INPUT_GAIN_MAX}
                 step={0.01}
-                defaultValue={1}
-                unit="ratio"
+                usual={1}
                 disabled={!enabled}
-                info={
+                onMove={second.onGainChange}
+                data-testid="second-input-gain"
+                {...infoProps(
+                  'Level',
                   second.voiceOver
                     ? 'How loud the voice over is over the music: 1 is as it comes in. Nothing else turns it up or down but the master’s limiter. It is kept in this browser, not in the piece.'
-                    : 'How loud the second device is against the first, before the two meet: 1 is as it comes in. The channel’s own Level, on the first panel, is over both. It is kept in this browser, not in the piece.'
-                }
-                onChange={second.onGainChange}
-                data-testid="second-input-gain"
+                    : 'How loud the second device is against the first, before the two meet: 1 is as it comes in. The channel’s own Level, on the first panel, is over both. It is kept in this browser, not in the piece.',
+                )}
               />
             </Row>
           </Group>

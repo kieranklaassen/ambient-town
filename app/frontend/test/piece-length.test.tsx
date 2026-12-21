@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
@@ -50,7 +54,7 @@ describe('Length, above the ruler', () => {
     const { input, view } = field()
     expect(input.value).toBe('32')
     // The unit stands after the number.
-    expect(screen.getByRole('group', { name: 'Length' }).textContent).toBe('LengthsDouble')
+    expect(screen.getByRole('group', { name: 'Length' }).textContent).toBe('Lengths')
     expect(input.closest('[title]')?.getAttribute('title')).toBe(lengthTitle(16, 120))
     expect(lengthTitle(16, 120)).toContain('32 seconds long, 2 to 512')
     expect(infoOf('length-field')).toMatchObject({ title: 'Length', text: expect.stringContaining('32 seconds now, 2 to 512') })
@@ -72,12 +76,12 @@ describe('Length, above the ruler', () => {
     expect(long.getAttribute('data-drag-decimals')).toBe('0')
     expect([99.9, 100, 122.45, 1228.8].map(lengthFigure)).toEqual(['99.9', '100', '122', '1229'])
     cleanup()
-    // The field is as wide as its figures, and makes room for no more than five: the row has none to give.
+    // The field has room for four figures whatever it says, so nothing beside it moves as the length changes.
     const typing = field(16, 120).input
     const figures = () => typing.parentElement?.style.getPropertyValue('--lm-figure-chars')
-    expect(figures()).toBe('2')
+    expect(figures()).toBe('4')
     fireEvent.change(typing, { target: { value: '25:36.5' } })
-    expect(figures()).toBe('5')
+    expect(figures()).toBe('4')
     cleanup()
     expect(field(1, 98).input.value).toBe('2.4')
     cleanup()
@@ -218,7 +222,11 @@ describe('Length, above the ruler', () => {
   it('duplicates the loop on Double, and holds it where twice the length is past the longest piece', () => {
     const { onDuplicate } = field(16)
     const double = screen.getByTestId('length-double') as HTMLButtonElement
-    expect(double.textContent).toBe('Double')
+    expect(double.firstChild?.textContent).toBe('Double')
+    expect(screen.getByRole('button', { name: 'Duplicate the loop' })).toBe(double)
+    // Behind More it stands without the field, and then says what it doubles: the words are drawn there alone.
+    expect(double.querySelector('.al-more-word')?.textContent).toBe('the length')
+    expect(double.closest('[role="group"]')).toBeNull()
     expect(double.title).toBe(doubleTitle(16, 120))
     expect(double.title).toContain('64 seconds')
     expect(double.title).not.toMatch(/\bbars?\b/)
@@ -274,7 +282,7 @@ describe('Length, in a piece read by BPM', () => {
     // The longest piece fits its field.
     const longest = field(MAX_BARS, 40)
     expect(longest.input.value).toBe('256')
-    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('3')
+    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('4')
   })
 
   it('sets a count of bars only when it is finished: on Return, or when the field is left', () => {
@@ -500,10 +508,26 @@ describe('The loop brace on the ruler', () => {
     const brace = screen.getByTestId('loop-brace')
     expect(brace.dataset.bars).toBe('24')
     expect(brace.dataset.lit).toBe('true')
-    expect(brace.className).toContain('border-al-accent')
     view.rerender(<Timeline {...props} loopEnabled={false} />)
     expect(screen.getByTestId('loop-brace').dataset.lit).toBe('false')
-    expect(screen.getByTestId('loop-brace').className).not.toContain('border-al-accent')
+  })
+
+  it('is drawn in the accent where it is lit and in a grey edge where it is not, by what it says of itself', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
+    const rule = (selector: string) => {
+      const at = css.indexOf(`\n.workstation-shell.sg-grid ${selector} {`)
+      expect(at, selector).toBeGreaterThan(0)
+      return css.slice(css.indexOf('{', at), css.indexOf('}', at))
+    }
+    for (const [plain, lit] of [
+      ['.al-loop', ".al-loop[data-lit='true']"],
+      ['.al-loop--part::before', ".al-loop--part[data-lit='true']::before"],
+      ['.al-loop-end', ".al-loop-end[data-lit='true']"],
+    ]) {
+      expect(rule(plain), plain).toContain('var(--pro-edge)')
+      expect(rule(plain), plain).not.toContain('accent')
+      expect(rule(lit), lit).toContain('var(--al-accent-fill)')
+    }
   })
 
   describe('around a part of the piece', () => {
@@ -535,12 +559,10 @@ describe('The loop brace on the ruler', () => {
       expect(part().dataset.lit).toBe('true')
       expect(part().dataset.from).toBe('8')
       expect(part().dataset.to).toBe('12')
-      expect(part().className).toContain('border-al-accent')
       expect([part().style.left, part().style.width]).toEqual(['200px', '100px'])
       // The whole piece's brace is still there, grey: the loop does not come round on it.
       const whole = screen.getByTestId('loop-brace')
       expect(whole.dataset.lit).toBe('false')
-      expect(whole.className).not.toContain('border-al-accent')
       expect(shades().map((shade) => [shade.dataset.side, shade.style.left, shade.style.width])).toEqual([
         ['before', '0px', '200px'],
         ['after', '300px', '500px'],
@@ -548,7 +570,7 @@ describe('The loop brace on the ruler', () => {
       expect(infoOf('loop-brace-part')).toMatchObject({ title: 'Loop brace', text: expect.stringContaining('4 s of it: the timeline comes round on this stretch alone') })
       expect(infoOf('loop-brace-part')?.text).toContain('A double-click on the brace loops the whole piece again')
       // The end of the piece says which of the two braces is which.
-      expect(infoOf('loop-brace-end')?.text).toContain('The grey brace along the top of the ruler is the whole piece, 32 seconds')
+      expect(infoOf('loop-brace-end')?.text).toContain('The grey ends of the ruler are the whole piece, 32 seconds')
       expect(resolveInfo(shades()[0], document.body)).toMatchObject({ title: 'Outside the loop', text: expect.stringContaining('not heard') })
       expect(undescribedControls(view.container)).toEqual([])
     })
@@ -565,7 +587,6 @@ describe('The loop brace on the ruler', () => {
     it('waits unlit with the loop off, and shades nothing: the timeline plays through from end to end', () => {
       const { props, view } = timeline({ brace: BRACE, loopEnabled: false })
       expect(part().dataset.lit).toBe('false')
-      expect(part().className).not.toContain('border-al-accent')
       expect([part().dataset.from, part().dataset.to]).toEqual(['8', '12'])
       expect(screen.getByTestId('loop-brace').dataset.lit).toBe('false')
       expect(shades()).toEqual([])

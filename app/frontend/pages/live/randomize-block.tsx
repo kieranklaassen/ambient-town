@@ -8,15 +8,15 @@
 // selected it has the way the stroke is played beside them (`randomize-way.tsx`),
 // and is as much wider.
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { Chevron, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, Knob, PlainAction } from '@kieranklaassen/live-mix/react'
+import { Chevron, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { VARY_KINDS, VARY_STEP, clampVaryAmount } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
+import { Knob } from '@/pro'
 
 import { keyLine } from './info-keys'
-import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { shortcutLabel } from './keymap'
 import { PLAYS_AS_IT_IS, VARY_FIELDS, VARY_FOR_ALL, VARY_KEEPS, chanceInfo, type RandomizeTools } from './randomize'
 import WayPart from './randomize-way'
@@ -31,6 +31,12 @@ interface RandomizeBlockProps extends RandomizeTools {
   square?: boolean
   className?: string
 }
+
+/** Four of them fit across the block or two and two, each with its name over it and its number under. */
+const KNOB_SIZE = 30
+
+/** Which way each arrow turns a knob. */
+const ARROW_STEPS: Record<string, number> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }
 
 /** What the fold cell and the spine say of where the settings are while the block is folded. */
 const FOLD_KEEPS = 'Its settings stay as they are, and the right-click menu of a stroke and of a sample in the list has them too.'
@@ -100,11 +106,22 @@ export default function RandomizeBlock({
       </section>
     )
   }
+  /** An amount stands on whole steps, and an arrow with Shift asks a knob for a tenth of one, which would move nothing: it is given a whole one. */
+  function stepWithShift(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const by = ARROW_STEPS[event.key]
+    if (!event.shiftKey || by === undefined) return
+    const kind = VARY_KINDS[[...event.currentTarget.children].indexOf(event.target as Element)]
+    if (!kind) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (held === null) onChange({ [kind]: clampVaryAmount(amounts[kind] + by * VARY_STEP) })
+  }
+
   return (
     <DeviceFrame
       title="Randomize"
       info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Again for another variant, how often the selected stroke sounds, and the way it is played, with every way listed and drawn. The same settings are in the right-click menu of a stroke and of a sample in the list."
-      className={`${way ? (square ? 'al-randomize-block--square w-[358px]' : 'al-randomize-block--flat w-[700px]') : `${square ? 'w-[114px]' : 'w-[212px]'} shrink-0`} ${className}`}
+      className={`${way ? (square ? 'al-randomize-block--square w-[388px]' : 'al-randomize-block--flat w-[728px]') : `${square ? 'w-[132px]' : 'w-[240px]'} shrink-0`} ${className}`}
       data-testid="device-randomize"
       actions={
         onOpenChange && (
@@ -142,7 +159,7 @@ export default function RandomizeBlock({
                 ),
             )}
           >
-            <div className="al-randomize__knobs" data-testid="randomize-vary">
+            <div className="al-randomize__knobs" onKeyDownCapture={stepWithShift} data-testid="randomize-vary">
               {VARY_KINDS.map((kind) => (
                 <Knob
                   key={kind}
@@ -151,14 +168,13 @@ export default function RandomizeBlock({
                   min={0}
                   max={100}
                   step={VARY_STEP}
-                  // An amount is a whole step: a key with Shift moves one too, where a tenth of one would be rounded away.
-                  wholeSteps
-                  defaultValue={DEFAULT_VARY[kind]}
+                  whole
+                  usual={DEFAULT_VARY[kind]}
                   unit="%"
-                  size={STRIP_KNOB_SIZE}
+                  size={KNOB_SIZE}
                   disabled={held !== null}
-                  info={held ?? infoText(`In per cent. ${VARY_FIELDS[kind].says}`, VARY_KEEPS, VARY_FOR_ALL)}
-                  onChange={(amount) => onChange({ [kind]: clampVaryAmount(amount) })}
+                  onMove={(amount) => onChange({ [kind]: clampVaryAmount(amount) })}
+                  {...infoProps(VARY_FIELDS[kind].label, held ?? infoText(`In per cent. ${VARY_FIELDS[kind].says}`, VARY_KEEPS, VARY_FOR_ALL))}
                   data-testid={`randomize-${kind}`}
                 />
               ))}

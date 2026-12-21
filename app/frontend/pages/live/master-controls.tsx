@@ -1,6 +1,8 @@
-import { DeviceFrame, Fader, infoText } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { liveControl, type LiveControlId, type LiveControlValues } from '@/audio/live-controls'
+import { Slider } from '@/pro'
+
 import { useSwitchedOff } from './use-station-notes'
 
 export interface MasterSettings {
@@ -36,23 +38,25 @@ export default function MasterControls({ enabled, settings, onChange }: MasterCo
       info="The level of the whole mix: one fader that everything passes on its way into the effects on the Master."
       data-testid="device-master"
     >
-      <div className="p-1.5">
-      <Fader
-        label={MASTER_GAIN.label}
-        orientation="horizontal"
-        value={settings.masterGain}
-        min={MASTER_GAIN.min}
-        max={MASTER_GAIN.max}
-        step={0.01}
-        defaultValue={DEFAULT_MASTER_SETTINGS.masterGain}
-        disabled={!enabled}
-        info={infoText(
-          'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The effects on the Master come after it, so it also sets how hard they are driven.',
-          !enabled && waits,
-        )}
-        onChange={(value) => onChange('masterGain', value)}
-        data-testid="master-gain"
-      />
+      <div className="al-block-rows">
+        <Slider
+          label={MASTER_GAIN.label}
+          value={settings.masterGain}
+          min={MASTER_GAIN.min}
+          max={MASTER_GAIN.max}
+          step={0.01}
+          usual={DEFAULT_MASTER_SETTINGS.masterGain}
+          disabled={!enabled}
+          onMove={(value) => onChange('masterGain', value)}
+          data-testid="master-gain"
+          {...infoProps(
+            MASTER_GAIN.label,
+            infoText(
+              'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The effects on the Master come after it, so it also sets how hard they are driven.',
+              !enabled && waits,
+            ),
+          )}
+        />
       </div>
     </DeviceFrame>
   )

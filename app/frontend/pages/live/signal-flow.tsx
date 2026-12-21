@@ -140,9 +140,6 @@ function PeakNumber({ db, testId, master }: OutPeakProps & { db: number }) {
   )
 }
 
-const LINE = 'flex h-5 w-full shrink-0 items-center border-b border-al-line px-1.5 text-left text-[11px]'
-const LINK = `${LINE} text-al-text hover:bg-al-raised`
-
 /**
  * Where a channel's audio goes: into the Master, which a click shows, or for
  * the Master itself out to the speakers. Under it, the level that leaves.
@@ -178,7 +175,7 @@ export function OutBlock({
           type="button"
           title="Show the Master channel"
           onClick={onShowMaster}
-          className={LINK}
+          className="al-flow"
           data-testid="flow-to-master"
           {...infoProps(
             'To Master',
@@ -189,7 +186,7 @@ export function OutBlock({
         </button>
       ) : (
         <p
-          className={`${LINE} text-al-muted`}
+          className="al-flow"
           data-testid="flow-to-speakers"
           {...infoProps(
             'Speakers',
@@ -243,7 +240,7 @@ export function InBlock<Id extends string>({
     <DeviceFrame
       title="In"
       info="The start of the Master chain: the audio of every other channel arrives here and is added together."
-      className="w-[100px] shrink-0"
+      className="w-[112px] shrink-0"
       data-testid="device-in"
     >
       {sources.map(({ id, label }) => (
@@ -252,7 +249,7 @@ export function InBlock<Id extends string>({
           type="button"
           title={`Show the ${label} channel`}
           onClick={() => onShow(id)}
-          className={LINK}
+          className="al-flow"
           data-testid={`flow-in-${id}`}
           {...infoProps(
             `${label} channel`,
@@ -278,7 +275,7 @@ export function Hint({
 }) {
   return (
     <p
-      className="w-60 shrink-0 p-1.5 text-[10px] leading-4 text-al-dim"
+      className="al-chain-hint"
       {...(info ? infoProps(infoTitle ?? null, info) : {})}
     >
       {children}

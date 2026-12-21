@@ -1,1 +1,1195 @@
-/* The tools over the field, the rulers, and the words on the field. */
+/*
+  The row over the field (`paint-toolbar.tsx`), and what is drawn round the
+  strokes: the ruler, the depth ruler, the markers, the playhead, the names on
+  the strokes and their handles, the sketch and the words of the empty field.
+  The strokes themselves, the grid and the light over it are drawn elsewhere.
+
+  The row is one row at every width (`pro/bar-row.tsx`): 40 px high, a control
+  of it 28. What belongs together stands 8 px apart, and a group 16 px from
+  the one before it. The order in which they go behind More is in
+  `pages/live/tool-ranks.ts`.
+*/
+
+/* ---- The row ---- */
+
+/* 6 px over and under a control make the row 40 px, open or shut, so nothing in it moves as More opens. */
+.workstation-shell.sg-grid .al-toolbar.al-fold {
+  --al-part: 28px;
+
+  align-content: flex-start;
+  align-items: center;
+  /* The browser's own fold button is an `al-fold` too, and is centred, muted and pressed. */
+  justify-content: flex-start;
+  box-sizing: border-box;
+  min-block-size: var(--al-bar-h);
+  gap: 6px 16px;
+  padding: 6px 0 6px 8px;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  cursor: default;
+}
+
+/* What a hand has open hangs over the ruler and the field. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open] {
+  z-index: 30;
+  padding-inline-end: 8px;
+}
+
+/* The 8 px at the right end, as a thing of the row: a cell that reaches into a padding is not counted as cut. */
+.workstation-shell.sg-grid .al-toolbar.al-fold::before {
+  order: 2;
+  flex: none;
+  inline-size: 1px;
+  block-size: 1px;
+  margin-inline-start: -9px;
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open]::before {
+  margin-inline-start: -17px;
+}
+
+/* A line of its own under the first: it takes the place of the gaps on both its sides. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open]::after {
+  margin-inline: -8px;
+  flex-basis: calc(100% + 16px);
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold > * {
+  flex: none;
+}
+
+/* The room between what is in hand and the row's end. A pixel of it is kept while the row is shut and let go as it opens, so a sum of widths a hair over never sends More onto the second line. */
+.workstation-shell.sg-grid .al-toolbar.al-fold > .al-toolbar__space {
+  flex: 1 1 1px;
+  min-inline-size: 1px;
+  block-size: 0;
+  margin-inline: -8px;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open] > .al-toolbar__space {
+  flex-basis: 0;
+  min-inline-size: 0;
+}
+
+/* What of the piece is in view is handed in as one, and each of it is a cell of the row by itself. */
+.workstation-shell.sg-grid .al-toolbar__view,
+.workstation-shell.sg-grid .al-toolbar__view > div:not(.al-joined) {
+  display: contents;
+}
+
+/* ---- A cell, and cells joined ---- */
+
+.workstation-shell.sg-grid .al-toolbar .al-cell,
+.workstation-shell.sg-grid .al-strokebar .al-cell {
+  flex: none;
+  block-size: var(--al-part, 28px);
+  margin: 0;
+  padding-inline: 8px;
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Words that are pressed stand closer than groups do: the space in each is part of what parts them. */
+.workstation-shell.sg-grid .al-toolbar.al-fold > :is(.al-cell, .lm-plain-action),
+.workstation-shell.sg-grid .al-toolbar.al-fold > .contents > .al-cell {
+  margin-inline: -6px;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold > .al-gap {
+  margin-inline: -4px;
+}
+
+/* A word a cell has only on More's line, where what it stood beside is not there to say it. */
+.workstation-shell.sg-grid .al-more-word {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-away~='3'] [data-rank='3'] > .al-more-word,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-away~='7'] [data-rank='7'] > .al-more-word {
+  display: inline;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold > .al-more {
+  position: relative;
+  margin-inline: -8px 0;
+  padding: 0;
+}
+
+/* One edge round all of it, and a line between two. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-joined, .lm-joined, .lm-choice) {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  box-sizing: border-box;
+  block-size: var(--al-part, 28px);
+  overflow: hidden;
+  border: 1px solid var(--pro-edge);
+  border-radius: var(--pro-radius);
+  background: none;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-joined, .lm-joined, .lm-choice) > * {
+  block-size: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-joined, .lm-joined, .lm-choice) > * + * {
+  border-inline-start: 1px solid var(--pro-line);
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option {
+  background: none;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option:hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option:is([aria-pressed='true'], [aria-checked='true']) {
+  background: var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-sizes > .al-cell, .lm-choice__option) {
+  min-inline-size: 26px;
+  padding-inline: 8px;
+  text-align: center;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-away~='7'] [data-rank='7'] {
+  gap: 6px;
+  inline-size: auto;
+  padding-inline: 8px;
+}
+
+/* ---- The tools ---- */
+
+.workstation-shell.sg-grid .al-toolbar .al-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 7px 8px;
+}
+
+.workstation-shell.sg-grid .al-tool__glyph {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-tool__key {
+  color: var(--pro-muted);
+  font: var(--pro-hint-size) / 1 var(--pro-font);
+}
+
+.workstation-shell.sg-grid .al-tool.al-cell--on .al-tool__key {
+  color: inherit;
+}
+
+/* The keys and the few words that only help are let go, not put behind More, and so are the tools' names once all the rest is away. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='1'] [data-rank='1'],
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] [data-rank='11'],
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away='1'] > .al-more {
+  display: none;
+}
+
+/* ---- A name, and what it names ---- */
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.lm-bar-group, .al-named) {
+  --lm-bar-part: 28px;
+
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  block-size: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.workstation-shell.sg-grid :is(.al-named__name, .al-toolbar .lm-hint) {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  white-space: nowrap;
+}
+
+/* Fade in, out: one thing said in two boxes. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-named + .al-named--and {
+  margin-inline-start: -8px;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-figure {
+  block-size: var(--al-part, 28px);
+  gap: 4px;
+  padding-inline: 8px;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-figure:focus-within {
+  border-color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-figure > .al-field,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-figure > .al-field:is(:hover, :focus) {
+  outline: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-figure__unit {
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-amount {
+  --value-room: 34px;
+  --pro-gap: 6px;
+
+  inline-size: 94px;
+}
+
+/* A word that is pressed has no box, as the rest of the row's have none. */
+.workstation-shell.sg-grid .al-toolbar .lm-plain-action {
+  block-size: var(--al-part, 28px);
+  gap: 4px;
+  padding-inline: 8px;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-toolbar .lm-joined > .lm-plain-action {
+  inline-size: 28px;
+  min-inline-size: 0;
+  padding: 0;
+  justify-content: center;
+}
+
+.workstation-shell.sg-grid .al-piece__vibe {
+  inline-size: 84px;
+}
+
+/* As wide as its longest choice, so the row stands still while another is picked. */
+.workstation-shell.sg-grid .al-piece__repeats > .lm-dropdown {
+  inline-size: 104px;
+}
+
+.workstation-shell.sg-grid .al-piece__meets {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: -6px;
+  font-size: var(--pro-text-size);
+  white-space: nowrap;
+}
+
+/* ---- What is in hand ---- */
+
+.workstation-shell.sg-grid .al-in-hand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-inline-size: 190px;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-in-hand > * {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-in-hand > :is(.al-in-hand__name, .al-in-hand__none) {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workstation-shell.sg-grid .al-in-hand__dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 50%;
+}
+
+/* The dot has the stroke's colour, and the sound's mark says its kind beside it without one of its own. */
+.workstation-shell.sg-grid .al-in-hand .lm-sound-icon {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-in-hand__none {
+  color: var(--pro-muted);
+  font-weight: 400;
+}
+
+.workstation-shell.sg-grid .al-in-hand__count {
+  color: var(--pro-accent);
+}
+
+/* All that may go is away: a long name gives way, down to a few letters, and so do the lines of the two sliders. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] {
+  column-gap: 12px;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] > :is(.al-in-hand, .lm-bar-group) {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] > .al-in-hand {
+  min-inline-size: 64px;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] .al-amount {
+  flex: 0 1 94px;
+  min-inline-size: 80px;
+}
+
+/* A cell that opens a menu, lit because something is set in it, is on as a switch is. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) [aria-haspopup].al-cell--on,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) [aria-haspopup].al-cell--on:hover:not(:disabled) {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-delete {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-delete:hover:not(:disabled) {
+  color: var(--pro-danger);
+}
+
+/* ---- What an agent has proposed ---- */
+
+.workstation-shell.sg-grid .al-proposals {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.workstation-shell.sg-grid .al-proposals__count {
+  margin-inline-end: 4px;
+  color: var(--pro-accent);
+  font-size: var(--pro-text-size);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-proposals__past {
+  margin-inline-start: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  white-space: nowrap;
+}
+
+/* ---- More: a dot while something that is on is behind it ---- */
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='4'][data-lit~='4'] > .al-more::after,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='5'][data-lit~='5'] > .al-more::after,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='6'][data-lit~='6'] > .al-more::after,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='9'][data-lit~='9'] > .al-more::after {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--pro-accent);
+  content: '';
+}
+
+/* ---- A small screen: the tools and the brush, the piece folded out under them, and a row of the picked stroke's own ---- */
+
+.workstation-shell.sg-grid .al-toolroom {
+  container: toolroom / inline-size;
+}
+
+/* Its rows turn where they are full. The keys are left out: most of these screens have none. */
+.workstation-shell.sg-grid .al-toolrows {
+  --al-part: 28px;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 8px;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-toolrows .al-tool__key {
+  display: none;
+}
+
+/* It gives way to what stands after it, and starts a row where fewer than some ten letters of it would show. */
+.workstation-shell.sg-grid .al-toolrows > .al-in-hand {
+  flex: 1 1 100px;
+  min-inline-size: 64px;
+  max-inline-size: max-content;
+}
+
+.workstation-shell.sg-grid .al-toolrows > .al-toolbar__space {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  margin-inline: -6px;
+}
+
+.workstation-shell.sg-grid .al-toolrows > .al-toolrows__break {
+  flex: 0 0 100%;
+  block-size: 1px;
+  background: var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-vary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* The glyph says the tool where five names have no room. */
+@container toolroom (width < 760px) {
+  .workstation-shell.sg-grid .al-toolrows .al-tool__name {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-toolrows .al-tool {
+    padding-inline: 10px;
+  }
+}
+
+/* Upright each of the piece's settings has a row, and their names one column. */
+@container toolroom (width < 480px) {
+  .workstation-shell.sg-grid .al-toolrows > .al-toolrows__break ~ .lm-bar-group {
+    flex: 1 0 100%;
+  }
+
+  .workstation-shell.sg-grid .al-toolrows > .al-toolrows__break ~ .al-piece__length {
+    flex: 0 0 auto;
+  }
+
+  .workstation-shell.sg-grid .al-toolrows > .al-toolrows__break ~ .lm-bar-group > .lm-bar-group__name,
+  .workstation-shell.sg-grid .al-vary > .al-named__name {
+    inline-size: 48px;
+  }
+
+  .workstation-shell.sg-grid .al-toolrows .al-amount {
+    flex: 1 1 94px;
+    max-inline-size: 180px;
+  }
+}
+
+/* The picked stroke's row runs on past the edge and is pulled along. */
+.workstation-shell.sg-grid .al-strokebar {
+  --al-part: 28px;
+
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  block-size: 40px;
+  padding-inline: 8px;
+  overflow-x: auto;
+  background: var(--pro-panel);
+  box-shadow: inset 0 -1px 0 var(--pro-line);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  scrollbar-width: none;
+}
+
+.workstation-shell.sg-grid .al-strokebar > *,
+.workstation-shell.sg-grid .al-strokebar > .contents > * {
+  flex: none;
+}
+
+/* What is cut off at the bar's edge would take a ring round it with it. */
+.workstation-shell.sg-grid .al-strokebar :focus-visible {
+  outline-offset: -2px;
+}
+
+/* ---- The list Repeats opens ---- */
+
+.workstation-shell.sg-grid .al-repeats__foot {
+  border-block-start-color: var(--pro-line);
+}
+
+/* ---- The ruler ---- */
+
+.workstation-shell.sg-grid .al-ruler {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  block-size: 20px;
+  border-block-end: 1px solid var(--pro-line);
+  /* The loop's band lies under the times and over the ruler's own ground. */
+  isolation: isolate;
+  background: var(--pro-panel);
+  cursor: pointer;
+}
+
+/* A time, at its line: the line is as tall as the ruler, the ones between two times stand along its foot. */
+.workstation-shell.sg-grid .al-ruler__mark {
+  --al-tick: color-mix(in srgb, var(--pro-text) 22%, transparent);
+
+  position: absolute;
+  inset-block: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--al-tick);
+  padding-inline-start: 5px;
+  /* Muted, and still 4.5 to 1 on the loop's band in every scheme, which the muted ink alone is not. */
+  color: color-mix(in srgb, var(--pro-muted), var(--pro-text) 45%);
+  font-size: var(--pro-hint-size);
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Between the bars stand their beats, a step quieter. */
+.workstation-shell.sg-grid [data-testid='bar-ruler-marks'] .al-ruler__mark[data-bar] {
+  color: var(--pro-text);
+}
+
+/* The loop: a soft band over what comes round, and a thin handle at each of its ends. Unlit, only the ends are there. */
+.workstation-shell.sg-grid .al-loop {
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  inset-inline: 0;
+  border-inline-start: 2px solid var(--pro-edge);
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-loop[data-lit='true'] {
+  border-inline-color: var(--al-accent-fill);
+  background: var(--pro-accent-soft);
+}
+
+/* Round a part it takes the double-click that gives the loop the whole piece again, along its top and not where a click seeks. */
+.workstation-shell.sg-grid .al-loop--part {
+  inset-block-end: auto;
+  inset-inline: auto;
+  z-index: auto;
+  box-sizing: border-box;
+  block-size: 8px;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.workstation-shell.sg-grid .al-loop--part[data-lit='true'] {
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-loop--part::before {
+  position: absolute;
+  inset: 0 0 auto;
+  box-sizing: border-box;
+  block-size: 19px;
+  border-inline: 2px solid var(--pro-edge);
+  background: color-mix(in srgb, var(--pro-text) 8%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-loop--part[data-lit='true']::before {
+  border-inline-color: var(--al-accent-fill);
+  background: var(--pro-accent-soft);
+}
+
+/* The end of the piece: a hand takes hold of ten px of it, and sees four. */
+.workstation-shell.sg-grid .al-loop-end {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 10;
+  box-sizing: border-box;
+  inline-size: 10px;
+  block-size: 20px;
+  border-inline-end: 4px solid var(--pro-edge);
+  cursor: ew-resize;
+}
+
+.workstation-shell.sg-grid .al-loop-end[data-lit='true'] {
+  border-inline-end-color: var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid .al-loop-end:is(:hover, :focus-visible, [data-held]) {
+  border-inline-end-color: var(--pro-accent);
+  background: var(--pro-accent-soft);
+}
+
+/* Where the playhead is, and where it was last put: a dot, and a ring. They stand at the foot of the ruler, under the figures. */
+.workstation-shell.sg-grid :is(.al-ruler__head, .al-ruler__start) {
+  position: absolute;
+  inset-block-end: 0;
+  box-sizing: border-box;
+  inline-size: 9px;
+  block-size: 9px;
+  margin-inline-start: -4px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* It stays where it is while the piece plays, so it is small enough to leave a figure over it whole. */
+.workstation-shell.sg-grid .al-ruler__start {
+  inline-size: 7px;
+  block-size: 7px;
+  margin-inline-start: -3px;
+  border: 1.5px solid var(--pro-muted);
+  background: var(--pro-panel);
+}
+
+.workstation-shell.sg-grid .al-ruler__head {
+  background: var(--pro-playhead);
+}
+
+.workstation-shell.sg-grid .al-playhead.al-ruler__head {
+  inset-inline-start: 0;
+}
+
+/* A sound that loops at a length of its own has a smaller one, in its colour. */
+.workstation-shell.sg-grid .al-ruler__head--sound {
+  inline-size: 7px;
+  block-size: 7px;
+  margin-inline-start: -3px;
+}
+
+/* ---- The playhead down the field ---- */
+
+.workstation-shell.sg-grid .al-playhead--line {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 10;
+  inline-size: 1px;
+  background: var(--pro-playhead);
+  pointer-events: none;
+}
+
+/* A little light on what it passes, part of its own layer. Over a picture it has an edge instead (application.css). */
+.workstation-shell.sg-grid :where(.al-playhead--line) {
+  box-shadow:
+    0 0 6px color-mix(in srgb, var(--pro-playhead) 55%, transparent),
+    0 0 18px color-mix(in srgb, var(--al-accent-fill) 35%, transparent);
+}
+
+/* ---- The ruler down the left: the depth ---- */
+
+.workstation-shell.sg-grid .al-depth {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  border-inline-end: 1px solid var(--pro-line);
+  background: var(--pro-panel);
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-depth__head,
+.workstation-shell.sg-grid .al-depth .al-cell.al-depth__set {
+  flex: none;
+  box-sizing: border-box;
+  block-size: 20px;
+  overflow: hidden;
+  padding: 0 0 0 5px;
+  border: 0;
+  border-block-end: 1px solid var(--pro-line);
+  border-radius: 0;
+  font-size: var(--pro-hint-size);
+  line-height: 19px;
+}
+
+.workstation-shell.sg-grid .al-depth .al-cell.al-depth__set {
+  justify-content: flex-start;
+  inline-size: 100%;
+  background: transparent;
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-depth .al-cell.al-depth__set:hover {
+  background: var(--pro-quiet-over);
+}
+
+/* A level, under the line it is read at. */
+.workstation-shell.sg-grid .al-depth__mark {
+  position: absolute;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  inline-size: 5px;
+  padding-inline-start: 5px;
+  border-block-start: 1px solid var(--pro-edge);
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- The rows under the ruler: the markers and the pictures ---- */
+
+.workstation-shell.sg-grid .al-lane {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  min-block-size: 20px;
+  border-block-end: 1px solid var(--pro-line);
+  background: var(--pro-panel);
+}
+
+.workstation-shell.sg-grid .al-lane__hint {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 6px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 19px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A marker is a stem at its time and a small flag with its name or its number. The whole height of the row is pressed. */
+.workstation-shell.sg-grid .al-marker {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: flex-start;
+  /* A name ends where the loop does, with the dots a cut name has: never narrower than a number. */
+  max-inline-size: min(120px, max(20px, 100% - var(--al-marker-at, 0%)));
+  padding: 1px 0 0;
+  border: 0;
+  border-inline-start: 1px solid var(--pro-muted);
+  border-radius: 0;
+  background: transparent;
+  color: var(--pro-text);
+  font-family: var(--pro-font);
+  font-size: var(--pro-hint-size);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.workstation-shell.sg-grid .al-marker__flag {
+  overflow: hidden;
+  padding-inline: 5px 6px;
+  border-radius: 0 var(--pro-radius) var(--pro-radius) 0;
+  background: color-mix(in srgb, var(--pro-text) 14%, transparent);
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-marker:hover > .al-marker__flag {
+  background: color-mix(in srgb, var(--pro-text) 24%, transparent);
+}
+
+.workstation-shell.sg-grid .al-marker--selected {
+  border-inline-start-color: var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid :is(.al-marker--selected, .al-marker--selected:hover) > .al-marker__flag {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-marker-name {
+  position: absolute;
+  inset-block: 0;
+  /* Where its marker stands, and by the end of the loop as far back as shows the whole field. */
+  left: max(0px, min(var(--al-marker-at, 0%), 100% - 120px));
+  box-sizing: border-box;
+  inline-size: 120px;
+  padding: 0 4px;
+  border: 1px solid var(--al-accent-fill);
+  border-radius: var(--pro-radius);
+  background: var(--pro-field);
+  color: var(--pro-text);
+  font-family: var(--pro-font);
+  font-size: var(--pro-label-size);
+  line-height: 1;
+}
+
+.workstation-shell.sg-grid .al-marker-name:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* ---- The words on a stroke ---- */
+
+/*
+  A chip of the field's ground, so that a name reads on a stroke of any colour
+  and with a wave under it. The kit writes its place on the element for a line
+  14 px high; the chip is put round that line's middle. On a thin stroke it is
+  as low as the stroke, and never lower than its words.
+*/
+.workstation-shell.sg-grid .lm-stroke__tag {
+  --al-chip: clamp(14px, 100cqh - 2px, 20px);
+
+  /* As wide as its words, and never past the stroke's end: what does not fit is the end of the name. */
+  inset-inline-end: 4px;
+  inline-size: max-content;
+  max-inline-size: -moz-available;
+  max-inline-size: -webkit-fill-available;
+  box-sizing: border-box;
+  block-size: var(--al-chip);
+  margin-block-start: calc((14px - var(--al-chip)) / 2);
+  /* The name comes first: a readout with no room beside it goes to a second row, which is cut off whole. */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0 5px;
+  overflow-x: visible;
+  overflow-y: clip;
+  padding-inline: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lm-sunken) 85%, transparent);
+  font-size: var(--pro-label-size);
+  line-height: var(--al-chip);
+}
+
+.workstation-shell.sg-grid .lm-stroke__tag > * {
+  flex: none;
+}
+
+/* Less the sound's mark and the gap after it. */
+.workstation-shell.sg-grid .lm-stroke__name {
+  max-inline-size: calc(100% - 17px);
+  overflow: hidden;
+  color: var(--pro-text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.workstation-shell.sg-grid .lm-stroke__meta {
+  color: color-mix(in srgb, var(--lm-stroke-ink), var(--pro-text) 30%);
+  font-family: var(--pro-font);
+  font-size: var(--pro-label-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.workstation-shell.sg-grid .lm-stroke__tag .lm-sound-icon {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+/* The word of a line is there whole or not at all (the kit wraps what does not fit out of sight), so both are one height. */
+.workstation-shell.sg-grid .lm-stroke__automation-room,
+.workstation-shell.sg-grid .lm-stroke__automation-room::before {
+  block-size: var(--al-word, 18px);
+}
+
+.workstation-shell.sg-grid .lm-stroke__tag > .lm-stroke__automation-room {
+  --al-word: var(--al-chip);
+}
+
+.workstation-shell.sg-grid .lm-stroke__automation-label {
+  block-size: var(--al-word, 18px);
+  padding-inline: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lm-sunken) 85%, transparent);
+  font-size: var(--pro-label-size);
+  line-height: var(--al-word, 18px);
+}
+
+/* On a tall stroke the kit puts the name in the top row, and there it has its whole height. */
+@container stroke (min-height: 58px) {
+  .workstation-shell.sg-grid .lm-stroke__tag {
+    margin-block-start: 0;
+  }
+}
+
+/* A stroke thinner than a line of words (a small screen on its side) shows as much of the words as it can. */
+@container stroke (max-height: 13px) {
+  .workstation-shell.sg-grid .lm-stroke__tag {
+    padding-inline: 5px;
+    border-radius: 0;
+    font-size: var(--pro-hint-size);
+  }
+}
+
+/* And under that nothing of them could be read. */
+@container stroke (max-height: 7.5px) {
+  .workstation-shell.sg-grid .lm-stroke__tag {
+    visibility: hidden;
+  }
+}
+
+/* On one not much longer than it is tall it is as long as the round ends leave (application.css). */
+@container stroke (min-height: 60px) and (aspect-ratio < 9 / 4) {
+  .workstation-shell.sg-grid .lm-stroke__tag {
+    max-inline-size: calc(100cqw - 2 * var(--al-name-inset));
+  }
+}
+
+/* A stroke that is only proposed is a dashed ring with no body: the kit's own border and the field's glow would draw it as one that is there. */
+.workstation-shell.sg-grid .al-proposed-stroke {
+  border-style: dashed;
+  border-color: currentColor;
+  background: transparent;
+  box-shadow: none;
+}
+
+.workstation-shell.sg-grid .al-proposed-stroke[data-hot='true'] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+/* The level's points are round, as every point a hand takes hold of here is. */
+.workstation-shell.sg-grid .lm-stroke__automation-node {
+  rx: 2.5px;
+}
+
+/* ---- What a hand takes hold of on a stroke ---- */
+
+/* The kit's own marks at the ends of a picked stroke: the grips are drawn over them, where a hand can take them. */
+.workstation-shell.sg-grid .lm-stroke__grips {
+  display: none;
+}
+
+/* Light with a dark edge, so that it shows on a stroke of every colour; in the accent under the pointer. */
+.workstation-shell.sg-grid .al-grip {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 5px;
+  background: var(--pro-text);
+  box-shadow: 0 0 0 1px var(--lm-sunken);
+}
+
+.workstation-shell.sg-grid .al-grip[data-hot] {
+  background: var(--al-accent-fill);
+  box-shadow:
+    0 0 0 1px var(--lm-sunken),
+    0 0 0 2px var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-level-line {
+  position: absolute;
+  block-size: 1px;
+  background: var(--pro-text);
+  opacity: 0.6;
+}
+
+.workstation-shell.sg-grid .al-level-line[data-hot] {
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-stroke-readout {
+  position: absolute;
+  padding-inline: 6px;
+  border-radius: var(--pro-radius);
+  background: var(--pro-raised);
+  box-shadow: 0 0 0 1px var(--pro-line);
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- The sketch: a sound that is not there yet ---- */
+
+.workstation-shell.sg-grid .al-sketch {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  border: 1px dashed var(--al-accent-fill);
+  border-radius: var(--pro-radius);
+  color: var(--al-accent-fill);
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-sketch__fill {
+  fill: currentColor;
+  opacity: 0.16;
+}
+
+.workstation-shell.sg-grid .al-sketch__line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.workstation-shell.sg-grid .al-sketch__label {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 4px;
+  max-inline-size: calc(100% - 8px);
+  overflow: hidden;
+  padding-inline: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lm-sunken) 85%, transparent);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* While its sound is made the box breathes; nothing moves for those who asked for less. */
+.workstation-shell.sg-grid .al-sketch[data-state='making'] .al-sketch__fill {
+  animation: al-sketch-making 1.6s ease-in-out infinite;
+}
+
+.workstation-shell.sg-grid .al-sketch[data-state='waiting'] {
+  opacity: 0.6;
+}
+
+.workstation-shell.sg-grid .al-sketch[data-state='failed'] {
+  border-color: var(--pro-danger);
+  color: var(--pro-danger);
+}
+
+@keyframes al-sketch-making {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workstation-shell.sg-grid .al-sketch[data-state='making'] .al-sketch__fill {
+    animation: none;
+    opacity: 0.3;
+  }
+}
+
+/* What it asks: one row hung from it, over the strokes, the playhead and the shade outside a loop. */
+.workstation-shell.sg-grid .al-sketch-question {
+  position: absolute;
+  z-index: 11;
+  overflow: hidden;
+  border-radius: var(--pro-radius);
+  background: var(--pro-raised);
+  box-shadow:
+    0 0 0 1px var(--al-accent-fill),
+    var(--pro-shadow);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-sketch-question__row {
+  display: flex;
+  align-items: stretch;
+}
+
+.workstation-shell.sg-grid .al-sketch-question__words {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 0;
+  background: var(--pro-field);
+  color: var(--pro-text);
+  font-family: var(--pro-font);
+  font-size: var(--pro-text-size);
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-sketch-question__words::placeholder {
+  color: var(--pro-muted);
+  text-overflow: ellipsis;
+}
+
+/* The row's own ring says that the words are being typed. */
+.workstation-shell.sg-grid .al-sketch-question__words:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.workstation-shell.sg-grid .al-sketch-question__length {
+  flex: none;
+  padding-inline: 8px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 28px;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-sketch-question .al-cell {
+  flex: none;
+  inline-size: auto;
+  block-size: 28px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-sketch-question .al-cell.al-cell--on {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-sketch-question .al-cell.al-sketch-question__drop {
+  inline-size: 28px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.workstation-shell.sg-grid .al-sketch-question .al-cell:not(.al-cell--on):hover {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-sketch-question__note {
+  box-sizing: border-box;
+  overflow: hidden;
+  margin: 0;
+  padding-inline: 8px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-sketch-question[data-state='failed'] .al-sketch-question__note {
+  color: var(--pro-danger);
+}
+
+/* ---- The empty field: how to begin ---- */
+
+.workstation-shell.sg-grid .al-invite {
+  max-inline-size: min(100%, 32em);
+  color: var(--pro-text);
+  font-size: 14px;
+  line-height: 20px;
+  text-wrap: balance;
+}
+
+/* Where the piece starts, and beside it what can be pressed. */
+.workstation-shell.sg-grid .al-start {
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+}
+
+.workstation-shell.sg-grid .al-start__line {
+  margin: 0;
+  padding: 0 4px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--pro-muted);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-start__press {
+  gap: 8px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-start__press > .al-cell {
+  min-block-size: 24px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: var(--pro-raised);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-start__press > .al-cell:hover:not(:disabled) {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}

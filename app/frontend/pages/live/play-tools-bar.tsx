@@ -23,7 +23,7 @@ export interface PlayTools {
   onTuningChange: (tuning: KeyTuningId) => void
   /** The notes the latch is holding. */
   latched: readonly number[]
-  /** The computer's keys play notes; off, its letters are shortcuts. Its switch is in the top bar. */
+  /** The computer's keys play notes; off, its letters are shortcuts. Its switch is in the status bar. */
   computerKeys: boolean
   /** The notes Play this suggests, while it is shown: each one's key is marked on the keyboard. */
   shown?: readonly number[]
@@ -213,8 +213,8 @@ export default function PlayToolsBar({
               {...infoProps(
                 'Computer keys',
                 computerKeys
-                  ? 'Lit: the letters of the computer keyboard play notes now. Their switch is in the top bar, and the keys are drawn in the sheet behind Set up inputs.'
-                  : 'Not lit: the letters of the computer keyboard are shortcuts now, not notes. Their switch is in the top bar.',
+                  ? 'Lit: the letters of the computer keyboard play notes now. Their switch is at the foot of the page, and the keys are drawn in the sheet behind Set up inputs.'
+                  : 'Not lit: the letters of the computer keyboard are shortcuts now, not notes. Their switch is at the foot of the page.',
               )}
             >
               Computer keys

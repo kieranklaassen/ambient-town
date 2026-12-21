@@ -153,7 +153,7 @@ export function MarkerLane({
     <div
       ref={laneRef}
       // A marker by the end of the loop is cut at the end: its name never makes the pane scroll past the loop.
-      className="relative h-5 shrink-0 overflow-x-clip border-b border-al-border bg-al-panel"
+      className="al-lane overflow-x-clip"
       onPointerDown={(event) => {
         // A press on the open lane lets go of the marker that was selected.
         if (event.target === event.currentTarget) onSelect(null)
@@ -174,9 +174,7 @@ export function MarkerLane({
       )}
     >
       {list.length === 0 && (
-        <p className="pointer-events-none absolute inset-y-0 left-1 font-mono text-[9px] leading-5 text-al-dim">
-          Markers
-        </p>
+        <p className="al-lane__hint">Markers</p>
       )}
       {list.map((marker, index) => {
         const number = index + 1
@@ -232,10 +230,7 @@ export function MarkerLane({
               ),
             )}
           >
-            <svg viewBox="0 0 6 8" className="h-2 w-1.5 shrink-0" aria-hidden="true">
-              <path d="M0 0 L6 4 L0 8 Z" fill="currentColor" />
-            </svg>
-            <span className="truncate">{markerLabel(marker, number)}</span>
+            <span className="al-marker__flag">{markerLabel(marker, number)}</span>
           </button>
         )
       })}
@@ -313,7 +308,7 @@ export function MarkerCorner({ atPlayhead, onToggleAtPlayhead }: MarkerCornerPro
     <button
       type="button"
       onClick={onToggleAtPlayhead}
-      className="al-cell h-5 w-full shrink-0 border-b border-r-0 border-al-border font-mono text-[9px]"
+      className="al-cell al-depth__set"
       aria-label={remove ? 'Remove the marker at the playhead' : 'Set a marker at the playhead'}
       title={setMarkerTitle(remove)}
       data-testid="marker-set"

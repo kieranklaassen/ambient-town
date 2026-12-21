@@ -1,12 +1,13 @@
 import { useEffect, useRef } from 'react'
 
-import { Choice, DeviceFrame, Dropdown, Fader, Group, heldPeak, Hint, infoProps, infoText, Row, State, STRIP_INFO, Tick } from '@kieranklaassen/live-mix/react'
+import { Choice, DeviceFrame, Dropdown, Group, heldPeak, Hint, infoProps, infoText, Row, State, STRIP_INFO, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
+import { Slider } from '@/pro'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { SecondInputSource } from './second-input-controls'
@@ -85,8 +86,6 @@ export type LiveInputPanelProps = Omit<LiveInputControlsProps, 'enabled'>
 
 const LEVEL = liveControl('input.level')
 const PAN = liveControl('input.pan')
-/** The one mark of the pan's track: the middle. */
-const PAN_TICKS = [0.5] as const
 
 /** The channel modes as the panel names them: an interface's inputs are numbered from 1. */
 export const INPUT_MODE_LABELS: Record<InputMode, { label: string; title: string }> = {
@@ -522,41 +521,41 @@ export default function LiveInputControls({
           )}
           <Group name="In the mix" className="al-input__mix">
             <Row name="Level">
-              <Fader
+              <Slider
                 label={LEVEL.label}
-                orientation="horizontal"
-                hideLabel
+                bare
                 value={input.level}
                 min={LEVEL.min}
                 max={LEVEL.max}
                 step={0.01}
-                defaultValue={LEVEL.default}
-                unit="ratio"
+                usual={LEVEL.default}
                 disabled={!active}
-                info={infoText(
-                  'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
-                  !active && 'Locked while the input is off.',
-                )}
-                onChange={onLevelChange}
+                onMove={onLevelChange}
                 data-testid="live-input-level"
+                {...infoProps(
+                  LEVEL.label,
+                  infoText(
+                    'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
+                    !active && 'Locked while the input is off.',
+                  ),
+                )}
               />
             </Row>
             <Row name="Pan">
-              <Fader
+              <Slider
                 label={PAN.label}
-                orientation="horizontal"
-                hideLabel
+                bare
                 value={input.pan}
                 min={PAN.min}
                 max={PAN.max}
                 step={0.01}
-                defaultValue={PAN.default}
+                usual={PAN.default}
                 unit="pan"
-                ticks={PAN_TICKS}
+                panRange={PAN.max}
                 disabled={!active}
-                info={infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.')}
-                onChange={onPanChange}
+                onMove={onPanChange}
                 data-testid="live-input-pan"
+                {...infoProps(PAN.label, infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.'))}
               />
             </Row>
           </Group>

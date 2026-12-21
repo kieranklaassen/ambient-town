@@ -117,6 +117,7 @@ const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const bar = readFileSync(join(here, '../pro/look/bar.css'), 'utf8')
 /** One section of the stylesheet by its heading, up to the next heading: a rule of a later round is not this one's. */
 function section(heading: string): string {
   const from = css.indexOf(heading)
@@ -193,7 +194,9 @@ describe('the Way part of Randomize', () => {
 
   it('draws a way to press as a thing to press, and a held one with no accent in it', () => {
     expect(rule('.al-ways__part:not([data-held]) .al-ways__row', round10)).toContain('border: 1px solid var(--lm-edge);')
-    expect(rule('.al-ways__part:not([data-held]) > .al-ways__part-name', round10)).toContain('color: var(--lm-text);')
+    // The heading over them has its count at the other end of the line, in the bar's one grey for a heading.
+    expect(rule('.al-ways__part:not([data-held]) > .al-ways__part-name', round10)).toContain('justify-content: space-between;')
+    expect(bar).toMatch(/:is\([^{]*\.al-ways__part-name,[^{]*\)\s*\{\s*color: var\(--pro-muted\);/)
     expect(rule('.al-ways__part[data-held] > .al-ways__part-name', round10)).toContain('text-transform: none;')
     expect(rule('.al-ways__part[data-held] .al-way-pass__new', round10)).toContain('fill: currentColor;')
     // The earlier rounds are as they were: a new rule is in its own section.

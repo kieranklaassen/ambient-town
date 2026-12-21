@@ -6,12 +6,13 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { BarGroup, BlockHead, ChoiceList, DropdownButton, Figure, Hint, infoProps, infoText, PickerPanel } from '@kieranklaassen/live-mix/react'
+import { BarGroup, BlockHead, ChoiceList, DropdownButton, Hint, infoProps, infoText, PickerPanel } from '@kieranklaassen/live-mix/react'
 
 import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, nextMeetSec, type Realign } from '@/audio/realign'
 
 import { LOOP_WHOLE_HOW } from './loop-selection'
 import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
+import { TOOL_RANKS } from './tool-ranks'
 
 /** One sound's lane, as the readout names it. */
 export interface RealignLane {
@@ -135,9 +136,9 @@ export default function RealignField({
   return (
     <>
       <BarGroup
-        ruled
         name="Repeats"
         className="al-piece__repeats"
+        data-rank={TOOL_RANKS.repeats}
         title={realignTitle(realign, loopEnabled, braced)}
         {...infoProps('Repeats', realignInfo(realign, loopEnabled, braced))}
       >
@@ -184,21 +185,18 @@ export default function RealignField({
         </PickerPanel>
       </BarGroup>
       {realign !== 'off' && inForce && (
-        // After its group, in what room the row has left: the time first, its two words where there is room for them
-        // too, and neither where there is not. It never costs the bar a row.
+        // Beside its group, and behind More with it. Its two words go before that: beside Repeats a time counting down says it.
         <span
-          className="al-wrapbar__spare al-piece__meets"
+          className="al-piece__meets"
+          data-rank={TOOL_RANKS.repeats}
           title={meetsTitle(lanes)}
           data-testid="realign-meets"
           {...infoProps('Meets in', meetsInfo(lanes))}
         >
-          <span />
-          <Hint className="al-piece__meets-words">meets in</Hint>
-          <span className="al-piece__meets-time">
-            <Figure>
-              <MeetsIn playhead={playhead} everySec={meetsEverySec} />
-            </Figure>
+          <span className="al-named__name" data-rank={TOOL_RANKS.hints}>
+            meets in
           </span>
+          <MeetsIn playhead={playhead} everySec={meetsEverySec} />
         </span>
       )}
     </>

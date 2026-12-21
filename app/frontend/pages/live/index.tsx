@@ -8710,6 +8710,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
+              selectedLook={
+                selected && {
+                  colour: brushColours.get(selected.sampleId) ?? null,
+                  kind: shownInfo.get(selected.sampleId)?.analysis?.kind ?? null,
+                }
+              }
               selectedCount={chosen.length}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
@@ -8727,6 +8733,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              onSliderGrab={endGesture}
               onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
               selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, keyShift)}`}` : null}
               vary={{
@@ -8759,7 +8766,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 layout.menuBar ? (
                   <FocusCell on={focus.on} onChange={setFocusMode} className="border-l border-r-0" />
                 ) : (
-                  // What of the piece is in view is one group: where the row wraps it goes onto the next as one.
+                  // What of the piece is in view closes the row: each of these is a cell of it, and goes behind More by a rank of its own.
                   <div className="flex shrink-0 items-stretch">
                     {/* The row is full at 1280 px: the way into focus mode is in the status bar, and here only where there is none. */}
                     {layout.statusRows === 0 && <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
@@ -8855,7 +8862,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}
-          rows={layout.deviceRows}
+          // The rows of what the bar shows: the row of its tabs is over them.
+          rows={layout.deviceRows - layout.barTabsRows}
           fillsFoot={layout.statusRows === 0}
           open={barOpen}
           // In focus mode there is no folded row to leave: the bar goes away whole.
