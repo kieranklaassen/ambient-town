@@ -81,8 +81,11 @@ describe('the bars of the live page', () => {
     await open()
     const ids = [
       'info-toggle', 'find-toggle', 'tool-hint',
-      'computer-keys-toggle', 'key-map-toggle', 'midi-map-toggle', 'performance-meter',
-      'undo', 'redo', 'settings-toggle', 'focus-toggle', 'perform-toggle', 'mixer-toggle',
+      // What is done to the piece, what plays it, the app itself, and what shows.
+      'undo', 'redo',
+      'computer-keys-toggle', 'key-map-toggle', 'midi-map-toggle',
+      'performance-meter', 'settings-toggle',
+      'focus-toggle', 'perform-toggle', 'mixer-toggle',
     ]
     expect(inOrder(one('status-bar')!, ids)).toEqual(ids)
     expect(inOrder(one('top-bar')!, ids)).toEqual([])

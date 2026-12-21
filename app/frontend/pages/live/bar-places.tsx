@@ -1,7 +1,8 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 
-import { infoProps, type MeterSource } from '@kieranklaassen/live-mix/react'
+import { infoProps, type MeterSource, SoundIcon } from '@kieranklaassen/live-mix/react'
 
+import { KeysIcon, MicIcon, SpeakerIcon } from './channel-signs'
 import { RECORD_MODES, type RecordModeId } from './record-modes'
 import { Level } from './signal-flow'
 
@@ -30,6 +31,15 @@ const PLACES: readonly {
 /** The places that have a level of their own. */
 type Leveled = Exclude<BarPlace, 'mix' | 'plugins'>
 
+type SoundKind = ComponentProps<typeof SoundIcon>['kind']
+
+/** Whose tab it is, by the sign its strip has in the Mix. A painted sound has that of its kind. */
+const SIGNS: Record<Exclude<Leveled, 'sound'>, ReactNode> = {
+  instrument: <KeysIcon />,
+  input: <MicIcon />,
+  master: <SpeakerIcon />,
+}
+
 const INFO: Record<BarPlace, { title: string; text: string }> = {
   mix: {
     title: 'Mix',
@@ -37,15 +47,15 @@ const INFO: Record<BarPlace, { title: string; text: string }> = {
   },
   sound: {
     title: 'Sound chain',
-    text: 'A tab of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects there, after its own level. The sound is named beside the word, and the thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects there, after its own level. The sound is named beside the word. Before it are the sign and the colour of its strip in the Mix, with a thin meter that rises while it is heard.',
   },
   instrument: {
     title: 'Keys chain',
-    text: 'A tab of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named beside the word, and the thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named beside the word. Before it are the sign and the colour of their strip in the Mix, with a thin meter that rises while they are heard.',
   },
   input: {
     title: 'Mic chain',
-    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. The thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. Before it are the sign and the colour of its strip in the Mix, with a thin meter that rises while the input is heard.',
   },
   master: {
     title: 'Master chain',
@@ -101,8 +111,8 @@ export default function BarPlaces({
   levels: Record<Leveled, MeterSource | null>
   /** A way of Record is at work: the note beside Mic says which, and is lit. */
   atWork?: boolean
-  /** The sound in hand by its whole name, for the title of its tab (the note cuts a long one), and its colour. */
-  sound?: { name: string; hue: string | null } | null
+  /** The sound in hand by its whole name, for the title of its tab (the note cuts a long one), its colour and its kind. */
+  sound?: { name: string; hue: string | null; kind?: SoundKind | null } | null
   onShow: (place: BarPlace) => void
 }) {
   return (
@@ -129,8 +139,15 @@ export default function BarPlaces({
             data-passing={passing}
             {...infoProps(INFO[id].title, INFO[id].text)}
           >
-            {/* Before the word, as the mark of whose tab it is: between the word and its note it reads as a line that parts them. */}
-            {id !== 'mix' && id !== 'plugins' && <Level source={levels[id]} label={`${name} level`} />}
+            {/* Before the word: between the word and its note a meter reads as a line that parts them. */}
+            {id !== 'mix' && id !== 'plugins' && (
+              <>
+                <Level source={levels[id]} label={`${name} level`} />
+                <span className="al-bar-tab__sign" aria-hidden="true">
+                  {id === 'sound' ? sound?.kind ? <SoundIcon kind={sound.kind} /> : <i /> : SIGNS[id]}
+                </span>
+              </>
+            )}
             <span className="al-bar-tab__name">{name}</span>
             {note && (
               <span className="al-bar-tab__note" data-testid={`bar-place-${id}-note`} data-at-work={working || undefined}>

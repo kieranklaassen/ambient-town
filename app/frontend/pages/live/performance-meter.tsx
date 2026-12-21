@@ -300,11 +300,13 @@ export default function PerformanceMeter({
           data-tone={tone}
           {...cellInfo}
         >
-          <span className="al-load__name">CPU</span>
-          <span className={TONE_TEXT[tone]} data-testid="performance-cpu">
+          <span>CPU</span>
+          <span aria-hidden="true" className="al-load__scale">
+            <span className={`al-load__line ${TONE_BAR[tone]}`} style={{ width: `${cpu.level * 100}%` }} />
+          </span>
+          <span className={`al-load__figure ${TONE_TEXT[tone]}`} data-testid="performance-cpu">
             {cpu.text}
           </span>
-          <span aria-hidden="true" className={`al-load__line ${TONE_BAR[tone]}`} style={{ width: `${cpu.level * 100}%` }} />
         </button>
       ) : (
         <>

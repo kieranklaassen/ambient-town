@@ -1,6 +1,6 @@
 # CPU and memory
 
-The status bar has a **CPU** cell, right of the **Key Map** and **MIDI Map** switches: the load as a figure, with a line under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. In a window under 960 px of a piece read by BPM the cell and the switches left of it are in the top bar, behind **More** (`docs/bpm-mode.md`). What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
+The status bar has a **CPU** cell, right of the **Key Map** and **MIDI Map** switches: a short scale and the load as a figure, both quiet until the load is high. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. In a window under 960 px of a piece read by BPM the cell and the switches left of it are in the top bar, behind **More** (`docs/bpm-mode.md`). What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
 
 ## What "CPU" means here
 

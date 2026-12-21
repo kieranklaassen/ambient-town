@@ -25,16 +25,16 @@ describe('the sheet of the top bar and the status bar', () => {
     expect(sets('.al-session__name', 'max-inline-size')).toEqual(['168px', '160px'])
   })
 
-  it('gives Perform the room of its dot, and the load the room of its longest figure', () => {
-    expect(sets('.al-statusbar__perform', 'min-inline-size')).toEqual(['76px'])
-    expect(sets('.al-load', 'min-inline-size')).toEqual(['72px'])
+  it('takes the dot of Perform out of the row, and gives the load the room of its longest figure', () => {
+    expect(sets('.al-statusbar__perform > .al-perform-dot', 'position')).toEqual(['absolute'])
+    expect(sets('.al-load__figure', 'min-inline-size')).toEqual(['24px'])
   })
 
   it('draws the load and the mapping modes behind More as in the status bar', () => {
-    // The line under the figure stands in the cell, in both bars.
-    const load = rules.filter(({ selector }) => selector.endsWith('.al-load')).map(({ selector }) => selector)
-    expect(load).toEqual(['.workstation-shell.sg-grid :is(.al-statusbar, .al-topbar.al-fold) .al-load'])
-    expect(sets('.al-load', 'position')).toEqual(['relative'])
+    // The scale and its figure are drawn by no rule that asks which bar they stand in.
+    for (const part of ['.al-load__scale', '.al-load__line']) {
+      expect(rules.filter(({ selector }) => selector.endsWith(part)).map(({ selector }) => selector)).toEqual([`.workstation-shell.sg-grid ${part}`])
+    }
     // As high as its cells: as high as the bar it would stand out of the line of what is behind More with it.
     expect(sets('.al-topbar.al-fold .al-topbar__maps', 'block-size')).toEqual(['auto'])
   })

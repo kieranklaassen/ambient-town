@@ -20,7 +20,7 @@ export default function HistoryControls({
   const mac = isMacPlatform()
   return (
     // In a one-row bar (a small screen) the two are cells of the row like the rest, so each stays in it for as long as it fits.
-    <div className="flex items-stretch in-data-menu:contents" role="group" aria-label="Arrangement">
+    <div className="al-history flex items-stretch in-data-menu:contents" role="group" aria-label="Arrangement">
       <button
         type="button"
         onClick={onUndo}

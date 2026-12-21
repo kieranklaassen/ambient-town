@@ -93,4 +93,15 @@ describe('the tabs of the bottom bar', () => {
     expect(tabs.map((tab) => tab.querySelector('[role="meter"]')?.getAttribute('aria-label') ?? null)).toEqual([null, 'Sound level', 'Keys level', 'Mic level'])
     expect(undescribedControls(container)).toEqual([])
   })
+
+  it('wears the sign its strip has in the Mix: that of the kind of the sound, and a dot where the kind is not known', () => {
+    const sign = (id: string) => screen.getByTestId(`bar-place-${id}`).querySelector('.al-bar-tab__sign')!.firstElementChild!
+    const sound = { name: 'Choir pad', hue: 'var(--lm-brush-3)' }
+    const { container, rerender } = render(<BarPlaces here="master" notes={notes} levels={LEVELS} sound={{ ...sound, kind: 'pad' }} onShow={() => {}} />)
+    expect(['sound', 'instrument', 'input', 'master'].map((id) => sign(id).tagName)).toEqual(['svg', 'svg', 'svg', 'svg'])
+    expect(screen.getByTestId('strip-view-mix').querySelector('.al-bar-tab__sign')).toBeNull()
+    rerender(<BarPlaces here="mix" notes={notes} levels={LEVELS} sound={sound} onShow={() => {}} />)
+    expect(sign('sound').tagName).toBe('I')
+    expect(undescribedControls(container)).toEqual([])
+  })
 })

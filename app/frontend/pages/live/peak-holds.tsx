@@ -14,7 +14,8 @@ import { READING_FLOOR_DB } from './signal-flow'
 
 /**
  * The highest peak each channel of the mix has reached since it was last let
- * go: the number at the head of a strip, which a press resets. It is the
+ * go: the number under the meter of a strip, and at the head of the Master,
+ * which a press resets. It is the
  * page's own and no part of a piece: nothing of it is saved, and another
  * piece on the field lets go of every channel's. (What still rings of the
  * piece before, as a reverb's tail does, is read from then on like any sound.)

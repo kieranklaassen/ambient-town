@@ -74,7 +74,7 @@ describe('a part under the pointer', () => {
     const on = action('aria-pressed="true"')
     expect(on).toMatch(/soft/)
     expect(action('aria-pressed="true" data-over')).toBe(on)
-    expect(action('aria-pressed="false" data-over')).toBe('var(--pro-quiet-over)')
+    expect(action('aria-pressed="false" data-over')).toBe('var(--al-press-over)')
   })
 
   it('has its small words in an ink that reads on the pointer\'s ground', () => {
