@@ -213,8 +213,12 @@ describe('the words of a chord', () => {
 
 describe('the key on a box of a map mode', () => {
   it('stands on the edge of a cell, and inside the corner of what says that it holds it', () => {
-    const mark = (tall: string) => look(`<div class="al-map-box" ${tall}><span class="al-map-box__source" data-it>5</span></div>`).getPropertyValue('inset-block-start')
+    const mark = (holds: string, side = 'inset-block-start') => look(`<div class="al-map-box" ${holds}><span class="al-map-box__source" data-it>5</span></div>`).getPropertyValue(side)
     expect(mark('')).toContain('-10px')
-    expect(mark('data-holds="true"')).toBe('-1px')
+    expect(mark('data-holds="wide"')).toBe('-1px')
+    expect(mark('data-holds="dial"')).toBe('-1px')
+    // A dial alone has its key at its side, off the line that says where it stands. A wider one has it clear of the box beside it.
+    expect(mark('data-holds="dial"', 'inset-inline-end')).toBe('-1px')
+    expect(mark('data-holds="wide"', 'inset-inline-end')).toBe('6px')
   })
 })

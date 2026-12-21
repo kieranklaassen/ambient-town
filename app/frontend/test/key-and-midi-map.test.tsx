@@ -866,8 +866,28 @@ describe('the boxes over the page', () => {
       )
       const boxes = [...container.querySelectorAll<HTMLElement>('.al-map-box')]
       expect(boxes).toHaveLength(Object.keys(high).length)
-      const holding = boxes.filter((box) => box.hasAttribute('data-holds')).map((box) => box.style.height)
-      expect(holding).toEqual(['28px', '157px'])
+      const holding = boxes.filter((box) => box.hasAttribute('data-holds')).map((box) => [box.style.height, box.dataset.holds])
+      expect(holding).toEqual([
+        ['28px', 'wide'],
+        ['157px', 'wide'],
+      ])
+    } finally {
+      rect.mockRestore()
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
+
+  it('knows a pan that is its dial alone, whose key stands at the dial’s side', () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(300, 100, 28, 28))
+    document.elementFromPoint = () => document.body
+    try {
+      const { container } = render(
+        <div className="workstation-shell">
+          <div data-testid="mixer-strip-7-pan" />
+          <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={vi.fn()} />
+        </div>,
+      )
+      expect(container.querySelector<HTMLElement>('.al-map-box')?.dataset.holds).toBe('dial')
     } finally {
       rect.mockRestore()
       Reflect.deleteProperty(document, 'elementFromPoint')

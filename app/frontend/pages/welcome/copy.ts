@@ -732,7 +732,7 @@ export const SECTIONS: Section[] = [
       { icon: 'mic', name: 'Mic', text: 'Hear a microphone or an instrument through its own chain of effects.' },
       { icon: 'record', name: 'Record', text: 'Every pass of the loop lands as a stroke of its own: Take 1, Take 2.' },
       { icon: 'keep', name: 'Keep', text: 'The app is always listening. Press Keep and what you just played is a stroke.' },
-      { icon: 'layers', name: 'Layers', text: 'Each new layer turns the earlier ones down a little, as on a tape loop.' },
+      { icon: 'layers', name: 'Earlier layers', text: 'Each new layer turns the earlier ones down a little, as on a tape loop.' },
     ],
     groups: [
       {
@@ -740,7 +740,7 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Mic', text: 'Hear an input through its own chain of effects. Stereo, mono, or one side of an interface. On a computer the browser is told to leave the sound alone: no echo cancelling, no noise gate.' },
           { name: 'Record', keys: 'F9', text: 'Press Record and every pass of the loop lands as a stroke of its own, Take 1, Take 2, while you play the next one over it.' },
-          { name: 'Layers', text: 'Each new layer turns the earlier ones down a little, so what was played first drifts further off, as on a tape loop.' },
+          { name: 'Earlier layers', text: 'Each new layer turns the earlier ones down a little, so what was played first drifts further off, as on a tape loop.' },
           { name: 'With effects or dry', text: 'Choose whether a take carries the effects of the Mic channel or the input as it came in.' },
           { name: 'Measure', text: 'Three short chirps time the trip out and back in, so a take lands exactly where it was played.' },
         ],

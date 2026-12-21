@@ -33,6 +33,12 @@ const SCAN_MS = 250
 const UPRIGHT_PX = 40
 
 /**
+ * Wider than this a pan has its figure under its dial, and the mute beside it lies over its side: its key stands clear of
+ * that. No wider than its dial, the key stands at the dial's side, off the line that says where the pan is.
+ */
+const DIAL_PX = 40
+
+/**
  * True for what holds its key inside its corner: the pan of a strip, and its fader where that stands upright. Neither
  * has a word there, and what stands over them has. Everything else says what it is along its top, a dial and a card as
  * a cell does, so its key is on the edge.
@@ -213,7 +219,7 @@ export default function MapOverlay({ kind, only, table, selectedKey, waiting, li
             data-map-label={box.label}
             data-mapped={source ? shortSourceLabel(source) : undefined}
             data-selected={selected || undefined}
-            data-holds={box.holds || undefined}
+            data-holds={box.holds ? (box.width > DIAL_PX ? 'wide' : 'dial') : undefined}
           >
             {(source || (selected && waiting)) && (
               <span className="al-map-box__source">{source ? shortSourceLabel(source) : '…'}</span>

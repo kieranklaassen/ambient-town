@@ -5001,6 +5001,19 @@ describe('The mix', () => {
     expect(usual('9')).toEqual([true, true])
   })
 
+  it('says the Master’s level quietly where a new piece has it, as Master gain beside it does, and nowhere else', async () => {
+    const { live } = await mixOf(RAIN)
+    const quiet = (masterGain: number, view: 'mix' | 'chain') => {
+      const { unmount } = render(<Strip live={live} view={view} channel="master" masterGain={masterGain} />)
+      const says = [part('master', 'fader'), screen.queryByTestId('master-gain')].map((level) => level?.hasAttribute('data-usual'))
+      unmount()
+      return says
+    }
+    expect(quiet(0.8, 'mix')).toEqual([true, undefined])
+    expect(quiet(0.8, 'chain')).toEqual([true, true])
+    for (const level of [1, 0.5]) expect(quiet(level, 'chain')).toEqual([false, false])
+  })
+
   it('counts each strip’s effects, the Master’s reverb among them', async () => {
     const { live, ctx, channels } = await mixOf(RAIN)
     registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
