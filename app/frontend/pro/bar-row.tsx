@@ -7,10 +7,14 @@
 //
 // Which ranks are away is written on the row (`data-away="1 2"`) and drawn by
 // `look/base.css`. It is worked out from what the row needs and has, and is
-// no state of React's: a window drawn narrower renders nothing again.
+// no state of React's: a window drawn narrower renders nothing again. What
+// must stand still whatever the row holds goes by the row's width alone, and
+// is written beside it (`data-shows="names keys"`).
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+
+import { onlyShuts } from './only-shuts'
 
 /** The highest rank there is: `look/base.css` has a rule for each. */
 export const MOST_RANKS = 14
@@ -39,6 +43,16 @@ export function ranksAway(row: FoldableRow): readonly number[] {
   return ranks
 }
 
+/** What a row shows by its width alone: a name, and the width in px from which it is there. */
+export type ShownFrom = Readonly<Record<string, number>>
+
+/** The names a row this wide shows, in a line. */
+export function shownAt(width: number, from: ShownFrom): string {
+  return Object.keys(from)
+    .filter((name) => width >= from[name])
+    .join(' ')
+}
+
 function rowOf(el: HTMLElement): FoldableRow {
   return {
     ranks: () =>
@@ -51,11 +65,72 @@ function rowOf(el: HTMLElement): FoldableRow {
   }
 }
 
-function write(el: HTMLElement, away: readonly number[]): void {
-  const text = away.join(' ')
-  if ((el.dataset.away ?? '') === text) return
-  if (text) el.dataset.away = text
-  else delete el.dataset.away
+function tell(el: HTMLElement, what: 'away' | 'shows', text: string): void {
+  if ((el.dataset[what] ?? '') === text) return
+  if (text) el.dataset[what] = text
+  else delete el.dataset[what]
+}
+
+const write = (el: HTMLElement, away: readonly number[]) => tell(el, 'away', away.join(' '))
+
+/** The cells of the row as they are laid out: what is only grouped for a reader is the row's own. */
+function laidIn(el: Element): Element[] {
+  return [...el.children].flatMap((cell) => (getComputedStyle(cell).display === 'contents' ? laidIn(cell) : [cell]))
+}
+
+/** What the panel of More has round the cells it holds, in px. */
+const SHEET_PAD_PX = 12
+
+/**
+ * The panel under the cells that More has let down: from the bar's foot, its
+ * right edge that of the three dots, and as wide as those cells and no wider.
+ */
+function placeSheet(el: HTMLElement): void {
+  const sheet = el.querySelector<HTMLElement>(':scope > [data-more-sheet]')
+  const more = el.querySelector<HTMLElement>(':scope > [data-more]')
+  if (!sheet || !more) return
+  const row = el.getBoundingClientRect()
+  const foot = row.top + (el.parentElement?.clientHeight ?? 0)
+  const under = laidIn(el)
+    .filter((cell) => cell !== sheet)
+    .map((cell) => cell.getBoundingClientRect())
+    .filter((cell) => cell.width > 0 && cell.height > 0 && cell.top >= foot)
+  sheet.hidden = under.length === 0
+  if (under.length === 0) return
+  const left = Math.min(...under.map((cell) => cell.left)) - SHEET_PAD_PX
+  const low = Math.max(...under.map((cell) => cell.bottom))
+  Object.assign(sheet.style, {
+    left: `${Math.max(0, left - row.left)}px`,
+    top: `${foot - row.top}px`,
+    width: `${more.getBoundingClientRect().right - Math.max(row.left, left)}px`,
+    height: `${low + 8 - foot}px`,
+  })
+}
+
+/**
+ * Lets down what is away. A row that wraps breaks its lines by what each cell would like, so a cell that has given way
+ * is held to the width it has: the first line then holds what it held.
+ */
+function letDown(el: HTMLElement): void {
+  const given = laidIn(el)
+    .filter((cell): cell is HTMLElement => cell instanceof HTMLElement)
+    .map((cell) => ({ cell, width: cell.getBoundingClientRect().width, style: getComputedStyle(cell) }))
+    .filter(({ width, style }) => width > 0 && style.flexShrink === '1' && style.flexGrow === '0')
+    .map(({ cell, width }) => ({ cell, width }))
+  for (const { cell, width } of given) {
+    cell.style.flexBasis = `${width}px`
+    cell.dataset.heldWide = ''
+  }
+  el.toggleAttribute('data-open', true)
+  placeSheet(el)
+}
+
+function putUp(el: HTMLElement): void {
+  el.removeAttribute('data-open')
+  for (const cell of el.querySelectorAll<HTMLElement>('[data-held-wide]')) {
+    cell.style.flexBasis = ''
+    delete cell.dataset.heldWide
+  }
 }
 
 /**
@@ -70,32 +145,42 @@ export interface BarFold {
   setOpen: (open: boolean) => void
 }
 
+const NOTHING_FROM: ShownFrom = {}
+
 /**
  * Keeps the bar in `ref` to one row. `on` is false where the bar has a way of
- * its own (a small screen's menu): nothing is then put away.
+ * its own (a small screen's menu): nothing is then put away. `from` is what
+ * the row shows by its width alone, one object for as long as the bar stands.
  */
-export function useBarFold(ref: RefObject<HTMLElement | null>, on = true): BarFold {
+export function useBarFold(ref: RefObject<HTMLElement | null>, on = true, from = NOTHING_FROM): BarFold {
   const [asked, setOpen] = useState(false)
   const open = asked && on
-  const opened = useRef(open)
+  const opened = useRef(false)
+  /** How wide the row was when it was last fitted. */
+  const width = useRef(0)
   /** What the row held when it was last fitted; null where it has to be fitted again whatever it holds. */
   const fitted = useRef<string | null>(null)
 
   const fit = useCallback(() => {
     const el = ref.current
     fitted.current = null
-    // Open, the cells that were away are in the second row: what the first needs is asked again as it shuts.
-    if (!el || opened.current) return
+    if (!el) return
+    // Open, only another width asks again what the row has room for: no cell leaves the panel under the hand that works it.
+    if (opened.current && el.clientWidth === width.current) return placeSheet(el)
+    putUp(el)
+    width.current = el.clientWidth
+    tell(el, 'shows', on ? shownAt(el.clientWidth, from) : '')
     if (!on) return write(el, [])
     write(el, ranksAway(rowOf(el)))
+    if (opened.current) return letDown(el)
     fitted.current = heldBy(el)
-  }, [ref, on])
+  }, [ref, on, from])
 
   // Before it is painted: a cell that comes or goes with the piece never shows for a frame where it has no room.
   useLayoutEffect(() => {
-    opened.current = open
     const el = ref.current
-    el?.toggleAttribute('data-open', open)
+    if (el && opened.current !== open) (open ? letDown : putUp)(el)
+    opened.current = open
     if (!el || fitted.current === null || fitted.current !== heldBy(el)) fit()
   })
 
@@ -118,6 +203,7 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true): BarFo
     const press = (event: PointerEvent) => {
       if (inside(event.target)) return
       if (hasPanel() && event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
+      onlyShuts(event)
       setOpen(false)
     }
     const key = (event: KeyboardEvent) => {
@@ -145,32 +231,35 @@ interface MoreCellProps {
   testId: string
 }
 
-/** The row's last cell, there only while something is behind it. */
+/** The row's last cell, there only while something is behind it, and the ground of the panel it opens. */
 export function MoreCell({ fold, of, testId }: MoreCellProps) {
   return (
-    <button
-      type="button"
-      onClick={() => fold.setOpen(!fold.open)}
-      aria-expanded={fold.open}
-      aria-label={`More of the ${of}`}
-      title={fold.open ? 'Close' : 'More'}
-      className="al-cell al-more"
-      data-more=""
-      // It works in the mapping modes too: what is behind it can be given a key or a knob.
-      data-map-skip=""
-      data-testid={testId}
-      {...infoProps(
-        'More',
-        fold.open
-          ? `Puts the rest of the ${of} away again. So does Escape, or a press anywhere else.`
-          : `Opens the rest of the ${of} under this row: what has no room in it as it stands. A wider window shows it in the row.`,
-      )}
-    >
-      <svg viewBox="0 0 14 4" className="h-1 w-3.5" aria-hidden="true" fill="currentColor">
-        <circle cx="2" cy="2" r="1.4" />
-        <circle cx="7" cy="2" r="1.4" />
-        <circle cx="12" cy="2" r="1.4" />
-      </svg>
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => fold.setOpen(!fold.open)}
+        aria-expanded={fold.open}
+        aria-label={`More of the ${of}`}
+        title={fold.open ? 'Close' : 'More'}
+        className="al-cell al-more"
+        data-more=""
+        // It works in the mapping modes too: what is behind it can be given a key or a knob.
+        data-map-skip=""
+        data-testid={testId}
+        {...infoProps(
+          'More',
+          fold.open
+            ? `Puts the rest of the ${of} away again. So does Escape, or a press anywhere else.`
+            : `Opens the rest of the ${of} under this row: what has no room in it as it stands. A wider window shows it in the row.`,
+        )}
+      >
+        <svg viewBox="0 0 14 4" className="h-1 w-3.5" aria-hidden="true" fill="currentColor">
+          <circle cx="2" cy="2" r="1.4" />
+          <circle cx="7" cy="2" r="1.4" />
+          <circle cx="12" cy="2" r="1.4" />
+        </svg>
+      </button>
+      {fold.open && <span className="al-more-sheet" aria-hidden="true" data-more-sheet="" />}
+    </>
   )
 }

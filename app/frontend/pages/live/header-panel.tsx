@@ -12,6 +12,8 @@ import type { InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { PlainAction } from '@kieranklaassen/live-mix/react'
 
+import { onlyShuts } from '@/pro/only-shuts'
+
 import { PANEL_EDGE, panelBlock, panelLift } from './settings-menu'
 
 interface HeaderPanelProps {
@@ -150,6 +152,7 @@ export default function HeaderPanel({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null
       if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      onlyShuts(event)
       onOpenChange(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)

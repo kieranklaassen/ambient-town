@@ -50,13 +50,17 @@
   The row stands in a room as high as a bar (`al-fold-room`) and never wraps.
   The ranks that have no place in it are written on it, and what is of such a
   rank is not drawn, so neither Tab nor a screen reader comes to it. Opened,
-  those cells follow on a line of their own, which hangs under the bar over
-  what is below it: nothing moves for it.
+  those cells follow on a line of their own, in a panel that hangs from the
+  three dots over what is below the bar: nothing moves for it. The panel is
+  as wide as what it holds (`al-more-sheet`, which the row places), and beside
+  it the row lets a press through.
 */
 .workstation-shell.sg-grid .al-fold-room {
   position: relative;
   flex: none;
   block-size: var(--al-bar-h);
+  background: var(--pro-panel);
+  box-shadow: inset 0 -1px 0 var(--pro-line);
 }
 
 .workstation-shell.sg-grid .al-fold-room[data-open] {
@@ -76,6 +80,7 @@
   display: none;
   order: 1;
   inline-size: 32px;
+  margin-inline-end: var(--al-more-over, 0px);
 }
 
 .workstation-shell.sg-grid .al-fold[data-away] > .al-more {
@@ -99,8 +104,26 @@
   display: none;
 }
 
+/* The panel ends under the dots, 8 px from the bar's end, and has 12 px at its sides: the row ends 20 px sooner, and the dots reach over 12 of them. */
 .workstation-shell.sg-grid .al-fold[data-open] {
+  --al-more-over: -12px;
+
   flex-wrap: wrap;
+  justify-content: flex-end;
+  isolation: isolate;
+  padding-inline-end: 20px;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-fold[data-open] > * {
+  pointer-events: auto;
+}
+
+.workstation-shell.sg-grid .al-more-sheet {
+  position: absolute;
+  z-index: -1;
   border-end-start-radius: var(--pro-panel-radius);
   border-end-end-radius: var(--pro-panel-radius);
   background: var(--pro-panel);
@@ -111,8 +134,7 @@
 .workstation-shell.sg-grid .al-fold[data-open]::after {
   order: 2;
   flex: 0 0 100%;
-  block-size: 1px;
-  background: var(--pro-line);
+  block-size: 2px;
   content: '';
 }
 
@@ -189,7 +211,7 @@
 .workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
   background: var(--al-accent-fill);
   color: var(--pro-on-accent);
-  font-weight: 500;
+  font-weight: var(--al-on-weight, 500);
   box-shadow: none;
   filter: none;
 }
@@ -198,7 +220,7 @@
 .workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
   background: var(--pro-accent-soft);
   color: var(--al-on-soft);
-  font-weight: 500;
+  font-weight: var(--al-on-weight, 500);
 }
 
 .workstation-shell.sg-grid [aria-expanded='true'].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
