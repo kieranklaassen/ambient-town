@@ -467,7 +467,7 @@ describe('the device page', () => {
     push.tap('lower3')
     const screen = script.render()
     expect(screen?.title).toBe('Mic · Mic')
-    expect(screen?.cells[2]).toMatchObject({ label: 'Monitor', value: 'On' })
+    expect(screen?.cells[2]).toMatchObject({ label: 'Hear myself', value: 'On' })
     push.turn('track3', -(PUSH_STEPS_PER_CHOICE - 1))
     expect(host.page.controls['input.monitor']).toBe(1)
     push.turn('track3', -1)

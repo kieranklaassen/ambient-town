@@ -23,7 +23,7 @@ way when it is played and another when it is rendered.
 
 ## Where it is
 
-- **The header's key control** has a third menu after the key and the scale.
+- **The top bar's key control** has a third menu after the key and the scale.
 - **The bottom bar's Key group** has the same menu on the key's line.
 - **The agent** sets it with `set_play_tools` (`tuning`), the tool that sets
   the key, and its answer names the tuning beside the root and the scale.

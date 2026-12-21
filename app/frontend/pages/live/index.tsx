@@ -3714,7 +3714,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // A line that says what a press with little to show for it did, and goes after a moment. Fingers tapped the
   // field: two undo and three redo, as in a drawing app, with no key seen pressed and the cell for it maybe put
-  // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
+  // away. And Vary again: the stroke it varied stands where it stood. Its line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
   // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
   // And what a split cut (stroke-split.ts): the pieces lie where the stroke lay, with only a seam to show for it.
@@ -3846,7 +3846,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     // A long sound takes a second or so to render where it was not made ready: a line says it is on its way.
     if (recounted.given.some((stroke) => stroke.variant !== undefined && !engineRef.current?.sample(stroke.variant))) {
-      sayInPassing(asked.length === 1 ? `Again: another "${asked[0].name}" is being made.` : 'Again: other variants are being made.', 'again')
+      sayInPassing(asked.length === 1 ? `Vary again: another "${asked[0].name}" is being made.` : 'Vary again: other variants are being made.', 'again')
     }
     varyingRef.current = true
     const passesDone = wayPasses.making(recounted.given)
@@ -7425,9 +7425,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               )
             : tapNote.of === 'again'
             ? infoProps(
-                'Again',
+                'Vary again',
                 infoText(
-                  'Again gave a stroke another variant of its sound. This line says what the stroke plays now, or why nothing was varied, and goes after a moment.',
+                  'Vary again gave a stroke another variant of its sound. This line says what the stroke plays now, or why nothing was varied, and goes after a moment.',
                   keyLine('stroke.vary'),
                 ),
               )

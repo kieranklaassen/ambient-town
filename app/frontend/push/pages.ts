@@ -1621,7 +1621,7 @@ export class PushPages {
       (mode) => page.setInputMode(mode),
     )
     params[2] = controlParam(page, 'input.level', 'Input level')
-    params[3] = controlParam(page, 'input.monitor', 'Monitor')
+    params[3] = controlParam(page, 'input.monitor', 'Hear myself')
     params[4] = choiceParam(
       'setup:layers',
       'Layers fade',

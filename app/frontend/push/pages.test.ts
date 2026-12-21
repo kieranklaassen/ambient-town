@@ -1281,7 +1281,7 @@ describe('the setup page', () => {
       'Input',
       'Channels',
       'Input level',
-      'Monitor',
+      'Hear myself',
       'Layers fade',
       'Keep hears',
       'Pad lights',

@@ -114,7 +114,7 @@ describe('get_midi_map', () => {
     expect(map.mappings).toHaveLength(2)
     expect(map.mappings[0]).toMatchObject({ controlId: 'reverb.mix', name: 'Reverb Mix' })
     expect(map.mappings[0].source).toMatch(/74/)
-    expect(map.mappings[1]).toMatchObject({ controlId: 'input.monitor', name: 'Live input Monitor' })
+    expect(map.mappings[1]).toMatchObject({ controlId: 'input.monitor', name: 'Live input Hear myself' })
     expect(map.mappings[1].source).toMatch(/36/)
   })
 

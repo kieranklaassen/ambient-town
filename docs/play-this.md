@@ -6,9 +6,8 @@ suggestion. Nothing listens for it and nothing is scored.
 
 ## Where it is
 
-The **Record** panel in the device strip, beside **Input** on the Mic
-channel: the **Play this** cell of its mode cells (`docs/sing.md` says how
-the panel is laid out).
+The **Mic** tab of the bottom bar, in its **Record** block: the **Play this** row of
+the list of ways (`docs/sing.md` says how the block is laid out).
 
 - **Chord**, **Pattern** and **Phrase** pick the kind. A press makes the
   prompt afresh on the chord that sounds now (the key's own chord when no

@@ -53,8 +53,8 @@ export const VARY_KEEPS =
   'A stroke keeps what it was given, so the piece plays back the same every time. With all four at 0 every stroke plays its sound exactly as it is listed.'
 /** Whose the amounts are: they stand at a sound and at a stroke, and are neither's alone. */
 export const VARY_FOR_ALL =
-  'One setting for every sound: strokes already on the field stay as they are, until Again gives one another variant at these amounts.'
-/** Why Vary and Again are held at a sound that is not a factory sound. */
+  'One setting for every sound: strokes already on the field stay as they are, until Vary again gives one another variant at these amounts.'
+/** Why Vary and Vary again are held at a sound that is not a factory sound. */
 export const PLAYS_AS_IT_IS =
   'only factory sounds vary. A sound made here, a file or a recording has no recipe to play another way.'
 

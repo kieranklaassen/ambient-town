@@ -666,7 +666,7 @@ interface AgainCellProps {
   testId: string;
 }
 
-/** Again: another variant of its sound for the stroke that is selected, or for the strokes just laid. */
+/** Vary again: another variant of its sound for the stroke that is selected, or for the strokes just laid. */
 function AgainCell({ of, held, onPress, testId }: AgainCellProps) {
   const says =
     of === "selected"
@@ -679,12 +679,12 @@ function AgainCell({ of, held, onPress, testId }: AgainCellProps) {
       disabled={held !== undefined}
       title={
         held ??
-        `Again: another variant of its sound for ${of === "selected" ? "the selected stroke" : "the strokes just laid"} (${shortcutLabel("stroke.vary")})`
+        `Vary again: another variant of its sound for ${of === "selected" ? "the selected stroke" : "the strokes just laid"} (${shortcutLabel("stroke.vary")})`
       }
       className="al-cell"
       data-testid={testId}
       {...infoProps(
-        "Again",
+        "Vary again",
         infoText(
           held ?? says,
           held === undefined
@@ -694,19 +694,19 @@ function AgainCell({ of, held, onPress, testId }: AgainCellProps) {
         ),
       )}
     >
-      Again
+      Vary again
     </button>
   );
 }
 
-/** Why Again is held on a stroke whose sound does not vary. */
+/** Why Vary again is held on a stroke whose sound does not vary. */
 const AGAIN_HELD =
   "This stroke plays as it is: only factory sounds vary. A sound made here, a file or a recording has no recipe to play another way.";
 
 interface VaryFieldsProps {
   amounts: VaryAmounts;
   onChange: (amounts: Partial<VaryAmounts>) => void;
-  /** Again for the strokes just laid; left out, the row has no such cell. */
+  /** Vary again for the strokes just laid; left out, the row has no such cell. */
   onAgain?: () => void;
 }
 
@@ -950,7 +950,7 @@ const IN_HAND_INFO: Record<InHand, string> = {
   brush:
     "The brush is in hand: the sample the Paint tool lays down and how tall it paints. How far each stroke it lays varies from its sound is under Randomize: a right-click on the sample in the list, or a double-click on it, which opens its effects in the bottom bar with Randomize at their head.",
   stroke:
-    "The picked stroke is in hand: its size, its fades and level, mute, reverse, chords, duplicate and delete. The Automate tool draws its level. How often it sounds, and Again, are under Randomize: a right-click on the stroke, or a double-click on it, which opens its effects in the bottom bar with Randomize at their head.",
+    "The picked stroke is in hand: its size, its fades and level, mute, reverse, chords, duplicate and delete. The Automate tool draws its level. How often it sounds, and Vary again, are under Randomize: a right-click on the stroke, or a double-click on it, which opens its effects in the bottom bar with Randomize at their head.",
 };
 
 /**

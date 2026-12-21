@@ -7,29 +7,30 @@ was played.
 
 ## Where it is
 
-The **Record** panel in the device strip, beside **Input** on the Mic
-channel. The panel has a row of mode cells, one for each way of recording
-(one picker on a narrow screen), and under it the controls of the way that
-is picked; **Sing** is the first. Picking another cell only shows that way:
-Sing goes on listening, with a mark on its cell. A way joins the panel by an
-entry in `pages/live/record-modes.ts` and files of its own.
+The **Mic** tab of the bottom bar, in its **Record** block, beside **Live
+input**. The block shows a list of the ways of recording, a row for each;
+**Sing** is the first. A press on a row shows that way's controls in the
+list's place, with **Record** at the head as the way back to the list. Going
+back, or into another way, only changes what is shown: Sing goes on
+listening, with a mark on its row. A way joins the block by an entry in
+`pages/live/record-modes.ts` and files of its own.
 
-On a page 1439 px wide or narrower the panel gives way so that the Mic chain
-fits beside the mix at 1280: it is 220 px wide in place of 380, and its mode
-cells are the one picker. A note that says why a way did nothing stands over
-all of that way's controls under the cells until its Close cell shuts it, so it is read whole
+On a page 1439 px wide or narrower the block gives way so that the Mic tab
+fits beside the strip at 1280: it is 220 px wide in place of 380. A note that
+says why a way did nothing stands over all of that way's controls until its
+Close cell shuts it, so it is read whole
 (`record-mode-note.tsx`; `layout-check.mjs` with the project's files
 measures both).
 
 - **Start listening** switches listening on and off. On, it asks for the
   live input if it is not on yet. Nothing else opens the microphone: Keep
   never does.
-- **Voice**, in the Play block of the Keys chain, is the same switch shown
+- **Voice**, in the Play block of the Keys tab, is the same switch shown
   where the Keys are played: the tick under Computer keys, MIDI and Push,
   beside Set up inputs. On, Sing listens for a voice with its notes playing,
   whatever it was last set to hear; off stops the listening. The chain of
-  the Keys stays up. If the microphone cannot be opened, the Mic chain comes
-  up on this panel, where Sing says why. The sheet behind Set up inputs has
+  the Keys stays up. If the microphone cannot be opened, the Mic tab comes
+  up on this block, where Sing says why. The sheet behind Set up inputs has
   Voice as a part of its own, with **Set up Sing**, which closes the sheet
   and brings this panel up. A remote has no Voice: the microphone is the
   main station's.
@@ -360,7 +361,7 @@ harmonics.
 
 - The tick is Sing's own switch: lit by a press, by Sing's switch in the
   Record panel and by an agent, and out on Hits; a press from Hits puts Sing
-  on a voice with its notes. With no microphone the Mic chain comes up on
+  on a voice with its notes. With no microphone the Mic tab comes up on
   Sing, which says why.
 - Keep, on what I played, holds one section of the Keys with its three notes and
   nothing of the input, draws no Input section and makes `Keys 1` alone.

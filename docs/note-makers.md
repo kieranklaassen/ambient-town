@@ -8,7 +8,7 @@ its `docs/makers.md`); this says how the app holds one.
 
 ## Where it is
 
-- **The Keys chain**, the **Notes** block between Chords and the instrument: a
+- **The Keys tab**, the **Notes** block between Chords and the instrument: a
   list that says **As played** or the maker, the instrument each voice plays, the maker's own panel
   with its presets, a switch and a ×, and **Writes**, a picture of what the
   rule writes of an example in the piece's key.
