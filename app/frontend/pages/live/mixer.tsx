@@ -64,6 +64,7 @@ import { ChevronDown } from './picker'
 import { MASTER_PEAK_HOT_DB, PEAK_HOT_DB, READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 import { useSwitchedOff } from './use-station-notes'
+import { FLAT_UNDER_ROWS, FLAT_UNDER_ROWS_BESIDE } from './workstation-layout'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
 export interface MixChannel {
@@ -150,9 +151,7 @@ export interface MixMic {
  * is drawn, so the top of the meter is here; what is over it is the fader's own, the dB it can add.
  */
 const UNITY = normalizeValue(0, FADER_MIN_DB, FADER_MAX_DB, 'linear')
-/** The two bars of a strip's meter. */
 const PEAK_AND_RMS = ['peak', 'rms'] as const
-/** How wide the dial of a strip's pan is, in px. */
 const PAN_KNOB_PX = 32
 /** F1 to F8 switch the first eight strips, as their numbers do. */
 const KEYED_STRIPS = 8
@@ -263,12 +262,9 @@ const NEEDS_AUDIO = 'Works once audio has started.'
 /** How two channels are merged, on the name that is carried. */
 const MERGE_BY_NAME =
   'Dragged onto the name of another sound it merges the two channels: this one goes into that one, and its strokes play through that strip from then on, at that strip\'s level and pan and not at its own. With a finger, hold the name a moment first. If both have effects you are asked which chain to keep.'
-/** How the two bars of a strip's meter are read. */
 const METER_BARS =
   'The wide bar is the peak, with a mark that holds the highest one for a moment, and the narrow bar the average level (RMS), both read against the scale beside the fader. They are lit in segments: warm from −12 dB, hot from −6.'
-/** What a click on a strip's meter does. */
 const METER_RESET = 'A click on the meter resets the peak number and the lamp over the bars.'
-/** What M does, where it is the plain mute of a channel. */
 const STRIP_MUTE =
   'Silences this channel in the mix: M is filled while it is silent, and another press brings it back. Its effects keep their settings.'
 
@@ -347,13 +343,6 @@ const SideContext = createContext(false)
 /** The marks of a strip's one scale, in dB: what the fader and the meter beside it are both read against. */
 const SCALE_MARKS = '6 0 -6 -12 -24 -36 -48 -60'
 
-/**
- * Under this many rows of view a fader has no height to be moved in: it lies flat, with its number after it.
- * Beside a chain a strip has no name at its foot, and its fader stands a row longer.
- */
-const FLAT_UNDER_ROWS = 9
-const FLAT_UNDER_ROWS_BESIDE = 8
-/** Whether the faders of the strips in view lie flat. */
 const FlatContext = createContext(false)
 
 /** The last word of a name, where it is a short one: a note, a number, what tells two sounds of one name apart. */

@@ -25,6 +25,12 @@ export const SHORT_FIELD_ROWS = 9
 /** The bar gives way to that down to a view of this many rows, which hold a strip's name, its switches, its level and the way to its chain. */
 export const LOW_VIEW_LEAST_ROWS = 3
 /**
+ * Under this many rows of view a fader of the mixer has no height to be moved in, and lies flat. Beside a chain a strip
+ * has no name at its foot, and its fader stands a row longer.
+ */
+export const FLAT_UNDER_ROWS = 9
+export const FLAT_UNDER_ROWS_BESIDE = 8
+/**
  * In focus mode the field's pane holds the bar on its foot as well (the hand
  * or the perform bar, up to two rows of two cells): the mixer brought up
  * under it leaves the pane this many rows.
@@ -198,11 +204,8 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   focus: false,
 }
 
-/** A row of the top bar is two rows of the module, 40 px, and one such row is the least it has. */
 export const HEADER_ROWS = 2
-/** On a small screen the top bar is a menu's one row, and the field has the rest. */
 export const MENU_BAR_ROWS = 1
-/** The status bar at the foot is one row, where the shell has one. */
 export const STATUS_ROWS = 1
 
 /** The rows the status bar takes on this kind of screen: none on a small one, where the top bar's menu holds its cells. */
@@ -624,7 +627,6 @@ export function layoutWorkstation(
   }
 }
 
-/** Whether the browser, where it shows, is low for what it is. */
 export function browserIsLow({ browser, browserRows }: Pick<WorkstationLayout, 'browser' | 'browserRows'>): boolean {
   return browser !== 'hidden' && browserRows < (browser === 'drawer' ? LOW_DRAWER_ROWS : LOW_BROWSER_ROWS)
 }
