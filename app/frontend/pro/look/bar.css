@@ -23,10 +23,10 @@
   min-block-size: 0;
 }
 
-/* In a light scheme what is sunken is white, and a sign in the colour of its sound is brought to the ink. */
+/* In a light scheme what is sunken is white, and a sign in the colour of its sound is brought half-way to the ink. A dark one brings it as far as it needs to show on a pane (`tokens.css`). */
 .workstation-shell.sg-grid[data-pro-scheme='own-light'] .al-bar-frame {
   --al-trough: color-mix(in srgb, var(--pro-text) 9%, transparent);
-  --al-ink-share: 45%;
+  --al-ink-share: 46%;
 }
 
 /* ---- The tabs' row ---- */
@@ -1491,15 +1491,15 @@
 /*
   ---- Not heard ----
 
-  Its colour, its meter and the cap of its fader step back. What is read stays
-  as it is: the others are set by ear under a solo, against their figures.
+  Its colour, its meter and the cap of its fader step back, and its name and
+  its figures are muted, no fainter: the others are set by ear under a solo,
+  against their figures. Its sign stays whole, for a strip is found by it.
 */
 .workstation-shell.sg-grid .al-strip[data-quiet]::before {
   opacity: 0.4;
 }
 
-.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__meters,
-.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__sign > svg:first-child {
+.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__meters {
   opacity: 0.5;
 }
 
@@ -1906,6 +1906,11 @@
   color: var(--pro-muted);
 }
 
+/* The pad that freezes while it is held is a word in the accent, so it has the accent that reads as one. */
+.workstation-shell.sg-grid .al-way__hold:not(:disabled) {
+  color: var(--pro-accent);
+}
+
 .workstation-shell.sg-grid .al-input-level__peak[data-hot] {
   color: var(--pro-danger);
 }
@@ -1930,8 +1935,11 @@
 
 .workstation-shell.sg-grid .al-play,
 .workstation-shell.sg-grid .al-randomize {
-  gap: 14px;
   padding: 2px 12px 10px;
+}
+
+.workstation-shell.sg-grid .al-play {
+  gap: 14px;
 }
 
 .workstation-shell.sg-grid .al-chain .lm-group {
@@ -2204,8 +2212,8 @@
   fill: color-mix(in srgb, transparent, var(--al-way-ink) 18%);
 }
 
-/* As written is the whole of what a stroke with no way plays. */
-.workstation-shell.sg-grid .al-ways__now[data-written] .al-way-pass__same {
+/* With no note of the way's own in it, a picture is its notes as written: they are the whole of what sounds, and are drawn whole. So are a stroke's notes with no way, and a way that only leaves some out. */
+.workstation-shell.sg-grid .al-way-picture[data-none-new] .al-way-pass > .al-way-pass__same {
   fill: var(--al-way-ink);
 }
 
@@ -2381,7 +2389,11 @@
 
 /* What records says so in red: the sign on it, and all of it while it runs. */
 .workstation-shell.sg-grid .al-chain .al-way__rec[data-tone='line']:not(:disabled) > svg {
-  color: var(--pro-record);
+  color: var(--al-record-ring);
+}
+
+.workstation-shell.sg-grid .al-chain .al-way__rec[data-tone='line']:hover:not(:disabled) > svg {
+  color: var(--al-record-ring-over);
 }
 
 .workstation-shell.sg-grid .al-chain .al-way__rec:not([data-tone='line']) {

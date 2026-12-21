@@ -55,7 +55,7 @@ const INFO: Record<BarPlace, { title: string; text: string }> = {
   },
   input: {
     title: 'Mic chain',
-    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. Before it are the sign and the colour of its strip in the Mix, with a thin meter that rises while the input is heard.',
+    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. Before it are its sign and the colour of its strip in the Mix, with a thin meter that rises while the input is heard.',
   },
   master: {
     title: 'Master chain',

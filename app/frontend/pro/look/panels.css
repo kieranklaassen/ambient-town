@@ -374,6 +374,7 @@
 
 .workstation-shell.sg-grid .al-panel__option--on:disabled {
   background: var(--pro-quiet-over);
+  color: var(--al-press-muted);
 }
 
 /* ---- The foot: the answers at the right, the one that does it last ---- */
@@ -824,12 +825,7 @@
 .workstation-shell.sg-grid .al-panel__action--bare {
   padding-inline: 8px;
   border-color: transparent;
-  color: var(--pro-muted);
   font-size: var(--pro-label-size);
-}
-
-.workstation-shell.sg-grid .al-panel__action--bare:hover:not(:disabled) {
-  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-panel__action[aria-pressed='true'] {

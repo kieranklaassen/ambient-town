@@ -411,18 +411,83 @@
 
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled:is([aria-pressed='true'], [aria-checked='true']) {
   background: var(--al-press-chosen);
-  color: var(--pro-off);
+  color: var(--al-press-muted);
 }
 
 .workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
   --al-arrow: var(--pro-off);
 }
 
-/* What is muted on the ground of what is pressed has more of the ink than on a pane. */
+/*
+  ---- One quiet ink for one ground ----
+
+  A muted word reads on a pane and on a sheet as it is. The soft ground of
+  what is pressed, and the one the pointer lays on a row, have a little of the
+  ink in them, so what stands there has more of it too: `--pro-muted` is given
+  anew on whatever has such a ground, and a rule that writes a quiet word
+  writes that token wherever the word stands. The pointer on what is pressed
+  makes the ground lighter still, and there a second word is in full ink.
+*/
 .workstation-shell.sg-grid .lm-button:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled),
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled),
-.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled) {
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:disabled),
+.workstation-shell.sg-grid .al-panel__action,
+.workstation-shell.sg-grid .al-agent__send,
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled),
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled),
+.workstation-shell.sg-grid .lm-list-row:hover,
+.workstation-shell.sg-grid .lm-block-head__back:hover,
+.workstation-shell.sg-grid .al-strip__peak:hover,
+.workstation-shell.sg-grid .al-strip[data-quiet]:not(.al-strip--selected) button.al-strip__name:hover,
+.workstation-shell.sg-grid .al-ways__row:hover,
+.workstation-shell.sg-grid .al-randomize-spine__open:hover,
+.workstation-shell.sg-grid .al-browser .al-row:hover,
+.workstation-shell.sg-grid .al-menu__row:is(:hover, :focus-visible),
+.workstation-shell.sg-grid .al-pick__row:hover,
+.workstation-shell.sg-grid .al-pick__row--shown,
+.workstation-shell.sg-grid .al-channel-panel__row:focus,
+.workstation-shell.sg-grid .al-palette__row:hover,
+.workstation-shell.sg-grid .al-palette__row--at,
+.workstation-shell.sg-grid .al-agent__line:hover,
+.workstation-shell.sg-grid .al-agent__earlier:hover,
+.workstation-shell.sg-grid .al-agent__group:hover,
+.workstation-shell.sg-grid .al-panel__line:hover,
+.workstation-shell.sg-grid .al-panel__item:is(:hover, :focus-within),
+.workstation-shell.sg-grid .al-window__sound:hover {
   --pro-muted: var(--al-press-muted);
+}
+
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']),
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled),
+.workstation-shell.sg-grid .al-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > .al-cell:hover:not(:disabled),
+.workstation-shell.sg-grid .al-pick-chip:hover:not(:disabled),
+.workstation-shell.sg-grid .al-panel__action:hover:not(:disabled) {
+  --pro-muted: var(--pro-text);
+  --al-press-muted: var(--pro-text);
+}
+
+/* A word in the accent on a row has more of the ink there as well: the letters a search found, what sounds now. */
+.workstation-shell.sg-grid .al-browser .al-row:hover,
+.workstation-shell.sg-grid .al-pick__row:hover,
+.workstation-shell.sg-grid .al-pick__row--shown,
+.workstation-shell.sg-grid .al-palette__row:hover {
+  --pro-accent: var(--al-on-soft);
+}
+
+/* On a sheet over the page, and on what is lifted as one, what is out of use has more of the ink than on a pane. */
+.workstation-shell.sg-grid .al-context-menu,
+.workstation-shell.sg-grid .al-pick,
+.workstation-shell.sg-grid .al-palette,
+.workstation-shell.sg-grid .al-sheet,
+.workstation-shell.sg-grid .al-agent--over,
+.workstation-shell.sg-grid .al-note-panel,
+.workstation-shell.sg-grid .al-panel,
+.workstation-shell.sg-grid .al-browser .al-make,
+.workstation-shell.sg-grid .al-browser .al-upload,
+.workstation-shell.sg-grid .al-sketch-question,
+.workstation-shell.sg-grid .al-cell.al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-cell.al-export-cell:disabled {
+  --pro-off: var(--al-off-raised);
 }
 
 /* What is pressed stands on a soft ground and has no edge. */
@@ -451,13 +516,16 @@
   background: var(--al-press);
 }
 
-/* What is joined shares the ground of its group, and is seen by itself under the pointer. */
+/* What is joined shares the ground of its group, and is seen by itself under the pointer, which adds what makes the two together the ground a button alone has then. */
 .workstation-shell.sg-grid .lm-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > *,
 .workstation-shell.sg-grid .al-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > * {
   --al-press: transparent;
+  --al-press-over: color-mix(in srgb, transparent, var(--pro-text) 8%);
 }
 
 .workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  --al-press-over: color-mix(in srgb, transparent, var(--pro-text) 8%);
+
   block-size: calc(var(--al-part, var(--pro-row)) - 2px);
   border-color: transparent;
   border-radius: 2px;

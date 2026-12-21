@@ -164,6 +164,19 @@ describe('the Way part of Randomize', () => {
     }
   })
 
+  // A quieter ink says "as written" beside what the way wrote. With nothing beside it, it says "not on offer".
+  it('says of a picture with no note of the way\'s own that it has none, so its notes are drawn whole', () => {
+    render(<Block start={strokeOf(phrase)} />)
+    openRest()
+    const pictures = [...screen.getByTestId('randomize-way').querySelectorAll<HTMLElement>('.al-way-picture')]
+    const some = (picture: HTMLElement, kind: string) => picture.querySelector(`.al-way-pass__${kind}`) !== null
+    for (const picture of pictures) expect('noneNew' in picture.dataset, picture.closest<HTMLElement>('[data-testid]')?.dataset.testid).toBe(!some(picture, 'new'))
+    // Both are there to be told apart: a way that only leaves notes out, and one that writes its own.
+    expect(pictures.some((picture) => some(picture, 'same') && !some(picture, 'new'))).toBe(true)
+    expect(pictures.some((picture) => some(picture, 'new'))).toBe(true)
+    expect(bar).toMatch(/\.al-way-picture\[data-none-new\] \.al-way-pass > \.al-way-pass__same \{\s*fill: var\(--al-way-ink\);/)
+  })
+
   it('has the ways that fit, counted, and the rest behind one line, under what each lacks', () => {
     for (const sample of [phrase, held]) {
       const parts = waysByPress(shownOf(strokeOf(sample)).all)
