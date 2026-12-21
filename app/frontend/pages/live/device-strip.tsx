@@ -117,6 +117,9 @@ export interface ActiveSound {
   colour: number | null
 }
 
+/** The colour of a sound's strokes, as a value of CSS, once it has one. */
+const hueOf = (sound: ActiveSound): string | undefined => (sound.colour ? `var(--lm-brush-${sound.colour})` : undefined)
+
 interface DeviceStripProps {
   enabled: boolean
   /**
@@ -260,9 +263,9 @@ const LOW_SECOND_PX = 420
 const RECORD_TIGHT_UNDER = { tall: 1360, low: 1552 } as const
 
 /**
- * From this many rows of chain Randomize stands its knobs two by two, with Again and Sounds each on a line under
- * them, and is about half as wide. Under it the block has its four across: in thirteen rows the square form has
- * nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
+ * From this many rows of chain Randomize stands its four amounts in one column, with Vary again and how often it
+ * sounds each on a line under them, and is about half as wide. Under it they stand two by two: in thirteen rows the
+ * square form has nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
  */
 export const SQUARE_RANDOMIZE_ROWS = 14
 
@@ -562,7 +565,7 @@ export default function DeviceStrip({
       }}
       atWork={(record?.running.length ?? 0) > 0}
       levels={levels}
-      sound={sound && { name: sound.name, hue: sound.colour ? `var(--lm-brush-${sound.colour})` : null, kind: soundKind }}
+      sound={sound && { name: sound.name, hue: hueOf(sound) ?? null, kind: soundKind }}
       onShow={(next) => {
         if (next === 'mix') setView('mix')
         else {
@@ -717,8 +720,8 @@ export default function DeviceStrip({
             ref={chainBar}
             hidden={view !== 'chain'}
             className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
-            // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger.
-            style={{ '--lm-rack-rows': knobRows(rows), '--al-plate-zoom': plateZoom(rows) } as CSSProperties}
+            // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger. The colour is the sound's whose chain it is.
+            style={{ '--lm-rack-rows': knobRows(rows), '--al-plate-zoom': plateZoom(rows), '--al-sound-hue': shown === 'sound' && sound ? hueOf(sound) : undefined } as CSSProperties}
             data-testid="device-chain"
             data-upright={standsUpright(rows) || undefined}
             data-channel={shown}

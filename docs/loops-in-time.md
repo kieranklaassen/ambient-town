@@ -118,7 +118,7 @@ loop is taken for a hit (`fill_sketch`).
   strokes on the same beats, each drum as long as it was, and an echo set to
   a division of the beat moved with it. Until the new render is there the
   old one plays on; then it is swapped under the strokes.
-- **Vary** and **Again** keep a loop in time: a stroke moves by at most a
+- **Vary** and **Vary again** keep a loop in time: a stroke moves by at most a
   hundredth of a second, the speed is half or double time, and on a kit the
   pattern rests strokes or lets two drums change places. A fill or a rise
   stays at its own speed, since at any other it would leave its beats (the

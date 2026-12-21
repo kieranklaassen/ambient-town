@@ -1590,13 +1590,68 @@
   margin-inline-end: -4px;
 }
 
-.workstation-shell.sg-grid .al-chain .lm-chain__handle {
-  border: 0;
-  color: var(--pro-edge);
+/* The sound's path is one line from the first block to Out, in the colour of what runs through it: the sound in hand, or the channel. */
+.workstation-shell.sg-grid .al-chain {
+  --al-path: color-mix(in srgb, var(--pro-panel), var(--al-sound-hue, var(--al-path-hue, var(--pro-muted))) 72%);
 }
 
-.workstation-shell.sg-grid .al-chain .lm-chain__handle:hover {
+.workstation-shell.sg-grid .al-chain[data-channel='instrument'] {
+  --al-path-hue: var(--al-ch-keys);
+}
+
+.workstation-shell.sg-grid .al-chain[data-channel='input'] {
+  --al-path-hue: var(--al-ch-mic);
+}
+
+.workstation-shell.sg-grid .al-chain[data-channel='master'] {
+  --al-path-hue: var(--al-ch-master);
+}
+
+/* The list of effects cuts what is outside it, so it begins at the block before it: the path in front of its first effect does too. */
+.workstation-shell.sg-grid .al-chain .lm-chain {
+  margin-inline-start: -4px;
+  padding-inline-start: 4px;
+}
+
+/* In front of each effect the grip it is carried by stands on the path, as the pointer comes to that effect. */
+.workstation-shell.sg-grid .al-chain .lm-chain__handle {
+  position: relative;
+  border: 0;
+  color: transparent;
+  font-size: 11px;
+  writing-mode: horizontal-tb;
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__handle::before {
+  position: absolute;
+  inset-block-start: calc(50% - 1px);
+  inset-inline: -4px;
+  block-size: 2px;
+  background: var(--al-path);
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__item:hover > .lm-chain__handle {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__item > .lm-chain__handle:hover {
   color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__item:hover > .lm-chain__handle::before {
+  background: transparent;
+}
+
+/* No pointer comes to it under a finger, so there it always stands. */
+@media (hover: none) {
+  .workstation-shell.sg-grid .al-chain .lm-chain__handle {
+    color: var(--pro-muted);
+  }
+
+  .workstation-shell.sg-grid .al-chain .lm-chain__handle::before {
+    content: none;
+  }
 }
 
 /* The rows of a block that has nothing but rows. */
@@ -1637,6 +1692,27 @@
   background: var(--pro-quiet-over);
 }
 
+/* Out: its name, where to, the meter and its figure stand under each other in one narrow column. */
+.workstation-shell.sg-grid .al-chain .al-out > .lm-device__header {
+  padding-inline: 8px;
+}
+
+.workstation-shell.sg-grid .al-out .al-flow {
+  inline-size: auto;
+  margin-inline: 8px 6px;
+  padding-inline: 0;
+}
+
+.workstation-shell.sg-grid .al-out button.al-flow {
+  justify-content: center;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-out button.al-flow:hover {
+  background: var(--al-press-over);
+}
+
 /* The end of the chain has the line on its near side: what is after it is the window's edge. */
 .workstation-shell.sg-grid .al-chain .al-out {
   border-inline: 1px solid var(--pro-line);
@@ -1644,8 +1720,8 @@
 }
 
 .workstation-shell.sg-grid .al-out__well {
-  margin: 6px 8px 2px;
-  padding: 8px 4px 8px 0;
+  margin: 6px 6px 2px;
+  padding: 8px 6px 8px 0;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -1663,7 +1739,7 @@
 }
 
 .workstation-shell.sg-grid .al-out__scale {
-  flex-basis: 28px;
+  flex-basis: 32px;
   color: var(--pro-muted);
   font-family: var(--pro-figures);
   font-size: var(--pro-hint-size);
@@ -1838,8 +1914,23 @@
 
 /* ---- Randomize ---- */
 
-.workstation-shell.sg-grid .al-randomize__knobs {
-  --pro-column: 50px;
+.workstation-shell.sg-grid .al-randomize {
+  gap: 18px;
+}
+
+/* A row is a name, its figure and the line at its foot: the four names read down one edge and the four figures down the other. */
+.workstation-shell.sg-grid .al-randomize__amounts {
+  --pro-row: 26px;
+}
+
+/* The lines are filled in the sound's own colour, as its notes beside them are. An amount nobody has moved is quiet, words and fill, so one that was is seen. */
+.workstation-shell.sg-grid .al-randomize__amounts > pro-slider {
+  --pro-accent: color-mix(in srgb, var(--al-sound-hue, var(--al-accent-fill)), var(--pro-text) calc(20% + var(--al-ink-share, 0%)));
+}
+
+.workstation-shell.sg-grid .al-randomize__amounts > [data-usual] {
+  --pro-text: var(--pro-muted);
+  --pro-accent: color-mix(in srgb, var(--pro-panel), var(--al-sound-hue, var(--pro-muted)) 72%);
 }
 
 /* Sixteen rows and under: the last choice stays clear of the bar's foot. */
@@ -1853,7 +1944,32 @@
 @container randomize (max-height: 170px) {
   .workstation-shell.sg-grid .al-randomize {
     gap: 6px;
-    padding-block: 0 4px;
+    padding-block: 3px 4px;
+  }
+}
+
+/* The column is not wide enough for Vary again and how often it sounds side by side with every word whole: they stand on two lines, and where the bar has the height for one the word before the choice goes. */
+.workstation-shell.sg-grid .al-randomize:not([data-square]) .al-randomize__line {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.workstation-shell.sg-grid .al-randomize:not([data-square]) .lm-plain-action {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+.workstation-shell.sg-grid .al-randomize:not([data-square]) .al-randomize__sounds {
+  flex: 1 0 100%;
+}
+
+@container randomize (max-height: 120px) {
+  .workstation-shell.sg-grid .al-randomize:not([data-square]) .al-randomize__sounds {
+    flex: 1 0 96px;
+  }
+
+  .workstation-shell.sg-grid .al-randomize:not([data-square]) .al-randomize__sounds > .lm-hint {
+    display: none;
   }
 }
 
@@ -1869,9 +1985,12 @@
   justify-content: center;
 }
 
+/* Another way stands in the line of the group's name and is taller than it: this part begins as much higher, so the names of the two parts stand on one line. */
 .workstation-shell.sg-grid .al-randomize-room > .al-ways {
+  block-size: calc(100% + 3px);
   min-block-size: 0;
-  padding: 2px 12px 0;
+  margin-block-start: -3px;
+  padding: 0 12px;
   overflow-y: auto;
   border-inline-start: 1px solid var(--pro-line);
 }
@@ -1907,12 +2026,78 @@
   font: 500 var(--pro-text-size) / 1.2 var(--pro-font);
 }
 
-/* The ways to play a stroke: a list, its lit row filled as any chosen row is. Its words stand under the block's, its fill reaches past them. */
-.workstation-shell.sg-grid .al-ways__list {
-  margin-inline-start: -4px;
+.workstation-shell.sg-grid .al-ways > .lm-group__head {
+  margin-block-end: -1px;
 }
 
-/* Beside the way's settings the fill keeps clear of them, and each of the three has the width of its figure. */
+.workstation-shell.sg-grid .al-ways > .lm-group__head .lm-plain-action {
+  block-size: 22px;
+  gap: 5px;
+  padding-inline: 7px;
+}
+
+/*
+  A way is drawn in the colour of the sound that plays it, as its stroke is on
+  the field, with a fifth of the letters' ink in it, since a note here is as
+  thin as a hair: what the way wrote in the whole of it, what is as written in
+  a quieter one, and what the pass leaves out faint. The passes stand on one
+  ground of it, parted by a hair of the pane.
+*/
+.workstation-shell.sg-grid .al-ways {
+  --al-way-ink: color-mix(in srgb, var(--al-sound-hue, var(--pro-muted)), var(--pro-text) calc(20% + var(--al-ink-share, 0%)));
+}
+
+.workstation-shell.sg-grid .al-way-pass {
+  background: color-mix(in srgb, transparent, var(--al-way-ink) 12%);
+}
+
+.workstation-shell.sg-grid .al-way-pass:first-child {
+  border-start-start-radius: var(--pro-radius);
+  border-end-start-radius: var(--pro-radius);
+}
+
+.workstation-shell.sg-grid .al-way-pass:last-child {
+  border-start-end-radius: var(--pro-radius);
+  border-end-end-radius: var(--pro-radius);
+}
+
+/* The pass that sounds stands on more of it, with a line under it as a tab has. */
+.workstation-shell.sg-grid .al-way-pass[data-lit] {
+  background: color-mix(in srgb, transparent, var(--al-way-ink) 30%);
+  box-shadow: inset 0 -2px 0 var(--al-way-ink);
+}
+
+.workstation-shell.sg-grid .al-way-pass__new {
+  fill: var(--al-way-ink);
+}
+
+.workstation-shell.sg-grid .al-way-pass__same {
+  fill: color-mix(in srgb, transparent, var(--al-way-ink) 58%);
+}
+
+.workstation-shell.sg-grid .al-way-pass__rest {
+  fill: color-mix(in srgb, transparent, var(--al-way-ink) 24%);
+}
+
+/* In a row the pictures are small and there are many: what is the way's own is nearly in the ink of the letters, and what they all have stands back. */
+.workstation-shell.sg-grid .al-ways__row .al-way-pass__new {
+  fill: color-mix(in srgb, var(--al-way-ink), currentcolor 45%);
+}
+
+.workstation-shell.sg-grid .al-ways__row .al-way-pass__same {
+  fill: color-mix(in srgb, transparent, var(--al-way-ink) 50%);
+}
+
+.workstation-shell.sg-grid .al-ways__row .al-way-pass__rest {
+  fill: color-mix(in srgb, transparent, var(--al-way-ink) 18%);
+}
+
+/* As written is the whole of what a stroke with no way plays. */
+.workstation-shell.sg-grid .al-ways__now[data-written] .al-way-pass__same {
+  fill: var(--al-way-ink);
+}
+
+/* Beside the way's settings the list keeps clear of them, and each of the three has the width of its figure. */
 @container randomize (min-width: 691px) {
   .workstation-shell.sg-grid .al-ways:not([data-square]) {
     column-gap: 14px;
@@ -1925,20 +2110,40 @@
 
 /* Under them in a low bar the list leaves the settings their whole height. */
 @container randomize (max-width: 690px) and (max-height: 170px) {
-  .workstation-shell.sg-grid .al-ways:not([data-square]) > .al-ways__list {
-    flex-basis: 44px;
+  .workstation-shell.sg-grid .al-ways:not([data-square]) > .al-ways__pick {
+    flex-basis: 48px;
+  }
+
+  /* The height of the picture is worth more as rows, each of which has its own. */
+  .workstation-shell.sg-grid .al-ways:not([data-square]) .al-ways__now {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-ways:not([data-square]) .al-ways__read {
+    min-block-size: 0;
   }
 }
 
+/* The names, the pictures and the counts of the ways stand under each other, and a row's fill reaches past them. */
+.workstation-shell.sg-grid .al-ways__pick {
+  margin-inline: -6px;
+}
+
 .workstation-shell.sg-grid .al-ways__part-name {
-  padding: 8px 4px 4px;
-  font-weight: 500;
+  padding: 5px 6px 2px;
   line-height: 14px;
+}
+
+.workstation-shell.sg-grid .al-ways__pick > .al-ways__part-name > :first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .workstation-shell.sg-grid .al-ways__row {
   block-size: 24px;
-  padding-inline: 4px 8px;
+  padding-inline: 6px;
   border-radius: var(--pro-radius);
   color: var(--pro-text);
 }
@@ -1948,22 +2153,79 @@
   line-height: 18px;
 }
 
+.workstation-shell.sg-grid .al-ways__says {
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+}
+
 .workstation-shell.sg-grid .al-ways__row:hover {
   background: var(--pro-quiet-over);
 }
 
 .workstation-shell.sg-grid .al-ways__row[data-on] {
+  --al-way-ink: var(--pro-on-accent);
+
   background: var(--al-accent-fill);
   color: var(--pro-on-accent);
 }
 
+/* None is chosen and stands for nothing. */
+.workstation-shell.sg-grid .al-ways__row--none[data-on] {
+  background: var(--al-press-chosen);
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-ways__row--none[data-on] > .al-ways__says {
+  color: inherit;
+}
+
+/* A way that does not fit is there to be read and not to be pressed: quiet letters, and no colour of the sound in its picture. */
 .workstation-shell.sg-grid .al-ways__row[aria-disabled='true'] {
+  --al-way-ink: var(--pro-off);
+
   background: transparent;
-  color: var(--pro-off);
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-ways__count {
   opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-ways__rest {
+  block-size: 24px;
+  margin-block-start: 1px;
+  padding-inline: 6px;
+  border-radius: var(--pro-radius);
+  color: var(--pro-muted);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-ways__rest-says {
+  min-inline-size: 0;
+  overflow: hidden;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-ways__rest:hover {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
+}
+
+/* As the block gives its width to the chain, a way keeps its name whole: two of its passes stay beside it, and then none. */
+@container randomize (max-width: 400px) {
+  .workstation-shell.sg-grid .al-ways__row > .al-way-picture {
+    overflow: hidden;
+    inline-size: 49px;
+  }
+}
+
+@container randomize (max-width: 345px) {
+  .workstation-shell.sg-grid .al-ways__lent,
+  .workstation-shell.sg-grid .al-ways__row > .al-way-picture {
+    display: none;
+  }
 }
 
 /* ---- What a block says of itself, in its head ---- */
@@ -2372,42 +2634,103 @@
 }
 
 /*
-  ---- The empty place at the end of a chain ----
+  ---- The place at the end of a chain ----
 
-  A large plus with its words under it inside one hairline, and a lower place for
-  a whole chain below. It takes the room the chain leaves in front of Out, which
-  so stands at the bar's far end as the Master does in the Mix. It gives way
-  before the chain scrolls and before a plate is drawn smaller, down to its
-  plus and its chain sign alone, which their titles and the info view name.
+  The sound's path runs through it at half its height, from the last effect to
+  Out, and the two ways to add stand on it: an effect, and a whole chain. It
+  has no box of its own. Over the path one line says where the effect picked
+  in the list, or held over the place, goes; under it stand the effects at
+  hand. It takes the room the chain leaves in front of Out, which so stands at
+  the bar's far end as the Master does in the Mix. It gives way before the
+  chain scrolls and before a plate is drawn smaller, down to one short word on
+  each of the two.
 */
 .workstation-shell.sg-grid .al-chain .al-add {
   position: relative;
-  display: flex;
+  display: grid;
   flex: 1 1 140px;
-  flex-direction: column;
-  gap: 8px;
+  grid-template: 'says' minmax(0, 1fr) 'acts' auto 'quick' minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 12px;
   box-sizing: border-box;
-  min-inline-size: 100px;
-  padding: 12px;
+  min-inline-size: 70px;
+  padding: 8px 0;
   container: add / inline-size;
 }
 
-.workstation-shell.sg-grid .al-chain[data-upright] .al-add {
-  min-inline-size: 60px;
+.workstation-shell.sg-grid .al-add::before {
+  position: absolute;
+  inset-block-start: calc(50% - 1px);
+  inset-inline: -4px;
+  block-size: 2px;
+  background: var(--al-path);
+  content: '';
 }
 
+/* With no effect in front of it the path comes from the block before, past the list that has none. */
+.workstation-shell.sg-grid .al-chain .lm-chain:empty + .al-add::before {
+  inset-inline-start: -8px;
+}
+
+/* Dashes say "let go here", over the whole of the place and only while something is held over it. */
+.workstation-shell.sg-grid .al-add[data-receiving]::after {
+  position: absolute;
+  inset: 8px;
+  border: 1px dashed var(--pro-accent);
+  border-radius: var(--pro-panel-radius);
+  background: var(--pro-accent-soft);
+  content: '';
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-add__says {
+  position: relative;
+  z-index: 1;
+  grid-area: says;
+  align-self: end;
+  margin: 0;
+  padding-inline: 12px;
+  color: var(--pro-muted);
+  font-size: var(--pro-text-size);
+  line-height: 18px;
+  text-align: center;
+}
+
+.workstation-shell.sg-grid .al-add[data-receiving] > .al-add__says {
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-add__says[data-tone='danger'] {
+  max-block-size: 100%;
+  overflow: auto;
+  color: var(--pro-danger);
+}
+
+/* The two on the path. */
+.workstation-shell.sg-grid .al-add__acts {
+  position: relative;
+  display: flex;
+  grid-area: acts;
+  justify-self: center;
+  gap: 6px;
+}
+
+/* The ground of a pressed thing lets through what is behind it: here it is laid on the pane's, so the path ends at the button. */
 .workstation-shell.sg-grid .al-chain .al-add__cell,
 .workstation-shell.sg-grid .al-chain .al-add__chain {
+  --al-add-ground: var(--al-press);
+
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  gap: 7px;
   box-sizing: border-box;
-  min-inline-size: 0;
-  padding: 0 6px;
-  border: 1px solid var(--pro-line);
-  border-radius: var(--pro-panel-radius);
-  background: transparent;
-  color: var(--pro-muted);
+  block-size: 28px;
+  padding: 0 12px 0 9px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: linear-gradient(var(--al-add-ground), var(--al-add-ground)), var(--pro-panel);
+  color: var(--pro-text);
   font: inherit;
   font-size: var(--pro-text-size);
   line-height: 1;
@@ -2416,47 +2739,17 @@
   user-select: none;
 }
 
-.workstation-shell.sg-grid .al-chain .al-add__cell {
-  flex: 1 1 auto;
-  flex-direction: column-reverse;
-  gap: 12px;
-  text-align: start;
-}
-
-.workstation-shell.sg-grid .al-chain .al-add__cell > svg {
-  inline-size: 28px;
-  block-size: 28px;
-  stroke-width: 0.5;
-}
-
-.workstation-shell.sg-grid .al-chain .al-add__chain {
-  flex: 0 0 24px;
-  gap: 6px;
-}
-
-.workstation-shell.sg-grid .al-chain[data-upright] .al-add__chain {
-  flex-basis: 40px;
-}
-
 .workstation-shell.sg-grid .al-chain .al-add__cell:hover:not(:disabled),
 .workstation-shell.sg-grid .al-chain .al-add__chain:hover:not(:disabled) {
-  border-color: var(--pro-edge);
-  background: var(--pro-quiet-over);
-  color: var(--pro-text);
+  --al-add-ground: var(--al-press-over);
 }
 
-/* Lit while its list is open, and while an effect dragged from the browser is over it: too large to be filled with the accent, so its frame is drawn in it, over a tint. */
-.workstation-shell.sg-grid .al-chain .al-add[data-open] .al-add__cell,
-.workstation-shell.sg-grid .al-chain .al-add[data-receiving] .al-add__cell,
+/* Lit while its list is open. */
+.workstation-shell.sg-grid .al-chain .al-add__cell[aria-expanded='true'],
 .workstation-shell.sg-grid .al-chain .al-add__chain[aria-expanded='true'] {
-  border-color: var(--pro-accent);
-  background: var(--pro-accent-soft);
-  color: var(--al-on-soft);
-}
+  --al-add-ground: var(--pro-accent-soft);
 
-/* Dashes say "let go here", and only while something is held over the place. */
-.workstation-shell.sg-grid .al-chain .al-add[data-receiving] .al-add__cell {
-  border-style: dashed;
+  color: var(--al-on-soft);
 }
 
 .workstation-shell.sg-grid .al-chain .al-add__cell:disabled,
@@ -2465,39 +2758,45 @@
   cursor: default;
 }
 
-/* In a low bar the plus is a small one, so that its words stand whole under it. */
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-add {
-  gap: 6px;
-  padding-block: 8px;
-}
-
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-add__cell {
-  gap: 4px;
-}
-
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-add__cell > svg {
-  inline-size: 16px;
-  block-size: 16px;
-  stroke-width: 1;
-}
-
-@container add (max-width: 78px) {
-  .workstation-shell.sg-grid .al-chain[data-upright] .al-add :is(.al-add__cell, .al-add__chain) > span {
-    display: none;
+/* Not wide enough for the two side by side: the effect stays on the path and the chain goes under it. */
+@container add (max-width: 239px) {
+  .workstation-shell.sg-grid .al-add__acts {
+    flex-direction: column;
+    align-items: stretch;
+    margin-block-start: 34px;
   }
 }
 
-/* Too narrow for the sign beside its words, it keeps the words. */
-@container add (min-width: 79px) and (max-width: 116px) {
-  .workstation-shell.sg-grid .al-chain .al-add__chain > svg {
+/* As narrow as a full chain leaves it: the plus says add, and the word what. The word is whole still for who has it read out. */
+@container add (max-width: 119px) {
+  .workstation-shell.sg-grid .al-add__says:not([data-tone='danger']) {
     display: none;
+  }
+
+  .workstation-shell.sg-grid .al-add__verb {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .workstation-shell.sg-grid .al-add__what {
+    text-transform: capitalize;
+  }
+
+  .workstation-shell.sg-grid .al-chain .al-add__cell,
+  .workstation-shell.sg-grid .al-chain .al-add__chain {
+    justify-content: flex-start;
+    gap: 5px;
+    padding-inline: 5px;
   }
 }
 
 /*
-  The effects added lately, a press each, along the foot of the empty place
-  where it is wide enough to name them: the starred ones, then the recent ones,
-  each a row of its own, cut at the place's edge. Elsewhere the list has them.
+  The effects added lately, a press each, under the path where the place is wide
+  enough to name them: the starred ones, then the recent ones, each a row of its
+  own, cut at the place's edge. Elsewhere the list has them.
 */
 .workstation-shell.sg-grid .al-add__quick {
   display: none;
@@ -2505,19 +2804,13 @@
 
 @container add (min-width: 280px) {
   .workstation-shell.sg-grid .al-chain[data-upright] .al-add__quick {
-    position: absolute;
-    inset-inline: 24px;
-    /* Under the plus and its words, which stand in the middle of the place. */
-    inset-block-start: calc(50% + 40px);
     display: flex;
+    grid-area: quick;
     flex-direction: column;
     align-items: center;
     gap: 4px;
-  }
-
-  /* The large place is lower by the chain's cell under it, and what it names stands as much higher. */
-  .workstation-shell.sg-grid .al-chain[data-upright] .al-add[data-chains] .al-add__quick {
-    inset-block-start: calc(50% + 12px);
+    min-inline-size: 0;
+    padding-inline: 12px;
   }
 }
 
@@ -2529,6 +2822,17 @@
   max-inline-size: 100%;
   block-size: 24px;
   overflow: hidden;
+}
+
+/* Each is pressed, and stands on the ground of what is pressed, as the two buttons over it do. */
+.workstation-shell.sg-grid .al-add__row > .lm-named-chip {
+  border-color: transparent;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-add__row > .lm-named-chip:hover:not(:disabled) {
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-add__from {
@@ -2758,8 +3062,8 @@
       padding-block: 0 2px;
     }
 
-    .workstation-shell.sg-grid .al-randomize[data-square] .al-randomize__knobs {
-      row-gap: 4px;
+    .workstation-shell.sg-grid .al-randomize[data-square] .al-randomize__amounts {
+      --pro-row: 28px;
     }
   }
 
@@ -2847,15 +3151,3 @@
   }
 }
 
-/* A way's name is what it is chosen by: two of its passes are drawn beside it, and the name has the rest. */
-@container randomize (max-width: 370px) {
-  .workstation-shell.sg-grid .al-ways__row > .al-way-picture {
-    overflow: hidden;
-    inline-size: 42px;
-  }
-
-  /* The two of them side by side, whole. */
-  .workstation-shell.sg-grid .al-ways__line > .lm-plain-action {
-    padding-inline: 8px;
-  }
-}

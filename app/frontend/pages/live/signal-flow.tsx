@@ -65,11 +65,11 @@ export function readingText(db: number): string {
 }
 
 /**
- * The marks beside the meter in Out, top to bottom: how far under full scale each is, in dB. They are
- * the marks beside the meter of the channel's strip (the kit's `MeterScale`), so the one level is read
- * against the one scale at both ends of a chain.
+ * The marks beside the meter in Out, top to bottom, in dB. They are of the marks beside the meter of
+ * the channel's strip, written as those are, so the one level is read against the one scale at both
+ * ends of a chain, from the top of the meter to its foot.
  */
-const OUT_SCALE_DOWN_DB = [0, 12, 24, 36, 48, 60] as const
+const OUT_SCALE_DB = [0, -12, -24, -36, -48, -60] as const
 /** How long the number under Out's meter keeps the highest peak, in ms: as long as a strip's in the Mix. */
 const OUT_PEAK_HOLD_MS = 2000
 /** From this peak up a channel's peak number takes the meter's hot colour: the channel is close to clipping. */
@@ -167,7 +167,7 @@ export function OutBlock({
           ? 'The end of the chain. What leaves here is added to the other channels in the Master.'
           : 'The end of the Master chain and of the whole signal path. What leaves here is what you hear.'
       }
-      className="al-out w-20 shrink-0"
+      className="al-out w-[76px] shrink-0"
       data-testid="device-out"
     >
       {onShowMaster ? (
@@ -203,12 +203,12 @@ export function OutBlock({
           aria-hidden="true"
           {...infoProps(
             'dB scale',
-            'The marks the meter is read against, as beside the meter of the strip: dB under full scale, from 0 at the top, as loud as a signal can be before it clips, down to 60 at the foot.',
+            'The marks the meter is read against, as beside the meter of the strip: 0 at the top is as loud as a signal can be before it clips, and the foot of the meter is −60 dB.',
           )}
         >
-          {OUT_SCALE_DOWN_DB.map((down) => (
-            <span key={down} data-fine={down === 12 || down === 36 || undefined} style={{ bottom: `${dbToMeterPosition(-down) * 100}%` }}>
-              {down}
+          {OUT_SCALE_DB.map((db) => (
+            <span key={db} data-fine={db === -12 || db === -36 || undefined} style={{ bottom: `${dbToMeterPosition(db) * 100}%` }}>
+              {String(db).replace('-', '−')}
             </span>
           ))}
         </div>

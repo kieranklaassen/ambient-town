@@ -244,7 +244,7 @@ describe('The Add effect picker', () => {
     const total = insertable(live).length
     expect(rows()).toHaveLength(total)
     expect(screen.getByTestId('pick-search-count').textContent).toBe(String(total))
-    expect(screen.getByTestId('instrument-chain-add-context-all').textContent).toBe(`All${total}`)
+    expect(screen.getByTestId('instrument-chain-add-context-all').textContent).toBe('All')
     // The results are a listbox the search field drives.
     const list = screen.getByRole('listbox', { name: 'Effects' })
     expect(search().getAttribute('aria-controls')).toBe(list.id)
@@ -286,7 +286,23 @@ describe('The Add effect picker', () => {
     expect(rows()).toHaveLength(all)
   })
 
-  it('puts what suits the channel first and everything else under it, until For is switched off', async () => {
+  it('marks the kind of the row in hand beside the list, which is not one the list is narrowed to', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const marked = () => [...document.querySelectorAll<HTMLElement>('.al-pick__rail > [data-here]')].map((chip) => chip.dataset.testid)
+    fireEvent.click(screen.getByTestId('pick-row-qwert'))
+    expect(marked()).toEqual(['instrument-chain-add-kind-dynamics'])
+    expect(screen.getByTestId('instrument-chain-add-kind-dynamics').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    expect(marked()).toEqual(['instrument-chain-add-kind-delay'])
+    // Narrowed to a kind, that one is on, and no other mark is needed.
+    fireEvent.click(screen.getByTestId('instrument-chain-add-kind-delay'))
+    expect(marked()).toEqual([])
+    expect(screen.getByTestId('instrument-chain-add-kind-delay').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('puts the kinds that suit the channel first and the others under them, until For is switched off', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="master" />)
     fireEvent.click(screen.getByTestId('master-chain-add'))
@@ -295,17 +311,19 @@ describe('The Add effect picker', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     const fits = new Set<string>(CHANNEL_FITS.master)
     const all = insertable(live)
-    expect(screen.getByTestId('pick-group-fits').textContent).toContain('Fits a master')
-    expect(groupRows('fits').sort()).toEqual(all.filter((d) => fits.has(d.category)).map((d) => d.id).sort())
-    expect(screen.getByTestId('pick-group-rest').textContent).toContain('Everything else')
-    expect(groupRows('rest').sort()).toEqual(all.filter((d) => !fits.has(d.category)).map((d) => d.id).sort())
-    // The dynamics suit a master, the delay does not: both are listed.
-    expect(groupRows('fits')).toContain('qwert')
-    expect(groupRows('rest')).toContain('repeat')
-    // Off, the effects are under their kinds.
-    fireEvent.click(chip)
-    expect(screen.queryByTestId('pick-group-fits')).toBeNull()
+    // The dynamics suit a master, the delay does not: both are listed, each under its own kind, the one that suits first.
+    expect(groupRows('kind:Dynamics')).toContain('qwert')
     expect(groupRows('kind:Delay')).toContain('repeat')
+    const suits = rows().map((id) => fits.has(all.find((d) => d.id === id)!.category))
+    expect(suits).toEqual([...suits].sort((a, b) => Number(b) - Number(a)))
+    expect(rows()).toHaveLength(all.length)
+    // Under the name of its kind a row has its own name alone.
+    expect(screen.getByTestId('pick-row-qwert').textContent).not.toContain('Dynamics')
+    // Off, the kinds are in their plain order.
+    const before = rows()
+    fireEvent.click(chip)
+    expect(groupRows('kind:Delay')).toContain('repeat')
+    expect(rows()).not.toEqual(before)
     expect(rows()).toHaveLength(all.length)
   })
 
@@ -327,7 +345,7 @@ describe('The Add effect picker', () => {
     expect(detail.firstElementChild?.textContent).toContain('Repeat')
     expect(detail.lastElementChild?.contains(screen.getByTestId('pick-action'))).toBe(true)
     // The line about Shift and Return is for a keyboard.
-    const hint = [...detail.querySelectorAll('p')].find((line) => line.textContent?.includes('adds and keeps this open'))
+    const hint = [...detail.querySelectorAll('p')].find((line) => line.textContent?.includes('adds and stays open'))
     expect(hint?.parentElement?.className).toBe('al-pick__does')
     expect(narrow).toMatch(/\.al-pick__does > :not\(\.al-pick__action\) \{\s*display: none;/)
   })
@@ -349,14 +367,14 @@ describe('The Add effect picker', () => {
     expect(detail.textContent).toContain('Dynamics · built in')
     expect(detail.textContent).not.toContain('Presets')
     expect(detail.querySelector('ul')).toBeNull()
-    // The action names the channel and where the effect goes: on the master, in front of the limiter.
-    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Master, before Ambient Limiter')
+    // The action says where the effect goes: on the master, in front of the limiter.
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add before Ambient Limiter')
     // The info view says the same, where a chain with no limiter says "the end of the chain".
     expect(findInfo(screen.getByTestId('pick-action'))?.entry.text).toContain(
       'in front of Ambient Limiter, which stays the last thing the sound passes',
     )
     expect(findInfo(screen.getByTestId('master-chain-add'))?.entry.text).not.toContain('the end of the Master chain')
-    expect(detail.textContent).toContain('adds and keeps this open')
+    expect(detail.textContent).toContain('adds and stays open')
   })
 
   it('shows an effect\'s plate colour on its row and on the head of what is picked', async () => {
@@ -435,7 +453,7 @@ describe('The Add effect picker', () => {
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
     // The action now names the effect that was just added.
     type(search(), 'fuzz')
-    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Repeat')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add after Repeat')
     await press(search(), 'Enter', true)
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat', 'fuzz']))
     expect(screen.getByTestId('instrument-chain-add-panel')).toBeTruthy()
@@ -1358,12 +1376,13 @@ describe('Adding an effect on one of its presets', () => {
     render(<Chain live={live} channel="input" />)
     fireEvent.click(screen.getByTestId('input-chain-add'))
     type(search(), 'repeat')
-    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('press one to pick it, twice to add')
+    // The line beside their name says how one is picked, and that one is only once it was.
+    expect(screen.queryByTestId('pick-preset-picked')).toBeNull()
     const dub = screen.getByTestId('pick-preset-dub')
     expect(dub.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(dub)
     expect(dub.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('Dub picked, not added yet')
+    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('picked, not added yet')
     expect(screen.getByTestId('pick-action').textContent).toBe('Add on Dub to Mic')
     // Picking added nothing.
     expect(mic(live)).toHaveLength(0)
@@ -2655,8 +2674,12 @@ describe('The pickers in the info view', () => {
     expect(missing()).toEqual([])
     expect(said('pick-preset-play')).toMatch(/None is picked/)
     expect(said('pick-preset-dub')).toMatch(/picks Dub and adds nothing yet/)
+    // The line over them says how one is picked, and then which one is.
+    expect(screen.getByTestId('pick-detail').textContent).toContain('press to pick, twice to add')
     fireEvent.click(screen.getByTestId('pick-preset-dub'))
     expect(missing()).toEqual([])
+    expect(screen.getByTestId('pick-detail').textContent).not.toContain('press to pick')
+    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('picked, not added yet')
     expect(said('pick-preset-dub')).toMatch(/^Picked/)
     expect(said('pick-preset-play')).toMatch(/without adding it/)
     expect(said('pick-action')).toContain('on its preset Dub')

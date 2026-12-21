@@ -158,14 +158,16 @@ export interface SliderProps extends NumberProps, DataProps {
   ref?: Ref<ProSlider>
   /** Its name is not drawn: it is said beside it, or by its place. */
   bare?: boolean
+  /** One row: its name and its number, over the line at the row's foot. For several under each other, and where a name beside the line would leave the line no room. */
+  inside?: boolean
   /** A rate or a frequency is `log`: each doubling of it has the same length of the line. A level is `db`. */
   taper?: 'linear' | 'log' | 'db'
   /** Where the filled part of the line starts. */
   origin?: number
 }
 
-export function Slider({ ref, bare, taper, origin, ...props }: SliderProps) {
-  return <pro-slider ref={ref} {...numberProps(props)} {...said({ bare, taper, origin })} />
+export function Slider({ ref, bare, inside, taper, origin, ...props }: SliderProps) {
+  return <pro-slider ref={ref} {...numberProps(props)} {...said({ bare, inside, taper, origin })} />
 }
 
 export interface KnobProps extends NumberProps, DataProps {

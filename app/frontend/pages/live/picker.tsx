@@ -157,6 +157,8 @@ interface PickerPanelProps {
   open: boolean
   /** The cell that opened it: the panel hangs off it, and focus goes back to it. */
   anchorRef: RefObject<HTMLElement | null>
+  /** Cells side by side that open one list or another in the panel: it stands by them all, so that it stays where it is from the one to the other. */
+  besideRef?: RefObject<HTMLElement | null>
   onClose: () => void
   /** The dialog's name. */
   label: string
@@ -195,6 +197,7 @@ interface PickerPanelProps {
 export function PickerPanel({
   open,
   anchorRef,
+  besideRef,
   onClose,
   label,
   id,
@@ -256,7 +259,7 @@ export function PickerPanel({
       // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
       const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
       const bar = (over === 'bar' ? anchor.closest<HTMLElement>('.workstation-region') : null) ?? anchor
-      const cell = anchor.getBoundingClientRect()
+      const cell = (besideRef?.current ?? anchor).getBoundingClientRect()
       const next = pickerPlace({
         anchor: { left: cell.left, right: cell.right },
         barTop: bar.getBoundingClientRect().top,
@@ -296,7 +299,7 @@ export function PickerPanel({
       order?.disconnect()
       if (gone !== null) window.clearTimeout(gone)
     }
-  }, [open, anchorRef, aimedAt, width, height, align, over])
+  }, [open, anchorRef, besideRef, aimedAt, width, height, align, over])
 
   const shown = place !== null
 
@@ -623,6 +626,8 @@ interface ChipProps {
   disabled?: boolean
   /** It stands for nothing narrowed (All): on, it is lifted and not filled. */
   neutral?: boolean
+  /** The row in hand is one of its rows, while no chip of its row is on: it is marked, and is not on. */
+  here?: boolean
   onClick: () => void
   title: string
   testId: string
@@ -632,7 +637,7 @@ interface ChipProps {
 }
 
 /** A chip of a chip row: a pressed button, with how many rows it stands for. */
-export function Chip({ label, count, on, disabled = false, neutral = false, onClick, title, testId, className = '', info }: ChipProps) {
+export function Chip({ label, count, on, disabled = false, neutral = false, here = false, onClick, title, testId, className = '', info }: ChipProps) {
   return (
     <button
       type="button"
@@ -642,6 +647,7 @@ export function Chip({ label, count, on, disabled = false, neutral = false, onCl
       title={title}
       className={`al-pick-chip ${on ? 'al-pick-chip--on' : ''} ${className}`}
       data-neutral={neutral ? '' : undefined}
+      data-here={here ? '' : undefined}
       data-testid={testId}
       {...(info ??
         infoProps(
@@ -660,18 +666,23 @@ export function Chip({ label, count, on, disabled = false, neutral = false, onCl
   )
 }
 
-/** One row of chips; `end` is set against the right edge. `wrap` lets a row too full break into a second. */
+/**
+ * One row of chips; `end` is set against the right edge. `upright` stands them
+ * under each other at the side of the list, each name with its number at the
+ * far end, where the names are many and are read down; a panel as narrow as a
+ * phone lays them in a row again.
+ */
 export function ChipRow({
   children,
   end,
   label,
-  wrap = false,
+  upright = false,
   info,
 }: {
   children: ReactNode
   end?: ReactNode
   label: string
-  wrap?: boolean
+  upright?: boolean
   /** The row's entry in the info view, for the space its chips leave; left out, it says what chips are. */
   info?: InfoProps
 }) {
@@ -681,9 +692,9 @@ export function ChipRow({
       label,
       'Chips that choose what the panel lists. A lit chip is on, and a number on a chip counts the rows it stands for.',
     )
-  if (wrap) {
+  if (upright) {
     return (
-      <div role="group" aria-label={label} className="al-pick-chips--kinds" {...rowInfo}>
+      <div role="group" aria-label={label} className="al-pick__rail" {...rowInfo}>
         {children}
       </div>
     )
@@ -697,8 +708,8 @@ export function ChipRow({
 }
 
 /**
- * A group's head in a list of results: its name and how many rows are under
- * it. It stays at the top of the list while its rows scroll under it, and
+ * A group's head in a list of results: its name, and how many rows are under
+ * it where nothing beside the list says so. It stays at the top of the list while its rows scroll under it, and
  * says so (`data-pinned-head`): a list that holds one brings a row into view
  * the head's height short of its top (`.al-pick__list` in the stylesheet), so
  * a row the cursor lands on going up shows below the head, not under it.
@@ -710,7 +721,7 @@ export function PickGroup({
   info,
 }: {
   label: string
-  count: number
+  count?: number
   testId?: string
   /** The head's entry in the info view; left out, it says what a head and its number are. */
   info?: InfoProps
@@ -722,10 +733,13 @@ export function PickGroup({
       data-pinned-head=""
       data-testid={testId}
       {...(info ??
-        infoProps(label, 'Heads a group of rows in the list. The number at its right counts the rows under it.'))}
+        infoProps(
+          label,
+          `Heads a group of rows in the list.${count === undefined ? '' : ' The number at its right counts the rows under it.'}`,
+        ))}
     >
       <span className="min-w-0 truncate">{label}</span>
-      <span className="al-pick__tally">{count}</span>
+      {count !== undefined && <span className="al-pick__tally">{count}</span>}
     </div>
   )
 }
