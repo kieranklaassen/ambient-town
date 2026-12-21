@@ -296,7 +296,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         </PanelSelect>
       </PanelRow>
       {second && (
-        <PanelRow wide label="Input 2" info={secondInfo}>
+        <PanelRow wide label="Second input" info={secondInfo}>
           <PanelSelect
             aria-label="Second input device"
             value={secondValue}

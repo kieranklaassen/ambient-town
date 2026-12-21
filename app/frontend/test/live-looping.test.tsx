@@ -206,6 +206,14 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     // The unit of the four choices is said once, beside the group's name.
     expect(screen.getByRole('group', { name: 'Earlier layers' }).textContent).toContain('dB a pass')
     expect(means('live-input-layer-fade-3')).toMatch(/3 dB/)
+    // One name for it, on the page and in the info view.
+    for (const db of [0, 3]) expect(resolveInfo(screen.getByTestId(`live-input-layer-fade-${db}`))?.title).toMatch(/^Earlier layers: /)
+  })
+
+  it('stands quietly where nothing was touched, and fills a choice that was made', () => {
+    renderPanel()
+    for (const id of ['live-input-mode-stereo', 'live-input-record-wet', 'live-input-layer-fade-0']) expect(screen.getByTestId(id).hasAttribute('data-neutral'), id).toBe(true)
+    for (const id of ['live-input-mode-left', 'live-input-record-dry', 'live-input-layer-fade-3']) expect(screen.getByTestId(id).hasAttribute('data-neutral'), id).toBe(false)
   })
 
   it('says at which end its groups go on, where the bar is too low for all of them', () => {

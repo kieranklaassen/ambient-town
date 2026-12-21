@@ -1624,10 +1624,10 @@ export class PushPages {
     params[3] = controlParam(page, 'input.monitor', 'Monitor')
     params[4] = choiceParam(
       'setup:layers',
-      'Layers fade',
+      'Earlier layers',
       LAYER_FADES_DB,
       () => LAYER_FADES_DB.indexOf(input.layerFadeDb),
-      (db) => (db === 0 ? 'Never' : `${db} dB a pass`),
+      (db) => (db === 0 ? 'Keep' : `−${db} dB a pass`),
       (db) => page.setLayerFade(db),
     )
     params[5] = choiceParam(

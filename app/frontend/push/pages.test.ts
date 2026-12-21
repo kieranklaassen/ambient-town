@@ -1282,7 +1282,7 @@ describe('the setup page', () => {
       'Channels',
       'Input level',
       'Monitor',
-      'Layers fade',
+      'Earlier layers',
       'Keep hears',
       'Pad lights',
       'Display',

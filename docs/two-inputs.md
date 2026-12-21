@@ -23,12 +23,13 @@ together and both are in whatever is recorded.
   - its **meter**, read after its own level and before it meets the first
     device, so the two can be set against each other.
   - the line under the meter: the device that is playing, or why none is.
-  - **Level**, 0 to 2, 1 as it comes in: how loud this device is against
-    the first.
+  - **Level**, in dB, from silence to +6.0, 0.0 as it comes in: how loud
+    this device is against the first. An agent's `level` is the same as a
+    factor, 0 to 2, with 1 as it comes in.
   - **Voice over**: sends this device past the effects, for a microphone
     to speak dry over the music (below).
   - the panel's power switch takes the second device out, as the tick does.
-- **Settings, Audio, Input 2**: the same choice in one list (Off, Any other
+- **Settings, Audio, Second input**: the same choice in one list (Off, Any other
   device, or a device by name).
 - An agent has `set_second_input` (on, deviceId or `"any"`, channels,
   level, voiceOver) and reads it back as `second` in `get_live_input`.
@@ -38,7 +39,7 @@ together and both are in whatever is recorded.
 | | First device | Second device |
 |---|---|---|
 | Device, channels, meter | its own | its own |
-| Level against the other | (the measure: as it comes in) | **Level**, 0 to 2 |
+| Level against the other | (the measure: as it comes in) | **Level**, up to +6 dB |
 | Effects, Level, Pan, Hear myself | the Mic channel's, over both | the same |
 | Record, Keep and the other recording modes | hear both | hear both |
 | Sing | not heard while a second device plays | heard alone |

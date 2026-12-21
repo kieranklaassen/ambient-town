@@ -1765,7 +1765,10 @@
   padding: 0 12px 10px;
 }
 
+/* Room for the longest figure a level has, "−12.5 dB": the line keeps its length under the hand while the figure grows. */
 .workstation-shell.sg-grid .al-master-gain > pro-slider {
+  --value-room: calc(8ch + 8px);
+
   inline-size: 100%;
 }
 
@@ -2438,7 +2441,10 @@
   min-block-size: 24px;
 }
 
+/* As much room for a figure as a level needs, so Level and Pan are lines of one length, and stay so under the hand. */
 .workstation-shell.sg-grid .al-input .lm-block-row > pro-slider {
+  --value-room: calc(8ch + 8px);
+
   flex: 1 1 0;
   min-inline-size: 0;
 }

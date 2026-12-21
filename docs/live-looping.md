@@ -124,8 +124,8 @@ deletes one once its strokes are off the field.
 
 ## The tape loop
 
-With **Layers** set to anything but Keep, a recording that runs on round the
-loop behaves like a tape loop with its feedback turned down: each layer that
+With **Earlier layers** set to anything but Keep, a recording that runs on round
+the loop behaves like a tape loop with its feedback turned down: each layer that
 lands turns down the layers the same recording laid down before it. What was
 played first is still there some passes later, further off each time; at −3 dB
 a layer is 12 dB down after four more passes, and gone (below −60 dB) after
@@ -227,7 +227,7 @@ does stopping or moving the transport.
 
 Everything above is a tool as well (`docs/agent-native.md`): `get_live_input`
 and `set_input_source` for the device (a Link channel is one), channels,
-`with FX` and Layers;
+`with FX` and Earlier layers;
 `set_recording` for the record button, while the loop plays as well, and
 `keep_played` for what came in with it off; `list_sounds` with `source: "take"`,
 `save_take` and `delete_take` for Takes in the browser. A take is a sound like any
@@ -253,7 +253,7 @@ On a flat field (Depth 0), where a stroke plays its take as it is:
 | Next pass, two layers | Identical to the sum of both takes, one loop later to the sample. |
 | Recording started mid-loop, second take over the first | Both where they were played, sample for sample. |
 | Stopped 0.2 s before the loop comes round | Plays from the top of the next pass, sample for sample. |
-| Layers at −6 dB, three passes | The earlier layer plays at −6.00 dB once the next has landed; the move takes about 35 ms and has no step in it. |
+| Earlier layers at −6 dB, three passes | The earlier layer plays at −6.00 dB once the next has landed; the move takes about 35 ms and has no step in it. |
 | Export | The WAV holds the takes at the level they play at. |
 | Stop while a layer is landing | Silent within 0.3 s; the layer is on the field, nothing plays on. |
 | Reload | Takes, strokes and levels come back and play. |
