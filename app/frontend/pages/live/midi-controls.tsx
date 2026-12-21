@@ -15,6 +15,32 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { midiToFrequency, velocityToGain } from '@/audio/midi'
 
+/**
+ * How MIDI stands, for a part of the page that needs a controller (MIDI Map)
+ * and is not the part where it is connected:
+ * - `none`: this browser has no MIDI.
+ * - `held`: it can be asked for once the audio engine runs.
+ * - `off`: nobody asked for it yet, or `refused`: the browser said no.
+ * - `asking`: the browser is asked now.
+ * - `empty`: it is there, and nothing is plugged in.
+ * - `unheard`: something is plugged in, and none of it is listened to.
+ * - `on`: a keyboard or a controller is listened to.
+ */
+export type MidiState = 'none' | 'held' | 'off' | 'refused' | 'asking' | 'empty' | 'unheard' | 'on'
+
+export interface MidiLink {
+  state: MidiState
+  /** What Connect MIDI does; with inputs there and none of them listened to, it listens to all of them. */
+  connect: () => void
+}
+
+/** What Connect MIDI does and what it waits for, for the info view, wherever it stands. */
+export function connectInfo(state: MidiState): string {
+  if (state === 'asking') return 'Waiting for the browser to hand over its MIDI devices. If it asks for permission, allow it.'
+  if (state === 'held') return 'Waits for the audio engine. Once it runs, this asks the browser for its MIDI devices, so a keyboard can play the instrument.'
+  return 'Asks the browser for its MIDI devices, once. From then on every keyboard that is plugged in plays the instrument, and MIDI comes back by itself on later visits where the browser allows it.'
+}
+
 interface MidiControlsProps {
   enabled: boolean
   /** Takes every control event from the selected port; a note it maps or learns never reaches the synth. */
@@ -42,6 +68,8 @@ interface MidiControlsProps {
   hidePort?: (name: string) => boolean
   /** How many keyboards and controllers play now: none until MIDI is connected. What the Play block says of MIDI. */
   onInputsChange?: (count: number) => void
+  /** How MIDI stands and the press that connects it, told anew whenever that changes. */
+  onLinkChange?: (link: MidiLink) => void
   /** Rendered under the input picker once MIDI is connected (the mapping table). */
   children?: ReactNode
 }
@@ -163,6 +191,7 @@ export default function MidiControls({
   storage = null,
   hidePort,
   onInputsChange,
+  onLinkChange,
   children,
 }: MidiControlsProps) {
   const [status, setStatus] = useState<MidiStatus>(() =>
@@ -492,12 +521,40 @@ export default function MidiControls({
     select(id, id === ALL_INPUTS ? ALL_INPUTS : (inputs.find((entry) => entry.id === id)?.name ?? id))
   }
 
-  // MIDI that was connected on an earlier visit comes back once audio runs,
-  // as long as the browser hands it over without asking.
   const connectRef = useRef(connectMidi)
+  const listenToAllRef = useRef(() => selectInput(ALL_INPUTS))
   useEffect(() => {
     connectRef.current = connectMidi
+    listenToAllRef.current = () => selectInput(ALL_INPUTS)
   })
+  const stands: MidiState =
+    status.kind === 'unsupported'
+      ? 'none'
+      : status.kind === 'connecting'
+        ? 'asking'
+        : status.kind === 'ready'
+          ? playing > 0
+            ? 'on'
+            : inputs.length > 0
+              ? 'unheard'
+              : 'empty'
+          : !enabled
+            ? 'held'
+            : status.kind === 'denied'
+              ? 'refused'
+              : 'off'
+  useEffect(() => {
+    onLinkChange?.({
+      state: stands,
+      connect: () => {
+        if (stands === 'unheard') listenToAllRef.current()
+        else void connectRef.current()
+      },
+    })
+  }, [onLinkChange, stands])
+
+  // MIDI that was connected on an earlier visit comes back once audio runs,
+  // as long as the browser hands it over without asking.
   useEffect(() => {
     if (!enabled || !readStored(storage).connected) return
     let cancelled = false
@@ -541,14 +598,7 @@ export default function MidiControls({
           disabled={!enabled || status.kind === 'connecting'}
           onClick={() => void connectMidi()}
           className="lm-button lm-button--neutral"
-          {...infoProps(
-            'Connect MIDI',
-            status.kind === 'connecting'
-              ? 'Waiting for the browser to hand over its MIDI devices. If it asks for permission, allow it.'
-              : !enabled
-                ? 'Waits for the audio engine. Once it runs, this asks the browser for its MIDI devices, so a keyboard can play the instrument.'
-                : 'Asks the browser for its MIDI devices, once. From then on every keyboard that is plugged in plays the instrument, and MIDI comes back by itself on later visits where the browser allows it.',
-          )}
+          {...infoProps('Connect MIDI', connectInfo(stands))}
         >
           {status.kind === 'connecting' ? 'Connecting…' : 'Connect MIDI'}
         </button>

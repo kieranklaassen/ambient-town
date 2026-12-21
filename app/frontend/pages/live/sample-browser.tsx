@@ -39,7 +39,7 @@ import {
 
 import { SOUND_FAMILY_INFO, SOUND_FAMILY_LABELS, soundFamily, type SoundFamily, type SoundGroup } from '@/audio/families'
 import { SOUND_PACKS, endsInTime, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
-import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
+import { GENERATED_KINDS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
 import type { SampleInfo } from './timeline'
@@ -1022,7 +1022,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           >
             <div className="al-make__kinds">
               {GENERATED_KINDS.map((kind) => (
-                <PlainAction key={kind} style={{ '--al-kind': kindHue(kind, null) } as CSSProperties} disabled={generate.busy !== null} aria-busy={generate.busy === kind} title={`Generate a ${GENERATED_KIND_LABELS[kind].toLowerCase()}: a new sound each time, kept under Made`} onClick={() => generate.onGenerate(kind, generateChord)} data-testid={`generate-${kind}`} {...infoProps(GENERATED_KIND_LABELS[kind], generate.busy !== null ? 'Held while a sound is being made.' : GENERATE_INFO[kind])}>{GENERATED_KIND_LABELS[kind]}</PlainAction>
+                <PlainAction key={kind} style={{ '--al-kind': kindHue(kind, null) } as CSSProperties} disabled={generate.busy !== null} aria-busy={generate.busy === kind} aria-label={`Make: ${SOUND_KIND_LABELS[kind]}`} title={`Make a new ${SOUND_KIND_LABELS[kind].toLowerCase()} sound: another one each time, kept under Made`} onClick={() => generate.onGenerate(kind, generateChord)} data-testid={`generate-${kind}`} {...infoProps(`Make: ${SOUND_KIND_LABELS[kind]}`, generate.busy !== null ? 'Held while a sound is being made.' : GENERATE_INFO[kind])}>{SOUND_KIND_LABELS[kind]}</PlainAction>
               ))}
             </div>
             {generate.error && <Hint className="al-head__line al-head__line--alarm" role="alert" data-testid="generate-error" {...infoProps('Not made', 'Why the last sound could not be made. Nothing was kept; press a kind to try again.')}>{generate.error}</Hint>}

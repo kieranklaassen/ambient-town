@@ -48,6 +48,9 @@ Both are modes of the whole page.
    narrow window of a piece read by BPM, behind More of the top bar),
    **Mod+Shift+K** or **Mod+M**. Every control that can be mapped gets a dot at its corner, one that is
    mapped has an edge and its key, and the browser pane shows the list of mappings.
+   With no controller connected the MIDI Map panel says so, why, and has the one
+   button that mends it: **Connect MIDI**, or **Listen to all** where another
+   input is the one listened to.
 2. Click a control (or its row in the list). It is picked: the click does not
    work it. Shift and a click works a control as usual, to switch a tab or
    open a view without leaving the mode. On a touch screen a tap picks as a

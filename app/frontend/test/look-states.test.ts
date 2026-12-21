@@ -40,13 +40,16 @@ function look(html: string): CSSStyleDeclaration {
 }
 
 describe('a part that is on and not to be used now', () => {
-  it('has a tick whose box is off, as its word is', () => {
-    const tick = (state: string) => look(`<button class="lm-tick" aria-pressed="true" ${state}><i data-it></i>Hear myself</button>`)
-    // The box and its edge are both in `--pro-accent`, whatever that is on it.
-    expect(tick('').background).toContain('var(--pro-accent)')
-    expect(tick('').getPropertyValue('--pro-accent')).toBe('')
-    expect(tick('disabled').background).toContain('var(--pro-accent)')
-    expect(tick('disabled').getPropertyValue('--pro-accent')).toBe('var(--pro-off)')
+  it('has a tick that says it is on and does not shine: its box lifted, its sign off as its word is', () => {
+    const tick = (state: string) => look(`<button class="lm-tick" ${state}><i data-it></i>Hear myself</button>`)
+    // The box is in `--pro-accent` and the sign in it in `--pro-on-accent`, whatever they are on it.
+    const box = (state: string) => ['--pro-accent', '--pro-on-accent'].map((token) => tick(state).getPropertyValue(token))
+    expect(tick('aria-pressed="true"').background).toContain('var(--pro-accent)')
+    expect(box('aria-pressed="true"')).toEqual(['', ''])
+    expect(tick('aria-pressed="true" disabled').background).toContain('var(--pro-accent)')
+    expect(box('aria-pressed="true" disabled')).toEqual(['var(--al-press-chosen)', 'var(--pro-off)'])
+    // One that is not on has an empty box, to be used or not.
+    expect(box('aria-pressed="false" disabled')).toEqual(['', ''])
   })
 
   it('has a cell with no accent in it: lifted, and off in its words', () => {
@@ -65,6 +68,31 @@ describe('a part that is on and not to be used now', () => {
     expect(hear('al-row--chosen').color).not.toBe('var(--pro-off)')
     // Neither has a ground of its own: the row is the ground.
     for (const row of ['', 'al-row--chosen']) expect(hear(row).background).toMatch(NO_GROUND)
+  })
+})
+
+describe('a part that stands where it stands by itself', () => {
+  it('is quiet wherever it is: a list in its word, a line in its fill and its figure', () => {
+    for (const place of ['al-toolbar', 'al-chain', 'al-browser']) {
+      const list = (state: string) => look(`<div class="${place}"><select class="lm-dropdown" ${state} data-it><option>Any</option></select></div>`).color
+      expect(list('data-usual'), place).toBe('var(--al-press-muted)')
+      expect(list(''), place).not.toBe('var(--al-press-muted)')
+      expect(list('data-usual data-over'), place).not.toBe('var(--al-press-muted)')
+      const line = (state: string) => look(`<div class="${place}"><pro-slider ${state} data-it></pro-slider></div>`)
+      for (const token of ['--pro-accent', '--pro-text']) {
+        expect(line('data-usual').getPropertyValue(token), place).toBe('var(--pro-muted)')
+        expect(line('').getPropertyValue(token), place).toBe('')
+      }
+    }
+  })
+
+  it('keeps the colour of its sound in the lines of Randomize, a step under one that was moved', () => {
+    const line = (state: string) => look(`<div class="al-chain"><div class="al-randomize__amounts"><pro-slider ${state} data-it></pro-slider></div></div>`)
+    expect(line('').getPropertyValue('--pro-accent')).toContain('var(--al-sound-hue')
+    expect(line('data-usual').getPropertyValue('--pro-accent')).toContain('var(--al-sound-hue')
+    expect(line('data-usual').getPropertyValue('--pro-accent')).not.toBe(line('').getPropertyValue('--pro-accent'))
+    // Its figure is quiet as any other.
+    expect(line('data-usual').getPropertyValue('--pro-text')).toBe('var(--pro-muted)')
   })
 })
 

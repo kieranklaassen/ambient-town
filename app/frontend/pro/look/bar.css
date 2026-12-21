@@ -1915,17 +1915,6 @@
   color: var(--pro-danger);
 }
 
-/* What stands where it stands by itself is quiet, and lights up once a hand has moved it. */
-.workstation-shell.sg-grid .al-chain pro-slider[data-usual] {
-  --pro-accent: var(--pro-muted);
-  --pro-text: var(--pro-muted);
-}
-
-/* A list that stands at its usual value is a step quieter: a look over a chain finds what somebody set. */
-.workstation-shell.sg-grid .al-chain .lm-dropdown[data-usual]:not(:hover, :disabled) {
-  color: var(--al-press-muted);
-}
-
 /* The half of Answer's round that sounds now is read first. */
 .workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half[data-now] {
   color: var(--pro-text);
@@ -2048,8 +2037,7 @@
   --pro-accent: color-mix(in srgb, var(--al-sound-hue, var(--al-accent-fill)), var(--pro-text) calc(20% + var(--al-ink-share, 0%)));
 }
 
-.workstation-shell.sg-grid .al-randomize__amounts > pro-slider[data-usual] {
-  --pro-text: var(--pro-muted);
+.workstation-shell.sg-grid .al-randomize__amounts > [data-usual] {
   --pro-accent: color-mix(in srgb, var(--pro-panel), var(--al-sound-hue, var(--pro-muted)) 72%);
 }
 
@@ -2404,14 +2392,6 @@
 
 .workstation-shell.sg-grid .al-chain .al-way__rec:not([data-tone='line']) > svg {
   color: inherit;
-}
-
-/* A tick that is on and cannot be used now says that it is on, and does not shine. */
-.workstation-shell.sg-grid .al-chain .lm-tick:disabled[aria-pressed='true'] > i {
-  --pro-accent: var(--al-press-chosen);
-  --pro-on-accent: var(--pro-off);
-
-  border-color: transparent;
 }
 
 /* ---- A list in a block that is lower than the list is long ---- */

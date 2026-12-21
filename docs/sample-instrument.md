@@ -6,9 +6,8 @@ the keyboard, and **Stop** puts the result under the keys.
 
 ## Where it is
 
-**Instrument**, the last cell of the Record panel in the Mic chain
-(`docs/sing.md` has the panel). On a page narrower than 1440 px the ways of
-recording are one picker, and Instrument is in its list.
+The **Mic** tab of the bottom bar, in its **Record** block: **Instrument**, the
+last row of the list of ways (`docs/sing.md` says how the block is laid out).
 
 - **Record** starts listening to the live input, and opens it if it is off,
   as Record does elsewhere: the browser may ask for the microphone. A new

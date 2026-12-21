@@ -255,9 +255,11 @@ describe('the Generate row of the samples', () => {
       'Drone',
       'Pad',
       'Texture',
-      'Hit',
-      'Phrase',
+      'One-shot',
+      'Melodic',
     ])
+    // The kinds under the row have the same words and narrow the list: a name says which of the two a button does.
+    expect(cell('oneshot').getAttribute('aria-label')).toBe('Make: One-shot')
     fireEvent.click(tab('made'))
     expect(screen.getByTestId('generate')).toBeTruthy()
     expect(undescribedControls(container)).toEqual([])

@@ -112,7 +112,7 @@ interface StrokeMenuProps {
    */
   part?: { length: string; onCrop: () => void; onDuplicate: () => void; onCopy: () => void; onCut: () => void }
   onAgain: () => void
-  /** Vary: how far each new stroke is from its sound, kind by kind, which Again gives this stroke another variant at. */
+  /** Vary: how far each new stroke is from its sound, kind by kind, which Vary again gives this stroke another variant at. */
   vary: VaryAmounts
   onVary: (amounts: Partial<VaryAmounts>) => void
   /** How often this stroke sounds, as it is now to be: its chance per pass, 0 to 1. */
@@ -321,7 +321,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
           label="Vary again"
           keys={shortcutLabel('stroke.vary')}
           held={againHeld}
-          info={{ title: 'Again', text: AGAIN_SAYS }}
+          info={{ title: 'Vary again', text: AGAIN_SAYS }}
           onPick={onAgain}
           testId="stroke-menu-again"
         />

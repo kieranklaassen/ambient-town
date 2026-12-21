@@ -14,7 +14,7 @@ nothing armed at all. It uses the same recorder and the same clock; see
 
 ## What is on the screen
 
-**Device strip → Input.** The block's groups, each under its name:
+**The Mic tab, Live input.** The block's groups, each under its name:
 
 | Group | What it does |
 |---|---|

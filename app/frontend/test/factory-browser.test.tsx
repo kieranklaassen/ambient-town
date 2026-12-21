@@ -1347,7 +1347,7 @@ describe('the packs in the Presets list', () => {
     ])
     // How many a pack holds is said of the one that is chosen; the search says it of the list.
     expect(resolveInfo(chosen())?.text).toContain(`${everything} in all`)
-    expect(searchBox().placeholder).toBe(`Search ${everything} sounds`)
+    expect(searchBox().placeholder).toBe(`Search ${everything} presets`)
     // The cells count every preset of a kind, drawn or not.
     const pads = [...PRESETS, ...packPresets()].filter((preset) => preset.category === 'pad').length
     expect(within(screen.getByTestId('preset-jump')).getAllByRole('button')[0].textContent).toBe(`Pads${pads}`)
@@ -1373,7 +1373,7 @@ describe('the packs in the Presets list', () => {
     expect(drawnRows()).toHaveLength(own.length)
     expect(new Set(drawnRows().map((row) => row.dataset.patchId))).toEqual(new Set(own.map((preset) => preset.id)))
     expect(screen.getByTestId('preset-pack-note').textContent).toBe(pack.description)
-    expect(searchBox().placeholder).toBe(`Search ${own.length} sounds`)
+    expect(searchBox().placeholder).toBe(`Search ${own.length} presets`)
     expect(screen.queryByTestId('preset-rest')).toBeNull()
     expect(screen.getByTestId('preset-packs').dataset.pack).toBe(pack.id)
     expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(pack.id)
@@ -1395,7 +1395,7 @@ describe('the packs in the Presets list', () => {
     const pack = PACKS.find((each) => each.instrument)!
     const own = packPresets().filter((preset) => preset.pack === pack.id)
     choose(pack.id)
-    expect(searchBox().placeholder).toBe(`Search ${own.length} sounds`)
+    expect(searchBox().placeholder).toBe(`Search ${own.length} presets`)
     expect(drawnRows().map((row) => row.dataset.patchId)).toEqual(own.slice(0, drawnRows().length).map((preset) => preset.id))
     const headings = [...container.querySelectorAll('[data-testid="preset-group"]')].map((each) => each.textContent)
     // A direction the drawn rows have not reached waits with them.
@@ -1427,7 +1427,7 @@ describe('the packs in the Presets list', () => {
     expect(screen.getByTestId('preset-pack-all').textContent).toBe(`All ${every}`)
     fireEvent.click(screen.getByTestId('preset-pack-all'))
     expect(chosen().value).toBe(ALL_PACKS)
-    expect(searchBox().placeholder).toBe(`Search ${every} sounds`)
+    expect(searchBox().placeholder).toBe(`Search ${every} presets`)
     expect(window.localStorage.getItem(PACK_CHOICE_STORAGE_KEY)).toBe(ALL_PACKS)
     expect(screen.queryByTestId('preset-pack-all')).toBeNull()
 
@@ -1707,7 +1707,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     // Each kind has its cell, with how many sounds are in it.
     const pads = PRESETS.filter((preset) => preset.category === 'pad').length
     expect(within(screen.getByTestId('preset-jump')).getAllByRole('button')[0].textContent).toBe(`Pads${pads}`)
-    expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${PRESETS.length} sounds`)
+    expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${PRESETS.length} presets`)
     // Without an instrument to go by, the chips start at All.
     expect(screen.queryByTestId('preset-scope-context')).toBeNull()
     // Loading it put it under Recent.

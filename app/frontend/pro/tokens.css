@@ -77,7 +77,10 @@
   */
   --al-press: color-mix(in srgb, transparent, var(--pro-text) var(--al-press-part));
   --al-press-over: color-mix(in srgb, transparent, var(--pro-text) 15%);
-  --al-press-chosen: color-mix(in srgb, transparent, var(--pro-text) 20%);
+  --al-press-chosen: color-mix(in srgb, transparent, var(--pro-text) 19%);
+  /* The same two on a row of values. The row has the ground of what is pressed already, and these lie on it, so less of the ink is enough and the word on both still reads. */
+  --al-press-row-over: color-mix(in srgb, transparent, var(--pro-text) 9%);
+  --al-press-row-chosen: color-mix(in srgb, transparent, var(--pro-text) 12%);
   /* A second word on that ground (a count, a numeral), which has less room for muted than a pane has. */
   --al-press-muted: color-mix(in srgb, var(--lm-muted), var(--lm-text) 45%);
   --pro-shadow: 0 0 0 1px color-mix(in srgb, var(--lm-text) 14%, transparent), 0 10px 32px rgb(0 0 0 / 0.38);

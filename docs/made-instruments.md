@@ -101,7 +101,7 @@ line over the wave begins *Edits stay in this piece*.
 - The line goes on to say how the piece stands to the library: *it plays as
   your library has it* while no edit has been made in this piece, then how
   many of its sounds differ from the library's, or that they are the same.
-  The line under the instrument in the Keys chain says the same in a
+  The line under the instrument in the Keys tab says the same in a
   sentence.
 
 From there, three cells beside the line:
@@ -141,7 +141,7 @@ opened here. Such an edit is not on the undo history; Reset undoes it.
 What the list's row previews, and what **sfz** and **dsp** export, is the
 library's instrument.
 
-Under the instrument in the device strip, a line says which made
+Under the instrument in the Keys tab, a line says which made
 instrument plays and how much of the 61 MB it uses, for example
 `Felt: 3.2 of 61.0 MB of sample memory.` The Zone Sampler's own knobs
 (tune, fine, attack, release, tone, velocity, volume) shape it, and they

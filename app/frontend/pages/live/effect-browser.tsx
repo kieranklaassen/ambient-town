@@ -179,7 +179,6 @@ export default function EffectBrowser({
     <PatchBrowser
       noun="effect"
       things="effects and presets"
-      searchFor="effects"
       pickKey={(id) => keys.get(id) ?? id}
       context={context}
       rows={rows}

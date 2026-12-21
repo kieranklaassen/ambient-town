@@ -103,7 +103,7 @@ const CONTROL_ROWS = [
   { controlId: 'clips.pan', name: 'Clips Pan', value: 0, min: -1, max: 1, default: 0 },
   { controlId: 'input.level', name: 'Live input Level', value: 1, min: 0, max: 1.5, default: 1 },
   { controlId: 'input.pan', name: 'Live input Pan', value: 0, min: -1, max: 1, default: 0 },
-  { controlId: 'input.monitor', name: 'Live input Monitor', value: 1, min: 0, max: 1, default: 1 },
+  { controlId: 'input.monitor', name: 'Live input Hear myself', value: 1, min: 0, max: 1, default: 1 },
 ]
 
 /** The keys' and the mic's strips before anyone touches them. */
