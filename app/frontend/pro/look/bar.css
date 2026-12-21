@@ -1822,11 +1822,12 @@
   padding: 0 12px 10px;
 }
 
-/* Room for the longest figure a level has, "−12.5 dB": the line keeps its length under the hand while the figure grows. */
+/* The room a slider keeps for its longest figure has air before it, so the line goes on to its edge, and 4 px after it, which lie in the edge of the block. */
 .workstation-shell.sg-grid .al-master-gain > pro-slider {
-  --value-room: calc(8ch + 8px);
+  --pro-gap: 0px;
+  --value-room: 0px;
 
-  inline-size: 100%;
+  inline-size: calc(100% + 4px);
 }
 
 /* The end of the chain has the line on its near side: what is after it is the window's edge. */
@@ -2522,9 +2523,10 @@
   min-block-size: 24px;
 }
 
-/* As much room for a figure as a level needs, so Level and Pan are lines of one length, and stay so under the hand. */
+/* As much room for the figure of Pan as for the longest of Level, so the two are lines of one length, and stay so under the hand. It has air before the figure, so the line goes on to its edge. */
 .workstation-shell.sg-grid .al-input .lm-block-row > pro-slider {
-  --value-room: calc(8ch + 8px);
+  --pro-gap: 0px;
+  --value-room: calc(7.7ch + 8px);
 
   flex: 1 1 0;
   min-inline-size: 0;
@@ -2608,7 +2610,7 @@
 
 @container input (max-height: 269px) {
   .workstation-shell.sg-grid .al-input__groups {
-    grid-template-columns: 206px minmax(0, 1fr) 188px;
+    grid-template-columns: 206px minmax(0, 1fr) 180px;
     gap: 8px 0;
     padding-block: 3px;
   }

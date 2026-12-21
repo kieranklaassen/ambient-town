@@ -61,7 +61,8 @@ import type { DeviceChannel } from './device-strip'
 import { soundKindLabel } from './family-hue'
 import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
-import { dbText, useLevelInDb } from './level-slider'
+import { dbText, shownDb, useLevelInDb } from './level-slider'
+import { DEFAULT_MASTER_SETTINGS } from './master-controls'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
 import { ChevronDown } from './picker'
 import { MASTER_PEAK_HOT_DB, PEAK_HOT_DB, READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
@@ -309,6 +310,8 @@ interface StripProps {
   onLevelEnd?: () => void
   /** Where this fader stops, when that is short of the top of the scale. */
   maxLevel?: number
+  /** The level a new piece has, which is said quietly: 1 where it is not said, as on every strip but the Master's. */
+  usualLevel?: number
   meter: MeterSource | null
   /** The colour across the top of the strip, and its meter: the colour of the sound it carries, or the channel's own (`--al-ch-*`). */
   hue?: string
@@ -444,6 +447,7 @@ function Strip({
   onLevelStart,
   onLevelEnd,
   maxLevel,
+  usualLevel = 1,
   meter,
   hue,
   effects,
@@ -694,7 +698,7 @@ function Strip({
           onMove={(at) => onLevelChange(levelAt(at))}
           onRelease={onLevelEnd}
           className="al-strip__fader"
-          data-usual={db === 0 ? '' : undefined}
+          data-usual={db === shownDb(usualLevel) ? '' : undefined}
           data-testid={`${testId}-fader`}
           {...infoProps(
             `${name} level`,
@@ -1320,6 +1324,7 @@ export default function MixView({
       onLevelStart={handOn('master.gain').onStart}
       onLevelEnd={handOn('master.gain').onEnd}
       maxLevel={maxLevel}
+      usualLevel={DEFAULT_MASTER_SETTINGS.masterGain}
       meter={live?.engine.master ?? null}
       effects={effects}
       plates={plates}
