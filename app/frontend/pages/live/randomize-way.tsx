@@ -29,7 +29,7 @@ import { LENT_WORDS, NOT_FOR_STROKE, reasonOf, WAY_HOLD_CHOICES, WAY_ORDERS, way
 import type { SampleRegion } from './timeline-model'
 import { useWayDraft, type StrokeWayShown } from './use-way-draft'
 import WayPicture from './way-picture'
-import { wayExamplePictures, writtenPicture, type PassPicture } from './way-pictures'
+import { noneNew, wayExamplePictures, writtenPicture, type PassPicture } from './way-pictures'
 
 /** What the page hands down for the way the selected stroke is played. */
 export interface RandomizeWay {
@@ -86,7 +86,14 @@ export function passWide(room: number, passes: number): number {
 const LENT_COUNT: readonly (string | undefined)[] = [undefined, 'one', 'two', 'three']
 
 /** How a picture in the list is read, said where the list is explained. */
-const PICTURE_NOTE = 'In a picture time runs left to right and pitch upward. A note in the whole colour is one the way wrote or moved.'
+const PICTURE_NOTE =
+  'In a picture time runs left to right and pitch upward. A note in the whole colour is one the way wrote or moved; where a way only leaves notes out, its notes are as written.'
+
+/** What the inks of the notes over the list say. A way that only leaves notes out has none of its own, and the ones it plays are drawn whole (`data-none-new`). */
+const notesNote = (passes: readonly PassPicture[]): string =>
+  noneNew(passes)
+    ? 'The notes are as written, and a faint one is left out in that pass.'
+    : 'A note in the whole colour is one the way wrote or moved, a faint one is a written note the pass leaves out.'
 
 /** Where to look for a sound a way can play, said where no way can play this one. */
 const PIP_NOTE = 'A sound with a pip on its row in the list of sounds can be played a way.'
@@ -228,12 +235,12 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
                       pointedHere
                         ? `What the selected stroke would play were the way pointed at set, one picture for each of its ${line.length} different passes.`
                         : `The way pointed at, drawn on a few notes written for the list: it has nothing of its own to play on this stroke's notes.`,
-                      'Time runs left to right and pitch upward. A note in the whole colour is one the way wrote or moved, a faint one is a written note the pass leaves out.',
+                      `Time runs left to right and pitch upward. ${notesNote(line)}`,
                       'A press on its row sets it.',
                     )
                   : infoText(
                       `What the selected stroke plays, one picture for each of its ${line.length} different passes, in the order of its pips: time runs left to right and pitch upward.`,
-                      'A note in the whole colour is one the way wrote or moved, a faint one is a written note the pass leaves out.',
+                      notesNote(line),
                       sounding === null ? '' : `The lit one, the ${wayPassWord(sounding)}, sounds now.`,
                       'A row pointed at is drawn here instead.',
                     ),
