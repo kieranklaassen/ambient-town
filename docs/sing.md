@@ -25,8 +25,8 @@ measures both).
   live input if it is not on yet. Nothing else opens the microphone: Keep
   never does.
 - **Voice**, in the Play block of the Keys chain, is the same switch shown
-  where the Keys are played: the tick after Computer keys, MIDI and Push
-  under Played from. On, Sing listens for a voice with its notes playing,
+  where the Keys are played: the tick under Computer keys, MIDI and Push,
+  beside Set up inputs. On, Sing listens for a voice with its notes playing,
   whatever it was last set to hear; off stops the listening. The chain of
   the Keys stays up. If the microphone cannot be opened, the Mic chain comes
   up on this panel, where Sing says why. The sheet behind Set up inputs has
@@ -394,11 +394,11 @@ harmonics.
   second. With Keep my voice too, and with Sing off, it is back as loud as
   it was, and a take holds both.
 - At a phone's size (Chromium with a phone's viewport and touch: not
-  Safari, and not a phone), upright and on its side: Played from is two
-  lines, Computer keys and MIDI then Push and Voice, with Set up inputs
-  under them; the tick is whole, under nothing and over nothing, and a tap
-  switches Sing on with the Keys' chain still up. It is 18 px tall to a
-  finger, as Latch and Keep to the scale beside it are.
+  Safari, and not a phone), upright and on its side: the tick is
+  whole, under nothing and over nothing, and a tap switches Sing on with
+  the Keys' chain still up. That was seen while Voice stood in the row of
+  Computer keys, MIDI and Push. Since then it has a row under them with
+  Set up inputs, and the tap has not been tried again there.
 
 Not checked: nobody has listened to it or sung into it. The thresholds were
 set against synthetic tones and noise, not a voice in a room. A made vowel

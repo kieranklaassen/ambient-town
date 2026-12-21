@@ -1,8 +1,8 @@
 import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
-import { Dropdown, Group, infoProps, infoText, Pill, PlainAction, Tick } from '@kieranklaassen/live-mix/react'
+import { Dropdown, Group, infoProps, infoText, Pill, PlainAction, Row, Tick } from '@kieranklaassen/live-mix/react'
 
 
-import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
+import { EQUAL_TUNING, NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
 import { tuningInfo } from './tuning-info'
 import type { VoiceTakes } from './use-sing'
@@ -89,11 +89,12 @@ const GEAR = (
 )
 
 /**
- * The step between the note sources and the instrument, in three named groups: the key, scale and tuning,
- * the latch and the scale lock, and what plays the Keys now, with the way to the sheet where the
- * computer's keys, MIDI and a Push are set up. The voice is the one of them that is switched here:
- * a tick after the pills. The Scale tick locks the keys and MIDI to the key; the generated chords
- * are always in it.
+ * The step between the note sources and the instrument, in two groups: the key, scale and tuning as
+ * named rows with the latch and the scale lock under them, and what plays the Keys now. There the
+ * computer's keys, MIDI and a Push are lamps, a dot and a word that say whether each is there, and
+ * under them is what can be pressed: the voice, the one that is switched here, and the way to the
+ * sheet where the others are set up. The Scale tick locks the keys and MIDI to the key; the
+ * generated chords are always in it.
  */
 export default function PlayToolsBar({
   latch,
@@ -112,63 +113,66 @@ export default function PlayToolsBar({
   return (
     <div className="al-play-room">
     <div className="al-play" data-testid="play-tools">
-      <Group name="Key" className="al-play__group">
-        <div className="al-play__line">
-          <Dropdown
-            label="Key"
-            title="Key of the scale lock and of the chords"
-            value={scale.root}
-            onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
-            className="al-play__key"
-            data-testid="scale-root"
-            {...infoProps(
-              'Key',
-              'The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.',
-            )}
-          >
-            {NOTE_NAMES.map((name, root) => (
-              <option key={name} value={root}>
-                {name}
-              </option>
-            ))}
-          </Dropdown>
-          <Dropdown
-            label="Scale"
-            title="Scale of the scale lock and of the chords"
-            value={scale.scale}
-            onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
-            className="al-play__scale"
-            data-testid="scale-name"
-            {...infoProps(
-              'Scale',
-              'Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.',
-            )}
-          >
-            {SCALES.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </Dropdown>
-          <Dropdown
-            label="Tuning"
-            title="Tuning of the keys and of the chords"
-            value={tuning}
-            onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
-            className="al-play__tuning"
-            data-testid="scale-tuning"
-            {...infoProps('Tuning', tuningInfo(tuning))}
-          >
-            {KEY_TUNINGS.map((id) => (
-              <option key={id} value={id}>
-                {KEY_TUNING_LABELS[id]}
-              </option>
-            ))}
-          </Dropdown>
+      <div className="al-play__group">
+        <div className="al-play__rows">
+          <Row name="Key">
+            <Dropdown
+              label="Key"
+              title="Key of the scale lock and of the chords"
+              value={scale.root}
+              onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
+              className="al-play__key"
+              data-testid="scale-root"
+              {...infoProps(
+                'Key',
+                'The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.',
+              )}
+            >
+              {NOTE_NAMES.map((name, root) => (
+                <option key={name} value={root}>
+                  {name}
+                </option>
+              ))}
+            </Dropdown>
+            <Dropdown
+              label="Scale"
+              title="Scale of the scale lock and of the chords"
+              value={scale.scale}
+              onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
+              className="al-play__scale"
+              data-testid="scale-name"
+              {...infoProps(
+                'Scale',
+                'Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.',
+              )}
+            >
+              {SCALES.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </Dropdown>
+          </Row>
+          <Row name="Tuning">
+            <Dropdown
+              label="Tuning"
+              title="Tuning of the keys and of the chords"
+              value={tuning}
+              onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
+              className="al-play__tuning"
+              data-usual={tuning === EQUAL_TUNING.tuning ? '' : undefined}
+              data-testid="scale-tuning"
+              {...infoProps('Tuning', tuningInfo(tuning))}
+            >
+              {KEY_TUNINGS.map((id) => (
+                <option key={id} value={id}>
+                  {KEY_TUNING_LABELS[id]}
+                </option>
+              ))}
+            </Dropdown>
+          </Row>
         </div>
-      </Group>
-      <Group name="While you play" className="al-play__group">
-        <div className="al-play__line">
+        <div className="al-play__line al-play__ticks">
           <Tick
             on={latch}
             onChange={onLatchChange}
@@ -203,10 +207,10 @@ export default function PlayToolsBar({
             Keep to the scale
           </Tick>
         </div>
-      </Group>
+      </div>
       {from && (
         <Group name="Played from" className="al-play__group al-play__from">
-          <div className="al-play__line al-play__line--wrap" data-testid="played-from">
+          <div className="al-play__lamps" data-testid="played-from">
             <Pill
               on={computerKeys}
               data-testid="played-from-keys"
@@ -245,8 +249,10 @@ export default function PlayToolsBar({
                 Push
               </Pill>
             )}
+          </div>
+          <div className="al-play__line al-play__ticks">
             {voice && (
-              // The one of the four that is switched here: the others are lit by what is plugged in.
+              // The one of the four that is switched here: the lamps over it are lit by what is plugged in.
               <Tick
                 on={voice.on}
                 onChange={voice.onChange}
@@ -259,21 +265,20 @@ export default function PlayToolsBar({
                 Voice
               </Tick>
             )}
+            <PlainAction
+              icon={GEAR}
+              onClick={from.onSetUp}
+              aria-haspopup="dialog"
+              aria-expanded={from.open}
+              data-testid="inputs-open"
+              {...infoProps(
+                'Set up inputs',
+                'Opens the sheet of what plays the Keys: the keys to press with the pointer or the computer keyboard, MIDI keyboards with their Map, and a Push. They go on playing with the sheet closed.',
+              )}
+            >
+              Set up inputs
+            </PlainAction>
           </div>
-          <PlainAction
-            icon={GEAR}
-            onClick={from.onSetUp}
-            aria-haspopup="dialog"
-            aria-expanded={from.open}
-            className="self-start"
-            data-testid="inputs-open"
-            {...infoProps(
-              'Set up inputs',
-              'Opens the sheet of what plays the Keys: the keys to press with the pointer or the computer keyboard, MIDI keyboards with their Map, and a Push. They go on playing with the sheet closed.',
-            )}
-          >
-            Set up inputs
-          </PlainAction>
         </Group>
       )}
     </div>

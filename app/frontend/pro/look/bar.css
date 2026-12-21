@@ -1316,6 +1316,17 @@
   color: var(--pro-danger);
 }
 
+/* What stands where it stands by itself is quiet, and lights up once a hand has moved it. */
+.workstation-shell.sg-grid .al-chain pro-slider[data-usual] {
+  --pro-accent: var(--pro-muted);
+  --pro-text: var(--pro-muted);
+}
+
+/* A list that stands at its usual value is a step quieter: a look over a chain finds what somebody set. */
+.workstation-shell.sg-grid .al-chain .lm-dropdown[data-usual]:not(:hover, :disabled) {
+  color: var(--al-press-muted);
+}
+
 /* The half of Answer's round that sounds now is read first. */
 .workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half[data-now] {
   color: var(--pro-text);
@@ -1333,27 +1344,52 @@
   gap: 6px;
 }
 
-.workstation-shell.sg-grid .lm-pill {
-  block-size: 20px;
-  padding-inline: 8px;
-  border-color: var(--pro-line);
-  border-radius: 10px;
+/* A lamp is a dot and a word with nothing round them, so it is not taken for a button. Lit, the dot has the Keys' own colour. */
+.workstation-shell.sg-grid .al-play__lamps > .lm-pill {
+  gap: 6px;
+  block-size: 16px;
+  padding: 0;
+  border: 0;
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
 }
 
-.workstation-shell.sg-grid .lm-pill[data-on] {
+.workstation-shell.sg-grid .al-play__lamps > .lm-pill > i {
+  inline-size: 7px;
+  block-size: 7px;
+  border-color: var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-play__lamps > .lm-pill[data-on] {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-play__lamps > .lm-pill[data-on] > i {
   border-color: transparent;
-  background: var(--pro-accent-soft);
-  color: var(--al-on-soft);
+  background: var(--al-ch-keys);
 }
 
-.workstation-shell.sg-grid .al-play__key {
-  flex-basis: 56px;
+.workstation-shell.sg-grid .al-play__rows {
+  gap: 6px;
 }
 
-.workstation-shell.sg-grid .al-play__tuning {
-  flex-basis: 70px;
+.workstation-shell.sg-grid .al-play__rows > .lm-block-row {
+  gap: 4px;
+  min-block-size: 24px;
+}
+
+.workstation-shell.sg-grid .al-play__rows > .lm-block-row > .lm-block-row__name {
+  flex-basis: 48px;
+}
+
+/* A tick's box stands on the edge of the names over it. */
+.workstation-shell.sg-grid .al-play__ticks {
+  margin-block-start: 8px;
+  margin-inline-start: -4px;
+}
+
+.workstation-shell.sg-grid .al-play__from > .al-play__ticks {
+  margin-block-start: 0;
 }
 
 /* Where the bar lies flat the names of the groups go (in `application.css`), and the groups close up. */
@@ -1361,6 +1397,14 @@
   .workstation-shell.sg-grid .al-play {
     gap: 8px;
     padding-block-end: 6px;
+  }
+
+  .workstation-shell.sg-grid .al-play__rows {
+    gap: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-play__ticks {
+    margin-block-start: 4px;
   }
 }
 
@@ -1565,6 +1609,14 @@
 
 .workstation-shell.sg-grid .al-chain .al-way__rec:not([data-tone='line']) > svg {
   color: inherit;
+}
+
+/* A tick that is on and cannot be used now says that it is on, and does not shine. */
+.workstation-shell.sg-grid .al-chain .lm-tick:disabled[aria-pressed='true'] > i {
+  --pro-accent: var(--al-press-chosen);
+  --pro-on-accent: var(--pro-off);
+
+  border-color: transparent;
 }
 
 /* ---- A list in a block that is lower than the list is long ---- */

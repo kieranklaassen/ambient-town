@@ -52,7 +52,9 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
 | Under the pointer | `--pro-quiet-over`, or a lighter edge where there is one | everything pressed |
 | The keyboard is on it | a ring of 2 px inside its edge, in the accent; on what is filled or on, in the ink of its words and a pixel further in | everything pressed |
+| At the value it starts from | its value and its slider muted, still read at 4.5 to 1; what a hand has changed is in full ink. By `data-usual` on the control | the lists and the sliders of a block of the chain |
 | Off | words in `--pro-off`, whole and not faded; a sentence to be read is never in it | everything pressed |
+| On, and out of use now | the box and its tick muted, never in the accent | the ticks of a block of the chain |
 | It can be given a key or a controller | an edge in the accent and no ground, its key at the corner of the edge | everything pressed, in a map mode |
 | Something is on behind More | a dot of the accent on More | the two bars |
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |

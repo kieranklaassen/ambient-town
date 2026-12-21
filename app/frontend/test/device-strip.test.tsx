@@ -1471,8 +1471,10 @@ describe('Playing tools on the keyboard', () => {
     const { container } = render(<Strip enabled onTuningChange={onTuningChange} />)
     const picker = screen.getByTestId<HTMLSelectElement>('scale-tuning')
     const text = () => findInfo(picker, document.body)?.entry.text ?? ''
-    // On the Key line, after the scale.
-    expect(screen.getByTestId('scale-name').nextElementSibling).toBe(picker)
+    // On the line under the key and the scale.
+    const rows = screen.getByTestId('scale-name').closest('.al-play__rows')!
+    expect(rows.contains(picker)).toBe(true)
+    expect(screen.getByTestId('scale-name').compareDocumentPosition(picker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(picker.value).toBe('equal')
     expect(infoOf(picker)).toBe('Tuning')
     expect(text()).toContain('A at 440')
@@ -1512,8 +1514,9 @@ describe('Playing tools on the keyboard', () => {
 
     rerender(<Strip enabled voice={voice()} />)
     const tick = () => screen.getByTestId<HTMLButtonElement>('played-from-voice')
-    // After the three that are lit by what is plugged in, on their line.
-    expect(screen.getByTestId('played-from').lastElementChild).toBe(tick())
+    // Under the three that are lit by what is plugged in, which nobody presses: a tick beside the way to set all of them up.
+    expect(screen.getByTestId('played-from').contains(tick())).toBe(false)
+    expect(tick().nextElementSibling).toBe(screen.getByTestId('inputs-open'))
     expect(tick().textContent).toBe('Voice')
     expect(tick().getAttribute('aria-pressed')).toBe('false')
     expect(infoOf(tick())).toBe('Voice')
