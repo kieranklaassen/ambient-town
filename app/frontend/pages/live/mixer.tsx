@@ -64,7 +64,7 @@ import { ChevronDown } from './picker'
 import { MASTER_PEAK_HOT_DB, PEAK_HOT_DB, READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 import { useSwitchedOff } from './use-station-notes'
-import { FLAT_UNDER_ROWS, FLAT_UNDER_ROWS_BESIDE } from './workstation-layout'
+import { FLAT_UNDER_ROWS, FLAT_UNDER_ROWS_BESIDE, LOW_UNDER_ROWS } from './workstation-layout'
 
 /** One brush in the mix: the sample, its colour, and the track its strokes play through. */
 export interface MixChannel {
@@ -153,6 +153,8 @@ export interface MixMic {
 const UNITY = normalizeValue(0, FADER_MIN_DB, FADER_MAX_DB, 'linear')
 const PEAK_AND_RMS = ['peak', 'rms'] as const
 const PAN_KNOB_PX = 32
+/** The least a dial is drawn at. Its figure is not under it then: it shows beside the hand while the dial is turned. */
+const LOW_PAN_KNOB_PX = 28
 /** F1 to F8 switch the first eight strips, as their numbers do. */
 const KEYED_STRIPS = 8
 
@@ -343,7 +345,11 @@ const SideContext = createContext(false)
 /** The marks of a strip's one scale, in dB: what the fader and the meter beside it are both read against. */
 const SCALE_MARKS = '6 0 -6 -12 -24 -36 -48 -60'
 
-const FlatContext = createContext(false)
+/**
+ * How much of itself a strip has the height for: all of it (`tall`), all but the room for the pan's figure (`low`), or
+ * a fader that lies along it with no meter beside it (`flat`).
+ */
+const HeightContext = createContext<'tall' | 'low' | 'flat'>('tall')
 
 /** The last word of a name, where it is a short one: a note, a number, what tells two sounds of one name apart. */
 export function nameEnd(name: string): string {
@@ -407,7 +413,8 @@ function Strip({
   info,
 }: StripProps) {
   const side = useContext(SideContext)
-  const flat = useContext(FlatContext)
+  const height = useContext(HeightContext)
+  const flat = height === 'flat'
   // On a remote nothing here waits for audio: the mix, its meters and the chains are the main station's.
   const mixOff = useSwitchedOff('mixer')
   const metersOff = useSwitchedOff('meters')
@@ -504,8 +511,8 @@ function Strip({
               step={0.01}
               usual={0}
               unit="pan"
-              panRange={1}
-              size={PAN_KNOB_PX}
+              size={height === 'tall' ? PAN_KNOB_PX : LOW_PAN_KNOB_PX}
+              hideValue={height !== 'tall'}
               disabled={disabled}
               onGrab={pan.onStart}
               onMove={pan.onChange}
@@ -1217,13 +1224,13 @@ export default function MixView({
       }}
     />
   )
-  const flat = rows < (side ? FLAT_UNDER_ROWS_BESIDE : FLAT_UNDER_ROWS)
+  const height = rows < (side ? FLAT_UNDER_ROWS_BESIDE : FLAT_UNDER_ROWS) ? 'flat' : rows < LOW_UNDER_ROWS ? 'low' : 'tall'
   if (side) {
     const sound =
       side.channel === 'sound' ? channels.find((channel) => channel.sampleId === side.sampleId) : null
     return (
       <SideContext value>
-        <FlatContext value={flat}>
+        <HeightContext value={height}>
           {sound && (
             <SoundStrip
               key={sound.sampleId}
@@ -1240,12 +1247,12 @@ export default function MixView({
             (live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null))}
           {side.channel === 'master' &&
             (live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0))}
-        </FlatContext>
+        </HeightContext>
       </SideContext>
     )
   }
   return (
-    <FlatContext value={flat}>
+    <HeightContext value={height}>
       <div
         role="region"
         id="device-mix"
@@ -1342,7 +1349,7 @@ export default function MixView({
           />
         )}
       </div>
-    </FlatContext>
+    </HeightContext>
   )
 }
 

@@ -511,7 +511,10 @@
   row-gap: 4px;
 }
 
+/* The pan's box is wider than the place it stands in, for its figure, and a finger takes hold of it from further off still: what of that lies over the switches is theirs to be pressed on. */
 .workstation-shell.sg-grid .al-strip__switches {
+  position: relative;
+  z-index: 1;
   display: grid;
   column-gap: 4px;
 }
@@ -830,16 +833,21 @@
 
   A strip as tall as it likes has 143 px of what does not stretch and the
   fader in between. Each step takes one thing out at a height where the fader
-  before it still has near 60 px. First the pan goes, and mute and solo stand
-  side by side. Then the fader lies flat with its number after it
-  (`data-flat`, by the rows of the view), and the lines close up: the head
-  goes, then EQ and Comp, and at three rows, a phone on its side, a strip is
-  two lines, its name with mute and solo over its level with the way into its
-  chain. The name, mute and solo are there in the lowest view. The Master gives
-  up as much at each step, so its fader stays level with the rest.
+  before it still has near 60 px. First the pan gives up its figure, and stands
+  in one line with mute and solo as a dial of 28 px. Then the fader lies flat
+  with its number after it (`data-flat`, by the rows of the view), and the
+  lines close up: the head goes, then EQ and Comp, and at three rows, a phone
+  on its side, a strip is two lines, its name with the pan, mute and solo over
+  its level with the way into its chain. The name, mute and solo are there in
+  the lowest view. The Master gives up as much at each step, so its fader stays
+  level with the rest.
 */
 @container al-strips (max-height: 202px) {
-  .workstation-shell.sg-grid .al-strip__pan,
+  /* The dial and two switches as wide as they are high. */
+  .workstation-shell.sg-grid .al-strip:not([data-flat]) {
+    --al-strip-least: 104px;
+  }
+
   .workstation-shell.sg-grid .al-strip__readings > .al-strip__reading {
     display: none;
   }
@@ -850,7 +858,14 @@
   }
 
   .workstation-shell.sg-grid .al-strip__balance {
-    grid-template-columns: 1fr;
+    grid-template-columns: 28px 1fr;
+  }
+
+  /* No wider than its dial, and a line as high as the switches with it: the dial's rim stands in the air over and under them. */
+  .workstation-shell.sg-grid .al-strip__pan {
+    --pro-column: 0px;
+
+    margin-block: -2px;
   }
 
   .workstation-shell.sg-grid .al-strip__switches {
@@ -894,8 +909,12 @@
 @container al-strips (max-height: 119px) {
   .workstation-shell.sg-grid .al-strip {
     display: grid;
-    grid-template: 'switches chain' auto 'fader fader' auto 'name name' auto / minmax(0, 1fr) auto;
+    grid-template: 'pan switches chain' auto 'fader fader fader' auto 'name name name' auto / auto minmax(0, 1fr) auto;
     align-content: space-between;
+  }
+
+  .workstation-shell.sg-grid .al-strip--side {
+    grid-template: 'pan switches' auto 'fader fader' auto / auto minmax(0, 1fr);
   }
 
   .workstation-shell.sg-grid .al-strip__balance,
@@ -909,7 +928,16 @@
     display: none;
   }
 
-  .workstation-shell.sg-grid .al-strip .al-strip__switches,
+  .workstation-shell.sg-grid .al-strip__pan {
+    grid-area: pan;
+    margin-inline: var(--al-strip-pad) 4px;
+  }
+
+  .workstation-shell.sg-grid .al-strip .al-strip__switches {
+    grid-area: switches;
+    padding-inline: 0 2px;
+  }
+
   .workstation-shell.sg-grid .al-strip .al-strip__readings {
     grid-area: switches;
     padding-inline: var(--al-strip-pad) 2px;
@@ -917,7 +945,6 @@
 
   .workstation-shell.sg-grid .al-strip--side .al-strip__switches,
   .workstation-shell.sg-grid .al-strip--side .al-strip__readings {
-    grid-column: 1 / -1;
     padding-inline-end: var(--al-strip-pad);
   }
 
@@ -937,14 +964,18 @@
   }
 }
 
-/* Two lines: the name with its switches, and the level with the way into the chain. */
+/* Two lines: the name with the pan and its switches, and the level with the way into the chain. */
 @container al-strips (max-height: 79px) {
   .workstation-shell.sg-grid .al-strip[data-flat]:not(.al-strip--side) {
-    --al-strip-least: 166px;
-    --al-strip-most: 190px;
+    --al-strip-least: 190px;
+    --al-strip-most: 214px;
 
-    grid-template: 'name switches switches' 1fr 'fader fader chain' 1fr / minmax(0, 1fr) 30px 30px;
+    grid-template: 'name pan switches switches' 1fr 'fader fader fader chain' 1fr / minmax(0, 1fr) auto 30px 30px;
     align-items: center;
+  }
+
+  .workstation-shell.sg-grid .al-strip:not(.al-strip--side) .al-strip__pan {
+    margin-inline: 0 6px;
   }
 
   .workstation-shell.sg-grid .al-strip--wide:not(.al-strip--side) {
@@ -989,6 +1020,7 @@
   }
 
   .workstation-shell.sg-grid .al-strip > .al-strip__fader,
+  .workstation-shell.sg-grid .al-strip__pan,
   .workstation-shell.sg-grid .al-strip__foot > .al-strip__chain {
     display: none;
   }

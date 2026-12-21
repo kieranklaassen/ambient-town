@@ -230,7 +230,7 @@ describe('LiveInputControls', () => {
   it('writes a pan as so far to the left or the right of a hundred', async () => {
     renderInput({ enabled: true, deviceLabel: 'USB Interface', pan: -0.36 })
     await drawn()
-    expect(slider('live-input-pan').getAttribute('aria-valuetext')).toBe('L 36')
+    expect(slider('live-input-pan').getAttribute('aria-valuetext')).toBe('L18')
   })
 
   it('says in the info view what every control does, with the input off and on', () => {

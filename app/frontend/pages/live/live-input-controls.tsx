@@ -555,7 +555,6 @@ export default function LiveInputControls({
                 step={0.01}
                 usual={PAN.default}
                 unit="pan"
-                panRange={PAN.max}
                 disabled={!active}
                 onMove={onPanChange}
                 data-testid="live-input-pan"

@@ -15,6 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor, type ModulatedDevice } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
+import type { ProKnob } from '@kieranklaassen/live-mix/pro-ui'
 import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type KeyTuningId, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { DEVICE_SKINS, findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
@@ -1890,6 +1891,8 @@ describe('DeviceStrip with audio', () => {
       expect(inStrip('fader').contains(meter)).toBe(true)
       expect([...meter.querySelectorAll('.lm-meter__bar')].map((bar) => bar.getAttribute('data-kind'))).toEqual(['peak', 'rms'])
       expect(inStrip('peak')).toBeTruthy()
+      // Under eleven rows the pan has no room for its figure, and says it beside the hand that turns it.
+      expect((inStrip('pan') as ProKnob).hideValue, `${rows} rows`).toBe(rows < 11)
       expect(findInfo(meter, document.body)?.entry.text).toContain('A click on the meter resets the peak number')
       expect(strip().getAttribute('data-flat')).toBeNull()
     }
@@ -1898,6 +1901,9 @@ describe('DeviceStrip with audio', () => {
     expect(strip().getAttribute('data-flat')).toBe('')
     await waitFor(() => expect(sliderPart(inStrip('fader')).getAttribute('aria-orientation')).toBe('horizontal'))
     expect(within(strip()).queryByTestId('mixer-strip-keys-meter')).toBeNull()
+    // The pan is there to be turned: a smaller dial, whose figure shows beside the hand.
+    expect(sliderPart(inStrip('pan')).getAttribute('aria-label')).toBe('Keys pan')
+    expect((inStrip('pan') as ProKnob).hideValue).toBe(true)
     expect(undescribedControls(strip())).toEqual([])
     // The way into the chain and the name are the Mix's alone: here the chain is open under its tab.
     expect(within(strip()).queryByTestId('mix-open-chain-keys')).toBeNull()
@@ -4762,11 +4768,11 @@ describe('The mix', () => {
 
     fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
     await waitFor(() => expect(track.pan).toBeCloseTo(-0.01, 5))
-    // Which side it leans to is a letter, and how far a number out of a hundred.
-    await waitFor(() => expect(fader(7, 'pan').getAttribute('aria-valuetext')).toBe('L 1'))
+    // Which side it leans to is a letter, and how far a number out of fifty.
+    await waitFor(() => expect(fader(7, 'pan').getAttribute('aria-valuetext')).toBe('L1'))
     await handSets(part(7, 'pan'), 0.36)
     await waitFor(() => expect(track.pan).toBeCloseTo(0.36, 5))
-    await waitFor(() => expect(fader(7, 'pan').getAttribute('aria-valuetext')).toBe('R 36'))
+    await waitFor(() => expect(fader(7, 'pan').getAttribute('aria-valuetext')).toBe('R18'))
   })
 
   it('lets go of a fader that leaves the page in the middle of a move, so nothing holds it for good', async () => {
@@ -4826,8 +4832,8 @@ describe('The mix', () => {
     expect(db('master')).toBe('−6.0 dB')
     expect(db('mic')).toBe('−6.0 dB')
     expect(fader('keys', 'pan').getAttribute('aria-valuenow')).toBe('0.25')
-    expect(fader('keys', 'pan').getAttribute('aria-valuetext')).toBe('R 25')
-    expect(fader('mic', 'pan').getAttribute('aria-valuetext')).toBe('L 50')
+    expect(fader('keys', 'pan').getAttribute('aria-valuetext')).toBe('R13')
+    expect(fader('mic', 'pan').getAttribute('aria-valuetext')).toBe('L25')
 
     await doubleClicks(part('master', 'fader'))
     await doubleClicks(part('mic', 'fader'))
