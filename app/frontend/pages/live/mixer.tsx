@@ -169,7 +169,7 @@ export function levelText(level: number): string {
 // Where the numbers of a meter are written: Out, at the end of a chain, writes them the same way.
 export { READING_FLOOR_DB, readingText }
 
-/** The door into a chain shows this many plate colours; the count over them says the rest. */
+/** The door into a chain shows this many plate colours; the count beside them says the rest. */
 const MOST_PLATES = 6
 
 /** The plate colour of each effect: its own where it has a look of its own, else null. */
@@ -730,25 +730,29 @@ function Strip({
                   )
                 : infoText(
                     effects > 0
-                      ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the line under it has the colours of their plates, in order; a grey one is an effect with no look of its own. Mix, the first tab of the bottom bar, comes back here.'
+                      ? 'The door into the chain of this channel, with each effect and its knobs from left to right. It shows the effects the sound runs through, each as a chip in the colour of its plate, in order (a grey one is an effect with no look of its own), and how many they are. Mix, the first tab of the bottom bar, comes back here.'
                       : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, the first tab of the bottom bar, comes back here.',
                     info.chain,
                   ),
             )}
           >
-            {effects > 0 && (
-              <span className="al-strip__count" data-testid={`${testId}-effects`}>
-                {effects}
-              </span>
+            {effects > 0 ? (
+              <>
+                {plates && plates.length > 0 && (
+                  <span className="al-strip__plates" aria-hidden="true" data-testid={`${testId}-plates`}>
+                    {plates.slice(0, MOST_PLATES).map((plate, index) => (
+                      <i key={index} style={plate ? { background: plate } : undefined} />
+                    ))}
+                  </span>
+                )}
+                <span className="al-strip__count" data-testid={`${testId}-effects`}>
+                  {effects}
+                </span>
+              </>
+            ) : (
+              <span className="al-strip__none">Effects</span>
             )}
             <span aria-hidden="true" className="al-arrow" />
-            {plates && plates.length > 0 && (
-              <span className="al-strip__plates" aria-hidden="true" data-testid={`${testId}-plates`}>
-                {plates.slice(0, MOST_PLATES).map((plate, index) => (
-                  <i key={index} style={plate ? { background: plate } : undefined} />
-                ))}
-              </span>
-            )}
           </button>
         )}
       </div>
@@ -965,6 +969,8 @@ function StripPeak({ id, name, testId }: { id: PeakKey; name: string; testId: st
       aria-description={`${readingText(db)} dBFS`}
       title="Highest peak, dBFS. A press resets it"
       className="al-strip__peak"
+      // What leaves for the speakers is read in full ink; a channel's own peak is what one looks up.
+      data-usual={!master || db === -Infinity ? '' : undefined}
       data-testid={testId}
       {...infoProps('Peak', infoText(master ? MASTER_PEAK_INFO : PEAK_INFO, metersOff?.info))}
     />
@@ -973,12 +979,20 @@ function StripPeak({ id, name, testId }: { id: PeakKey; name: string; testId: st
 
 /** The Master's average level as a number, at a rate that can be read: "−∞" before audio. */
 function MasterRms({ master }: { master: MasterBus | null }) {
-  return master ? <MeteredRms master={master} /> : <>−∞</>
+  return master ? <MeteredRms master={master} /> : <Rms db={-Infinity} />
 }
 
 function MeteredRms({ master }: { master: MasterBus }) {
   const reading = useMeter(master, { fps: 8 })
-  return <>{readingText(reading.rms > 0 ? 20 * Math.log10(reading.rms) : -Infinity)}</>
+  return <Rms db={reading.rms > 0 ? 20 * Math.log10(reading.rms) : -Infinity} />
+}
+
+function Rms({ db }: { db: number }) {
+  return (
+    <output data-usual={db === -Infinity ? '' : undefined} data-testid="mixer-master-rms">
+      {readingText(db)}
+    </output>
+  )
 }
 
 const RMS_INFO = infoProps(
@@ -995,9 +1009,7 @@ function MasterReading({ master }: { master: MasterBus | null }) {
   return (
     <div className="al-strip__reading" title="Average (RMS) level at the output, dBFS" {...RMS_INFO}>
       <span>RMS</span>
-      <output data-testid="mixer-master-rms">
-        <MasterRms master={master} />
-      </output>
+      <MasterRms master={master} />
     </div>
   )
 }

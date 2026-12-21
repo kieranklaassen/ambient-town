@@ -52,7 +52,9 @@ describe('the stylesheet of a mixer strip', () => {
 
   it('leaves one thing out at a time as the view gets lower, tallest step first', () => {
     // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
-    expect(STEPS).toEqual([202, 119, 79, 59])
+    expect(STEPS).toEqual([259, 202, 119, 79, 59])
+    // The line under EQ and Comp closes up to an arrow after them.
+    expect(step(259)).toMatch(/\.al-strip__plates,[^{]*\.al-strip__none \{\s*display: none;/)
     expect(step(202)).toMatch(/\.al-strip__pan,[^{]*\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
     // Mute and solo then stand side by side.
     expect(step(202)).toMatch(/\.al-strip__switches \{\s*grid-template-columns: 1fr 1fr;/)

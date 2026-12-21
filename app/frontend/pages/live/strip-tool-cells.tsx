@@ -361,6 +361,7 @@ function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripTool
       {/* The tool's own cell stands before it: what the number is needs saying only where the line is read out. */}
       <span className="sr-only">GR </span>
       <b>{state === 'on' ? (working ? `−${held.toFixed(1)}` : '0.0') : 'off'}</b>
+      {state === 'on' && <span className="al-strip__unit"> dB</span>}
     </output>
   )
 }

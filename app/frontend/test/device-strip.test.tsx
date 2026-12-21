@@ -4394,7 +4394,7 @@ describe('The mix', () => {
     it('add the tool to a sound on the first click, as one step of the arrangement', async () => {
       const { live, channels, standIns } = await mixWithTools(RAIN)
       render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />)
-      expect(screen.getByTestId('mix-open-chain-7').textContent).toBe('')
+      expect(screen.getByTestId('mix-open-chain-7').textContent).toBe('Effects')
 
       fireEvent.click(part(7, 'eq'))
       await waitFor(() => expect(state(7, 'eq')).toBe('on'))
@@ -4554,7 +4554,7 @@ describe('The mix', () => {
       expect(part('master', 'limit').getAttribute('data-reduction')).toBeNull()
       expect(meter.dataset.state).toBe('on')
       expect(meter.querySelector('i')).toBeNull()
-      expect(number.textContent).toBe('GR 0.0')
+      expect(number.textContent).toBe('GR 0.0 dB')
 
       reduction = -3
       act(() => frames.flush(1000))
@@ -4569,7 +4569,7 @@ describe('The mix', () => {
       expect(meter.querySelector<HTMLElement>('i')!.style.blockSize).toBe(`${(3 / TOOL_BAR_DB) * 100}%`)
       expect(meter.getAttribute('aria-valuenow')).toBe('3')
       expect(meter.getAttribute('aria-valuetext')).toBe('3.0 dB taken off')
-      expect(number.textContent).toBe('GR −3.0')
+      expect(number.textContent).toBe('GR −3.0 dB')
       expect(number.hasAttribute('data-working')).toBe(true)
       // The bar is full at its top reading and stays there past it.
       reduction = -20
@@ -4615,20 +4615,20 @@ describe('The mix', () => {
       try {
         reduction = -3
         act(() => frames.flush(1000))
-        expect(number.textContent).toBe('GR −3.0')
+        expect(number.textContent).toBe('GR −3.0 dB')
         // The swell is over: the number holds the most that was taken off.
         reduction = 0
         act(() => {
           vi.advanceTimersByTime(500)
           frames.flush(1500)
         })
-        expect(number.textContent).toBe('GR −3.0')
+        expect(number.textContent).toBe('GR −3.0 dB')
         // A tool at rest reads the same on every frame from here on: the number lets go by its own clock.
         act(() => {
           vi.advanceTimersByTime(2000)
           frames.flush(3500)
         })
-        expect(number.textContent).toBe('GR 0.0')
+        expect(number.textContent).toBe('GR 0.0 dB')
         expect(number.hasAttribute('data-working')).toBe(false)
       } finally {
         vi.useRealTimers()
@@ -4888,8 +4888,8 @@ describe('The mix', () => {
     render(<Strip live={live} view="mix" mix={{ channels }} />)
     const row = (id: string | number) => screen.getByTestId(`mix-open-chain-${id}`)
     // A sound's own level trim is not an effect; the plate on the master is, and so is the limiter it starts with.
-    // The cell is an arrow, with the count before it once there is one; what it is, is its name.
-    expect(['7', 'keys', 'mic', 'master'].map((id) => row(id).textContent)).toEqual(['', '', '', '2'])
+    // The cell says what is behind its arrow: how many effects, or the word where there is none yet.
+    expect(['7', 'keys', 'mic', 'master'].map((id) => row(id).textContent)).toEqual(['Effects', 'Effects', 'Effects', '2'])
     expect(['7', 'keys', 'mic', 'master'].every((id) => row(id).querySelector('.al-arrow') !== null)).toBe(true)
     expect(row('master').getAttribute('aria-label')).toBe('Open the chain of Master: 2 effects')
     expect(row(7).getAttribute('aria-label')).toBe('Open the chain of Rain on tin: no effects')
@@ -4909,7 +4909,7 @@ describe('The mix', () => {
     })
     await waitFor(() => expect(row('keys').textContent).toBe('1'))
     expect(row('keys').getAttribute('aria-label')).toBe('Open the chain of Keys: 1 effect')
-    expect(row(7).textContent).toBe('')
+    expect(row(7).textContent).toBe('Effects')
   })
 
   it('opens a strip’s chain from its last row: the channel, and for a sound that sound', async () => {
