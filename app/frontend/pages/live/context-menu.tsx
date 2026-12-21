@@ -374,6 +374,8 @@ interface MenuSectionProps {
   title: string
   /** Said at the right of the heading: how the part stands. */
   aside?: string
+  /** It stands as nobody set it: it is said quietly, and what was set is what is read down the menu. */
+  usual?: boolean
   /**
    * The part is shut until its heading is pressed, and is left as it was put (`leftOpen`, under `id`). `asked`: the
    * menu was opened for this part, which then stands open whatever it was left as.
@@ -384,10 +386,10 @@ interface MenuSectionProps {
 }
 
 /** A headed group of rows: a part of the menu that is about one thing. */
-export function MenuSection({ title, aside, fold, children, testId }: MenuSectionProps) {
+export function MenuSection({ title, aside, usual = false, fold, children, testId }: MenuSectionProps) {
   const [open, setOpen] = useState(() => fold === undefined || fold.asked === true || leftOpen.has(fold.id))
   const says = aside && (
-    <span className="al-menu__aside" data-testid={testId ? `${testId}-aside` : undefined}>
+    <span className="al-menu__aside" data-usual={usual || undefined} data-testid={testId ? `${testId}-aside` : undefined}>
       {aside}
     </span>
   )
@@ -440,6 +442,8 @@ interface MenuCellProps {
   name?: string
   /** It is the one that is chosen, or the step that is being set: said for a cell that is a choice, left out for one that does a thing. */
   on?: boolean
+  /** Chosen, it stands for the usual or for nothing done: it is lifted, and the accent is left to what was set. */
+  neutral?: boolean
   held?: string
   /** A press shuts the menu; left out, the menu stays open for the next press. */
   shuts?: boolean
@@ -451,7 +455,7 @@ interface MenuCellProps {
 }
 
 /** One cell of a row of cells. */
-export function MenuCell({ label, name, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
+export function MenuCell({ label, name, on, neutral = false, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
   const close = useContext(CloseContext)
   return (
     <button
@@ -466,6 +470,7 @@ export function MenuCell({ label, name, on, held, shuts = false, info, onPick, w
         onPick()
       }}
       className={`al-menu__cell ${width ?? 'min-w-0 flex-1'} ${on ? 'al-menu__cell--on' : ''}`}
+      data-neutral={neutral ? '' : undefined}
       data-testid={testId}
       {...infoProps(info.title, held ?? info.text)}
     >

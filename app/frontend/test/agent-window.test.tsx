@@ -302,19 +302,21 @@ describe('AgentWindow', () => {
     show({ server: null })
     const [works, ...others] = screen.getAllByTestId('agent-group')
     expect(others).toHaveLength(0)
-    expect(works.textContent).toBe(`Works from outside${AGENT_TOOLS.length}`)
+    expect(works.textContent).toBe(`What it can do${AGENT_TOOLS.length}`)
 
+    // A list to look something up in: shut until its head is pressed.
+    expect(works.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByTestId('agent-outside-area')).toBeNull()
+    fireEvent.click(works)
     const areas = screen.getAllByTestId('agent-outside-area')
     expect(areas.map((row) => row.firstElementChild!.textContent)).toEqual(TOOL_AREAS.map((area) => area.label))
     expect(areas.reduce((count, row) => count + Number(row.lastElementChild!.textContent), 0)).toBe(AGENT_TOOLS.length)
     expect(areas[1].title).toContain('undo')
 
-    // The head folds its list away and brings it back.
+    // The head folds its list away again.
     fireEvent.click(works)
     expect(works.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByTestId('agent-outside-area')).toBeNull()
-    fireEvent.click(works)
-    expect(screen.getAllByTestId('agent-outside-area')).toHaveLength(TOOL_AREAS.length)
   })
 
   it('still shows what outside agents did when the window itself cannot talk', () => {
@@ -326,12 +328,57 @@ describe('AgentWindow', () => {
       ],
     })
     expect(screen.getByTestId('agent-unavailable')).toBeTruthy()
-    expect(screen.getAllByTestId('agent-group')[1].textContent).toBe('From outside2')
+    expect(screen.getAllByTestId('agent-group')[1].textContent).toBe('Done from outside2')
     const rows = screen.getAllByTestId('agent-tool-row')
     expect(rows).toHaveLength(2)
     // A step looks and opens as it does in a conversation.
     fireEvent.click(rows[0].querySelector('button')!)
     expect(rows[0].querySelector('pre')).toBeTruthy()
+  })
+
+  it('shows the last few of many steps that follow one another, and keeps the ones before them behind a line', () => {
+    const step = (id: number, ok = true): TranscriptEntry => ({
+      id,
+      kind: 'tool',
+      activity: activity({ id, outcome: ok ? { ok: true, result: {} } : { ok: false, error: 'No such sound.' } }),
+    })
+    const { container } = show({ entries: [step(1), step(2, false), step(3), step(4), step(5), step(6), step(7)] })
+    const shown = () => screen.getAllByTestId('agent-tool-row')
+    const earlier = screen.getByTestId('agent-earlier')
+    expect(shown()).toHaveLength(4)
+    // One that failed is told of while it is out of sight.
+    expect(earlier.textContent).toBe('3 earlier steps, 1 failed')
+    expect(earlier.getAttribute('aria-expanded')).toBe('false')
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(earlier)
+    expect(shown()).toHaveLength(7)
+    expect(shown().map((row) => row.dataset.ok)).toEqual(['true', 'false', 'true', 'true', 'true', 'true', 'true'])
+    expect(earlier.getAttribute('aria-expanded')).toBe('true')
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(earlier)
+    expect(shown()).toHaveLength(4)
+  })
+
+  it('folds no short stretch, and starts a new one where something was said', () => {
+    const step = (id: number): TranscriptEntry => ({ id, kind: 'tool', activity: activity({ id }) })
+    show({ entries: [step(1), step(2), step(3), step(4), step(5), { id: 6, kind: 'agent', text: 'And now the bells.' }, step(7), step(8), step(9)] })
+    expect(screen.queryByTestId('agent-earlier')).toBeNull()
+    expect(screen.getAllByTestId('agent-tool-row')).toHaveLength(8)
+  })
+
+  it('names who asked for a step once, where one after another is the same agent’s', () => {
+    show({
+      entries: [
+        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'script' }) },
+        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'script' }) },
+        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'webmcp' }) },
+      ],
+    })
+    expect(screen.getAllByTestId('agent-tool-row').map((row) => row.querySelector('.al-agent__by')?.textContent ?? null)).toEqual([
+      'script',
+      null,
+      'WebMCP',
+    ])
   })
 
   it('offers things to ask for on an empty transcript, and sends the one that is clicked', () => {
@@ -477,7 +524,7 @@ describe('AgentWindow', () => {
     expect(done.dataset.tool).toBe('set_theme')
     expect(done.dataset.ok).toBe('true')
     const summary = done.querySelector('button')!
-    expect(summary.textContent).toBe('Change the colour schemetheme: paper')
+    expect(summary.textContent).toBe('Change the colour schemepaper')
     // Shut until it is asked for.
     expect(summary.getAttribute('aria-expanded')).toBe('false')
     expect(done.querySelector('pre')).toBeNull()
@@ -490,7 +537,10 @@ describe('AgentWindow', () => {
 
     expect(failed.dataset.tool).toBe('add_strokes')
     expect(failed.dataset.ok).toBe('false')
-    expect(failed.querySelector('button')!.textContent).toBe('Paint strokessoundId: 2000000000 · strokes: 3')
+    // One that failed says why, in the place of what it was given.
+    expect(failed.querySelector('button')!.textContent).toBe(
+      'Paint strokesThere is no sound 2000000000. Call list_sounds for the ids there are.',
+    )
     fireEvent.click(failed.querySelector('button')!)
     expect(failed.querySelector('p')!.textContent).toBe(
       'There is no sound 2000000000. Call list_sounds for the ids there are.',
@@ -523,7 +573,7 @@ describe('AgentWindow', () => {
     })
     const running = screen.getByTestId('agent-tool-running')
     expect(running.dataset.tool).toBe('create_sound')
-    expect(running.textContent).toBe('Make a soundname: Harbour bells')
+    expect(running.textContent).toBe('Make a soundHarbour bells')
     expect(screen.getByTestId('agent-busy').textContent).toBe('Step 5')
   })
 
@@ -743,11 +793,11 @@ describe('AgentWindow docked', () => {
 
   describe('keeps the newest row in view', () => {
     const steps = (count: number): TranscriptEntry[] =>
-      Array.from({ length: count }, (_, index) => ({
-        id: index + 1,
-        kind: 'tool',
-        activity: activity({ id: index + 1, caller: 'bridge' }),
-      }))
+      // With a word said after each: steps that follow one another are one stretch, which folds.
+      Array.from({ length: count }, (_, index): TranscriptEntry[] => [
+        { id: 2 * index + 1, kind: 'tool', activity: activity({ id: index + 1, caller: 'bridge' }) },
+        { id: 2 * index + 2, kind: 'agent', text: 'Done.' },
+      ]).flat()
     // One model for each length of the conversation: a draw with no new row hands the pane the rows it had.
     const models = new Map([0, 3, 40, 90].map((count) => [count, buildModel({ entries: steps(count) })]))
     const pane = (count: number, place: { docked?: boolean; away?: boolean } = {}) => (
@@ -1000,28 +1050,32 @@ describe('AgentWindow place', () => {
 })
 
 describe('summarizeArguments', () => {
-  it('reads plain values as name and value, joined by dots', () => {
-    expect(summarizeArguments({ theme: 'paper' })).toBe('theme: paper')
-    expect(summarizeArguments({ soundId: 7, loop: true, gainDb: -6.5 })).toBe(
-      'soundId: 7 · loop: true · gainDb: -6.5',
-    )
-    expect(summarizeArguments({ strokeId: null })).toBe('strokeId: null')
+  it('says one word alone, and of several each with its name in words, joined by dots', () => {
+    expect(summarizeArguments({ theme: 'paper' })).toBe('paper')
+    expect(summarizeArguments({ stripView: 'mix', theme: 'paper' })).toBe('strip view mix · theme paper')
+    expect(summarizeArguments({ strokeId: null })).toBe('no stroke')
+  })
+
+  it('says a number with its name and its unit, and a switch as on or off', () => {
+    expect(summarizeArguments({ soundId: 7, loop: true, gainDb: -6.5 })).toBe('sound 7 · loop on · gain -6.5 dB')
+    expect(summarizeArguments({ startSec: 8, snap: false })).toBe('start 8 s · snap off')
+    // A number by itself says nothing: it keeps its name.
+    expect(summarizeArguments({ limit: 40 })).toBe('limit 40')
   })
 
   it('counts a list and names an object without opening it', () => {
     expect(summarizeArguments({ strokes: [{ startSec: 0 }, { startSec: 8 }], name: 'Rain' })).toBe(
-      'strokes: 2 · name: Rain',
+      '2 strokes · name Rain',
     )
-    expect(summarizeArguments({ patch: { instrument: { deviceId: 'ember' } }, notes: [] })).toBe(
-      'patch · notes: 0',
-    )
+    expect(summarizeArguments({ strokes: [{ startSec: 0 }] })).toBe('1 stroke')
+    expect(summarizeArguments({ patch: { instrument: { deviceId: 'ember' } }, notes: [] })).toBe('patch · 0 notes')
   })
 
   it('cuts a long value short', () => {
     const exactly = 'x'.repeat(24)
-    expect(summarizeArguments({ name: exactly })).toBe(`name: ${exactly}`)
-    expect(summarizeArguments({ name: `${exactly}y` })).toBe(`name: ${'x'.repeat(23)}…`)
-    expect(summarizeArguments({ query: 'a slow glassy pad in D minor' })).toBe('query: a slow glassy pad in D …')
+    expect(summarizeArguments({ name: exactly })).toBe(exactly)
+    expect(summarizeArguments({ name: `${exactly}y` })).toBe(`${'x'.repeat(23)}…`)
+    expect(summarizeArguments({ query: 'a slow glassy pad in D minor', limit: 5 })).toBe('query a slow glassy pad in D … · limit 5')
   })
 
   it('has nothing to say for no arguments, or for something that is not an object', () => {

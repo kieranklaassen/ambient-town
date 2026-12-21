@@ -29,7 +29,8 @@ colours come from the scheme that is picked.
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
-| Find | a field of 40 px, rows of 28; where a name and its place do not fit on one line the place is under the name, and what was typed is never cut off |
+| Find | a field of 40 px, rows of 28; a place begins with an arrow, stands at the right or, where it does not fit, under the name, and what was typed is never cut off. Its foot says how many are shown at the left and what Enter does at the right |
+| A right-click menu | what is done at once, by groups, then what is set, each with what it is set to at the right. A row that opens shows its values as a scale with the amount filled in, and its figure with less and more beside it |
 | The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
 | The time | minutes and seconds, as on the ruler: 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
@@ -44,7 +45,8 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | State | Look | Where |
 | --- | --- | --- |
 | Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the strip in hand, Play while the piece plays |
-| Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
+| Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values, the usual size of a stroke, WAV and One shot in Export |
+| Set to its usual value | words in `--pro-muted`; what was changed is in `--pro-text`. By `data-usual` | the tuning, the level at 0 dB, what a menu's row is set to |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar |

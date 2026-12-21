@@ -15,6 +15,8 @@
 // and not in the piece (`stroke-variants.ts`); how often a stroke sounds is
 // the stroke's own and is saved with it (`audio/passes.ts`).
 
+import type { CSSProperties } from 'react'
+
 import type { VariationKind } from '@kieranklaassen/live-mix/dsp'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -110,9 +112,9 @@ interface RandomizeSectionProps {
 
 /**
  * Randomize, as a section of a right-click menu: an amount for each kind of
- * Vary, and how often the stroke sounds. An amount has a step down
- * and up, its figure between them, and three places to jump to. The menu
- * stays open while they are set.
+ * Vary, and how often the stroke sounds. An amount is drawn on a scale from
+ * 0 to 100 with three places on it to jump to, and after it are a step down
+ * and up with its figure between them. The menu stays open while they are set.
  */
 export function RandomizeSection({ amounts, onChange, held, chance, fold, testId }: RandomizeSectionProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
@@ -120,7 +122,13 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
   const why = off ? off.text : held
   const picked = chance ? chanceChoice(chance.value) : null
   return (
-    <MenuSection title="Randomize" aside={chance && `sounds ${chanceLabel(chance.value)}`} fold={fold} testId={testId}>
+    <MenuSection
+      title="Randomize"
+      aside={chance ? `sounds ${chanceLabel(chance.value)}` : why ? undefined : 'how far new strokes vary'}
+      usual={chance === undefined || picked?.value === 1}
+      fold={fold}
+      testId={testId}
+    >
       {why ? (
         <MenuNote testId={`${testId}-held`}>{why}</MenuNote>
       ) : (
@@ -130,6 +138,23 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
           const set = (next: number) => onChange({ [kind]: clampVaryAmount(next) })
           return (
             <MenuCells key={kind} label={label} testId={`${testId}-${kind}`}>
+              <span role="none" className="al-menu__scale" style={{ '--al-menu-amount': `${amount}%` } as CSSProperties}>
+                {[0, 50, 100].map((place) => (
+                  <MenuCell
+                    key={place}
+                    label={String(place)}
+                    name={`${label} at ${place}`}
+                    width="al-menu__jump"
+                    on={amount === place}
+                    info={{
+                      title: `Vary: ${label}`,
+                      text: place === 0 ? `Sets it to 0: no new stroke varies in its ${label.toLowerCase()}. ${VARY_FOR_ALL}` : `Sets it to ${place} per cent. ${says}`,
+                    }}
+                    onPick={() => set(place)}
+                    testId={`${testId}-${kind}-${place}`}
+                  />
+                ))}
+              </span>
               <MenuCell
                 label="−"
                 name={`${label}, now ${amount}: ${VARY_STEP} less`}
@@ -155,21 +180,6 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
                 onPick={() => set(amount + VARY_STEP)}
                 testId={`${testId}-${kind}-more`}
               />
-              {[0, 50, 100].map((place) => (
-                <MenuCell
-                  key={place}
-                  label={String(place)}
-                  name={`${label} at ${place}`}
-                  width="al-menu__jump"
-                  on={amount === place}
-                  info={{
-                    title: `Vary: ${label}`,
-                    text: place === 0 ? `Sets it to 0: no new stroke varies in its ${label.toLowerCase()}. ${VARY_FOR_ALL}` : `Sets it to ${place} per cent. ${says}`,
-                  }}
-                  onPick={() => set(place)}
-                  testId={`${testId}-${kind}-${place}`}
-                />
-              ))}
             </MenuCells>
           )
         })
@@ -183,6 +193,7 @@ export function RandomizeSection({ amounts, onChange, held, chance, fold, testId
               name={choice.value === 1 ? 'Sounds on every pass' : `Sounds ${choice.label} passes`}
               width={choice.value === 1 ? 'shrink-0' : undefined}
               on={picked.value === choice.value}
+              neutral={choice.value === 1}
               info={{
                 title: choice.value === 1 ? 'Sounds on every pass' : `Sounds ${choice.label} passes`,
                 text:

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The sheet of shortcuts: a key that is out of reach is faded, and the line
-// under it that says why is not.
+// that says why is not.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -22,24 +22,26 @@ function faded(element: Element): boolean {
 }
 
 describe('ShortcutOverlay', () => {
-  it('fades a letter the computer keyboard is playing, and leaves the line that says so at full strength', () => {
+  it('fades a letter the computer keyboard is playing, and says why once, at full strength', () => {
     render(<ShortcutOverlay open onClose={() => {}} computerKeys />)
     const rows = [...screen.getByTestId('shortcut-overlay').querySelectorAll('li[data-asleep]')]
     expect(rows.length).toBeGreaterThan(0)
     for (const row of rows) {
-      const [description, ...reasons] = row.querySelectorAll('p')
-      expect(faded(description)).toBe(true)
+      expect(faded(row.querySelector('p')!)).toBe(true)
       expect(faded(row.querySelector('kbd')!)).toBe(true)
-      expect(reasons.length).toBeGreaterThan(0)
-      for (const reason of reasons) expect(faded(reason)).toBe(false)
-      expect(reasons[0].textContent).toMatch(/it is on, so this letter plays a note$/)
+      // Each of them leads to the one line that says why, for who hears the list read.
+      const reason = document.getElementById(row.querySelector('[aria-describedby]')!.getAttribute('aria-describedby')!)!
+      expect(faded(reason)).toBe(false)
+      expect(reason.textContent).toBe('A dim letter plays a note while the computer keyboard is on: N turns it off.')
     }
+    expect(screen.getAllByTestId('shortcut-overlay-asleep')).toHaveLength(1)
   })
 
   it('fades nothing of those letters while the computer keyboard is off', () => {
     render(<ShortcutOverlay open onClose={() => {}} computerKeys={false} />)
     const sheet = screen.getByTestId('shortcut-overlay')
     expect(sheet.querySelector('li[data-asleep]')).toBeNull()
+    expect(screen.queryByTestId('shortcut-overlay-asleep')).toBeNull()
   })
 
   it('says what each key does in a line, and the rest of it once Details is pressed', () => {
