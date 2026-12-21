@@ -22,5 +22,9 @@ export const TOP_BAR_RANKS = {
   keep: 14,
 } as const
 
-/** What is on behind More is said by a dot on it: these are the ranks that can be on without being seen. */
+/**
+ * What is on behind More is said by a dot on it: these are the ranks that can be on without being seen. Keep with
+ * something held is one more. How long that is counts on with the sound and only its button hears of it, so the sheet
+ * asks the button (`look/top.css`).
+ */
 export const LIT_RANKS = { longListen: TOP_BAR_RANKS.longListen, link: TOP_BAR_RANKS.link } as const
