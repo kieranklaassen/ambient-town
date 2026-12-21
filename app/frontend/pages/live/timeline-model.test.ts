@@ -135,6 +135,14 @@ describe('rowPxFor', () => {
     }
   })
 
+  it('shows the whole room in the pane of a small screen, a pixel short or not', () => {
+    // A phone upright with the bar open, one on its side with the bar folded, a low window on a desktop.
+    for (const [height, row] of [[143, 6], [119, 5], [139, 5]]) {
+      expect(rowPxFor(height)).toBe(row)
+      expect(ROOM_ROWS * rowPxFor(height)).toBeLessThanOrEqual(height + 1)
+    }
+  })
+
   it('never draws a row too thin to take hold of, and has a height before the pane is measured', () => {
     expect(rowPxFor(40)).toBe(MIN_ROW_PX)
     expect(rowPxFor(0)).toBe(ROW_PX)
