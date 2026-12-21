@@ -286,6 +286,22 @@ describe('The Add effect picker', () => {
     expect(rows()).toHaveLength(all)
   })
 
+  it('marks the kind of the row in hand beside the list, which is not one the list is narrowed to', async () => {
+    const { live } = await withEffects()
+    render(<Chain live={live} channel="instrument" />)
+    fireEvent.click(screen.getByTestId('instrument-chain-add'))
+    const marked = () => [...document.querySelectorAll<HTMLElement>('.al-pick__rail > [data-here]')].map((chip) => chip.dataset.testid)
+    fireEvent.click(screen.getByTestId('pick-row-qwert'))
+    expect(marked()).toEqual(['instrument-chain-add-kind-dynamics'])
+    expect(screen.getByTestId('instrument-chain-add-kind-dynamics').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    expect(marked()).toEqual(['instrument-chain-add-kind-delay'])
+    // Narrowed to a kind, that one is on, and no other mark is needed.
+    fireEvent.click(screen.getByTestId('instrument-chain-add-kind-delay'))
+    expect(marked()).toEqual([])
+    expect(screen.getByTestId('instrument-chain-add-kind-delay').getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('puts the kinds that suit the channel first and the others under them, until For is switched off', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="master" />)
@@ -1360,13 +1376,13 @@ describe('Adding an effect on one of its presets', () => {
     render(<Chain live={live} channel="input" />)
     fireEvent.click(screen.getByTestId('input-chain-add'))
     type(search(), 'repeat')
-    // How a preset is picked is said by the presets themselves; the line beside their name comes with a pick.
+    // The line beside their name says how one is picked, and that one is only once it was.
     expect(screen.queryByTestId('pick-preset-picked')).toBeNull()
     const dub = screen.getByTestId('pick-preset-dub')
     expect(dub.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(dub)
     expect(dub.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('Dub picked, not added yet')
+    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('picked, not added yet')
     expect(screen.getByTestId('pick-action').textContent).toBe('Add on Dub to Mic')
     // Picking added nothing.
     expect(mic(live)).toHaveLength(0)
@@ -2658,8 +2674,12 @@ describe('The pickers in the info view', () => {
     expect(missing()).toEqual([])
     expect(said('pick-preset-play')).toMatch(/None is picked/)
     expect(said('pick-preset-dub')).toMatch(/picks Dub and adds nothing yet/)
+    // The line over them says how one is picked, and then which one is.
+    expect(screen.getByTestId('pick-detail').textContent).toContain('press to pick, twice to add')
     fireEvent.click(screen.getByTestId('pick-preset-dub'))
     expect(missing()).toEqual([])
+    expect(screen.getByTestId('pick-detail').textContent).not.toContain('press to pick')
+    expect(screen.getByTestId('pick-preset-picked').textContent).toBe('picked, not added yet')
     expect(said('pick-preset-dub')).toMatch(/^Picked/)
     expect(said('pick-preset-play')).toMatch(/without adding it/)
     expect(said('pick-action')).toContain('on its preset Dub')

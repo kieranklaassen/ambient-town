@@ -159,6 +159,8 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   const [restOpen, setRestOpen] = useState(false)
   const restCell = useRef<HTMLButtonElement | null>(null)
   const heldCount = parts.held.reduce((sum, group) => sum + group.ways.length, 0)
+  // What they lack comes with them, under headings of its own, and their line says so. A reason that holds for every way there is stands over the list already.
+  const heldWhy = parts.held.some((group) => group.lacks !== NOT_FOR_STROKE)
   // Opened at the list's foot they would open out of sight: their line goes to the list's top with them under it,
   // clear of the end where the rows before it fade.
   useEffect(() => {
@@ -309,6 +311,20 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
         )}
       </div>
       <div className="al-ways__pick">
+        <button
+          type="button"
+          className="al-ways__row al-ways__row--none"
+          onClick={() => {
+            if (wayId !== null) ask({ id: null })
+          }}
+          aria-pressed={wayId === null}
+          data-on={wayId === null ? '' : undefined}
+          data-testid="randomize-way-none"
+          {...infoProps('No way', 'Plays the selected stroke as written: the same notes on every pass of its lane. One undo step.')}
+        >
+          <span className="al-ways__name">None</span>
+          <span className="al-ways__says">as written</span>
+        </button>
         {parts.can.length > 0 && (
           <span
             className="al-ways__part-name"
@@ -328,20 +344,6 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
             <span className="al-ways__part-count">passes</span>
           </span>
         )}
-        <button
-          type="button"
-          className="al-ways__row al-ways__row--none"
-          onClick={() => {
-            if (wayId !== null) ask({ id: null })
-          }}
-          aria-pressed={wayId === null}
-          data-on={wayId === null ? '' : undefined}
-          data-testid="randomize-way-none"
-          {...infoProps('No way', 'Plays the selected stroke as written: the same notes on every pass of its lane. One undo step.')}
-        >
-          <span className="al-ways__name">None</span>
-          <span className="al-ways__says">as written</span>
-        </button>
         <div ref={list} className="al-ways__list" onPointerLeave={() => point(null)} data-testid="randomize-way-list">
           {parts.can.length > 0 && (
             <div role="group" aria-label="Ways that can play this stroke" className="al-ways__part" data-testid="randomize-way-can">
@@ -367,7 +369,10 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
               )}
             >
               <Chevron />
-              {heldCount} {heldCount === 1 ? 'does not fit' : 'do not fit'}
+              <span className="al-ways__rest-says">
+                {heldCount} {heldCount === 1 ? 'does not fit' : 'do not fit'}
+                {heldWhy && ', and why'}
+              </span>
             </button>
           )}
           {restOpen &&

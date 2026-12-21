@@ -112,7 +112,7 @@ list.
   ("15 ways fit"): each is a row to press, with its name, its picture and at
   its end how many different passes it has. **None** stands still over them
   and is lit when no way is on. The ways that have none are behind one line
-  that counts them ("5 do not fit"). A press on it opens them, fainter, in
+  that counts them ("5 do not fit, and why"). A press on it opens them, fainter, in
   groups under what each lacks in a few words ("Needs a phrase", "Needs a
   held chord"). A row's tooltip has the whole sentence, and its Info text the
   library's words for the way and the reason. For a stroke with no notes for
@@ -154,7 +154,7 @@ list.
   with what it needs and why) and `set_stroke_way` (`strokeIds`, `way`, `far`, `order`,
   `holds`, `seed`; "another" for the next listed way, "none" to take it
   off). Every tool that answers with a stroke says its way.
-- **Again** (the V key, `vary_strokes`) and **another one chord** keep the
+- **Vary again** (the V key, `vary_strokes`) and **another one chord** keep the
   way and count its passes anew on the new notes (`strokesRecounted`). Where
   fewer than two are left the way is taken off in the same undo step, and a
   line says so.
@@ -204,7 +204,7 @@ and a place held for several passes is one cell. A press plays that pass once be
 keeps the stroke on the picked one: it then plays that one audio on every
 pass, its clip names one source and no turns, and its tag says which ("the
 third stays"). Another Order or Holds keeps the same one sounding wherever
-the new list has it; another way, another How far, Again, and an order
+the new list has it; another way, another How far, Vary again, and an order
 whose list does not name it leave the stroke on a turn inside the new list.
 With the way taken off, a stroke that nothing else moves no longer stays.
 
@@ -223,7 +223,7 @@ A piece holds 48 passes of ways between all its strokes
 (`MAX_WAY_PASSES`). They are counted from the strokes' words: the passes of
 each different set once, where a set is the same audio, way, seed and How
 far, however many strokes share it and whatever their Order and Holds are
-(`wayPassesInUse`). Setting a way, moving How far, Again and another chord
+(`wayPassesInUse`). Setting a way, moving How far, Vary again and another chord
 on a stroke with a way are refused with a sentence where they would take
 the piece past that. A change of Order or Holds is never refused, and
 neither is a paste, a duplicate, a split, undo, redo or opening a piece.

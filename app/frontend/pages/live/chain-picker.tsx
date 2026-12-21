@@ -608,6 +608,7 @@ export function ChainPanel({
                 label={label}
                 count={total}
                 on={kind === id}
+                here={kind === null && cursor?.kind === id}
                 disabled={total === 0 && kind !== id}
                 onClick={() => {
                   setKind(kind === id ? null : id)

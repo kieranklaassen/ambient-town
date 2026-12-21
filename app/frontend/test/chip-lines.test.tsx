@@ -4,10 +4,12 @@
 // them: under a whole line, with how many are left said below. jsdom lays
 // nothing out, so where the chips stand is given here.
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import ChipLines, { cutLines } from '@/pages/live/chip-lines'
+
+import { undescribedControls } from './info-coverage'
 
 afterEach(() => {
   cleanup()
@@ -64,6 +66,23 @@ describe('a list of chips', () => {
     // A reader has all of them in the list, and no use for the count.
     expect(screen.getAllByRole('listitem')).toHaveLength(4)
     expect(screen.getByText('2 more below').getAttribute('aria-hidden')).toBe('true')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('brings the next lines with a press on the count, and the first again from the last', () => {
+    const list = chips(70)
+    const more = () => list.parentElement!.querySelector<HTMLButtonElement>('.al-chip-lines__more')!
+    fireEvent.click(more())
+    expect(list.scrollTop).toBe(52)
+    fireEvent.scroll(list)
+    expect(more().textContent).toBe('The last of them')
+    fireEvent.click(more())
+    expect(list.scrollTop).toBe(0)
+    // It is the pointer's: the keys go from chip to chip, and a press leaves the focus where it was.
+    expect(more().tabIndex).toBe(-1)
+    const down = createEvent.mouseDown(more())
+    fireEvent(more(), down)
+    expect(down.defaultPrevented).toBe(true)
   })
 
   it('says nothing of the kind while they all fit', () => {

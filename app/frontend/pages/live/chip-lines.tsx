@@ -1,3 +1,4 @@
+import { Chevron, infoProps } from '@kieranklaassen/live-mix/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react'
 
 /** The line that says how many more there are, in pixels: its room is kept under the last whole line. */
@@ -23,7 +24,8 @@ export function cutLines(chips: readonly { bottom: number }[], room: number, scr
  * Chips on as many lines as they need. In a panel with no room for all of
  * them they are cut under a whole line, which says that nothing of it is
  * missing, and the count of those below stands under it. They are reached by
- * scrolling the list.
+ * scrolling the list, by going on to the next chip with the keys, or by a
+ * press on that count, which brings the next lines.
  */
 export default function ChipLines({ as: List = 'div', className, children, ...rest }: HTMLAttributes<HTMLElement> & { as?: 'ul' | 'div' }) {
   const boxRef = useRef<HTMLDivElement>(null)
@@ -61,11 +63,27 @@ export default function ChipLines({ as: List = 'div', className, children, ...re
       >
         {children}
       </List>
-      {/* The list itself is whole for a screen reader. */}
+      {/* For the pointer alone: the list itself is whole for a screen reader, and the keys go through its chips. The focus stays where it was. */}
       {cut && (
-        <p className="al-chip-lines__more" aria-hidden="true">
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="al-chip-lines__more"
+          data-end={cut.below > 0 ? undefined : ''}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const list = listRef.current
+            if (!list) return
+            // To the top of the first chip that is under the lines in sight.
+            const next = [...list.children].find((el) => (el as HTMLElement).offsetTop >= list.scrollTop + cut.height) as HTMLElement | undefined
+            list.scrollTop = cut.below > 0 && next ? next.offsetTop : 0
+          }}
+          {...infoProps('More below', 'There are more of them than the lines there is room for. A press brings the next lines, and at the end the first again; the list scrolls too.')}
+        >
           {cut.below > 0 ? `${cut.below} more below` : 'The last of them'}
-        </p>
+          <Chevron />
+        </button>
       )}
     </div>
   )

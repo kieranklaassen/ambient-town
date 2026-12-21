@@ -3559,8 +3559,17 @@ html.al-number-dragging * {
 
 .al-out__scale > span {
   position: absolute;
-  inset-inline-end: 3px;
+  inset-inline-end: 7px;
   transform: translateY(50%);
+}
+
+.al-out__scale > span::after {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: -6px;
+  inline-size: 4px;
+  block-size: 1px;
+  content: '';
 }
 
 /* The marks thin out as the bar gets lower, so two never touch; too low a bar for any has the meter alone, and then the number alone. */
@@ -6685,9 +6694,13 @@ html.al-number-dragging * {
   line-height: 0;
 }
 
+/* The pixels that do not come out even go to the passes too, so it ends where the controls under it do. */
 .al-ways__now > .al-way-picture {
-  display: inline-flex;
-  vertical-align: top;
+  display: flex;
+}
+
+.al-ways__now > .al-way-picture > .al-way-pass {
+  flex: 1 0 auto;
 }
 
 /* --- The Visuals row stands still when the dot comes (round twelve) --- */

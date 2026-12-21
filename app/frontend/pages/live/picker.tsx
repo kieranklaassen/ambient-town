@@ -626,6 +626,8 @@ interface ChipProps {
   disabled?: boolean
   /** It stands for nothing narrowed (All): on, it is lifted and not filled. */
   neutral?: boolean
+  /** The row in hand is one of its rows, while no chip of its row is on: it is marked, and is not on. */
+  here?: boolean
   onClick: () => void
   title: string
   testId: string
@@ -635,7 +637,7 @@ interface ChipProps {
 }
 
 /** A chip of a chip row: a pressed button, with how many rows it stands for. */
-export function Chip({ label, count, on, disabled = false, neutral = false, onClick, title, testId, className = '', info }: ChipProps) {
+export function Chip({ label, count, on, disabled = false, neutral = false, here = false, onClick, title, testId, className = '', info }: ChipProps) {
   return (
     <button
       type="button"
@@ -645,6 +647,7 @@ export function Chip({ label, count, on, disabled = false, neutral = false, onCl
       title={title}
       className={`al-pick-chip ${on ? 'al-pick-chip--on' : ''} ${className}`}
       data-neutral={neutral ? '' : undefined}
+      data-here={here ? '' : undefined}
       data-testid={testId}
       {...(info ??
         infoProps(

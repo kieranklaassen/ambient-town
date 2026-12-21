@@ -400,6 +400,11 @@
   flex: 0 0 148px;
 }
 
+/* The one that is not shown is the second word on that ground. */
+.workstation-shell.sg-grid .al-pick__modes .lm-choice__option {
+  color: var(--al-press-muted);
+}
+
 /* Which of the two lists it is, is where one stands and not what is in hand: it is lifted, and the fill is left to the row and to the action. Its ground is laid on the panel's and not on the pair's, or its word would stand on both. */
 .workstation-shell.sg-grid .al-pick__modes .lm-choice__option:is([aria-pressed='true'], [aria-checked='true']) {
   background: linear-gradient(var(--al-press-chosen), var(--al-press-chosen)), var(--pro-raised);
@@ -604,6 +609,16 @@
   background: transparent;
 }
 
+/* Where one is in the list: the kind of the row in hand is lifted, which is less than one the list is narrowed to. */
+.workstation-shell.sg-grid .al-pick__rail > .al-pick-chip[data-here] {
+  background: var(--al-press);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-pick__rail > .al-pick-chip[data-here] > .al-pick-chip__count {
+  color: var(--al-press-muted);
+}
+
 .workstation-shell.sg-grid .al-pick__rail > .al-pick-chip:hover:not(:disabled) {
   background: var(--al-press-over);
 }
@@ -770,7 +785,7 @@
   color: var(--pro-accent);
 }
 
-.workstation-shell.sg-grid :is(.al-pick__row--cursor, .al-pick__title[data-plate]) > .al-pick-star {
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-pick-star {
   color: inherit;
 }
 
@@ -845,7 +860,7 @@
   background: var(--pro-panel);
 }
 
-/* Its name, large, on the colour of its plate: what will stand in the chain. */
+/* Its name, large, on a plate of its colour as wide as the name: what will stand in the chain. */
 .workstation-shell.sg-grid .al-pick__title {
   display: flex;
   flex: 0 0 40px;
@@ -857,9 +872,9 @@
   line-height: 1.2;
 }
 
-.workstation-shell.sg-grid .al-pick__title[data-plate] {
-  padding-inline: 12px 9px;
-  border-radius: var(--pro-panel-radius);
+.workstation-shell.sg-grid .al-pick__title > .al-pick__on-plate {
+  padding: 3px 10px;
+  border-radius: var(--pro-radius);
 }
 
 .workstation-shell.sg-grid .al-pick__kind,
@@ -948,7 +963,7 @@
   scroll-snap-align: start;
 }
 
-/* Where there are more than fit they are cut under a whole line, and how many are left is said under it (`chip-lines.tsx`). */
+/* Where there are more than fit they are cut under a whole line, and under it one line says how many are left and brings them (`chip-lines.tsx`). */
 .workstation-shell.sg-grid .al-chip-lines {
   flex: 1 1 auto;
   min-block-size: 42px;
@@ -957,10 +972,31 @@
 }
 
 .workstation-shell.sg-grid .al-chip-lines__more {
-  padding-inline-start: 4px;
-  color: var(--pro-muted);
-  font-size: var(--pro-hint-size);
-  line-height: 20px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 9px 0 4px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: transparent;
+  color: var(--pro-text);
+  font: inherit;
+  font-size: var(--pro-label-size);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-chip-lines__more:hover {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-chip-lines__more > svg {
+  rotate: 90deg;
+}
+
+.workstation-shell.sg-grid .al-chip-lines__more[data-end] > svg {
+  rotate: -90deg;
 }
 
 .workstation-shell.sg-grid .al-tag,

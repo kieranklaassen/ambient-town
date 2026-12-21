@@ -181,7 +181,7 @@ describe('the Way part of Randomize', () => {
       // One line says how many do not fit, and opens them.
       const rest = screen.getByTestId('randomize-way-rest')
       const held = parts.held.reduce((sum, group) => sum + group.ways.length, 0)
-      expect(rest.textContent).toBe(`${held} do not fit`)
+      expect(rest.textContent).toBe(`${held} do not fit, and why`)
       expect(rest.getAttribute('aria-expanded')).toBe('false')
       expect(undescribedControls(document.body)).toEqual([])
       fireEvent.click(rest)
@@ -206,6 +206,14 @@ describe('the Way part of Randomize', () => {
       expect(screen.queryAllByTestId('randomize-way-lacks')).toEqual([])
       unmount()
     }
+  })
+
+  it('has None over the heading that counts the ways, which so stands right over the figures it is of', () => {
+    render(<Block start={strokeOf(phrase)} />)
+    const [none, heading, list] = [...screen.getByTestId('randomize-way-none').parentElement!.children]
+    expect(none).toBe(screen.getByTestId('randomize-way-none'))
+    expect(heading).toBe(screen.getByTestId('randomize-way-pick'))
+    expect(list).toBe(screen.getByTestId('randomize-way-list'))
   })
 
   it('draws the ways as a bare list in the colour of the sound, and a held one with no colour in it', () => {

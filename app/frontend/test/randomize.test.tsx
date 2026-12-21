@@ -275,7 +275,7 @@ describe('RandomizeBlock where the bar has the rows: its amounts in one column',
     expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(false)
   })
 
-  it('has a rule that stands the amounts in one column, with Vary again over Sounds on and the word over its choice', () => {
+  it('has a rule that stands the amounts in one column, with Vary again over How often and the word over its choice', () => {
     expect(rule('.al-randomize[data-square] .al-randomize__amounts')).toContain('grid-template-columns: minmax(0, 1fr);')
     expect(rule('.al-randomize[data-square] .al-randomize__line')).toContain('flex-direction: column;')
     expect(rule('.al-randomize[data-square] .al-randomize__sounds')).toContain('flex-direction: column;')

@@ -636,6 +636,16 @@ const DEVICE_KEY = deviceKey('')
 /** How many starred effects, how many recent ones and how many recent chains the end of a chain names. */
 const QUICK_PICKS = 5
 
+/** What one of the two buttons adds. In a place too narrow for both words the stylesheet leaves the second, beside the button's sign. */
+function AddWords({ what }: { what: 'effect' | 'chain' }) {
+  return (
+    <span>
+      <span className="al-add__verb">Add </span>
+      <span className="al-add__what">{what}</span>
+    </span>
+  )
+}
+
 function AddEffect({
   handle,
   onSwapping,
@@ -757,14 +767,12 @@ function AddEffect({
   // Which of the two lists is open to add from: a chain's own way in is the Add chain cell.
   const addsEffect = adds && mode === 'effect'
   const addsChain = adds && mode === 'chain'
-  // One line over the cable says what the place is now: empty, held over, or where the row picked in the list goes.
+  // One line over the path says where what is picked in the list goes, or what is held over the place. An empty chain needs none: the two buttons on the path say it.
   const caption = adds
     ? { title: 'Where it lands', says: beforeLimiter ? `The ${mode} lands before ${lastName}.` : `The ${mode} lands here.` }
     : receiving
       ? { title: 'Let go here', says: 'Let go to add it here.' }
-      : !last
-        ? { title: 'No effects', says: 'No effects yet' }
-        : null
+      : null
   const puts = target ? `puts it in the place of ${targetName}` : `adds it to ${landing}`
   const action = cursor
     ? target
@@ -899,14 +907,15 @@ function AddEffect({
     <div
       className="al-add"
       data-open={addsEffect || undefined}
-      data-chains={chainable || undefined}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-block`}
       {...infoProps(
         'End of the chain',
         beforeLimiter
           ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here goes in front of ${lastName}, which stays the last thing the sound passes, and is heard on ${HEARD_ON[channel]}.`
-          : `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here is the last the sound passes, and is heard on ${HEARD_ON[channel]}.`,
+          : last
+            ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here is the last the sound passes, and is heard on ${HEARD_ON[channel]}.`
+            : `Nothing stands in the ${channelLabel} chain, so the sound goes through to Out as it is. An effect${chainable ? ' or a chain' : ''} added here, or an effect dragged here from the browser, is heard on ${HEARD_ON[channel]}.`,
       )}
     >
       {error ? (
@@ -914,6 +923,7 @@ function AddEffect({
           role="alert"
           className="al-add__says"
           data-tone="danger"
+          title={error}
           data-testid={`${testId}-error`}
           {...infoProps(
             'Could not add',
@@ -933,9 +943,7 @@ function AddEffect({
                 ? beforeLimiter
                   ? `The ${mode} picked in the list goes to ${landingAt}.`
                   : `Marks the place the ${mode} picked in the list goes to: ${landingAt}.`
-                : receiving
-                  ? `The effect held over this place is added to ${landingAt} when it is let go.`
-                  : `Nothing stands in the ${channelLabel} chain, so the sound goes through as it is. An effect is added with the two cells under this line, or dragged here from the browser.`,
+                : `The effect held over this place is added to ${landingAt} when it is let go.`,
             )}
           >
             {caption.says}
@@ -969,7 +977,7 @@ function AddEffect({
           )}
         >
           <PlusGlyph />
-          <span>{adding ? 'Adding…' : 'Add effect'}</span>
+          {adding ? <span>Adding…</span> : <AddWords what="effect" />}
         </button>
         {chainable && (
           <button
@@ -996,7 +1004,7 @@ function AddEffect({
             )}
           >
             <ChainGlyph />
-            <span>Add chain</span>
+            <AddWords what="chain" />
           </button>
         )}
       </div>
@@ -1197,6 +1205,7 @@ function AddEffect({
                   count={total}
                   on={kind === label}
                   disabled={total === 0 && kind !== label}
+                  here={kind === null && cursor?.kind === label}
                   onClick={() => setKind(kind === label ? null : label)}
                   title={kind === label ? `Only ${label} is listed. Click to list every kind.` : `Only ${label}`}
                   testId={`${testId}-kind-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
@@ -1371,19 +1380,16 @@ function AddEffect({
           >
             {cursor && (
               <>
-                <div
-                  // The head wears the effect's plate: its colour, and the name in the plate's ink.
-                  className="al-pick__title"
-                  style={
-                    DEVICE_SKINS[cursor.id]
-                      ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
-                      : undefined
-                  }
-                  data-plate={DEVICE_SKINS[cursor.id] ? '' : undefined}
-                  data-testid="pick-detail-head"
-                >
+                <div className="al-pick__title">
                   <span
-                    className="min-w-0 truncate"
+                    // The name stands on the effect's plate: its colour, in the plate's ink.
+                    className={`min-w-0 truncate ${DEVICE_SKINS[cursor.id] ? 'al-pick__on-plate' : ''}`}
+                    style={
+                      DEVICE_SKINS[cursor.id]
+                        ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
+                        : undefined
+                    }
+                    data-testid="pick-detail-head"
                     {...infoProps(
                       'Picked effect',
                       `The effect the cursor is on in the list, on the colour of its plate where it has a look of its own: the square on its row is the same colour. The action at the foot of this pane ${words.does} this one, as return does.`,
@@ -1484,10 +1490,12 @@ function AddEffect({
                       <p className="al-pick__play-line">
                         <span className="al-pick__word">Presets</span>
                         <span className="al-pick__tally">{cursor.presets.length}</span>
-                        {preset !== null && (
+                        {preset !== null ? (
                           <span className="al-pick__aside" data-testid="pick-preset-picked">
-                            {preset} picked, not {words.done} yet
+                            picked, not {words.done} yet
                           </span>
+                        ) : (
+                          <span className="al-pick__aside">press to pick, twice to {target ? 'swap' : 'add'}</span>
                         )}
                       </p>
                     </div>

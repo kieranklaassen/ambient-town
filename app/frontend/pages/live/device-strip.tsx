@@ -321,7 +321,7 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
-      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} hue={hueOf(sound)} />}
+      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
       {track && (
         <EffectChain
           key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
@@ -717,8 +717,8 @@ export default function DeviceStrip({
             ref={chainBar}
             hidden={view !== 'chain'}
             className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
-            // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger.
-            style={{ '--lm-rack-rows': knobRows(rows), '--al-plate-zoom': plateZoom(rows) } as CSSProperties}
+            // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger. The colour is the sound's whose chain it is.
+            style={{ '--lm-rack-rows': knobRows(rows), '--al-plate-zoom': plateZoom(rows), '--al-sound-hue': shown === 'sound' && sound ? hueOf(sound) : undefined } as CSSProperties}
             data-testid="device-chain"
             data-upright={standsUpright(rows) || undefined}
             data-channel={shown}
@@ -774,7 +774,7 @@ export default function DeviceStrip({
               </>
             )}
             {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
-            {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} hue={hueOf(sound)} />}
+            {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
             {open === 'sound' &&
               (live && sound ? (
                 <SoundChain

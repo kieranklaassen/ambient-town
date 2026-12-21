@@ -986,7 +986,7 @@ describe('DeviceStrip before audio starts', () => {
     render(<Strip />)
     const out = screen.getByTestId('device-out')
     // Under the way on: the level that leaves on its scale, and the highest peak as a number.
-    expect(out.textContent).toBe('OutMaster0−12−24−48−∞ dB')
+    expect(out.textContent).toBe('OutTo Master0−12−24−36−48−60−∞ dB')
     expect(within(out).getByRole('meter', { name: 'Keys output level' })).toBeTruthy()
     expect(within(out).getByTestId('out-peak-instrument').textContent).toBe('−∞ dB')
     fireEvent.click(within(out).getByTestId('flow-to-master'))
@@ -994,7 +994,7 @@ describe('DeviceStrip before audio starts', () => {
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The Master goes nowhere else: its Out says where the sound leaves.
     expect(screen.queryByTestId('flow-to-master')).toBeNull()
-    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers0−12−24−48−∞ dB')
+    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers0−12−24−36−48−60−∞ dB')
   })
 
   it('starts the Master with what arrives there, each a way back to its channel', () => {
@@ -5055,12 +5055,12 @@ describe('A strip of the Mix as a channel of a console', () => {
     render(<Strip />)
     const scale = screen.getByTestId('device-out').querySelector('.al-out__scale')!
     const out = [...scale.querySelectorAll<HTMLElement>('span')]
-    // Nothing is set here, so it has the few it is read by, written as the strip writes them.
-    const shown = out.map((mark) => Number(mark.textContent!.replace('\u2212', '-')))
-    expect(shown).toEqual([0, -12, -24, -48])
-    expect(marks).toEqual(expect.arrayContaining(shown))
-    // At the same heights of the meter: 0 at its top, 12 dB a fifth of the way down.
-    expect(out.map((mark) => mark.style.bottom)).toEqual(['100%', '80%', '60%', '20%'])
+    // Written as the strip writes them, with their minus signs.
+    expect(out.map((mark) => Number(mark.textContent!.replace('\u2212', '-')))).toEqual(marks)
+    // At the same heights of the meter: 0 at its top, 60 at its foot, 12 dB a fifth of the way down.
+    expect(out.map((mark) => mark.style.bottom)).toEqual(['100%', '80%', '60%', '40%', '20%', '0%'])
+    // Where the bar is low every other mark goes, and the ends of the scale stay.
+    expect(out.filter((mark) => mark.dataset.fine !== undefined).map((mark) => mark.textContent)).toEqual(['\u221212', '\u221236'])
     expect(findInfo(scale, document.body)?.entry.text).toContain('as beside the meter of the strip')
   })
 

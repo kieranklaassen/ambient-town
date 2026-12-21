@@ -95,7 +95,7 @@ stroke that stays reads the chord and "stays".
 
 - **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
   Reverse, Mute, Delete, Sound (Clean audio and Pull instrument for the
-  stroke's whole sound; `sound-rows.tsx`), Randomize (Again, Vary and how
+  stroke's whole sound; `sound-rows.tsx`), Randomize (Vary again, Vary and how
   often the stroke sounds; `randomize.tsx`), Chords, Way
   (`docs/stroke-ways.md`), and Passes
   (`docs/stroke-passes.md`). Randomize, Chords, Way and Passes are a row each
@@ -122,7 +122,7 @@ stroke that stays reads the chord and "stays".
   no `differentPasses`; a stroke played a way has them for its way's passes. `list_sounds` marks a sound whose strokes can take
   chords in turn with `passesCanDiffer`, and one whose strokes can be played
   a way, which is the pip on its row, with `takesWay`.
-- **Again** (the V key, `vary_strokes`) gives the stroke another variant and
+- **Vary again** (the V key, `vary_strokes`) gives the stroke another variant and
   keeps its chords: the new variant is played on each of them.
 - **A stroke that is played a way** (`docs/stroke-ways.md`) has a way or
   chords in turn, never both: a clip has one list of turns. Its `+` and

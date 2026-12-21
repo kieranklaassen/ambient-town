@@ -368,18 +368,18 @@ export function variantWords(variant: number): string[] {
  * strokes it was asked for, `varied` the ones that took another variant.
  */
 export function againLine(asked: readonly Pick<SampleRegion, 'name' | 'sampleId'>[], varied: readonly VariedAgain[]): string {
-  if (asked.length === 0) return 'Again has no stroke to vary: select one, or draw one first.'
+  if (asked.length === 0) return 'Vary again has no stroke to vary: select one, or draw one first.'
   if (varied.length === 0) {
     const varies = asked.some((stroke) => factorySample(stroke.sampleId) !== undefined)
-    if (varies) return 'Again found no other variant: the piece holds as many as it may.'
+    if (varies) return 'Vary again found no other variant: the piece holds as many as it may.'
     return asked.length === 1
       ? `"${asked[0].name}" plays as it is: only factory sounds vary.`
       : 'These strokes play as they are: only factory sounds vary.'
   }
   if (asked.length === 1) {
     const words = variantWords(varied[0].variant)
-    return `Again: "${asked[0].name}" ${words.length > 0 ? words.join(', ') : 'with another touch'}.`
+    return `Vary again: "${asked[0].name}" ${words.length > 0 ? words.join(', ') : 'with another touch'}.`
   }
   const rest = asked.length - varied.length
-  return `Again: ${count(varied.length, 'stroke', 'strokes')} varied${rest > 0 ? `, ${count(rest, 'plays', 'play')} as ${rest === 1 ? 'it is' : 'they are'}` : ''}.`
+  return `Vary again: ${count(varied.length, 'stroke', 'strokes')} varied${rest > 0 ? `, ${count(rest, 'plays', 'play')} as ${rest === 1 ? 'it is' : 'they are'}` : ''}.`
 }

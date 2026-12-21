@@ -82,7 +82,7 @@ ends where it began changes nothing.
 
 A right-click on a stroke of the part has the menu of the part: **Crop to
 the part**, **Duplicate**, **Copy** and **Cut** are rows of their own, and
-Reverse, Mute, Split and Delete are about the part. Again, how often the
+Reverse, Mute, Split and Delete are about the part. Vary again, how often the
 stroke sounds and its chords stay the whole stroke's.
 
 The toolbar's Mute, Reverse, Duplicate and Delete are about the part too

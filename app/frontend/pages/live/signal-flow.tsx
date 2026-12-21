@@ -67,9 +67,9 @@ export function readingText(db: number): string {
 /**
  * The marks beside the meter in Out, top to bottom, in dB. They are of the marks beside the meter of
  * the channel's strip, written as those are, so the one level is read against the one scale at both
- * ends of a chain; only as many as the eye needs to find its place.
+ * ends of a chain, from the top of the meter to its foot.
  */
-const OUT_SCALE_DB = [0, -12, -24, -48] as const
+const OUT_SCALE_DB = [0, -12, -24, -36, -48, -60] as const
 /** How long the number under Out's meter keeps the highest peak, in ms: as long as a strip's in the Mix. */
 const OUT_PEAK_HOLD_MS = 2000
 /** From this peak up a channel's peak number takes the meter's hot colour: the channel is close to clipping. */
@@ -167,7 +167,7 @@ export function OutBlock({
           ? 'The end of the chain. What leaves here is added to the other channels in the Master.'
           : 'The end of the Master chain and of the whole signal path. What leaves here is what you hear.'
       }
-      className="al-out w-[68px] shrink-0"
+      className="al-out w-[76px] shrink-0"
       data-testid="device-out"
     >
       {onShowMaster ? (
@@ -175,8 +175,6 @@ export function OutBlock({
           type="button"
           title="Show the Master channel"
           onClick={onShowMaster}
-          // Under "Out" the word alone says where to; read out by itself it says the whole of it.
-          aria-label="To Master"
           className="al-flow"
           data-testid="flow-to-master"
           {...infoProps(
@@ -184,7 +182,7 @@ export function OutBlock({
             'Shows the Master channel, where this audio goes next: every channel is added together there and passes the reverb.',
           )}
         >
-          Master
+          To Master
         </button>
       ) : (
         <p
@@ -209,7 +207,7 @@ export function OutBlock({
           )}
         >
           {OUT_SCALE_DB.map((db) => (
-            <span key={db} data-fine={db === -12 || undefined} style={{ bottom: `${dbToMeterPosition(db) * 100}%` }}>
+            <span key={db} data-fine={db === -12 || db === -36 || undefined} style={{ bottom: `${dbToMeterPosition(db) * 100}%` }}>
               {String(db).replace('-', '−')}
             </span>
           ))}

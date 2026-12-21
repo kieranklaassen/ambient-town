@@ -8,7 +8,7 @@
 // selected it has the way the stroke is played beside them (`randomize-way.tsx`),
 // and is as much wider.
 
-import { useEffect, useRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { Chevron, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 
@@ -26,12 +26,10 @@ import { useSwitchedOff } from './use-station-notes'
 
 interface RandomizeBlockProps extends RandomizeTools {
   /**
-   * The bar has the height for the four amounts in one column, with Vary again and Sounds on each on a line under
+   * The bar has the height for the four amounts in one column, with Vary again and How often each on a line under
    * them: the block is about half as wide. Left out, they stand two by two, as they do where the bar lies flat.
    */
   square?: boolean
-  /** The colour the sound's strokes have, as a value of CSS: the ways are drawn in it. */
-  hue?: string
   className?: string
 }
 
@@ -57,7 +55,6 @@ export default function RandomizeBlock({
   open = true,
   onOpenChange,
   square = false,
-  hue,
   className = '',
 }: RandomizeBlockProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
@@ -145,7 +142,7 @@ export default function RandomizeBlock({
         )
       }
     >
-      <div className="al-randomize-room" data-way={way ? '' : undefined} style={hue ? ({ '--al-sound-hue': hue } as CSSProperties) : undefined}>
+      <div className="al-randomize-room" data-way={way ? '' : undefined}>
         <div className="al-randomize" data-off={held ? '' : undefined} data-square={square ? '' : undefined}>
           <Group
             name="New strokes vary by"
@@ -206,13 +203,13 @@ export default function RandomizeBlock({
               </PlainAction>
               {choice ? (
                 <label className="al-randomize__sounds">
-                  <Hint>Sounds on</Hint>
+                  <Hint>How often</Hint>
                   <Dropdown
                     label="How often the selected stroke sounds"
                     value={String(choice.value)}
                     onChange={(event) => onChance(Number(event.target.value))}
                     data-testid="randomize-chance"
-                    {...infoProps('Sounds on', chanceInfo(stroke?.chance ?? 1, 'the selected stroke'))}
+                    {...infoProps('How often', chanceInfo(stroke?.chance ?? 1, 'the selected stroke'))}
                   >
                     {CHANCE_CHOICES.map(({ value, label }) => (
                       <option key={label} value={String(value)}>
@@ -225,7 +222,7 @@ export default function RandomizeBlock({
                 <Hint
                   data-testid="randomize-no-stroke"
                   {...infoProps(
-                    'Sounds on',
+                    'How often',
                     'How often a stroke sounds, on every pass of the loop or on a share of them, is set for the stroke that is selected. Select one to set it here; its right-click menu has it too.',
                   )}
                 >

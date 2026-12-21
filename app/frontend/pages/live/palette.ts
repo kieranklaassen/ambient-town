@@ -134,7 +134,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'stroke.mute': { title: 'Mute or unmute the selected stroke', group: EDITING },
   'stroke.reverse': { title: 'Reverse the selected stroke', group: EDITING, words: 'backwards' },
   'stroke.quantize': { title: 'Quantize the selected stroke to the grid', group: EDITING, words: 'snap beat bar line tighten in time' },
-  'stroke.vary': { title: 'Again: vary the stroke once more', group: EDITING, words: 'another variant refresh reroll different take randomize random new' },
+  'stroke.vary': { title: 'Vary again: another variant of the stroke', group: EDITING, words: 'once more refresh reroll different take randomize random new' },
   'stroke.duplicate': { title: 'Duplicate the selected stroke, or the loop with none', group: EDITING },
   'loop.duplicate': { title: 'Duplicate the loop', group: EDITING, words: 'double twice longer length' },
   'stroke.copy': { title: 'Copy the selected strokes, or the selected part', group: EDITING },
