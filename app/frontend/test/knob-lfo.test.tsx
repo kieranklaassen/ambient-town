@@ -25,6 +25,7 @@ import { OtherKnobMenu } from '@/pages/live/knob-lfo-menu'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
 
 import { undescribedControls } from './info-coverage'
+import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -143,8 +144,9 @@ describe('The right-click menu of a knob', () => {
     expect(panel().getAttribute('role')).toBe('dialog')
     expect(panel().getAttribute('aria-label')).toBe('LFO on Tape Echo Feedback')
     expect(screen.getByTestId('knob-lfo-shape-sine').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('knob-lfo-rate-value').textContent).toBe('4.0 s')
-    expect(screen.getByTestId('knob-lfo-depth-value').textContent).toBe('±15%')
+    await drawn()
+    expect(sliderPart(screen.getByTestId('knob-lfo-rate')).getAttribute('aria-valuetext')).toBe('4.0 s')
+    expect(sliderPart(screen.getByTestId('knob-lfo-depth')).getAttribute('aria-valuetext')).toBe('±15%')
     expect(undescribedControls(document.body)).toEqual([])
     // The effect itself has it, to work out on the audio thread, and the knob shows it.
     await act(async () => {
@@ -391,10 +393,11 @@ describe('The LFO panel', () => {
     expect(document.activeElement).toBe(cell('sine'))
   })
 
-  it('sets the rate and the depth with their faders, and shows each as it is', async () => {
+  it('sets the rate and the depth with their sliders, and shows each as it is', async () => {
     const { live, id } = await opened()
-    const rate = within(screen.getByTestId('knob-lfo-rate')).getByRole('slider')
-    const depth = within(screen.getByTestId('knob-lfo-depth')).getByRole('slider')
+    await drawn()
+    const rate = sliderPart(screen.getByTestId('knob-lfo-rate'))
+    const depth = sliderPart(screen.getByTestId('knob-lfo-depth'))
     fireEvent.keyDown(rate, { key: 'ArrowUp' })
     fireEvent.keyUp(rate, { key: 'ArrowUp' })
     const faster = knobLfoOf(live.arbiter.score, id, 'feedback')!
@@ -405,8 +408,38 @@ describe('The LFO panel', () => {
     const deeper = knobLfoOf(live.arbiter.score, id, 'feedback')!
     expect(deeper.depth).toBeGreaterThan(0.15)
     expect(deeper.rateHz).toBe(faster.rateHz)
-    expect(screen.getByTestId('knob-lfo-depth-value').textContent).toBe(`±${Math.round(deeper.depth * 100)}%`)
+    await drawn()
+    expect(depth.getAttribute('aria-valuetext')).toBe(`±${Math.round(deeper.depth * 100)}%`)
     expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('makes one step of undo of a drag', async () => {
+    const { live, id } = await opened()
+    await drawn()
+    await handSets(screen.getByTestId('knob-lfo-depth'), 40)
+    await handSets(screen.getByTestId('knob-lfo-depth'), 60)
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ depth: 0.6 })
+    act(() => void live.arbiter.undo())
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ depth: 0.4 })
+  })
+
+  it('reads a typed rate as it is written there: seconds for a cycle, or how many a second', async () => {
+    await opened()
+    await drawn()
+    const rate = numberHost(screen.getByTestId('knob-lfo-rate')) as unknown as { parse: (text: string) => number }
+    expect(rate.parse('8 s')).toBe(0.125)
+    expect(rate.parse('8')).toBe(0.125)
+    expect(rate.parse('2 Hz')).toBe(2)
+  })
+
+  it('takes the keyboard back when a slider gives it up, so Escape still closes it', async () => {
+    await opened()
+    await drawn()
+    const rate = sliderPart(screen.getByTestId('knob-lfo-rate'))
+    act(() => rate.focus())
+    act(() => rate.blur())
+    await drawn()
+    expect(document.activeElement).toBe(panel())
   })
 
   it('takes the LFO off with Remove LFO and closes', async () => {

@@ -11,7 +11,6 @@ import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TAPE_MAX_DRIFT, TAPE_THROW_PX } from '@/audio/tape'
-import { LOOP_LENGTH_SEC } from '@/pages/live/timeline-model'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Transport, { TAPE_LOCKED_TITLE, playTitle, type TransportState } from '@/pages/live/transport'
 import { TAPE_HOLD_MS, useTape, type TapeHold } from '@/pages/live/use-tape'
@@ -76,14 +75,14 @@ describe('the play button, held as tape', () => {
     expect(play.dataset.tape).toBe('rest')
     expect(play.querySelector('.al-tape')).toBeNull()
     expect(screen.queryByTestId('tape-speed')).toBeNull()
-    expect(play.closest('[aria-label="Transport"]')!.textContent).toContain(`/ ${LOOP_LENGTH_SEC} s`)
+    expect(play.closest('[aria-label="Transport"]')!.textContent).toContain('/ 0:32')
   })
 
   it('reads the drift out in its place, with a mark as far along as the hand has pushed', () => {
     const { play } = renderBar({ ...still, held: true, speed: 1 + TAPE_MAX_DRIFT / 2 })
     expect(play.dataset.tape).toBe('held')
     expect(screen.getByTestId('tape-speed').textContent).toBe('+3.0%')
-    expect(play.closest('[aria-label="Transport"]')!.textContent).not.toContain(`/ ${LOOP_LENGTH_SEC} s`)
+    expect(play.closest('[aria-label="Transport"]')!.textContent).not.toContain('/ 0:32')
     const mark = play.querySelector<HTMLElement>('.al-tape')!
     expect(Number(mark.style.getPropertyValue('--al-tape-reach'))).toBeCloseTo(0.5, 12)
     expect(mark.getAttribute('aria-hidden')).toBe('true')

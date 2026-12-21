@@ -100,6 +100,8 @@ export interface PanelOption<T> {
   testId?: string
   title?: string
   disabled?: boolean
+  /** It stands for nothing done (Off, None): chosen, it is lifted and not filled. */
+  neutral?: boolean
 }
 
 /**
@@ -134,6 +136,7 @@ export function PanelChoice<T extends string | number | boolean>({
             onClick={() => onChoose(option.value)}
             title={option.title}
             className={classes('al-panel__option', on && 'al-panel__option--on')}
+            data-neutral={option.neutral ? '' : undefined}
             data-testid={option.testId}
             {...option.info}
           >

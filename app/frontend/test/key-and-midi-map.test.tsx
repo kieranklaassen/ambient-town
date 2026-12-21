@@ -629,6 +629,14 @@ describe('the list of mappings', () => {
     expect(mapHint('midi', 'Loop', false)).toMatch(/^Loop: mapped/)
   })
 
+  it.each(['key', 'midi'] as const)('has Done at its foot, last of all, where no line that opens under the top bar lies over it (%s)', (kind) => {
+    current = surfaces()
+    render(<Panel kind={kind} />)
+    const buttons = screen.getByTestId('map-panel').querySelectorAll('button')
+    expect(buttons[buttons.length - 1]).toBe(screen.getByTestId('map-done'))
+    expect(screen.getByTestId('map-done').parentElement).toBe(screen.getByTestId('map-clear').parentElement)
+  })
+
   it('offers the markers before there is one, and gives them the digits at a click', () => {
     current = surfaces()
     render(<Panel kind="key" />)
@@ -745,6 +753,26 @@ describe('the boxes over the page', () => {
     fireEvent.click(screen.getByTestId('mixer-strip-7-fader'))
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect.mock.calls[0][0]).toMatchObject({ target: { kind: 'strip', track: 'brush-7', control: 'level' }, label: 'Rain level' })
+  })
+
+  it('tells the key on the corner of a box how far from the top of the window it is, so it never stands out of it', () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 7, 66, 26))
+    // jsdom lays nothing out, so it is told what lies there: Loop, which is then in sight.
+    document.elementFromPoint = () => screen.getByTestId('transport-loop')
+    try {
+      const { container } = render(
+        <>
+          <Page onLoop={vi.fn()} />
+          <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={vi.fn()} />
+        </>,
+      )
+      const box = container.querySelector<HTMLElement>('[data-map-label="Loop"]')
+      expect(box?.style.top).toBe('7px')
+      expect(box?.style.getPropertyValue('--al-box-top')).toBe('7px')
+    } finally {
+      rect.mockRestore()
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
   })
 
   it('writes Vowel or Loudness in the box of a knob the voice moves', () => {

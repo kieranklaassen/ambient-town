@@ -512,19 +512,24 @@ describe('The readouts that count with the playhead', () => {
     const seconds = readout.firstElementChild as HTMLElement
     // A cell as wide as its figures (`al-ticking`), written to as the playhead moves: no render, so no `act`.
     expect([...seconds.classList]).toContain('al-ticking')
-    expect(seconds.textContent).toBe('03.50')
-    // The hundredths are a part of their own, which is drawn quieter.
-    expect(seconds.querySelector('.al-time__rest')?.textContent).toBe('50')
-    expect(seconds.dataset.figures).toBe('00.00')
+    expect(seconds.textContent).toBe('0:03.50')
+    // The hundredths and their point are a part of their own, which is drawn quieter.
+    expect(seconds.querySelector('.al-time__rest')?.textContent).toBe('.50')
+    expect(seconds.dataset.figures).toBe('0:00.00')
     playhead.set(3.516)
-    expect(seconds.textContent).toBe('03.52')
+    expect(seconds.textContent).toBe('0:03.52')
     playhead.set(12.004)
-    expect(seconds.textContent).toBe('12.00')
+    expect(seconds.textContent).toBe('0:12.00')
     expect(readout.firstElementChild).toBe(seconds)
-    // A long piece runs past a hundred seconds: the cell is a figure wider.
-    playhead.set(100.5)
-    expect(seconds.textContent).toBe('100.50')
-    expect(seconds.dataset.figures).toBe('000.00')
+    playhead.set(75.5)
+    expect(seconds.textContent).toBe('1:15.50')
+    // Just short of a minute it is the minute, and never sixty seconds.
+    playhead.set(59.998)
+    expect(seconds.textContent).toBe('1:00.00')
+    // A long piece runs past ten minutes: the cell is a figure wider.
+    playhead.set(600.5)
+    expect(seconds.textContent).toBe('10:00.50')
+    expect(seconds.dataset.figures).toBe('00:00.00')
   })
 
   it('counts down to when the sounds next meet with how long the timeline has run', () => {

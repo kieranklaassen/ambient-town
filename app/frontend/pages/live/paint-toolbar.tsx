@@ -868,6 +868,7 @@ function AgeField({ age, onChange }: AgeFieldProps) {
                 ? "Never"
                 : `${rows} ${rows === 1 ? "row" : "rows"} a pass`,
             "data-testid": `age-${rows}`,
+            "data-neutral": rows === 0 ? "" : undefined,
             ...infoProps(
               rows === 0 ? "Never" : `Age ${rows}`,
               infoText(

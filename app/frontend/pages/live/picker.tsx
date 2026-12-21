@@ -481,23 +481,19 @@ function Glyph({ size = 10, weight = 1.1, children }: { size?: number; weight?: 
   )
 }
 
-export const ChevronDown = () => (
-  <Glyph size={8} weight={1.3}>
-    <path d="M2.5 3.5L5 6.5L7.5 3.5" />
+// The page's small arrow: two arms, each 3 px across and 3 down, 1.2 px thick
+// with round ends. `.lm-dropdown` in `pro/look/base.css` draws the same one
+// for a list.
+const chevron = (d: string) => () => (
+  <Glyph size={8} weight={1.5}>
+    <path d={d} />
   </Glyph>
 )
 
-export const ChevronLeft = () => (
-  <Glyph size={8} weight={1.3}>
-    <path d="M6.5 2L3.5 5L6.5 8" />
-  </Glyph>
-)
-
-export const ChevronRight = () => (
-  <Glyph size={8} weight={1.3}>
-    <path d="M3.5 2L6.5 5L3.5 8" />
-  </Glyph>
-)
+export const ChevronDown = chevron('M1.25 3.1L5 6.9L8.75 3.1')
+export const ChevronUp = chevron('M1.25 6.9L5 3.1L8.75 6.9')
+export const ChevronLeft = chevron('M6.9 1.25L3.1 5L6.9 8.75')
+export const ChevronRight = chevron('M3.1 1.25L6.9 5L3.1 8.75')
 
 export const PlusGlyph = () => (
   <Glyph size={8} weight={1.3}>
@@ -627,6 +623,8 @@ interface ChipProps {
   on: boolean
   /** Nothing to narrow to: dimmed and not clickable. */
   disabled?: boolean
+  /** It stands for nothing narrowed (All): on, it is lifted and not filled. */
+  neutral?: boolean
   onClick: () => void
   title: string
   testId: string
@@ -636,7 +634,7 @@ interface ChipProps {
 }
 
 /** A chip of a chip row: a pressed button, with how many rows it stands for. */
-export function Chip({ label, count, on, disabled = false, onClick, title, testId, className = '', info }: ChipProps) {
+export function Chip({ label, count, on, disabled = false, neutral = false, onClick, title, testId, className = '', info }: ChipProps) {
   return (
     <button
       type="button"
@@ -645,6 +643,7 @@ export function Chip({ label, count, on, disabled = false, onClick, title, testI
       onClick={onClick}
       title={title}
       className={`al-pick-chip ${on ? 'al-pick-chip--on' : ''} ${className}`}
+      data-neutral={neutral ? '' : undefined}
       data-testid={testId}
       {...(info ??
         infoProps(

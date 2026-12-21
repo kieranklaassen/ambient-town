@@ -152,6 +152,19 @@
   font-family: var(--pro-figures);
 }
 
+/* What is meant to be read is muted at the least. The ink of what is off (`--pro-off`) is for a control that cannot be used, and for nothing else. */
+.workstation-shell.sg-grid :is(.text-al-dim, .text-al-muted, .lm-block-head__state):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid :is(.text-al-accent, .lm-block-head__state[data-on]):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .text-al-danger:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-danger);
+}
+
 /* ---- A cell: a word that is pressed. No box until the pointer is on it. ---- */
 
 .workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)) {
@@ -172,7 +185,7 @@
   background: var(--pro-accent-soft);
 }
 
-/* Off: its words in the ink of what is off, whole, where they were faded to under half. */
+/* Off: its words and its sign in the ink of what is off, whole and not faded. */
 .workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
   color: var(--pro-off);
   opacity: 1;
@@ -180,10 +193,13 @@
 
 /*
   How a cell is on. The one that is chosen (a tool, a value of a row of
-  values, a view) is filled with the accent, and nothing else is. A switch
-  that is on has the accent's soft ground and its ink. A tab has a line of the
+  values) is filled with the accent, and nothing else is. A switch that
+  changes the sound or what is in hand has the accent's soft ground and its
+  ink. A switch of the view (`data-view-switch`: what shows, what follows) is
+  on nearly always, and says so by its ink alone. A tab has a line of the
   accent under it. A cell whose panel is open is lifted, since what is chosen
-  is in the panel.
+  is in the panel. No switch is heavier for being on, nor a cell for being
+  open, so nothing beside it moves.
 */
 .workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
 .workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
@@ -194,17 +210,34 @@
   filter: none;
 }
 
-.workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
-.workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
+.workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here, [data-view-switch]):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here, [data-view-switch]):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
   background: var(--pro-accent-soft);
   color: var(--al-on-soft);
-  font-weight: 500;
+  font-weight: inherit;
+}
+
+.workstation-shell.sg-grid [data-view-switch].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:hover, :disabled) {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid [data-view-switch].al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:hover) {
+  background: transparent;
+  color: var(--pro-accent);
+  font-weight: inherit;
+}
+
+.workstation-shell.sg-grid [data-view-switch].al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
+  background: var(--pro-quiet-over);
+  color: var(--al-on-soft);
+  font-weight: inherit;
 }
 
 .workstation-shell.sg-grid [aria-expanded='true'].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
 .workstation-shell.sg-grid [aria-expanded='true'].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
   background: var(--pro-raised);
   color: var(--pro-text);
+  font-weight: inherit;
   box-shadow: none;
 }
 
@@ -240,14 +273,34 @@
   color: var(--pro-on-record);
 }
 
-/* The keyboard's place, the same ring everywhere. */
+/*
+  The keyboard's place, the same ring everywhere: the accent, inside the
+  control's edge. On a control that is filled, or on, the accent would be lost
+  in the fill, so there the ring has the ink of the control's own words, which
+  reads on whatever it stands on, and stands a pixel further in: at the edge an
+  ink as dark as the bar would only make the fill look smaller.
+*/
 .workstation-shell.sg-grid :focus-visible:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate, .al-surface) *)) {
   outline: 2px solid var(--pro-accent);
   outline-offset: -2px;
 }
 
-.workstation-shell.sg-grid :is(.al-cell--on, .al-record--on, .al-pick-chip--on, .al-pick__action):focus-visible:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
-  outline-color: var(--pro-text);
+.workstation-shell.sg-grid
+  :is(
+    [aria-pressed='true'],
+    [aria-checked='true'],
+    [data-on],
+    .al-cell--on:where(:not([aria-expanded='true'])),
+    .al-cell--armed,
+    .al-menu__cell--on,
+    .al-export-cell,
+    .al-pick__action,
+    .al-agent__send--ready,
+    .al-panel__action--main,
+    .lm-main-action
+  ):focus-visible:where(:not([data-view-switch], :is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  outline-color: currentColor;
+  outline-offset: -3px;
 }
 
 /* In a bar a cell is one control high, in the middle of its row. */
@@ -287,6 +340,25 @@
 }
 
 /* ---- The kit's parts, one row high ---- */
+
+/* What of them cannot be used is off in its words, its sign and its count, whole and not faded; a value that is chosen all the same is lifted. */
+.workstation-shell.sg-grid :is(.lm-button, .lm-choice__option, .lm-dropdown, .lm-plain-action, .lm-tick, .lm-named-chip):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
+  color: var(--pro-off);
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid :is(.lm-choice__option, .lm-named-chip):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled .lm-tally {
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled:is([aria-pressed='true'], [aria-checked='true']) {
+  background: var(--pro-raised);
+  color: var(--pro-off);
+}
+
+.workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
+  --al-arrow: var(--pro-off);
+}
 
 .workstation-shell.sg-grid .lm-button:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   border-color: var(--pro-edge);
@@ -332,9 +404,21 @@
   font-weight: 500;
 }
 
-/* A list to choose from: a field with one arrow, drawn as a hand draws one. */
+/* The value that stands for nothing done (All, Never, Off) is lifted where it is the one chosen, and not filled: the accent says that something is. */
+.workstation-shell.sg-grid .lm-choice__option[data-neutral]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is([aria-pressed='true'], [aria-checked='true']):not(:disabled) {
+  background: var(--pro-raised);
+  color: var(--pro-text);
+}
+
+/*
+  A list to choose from: a field with one arrow, the same stroke as the arrows
+  of the folds and the menus (`ChevronDown`): two arms 3 px down and across,
+  and a dot at each of its three points, which makes its ends round. A
+  picture set in its place could not take the scheme's colour.
+*/
 .workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
-  --al-arrow: linear-gradient(var(--pro-muted), var(--pro-muted));
+  --al-arrow: var(--pro-muted);
+  --al-arrow-in: 8px;
 
   block-size: var(--al-part, var(--pro-row));
   padding: 0 24px 0 8px;
@@ -342,12 +426,23 @@
   border-radius: var(--pro-radius);
   background-color: var(--pro-field);
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--pro-muted) 50% calc(50% + 1.5px), transparent calc(50% + 1.5px)),
-    linear-gradient(-45deg, transparent 50%, var(--pro-muted) 50% calc(50% + 1.5px), transparent calc(50% + 1.5px));
+    linear-gradient(45deg, transparent calc(50% - 1px), var(--al-arrow) calc(50% - 0.3px) calc(50% + 0.3px), transparent calc(50% + 1px)),
+    linear-gradient(-45deg, transparent calc(50% - 1px), var(--al-arrow) calc(50% - 0.3px) calc(50% + 0.3px), transparent calc(50% + 1px)),
+    radial-gradient(circle at 1px 1px, var(--al-arrow) 0.35px, transparent 0.95px),
+    radial-gradient(circle at 4px 4px, var(--al-arrow) 0.35px, transparent 0.95px),
+    radial-gradient(circle at 7px 1px, var(--al-arrow) 0.35px, transparent 0.95px);
   background-position:
-    right 12px center,
-    right 7px center;
-  background-size: 6px 6px;
+    right calc(var(--al-arrow-in) + 4px) center,
+    right calc(var(--al-arrow-in) + 1px) center,
+    right var(--al-arrow-in) center,
+    right var(--al-arrow-in) center,
+    right var(--al-arrow-in) center;
+  background-size:
+    3px 3px,
+    3px 3px,
+    8px 5px,
+    8px 5px,
+    8px 5px;
   color: var(--pro-text);
   font-size: var(--pro-text-size);
 }

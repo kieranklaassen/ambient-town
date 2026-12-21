@@ -550,6 +550,8 @@ describe('The Add effect picker', () => {
     window.addEventListener('keydown', pageKeys)
     try {
       const chip = screen.getByTestId('instrument-chain-add-context-all')
+      // All is no narrowing: it is lifted where a chip that narrows the list is filled.
+      expect(chip.hasAttribute('data-neutral')).toBe(true)
       chip.focus()
       expect(document.activeElement).toBe(chip)
       fireEvent.keyDown(chip, { key: 'e' })

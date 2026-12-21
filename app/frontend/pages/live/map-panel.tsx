@@ -130,21 +130,6 @@ export default function MapPanel({ model, kind, className = '', style, children 
     >
       <div className="al-map__head">
         <h2>{TITLES[kind]}</h2>
-        <PanelAction
-          onClick={model.leave}
-          title={`Leave ${TITLES[kind]} (${modeKeys}, or Esc)`}
-          data-testid="map-done"
-          {...infoProps(
-            'Done',
-            infoText(
-              `Leaves ${TITLES[kind]}: the boxes go, the browser comes back, and what was mapped does what it was given.`,
-              keyLine(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
-              'Esc leaves too.',
-            ),
-          )}
-        >
-          Done
-        </PanelAction>
       </div>
       <p
         className="al-map__hint"
@@ -200,6 +185,23 @@ export default function MapPanel({ model, kind, className = '', style, children 
           )}
         >
           Clear all
+        </PanelAction>
+        {/* At the foot, since the line that More of the top bar opens lies over the head. */}
+        <PanelAction
+          className="al-map__done"
+          onClick={model.leave}
+          title={`Leave ${TITLES[kind]} (${modeKeys}, or Esc)`}
+          data-testid="map-done"
+          {...infoProps(
+            'Done',
+            infoText(
+              `Leaves ${TITLES[kind]}: the boxes go, the browser comes back, and what was mapped does what it was given.`,
+              keyLine(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
+              'Esc leaves too.',
+            ),
+          )}
+        >
+          Done
         </PanelAction>
       </div>
       {children}

@@ -79,6 +79,15 @@ describe('HeaderPanel', () => {
     expect(panel.style.left).toBe('972px')
   })
 
+  it('gives its first control the keyboard without scrolling to it, so it opens at its top', () => {
+    windowWithBarAt(0)
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    render(<Bar />)
+    fireEvent.click(screen.getByTestId('cell'))
+    expect(document.activeElement?.textContent).toBe('In the panel')
+    expect(focus.mock.lastCall).toEqual([{ preventScroll: true }])
+  })
+
   it('opens upward from a cell of the status bar at the foot', () => {
     windowWithBarAt(780)
     render(<Bar panels="up" />)

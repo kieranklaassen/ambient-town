@@ -7623,6 +7623,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         }
         className={`al-cell al-gap in-data-menu:w-[30px] in-data-menu:px-0 ${computerKeys ? 'al-cell--on' : ''}`}
         data-testid="computer-keys-toggle"
+        data-view-switch=""
         {...infoProps(
           'Computer keys',
           infoText(
@@ -7712,6 +7713,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       aria-pressed={infoView}
       className={`al-cell al-gap ${infoView ? 'al-cell--on' : ''}`}
       data-testid="info-toggle"
+      data-view-switch=""
       {...infoProps(
         'Info',
         infoText(
@@ -7736,6 +7738,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       aria-pressed={stripView === 'perform'}
       className={`al-cell gap-1.5 ${stripView === 'perform' ? 'al-cell--on' : ''}`}
       data-testid="perform-toggle"
+      data-view-switch=""
       data-performing={perform.performing ? '' : undefined}
       {...infoProps(
         'Perform',
@@ -8057,38 +8060,45 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
            data-lit={[openWindow.listening && LIT_RANKS.longListen, linkState.status === 'on' && LIT_RANKS.link].filter(Boolean).join(' ') || undefined}
          >
           {layout.menuBar && <MenuCell open={menuOpen} onOpenChange={setMenuOpen} />}
-          <BrowserCell place={layout.browser} narrow={layout.narrow} onShownChange={setBrowserShown} />
-          <div className="al-topbar__name" data-lead="first" {...infoProps('Audio', audioDot.info)}>
-            <TownMark status={audioStatus} title={audioDot.label} />
-            <h1
-              className={layout.menuBar ? 'sr-only' : ''}
-              data-rank={TOP_BAR_RANKS.name}
-              {...infoProps(
-                'Ambient Town',
-                'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
-              )}
-            >
-              Ambient Town
-            </h1>
+          {/* Beside the browser it is as wide as that, so Play stands in line with the tools under it (`look/top.css`). */}
+          <div
+            className="al-topbar__lead"
+            data-beside={layout.browser === 'pane' ? '' : undefined}
+            style={{ '--al-browser-cols': layout.browserCols } as CSSProperties}
+          >
+            <BrowserCell place={layout.browser} narrow={layout.narrow} onShownChange={setBrowserShown} />
+            <div className="al-topbar__name" data-lead="first" {...infoProps('Audio', audioDot.info)}>
+              <TownMark status={audioStatus} title={audioDot.label} />
+              <h1
+                className={layout.menuBar ? 'sr-only' : ''}
+                data-rank={TOP_BAR_RANKS.name}
+                {...infoProps(
+                  'Ambient Town',
+                  'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
+                )}
+              >
+                Ambient Town
+              </h1>
+            </div>
+            <SessionControls
+              sessions={saved}
+              saveState={saveState}
+              panel={sessionPanel}
+              onPanelChange={setSessionPanel}
+              onSave={saveSession}
+              onSaveFile={() => saveSessionFile(true)}
+              onOpen={openSession}
+              onPickFile={pickSessionFile}
+              onOpenFile={openSessionFile}
+              fileAsk={fileAsk}
+              // Beside an account the three have a cell each, as far as a window has the room for them.
+              menu={!hosted || (!layout.menuBar && layout.colCount <= ONE_FILE_CELL_COLS)}
+              hosted={hosted}
+              serverName={desktopAccount.serverName}
+              onSaveToAccount={saveSessionToAccount}
+              remote={stationNotes.session}
+            />
           </div>
-          <SessionControls
-            sessions={saved}
-            saveState={saveState}
-            panel={sessionPanel}
-            onPanelChange={setSessionPanel}
-            onSave={saveSession}
-            onSaveFile={() => saveSessionFile(true)}
-            onOpen={openSession}
-            onPickFile={pickSessionFile}
-            onOpenFile={openSessionFile}
-            fileAsk={fileAsk}
-            // Beside an account the three have a cell each, as far as a window has the room for them.
-            menu={!hosted || (!layout.menuBar && layout.colCount <= ONE_FILE_CELL_COLS)}
-            hosted={hosted}
-            serverName={desktopAccount.serverName}
-            onSaveToAccount={saveSessionToAccount}
-            remote={stationNotes.session}
-          />
           {layout.statusRows === 0 && historyCells}
           <Transport
             transport={transport}

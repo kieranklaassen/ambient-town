@@ -716,6 +716,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                       title: perBeat === 0 ? 'Free: hits stay where they fell' : `${GRID_NAMES[perBeat]}: move each hit onto a grid of ${GRID_NAMES[perBeat]} notes`,
                       // The finest grid is what the snap was when it was a switch: it keeps its name.
                       'data-testid': perBeat === 4 ? 'sing-snap' : `sing-hit-grid-${perBeat}`,
+                      'data-neutral': perBeat === 0 ? '' : undefined,
                       ...infoProps(
                         perBeat === 0 ? 'Free' : `Grid, ${GRID_NAMES[perBeat]}`,
                         perBeat === 0
@@ -750,6 +751,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                       props: {
                         title: 'Free: each note sounds where you sing it, between the keys too',
                         'data-testid': 'sing-pitch-free',
+                        'data-neutral': '',
                         ...infoProps(
                           'Free',
                           'Each note sounds at the pitch you settle on, between two keys too: nothing is pulled. The pitch is taken when the note begins and held, so a slide is a new note once it has gone more than half a semitone. An instrument that is a hosted plug-in plays the nearest key.',
@@ -840,6 +842,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                     props: {
                       title: perBeat === 0 ? 'Free: notes play when you sing them' : `${GRID_NAMES[perBeat]}: a note sung ahead of a step waits for it`,
                       'data-testid': `sing-grid-${perBeat}`,
+                      'data-neutral': perBeat === 0 ? '' : undefined,
                       ...infoProps(
                         perBeat === 0 ? 'Time, free' : `Time, ${GRID_NAMES[perBeat]}`,
                         perBeat === 0

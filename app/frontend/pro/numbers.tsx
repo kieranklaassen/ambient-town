@@ -103,11 +103,13 @@ export interface SliderProps extends NumberProps, DataProps {
   /** Its name is not drawn: it is said beside it, or by its place. */
   bare?: boolean
   thin?: boolean
+  /** A rate or a frequency is `log`: each doubling of it has the same length of the line. */
+  taper?: 'linear' | 'log'
 }
 
 /** A number along a line: Depth, the amount of a Vibe. */
-export function Slider({ ref, bare, thin, ...props }: SliderProps) {
-  return <pro-slider ref={ref} {...numberProps(props)} {...rest(props)} {...said({ bare, thin })} />
+export function Slider({ ref, bare, thin, taper, ...props }: SliderProps) {
+  return <pro-slider ref={ref} {...numberProps(props)} {...rest(props)} {...said({ bare, thin, taper })} />
 }
 
 export interface KnobProps extends NumberProps, DataProps {

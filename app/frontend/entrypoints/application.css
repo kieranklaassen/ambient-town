@@ -484,50 +484,6 @@
     color: var(--lm-bg);
   }
 
-  /*
-    Key Map and MIDI Map: a box over every control that can be given a key
-    or a controller. The layer is only drawn (it takes no press); a mapped
-    control's box says what it has, and the picked one is ringed.
-  */
-  .al-map-layer {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  .al-map-box {
-    position: fixed;
-    box-sizing: border-box;
-    border: 1px solid color-mix(in srgb, var(--lm-accent) 45%, transparent);
-    background: color-mix(in srgb, var(--lm-accent) 8%, transparent);
-  }
-
-  .al-map-box--mapped {
-    background: color-mix(in srgb, var(--lm-accent) 26%, transparent);
-  }
-
-  .al-map-box--selected {
-    border: 2px solid var(--lm-accent);
-    background: color-mix(in srgb, var(--lm-accent) 38%, transparent);
-  }
-
-  .al-map-box__source {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    max-inline-size: 100%;
-    overflow: hidden;
-    padding: 0 2px;
-    background: var(--lm-accent);
-    color: var(--lm-bg);
-    font-family: var(--font-mono);
-    font-size: 9px;
-    line-height: 11px;
-    white-space: nowrap;
-  }
-
   /* The playhead, on the ruler and down the field. It moves on every frame
      while the transport plays: as a layer of its own, moved by a transform, it
      is put in its new place without the field under it being painted again. */

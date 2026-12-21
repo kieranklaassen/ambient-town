@@ -134,11 +134,6 @@
   padding: 0;
 }
 
-.workstation-shell.sg-grid .al-bar-tabs__fold > svg {
-  inline-size: 12px;
-  block-size: 12px;
-}
-
 .workstation-shell.sg-grid .al-bar-tabs__reset > svg {
   display: none;
 }
@@ -1710,6 +1705,7 @@
   color: var(--pro-text);
   font-size: var(--pro-text-size);
   font-weight: 500;
+  line-height: 1.4;
   white-space: nowrap;
 }
 

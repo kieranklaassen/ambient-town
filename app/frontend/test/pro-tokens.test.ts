@@ -51,6 +51,18 @@ describe.each(SCHEMES.map(({ scheme }) => scheme))('the tokens in %s', (scheme) 
     }
   })
 
+  it('has an accent that reads under the pointer, where a switch of the view has a ground too', () => {
+    // `--pro-quiet-over` is a tenth of the ink it is under, which is then the ink of a switch that is on.
+    const [r, g, b] = colour('--al-on-soft')
+    expect(contrast([r, g, b, 1], over([r, g, b, 0.1], colour('--pro-panel')))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('has a ring on Record at rest that shows on the bar and in the frame round it', () => {
+    for (const ground of ['--pro-ground', '--pro-panel']) {
+      expect(contrast(colour('--al-record-ring'), colour(ground)), `on ${ground}`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
   it('has words that read on a fill, and on the soft ground of a switch that is on', () => {
     for (const [word, fill] of ON_FILLS) {
       expect(contrast(colour(word), colour(fill)), `${word} on ${fill}`).toBeGreaterThanOrEqual(4.5)

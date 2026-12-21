@@ -49,6 +49,23 @@ describe('the parts of a panel', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
+  it('mark the one that stands for nothing done, which is lifted where the others are filled', () => {
+    render(
+      <PanelChoice
+        aria-label="Fade in"
+        value="off"
+        onChoose={() => {}}
+        options={[
+          { value: 'off', label: 'Off', neutral: true, testId: 'off', info: infoProps('Off', 'No fade.') },
+          { value: 'piece', label: 'Whole piece', testId: 'piece', info: infoProps('Whole piece', 'Fades all of it in.') },
+        ]}
+      />,
+    )
+    expect(screen.getAllByRole('radio').map((option) => option.hasAttribute('data-neutral'))).toEqual([true, false])
+    const lifted = rules.find(({ selector }) => each(selector).some((one) => one.endsWith('.al-panel__option--on[data-neutral]')))
+    expect(lifted?.body).not.toContain('accent')
+  })
+
   it('say a switch as pressed or as checked, in a word too, and draw it on either way', () => {
     const { container } = render(
       <>
@@ -156,6 +173,15 @@ describe('the sheet of the panels', () => {
 
   it('takes every colour from a token, so each scheme draws it', () => {
     for (const { selector, body } of rules) expect(body, selector).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i)
+  })
+
+  it('marks what can be given a key by an edge alone, so a switch that is on is drawn as ever in a map mode', () => {
+    const boxes = rules.filter(({ selector }) => /\.al-map-box(--mapped|--selected)?$/.test(selector))
+    expect(boxes).toHaveLength(3)
+    for (const { selector, body } of boxes) {
+      expect(body, selector).toContain('border')
+      expect(body, selector).not.toContain('background')
+    }
   })
 
   it('keeps a window and the settings inside the screen, scrolling inside themselves', () => {

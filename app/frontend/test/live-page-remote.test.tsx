@@ -172,7 +172,10 @@ describe('the page as a remote', () => {
   })
 
   it('plays, stops and moves the pass of the main station, and shows that station\'s playhead', async () => {
-    const readout = () => Number.parseFloat(byId('playhead-readout').textContent ?? '')
+    const readout = () => {
+      const [minutes, seconds] = (byId('playhead-readout').textContent ?? '').split(':')
+      return Number(minutes) * 60 + Number.parseFloat(seconds)
+    }
     await press('transport-play-pause')
     await until(() => expect(host.page.transport).toBe('playing'))
     // The playhead here runs on the main station's clock, once that has been measured.

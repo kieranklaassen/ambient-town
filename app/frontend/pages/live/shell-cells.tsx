@@ -2,6 +2,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
+import { ChevronDown, ChevronUp } from './picker'
 import type { BrowserPlace } from './workstation-layout'
 
 /**
@@ -77,6 +78,7 @@ export function BrowserCell({ place, narrow, onShownChange }: BrowserCellProps) 
       title={`${shown ? 'Put the browser away' : 'Show the browser'} (${shortcutLabel('view.browser')})`}
       className={`al-cell w-[30px] px-0 ${shown ? 'al-cell--on' : ''}`}
       data-testid="browser-toggle"
+      data-view-switch=""
       data-browser={place}
       data-lead="first"
       {...infoProps(
@@ -143,9 +145,7 @@ export function BarFoldCell({ open, onOpenChange, away = false, className = '' }
         ),
       )}
     >
-      <svg viewBox="0 0 10 10" className="size-2" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-        <path d={open ? 'M2.5 3.5L5 6.5L7.5 3.5' : 'M2.5 6.5L5 3.5L7.5 6.5'} />
-      </svg>
+      {open ? <ChevronDown /> : <ChevronUp />}
     </button>
   )
 }

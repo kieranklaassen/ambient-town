@@ -402,6 +402,7 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
             value: on,
             label: on ? 'On' : 'Off',
             testId: `outside-agent-${on ? 'on' : 'off'}`,
+            neutral: !on,
             title: on
               ? 'Let an agent outside the app, such as Claude Code or Codex, work in it over the bridge on this machine'
               : 'Shut the bridge: no agent outside the app can reach it',
@@ -889,6 +890,7 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
             value: on,
             label: on ? 'Automatic' : 'Off',
             testId: `agent-key-${on ? 'automatic' : 'off'}`,
+            neutral: !on,
             title: on
               ? 'Look for an Anthropic API key on this computer and use it for the agent window'
               : 'Look nowhere: use only a key given to the app',
