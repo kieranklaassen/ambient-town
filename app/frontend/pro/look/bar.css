@@ -373,7 +373,7 @@
   inline-size: clamp(var(--al-strip-least), round(down, (100cqi - 129px) / var(--al-mix-strips, 1), 1px), var(--al-strip-most));
   block-size: 100%;
   min-block-size: 0;
-  padding: 3px 0 4px;
+  padding: 3px 0 2px;
   border-inline-end: 1px solid var(--pro-line);
   color: var(--pro-text);
   font-size: var(--pro-label-size);
@@ -419,8 +419,8 @@
   grid-template: 15px 15px / 14px minmax(0, 1fr);
   column-gap: 5px;
   min-inline-size: 0;
-  block-size: 36px;
-  padding: 4px var(--al-strip-pad) 2px;
+  block-size: 35px;
+  padding: 3px var(--al-strip-pad) 2px;
   color: var(--pro-muted);
   font-size: var(--pro-hint-size);
   line-height: 15px;
@@ -541,6 +541,11 @@
   align-self: center;
 }
 
+.workstation-shell.sg-grid .al-strip--side .al-strip__reading--peak {
+  inset-block-start: 0;
+  grid-area: 1 / 2 / 2 / -1;
+}
+
 /* The highest peak, under the meter as the level is under the fader: a number, and no box until it has clipped. */
 .workstation-shell.sg-grid .al-strip__peak {
   block-size: 20px;
@@ -589,6 +594,7 @@
   display: grid;
   align-items: center;
   block-size: calc(2 * var(--al-strip-row) + 4px);
+  margin-block-start: 3px;
   padding-inline: var(--al-strip-pad);
 }
 
@@ -646,6 +652,23 @@
   font-weight: 400;
 }
 
+/* The Master's peak is on the line under its name, the first of its three readings. */
+.workstation-shell.sg-grid .al-strip__reading--peak {
+  position: relative;
+  /* Half way between the name and the average. */
+  inset-block-start: 4px;
+  z-index: 1;
+  display: flex;
+  grid-area: 2 / 1 / 3 / -1;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.workstation-shell.sg-grid .al-strip__reading--peak > .al-strip__peak {
+  block-size: 16px;
+  margin-inline-end: -4px;
+}
+
 /* While it holds the mix down, how far it does is the one lit number of the row. */
 .workstation-shell.sg-grid .al-strip__reduction[data-working] > b {
   color: var(--pro-warn);
@@ -669,21 +692,23 @@
 }
 
 .workstation-shell.sg-grid .al-strip__fader {
-  --typed: var(--al-strip-set);
+  --typed: 40px;
 
   flex: 1 1 0;
   align-items: flex-start;
   box-sizing: border-box;
   min-inline-size: 0;
   min-block-size: 0;
-  padding-inline: var(--al-strip-pad);
+  /* A fader is 40 px wide, and stands on the middle of its column where that is narrower. */
+  padding-inline: calc(var(--al-strip-pad) + (var(--al-strip-set) - 40px) / 2) var(--al-strip-pad);
 }
 
 .workstation-shell.sg-grid .al-strip__meters {
   display: flex;
   justify-content: flex-end;
   gap: 3px;
-  inline-size: calc(100cqi - 2 * var(--al-strip-pad) - var(--al-strip-set) - 4px);
+  /* What the fader leaves, and 4 px between the two. */
+  inline-size: calc(100cqi - 2 * var(--al-strip-pad) - var(--al-strip-set) / 2 - 24px);
   block-size: 100%;
 }
 
@@ -701,6 +726,10 @@
   stroke-width: 1px;
   vector-effect: non-scaling-stroke;
   shape-rendering: crispEdges;
+}
+
+.workstation-shell.sg-grid .al-strip__scale > .al-strip__zero {
+  stroke: var(--pro-text);
 }
 
 /* The Master has the room for the figures, which are part of its fader. */
@@ -788,12 +817,13 @@
 }
 
 /*
-  A value where it usually stands is quiet: pan in the middle, a level at 0, a
-  switch that is off. So a look along the row finds what was mixed.
+  A value where it usually stands is a step quieter than one that was moved:
+  pan in the middle, a level at 0. So a look along the row finds what was mixed.
+  It is still read at once: the quietest ink is for a channel that is not heard.
 */
 .workstation-shell.sg-grid .al-strip__pan[data-usual],
 .workstation-shell.sg-grid .al-strip__fader[data-usual] {
-  color: var(--pro-muted);
+  color: var(--al-press-muted);
 }
 
 /* ---- Mute and solo, the strip's tools, and the way into its chain ---- */
@@ -805,14 +835,13 @@
   border: 1px solid transparent;
   border-radius: var(--pro-radius);
   background: var(--al-press);
-  color: var(--al-press-muted);
+  color: var(--pro-text);
   font: 500 var(--pro-label-size) / 1 var(--pro-font);
   cursor: pointer;
 }
 
 .workstation-shell.sg-grid .al-strip__switch:hover:not(:disabled, [aria-pressed='true']) {
   background: var(--al-press-over);
-  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-strip__switch[aria-pressed='true'] {
@@ -832,8 +861,8 @@
 
 /*
   EQ and Comp stand in the two columns of the strip, under the fader and under
-  the meter. The line under them is the way into the chain: the effects that
-  are in it, each a chip in the colour of its plate, and an arrow at its end.
+  the meter. The line under them is the way into the chain: its word, the
+  effects that are in it, each a chip in the colour of its plate, and an arrow.
 */
 .workstation-shell.sg-grid .al-strip__foot {
   display: grid;
@@ -882,17 +911,24 @@
   text-underline-offset: 4px;
 }
 
-/* What it is taking off, along its foot: from the left, as far as it goes, and never so short that it looks like a speck. */
+/* What it is taking off, on a line of its own along the foot of a tool that is on: an empty meter at rest, and filled from the left as far as it goes. */
+.workstation-shell.sg-grid .al-strip__tools > .al-tool.al-cell--on::after,
 .workstation-shell.sg-grid .al-tool__bar {
   position: absolute;
   inset-block-end: 2px;
-  inset-inline-start: 4px;
-  min-inline-size: 5px;
-  max-inline-size: calc(100% - 8px);
+  inset-inline-start: 5px;
+  inline-size: calc(100% - 10px);
   block-size: 2px;
   border-radius: 1px;
-  background: var(--pro-warn);
+  background: color-mix(in srgb, currentColor 24%, transparent);
+  content: '';
   pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-tool__bar {
+  z-index: 1;
+  max-inline-size: calc(100% - 10px);
+  background: var(--pro-warn);
 }
 
 .workstation-shell.sg-grid .al-strip__foot > .al-strip__chain {
@@ -902,8 +938,16 @@
   color: var(--pro-muted);
 }
 
-.workstation-shell.sg-grid .al-strip__chain > .al-arrow {
+.workstation-shell.sg-grid .al-strip__chain:not([data-usual]) {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-strip__chain[data-usual] > .al-arrow {
   margin-inline-start: auto;
+}
+
+.workstation-shell.sg-grid .al-strip__chain > .al-arrow {
+  flex: none;
   color: var(--pro-muted);
 }
 
@@ -911,24 +955,61 @@
   color: var(--pro-accent);
 }
 
-.workstation-shell.sg-grid .al-strip__count {
-  color: var(--pro-text);
-  font-variant-numeric: tabular-nums;
-}
-
 .workstation-shell.sg-grid .al-strip__plates {
   display: flex;
+  flex: 0 1 auto;
   gap: 2px;
+  min-inline-size: 0;
+  margin-inline-start: auto;
 }
 
 .workstation-shell.sg-grid .al-strip__plates > i {
   box-sizing: border-box;
-  inline-size: 7px;
+  flex: 0 1 8px;
+  min-inline-size: 3px;
+  inline-size: 8px;
   block-size: 11px;
   /* A plate as dark as the bar, or as pale, still has its edge. */
-  border: 1px solid color-mix(in srgb, var(--pro-text) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pro-text) 46%, transparent);
   border-radius: 1px;
   background: var(--pro-muted);
+}
+
+/* The chips are counted at a glance. The number stands in the place of the word for more of them than there is room for beside it. */
+.workstation-shell.sg-grid .al-strip__count {
+  display: none;
+  font-variant-numeric: tabular-nums;
+}
+
+@container al-strips (min-height: 260px) {
+  .workstation-shell.sg-grid .al-strip__chain[data-many='always'] > .al-strip__effects {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-strip__chain[data-many='always'] > .al-strip__count {
+    display: block;
+  }
+
+  /* The Master is wider than any other strip, and has room for two chips more. */
+  @container al-strip (max-width: 119px) {
+    .workstation-shell.sg-grid .al-strip__chain[data-many] > .al-strip__effects {
+      display: none;
+    }
+
+    .workstation-shell.sg-grid .al-strip__chain[data-many] > .al-strip__count {
+      display: block;
+    }
+  }
+
+  @container al-strip (max-width: 87px) {
+    .workstation-shell.sg-grid .al-strip__chain:not([data-usual]) > .al-strip__effects {
+      display: none;
+    }
+
+    .workstation-shell.sg-grid .al-strip__count {
+      display: block;
+    }
+  }
 }
 
 /* ---- The name ---- */
@@ -945,7 +1026,7 @@
   flex-wrap: wrap;
   align-content: flex-start;
   margin: 0;
-  padding: 4px var(--al-strip-pad) 2px calc(var(--al-strip-pad) + 19px);
+  padding: 3px var(--al-strip-pad) 2px calc(var(--al-strip-pad) + 19px);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -988,6 +1069,21 @@
   flex: none;
 }
 
+/* On one line a name is cut once, before its last word: all that comes before that is drawn as one piece. */
+.workstation-shell.sg-grid .al-strip__head[data-says] .al-strip__name-part:not(:last-child),
+.workstation-shell.sg-grid .al-strip__head[data-says] .al-strip__name-part--last > .truncate {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-strip__head[data-says] .al-strip__name-part--last::before {
+  min-inline-size: 0;
+  margin-inline-end: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  content: attr(data-begin) ' ';
+}
+
 .workstation-shell.sg-grid button.al-strip__name {
   -webkit-user-select: none;
   user-select: none;
@@ -998,7 +1094,12 @@
   background: var(--pro-quiet-over);
 }
 
-/* The strip in hand: its name filled with the accent, under the band of its colour, and its column a shade off the others', so its fader is found from the name. */
+/*
+  The strip in hand: its name filled with the accent under the band of its
+  colour, and a thin line of the same from the name down round its column, so
+  one sees where it begins and ends. The ground stays as it is, or the switches
+  on it would sink in.
+*/
 .workstation-shell.sg-grid :is(.al-strip--selected, .al-strip--drop) button.al-strip__name {
   background: var(--al-accent-fill);
   color: var(--pro-on-accent);
@@ -1007,13 +1108,31 @@
 /* What stands on that fill is in the ink of its words. */
 .workstation-shell.sg-grid :is(.al-strip--selected, .al-strip--drop) > .al-strip__head {
   --al-strip-ink: var(--pro-on-accent);
+  --pro-text: var(--pro-on-accent);
   --pro-muted: var(--pro-on-accent);
 
   color: var(--pro-on-accent);
 }
 
-.workstation-shell.sg-grid .al-strip--selected {
-  background: color-mix(in srgb, transparent, var(--pro-text) 5%);
+/* The door to a channel's sounds has an edge there: a ground of its own would leave its number too little to stand out from. */
+.workstation-shell.sg-grid :is(.al-strip--selected, .al-strip--drop) > .al-strip__head > .al-strip__note--door {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+}
+
+.workstation-shell.sg-grid :is(.al-strip--selected, .al-strip--drop) > .al-strip__head > .al-strip__note--door:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.workstation-shell.sg-grid .al-strip--selected::after,
+.workstation-shell.sg-grid .al-strip--drop::after {
+  position: absolute;
+  inset: 3px 0 0;
+  z-index: 1;
+  border: 1px solid var(--al-accent-fill);
+  border-block-start: 0;
+  content: '';
+  pointer-events: none;
 }
 
 /*
@@ -1021,8 +1140,8 @@
 
   A strip as tall as it likes has 149 px of what does not stretch and the
   fader in between. Each step takes one thing out at a height where the fader
-  before it still has near 60 px. First the way into the chain closes up to an
-  arrow after EQ and Comp. Then the pan goes, and mute and solo stand side by
+  before it still has near 60 px. First the way into the chain closes up to its
+  count and an arrow after EQ and Comp. Then the pan goes, and mute and solo stand side by
   side. Then the fader lies flat with its number after it
   (`data-flat`, by the rows of the view), and the peak stands after solo. Then
   the head is one line, and EQ and Comp are behind the way into the chain; and
@@ -1050,15 +1169,19 @@
     margin-inline: 0 -4px;
   }
 
+  .workstation-shell.sg-grid .al-strip__plates,
+  .workstation-shell.sg-grid .al-strip__effects {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-strip__count {
+    display: block;
+  }
+
   @container al-strip (max-width: 106px) {
     .workstation-shell.sg-grid .al-strip__count {
       display: none;
     }
-  }
-
-  .workstation-shell.sg-grid .al-strip__plates,
-  .workstation-shell.sg-grid .al-strip__none {
-    display: none;
   }
 }
 
@@ -1111,12 +1234,14 @@
   text-align: end;
 }
 
-/* The Master's stands at the end of its name. */
-.workstation-shell.sg-grid .al-strip[data-flat] > .al-strip__head > .al-strip__peak {
-  z-index: 1;
-  grid-area: 1 / 2;
-  align-self: center;
-  justify-self: end;
+/* Mute and solo keep to the line under the head. */
+.workstation-shell.sg-grid .al-strip[data-flat] > .al-strip__balance,
+.workstation-shell.sg-grid .al-strip[data-flat] > .al-strip__readings {
+  margin-block-start: 0;
+}
+
+.workstation-shell.sg-grid .al-strip[data-flat] .al-strip__reading--peak {
+  inset-block-start: 0;
 }
 
 /* The way into the chain stands after mute and solo, and EQ and Comp are behind it. */
@@ -1153,14 +1278,19 @@
     padding-block: 0;
   }
 
-  /* On one line it is cut once, before its last word. */
-  .workstation-shell.sg-grid .al-strip__name-part--last {
-    display: contents;
+  /* With one line for every strip, every name is cut so. */
+  .workstation-shell.sg-grid .al-strip__name-part:not(:last-child),
+  .workstation-shell.sg-grid .al-strip__name-part--last > .truncate {
+    display: none;
   }
 
-  .workstation-shell.sg-grid .al-strip__name-part--last > .truncate {
-    flex: 0 1000 auto;
+  .workstation-shell.sg-grid .al-strip__name-part--last::before {
     min-inline-size: 0;
+    margin-inline-end: 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    content: attr(data-begin) ' ';
   }
 
   /* A count after the level would read as one figure with it. */
@@ -1169,6 +1299,7 @@
   .workstation-shell.sg-grid .al-strip__says,
   .workstation-shell.sg-grid .al-strip__note--door,
   .workstation-shell.sg-grid .al-strip .al-strip__peak,
+  .workstation-shell.sg-grid .al-strip__head > .al-strip__reading--peak,
   .workstation-shell.sg-grid .al-strip__count,
   .workstation-shell.sg-grid .al-strip__foot > .al-strip__tools {
     display: none;
@@ -1258,17 +1389,18 @@
   .workstation-shell.sg-grid .al-strip__reduction > .al-strip__unit {
     display: none;
   }
+
+  /* The figure has a margin of its own before it. */
+  .workstation-shell.sg-grid .al-strip[data-flat] .al-strip__fader {
+    --pro-gap: 0px;
+  }
 }
 
-/* As narrow as eight sounds are on a small window: both columns give up as much, and the fader is drawn a size smaller. */
+/* As narrow as eight sounds are on a small window: both columns give up as much. */
 @container al-strip (max-width: 99px) {
   .workstation-shell.sg-grid .al-strip > * {
     --al-strip-pad: 6px;
     --al-strip-set: 32px;
-  }
-
-  .workstation-shell.sg-grid .al-strip .al-strip__fader {
-    --pro-u: 0.8px;
   }
 
   .workstation-shell.sg-grid .al-strip__meter .lm-meter__bar {
@@ -1298,6 +1430,7 @@
 .workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__pan,
 .workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__fader {
   --al-accent-fill: var(--pro-muted);
+  --al-press-muted: var(--pro-muted);
   --pro-text: var(--pro-muted);
 }
 
@@ -2562,7 +2695,14 @@
   }
 
   .workstation-shell.sg-grid .al-strip .al-strip__foot {
-    gap: 4px 8px;
+    gap: 8px;
+  }
+
+  /* On one line of the narrowest strip the three stand closer, or a word would be wider than its cell. */
+  @container al-strip (max-width: 107px) {
+    .workstation-shell.sg-grid .al-strip .al-strip__foot {
+      gap: 4px;
+    }
   }
 
   .workstation-shell.sg-grid .al-strip :is(.al-strip__foot, .al-strip__foot > .al-strip__tools) > .al-cell {
@@ -2581,8 +2721,12 @@
     }
   }
 
-  /* The first effect stands under the edge of EQ, whose room a finger's cells take from their sides. */
+  /* On two lines the first effect stands under the edge of EQ, whose room a finger's cells take from their sides. */
   @container al-strips (min-height: 260px) {
+    .workstation-shell.sg-grid .al-strip .al-strip__foot {
+      gap: 4px 8px;
+    }
+
     .workstation-shell.sg-grid .al-strip__foot > .al-strip__chain {
       margin-inline: -2px;
     }

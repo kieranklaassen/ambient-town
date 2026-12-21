@@ -221,7 +221,7 @@ function ToolCell({
           TOOL_INFO[tool.id],
           fault && faultInfo(fault),
           on
-            ? `On. The warm bar along the foot of the cell shows ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and with no bar the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
+            ? `On. The line along the foot of the cell fills to show ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and while it is empty the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
             : 'Switched off, with its settings kept. Switches it back on.',
         ),
       )}

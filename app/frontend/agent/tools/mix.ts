@@ -67,7 +67,7 @@ function describeControls(host: AgentHost) {
 
 /**
  * The highest peak a strip holds since it was last reset, in dBFS to one
- * place: the number under the meter of the strip. Left out while it holds none.
+ * place: the number under the meter of the strip, at the head of the Master. Left out while it holds none.
  */
 function heldPeak(key: PeakKey): { peakDb?: number } {
   const db = heldPeakDb(key)
@@ -426,7 +426,7 @@ export const mixTools: AgentTool[] = [
     name: 'reset_peaks',
     title: 'Reset the peak numbers of the mix',
     description:
-      'Lets go of the highest peak the strips of the mixer hold. The number under the meter of each strip keeps the highest level its channel has reached since it was last reset (peakDb in get_mix), and is lit red once the channel has reached full scale and clipped. With no argument every strip is reset, the master among them: Reset in the Mix. With a channel, that one: "sound" with a soundId for a painted sound (a sound merged into another\'s channel resets that channel), "instrument" for the Keys, "input" for the Mic, "master". It is what a press on the number does. The peaks are the page\'s own: not saved with the piece, not an undo step, and reset when another piece is opened. To learn how high a passage peaks, reset, let it play, then read get_mix. The page reads them as it draws, so while its tab is hidden behind another nothing is held (outputPeak in get_mix still reads the output right now).',
+      'Lets go of the highest peak the strips of the mixer hold. The number under the meter of each strip, and at the head of the Master, keeps the highest level its channel has reached since it was last reset (peakDb in get_mix), and is lit red once the channel has reached full scale and clipped. With no argument every strip is reset, the master among them: Reset in the Mix. With a channel, that one: "sound" with a soundId for a painted sound (a sound merged into another\'s channel resets that channel), "instrument" for the Keys, "input" for the Mic, "master". It is what a press on the number does. The peaks are the page\'s own: not saved with the piece, not an undo step, and reset when another piece is opened. To learn how high a passage peaks, reset, let it play, then read get_mix. The page reads them as it draws, so while its tab is hidden behind another nothing is held (outputPeak in get_mix still reads the output right now).',
     area: 'mix',
     input: object({
       channel: choice('The one strip to reset; left out, every strip.', ['sound', 'instrument', 'input', 'master']),

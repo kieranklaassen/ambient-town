@@ -53,8 +53,9 @@ describe('the stylesheet of a mixer strip', () => {
   it('leaves one thing out at a time as the view gets lower, tallest step first', () => {
     // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
     expect(STEPS).toEqual([259, 202, 119, 79, 59])
-    // The line under EQ and Comp closes up to an arrow after them.
-    expect(step(259)).toMatch(/\.al-strip__plates,[^{]*\.al-strip__none \{\s*display: none;/)
+    // The line under EQ and Comp closes up to its count and an arrow after them.
+    expect(step(259)).toMatch(/\.al-strip__plates,[^{]*\.al-strip__effects \{\s*display: none;/)
+    expect(step(259)).toMatch(/\.al-strip__count \{\s*display: block;/)
     expect(step(202)).toMatch(/\.al-strip__pan,[^{]*\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
     // Mute and solo then stand side by side.
     expect(step(202)).toMatch(/\.al-strip__switches \{\s*grid-template-columns: 1fr 1fr;/)
@@ -73,9 +74,15 @@ describe('the stylesheet of a mixer strip', () => {
 
   it('leaves mute, solo and the name in the lowest view, and the level with the way into the chain down to three rows', () => {
     for (const height of STEPS) {
-      const kept = height >= viewOf(LOW_VIEW_LEAST_ROWS) + 19 ? /al-strip__(?:switches|switch|name|fader|chain)\b/ : /al-strip__(?:switches|switch|name)\b/
+      // The parts a name has for its two lines are not the name: see below for what stands in their place.
+      const kept = height >= viewOf(LOW_VIEW_LEAST_ROWS) + 19 ? /al-strip__(?:switches|switch|name(?!-part)|fader|chain)\b/ : /al-strip__(?:switches|switch|name(?!-part))\b/
       for (const rule of step(height).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (/display: none/.test(rule[2])) expect(rule[1]).not.toMatch(kept)
+      }
+      // Where a view hides them, the words that were in them are drawn in one piece, and only with a last part to draw them.
+      if (/al-strip__name-part[^{]*\{\s*display: none/.test(step(height))) {
+        expect(block(`${SHELL}.al-strip__name-part--last::before {`, step(height))).toContain("content: attr(data-begin) ' '")
+        expect(step(height)).toMatch(/\.al-strip__name-part:not\(:last-child\),[^{,]*\.al-strip__name-part--last > \.truncate \{\s*display: none;/)
       }
     }
   })
@@ -85,7 +92,8 @@ describe('the stylesheet of a mixer strip', () => {
     const head = px('.al-strip__head', 'block-size')
     const cell = Number(/block-size: (\d+)px/.exec(block(`${SHELL}:is(.al-strip__foot, .al-strip__tools) > .al-cell {`))![1])
     const [, over, under] = /padding: (\d+)px 0 (\d+)px/.exec(block(`${SHELL}.al-strip {`))!.map(Number)
-    const edge = over + under + px('.al-strip__fade', 'margin-block-start') + px('.al-strip__foot', 'margin-block-start')
+    const air = px('.al-strip__balance,\n' + SHELL + '.al-strip__readings', 'margin-block-start')
+    const edge = over + under + air + px('.al-strip__fade', 'margin-block-start') + px('.al-strip__foot', 'margin-block-start')
     /**
      * What a view of this height leaves the fader: pan stands beside mute and solo, two switches high, until it goes,
      * and the way into the chain has a line of its own until it closes up. Beside its chain a strip has no such way.

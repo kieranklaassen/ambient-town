@@ -4188,7 +4188,7 @@ describe('The mix', () => {
       await act(async () => {
         await live.addEffect('sound', { deviceId: 'tape-echo', params: {} }, 9)
       })
-      await waitFor(() => expect(row(7).textContent).toBe('1'))
+      await waitFor(() => expect(part(7, 'effects').textContent).toBe('1'))
       expect(bus.inserts.map((device) => device.id)).toEqual(['tape-echo'])
       expect(live.effectIds('sound', 7)).toEqual(['tape-echo'])
       expect(rain.inserts.map((device) => device.id)).toEqual(['utility'])
@@ -4888,8 +4888,12 @@ describe('The mix', () => {
     render(<Strip live={live} view="mix" mix={{ channels }} />)
     const row = (id: string | number) => screen.getByTestId(`mix-open-chain-${id}`)
     // A sound's own level trim is not an effect; the plate on the master is, and so is the limiter it starts with.
-    // The cell says what is behind its arrow: how many effects, or the word where there is none yet.
-    expect(['7', 'keys', 'mic', 'master'].map((id) => row(id).textContent)).toEqual(['Effects', 'Effects', 'Effects', '2'])
+    // The cell says what is behind its arrow, with a chip for each effect and how many they are, once there is one.
+    const count = (id: string | number) => screen.queryByTestId(`mixer-strip-${id}-effects`)?.textContent ?? null
+    const quiet = (id: string | number) => row(id).hasAttribute('data-usual')
+    expect(['7', 'keys', 'mic', 'master'].every((id) => row(id).textContent!.startsWith('Effects'))).toBe(true)
+    expect(['7', 'keys', 'mic', 'master'].map(count)).toEqual([null, null, null, '2'])
+    expect(['7', 'keys', 'mic', 'master'].map(quiet)).toEqual([true, true, true, false])
     expect(['7', 'keys', 'mic', 'master'].every((id) => row(id).querySelector('.al-arrow') !== null)).toBe(true)
     expect(row('master').getAttribute('aria-label')).toBe('Open the chain of Master: 2 effects')
     expect(row(7).getAttribute('aria-label')).toBe('Open the chain of Rain on tin: no effects')
@@ -4907,9 +4911,33 @@ describe('The mix', () => {
     await act(async () => {
       live.synth.strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
     })
-    await waitFor(() => expect(row('keys').textContent).toBe('1'))
+    await waitFor(() => expect(count('keys')).toBe('1'))
     expect(row('keys').getAttribute('aria-label')).toBe('Open the chain of Keys: 1 effect')
-    expect(row(7).textContent).toBe('Effects')
+    expect([quiet('keys'), quiet(7), count(7)]).toEqual([false, true, null])
+
+    // Past the room beside the word the number stands in its place, and past six there are no more chips.
+    const many = () => row('keys').getAttribute('data-many')
+    const chips = () => screen.getByTestId('mixer-strip-keys-plates').children.length
+    const add = (more: number) =>
+      act(async () => {
+        for (let n = 0; n < more; n++) live.synth.strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
+      })
+    await add(3)
+    await waitFor(() => expect([count('keys'), chips(), many()]).toEqual(['4', 4, null]))
+    await add(1)
+    await waitFor(() => expect([count('keys'), chips(), many()]).toEqual(['5', 5, 'narrow']))
+    await add(2)
+    await waitFor(() => expect([count('keys'), chips(), many()]).toEqual(['7', 6, 'always']))
+  })
+
+  it('hands the one line of a low bar what comes before the last word of a name in one piece', async () => {
+    const { live, channels } = await mixOf(RAIN, CHOIR)
+    render(<Strip live={live} view="mix" mix={{ channels }} />)
+    const last = (id: string) => screen.getByTestId(`mixer-strip-${id}-name`).querySelector('.al-strip__name-part--last')!
+    expect(screen.getByTestId('mixer-strip-7-name').textContent).toBe('Rain on tin')
+    expect([last('7').getAttribute('data-begin'), last('7').querySelector('.al-strip__name-end')?.textContent]).toEqual(['Rain on', 'tin'])
+    // Of two words the last one stays whole too, where it is a short one.
+    expect([last('9').getAttribute('data-begin'), last('9').querySelector('.al-strip__name-end')?.textContent]).toEqual(['Choir', 'pad'])
   })
 
   it('opens a strip’s chain from its last row: the channel, and for a sound that sound', async () => {
@@ -5061,7 +5089,7 @@ describe('A strip of the Mix as a channel of a console', () => {
     // and the strip says how much of the travel is over 0 dB: the meter starts that far under the fader's top, so a cap
     // level with the "12" is a fader at −12 dB.
     expect(Number(strip('keys').style.getPropertyValue('--al-fader-over'))).toBeCloseTo(6 / 66, 6)
-    expect(findInfo(part('keys', 'fader'), document.body)?.entry.text).toContain('a fader level with the 12 is at −12 dB')
+    expect(findInfo(part('keys', 'fader'), document.body)?.entry.text).toContain('a long mark at each 12 dB below 0')
     // Where it stands is also a number under it, which can be typed.
     expect(part('master', 'fader').shadowRoot!.querySelector('.typed.number')!.textContent).toBe(levelText(DEFAULT_MASTER_SETTINGS.masterGain))
   })
@@ -5099,9 +5127,10 @@ describe('A strip of the Mix as a channel of a console', () => {
     // It stands with the fader and the meter it reads, after both.
     expect(peak.parentElement).toBe(part('keys', 'fader').parentElement)
     expect(peak.previousElementSibling).toBe(part('keys', 'fader'))
-    // The Master's has the name its peak always had.
+    // The Master's has the name its peak always had. It stands with its word at the head of the strip, the first of its readings.
     expect(screen.queryByTestId('mixer-strip-master-peak')).toBeNull()
-    expect(screen.getByTestId('mixer-master-peak').previousElementSibling).toBe(part('master', 'fader'))
+    expect(screen.getByTestId('mixer-master-peak').parentElement!.textContent).toBe('Peak−∞')
+    expect(screen.getByTestId('mixer-master-peak').closest('.al-strip__head')).toBe(strip('master').firstElementChild)
     expect(screen.getByTestId('mixer-master-peak').tagName).toBe('BUTTON')
   })
 

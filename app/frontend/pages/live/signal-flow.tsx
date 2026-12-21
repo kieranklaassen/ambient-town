@@ -77,7 +77,7 @@ export const PEAK_HOT_DB = -6
 /**
  * The Master's number turns hot later, within a tenth of a dB of full scale: its limiter holds
  * every piece just under 0, so a number that was hot from −6 was hot always and said nothing.
- * One rule wherever the number shows: under the meter of its strip in the Mix, and under Out in its chain.
+ * One rule wherever the number shows: at the head of its strip in the Mix, and under Out in its chain.
  */
 export const MASTER_PEAK_HOT_DB = -0.1
 
