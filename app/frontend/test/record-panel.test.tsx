@@ -462,19 +462,83 @@ describe('the Record panel on a tight page', () => {
   afterEach(() => {
     window.matchMedia = real
   })
-  const page = (tight: boolean) => {
+  const page = (tight: boolean, inside = false) => {
     window.matchMedia = ((query: string) => ({
       matches: tight && query === `(max-width: ${RECORD_TIGHT_UNDER_PX - 1}px)`,
       addEventListener: () => {},
       removeEventListener: () => {},
     })) as unknown as typeof window.matchMedia
-    return render(<RecordPanel enabled instrument="Glass Pad" record={recordTools()} />)
+    return render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('grains', { inside })} />)
   }
 
-  it('gives way where the chain would not fit: narrower, and marked as tight', () => {
+  it('gives way with its list where the chain would not fit: narrower, and marked as tight', () => {
     page(true)
     expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
     expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(true)
+  })
+
+  it('has its full width there once a way is gone into, and comes into view whole', () => {
+    const scrolled: Element[] = []
+    const { scrollIntoView } = HTMLElement.prototype
+    HTMLElement.prototype.scrollIntoView = function () {
+      scrolled.push(this)
+    }
+    // jsdom lays nothing out: a bar 800 px wide, and the panel under its far edge.
+    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'device-record' ? new DOMRect(600, 0, 380, 200) : new DOMRect(0, 0, 800, 200)
+    })
+    try {
+      window.matchMedia = ((query: string) => ({
+        matches: query === `(max-width: ${RECORD_TIGHT_UNDER_PX - 1}px)`,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as unknown as typeof window.matchMedia
+      const bar = (inside: boolean, tightUnder?: number) => (
+        <div data-testid="device-chain">
+          <RecordPanel enabled instrument="Glass Pad" tightUnder={tightUnder} record={recordTools('grains', { inside })} />
+        </div>
+      )
+      const { rerender } = render(bar(false))
+      expect(scrolled).toEqual([])
+      rerender(bar(true))
+      const panel = screen.getByTestId('device-record')
+      expect(panel.style.width).toBe(`${RECORD_PANEL_PX}px`)
+      expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(false)
+      expect(scrolled).toEqual([panel])
+      // Lower, the bar has a wider Input before it, which moves the panel along.
+      rerender(bar(true, 1552))
+      expect(scrolled).toEqual([panel, panel])
+      // Its list is no wider than it was, and is let be.
+      rerender(bar(false, 1552))
+      rerender(bar(false, 1360))
+      expect(scrolled).toEqual([panel, panel])
+    } finally {
+      rects.mockRestore()
+      HTMLElement.prototype.scrollIntoView = scrollIntoView
+    }
+  })
+
+  it('stays narrow with a way open in a narrow bar', () => {
+    window.matchMedia = (() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia
+    render(<RecordPanel enabled narrow instrument="Glass Pad" record={recordTools('grains')} />)
+    expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
+  })
+
+  it.each(RECORD_MODES.map((mode) => mode.id))('says at which end %s goes on, where the bar is too low for its controls', async (mode) => {
+    window.matchMedia = real
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(210)
+    const needs = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(263)
+    try {
+      render(<RecordPanel enabled instrument="Glass Pad" record={recordTools(mode)} />)
+      const way = screen.getByTestId('record-body').querySelector<HTMLElement>('.al-way')!
+      expect(way.dataset.cut).toBe('end')
+      way.scrollTop = 53
+      fireEvent.scroll(way)
+      expect(way.dataset.cut).toBe('start')
+    } finally {
+      height.mockRestore()
+      needs.mockRestore()
+    }
   })
 
   it('says each way in the same words there', () => {
@@ -493,7 +557,7 @@ describe('the Record panel on a tight page', () => {
       addEventListener: () => {},
       removeEventListener: () => {},
     })) as unknown as typeof window.matchMedia
-    render(<RecordPanel enabled instrument="Glass Pad" tightUnder={1576} record={recordTools()} />)
+    render(<RecordPanel enabled instrument="Glass Pad" tightUnder={1576} record={recordTools('sing', { inside: false })} />)
     expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
   })
 

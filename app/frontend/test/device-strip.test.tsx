@@ -5135,8 +5135,8 @@ describe('A strip of the Mix as a channel of a console', () => {
   })
 
   it('has a name on two lines as even as its words allow, and one word on one', () => {
-    expect(nameLines('Felt piano phrase Am')).toEqual(['Felt piano ', 'phrase Am'])
-    expect(nameLines('Reversed piano C')).toEqual(['Reversed ', 'piano C'])
+    expect(nameLines('Felt piano phrase Am')).toEqual(['Felt piano', 'phrase Am'])
+    expect(nameLines('Reversed piano C')).toEqual(['Reversed', 'piano C'])
     expect(nameLines('Birds')).toEqual(['Birds', ''])
   })
 

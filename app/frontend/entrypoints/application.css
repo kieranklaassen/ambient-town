@@ -4348,16 +4348,12 @@ html.al-number-dragging * {
 }
 
 /* The lowest bar (seven rows): the groups closer still, the meter without its scale. */
-@container input (max-height: 139px) {
-  .al-input .lm-group {
-    row-gap: 2px;
-  }
-
+@container input (max-height: 129px) {
   .al-input-level__scale {
     display: none;
   }
 
-  /* No group has its name here: Second input stands beside the device, in one word. */
+  /* The device has no name over it here: Second input stands beside the device, in one word. */
   .al-input__line > .al-input__second {
     position: static;
   }
@@ -5912,13 +5908,6 @@ html.al-number-dragging * {
 */
 @container input (max-height: 269px) {
   .al-input__readings > div:nth-child(n + 3) {
-    display: none;
-  }
-}
-
-/* The lowest bar of all (six rows): the groups of the Live input without their names, which each control's title and the info view still say. */
-@container input (max-height: 109px) {
-  .al-input .lm-group__name {
     display: none;
   }
 }

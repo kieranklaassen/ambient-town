@@ -148,7 +148,7 @@ What a press came to is written across the title line for a moment.
 | Perform | **Session** twice | Dials, Sounds, Follow, Capture, Update, Reset | Energy, Space, Tone, Go on, Morph over, Follow rules; with Sounds, how far each sound is let through | The sounds of the pads' columns: a press takes one out or brings it back |
 | Piece | **Session display** (Push 3); Setup, then Piece | Loop, Follow, Link, New seed, Another, Plain, Double, Marker | Tempo, Length, Depth, Seed, Comes round, Strokes age, Vibe, Vibe amount; then Zoom, Brush height, Keep hears | Marker before, Marker after, To start, Select, Paint, Erase, Automate, Sketch |
 | Browse | **Add**, **Swap** (Push 3); **Browse**, **Add Track**, **Add Device** (Push 2) | Sounds, Presets, Chains, Instruments, Effects, Its presets; Hear; and what the list is for: Lay across, Load, Add | Any of them walks the list, a row every four clicks | The eight rows shown: a press picks one, another does what the list is for |
-| Setup | **Setup** | Input on and off, Rec with FX, Measure, Beat light, Keys play, Info view | Input device, Channels, Input level, Hear myself, Layers fade, Keep hears, Pad lights, Display | Sessions, Export, Piece |
+| Setup | **Setup** | Input on and off, Rec with FX, Measure, Beat light, Keys play, Info view | Input device, Channels, Input level, Hear myself, Earlier layers, Keep hears, Pad lights, Display | Sessions, Export, Piece |
 | Sessions | **Sets** (Push 3), Setup then Sessions | Save, New, Refresh, Open | Any of them walks the list | The sessions shown: a press picks one, another opens it |
 | Export | **Convert** | Export | Passes, Shape, Format, Fade out, Fade in, Comes in over | Sessions |
 

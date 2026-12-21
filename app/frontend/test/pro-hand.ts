@@ -104,3 +104,13 @@ export async function doubleClicks(element: HTMLElement): Promise<void> {
   }
   await drawn()
 }
+
+/** A figure typed for the control, as one is with the keyboard: Enter on its slider opens the number beside it, and Enter again leaves it there. */
+export async function types(element: HTMLElement, text: string): Promise<void> {
+  fireEvent.keyDown(sliderPart(element), { key: 'Enter' })
+  const field = element.shadowRoot?.querySelector<HTMLInputElement>('.typed input')
+  if (!field) throw new Error(`${element.tagName.toLowerCase()} has opened no number to type in`)
+  fireEvent.input(field, { target: { value: text } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await drawn()
+}

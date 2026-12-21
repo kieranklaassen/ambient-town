@@ -24,7 +24,7 @@ export interface PlayThisTools {
 /** What each kind asks for, in a few words: the hint beside the kinds. */
 const KIND_HINT: Record<PromptKind, string> = {
   chord: 'A few notes to hold',
-  pattern: 'Notes to repeat, one by one',
+  pattern: 'Notes to repeat in turn',
   phrase: 'A short line through the key',
 }
 

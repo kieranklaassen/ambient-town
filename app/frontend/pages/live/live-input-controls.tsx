@@ -9,6 +9,7 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { Slider } from '@/pro'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
+import { LevelSlider } from './level-slider'
 import { useListFade } from './list-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { ControlHeld } from './mixer'
@@ -523,24 +524,21 @@ export default function LiveInputControls({
           )}
           <Group name="In the mix" className="al-input__mix">
             <Row name="Level">
-              <Slider
+              <LevelSlider
                 label={LEVEL.label}
                 bare
-                value={input.level}
-                min={LEVEL.min}
-                max={LEVEL.max}
-                step={0.01}
+                level={input.level}
+                most={LEVEL.max}
                 usual={LEVEL.default}
-                data-usual={input.level === LEVEL.default ? '' : undefined}
                 disabled={!active}
                 onGrab={() => onHeld?.('input.level', true)}
-                onMove={onLevelChange}
+                onLevel={onLevelChange}
                 onRelease={() => onHeld?.('input.level', false)}
                 data-testid="live-input-level"
                 {...infoProps(
                   LEVEL.label,
                   infoText(
-                    'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
+                    'How loud the input is in the mix, after the effects of this channel. It is the same fader as the Mic strip’s, in dB as it is there: move one and both move. Where a take keeps the effects, it is recorded at this level too. Its number can be typed.',
                     !active && 'Locked while the input is off.',
                   ),
                 )}
@@ -604,6 +602,8 @@ export default function LiveInputControls({
                     label: 'With effects',
                     props: {
                       title: 'Takes are recorded with the input’s effects and level',
+                      // What every take does until somebody chose otherwise: Dry is what is said aloud.
+                      'data-neutral': '',
                       'data-testid': 'live-input-record-wet',
                       ...infoProps(
                         'A take keeps: with effects',
@@ -630,7 +630,7 @@ export default function LiveInputControls({
           {source && (
             <Group name="Earlier layers" note="dB a pass" className="al-input__layer">
               <Choice
-                label="Layers fade"
+                label="How far earlier layers drop"
                 value={source.layerFadeDb}
                 onChange={source.onLayerFadeChange}
                 disabled={!enabled}
@@ -642,7 +642,7 @@ export default function LiveInputControls({
                     'data-testid': `live-input-layer-fade-${db}`,
                     'data-neutral': db === 0 ? '' : undefined,
                     ...infoProps(
-                      db === 0 ? 'Keep layers' : `Layers −${db} dB`,
+                      db === 0 ? 'Earlier layers: keep' : `Earlier layers: −${db} dB`,
                       db === 0
                         ? 'Every layer of a recording stays at the level it was played at, however many passes of the loop follow.'
                         : `Each layer that lands turns the earlier layers of the same recording down by ${db} dB. They drop on their own faders in the mix, where a layer can be pushed back up.`,
@@ -650,7 +650,7 @@ export default function LiveInputControls({
                   },
                 }))}
                 {...infoProps(
-                  'Layers',
+                  'Earlier layers',
                   'The tape loop: while a recording runs on round the loop, each new layer turns the earlier layers of that recording down by this many dB, so what was played first sinks further back. It can be changed while recording.',
                 )}
               />

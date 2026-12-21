@@ -15,10 +15,12 @@ back, or into another way, only changes what is shown: Sing goes on
 listening, with a mark on its row. A way joins the block by an entry in
 `pages/live/record-modes.ts` and files of its own.
 
-On a page 1439 px wide or narrower the block gives way so that the Mic tab
-fits beside the strip at 1280: it is 220 px wide in place of 380. A note that
-says why a way did nothing stands over all of that way's controls until its
-Close cell shuts it, so it is read whole
+Where the page is too narrow for the whole Mic chain the list of the ways gives
+way: it is 220 px wide in place of 380. Sing's controls have the 380 once Sing
+is gone into, and the bar moves along until all of them are in it; on a phone
+they keep to 220. In a bar too low for them they scroll, and fade at the end
+that has more. A note that says why a way did nothing stands over all of that
+way's controls until its Close cell shuts it, so it is read whole
 (`record-mode-note.tsx`; `layout-check.mjs` with the project's files
 measures both).
 

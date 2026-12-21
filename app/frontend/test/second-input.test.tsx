@@ -10,12 +10,12 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { faderDbToLevel, resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import AudioRows, { type AudioSettings } from '@/pages/live/audio-settings'
 import LiveInputControls from '@/pages/live/live-input-controls'
-import { SECOND_INPUT_ONE_AT_A_TIME, SECOND_INPUT_SETTINGS_KEY } from '@/pages/live/second-input'
+import { SECOND_INPUT_GAIN_MAX, SECOND_INPUT_ONE_AT_A_TIME, SECOND_INPUT_SETTINGS_KEY } from '@/pages/live/second-input'
 import SecondInputControls, { type SecondInputSource } from '@/pages/live/second-input-controls'
 import {
   IDLE_SECOND_CAPTURE,
@@ -24,6 +24,7 @@ import {
   useSecondInput,
 } from '@/pages/live/use-second-input'
 import { undescribedControls } from './info-coverage'
+import { drawn, sliderPart, types } from './pro-hand'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/take-recorder-processor?worker&url', () => ({ default: '/take-recorder-processor.js' }))
@@ -420,6 +421,24 @@ describe('the second input’s panel', () => {
     const power = container.querySelector('[data-testid="device-second-input"] button') as HTMLButtonElement
     fireEvent.click(power)
     expect(second.onOnChange).toHaveBeenCalledWith(false)
+    expect(undescribedControls(container)).toEqual([])
+  })
+})
+
+describe('the level of the second input', () => {
+  it('is read, typed and named in dB, and handed on as the factor the browser keeps', async () => {
+    const second = source()
+    const { container } = render(<SecondInputControls enabled second={second} />)
+    await drawn()
+    const level = screen.getByTestId('second-input-gain')
+    expect(sliderPart(level).getAttribute('aria-valuetext')).toBe('0.0 dB')
+    expect(level.hasAttribute('data-usual')).toBe(true)
+    await types(level, '-6')
+    expect(second.onGainChange).toHaveBeenLastCalledWith(faderDbToLevel(-6))
+    // Twice as loud is the most it takes.
+    fireEvent.keyDown(sliderPart(level), { key: 'End' })
+    expect(second.onGainChange).toHaveBeenLastCalledWith(SECOND_INPUT_GAIN_MAX)
+    expect(resolveInfo(level)?.text).toContain('in dB')
     expect(undescribedControls(container)).toEqual([])
   })
 })
