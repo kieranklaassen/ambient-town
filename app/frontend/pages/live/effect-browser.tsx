@@ -208,6 +208,7 @@ export default function EffectBrowser({
       }}
       onStopPreview={preview.stop}
       loadLabel={`Add to ${target}`}
+      loadWord="adds"
       loadHint={`Adds this to the end of the effects on ${onto}`}
       auditionInfo={
         channel === 'sound' && sound

@@ -200,9 +200,7 @@ describe('the presets the person saved, in the Effects list', () => {
     fireEvent.click(cross)
     expect(made.snapshot.effects).toEqual([])
     expect(rowOf(slowTape)).toBeNull()
-    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold').textContent).toBe(
-      String(TAPE_ECHO_PRESETS.length),
-    )
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold').textContent).toBe(`${TAPE_ECHO_PRESETS.length}presets`)
   })
 
   it('show as soon as one is saved, and are found by name while their effect is folded', () => {

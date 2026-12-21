@@ -138,7 +138,7 @@ function storedPackChoice(key: string, packs: readonly FactoryPack[]): PackChoic
   return ALL_PACKS
 }
 
-/** A chain with its devices in order: its row draws them as their pedals, and a search finds it by their names. */
+/** A chain with its devices in order: its row draws their pedals before the name and says them at its end, and a search finds it by them. */
 function chainRow(patch: ChainPatch): PatchRow<ChainPatch> {
   const steps = chainSteps(patch)
   return {
@@ -424,7 +424,8 @@ export function PresetBrowser({
     if (instrumentId === undefined) return undefined
     const name = instrumentName(instrumentId)
     return {
-      label: name,
+      label: `For ${name}`,
+      short: name,
       sign: 'keys',
       title: `The sounds made for ${name}, the instrument on ${keys} now`,
       has: (row) => row.patch.instrument.deviceId === instrumentId,
@@ -553,7 +554,6 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
             value: id,
             label,
             props: {
-              'data-neutral': '',
               'data-testid': `${noun}-target-${id}`,
               ...infoProps(
                 label,
@@ -704,7 +704,7 @@ export function ChainBrowser({
       }
       loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="The pedals at its end are those effects, each in the colours of its plate."
+      detailInfo="The pedals before its name are those effects, each in the colours of its plate."
       error={error ?? preview.error}
       previewMode={previewMode}
       onePack={pack !== ALL_PACKS}

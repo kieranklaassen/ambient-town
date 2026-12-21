@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -16,6 +16,7 @@ import {
   ListFooter,
   Matched,
   EmptyList,
+  FootHint,
   MoreRow,
   NothingFound,
   PackLead,
@@ -44,7 +45,7 @@ import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { useSwitchedOff } from './use-station-notes'
 import { warmTarget } from './warm-intent'
-import { PlateMark } from './plate-mark'
+import { PlateMark, PlateStack } from './plate-mark'
 
 /** What one row needs beyond the patch itself. */
 export interface PatchRow<T extends Patch> {
@@ -55,7 +56,7 @@ export interface PatchRow<T extends Patch> {
   meta?: string
   /** A chain's effects by name, in signal order: the footer draws them as the bottom bar does. */
   steps?: readonly string[]
-  /** The same effects by device id: the row draws each as its plate. */
+  /** The same effects by device id: the row draws their pedals before its name. */
   board?: readonly string[]
   /** The device the row is of, drawn as its plate before the name: a preset's instrument, an effect. */
   plate?: { deviceId: string; shape: 'instrument' | 'effect' }
@@ -127,8 +128,10 @@ export function patchSearchable<T extends Patch>(row: PatchRow<T>, groupLabel: s
 
 /** The chip after All: the rows that suit where things stand now. */
 export interface PatchContext<T extends Patch> {
-  /** What the chip reads: the loaded instrument's name, "For Master". */
+  /** What the chip reads: "For Sine", "For Master". */
   label: string
+  /** What it reads where that is too long beside the pack's field. */
+  short?: string
   title: string
   has: (row: PatchRow<T>) => boolean
   /**
@@ -185,6 +188,8 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   onStopPreview: () => void
   /** The footer's one action, saying what it does: "Load onto Keys". */
   loadLabel: string
+  /** The same as a double-click does it, in the foot until a row is picked: "adds". */
+  loadWord?: string
   /** What the action does at more length, for its tooltip. */
   loadHint: string
   /** For the info view, what a preview of a row is: "Eight seconds of the preset playing a phrase." */
@@ -248,6 +253,9 @@ export const ROWS_A_STEP = 10
 /** How far below the view the end of what is drawn is when more rows are drawn: sixty rows ahead. */
 const DRAW_AHEAD_PX = 1200
 
+/** What a run of rows all say at their end is said by the first of them and by every so many-th, so one that says it is always in sight. */
+const SAID_AGAIN = 8
+
 /** One row with the group it is in, as the search reads it. */
 interface Entry<T extends Patch> extends Searchable {
   row: PatchRow<T>
@@ -263,32 +271,34 @@ function useSoundOffInfo(): string {
 }
 
 /**
- * A chain's effects at the end of its row, as the pedals they are on the
- * bottom bar, in the order the signal runs through them. Their names are read
- * out, stand in the tooltip and the foot, and are drawn where the pane has the
- * room; one that a search found is drawn anywhere, since it is why the row is there.
+ * What a chain is made of, at the end of its row: its first effect by name and
+ * how many more there are, or all of them in order where the pane has the
+ * room. In a search the one that was found is named, since it is why the row
+ * is there. A screen reader has all of them at any width.
  */
-function Board({ steps, board, query, testId }: { steps: readonly string[]; board: readonly string[]; query: string; testId: string }) {
+function MadeOf({ steps, query, testId }: { steps: readonly string[]; query: string; testId: string }) {
+  const found = query === '' ? -1 : steps.findIndex((step) => matchRanges(step, query).length > 0)
+  const first = <Matched text={steps[Math.max(found, 0)]} query={query} />
   return (
-    <span className="al-board" data-testid={testId} style={{ '--al-pedals': steps.length } as CSSProperties}>
-      {steps.map((step, index) => (
-        <span key={index} className="al-board__one" data-found={query !== '' && matchRanges(step, query).length > 0 ? '' : undefined}>
-          <span className="al-board__name"><Matched text={step} query={query} /></span>
-          {board[index] !== undefined && <PlateMark deviceId={board[index]} shape="effect" />}
-        </span>
-      ))}
+    <span className="al-list__aside al-row__detail" data-testid={testId}>
+      {steps.length === 1 ? first : (
+        <>
+          <span className="al-made-of__short" aria-hidden="true">{first}{` +${steps.length - 1}`}</span>
+          <span className="al-made-of__all"><Steps steps={steps} query={query} /></span>
+        </>
+      )}
     </span>
   )
 }
 
 /** A chain's effects in order, as words with the chain's arrow between two: each whole, on to another line where the row is too narrow. */
-function Steps({ steps }: { steps: readonly string[] }) {
+function Steps({ steps, query = '' }: { steps: readonly string[]; query?: string }) {
   return (
     <>
       {steps.map((step, index) => (
         <span key={index} className="al-steps__one">
           {index > 0 && <span aria-hidden="true" className="al-steps__to" />}
-          {step}
+          <Matched text={step} query={query} />
         </span>
       ))}
     </>
@@ -336,7 +346,7 @@ interface ListRowProps<T extends Patch> {
   unfolded: boolean
   /** It stands under another row that shows above it: set in a step. */
   nested: boolean
-  /** The row above says the same at its end: this one says it once it is in hand. */
+  /** The rows above say the same at their end: this one says it once it is in hand. */
   said: boolean
   draggable: boolean
   dragInfo: string | undefined
@@ -445,7 +455,8 @@ function ListRow<T extends Patch>({
           )}
         >
           <FoldMark open={unfolded} />
-          {rowsUnder}
+          <span>{rowsUnder}</span>
+          {(!said || unfolded) && <span>{rowsUnder === 1 ? 'preset' : 'presets'}</span>}
         </button>
       )}
       <button
@@ -480,6 +491,7 @@ function ListRow<T extends Patch>({
         )}
       >
         {plate && !nested && <PlateMark {...plate} className="al-row__glyph" />}
+        {board && <PlateStack deviceIds={board} className="al-row__glyph" />}
         <span className="al-row__line">
           <span className="al-row__name al-list__name">
             <Matched text={patch.name} query={filter} />
@@ -491,8 +503,8 @@ function ListRow<T extends Patch>({
           )}
           {loading ? (
             <span className="al-list__aside al-row__detail">…</span>
-          ) : steps && board ? (
-            <Board steps={steps} board={board} query={filter} testId={`${noun}-row-steps`} />
+          ) : steps && steps.length > 0 ? (
+            <MadeOf steps={steps} query={filter} testId={`${noun}-row-steps`} />
           ) : (
             aside && <span className="al-list__aside al-row__detail" data-said={said || undefined}>{aside}</span>
           )}
@@ -591,6 +603,7 @@ export default function PatchBrowser<T extends Patch>({
   madeInfo,
   footerActions,
   note,
+  loadWord = 'loads',
 }: PatchBrowserProps<T>) {
   const soundOff = useSoundOffInfo()
   const plural = things ?? `${thing}s`
@@ -843,7 +856,7 @@ export default function PatchBrowser<T extends Patch>({
   const chips: ScopeChip[] = [
     { id: 'all', label: 'All', count: counts.all, title: `Every one of the ${plural}`, empty: false },
     ...(context
-      ? [{ id: 'context' as const, label: context.label, count: counts.context, title: context.title, empty: !contextApplies, sign: context.sign, leads: context.lead !== undefined }]
+      ? [{ id: 'context' as const, label: context.label, short: context.short, count: counts.context, title: context.title, empty: !contextApplies, sign: context.sign, leads: context.lead !== undefined }]
       : []),
     { id: 'recent', label: 'Recent', count: counts.recent, title: `The ${plural} loaded lately, newest first` },
     { id: 'starred', label: 'Starred', count: counts.starred, title: `The ${plural} you gave a star` },
@@ -877,7 +890,7 @@ export default function PatchBrowser<T extends Patch>({
     },
   }
 
-  const renderRow = ({ row, group }: Entry<T>, at: number, drawnRows: readonly Entry<T>[]) => {
+  const renderRow = ({ row, group }: Entry<T>, said: boolean) => {
     const id = row.patch.id
     const key = pickKey(id)
     const playing = previewingId === id
@@ -906,7 +919,7 @@ export default function PatchBrowser<T extends Patch>({
         rowsUnder={nesting ? (under.get(id) ?? 0) : 0}
         unfolded={unfolded.has(id)}
         nested={nesting && row.under !== undefined}
-        said={at > 0 && row.detail !== undefined && drawnRows[at - 1].row.detail === row.detail}
+        said={said}
         draggable={onDragRow !== undefined}
         dragInfo={dragInfo}
         deleteInfo={deleteInfo}
@@ -914,6 +927,19 @@ export default function PatchBrowser<T extends Patch>({
         acts={acts}
       />
     )
+  }
+  // How far a row is into a run of rows that say the same at their end. The rows under an effect that is open are not of the run it stands in.
+  const renderRows = (drawnRows: readonly Entry<T>[]) => {
+    let says: string | undefined
+    let run = 0
+    return drawnRows.map((entry) => {
+      const { row } = entry
+      if (nesting && row.under !== undefined) return renderRow(entry, false)
+      const end = nesting && under.has(row.patch.id) ? 'presets' : row.detail
+      run = end !== undefined && end === says ? run + 1 : 0
+      says = end
+      return renderRow(entry, run % SAID_AGAIN !== 0)
+    })
   }
 
   return (
@@ -1000,7 +1026,7 @@ export default function PatchBrowser<T extends Patch>({
           )
         ) : flat ? (
           <ul role="list" data-testid={`${noun}-found`}>
-            {walkable.map(renderRow)}
+            {renderRows(walkable)}
           </ul>
         ) : (
           sections.map(({ group, inside, open, reached, entries }) => {
@@ -1027,7 +1053,7 @@ export default function PatchBrowser<T extends Patch>({
                       : (groupInfo ?? `One category of the factory ${plural}.`)
                   }
                 />
-                {open && <ul role="list">{entries.map(renderRow)}</ul>}
+                {open && <ul role="list">{renderRows(entries)}</ul>}
               </section>
             )
           })
@@ -1072,7 +1098,11 @@ export default function PatchBrowser<T extends Patch>({
         </p>
       )}
       {note}
-      {/* Nothing is picked, nothing is said: the list has the room. */}
+      {!picked && shown.length > 0 && (
+        <FootHint testId={`${noun}-footer-hint`} press={doublePress.props}>
+          {`A click ${previewMode && enabled ? 'plays' : 'picks'} it${enabled && canLoad ? `, a double-click ${loadWord} it` : ''}.`}
+        </FootHint>
+      )}
       {picked && (
         <ListFooter
           testId={`${noun}-footer`}

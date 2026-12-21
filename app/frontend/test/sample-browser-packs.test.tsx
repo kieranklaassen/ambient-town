@@ -224,6 +224,40 @@ describe('the Pack bar of the Factory tab', () => {
   })
 })
 
+describe('the foot of the list', () => {
+  it('says what a click does until there is a brush, or a sound that is heard', () => {
+    const hint = () => screen.queryByTestId('sample-footer-hint')?.textContent
+    const { props, rerender, container } = show({ previewMode: true })
+    expect(hint()).toBe('A click plays it. Then paint it on the field.')
+    expect(undescribedControls(container)).toEqual([])
+    rerender(<SampleBrowser {...props} previewMode={false} />)
+    expect(hint()).toBe('A click picks it. Then paint it on the field.')
+    rerender(<SampleBrowser {...props} playingSampleId={BANK[0].id} />)
+    expect(hint()).toBeUndefined()
+    rerender(<SampleBrowser {...props} brushSampleId={BANK[0].id} />)
+    expect(hint()).toBeUndefined()
+    expect(screen.getByTestId('sample-footer').textContent).toContain(BANK[0].name)
+    rerender(<SampleBrowser {...props} />)
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'no such sound' } })
+    expect(hint()).toBeUndefined()
+  })
+})
+
+describe('a sound that is on the field', () => {
+  it('has a short stroke in its colour before its name, and says what that is', () => {
+    const [painted, other] = BANK
+    show({ factorySamples: BANK, brushColours: new Map([[painted.id, 3], [other.id, 4]]), inPiece: new Set([painted.id]) })
+    const row = (item: FactorySampleItem) => rows().find((one) => one.textContent!.includes(item.name))!
+    const says = (item: FactorySampleItem) => row(item).getAttribute('data-lm-info')
+    expect(row(painted).hasAttribute('data-painted')).toBe(true)
+    expect(row(painted).querySelector('.al-row__dot')).not.toBeNull()
+    expect(says(painted)).toContain('the short stroke before its name is in the colour of its strokes there')
+    expect(row(other).hasAttribute('data-painted')).toBe(false)
+    expect(row(other).querySelector('.al-row__dot')).toBeNull()
+    expect(says(other)).not.toContain('short stroke')
+  })
+})
+
 describe('a pack’s sounds in the list', () => {
   it('are found by the name of their pack, and the foot says which pack the brush is from', () => {
     const picked = OF_ATTIC[1]

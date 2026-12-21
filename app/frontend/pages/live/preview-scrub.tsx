@@ -67,9 +67,8 @@ interface Drag {
 
 /**
  * A row of the pane's foot: a play cell, the sound's waveform painted as a
- * stroke of it would be, with the play drawn on it, and how far in the play is:
- * silent, how long the sound is. A press on the waveform puts the play there
- * and a drag carries it along, the sound following at each step.
+ * stroke of it would be, with the play drawn on it, and how far in the play is. A press on the waveform puts the
+ * play there and a drag carries it along, the sound following at each step.
  * The line and the tint move every frame, so they are drawn here and not by
  * React; the seconds change once a second, and are this leaf's own state.
  */
@@ -259,9 +258,9 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
       <output
         className="al-preview-scrub__at"
         data-testid="preview-scrub-at"
-        {...infoProps('Preview position', infoText('How long the sound is, in minutes and seconds; while it plays, how far into it the play is.', length && `${name} is ${length} long.`, held))}
+        {...infoProps('Preview position', infoText('How far into the sound the play is, in minutes and seconds.', length && `${name} is ${length} long.`, held))}
       >
-        {sounding || dragging ? positionText(whole) : length}
+        {positionText(whole)}
       </output>
     </div>
   )

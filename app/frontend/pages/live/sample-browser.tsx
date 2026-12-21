@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { AddCell, CrossMark, FoldMark, FooterNote, FooterTitle, EmptyList, GroupHeader, KindChips, ListFooter, Matched, MoreRow, NothingFound, PackLead, PlayCell, PlusMark, ProgressLine, ScopeChips, SearchRow, ShowAddProvider, StarCell, countOf, groupInReach, rowReach, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type ScopeChip } from './browser-list'
+import { AddCell, CrossMark, FoldMark, FooterNote, FooterTitle, EmptyList, FootHint, GroupHeader, KindChips, ListFooter, Matched, MoreRow, NothingFound, PackLead, PlayCell, PlusMark, ProgressLine, ScopeChips, SearchRow, ShowAddProvider, StarCell, countOf, groupInReach, rowReach, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type ScopeChip } from './browser-list'
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, kindHue, soundKindLabel } from './family-hue'
@@ -361,6 +361,9 @@ const TAG_NOUN = {
 /** What the pip after a sound's name says, in the row's info text: the mark a stroke shows its passes with. */
 export const PASS_PIP_WORDS = 'The two bars by its name: its passes can differ.'
 
+/** What the short stroke before a sound's name says. */
+const PAINTED_WORDS = 'It is on the field: the short stroke before its name is in the colour of its strokes there.'
+
 /**
  * What the stylesheet is told of a row: how deep it stands in the Local tree, set in a step for each folder it is
  * under, and the colour of its kind, which its play cell wears where it stands in the glyph's place (under a finger).
@@ -597,6 +600,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     }
     return undefined
   }, [heardId, activeList, factorySamples, madeSamples, samples, takes, localSamples])
+  const heardSec = heard && (sampleInfo.get(heard.id)?.durationSec ?? describedById.get(heard.id)?.durationSec ?? takeById.get(heard.id)?.durationSec ?? null)
   // Its wave at the foot is painted in the colour it has on the field, else in its kind's.
   const heardColour = heard === undefined ? undefined : brushColours.get(heard.id)
   const heardKind = heard === undefined ? undefined : (describedById.get(heard.id)?.kind ?? sampleInfo.get(heard.id)?.analysis?.kind)
@@ -682,6 +686,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // The dot is for the brush and for what is painted. A row only walked past
     // with the arrows was given a colour too, and keeps it, but does not show it.
     const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
+    const painted = colour !== undefined && (inPiece?.has(sample.id) ?? false)
     const { described: factory, take, kind, durationSec } = describe(sample)
     const takeInUse = take !== undefined && takesInUse.has(sample.id)
     // Why it has no audio, when it was tried and could not be read.
@@ -760,7 +765,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         data-painted={colour ? '' : undefined}
         {...(fault
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
-          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field for one stroke${laid}.`, opens, moves && PASS_PIP_WORDS, dots.length > 0 && `Its file is tagged ${tagsInShort(tagged)} on this Mac.`)))}
+          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field for one stroke${laid}.`, opens, painted && PAINTED_WORDS, moves && PASS_PIP_WORDS, dots.length > 0 && `Its file is tagged ${tagsInShort(tagged)} on this Mac.`)))}
       >
         <PlayCell tabIndex={reach} playing={playing} rendering={reading} disabled={!enabled} onClick={playAndPick} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="al-row__text">
@@ -961,7 +966,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
             </>
           )}
         </SearchRow>
-        <Choice wrap label="Browser source" className="al-sources" value={tab} onChange={setTab} options={sources.map((source) => ({ ...source, props: { 'data-neutral': '', ...source.props } }))} />
+        <Choice wrap label="Browser source" className="al-sources" value={tab} onChange={setTab} options={sources} />
         {remote ? (
           tab === 'takes' ? null : (
             <Hint className="al-head__line" data-testid="sounds-on-main" {...infoProps('Sounds', switchedOffInfo('sounds', remote.main))}>{switchedOffLine('sounds', remote.main)}</Hint>
@@ -1109,8 +1114,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         const from = soundPack === ALL_SOUND_PACKS && described?.pack ? packNames.get(described.pack) : undefined
         // What its group in the list is called: a drum loop's foot says Drums, as its header does.
         const group = tab === 'factory' ? sampleGroupOf(brush, kind) : kind
-        // How long it is stands beside its wave, under this, where the pane has one.
-        const meta = [group && SOUND_GROUP_LABELS[group], !onPlayFrom && durationSec != null && formatLength(durationSec), bpm != null && `${bpm} BPM`, from].filter(Boolean).join(' · ')
+        const meta = [group && SOUND_GROUP_LABELS[group], durationSec != null && formatLength(durationSec), bpm != null && `${bpm} BPM`, from].filter(Boolean).join(' · ')
         return (
           <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind, its length, the tempo found in it and its pack. The line under it says how it sounds, or why it cannot be read.${onLayAcross ? ' It also says when Return found no rows free across the whole piece, and so laid nothing.' : ''}`}>
             <FooterTitle name={brush.name} meta={meta} />
@@ -1119,15 +1123,20 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           </ListFooter>
         )
       })()}
+      {!brush && !heard && visible.length > 0 && (
+        <FootHint testId="sample-footer-hint" press={doublePress.props}>
+          {`A click ${previewMode && enabled ? 'plays' : 'picks'} it. Then paint it on the field.`}
+        </FootHint>
+      )}
       {/* A sound another list holds is still the one that is heard, or the brush: its wave has its name over it. */}
       {onPlayFrom && !brush && heard && (
         <ListFooter testId="sample-heard" press={doublePress.props} infoTitle={heard.id === brushSampleId ? 'Brush' : 'Heard now'} info={heard.id === brushSampleId ? 'The sound you paint with. It is in another of the lists over this one.' : 'The sound that plays. It is in another of the lists over this one.'}>
-          <FooterTitle name={heard.name} meta={heard.id === brushSampleId ? 'Brush' : 'Heard now'} />
+          <FooterTitle name={heard.name} meta={[heard.id === brushSampleId ? 'Brush' : 'Heard now', heardSec != null && formatLength(heardSec)].filter(Boolean).join(' · ')} />
         </ListFooter>
       )}
       {onPlayFrom && (
         <PreviewScrub
-          sound={heard ? { id: heard.id, name: heard.name, durationSec: sampleInfo.get(heard.id)?.durationSec ?? describedById.get(heard.id)?.durationSec ?? takeById.get(heard.id)?.durationSec ?? null, peaks: sampleInfo.get(heard.id)?.peaks ?? null } : null}
+          sound={heard ? { id: heard.id, name: heard.name, durationSec: heardSec ?? null, peaks: sampleInfo.get(heard.id)?.peaks ?? null } : null}
           playing={heard !== undefined && playingSampleId === heard.id && playingFrom.here}
           reading={heard !== undefined && readingSampleId === heard.id && !remote}
           enabled={enabled}

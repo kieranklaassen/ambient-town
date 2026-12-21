@@ -98,8 +98,7 @@ describe('the preview position at the foot of the browser', () => {
     expect(track().getAttribute('aria-valuenow')).toBe('0')
     expect(track().getAttribute('aria-valuetext')).toBe('0:00 of 2:00')
     expect(within(track()).getByTestId('preview-scrub-wave')).toBeTruthy()
-    // Silent, it says how long the sound is.
-    expect(at().textContent).toBe('2:00')
+    expect(at().textContent).toBe('0:00')
     expect(playCell().getAttribute('aria-label')).toBe('Play Rain.mp3')
   })
 
@@ -203,7 +202,7 @@ describe('the preview position at the foot of the browser', () => {
     rerender(<SampleBrowser {...props} playingSampleId={null} />)
     expect(scrub().dataset.state).toBe('idle')
     expect(head().style.transform).toBe('translateX(0%)')
-    expect(at().textContent).toBe('2:00')
+    expect(at().textContent).toBe('0:00')
   })
 
   it('is of the sound that sounds, whichever source lists it, and of the brush again after', () => {
@@ -310,7 +309,7 @@ describe('the preview position at the foot of the browser', () => {
     // Heard on the main station: the row is marked, and where its play stands is not known here.
     const { props, rerender } = show({ remote: { main: 'Studio', library: true }, playingSampleId: RAIN.id, playingFrom: { sec: 0, turn: 1, here: false } })
     expect(scrub().dataset.state).toBe('idle')
-    expect(at().textContent).toBe('2:00')
+    expect(at().textContent).toBe('0:00')
     expect(screen.getAllByTestId('sample-play').some((cell) => cell.dataset.state === 'playing')).toBe(true)
 
     // The brush heard while a stroke is painted is the audition voice's: the bar can be pressed, and plays the row from there.
@@ -329,7 +328,7 @@ describe('the preview position at the foot of the browser', () => {
     expect(text).toContain('Click or drag to put it anywhere: the sound goes on from there, and starts if it was silent.')
     expect(text).toContain('Left and Right move it 5 seconds, with Shift 1, and Home is its start.')
     expect(text).toContain('Rain.mp3 is 2:00 long.')
-    expect(resolveInfo(at())!.text).toContain('How long the sound is, in minutes and seconds; while it plays, how far into it the play is.')
+    expect(resolveInfo(at())!.text).toContain('How far into the sound the play is, in minutes and seconds.')
     expect(resolveInfo(playCell())!.title).toBe('Play')
     expect(resolveInfo(playCell())!.text).toContain('Plays Rain.mp3 from its start')
     expect(undescribedControls(view.container)).toEqual([])

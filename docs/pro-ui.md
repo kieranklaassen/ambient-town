@@ -30,8 +30,8 @@ colours come from the scheme that is picked.
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
 | Find | a field of 40 px, rows of 28; where a name and its place do not fit on one line the place is under the name, and what was typed is never cut off |
-| The info view | eight cells high whatever it says, on lines of 18 px that are whole or not there. Its first sentence is 13 px in the full ink and what follows is muted, 12 px in the paragraphs under it. The key that does the same is a small key beside the name, and a small arrow at its foot says that there is more |
-| The foot of the browser | nothing while nothing is picked, but how loud its rows are heard and whether a click plays them; then what is picked, and the wave of what is heard |
+| The info view | eight cells high whatever it says, on lines of 17 px that are whole or not there. Its first sentence stands by itself, 13 px in the full ink; what follows is under it, 12 px and muted. The key that does the same is a small key beside the name, and a small arrow at its foot says that there is more |
+| The foot of the browser | one muted line on what a click and a double-click do, until something is picked: then what that is, and the wave of what is heard. A low pane leaves the line out. Last, how loud its rows are heard and whether a click plays them |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
 | The time | minutes and seconds, as on the ruler: 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
 | Type | 13 what is read and pressed, 12 a name beside a control and a figure, 11 a hint, a unit, a count and a key, 18 a title, 22 the time |
@@ -45,7 +45,8 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | State | Look | Where |
 | --- | --- | --- |
 | Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the strip in hand, Play while the piece plays |
-| Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values; where a list of the browser looks (Factory, Made) and where a pick goes (Onto Keys); the three parts of the Visuals tab |
+| Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
+| Chosen, and it is a place | the accent's soft ground, words in `--al-on-soft` | where a list of the browser looks (Factory, Made), where a pick goes (Onto Keys), the three parts of the Visuals tab |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar, Settings |
@@ -60,13 +61,18 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 
 The accent fills nothing else. A sound's own colour is on its glyph, its
 stroke, its tab, the top of its strip and the wave of its preview. In the list
-of samples the glyph of a sound that is on the field lies on a short stroke of
-that colour, with a thin ring in a darker shade, so a pale one is seen on paper.
+of samples a sound that is on the field has a short stroke of that colour in
+its glyph's place, with a thin ring in a darker shade, so a pale one is seen on
+paper.
 
-A preset, an effect and each step of a chain have their plate in the browser's
-lists as small as a letter (`plate-mark.tsx`), in the colours the plate has at
-the bottom of the page. Its name is always said too: beside it, in the tooltip,
-in the info view, and at the foot once the row is picked.
+A preset and an effect have their plate in the browser's lists as small as a
+letter (`plate-mark.tsx`), in the colours the plate has at the bottom of the
+page, and a chain has the pedals of its effects there, one behind the other.
+What they are is always said in words too. A run of presets of one instrument
+says its name on the first and on every eighth after it, and each says it in
+hand. A chain's row names its first effect and how many more there are, and
+all of them in a browser dragged to 440 px; they are in its tooltip and in the
+info view too, and at the foot once the row is picked.
 
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
 under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, and two of

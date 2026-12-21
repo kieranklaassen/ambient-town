@@ -271,6 +271,37 @@ describe('PatchBrowser', () => {
     expect(onPreview).toHaveBeenCalledTimes(1)
   })
 
+  it('says what a click and a double-click do at the foot until a row is picked, and only what they do now', () => {
+    const hint = () => screen.queryByTestId('preset-footer-hint')?.textContent
+    const { pick, container } = setup({ previewMode: true })
+    expect(hint()).toBe('A click plays it, a double-click loads it.')
+    expect(undescribedControls(container)).toEqual([])
+    pick('felt')
+    expect(hint()).toBeUndefined()
+    cleanup()
+    setup()
+    expect(hint()).toBe('A click picks it, a double-click loads it.')
+    // With no row to press there is nothing to say of one.
+    fireEvent.change(screen.getByTestId('patch-filter'), { target: { value: 'no such preset' } })
+    expect(hint()).toBeUndefined()
+    cleanup()
+    setup({ previewMode: true, canLoad: false })
+    expect(hint()).toBe('A click plays it.')
+    cleanup()
+    setup({ previewMode: true, enabled: false })
+    expect(hint()).toBe('A click picks it.')
+  })
+
+  it('says what a run of rows have in common on the first of them and on every eighth after it, and keeps it on each for the hand', () => {
+    const names = Array.from({ length: 10 }, (_, at) => `Pad ${at}`)
+    const rows: PatchRow<Patch>[] = [...names.map((name) => ({ patch: patch(name, 'pad', name), detail: 'Ember' })), { patch: patch('other', 'pad', 'Other'), detail: 'Wavetable' }]
+    setup({ rows })
+    const details = screen.getAllByTestId('preset-row').map((item) => item.querySelector<HTMLElement>('.al-row__detail')!)
+    expect(details.map((detail) => detail.textContent)).toEqual(rows.map((row) => row.detail))
+    expect(details.map((detail) => !detail.hasAttribute('data-said'))).toEqual([true, false, false, false, false, false, false, false, true, false, true])
+    expect(look).toMatch(/\.al-row:not\(:hover, :focus-within, \.al-row--chosen\) \.al-row__detail\[data-said\] \{\s*opacity: 0;/)
+  })
+
   it('loads outright on a double-click on a row', () => {
     const { onLoad, row } = setup()
     fireEvent.doubleClick(within(row('warm')).getByTestId('preset-pick'))
@@ -526,7 +557,7 @@ describe('PatchBrowser', () => {
     expect(ids()).toEqual(['warm'])
     expect(kindCounts()).toEqual(['Pads 1', 'Keys 0'])
     const more = screen.getByTestId('preset-more')
-    expect(more.textContent).toBe('2 more in other instrumentsshow all')
+    expect(more.textContent).toBe('2 in other instrumentsshow all')
     // It is the last thing in the list.
     expect(screen.getByTestId('preset-list').lastElementChild).toBe(more)
 
@@ -535,7 +566,7 @@ describe('PatchBrowser', () => {
     expect(chipCount('context')).toBe('1')
     expect(chipCount('all')).toBe('2')
     expect(screen.getByTestId('patch-count').textContent).toBe('1 of 3')
-    expect(screen.getByTestId('preset-more').textContent).toContain('1 more in other instruments')
+    expect(screen.getByTestId('preset-more').textContent).toContain('1 in other instruments')
 
     // Show all switches to All and keeps what is typed.
     fireEvent.click(screen.getByTestId('preset-more'))
@@ -552,7 +583,7 @@ describe('PatchBrowser', () => {
     expect(ids()).toEqual([])
     expect(chipCount('context')).toBe('0')
     expect(chip('context').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('preset-more').textContent).toContain('1 more in other instruments')
+    expect(screen.getByTestId('preset-more').textContent).toContain('1 in other instruments')
   })
 
   it('dims the context chip and turns All on where the context holds nothing', () => {
@@ -1461,7 +1492,7 @@ describe('the packs in the Presets list', () => {
     )
     const own = [...PRESETS, ...packPresets()].filter((preset) => preset.instrument.deviceId === deviceId)
     expect(own.length).toBeGreaterThan(PRESETS.filter((preset) => preset.instrument.deviceId === deviceId).length)
-    expect(screen.getByTestId('preset-scope-context').textContent).toBe(`${instrumentName(deviceId)} ${own.length}`)
+    expect(screen.getByTestId('preset-scope-context').textContent).toBe(`For ${instrumentName(deviceId)} ${own.length}`)
     expect(undescribedControls(view.container)).toEqual([])
     choose(PACKS[0].id)
     expect(undescribedControls(view.container)).toEqual([])
@@ -1762,7 +1793,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     )
     const view = render(browser(deviceId))
     const chip = screen.getByTestId('preset-scope-context')
-    expect(chip.textContent).toBe(`${instrumentName(deviceId)} ${own.length}`)
+    expect(chip.textContent).toBe(`For ${instrumentName(deviceId)} ${own.length}`)
     // All is on until the chip is asked for: the list opens on every sound.
     expect(chip.getAttribute('aria-pressed')).toBe('false')
     expect(screen.getAllByTestId('preset-row')).toHaveLength(drawnAtFirst(PRESETS.length))
@@ -1774,7 +1805,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     const underKinds = [...own].sort((a, b) => kinds.indexOf(a.category) - kinds.indexOf(b.category))
     expect(screen.getAllByTestId('preset-row').map((row) => row.dataset.patchId)).toEqual(underKinds.map((preset) => preset.id))
     expect(screen.getByTestId('preset-more').textContent).toBe(
-      `${PRESETS.length - own.length} more in other instrumentsshow all`,
+      `${PRESETS.length - own.length} in other instrumentsshow all`,
     )
     expect(screen.getByTestId('preset-scope-all').textContent).toBe(`All ${PRESETS.length}`)
 
@@ -1842,11 +1873,15 @@ describe('PresetBrowser and ChainBrowser', () => {
     const steps = chainSteps(two)
     expect(steps).toHaveLength(two.effects.length)
     const row = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === two.id)!
-    // The row has them in order at its end, each as its pedal with its name to it.
-    expect(row.textContent).toBe(`${two.name}${steps.join('')}`)
-    const board = within(row).getByTestId('chain-row-steps')
-    expect([...board.children].map((one) => one.textContent)).toEqual(steps)
-    expect([...board.querySelectorAll<SVGElement>('[data-plate]')].map((mark) => mark.dataset.plate)).toEqual(two.effects.map((effect) => effect.deviceId))
+    // At its end the row says the first of them and how many more there are, and has all of them, in order, for a screen reader and a wide pane.
+    const [short, all] = within(row).getByTestId('chain-row-steps').children
+    expect(short.textContent).toBe(`${steps[0]} +${steps.length - 1}`)
+    expect(short.getAttribute('aria-hidden')).toBe('true')
+    expect([...all.children].map((one) => one.textContent)).toEqual(steps)
+    // Before the name are their pedals, one behind the other: the first is drawn last, over the rest.
+    const pedals = within(row).getByTestId('chain-pick').querySelector('.al-plate-mark')!
+    expect([...pedals.querySelectorAll<SVGElement>('[data-plate]')].map((mark) => mark.dataset.plate).reverse()).toEqual(two.effects.map((effect) => effect.deviceId))
+    expect(pedals.compareDocumentPosition(row.querySelector('.al-list__name')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // The names are in its tooltip and in the info view, in the order the sound runs through them.
     expect(within(row).getByTestId('chain-pick').title).toContain(steps.join(' > '))
     expect(resolveInfo(within(row).getByTestId('chain-pick'))!.text).toContain(`It runs through ${steps.join(', then ')}.`)
@@ -1867,8 +1902,8 @@ describe('PresetBrowser and ChainBrowser', () => {
     chains(null)
     const long = CHAINS.find((chain) => chain.effects.length > 3)!
     const row = screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === long.id)!
-    // On the row they are pedals side by side, and every row is of one height.
-    expect(within(row).getByTestId('chain-row-steps').children).toHaveLength(long.effects.length)
+    // On the row the first stands for them with how many more there are, and every row is of one height.
+    expect(within(row).getByTestId('chain-row-steps').firstChild!.textContent).toBe(`${chainSteps(long)[0]} +${long.effects.length - 1}`)
     // In the footer they are words, on as many lines as they need.
     expect(look).toMatch(/\.al-browser \.al-steps \{[^}]*flex-wrap: wrap;/)
     expect(look).toMatch(/\.al-browser \.al-row \{[^}]*min-block-size: 24px;/)
@@ -2525,7 +2560,7 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(sampleChip('context'))
     expect(sampleNames()).toEqual([first.name, third.name])
     const more = screen.getByTestId('sample-more')
-    expect(more.textContent).toBe(`${FACTORY_SAMPLE_ITEMS.length - 2} more not in this pieceshow all`)
+    expect(more.textContent).toBe(`${FACTORY_SAMPLE_ITEMS.length - 2} not in this pieceshow all`)
 
     // A search for one that is not in the piece finds nothing here, and the last row offers it.
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: second.name } })

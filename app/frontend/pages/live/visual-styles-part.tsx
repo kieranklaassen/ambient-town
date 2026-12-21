@@ -13,7 +13,7 @@ import {
   type VisualPresetWords,
 } from '@kieranklaassen/live-mix/visuals'
 
-import { CrossMark, FooterNote, GroupHeader, groupInReach, ListFooter, Matched, MoreRow, NothingFound, rowReach, SearchRow, StarCell, useDoublePress, useListKeys, type RowReach } from './browser-list'
+import { CrossMark, FootHint, FooterNote, GroupHeader, groupInReach, ListFooter, Matched, MoreRow, NothingFound, rowReach, SearchRow, StarCell, useDoublePress, useListKeys, type RowReach } from './browser-list'
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
@@ -574,7 +574,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             aria-label={tiles ? 'Show as rows' : 'Show as tiles'}
             title={tiles ? 'Show as rows' : 'Show as tiles'}
             onClick={() => control.setTiles(!tiles)}
-            className="al-cell al-head__icon"
+            className={`al-cell al-head__icon ${tiles ? 'al-cell--on' : ''}`}
             data-testid="visual-tiles"
             {...infoProps(
               'Tiles',
@@ -679,7 +679,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
           {VISUALS_FULL_NOTE}
         </p>
       )}
-      {/* Nothing is picked, nothing is said: the list has the room. */}
+      {!current && !(searching && found.length === 0) && <FootHint testId="visual-footer-hint" press={doublePress.props}>A click shows it alone, a double-click adds it.</FootHint>}
       {current && (
         <ListFooter
           testId="visual-footer"

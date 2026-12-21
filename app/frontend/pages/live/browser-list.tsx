@@ -396,6 +396,8 @@ export function scopeRows<T>({ found, scope, keyOf, starred, recent, inContext, 
 export interface ScopeChip {
   id: ListScope
   label: string
+  /** The end of the label, which says it where the whole is too long beside the pack's field. */
+  short?: string
   /** How many rows it holds for what is typed. */
   count: number
   title: string
@@ -464,8 +466,10 @@ export function ScopeChips({ chips, value, onChange, label, testId, words = fals
       data-testid={testId}
       className="al-scopes"
       data-words={words ? '' : undefined}
-      options={chips.map(({ id, label: name, count, title, empty, sign, leads }) => {
+      options={chips.map(({ id, label: name, short, count, title, empty, sign, leads }) => {
         const dead = empty ?? count === 0
+        // The start of a name too long for the row is for a screen reader alone.
+        const cut = !words && short !== undefined && name.length > SHORT_NAME && name.endsWith(short) ? name.length - short.length : 0
         return {
           value: id,
           label: (
@@ -475,7 +479,7 @@ export function ScopeChips({ chips, value, onChange, label, testId, words = fals
                   {SCOPE_SIGNS[id === 'context' ? (sign ?? 'piece') : id]}
                 </svg>
               )}
-              <span className="al-scopes__name">{name}</span>{' '}
+              <span className="al-scopes__name">{cut > 0 && <span className="sr-only">{name.slice(0, cut)}</span>}{name.slice(cut)}</span>{' '}
               <Tally className="al-scopes__count" data-testid="chip-count">
                 {count}
               </Tally>
@@ -485,7 +489,7 @@ export function ScopeChips({ chips, value, onChange, label, testId, words = fals
           props: {
             title: id === 'all' ? title : `${name}: ${countOf(count, 'row')}. ${title}`,
             'data-neutral': id === 'all' || leads ? '' : undefined,
-            'data-says': id === 'context' && name.length <= SHORT_NAME ? '' : undefined,
+            'data-says': id === 'context' && name.length - cut <= SHORT_NAME ? '' : undefined,
             'data-testid': `${testId}-${id}`,
             ...infoProps(name, infoText(/[.!?]$/.test(title) ? title : `${title}.`, scopeStateInfo(value === id, count, dead))),
           },
@@ -696,7 +700,7 @@ export function MoreRow({ count, where, onShowAll, testId }: MoreRowProps) {
         `The search found ${count} more ${where}, which the scope that is on leaves out. A press switches to All and keeps what is typed.`,
       )}
     >
-      <span className="min-w-0 truncate">{count} more {where}</span>
+      <span className="min-w-0 truncate">{count} {where}</span>
       <span className="al-row-more__does">show all</span>
     </button>
   )
@@ -719,6 +723,22 @@ export function ListFooter({
   return (
     <div className="al-list-foot" data-testid={testId} {...press} {...infoProps(infoTitle, info)}>
       {children}
+    </div>
+  )
+}
+
+interface FootHintProps {
+  /** One line: what a click on a row does, and what a double-click does. */
+  children: string
+  testId: string
+  press?: DoublePressProps
+}
+
+/** What a click does, at the foot of a list until something of it is picked: what that is then has the place. */
+export function FootHint({ children, testId, press }: FootHintProps) {
+  return (
+    <div className="al-list-foot" data-hint="" {...press} {...infoProps('Nothing picked', infoText('What you pick in the list opens here: what it is, and what can be done with it.', children))}>
+      <p className="al-list-foot__line" data-testid={testId}>{children}</p>
     </div>
   )
 }
