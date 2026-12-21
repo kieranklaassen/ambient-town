@@ -18,7 +18,7 @@ import { asAudioContext, createMockContext, type MockAudioContext } from '@kiera
 
 import { registerStandIn, standIn, standInFor } from '@/agent/testing-engine'
 import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
-import { knobLfoOf, knobLfos } from '@/audio/knob-lfo'
+import { knobLfoOf, knobLfos, setKnobLfoOp } from '@/audio/knob-lfo'
 import type { LiveEngine } from '@/audio/live-engine'
 import EffectChain from '@/pages/live/effect-picker'
 import { OtherKnobMenu, PANEL_HEIGHT } from '@/pages/live/knob-lfo-menu'
@@ -26,7 +26,7 @@ import { resetPickPrefs } from '@/pages/live/pick-prefs'
 import { inHand } from '@/pro/inner'
 
 import { undescribedControls } from './info-coverage'
-import { drawn, handSets, sliderPart } from './pro-hand'
+import { drawn, handSets, pulls, sliderPart } from './pro-hand'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -424,21 +424,100 @@ describe('The LFO panel', () => {
     expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ depth: 0.4 })
   })
 
+  /** Opens the figure of a slider with the keyboard, writes in it what is given, and shuts it with Enter. */
+  async function types(host: HTMLElement, text?: string) {
+    act(() => sliderPart(host).focus())
+    fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
+    await drawn()
+    const box = inHand(host.shadowRoot!.activeElement) as HTMLInputElement
+    const stood = box.value
+    if (text !== undefined) box.value = text
+    await act(async () => void fireEvent.keyDown(box, { key: 'Enter' }))
+    await drawn()
+    return stood
+  }
+
   it('reads a typed rate as it is written there: seconds for a cycle, or how many a second', async () => {
     const { live, id } = await opened()
     await drawn()
     const host = screen.getByTestId('knob-lfo-rate')
     // A bare figure is of the kind that stands there.
     for (const [typed, rateHz] of [['8 s', 0.125], ['5', 0.2], ['2 Hz', 2], ['5', 5]] as const) {
-      act(() => sliderPart(host).focus())
-      fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
-      await drawn()
-      const box = inHand(host.shadowRoot!.activeElement) as HTMLInputElement
-      box.value = typed
-      await act(async () => void fireEvent.keyDown(box, { key: 'Enter' }))
-      await drawn()
+      await types(host, typed)
       expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.rateHz, typed).toBeCloseTo(rateHz)
     }
+  })
+
+  it('leaves the rate as it is when its figure is opened and nothing is typed', async () => {
+    const { live, id } = await opened()
+    await drawn()
+    const host = screen.getByTestId('knob-lfo-rate')
+    // Between two figures the slider writes: `8.1 s` and `12.3 Hz` are not quite these.
+    for (const [rateHz, written] of [[0.123, '8.1 s'], [12.345, '12.3 Hz']] as const) {
+      await handSets(host, rateHz)
+      const set = knobLfoOf(live.arbiter.score, id, 'feedback')!.rateHz
+      await drawn()
+      const before = live.arbiter.score
+      expect(await types(host)).toBe(written)
+      expect(live.arbiter.score, written).toBe(before)
+      expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.rateHz).toBe(set)
+    }
+  })
+
+  it('reads a depth with the sign it is written with, and without', async () => {
+    const { live, id } = await opened()
+    await drawn()
+    const host = screen.getByTestId('knob-lfo-depth')
+    expect(await types(host, '±65%')).toBe('±15%')
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.depth).toBe(0.65)
+    await types(host, '40')
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.depth).toBe(0.4)
+    await types(host, '± 25')
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.depth).toBe(0.25)
+    // Opened and left, it is what it was.
+    const before = live.arbiter.score
+    await types(host)
+    expect(live.arbiter.score).toBe(before)
+  })
+
+  it('has the very depth it had when a drag is called off, one between two of its percents too', async () => {
+    const { live, id } = await opened()
+    act(() => void live.arbiter.apply(setKnobLfoOp(live.arbiter.score, id, 'feedback', { depth: 0.157 })!))
+    await drawn()
+    const { score } = live.arbiter
+    const host = screen.getByTestId('knob-lfo-depth')
+    act(() => pulls(host, { x: 40 }))
+    await drawn()
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.depth).not.toBe(0.157)
+    act(() => sliderPart(host).focus())
+    await act(async () => void fireEvent.keyDown(sliderPart(host), { key: 'Escape' }))
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true })
+    expect(live.arbiter.score).toEqual(score)
+  })
+
+  it('puts a slider back with Delete after a drag of it, when the panel has the keyboard', async () => {
+    const { live, id } = await opened()
+    await drawn()
+    const host = screen.getByTestId('knob-lfo-depth')
+    const drags = async () => {
+      pulls(host, { x: 40 })
+      act(() => sliderPart(host).focus())
+      fireEvent.pointerUp(sliderPart(host), { pointerId: 1, pointerType: 'mouse', isPrimary: true })
+      await drawn()
+      await drawn()
+      expect(document.activeElement).toBe(panel())
+      expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.depth).not.toBe(0.15)
+    }
+    for (const key of ['Delete', 'Backspace']) {
+      await drags()
+      await act(async () => void fireEvent.keyDown(panel(), { key }))
+      expect(knobLfoOf(live.arbiter.score, id, 'feedback')?.depth, key).toBe(0.15)
+    }
+    await drags()
+    fireEvent.keyDown(panel(), { key: 'Shift' })
+    const set = live.arbiter.score
+    await act(async () => void fireEvent.keyDown(panel(), { key: 'Delete' }))
+    expect(live.arbiter.score).toBe(set)
   })
 
   it('takes the keyboard back when a slider gives it up, so Escape still closes it', async () => {
