@@ -666,6 +666,7 @@ export default function ExportPanel({
                   value,
                   label,
                   testId: `export-fade-in-${value}`,
+                  neutral: value === 'off',
                   info: infoProps(
                     value === 'off' ? 'No fade in' : `Fade in: ${label.toLowerCase()}`,
                     settings.shape === 'loop'

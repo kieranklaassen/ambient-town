@@ -24,8 +24,8 @@ const REACH =
  */
 export default function KeyControl({ scale, onScaleChange, tuning, onTuningChange }: KeyControlProps) {
   return (
-    // Drawn as one frame of three lists while they stand together (`look/top.css`); each group goes behind More by itself.
-    <div className="al-key-control" title={`The key of the piece. ${REACH}`} data-testid="master-key">
+    // Three lists that are one frame under the pointer (`look/top.css`); each group goes behind More by itself.
+    <div className="al-key-control al-quiet-group" title={`The key of the piece. ${REACH}`} data-testid="master-key">
       <BarGroup low name="Key" className="al-gap" data-rank={TOP_BAR_RANKS.key}>
         <Dropdown
           label="Key of the piece"

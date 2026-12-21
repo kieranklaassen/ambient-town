@@ -61,40 +61,41 @@ describe('the tempo, which has no cell in the bar', () => {
     }
   })
 
-  it('still makes the loop as long as the piece is at that tempo, in seconds', () => {
+  it('still makes the loop as long as the piece is at that tempo, in minutes and seconds', () => {
     renderBar({ bpm: 96 })
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/ 40 s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:40')
     cleanup()
     renderBar()
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/ 32 s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:32')
     cleanup()
     renderBar({ bpm: 98.5 })
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/ 38.98 s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:38.98')
   })
 
   it('gives a long piece the figures its length is written with, so neither number runs out of the readout or moves the bar', () => {
     const tape = { speed: 1, held: false, locked: false, onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), answered: () => false }
     const lengthRoom = () => (screen.getByTestId('playhead-readout').lastElementChild!.lastElementChild as HTMLElement).style.minWidth
-    // 256 bars at 98 bpm are 626.94 seconds: more figures than the drift has.
+    // 256 bars at 98 bpm are ten minutes and 26.94 seconds: more figures than the drift has.
     renderBar({ bpm: 98, bars: 256, tape })
     const readout = screen.getByTestId('playhead-readout')
-    expect(readout.textContent).toBe('000.00/ 626.94 s')
+    expect(readout.textContent).toBe('0:00.00/ 10:26.94')
+    expect((readout.firstElementChild as HTMLElement).dataset.figures).toBe('00:00.00')
     expect(lengthRoom()).toBe('8ch')
     cleanup()
     // A hand on the tape puts the drift where the length was, as wide.
     renderBar({ bpm: 98, bars: 256, tape: { ...tape, held: true } })
     expect(screen.getByTestId('tape-speed').style.minWidth).toBe('8ch')
     cleanup()
-    // A short piece keeps the five the drift needs, and its seconds their five.
+    // A short piece keeps the five the drift needs, and its time the seven of a piece under ten minutes.
     renderBar({ tape })
     expect(lengthRoom()).toBe('5ch')
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/ 32 s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:32')
   })
 
-  it('says how long the loop is in seconds, and neither bars nor beats', () => {
+  it('says how long the loop is in minutes and seconds, and neither bars nor beats', () => {
     renderBar({ bpm: 96 })
     const loop = resolveInfo(screen.getByTestId('transport-loop'), document.body)
-    expect(loop?.text).toContain('reaches its end, 40 seconds in')
+    expect(loop?.text).toContain('reaches its end, at 0:40')
     expect(loop?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
   })
 

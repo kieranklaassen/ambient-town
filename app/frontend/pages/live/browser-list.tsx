@@ -301,6 +301,7 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
           title={previewMode ? 'Play on click is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Play on click is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
           className={`al-cell al-search__play ${previewMode ? 'al-cell--on' : ''}`}
           data-testid="preview-mode"
+          data-view-switch=""
           {...infoProps(
             'Play on click',
             infoText(
@@ -472,6 +473,7 @@ export function ScopeChips({ chips, value, onChange, label, testId, words = fals
           disabled: value !== id && dead,
           props: {
             title: id === 'all' ? title : `${name}: ${countOf(count, 'row')}. ${title}`,
+            'data-neutral': id === 'all' ? '' : undefined,
             'data-testid': `${testId}-${id}`,
             ...infoProps(name, infoText(/[.!?]$/.test(title) ? title : `${title}.`, scopeStateInfo(value === id, count, dead))),
           },

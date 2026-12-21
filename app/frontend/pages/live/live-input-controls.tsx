@@ -613,6 +613,7 @@ export default function LiveInputControls({
                   label: db === 0 ? 'Keep' : `−${db}`,
                   props: {
                     'data-testid': `live-input-layer-fade-${db}`,
+                    'data-neutral': db === 0 ? '' : undefined,
                     ...infoProps(
                       db === 0 ? 'Keep layers' : `Layers −${db} dB`,
                       db === 0

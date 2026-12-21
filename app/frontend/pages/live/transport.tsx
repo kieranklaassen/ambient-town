@@ -24,6 +24,7 @@ import {
   type KeepSource,
   type KeepState,
 } from './use-keep'
+import { clockText } from './time-text'
 import { TOOL_RANKS } from './tool-ranks'
 import { useValue, type ReadableValue } from './value-store'
 import type { RecordFault, RecordingState } from './use-live-recording'
@@ -236,9 +237,9 @@ export function linkInfo(link: LinkCell, bpm?: number): string {
   )
 }
 
-/** Seconds as the bar shows them: whole when they are, to two places otherwise. */
-function formatSeconds(sec: number): string {
-  return String(Math.round(sec * 100) / 100)
+/** A length as the bar shows it: minutes and seconds as the ruler writes them, and to the hundredth where it is not whole. */
+function lengthText(sec: number): string {
+  return clockText(sec, Number.isInteger(Math.round(sec * 100) / 100) ? 0 : 2)
 }
 
 /** What the pass readout says: which pass it is, and what the count is for. */
@@ -426,10 +427,10 @@ export default function Transport({
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
-  // How long the loop is: the piece's length at this tempo, in seconds.
+  // How long the loop is: the piece's length at this tempo.
   const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
   // Read by tempo the length is a count of bars.
-  const loopLabel = signature ? `${bars} ${bars === 1 ? 'bar' : 'bars'}` : `${formatSeconds(loopSec)} s`
+  const loopLabel = signature ? `${bars} ${bars === 1 ? 'bar' : 'bars'}` : lengthText(loopSec)
   // One room for the length and for the drift in its place, as wide as the longer: nothing beside it moves when a hand takes the tape.
   const loopRoom = { minWidth: `${Math.max(DRIFT_FIGURES, loopLabel.length)}ch` }
   return (
@@ -522,7 +523,7 @@ export default function Transport({
           {...infoProps(
             'Loop',
             infoText(
-              `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace on the ruler is lit while it is on. Off, the piece plays once and stops there.`,
+              `Starts the piece over each time playing reaches its end, at ${lengthText(loopSec)}: the brace on the ruler is lit while it is on. Off, the piece plays once and stops there.`,
               'With the loop brace around a part of the piece, the loop comes round on that part alone, and off, the piece plays through whole.',
               keyLine('loop.toggle'),
               'With a stroke or a part of one selected, the key puts the brace around it and switches the loop on.',
@@ -600,13 +601,13 @@ export default function Transport({
             'Playhead',
             signature
               ? 'Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after it how many bars the piece is. A click on the ruler or the open field puts the playhead there.'
-              : 'Where the playhead is, in seconds from the start of the piece, and after it how long the piece is. A click on the ruler or the open field puts the playhead there.',
+              : 'Where the playhead is, in minutes and seconds from the start of the piece, and after it how long the piece is. A click on the ruler or the open field puts the playhead there.',
           )}
         >
           {signature ? (
             <PlayheadBars playhead={playhead} bpm={bpm ?? DEFAULT_BPM} bars={bars} signature={signature} />
           ) : (
-            <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
+            <PlayheadClock playhead={playhead} loopSec={loopSec} />
           )}
           <span className="al-time__of">
             {'/ '}
@@ -639,7 +640,14 @@ export default function Transport({
         </span>
       </div>
       {keep !== undefined && (
-        <Keeping menu={menu}>
+        <Keeping
+          menu={menu}
+          longListen={
+            openWindow && (
+              <OpenWindowCell enabled={keepEnabled} tools={openWindow} plain word={!menu} rank={TOP_BAR_RANKS.longListen} />
+            )
+          }
+        >
           <KeepButton keep={keep} enabled={keepEnabled} onKeep={onKeep} worded={!menu} />
           <Dropdown
             label="Keep from"
@@ -664,9 +672,6 @@ export default function Transport({
               </option>
             ))}
           </Dropdown>
-          {openWindow && (
-            <OpenWindowCell enabled={keepEnabled} tools={openWindow} plain word={!menu} rank={TOP_BAR_RANKS.longListen} />
-          )}
         </Keeping>
       )}
       {markers && (
@@ -722,7 +727,7 @@ export default function Transport({
       {pass !== undefined && onPassChange && (
         // The one group that keeps its name wherever it stands: a count says nothing by itself.
         <BarGroup low name="Pass" className="al-gap" data-rank={TOP_BAR_RANKS.pass}>
-          <Joined>
+          <Joined className="al-quiet-group">
             <PlainAction
               onClick={() => onPassChange(pass - 1)}
               disabled={pass <= 0}
@@ -817,6 +822,7 @@ export function FollowCell({
       aria-pressed={follow !== 'off'}
       aria-label="Follow"
       data-testid="transport-follow"
+      data-view-switch=""
       data-rank={TOOL_RANKS.follow}
       data-follow={follow}
       title={followTitle(follow)}
@@ -977,22 +983,24 @@ function Frame({ name, menu, className, children }: { name: string; menu: boolea
 
 /**
  * Keep, what it keeps, and the long listen. Each goes behind More on its own, so each is a cell of the
- * row; that Keep and its picker are one control is drawn (`look/top.css`).
+ * row; that Keep and its picker are one control is drawn under the pointer (`look/top.css`).
  */
-function Keeping({ menu, children }: { menu: boolean; children: ReactNode }) {
+function Keeping({ menu, longListen, children }: { menu: boolean; longListen: ReactNode; children: ReactNode }) {
   return menu ? (
     <BarGroup low bare name="Keep" className="al-transport__loose">
       {children}
+      {longListen}
     </BarGroup>
   ) : (
     <div className="contents" role="group" aria-label="Keep">
-      {children}
+      <div className="contents al-quiet-group">{children}</div>
+      {longListen}
     </div>
   )
 }
 
-/** The playhead's seconds as the readout writes them: to the hundredth, with noughts ahead of them up to `figures`. */
-const readoutOf = (sec: number, figures = 5) => sec.toFixed(2).padStart(figures, '0')
+/** The playhead's time as the readout writes it: minutes and seconds, to the hundredth. */
+const readoutOf = (sec: number) => clockText(sec, 2)
 
 /** Writes over what an element says without making a new text node of it, and only what has changed. */
 function write(el: HTMLElement, text: string): void {
@@ -1053,16 +1061,15 @@ function Ticking({
   )
 }
 
-/** The playhead's seconds, with noughts ahead of them up to `figures`, as many as the end of the loop is written with. */
-function PlayheadSeconds({ playhead, figures }: { playhead: PlayheadStore; figures: number }) {
-  const read = useCallback(
-    (sec: number): readonly [string, string] => {
-      const text = readoutOf(sec, figures)
-      return [text.slice(0, -2), text.slice(-2)]
-    },
-    [figures],
-  )
-  return <Ticking playhead={playhead} read={read} widest={readoutOf(0, figures)} />
+/** The playhead as minutes and seconds, in a cell as wide as the end of the loop is written. */
+function PlayheadClock({ playhead, loopSec }: { playhead: PlayheadStore; loopSec: number }) {
+  return <Ticking playhead={playhead} read={clockParts} widest={readoutOf(loopSec).replace(/\d/g, '0')} />
+}
+
+/** The minutes and seconds, and the hundredths with their point. */
+function clockParts(sec: number): readonly [string, string] {
+  const text = readoutOf(sec)
+  return [text.slice(0, -3), text.slice(-3)]
 }
 
 /** How fine a place the playhead is kept to after it is put somewhere, in seconds (`use-clip-transport.ts`). */

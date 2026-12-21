@@ -159,11 +159,6 @@
   inline-size: 28px;
   block-size: 28px;
   padding: 0;
-  color: var(--pro-muted);
-}
-
-.workstation-shell.sg-grid .al-search > .al-search__play.al-cell--on {
-  color: var(--al-on-soft);
 }
 
 /*

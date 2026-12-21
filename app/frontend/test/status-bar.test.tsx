@@ -143,6 +143,14 @@ describe('StatusBar with a line from the agent', () => {
   })
 })
 
+describe('StatusBar switches', () => {
+  it('are switches of the view, which say that they are on by their ink alone; Find is a press and no switch', () => {
+    bar()
+    for (const id of ['info-toggle', 'mixer-toggle', 'perform-toggle']) expect(screen.getByTestId(id).hasAttribute('data-view-switch'), id).toBe(true)
+    expect(screen.getByTestId('find-toggle').hasAttribute('data-view-switch')).toBe(false)
+  })
+})
+
 describe('StatusBar Mix cell', () => {
   it('asks for the mix in the bottom bar, names its key, and is not lit while the mix is not on screen', () => {
     const props = bar()

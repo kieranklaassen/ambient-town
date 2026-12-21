@@ -1015,13 +1015,13 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(screen.getByTestId('playhead-bars').dataset.figures).toBe('0.0.0')
   })
 
-  it('says seconds, as it always did, with no signature handed to it', () => {
+  it('says minutes and seconds with no signature handed to it', () => {
     const { playhead, readout } = bar({ signature: undefined })
     expect(screen.queryByTestId('playhead-bars')).toBeNull()
-    expect(readout.textContent).toBe('00.00/ 32 s')
+    expect(readout.textContent).toBe('0:00.00/ 0:32')
     playhead.set(2.25)
-    expect(readout.textContent).toBe('02.25/ 32 s')
-    expect(infoOf('playhead-readout')?.text).toContain('in seconds from the start of the piece')
+    expect(readout.textContent).toBe('0:02.25/ 0:32')
+    expect(infoOf('playhead-readout')?.text).toContain('in minutes and seconds from the start of the piece')
   })
 })
 

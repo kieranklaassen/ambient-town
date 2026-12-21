@@ -137,7 +137,8 @@ export default function HeaderPanel({
     const first =
       panel?.querySelector<HTMLElement>('[data-autofocus]') ??
       panel?.querySelector<HTMLElement>('input, button:not(:disabled)')
-    first?.focus()
+    // What takes the focus may be the panel's last button (Export): the panel is read from its top all the same.
+    first?.focus({ preventScroll: true })
     return () => {
       // A press elsewhere keeps the focus it took.
       const active = document.activeElement

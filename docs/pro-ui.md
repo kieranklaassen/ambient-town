@@ -24,12 +24,13 @@ colours come from the scheme that is picked.
 | A control in a bar or a panel | 24 px high, radius 3; quiet until the pointer is on it, or an edge of 1 px where it holds a value |
 | The one main button (Export, a dialog's answer) | 28 px high, filled |
 | A joined group (the transport, the tools, a segment) | one edge round all of it, hairlines between, the chosen one filled |
+| What is seldom used in the top bar (Keep and what it keeps, Pass, the key's three lists) | no edge and no ground until the pointer or the keyboard is on it (`al-quiet-group`) |
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
-| Find | a field of 40 px, rows of 28 |
+| Find | a field of 40 px, rows of 28; where a name and its place do not fit on one line the place is under the name, and what was typed is never cut off |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
-| The time | 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
+| The time | minutes and seconds, as on the ruler: 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
 | Type | 13 what is read and pressed, 12 a name beside a control and a figure, 11 a hint, a unit, a count and a key, 18 a title, 22 the time |
 
 Nothing in the frame is under 11 px. The plates of effects and instruments,
@@ -40,13 +41,17 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 
 | State | Look | Where |
 | --- | --- | --- |
-| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the strip in hand, Loop in the transport |
-| A switch that is on | the accent's soft ground, words in `--al-on-soft` | Play on click, Info, Follow, Computer keys, Browser, Agent |
+| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the strip in hand, Play while the piece plays |
+| Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
+| A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
+| A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar, Settings |
 | Its panel is open | lifted (`--pro-raised`) | File, Export, a list's button |
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
 | Under the pointer | `--pro-quiet-over`, or a lighter edge where there is one | everything pressed |
-| Off | words in `--pro-off`, whole and not faded | everything pressed |
+| The keyboard is on it | a ring of 2 px inside its edge, in the accent; on what is filled or on, in the ink of its words and a pixel further in | everything pressed |
+| Off | words in `--pro-off`, whole and not faded; a sentence to be read is never in it | everything pressed |
+| It can be given a key or a controller | an edge in the accent and no ground, its key at the corner of the edge | everything pressed, in a map mode |
 | Something is on behind More | a dot of the accent on More | the two bars |
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
 

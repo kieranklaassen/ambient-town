@@ -78,6 +78,7 @@ export default function StatusBar({
           aria-pressed={infoView}
           className={`al-cell ${infoView ? 'al-cell--on' : ''}`}
           data-testid="info-toggle"
+          data-view-switch=""
           {...infoProps(
             'Info',
             infoText(
@@ -136,6 +137,7 @@ export default function StatusBar({
           onClick={() => onPerformShownChange(!performShown)}
           className={`al-cell al-gap al-statusbar__perform ${performShown ? 'al-cell--on' : ''}`}
           data-testid="perform-toggle"
+          data-view-switch=""
           data-performing={performing ? '' : undefined}
           {...infoProps(
             'Perform',
@@ -163,6 +165,7 @@ export default function StatusBar({
           onClick={() => onMixShownChange(!mixShown)}
           className={`al-cell ${mixShown ? 'al-cell--on' : ''}`}
           data-testid="mixer-toggle"
+          data-view-switch=""
           {...infoProps(
             'Mix',
             infoText(
