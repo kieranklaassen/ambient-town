@@ -90,7 +90,7 @@ What went is behind More at the row's end: a press lets those cells down on a
 second line over what is under the bar, and nothing moves. They stand on a
 panel that hangs from the three dots, its right edge theirs, as wide as what it
 holds. Every control is drawn once, so its test id and its mapping are the same
-wherever it stands. A press on the field that shuts More, or a panel of the top
+wherever it stands. A press on the field that shuts More, or a panel of either
 bar, does nothing else there (`app/frontend/pro/only-shuts.ts`).
 
 What never goes: in the top bar the browser's switch, the mark, File, Play,

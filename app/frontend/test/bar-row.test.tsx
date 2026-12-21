@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { infoProps } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -68,6 +69,7 @@ function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed', onFi
         <button type="button" data-rank="1" onClick={onPick} data-testid="pick" aria-haspopup={panel ? 'dialog' : undefined} aria-expanded={panel || undefined}>
           Pick
         </button>
+        <input data-rank="1" aria-label="Fade" data-testid="typed" {...infoProps('Fade', 'How long it takes to come in.')} />
         <MoreCell fold={fold} of="tools" testId="more" />
       </div>
       {panel && (
@@ -75,7 +77,7 @@ function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed', onFi
           <span data-testid="in-panel" />
         </div>
       )}
-      <div data-testid="field" data-painted-on="" onPointerDown={onField} onClick={onField} />
+      <div data-testid="field" data-painted-on="" onPointerDown={onField} onClick={onField} onContextMenu={onField} />
       <button type="button" data-testid="play" onPointerDown={onPlay} onClick={onPlay}>
         Play
       </button>
@@ -142,6 +144,21 @@ describe('a bar of one row', () => {
     expect(document.activeElement).toBe(more)
   })
 
+  it('leaves Escape to a figure being typed in it, and is shut by the next', () => {
+    laidOut(150)
+    render(<Bar />)
+    const more = screen.getByTestId('more')
+    const typed = screen.getByTestId('typed')
+    fireEvent.click(more)
+    typed.focus()
+    // It comes to the field as it was pressed: what was typed is put back there.
+    expect(fireEvent.keyDown(typed, { key: 'Escape' })).toBe(true)
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    typed.blur()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('stays open for a press inside it, and shuts for one outside', () => {
     laidOut(150)
     const picked = vi.fn()
@@ -169,6 +186,22 @@ describe('a bar of one row', () => {
     // The next press is the field's again.
     fireEvent.pointerDown(field)
     fireEvent.click(field, { detail: 1 })
+    expect(onField).toHaveBeenCalledTimes(2)
+  })
+
+  it('is shut by a right press on the field that asks for no menu there', () => {
+    laidOut(150)
+    const onField = vi.fn()
+    render(<Bar onField={onField} />)
+    const field = screen.getByTestId('field')
+    fireEvent.click(screen.getByTestId('more'))
+    fireEvent.pointerDown(field, { button: 2 })
+    // The browser's own menu is not asked for either.
+    expect(fireEvent.contextMenu(field)).toBe(false)
+    expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+    expect(onField).not.toHaveBeenCalled()
+    fireEvent.pointerDown(field, { button: 2 })
+    fireEvent.contextMenu(field)
     expect(onField).toHaveBeenCalledTimes(2)
   })
 

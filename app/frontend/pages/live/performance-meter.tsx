@@ -14,6 +14,7 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
+import { onlyShuts } from '@/pro/only-shuts'
 import { PanelHeading, PanelReading, PanelStatus } from './panel-parts'
 import { panelBlock, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
 
@@ -246,6 +247,7 @@ export default function PerformanceMeter({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null
       if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      onlyShuts(event)
       onOpenChange(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)

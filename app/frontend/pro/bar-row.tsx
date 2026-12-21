@@ -14,6 +14,7 @@
 import { infoProps } from '@kieranklaassen/live-mix/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
+import { inHand } from './inner'
 import { onlyShuts } from './only-shuts'
 
 /** The highest rank there is: `look/base.css` has a rule for each. */
@@ -21,6 +22,9 @@ export const MOST_RANKS = 14
 
 /** A cell of the row whose own panel or menu is open. */
 const OPENED = '[aria-haspopup][aria-expanded="true"]:not([data-more])'
+
+/** What a figure or a word is typed in. */
+const TYPED = 'input:is([type="text"], [type="number"], :not([type]))'
 
 /** What the row needs to be told of itself: how wide it is, how wide what stands in it is, and what is away. */
 export interface FoldableRow {
@@ -208,6 +212,9 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true, from =
     }
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || hasPanel()) return
+      // In a figure being typed it is the figure's: it puts back what was there, and the row stays.
+      const typed = inHand(document.activeElement)
+      if (typed instanceof Element && inside(document.activeElement) && typed.matches(TYPED)) return
       event.preventDefault()
       event.stopPropagation()
       setOpen(false)

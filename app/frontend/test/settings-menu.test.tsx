@@ -552,6 +552,21 @@ describe('SettingsMenu', () => {
     expect(screen.queryByTestId('settings-panel')).toBeNull()
   })
 
+  it('closes on a press on the field that lays nothing there', () => {
+    const { toggle } = setup()
+    const heard = vi.fn()
+    const field = document.createElement('div')
+    field.setAttribute('data-painted-on', '')
+    field.addEventListener('pointerdown', heard)
+    field.addEventListener('click', heard)
+    screen.getByTestId('shell').append(field)
+    fireEvent.click(toggle)
+    fireEvent.pointerDown(field)
+    fireEvent.click(field, { detail: 1 })
+    expect(screen.queryByTestId('settings-panel')).toBeNull()
+    expect(heard).not.toHaveBeenCalled()
+  })
+
   it('closes when its own cell is pressed again', () => {
     const { toggle } = setup()
     fireEvent.click(toggle)
