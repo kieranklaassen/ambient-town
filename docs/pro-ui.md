@@ -70,6 +70,7 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Chosen, and it stands for nothing done | lifted (`--al-press-chosen`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off and None in a row of values |
 | Set to its usual value | words in `--pro-muted` in a menu, and in a bar half-way from there to `--pro-text`, where it is read all day; what was changed is in `--pro-text`. By `data-usual` | the tuning, the level at 0 dB, what a menu's row is set to |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
+| A card that can be pressed | the pressed ground, as everything that is pressed, and no edge; the one in hand has the accent, the one that sounds a part of the colour of the Keys | the four chords |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Focus, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar |
 | A page of a panel, chosen from a list at its side | the pressed ground (`--al-press`), words in `--pro-text` | Settings |

@@ -3696,13 +3696,16 @@ html.al-number-dragging * {
   flex: 1 1 0;
 }
 
-/* Where the bar lies flat the names go, the three lists stand on one row and the groups close up: the controls say what they are. */
+/* Where the bar lies flat the names go and the groups close up: the controls say what they are. */
 @container play (max-height: 170px) {
   .al-play .lm-group__name,
   .al-play .lm-block-row__name {
     display: none;
   }
+}
 
+/* At the bar's least height the three lists stand on one row, and what plays is named in the sheet alone: the voice and the way in stay. */
+@container play (max-height: 130px) {
   .al-play__rows {
     flex-direction: row;
   }
@@ -3710,10 +3713,7 @@ html.al-number-dragging * {
   .al-play__rows > .lm-block-row {
     flex: 1 1 auto;
   }
-}
 
-/* At the bar's least height what plays is named in the sheet alone: the voice and the way in stay. */
-@container play (max-height: 110px) {
   .al-play .al-play__lamps {
     display: none;
   }
@@ -6443,7 +6443,7 @@ html.al-number-dragging * {
     }
   }
 
-  @container play (max-height: 110px) {
+  @container play (max-height: 130px) {
     .al-play .lm-tick::after {
       inset: -4px 0 -2px;
     }

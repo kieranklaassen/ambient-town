@@ -1964,8 +1964,15 @@
   min-block-size: 24px;
 }
 
+/* The names are as wide as the longer of them, and a list's arrow stands close to its edge: the longest scale is read whole. */
 .workstation-shell.sg-grid .al-play__rows > .lm-block-row > .lm-block-row__name {
-  flex-basis: 48px;
+  flex-basis: 36px;
+}
+
+.workstation-shell.sg-grid .al-play__rows .lm-dropdown {
+  --al-arrow-in: 6px;
+
+  padding-inline-end: 19px;
 }
 
 /* A tick's box stands on the edge of the names over it. */
@@ -1998,6 +2005,14 @@
   .workstation-shell.sg-grid .al-play {
     gap: 4px;
     padding-block: 0 4px;
+  }
+}
+
+/* With all three lists on one row the tuning is as wide as a short word, and the scale, whose names are longer, has the rest. */
+@container play (max-height: 130px) {
+  .workstation-shell.sg-grid .al-play__rows > .lm-block-row:last-child {
+    flex: none;
+    inline-size: 62px;
   }
 }
 
@@ -2643,19 +2658,25 @@
   color: var(--pro-muted);
 }
 
+/* A card is pressed, so it stands on the ground of what is pressed and has no edge, and under the pointer that ground is lighter. The frame is the card that is picked. */
 .workstation-shell.sg-grid .al-chords__loop .lm-card {
   border-radius: var(--pro-panel-radius);
+  background: var(--al-press);
 }
 
-.workstation-shell.sg-grid .al-chords__loop .lm-card:not([data-yet], [aria-pressed='true'], :hover) {
+.workstation-shell.sg-grid .al-chords__loop .lm-card:hover {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-chords__loop .lm-card:not([data-yet], [aria-pressed='true']) {
   border-color: transparent;
 }
 
-/* What sounds has a ground of the Keys' own colour, and the line along its foot says how far it is. The frame is the card that is picked. */
+/* What sounds has a ground of the Keys' own colour, and the line along its foot says how far it is. */
 .workstation-shell.sg-grid .al-chords__loop .lm-card[data-active] {
   --al-press-muted: var(--pro-text);
 
-  background: color-mix(in srgb, var(--lm-raised), var(--al-ch-keys) 16%);
+  background: color-mix(in srgb, var(--al-press), var(--al-ch-keys) 16%);
 }
 
 /* Whose notes a list sets is in full ink: the chord in hand, and under it all four. */
@@ -2706,6 +2727,54 @@
 @container lm-room (min-height: 221px) {
   .workstation-shell.sg-grid .al-chords__swaps .lm-choice__option {
     block-size: 32px;
+  }
+}
+
+/*
+  The seven chords are picked by their names, so in a narrow block a name is
+  whole before anything else is said in the row. In a low bar the dots of a
+  chord stand under it and not beside it. Where even that is not enough the
+  words before the row go: the info view says what a dot counts.
+*/
+@container lm-room (min-width: 521px) and (max-width: 700px) and (max-height: 140px) {
+  .workstation-shell.sg-grid .al-chord {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+
+@container lm-room (min-width: 521px) and (max-width: 660px) and (max-height: 140px) {
+  .workstation-shell.sg-grid .al-chords__for {
+    display: none;
+  }
+}
+
+@container lm-room (min-width: 521px) and (max-width: 600px) {
+  .workstation-shell.sg-grid .al-chords__for {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-chords__swaps {
+    gap: 6px;
+  }
+
+  .workstation-shell.sg-grid .al-chords__swaps > .al-chords__ring > .lm-choice__option {
+    padding-inline: 2px;
+  }
+
+  .workstation-shell.sg-grid .al-chords__swaps > .al-chords__any {
+    padding-inline: 6px;
+  }
+
+  /* The row under it closes up in the same way, so what its lists say is read whole too. */
+  .workstation-shell.sg-grid .al-chords__settings {
+    gap: 5px;
+  }
+
+  .workstation-shell.sg-grid .al-chords__settings .lm-dropdown {
+    --al-arrow-in: 6px;
+
+    padding-inline-end: 19px;
   }
 }
 

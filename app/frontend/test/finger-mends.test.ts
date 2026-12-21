@@ -159,13 +159,14 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   })
 
   it('shares out a flat bar between the ticks of the Play block', () => {
-    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (max-height: 110px) {'))
-    const least = play.slice(play.indexOf('@container play (max-height: 110px) {'))
+    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (max-height: 130px) {'))
+    const least = play.slice(play.indexOf('@container play (max-height: 130px) {'))
     // Between the two rows of ticks are only the lamps, which nobody presses: each row reaches 12 px over them, and 4 over what it has on its other side. 40 px each.
     expect(flat).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -12px;/)
     expect(flat).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -12px 0 -4px;/)
     expect(flat).not.toMatch(/margin|gap/)
-    // With the lamps gone the two rows stand 4 px apart.
+    // With the lamps gone the two rows stand 4 px apart: that is at the height the lamps go.
+    expect(css).toMatch(/\n@container play \(max-height: 130px\) \{(?:(?!\n\}).)*\.al-play__lamps \{\s*display: none;/s)
     expect(least).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -2px;/)
     expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -2px 0 -4px;/)
   })
