@@ -4989,9 +4989,9 @@ describe('The mix', () => {
 
 describe('A strip of the Mix as a channel of a console', () => {
   it('keeps the last word of a name whole where it is a short one, so two pitches of one sound are told apart', () => {
-    expect(nameEnd('Low drone A♭')).toBe(' A♭')
-    expect(nameEnd('Strings E♭m7')).toBe(' E♭m7')
-    expect(nameEnd('Take 12')).toBe(' 12')
+    expect(nameEnd('Low drone A♭')).toBe('A♭')
+    expect(nameEnd('Strings E♭m7')).toBe('E♭m7')
+    expect(nameEnd('Take 12')).toBe('12')
     expect(nameEnd('Hill waterfall')).toBe('')
     expect(nameEnd('Birds')).toBe('')
   })

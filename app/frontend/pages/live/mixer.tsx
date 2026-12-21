@@ -358,7 +358,7 @@ const FlatContext = createContext(false)
 
 /** The last word of a name, where it is a short one: a note, a number, what tells two sounds of one name apart. */
 export function nameEnd(name: string): string {
-  return /\S(\s+\S{1,6})$/.exec(name)?.[1] ?? ''
+  return /\S\s+(\S{1,6})$/.exec(name)?.[1] ?? ''
 }
 
 /** The name of a strip. One too long for it is cut before its last word, which stays whole. */

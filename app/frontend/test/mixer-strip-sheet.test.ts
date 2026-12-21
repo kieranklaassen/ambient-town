@@ -56,10 +56,17 @@ describe('the stylesheet of a mixer strip', () => {
     // Mute and solo then stand side by side.
     expect(step(202)).toMatch(/\.al-strip__switches \{\s*grid-template-columns: 1fr 1fr;/)
     expect(step(139)).toMatch(/\.al-strip__head \{\s*display: none;/)
-    expect(step(119)).toMatch(/\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
+    // The count of effects goes with EQ and Comp: beside the level it would read as one figure with it.
+    expect(step(119)).toMatch(/\.al-strip__count,[^{]*\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
     expect(step(119)).toContain("grid-template: 'switches chain' auto 'fader fader' auto 'name name' auto")
     expect(step(79)).toContain("grid-template: 'name switches switches' 1fr 'fader fader chain' 1fr")
     expect(step(59)).toMatch(/\.al-strip__fader,[^{]*\.al-strip__chain \{\s*display: none;/)
+  })
+
+  it('lays the lowest view out in one line: its rule weighs as much as the one for two lines before it', () => {
+    const laid = `${SHELL}.al-strip[data-flat]:not(.al-strip--side) {`
+    expect(block(laid, step(79))).toContain("'fader fader chain' 1fr")
+    expect(block(laid, step(59))).toContain("grid-template: 'name switches' 1fr /")
   })
 
   it('leaves mute, solo and the name in the lowest view, and the level with the way into the chain down to three rows', () => {
