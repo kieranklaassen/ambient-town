@@ -547,19 +547,35 @@
   white-space: nowrap;
 }
 
-/* What the list is of: one is chosen, and a switch before them sets the order. */
+/* What the list is of: one is chosen, and at the far end a tick says how it is laid out. */
 .workstation-shell.sg-grid .al-pick__chips {
   display: flex;
   flex: none;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
   padding: 8px var(--al-pick-side) 0;
 }
 
 .workstation-shell.sg-grid .al-pick__chips-end {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: 4px;
   margin-inline-start: auto;
+}
+
+/* As tall as the chips and in their type. Its word ends where the search over it does. */
+.workstation-shell.sg-grid .al-pick .al-pick-tick {
+  flex: none;
+  block-size: 22px;
+  margin-inline-end: -6px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-pick .al-pick-tick[aria-pressed='true'] {
+  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-pick-chip {
@@ -600,11 +616,6 @@
   color: inherit;
 }
 
-.workstation-shell.sg-grid .al-pick-chip--switch {
-  margin-inline-end: 6px;
-  background: var(--al-press);
-}
-
 .workstation-shell.sg-grid .al-pick-chip--on,
 .workstation-shell.sg-grid .al-pick-chip--on:hover:not(:disabled) {
   background: var(--al-accent-fill);
@@ -622,12 +633,6 @@
 
 .workstation-shell.sg-grid .al-pick-chip--on .al-pick-chip__count {
   color: inherit;
-}
-
-.workstation-shell.sg-grid .al-pick-chip--switch.al-pick-chip--on,
-.workstation-shell.sg-grid .al-pick-chip--switch.al-pick-chip--on:hover:not(:disabled) {
-  background: var(--pro-accent-soft);
-  color: var(--al-on-soft);
 }
 
 .workstation-shell.sg-grid .al-pick__body {
@@ -694,8 +699,24 @@
   outline: 0;
 }
 
-.workstation-shell.sg-grid .al-pick__list--first {
-  flex: 0 0 260px;
+/* The presets of an instrument are a list of their own in the pane beside the instruments: its rows run to the pane's edges, a row's inset short of them. */
+.workstation-shell.sg-grid .al-pick__list--in {
+  margin-block-start: 6px;
+  margin-inline: calc((var(--al-pick-side) - var(--al-over-inset)) * -1);
+  padding-block-end: 0;
+}
+
+/* What plays now, over the presets one is looking through: a line to read, between two hairlines, and not a row of the list. */
+.workstation-shell.sg-grid .al-pick__now {
+  display: flex;
+  flex: 0 0 26px;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 8px;
+  padding-inline: 4px;
+  border-block: 1px solid var(--pro-line);
+  font-size: var(--pro-label-size);
+  white-space: nowrap;
 }
 
 .workstation-shell.sg-grid .al-pick__list--alone {
@@ -720,6 +741,11 @@
   margin-inline: calc(var(--al-over-inset) * -1);
   padding-inline: calc(var(--al-over-inset) + 8px);
   background: var(--pro-raised);
+}
+
+/* In the pane a head stands on the pane. */
+.workstation-shell.sg-grid .al-pick__list--in [data-pinned-head] {
+  background: var(--pro-panel);
 }
 
 .workstation-shell.sg-grid .al-pick__row {
@@ -1211,10 +1237,6 @@
     flex-direction: column;
   }
 
-  .workstation-shell.sg-grid .al-pick__list--first {
-    flex-basis: 42%;
-  }
-
   .workstation-shell.sg-grid .al-pick__detail {
     flex: none;
     border-block-start: 1px solid var(--pro-line);
@@ -1224,6 +1246,37 @@
   .workstation-shell.sg-grid .al-pick__detail > :not(:first-child, :last-child),
   .workstation-shell.sg-grid .al-pick__does > :not(.al-pick__action) {
     display: none;
+  }
+
+  /* The instruments keep their presets beside them, under the row of families: a preset is picked there and nowhere else. */
+  .workstation-shell.sg-grid .al-pick__body--two {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / 45% minmax(0, 1fr);
+  }
+
+  /* Two columns of names in a phone's width: a row there is its name. What plays is said by the line in the pane, and a star is pressed at the pane's head and on the preset in hand. */
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__list .al-pick__beside,
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__list .al-pick__on,
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__list .al-pick-star,
+  .workstation-shell.sg-grid .al-pick__list--in .al-pick__row:not(.al-pick__row--cursor) > .al-pick-star:not(.al-pick-star--on) {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__rail {
+    grid-column: 1 / -1;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__detail {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--pro-line);
+  }
+
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__list--in {
+    display: block;
+  }
+
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__now {
+    display: flex;
   }
 
   /* A row of chips goes on sideways and does not break, and the kinds are such a row: the height is the list's. */
@@ -1908,59 +1961,6 @@
 }
 
 /*
-  ---- The agent (`agent-window.tsx`) ----
-
-  A talk to read, with what was done in it. What you asked stands on a ground
-  of its own at the right; what the agent says is the page's own text; each
-  thing it did is one quiet line with a mark before it, which opens onto what
-  was asked and what came back. The field to write in is at the foot, and Send
-  is filled once there is something to send.
-*/
-.workstation-shell.sg-grid .al-agent {
-  border: 0;
-  border-inline-start: 1px solid var(--pro-line);
-  background: var(--pro-panel);
-  color: var(--pro-text);
-  font-size: var(--pro-text-size);
-  line-height: 20px;
-}
-
-.workstation-shell.sg-grid .al-agent--over {
-  overflow: hidden;
-  border: 1px solid var(--pro-line);
-  border-radius: var(--al-over-radius);
-  background: var(--pro-raised);
-  box-shadow: var(--pro-shadow);
-}
-
-.workstation-shell.sg-grid .al-agent__head {
-  display: flex;
-  flex: 0 0 40px;
-  align-items: center;
-  gap: 2px;
-  box-sizing: border-box;
-  padding-inline: 16px 8px;
-  border-block-end: 1px solid var(--pro-line);
-  user-select: none;
-}
-
-.workstation-shell.sg-grid .al-agent__name {
-  display: flex;
-  flex: 1;
-  min-inline-size: 0;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-/* Lit while the agent can be talked to, and breathing while it works. */
-.workstation-shell.sg-grid .al-agent__lamp {
-  flex: none;
-  align-self: center;
-  inline-size: 7px;
-/*
   ---- What plays the Keys (`device-strip.tsx`) ----
 
   A window as Settings is, from the parts of a panel. The names stand down
@@ -2109,6 +2109,59 @@
   }
 }
 
+/*
+  ---- The agent (`agent-window.tsx`) ----
+
+  A talk to read, with what was done in it. What you asked stands on a ground
+  of its own at the right; what the agent says is the page's own text; each
+  thing it did is one quiet line with a mark before it, which opens onto what
+  was asked and what came back. The field to write in is at the foot, and Send
+  is filled once there is something to send.
+*/
+.workstation-shell.sg-grid .al-agent {
+  border: 0;
+  border-inline-start: 1px solid var(--pro-line);
+  background: var(--pro-panel);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  line-height: 20px;
+}
+
+.workstation-shell.sg-grid .al-agent--over {
+  overflow: hidden;
+  border: 1px solid var(--pro-line);
+  border-radius: var(--al-over-radius);
+  background: var(--pro-raised);
+  box-shadow: var(--pro-shadow);
+}
+
+.workstation-shell.sg-grid .al-agent__head {
+  display: flex;
+  flex: 0 0 40px;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  padding-inline: 16px 8px;
+  border-block-end: 1px solid var(--pro-line);
+  user-select: none;
+}
+
+.workstation-shell.sg-grid .al-agent__name {
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Lit while the agent can be talked to, and breathing while it works. */
+.workstation-shell.sg-grid .al-agent__lamp {
+  flex: none;
+  align-self: center;
+  inline-size: 7px;
   block-size: 7px;
   border-radius: 50%;
   background: var(--pro-accent);

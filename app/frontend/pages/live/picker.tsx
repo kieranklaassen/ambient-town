@@ -10,14 +10,16 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
-import { infoProps, infoText, type InfoProps } from '@kieranklaassen/live-mix/react'
+import { Tick, infoProps, infoText, type DeviceSkin, type InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
 
-// What the bottom bar's two pickers share: the panel that opens upward from
-// a cell of the bar, its search row, the chips under it, the star that leads
-// a row, and the one action at the foot. The effect picker and the instrument
-// and preset picker fill it with their own rows.
+// What the pickers of the bottom bar share: the panel that opens upward from
+// a cell of the bar, its search row, the chips under it with the tick that
+// sorts at their end, the column of kinds beside the list, a row's coloured
+// square and its star, the name at the head of the pane beside the list, and
+// at its foot the one action with the key that keeps the panel open. The
+// effect, the chain and the instrument picker fill it with their own rows.
 
 /** Where a panel sits in the window, in pixels. */
 export interface PickerPlace {
@@ -37,6 +39,9 @@ interface PickerPlaceInput {
   /** Which edge of the cell the panel lines up with. */
   align: 'start' | 'end'
 }
+
+/** How large a picker with a column of kinds, a list and a pane beside it is: the effects', the chains' and the instruments' are one size. */
+export const PICKER_SIZE = { width: 680, height: 488 } as const
 
 /** How long a panel waits for a cell that left the page before it closes. */
 const CELL_GONE_MS = 300
@@ -704,6 +709,137 @@ export function ChipRow({
       {children}
       {end && <span className="al-pick__chips-end">{end}</span>}
     </div>
+  )
+}
+
+interface SortTickProps {
+  label: string
+  on: boolean
+  onClick: () => void
+  title: string
+  testId: string
+  info: InfoProps
+}
+
+/**
+ * The switch of a chip row: a tick with its word, at the row's end. It sets
+ * how the list is laid out and hides nothing, so it has another form than the
+ * chips, which choose what is listed, and stands away from them.
+ */
+export function SortTick({ label, on, onClick, title, testId, info }: SortTickProps) {
+  return (
+    <Tick on={on} onChange={onClick} title={title} className="al-pick-tick" data-testid={testId} {...info}>
+      {label}
+    </Tick>
+  )
+}
+
+interface KindRailProps {
+  /** The column's name: Kind of effect, Family of instruments. */
+  label: string
+  /** What one of its chips stands for and what the list has rows of, for their words: kind and effects, family and instruments. */
+  one: string
+  many: string
+  /** The kinds in the order the list has them, so the one is found where the other is. `short` is a name that fits the column. */
+  kinds: readonly { id: string; label: string; short?: string; testId: string }[]
+  /** How many rows of each the search and the chips above leave. */
+  counts: ReadonlyMap<string, number>
+  /** The one the list is narrowed to. */
+  on: string | null
+  /** The kind of the row in hand. */
+  here?: string
+  onChange: (id: string | null) => void
+}
+
+/** The column beside a list: a chip for each kind it has rows of, each with how many, one of which narrows the list to itself. */
+export function KindRail({ label, one, many, kinds, counts, on, here, onChange }: KindRailProps) {
+  return (
+    <ChipRow
+      label={label}
+      upright
+      info={infoProps(
+        label,
+        `A chip for each ${one} of ${many}. One that is on narrows the list to its ${one}, and a second press lists every ${one} again. The numbers count what the search and the chips above leave of each.`,
+      )}
+    >
+      {kinds.map(({ id, label: name, short, testId }) => {
+        const count = counts.get(id) ?? 0
+        const lit = on === id
+        return (
+          <Chip
+            key={id}
+            label={short ?? name}
+            count={count}
+            on={lit}
+            disabled={count === 0 && !lit}
+            here={on === null && here === id}
+            onClick={() => onChange(lit ? null : id)}
+            title={lit ? `Only ${name} is listed. Click to list every ${one}.` : `Only ${name}`}
+            testId={testId}
+            info={infoProps(
+              name,
+              lit
+                ? `Only ${name} is listed now. A second press lists every ${one} again. The number counts the ${many} of this ${one} the search and the chips above leave.`
+                : count === 0
+                  ? `The search and the chips that are on leave none of the ${many} of this ${one}, so there is nothing to narrow the list to.`
+                  : `Narrows the list to ${name} alone. The number counts the ${many} of this ${one} the search and the chips above leave.`,
+            )}
+          />
+        )
+      })}
+    </ChipRow>
+  )
+}
+
+/** The coloured square at the head of a row: the colour of the plate the device has in the chain. One without a look of its own has a plain ground. */
+export function PlateSquare({ skin, testId }: { skin?: DeviceSkin; testId: string }) {
+  return (
+    <i
+      aria-hidden="true"
+      className="al-pick__plate"
+      style={skin ? { background: skin.plate } : undefined}
+      data-testid={testId}
+    />
+  )
+}
+
+/** The head of the pane beside a list: the name of what the cursor is on, on the colour of its plate and in the plate's ink, and its star. */
+export function PlateTitle({
+  name,
+  skin,
+  testId,
+  info,
+  star,
+}: {
+  name: string
+  /** Left out, the name stands on no plate. */
+  skin?: DeviceSkin
+  testId: string
+  info: InfoProps
+  star: ReactNode
+}) {
+  return (
+    <div className="al-pick__title">
+      <span
+        className={`min-w-0 truncate ${skin ? 'al-pick__on-plate' : ''}`}
+        style={skin ? { background: skin.plate, color: skin.ink } : undefined}
+        data-testid={testId}
+        {...info}
+      >
+        {name}
+      </span>
+      {star}
+    </div>
+  )
+}
+
+/** The line under the action: the key that does the same and leaves the panel open. */
+export function StaysOpen({ children, info }: { children: ReactNode; info: InfoProps }) {
+  return (
+    <p className="al-pick__hint" {...info}>
+      <Keycap>shift return</Keycap>
+      {children}
+    </p>
   )
 }
 

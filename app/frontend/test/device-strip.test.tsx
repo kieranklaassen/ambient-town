@@ -879,7 +879,7 @@ describe('Plug-ins in the desktop app', () => {
     registerFake(live, ctx, `native:${FAKE_SYNTH.id}`, 'Fake Synth', 'instrument')
     registerFake(live, ctx, `native:${FAKE_REVERB.id}`, 'Fake Verb', 'plugin')
     render(<Strip live={live} plugins={hostProps().plugins} />)
-    // The instrument picker lists it, and has a chip for plug-ins alone.
+    // The instrument picker lists it, and has the plug-ins as a family of their own.
     fireEvent.click(screen.getByTestId('instrument-name'))
     expect(screen.getByTestId(`instrument-native:${FAKE_SYNTH.id}`).textContent).toContain('Fake Synth')
     fireEvent.click(screen.getByTestId('sound-filter-plugins'))
