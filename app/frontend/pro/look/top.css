@@ -331,30 +331,62 @@
 
 /* ---- Keep and what it keeps, the pass, and the key: each is read as one ---- */
 
-/* They are set once and left: words and arrows at rest, and one edge round the group under the pointer or while it has the keyboard. */
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)):is(.lm-joined),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) .lm-dropdown,
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) .al-transport__keep:not([data-held='true']),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) > .lm-plain-action + .lm-plain-action {
-  border-color: transparent;
-}
-
-/* With no edge of their own the lists need less room at their sides: what that saves is the transport's place over the tools. */
+/* They are set once and left: words and arrows at rest, and each has its ground under the pointer. */
 .workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group .lm-dropdown {
-  --al-arrow-in: 6px;
+  --al-arrow-in: 5px;
 
-  padding-inline: 6px 17px;
+  padding-inline: 5px 16px;
 }
 
-/* A list as wide as its longest name has its arrow behind the name that shows: at its far side, with no edge round it, the arrow would be read with the next list. */
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group .al-key-control__scale,
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group .al-key-control__tuning {
-  --al-arrow-in: max(6px, var(--al-list) - var(--al-letters) * 1ch - 21px);
+/* A list as wide as the name it shows: the name stands behind it unseen, in the same type and with the same room at its sides. */
+.workstation-shell.sg-grid .al-topbar .al-fitted {
+  display: inline-grid;
+}
+
+.workstation-shell.sg-grid .al-topbar .al-fitted > * {
+  grid-area: 1 / 1;
+}
+
+/* The list asks for no width of its own, which would be its longest name's, and takes the one the name behind it makes. */
+.workstation-shell.sg-grid .al-topbar .al-fitted > .lm-dropdown {
+  inline-size: 0;
+  min-inline-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-topbar .al-fitted > span {
+  padding-inline: 8px 25px;
+  font-size: var(--pro-text-size);
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.workstation-shell.sg-grid .al-topbar.al-fold .al-fitted > span {
+  padding-inline: 6px 20px;
+}
+
+/* In the opened menu there is a row for them, and a finger's type is larger: there a list keeps the width of its longest name. */
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-fitted > .lm-dropdown {
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-fitted > span {
+  display: none;
+}
+
+/* What stands as it always does is said quietly: the usual tuning, what Keep keeps unless it is told otherwise, Stop with nothing to stop. */
+.workstation-shell.sg-grid .al-topbar [data-usual]:not(:hover, :focus-visible) {
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:not([data-on]) {
+  padding-inline: 8px;
   background: transparent;
   color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:not([data-on], :disabled):hover {
+  background: var(--pro-quiet-over);
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:disabled {
@@ -367,23 +399,7 @@
   box-shadow: none;
 }
 
-.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep,
-.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__source,
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__root,
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__scale,
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__tuning {
-  position: relative;
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:is(:hover, :focus-visible),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__source:is(:hover, :focus-visible),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__root:is(:hover, :focus-visible),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__scale:is(:hover, :focus-visible),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__tuning:is(:hover, :focus-visible) {
-  z-index: 1;
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold .lm-dropdown {
+.workstation-shell.sg-grid .al-topbar.al-fold .lm-dropdown:not(:hover) {
   background-color: transparent;
 }
 
@@ -391,56 +407,17 @@
   inline-size: auto;
 }
 
-.workstation-shell.sg-grid .al-topbar .al-key-control__root {
-  inline-size: 42px;
-}
-
-.workstation-shell.sg-grid .al-topbar .al-key-control__scale {
-  --al-list: 120px;
-
-  inline-size: var(--al-list);
-}
-
-.workstation-shell.sg-grid .al-topbar .al-key-control__tuning {
-  --al-list: 95px;
-
-  inline-size: var(--al-list);
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__root {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__scale {
-  margin-inline-start: -9px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='7']) .al-transport__keep {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-
+/* The word and the list are one sentence, and so are the three lists of the key: they touch, and each is seen by itself under the pointer. */
 .workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='7']) .al-transport__source {
-  margin-inline-start: -9px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
+  margin-inline-start: -11px;
 }
 
-.workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='5']) .al-key-control__scale {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control .al-fitted + .al-fitted {
+  margin-inline-start: -8px;
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='5']) .al-key-control__last {
-  margin-inline-start: -9px;
-}
-
-.workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='5']) .al-key-control__tuning {
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
+  margin-inline-start: -8px;
 }
 
 /* ---- What is pressed now and then: no edge until the pointer is on it ---- */
@@ -490,7 +467,7 @@
 
 /* Link is a tick with a list beside it: the tick is its box, and it needs no second one. */
 .workstation-shell.sg-grid .al-topbar.al-fold .al-says-itself > .lm-joined {
-  border-color: transparent;
+  background: none;
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-says-itself > .lm-joined > * + * {
@@ -510,6 +487,9 @@
 /* ---- The right end ---- */
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__meter {
+  /* An empty line and not a black bar: what is lit in it is the output. */
+  --lm-meter-track: var(--al-press-over);
+
   inline-size: 51px;
   padding: 0;
 }

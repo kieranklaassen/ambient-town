@@ -19,6 +19,7 @@ import {
   KEEP_SOURCES,
   KEEP_SOURCE_HINTS,
   KEEP_SOURCE_LABELS,
+  KEEP_SOURCE_ROWS,
   KEEP_SOURCE_SAID,
   keepLands,
   type KeepSource,
@@ -493,6 +494,8 @@ export default function Transport({
         <PlainAction
           onClick={() => onTransportChange('stopped')}
           data-testid="transport-stop"
+          // With nothing to stop it is quiet: a press still sends the playhead home.
+          data-usual={transport === 'stopped' || undefined}
           data-lead=""
           aria-label="Stop"
           title="Stop and go back to where the playhead was put (Space); again for the start"
@@ -653,18 +656,19 @@ export default function Transport({
             className="al-transport__source"
             data-rank={TOP_BAR_RANKS.keepSource}
             data-testid="transport-keep-source"
+            data-usual={keep.source === 'played' || undefined}
             title={`What Keep listens to. ${KEEP_SOURCE_HINTS[keep.source]}`}
             {...infoProps(
               'Keep from',
               infoText(
-                `What Keep listens to, ${KEEP_SOURCE_LABELS[keep.source]} now. ${KEEP_SOURCE_HINTS[keep.source]}`,
+                `What Keep listens to, ${KEEP_SOURCE_ROWS[keep.source]} now. ${KEEP_SOURCE_HINTS[keep.source]}`,
                 keep.state === 'keeping' && 'Held while a section is being kept.',
               ),
             )}
           >
             {KEEP_SOURCES.map((source) => (
               <option key={source} value={source} title={KEEP_SOURCE_HINTS[source]}>
-                {KEEP_SOURCE_LABELS[source]}
+                {KEEP_SOURCE_ROWS[source]}
               </option>
             ))}
           </Dropdown>
@@ -771,7 +775,14 @@ export default function Transport({
       )}
       {/* What keeps the piece in time with others, after where it is. The tempo has no cell: this one says what it is. */}
       {link !== undefined && (
-        <BarGroup low name="In time with" bare={menu} className="al-gap al-says-itself" data-rank={TOP_BAR_RANKS.link}>
+        <BarGroup
+          low
+          name="In time with"
+          bare={menu}
+          className="al-gap al-says-itself"
+          // Where Link cannot run nothing can be pressed here: it is the first to go behind More, with the markers.
+          data-rank={linkable ? TOP_BAR_RANKS.link : TOP_BAR_RANKS.markers}
+        >
           <Joined>
             <Tick
               on={link.status === 'on'}

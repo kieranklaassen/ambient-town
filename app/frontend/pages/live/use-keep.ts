@@ -35,6 +35,15 @@ export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
   mix: 'Mix',
 }
 
+/** The same as the list beside Keep says them, each the end of one sentence: "Keep what I played". */
+export const KEEP_SOURCE_ROWS: Record<KeepSource, string> = {
+  played: 'what I played',
+  keys: 'the keys',
+  input: 'the mic',
+  strokes: 'the strokes',
+  mix: 'the mix',
+}
+
 /** What each channel is, for the picker's hint. */
 export const KEEP_SOURCE_HINTS: Record<KeepSource, string> = {
   played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own. A voice that plays the Keys is kept as the notes it played, and not as the microphone beside them, unless Sing is told to keep the voice too.',

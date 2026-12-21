@@ -172,6 +172,26 @@
   padding-inline: 8px;
 }
 
+/* The tool in hand is the one filled thing of the row: how tall the stroke is stands lifted. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on:is(:hover, :active):not(:disabled) {
+  background: var(--al-press-chosen);
+  color: var(--pro-text);
+}
+
+/* Muted is orange, here as on a strip. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-mute.al-cell--on,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-mute.al-cell--on:is(:hover, :active):not(:disabled) {
+  background: var(--pro-mute-fill);
+  color: var(--pro-on-mute);
+}
+
+/* A value nobody has touched is quiet: what is in full ink was set. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-dropdown[data-usual]:not(:hover, :focus-visible),
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-named[data-usual] .al-field:not(:hover, :focus) {
+  color: var(--pro-muted);
+}
+
 /* ---- The tools ---- */
 
 .workstation-shell.sg-grid .al-toolbar .al-tools {
@@ -366,15 +386,18 @@
   text-overflow: ellipsis;
 }
 
-.workstation-shell.sg-grid .al-in-hand__dot {
-  inline-size: 10px;
-  block-size: 10px;
-  border-radius: 50%;
+/* A stroke of the field, small: its colour, and the mark of its kind in it in the ink that reads there. */
+.workstation-shell.sg-grid .al-in-hand__stroke {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 16px;
+  border-radius: 8px;
 }
 
-/* The dot has the stroke's colour, and the sound's mark says its kind beside it without one of its own. */
-.workstation-shell.sg-grid .al-in-hand .lm-sound-icon {
-  color: var(--pro-muted);
+.workstation-shell.sg-grid .al-in-hand__stroke > .lm-sound-icon {
+  color: inherit;
 }
 
 .workstation-shell.sg-grid .al-in-hand__none {

@@ -328,6 +328,7 @@ function FadeField({
     <label
       className={`al-named ${shown ? "al-named--and" : ""}`}
       data-rank={TOOL_RANKS.fades}
+      data-usual={valueSec === 0 || undefined}
       title={`${label} length of the selected stroke, in seconds`}
       {...infoProps(
         label,
@@ -397,6 +398,7 @@ function LevelField({ gainDb, onChange, typing }: LevelFieldProps) {
     <label
       className="al-named"
       data-rank={TOOL_RANKS.level}
+      data-usual={gainDb === 0 || undefined}
       title={`Level of the selected stroke, in dB, ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. The mixer sets the level of the whole sound.`}
       {...infoProps(
         "Level",
@@ -743,23 +745,30 @@ interface SoundNameProps {
   kind: SoundKind | null;
 }
 
-/** A sound as it is known on the field and in the browser: the dot of its strokes' colour, the glyph of its kind, and its name. */
+/** A sound as it is known on the field: a small stroke in the colour of its strokes with the glyph of its kind in it, and its name. */
 function SoundName({ name, sampleId, colour, kind }: SoundNameProps) {
+  const glyph = kind && (
+    <SoundIcon
+      kind={kind}
+      label={soundKindLabel(kind, sampleId)}
+      className={familyHueClass(sampleId)}
+    />
+  );
   return (
     <>
-      {colour !== null && (
+      {colour === null ? (
+        glyph
+      ) : (
         <span
           aria-hidden="true"
-          className="al-in-hand__dot"
-          style={{ background: `var(--lm-brush-${colour})` }}
-        />
-      )}
-      {kind && (
-        <SoundIcon
-          kind={kind}
-          label={soundKindLabel(kind, sampleId)}
-          className={familyHueClass(sampleId)}
-        />
+          className="al-in-hand__stroke"
+          style={{
+            background: `var(--lm-brush-${colour})`,
+            color: `var(--pro-on-clip-${colour})`,
+          }}
+        >
+          {glyph}
+        </span>
       )}
       <span className="al-in-hand__name">{name}</span>
     </>
@@ -821,6 +830,7 @@ function VibeField({ vibe, onChange, onGrab }: VibeFieldProps) {
         value={picked.id}
         onChange={(event) => onChange({ id: event.target.value })}
         className="al-piece__vibe"
+        data-usual={clean || undefined}
         title={`The vibe of the whole piece: the room strokes further back are sent into, and what the mix is put on after the reverb. ${picked.name}: ${picked.text}`}
         data-testid="vibe-select"
         {...infoProps("Vibe", vibeInfo(picked))}
@@ -1149,7 +1159,7 @@ export default function PaintToolbar({
       {...infoProps(
         "Brush",
         brushName
-          ? "The sample the Paint tool lays down. The dot is the colour its strokes have on the field. Picking another sample in the browser changes the brush."
+          ? "The sample the Paint tool lays down. The small stroke before its name has the colour its strokes have on the field. Picking another sample in the browser changes the brush."
           : "No sample is picked as the brush, so the Paint tool has nothing to lay down. Picking a sample in the browser makes it the brush and switches to the Paint tool.",
       )}
     >
@@ -1477,7 +1487,7 @@ export default function PaintToolbar({
           aria-pressed={selected.muted}
           onClick={onMuteSelected}
           title={`Mute the selected stroke (${shortcutLabel("stroke.mute")})`}
-          className={`al-cell ${selected.muted ? "al-cell--on" : ""}`}
+          className={`al-cell al-mute ${selected.muted ? "al-cell--on" : ""}`}
           data-rank={TOOL_RANKS.mute}
           {...infoProps(
             "Mute",

@@ -701,12 +701,13 @@ describe('PaintToolbar selection', () => {
     expect(screen.queryByTestId('depth-field')).toBeNull()
   })
 
-  it('shows the picked stroke as the field and the browser do: the dot of its colour, the glyph of its kind, its name', () => {
+  it('shows the picked stroke as the field and the browser do: a small stroke of its colour with the glyph of its kind in it, its name', () => {
     const drone = FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) !== undefined)!
     toolbar({ selected: stroke({ name: 'Organ drone C', sampleId: drone.id }), selectedLook: { colour: 3, kind: 'beat' } })
-    const [dot, glyph, name] = [...screen.getByTestId('stroke-name').children]
-    expect((dot as HTMLElement).style.background).toBe('var(--lm-brush-3)')
-    expect(dot.getAttribute('aria-hidden')).toBe('true')
+    const [small, name] = [...screen.getByTestId('stroke-name').children]
+    expect((small as HTMLElement).style.background).toBe('var(--lm-brush-3)')
+    expect(small.getAttribute('aria-hidden')).toBe('true')
+    const glyph = small.firstElementChild!
     expect(glyph.classList.contains('lm-sound-icon--beat')).toBe(true)
     expect(glyph.classList.contains(`al-family--${soundFamily(drone.id)}`)).toBe(true)
     expect(name.textContent).toBe('Organ drone C')
