@@ -71,6 +71,7 @@ interface DragState {
 
 export function MarkerLane({
   list,
+  pxPerSec,
   selectedId,
   renamingId,
   onAdd,
@@ -81,7 +82,10 @@ export function MarkerLane({
   onMoveStart,
   onMoveEnd,
   onRename,
-}: TimelineMarkers) {
+}: TimelineMarkers & {
+  /** How far a second is drawn: how much of its name a marker has room for. Not known, all of it. */
+  pxPerSec?: number
+}) {
   const laneRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
 
@@ -182,6 +186,7 @@ export function MarkerLane({
         const left = `${(marker.sec / LOOP_LENGTH_SEC) * 100}%`
         // Its name ends where the next one stands, or where the loop does.
         const next = list[index + 1] as Marker | undefined
+        const roomPx = pxPerSec ? ((next?.sec ?? LOOP_LENGTH_SEC) - marker.sec) * pxPerSec : undefined
         const place = {
           '--al-marker-at': left,
           ...(next && { '--al-marker-next': `${(next.sec / LOOP_LENGTH_SEC) * 100}%` }),
@@ -236,7 +241,7 @@ export function MarkerLane({
               ),
             )}
           >
-            <span className="al-marker__flag">{markerLabel(marker, number)}</span>
+            <span className="al-marker__flag">{markerLabel(marker, number, roomPx)}</span>
           </button>
         )
       })}

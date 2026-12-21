@@ -383,6 +383,9 @@ describe('PaintToolbar, what goes behind More', () => {
     toolbar({ age: 2 })
     expect(lit()).toBe(String(TOOL_RANKS.age))
     cleanup()
+    toolbar({ vibe: { id: 'tape', amount: 0.5 } })
+    expect(lit()).toBe(String(TOOL_RANKS.vibe))
+    cleanup()
     toolbar({ selected: stroke({ muted: true, reversed: true }), onChordsSelected: vi.fn(), selectedChords: 'held on F' })
     expect(lit()?.split(' ').sort()).toEqual([TOOL_RANKS.mute, TOOL_RANKS.reverse, TOOL_RANKS.chords].map(String).sort())
     cleanup()
@@ -391,7 +394,7 @@ describe('PaintToolbar, what goes behind More', () => {
     expect(lit()).toBeUndefined()
     // Each of them has its rule in the sheet, or the dot would not be drawn.
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
-    for (const one of [TOOL_RANKS.mute, TOOL_RANKS.reverse, TOOL_RANKS.chords, TOOL_RANKS.repeats, TOOL_RANKS.age]) {
+    for (const one of [TOOL_RANKS.mute, TOOL_RANKS.reverse, TOOL_RANKS.chords, TOOL_RANKS.repeats, TOOL_RANKS.age, TOOL_RANKS.vibe]) {
       expect(css, String(one)).toContain(`[data-away~='${one}'][data-lit~='${one}'] > .al-more::after`)
     }
   })

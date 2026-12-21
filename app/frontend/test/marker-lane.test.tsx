@@ -85,6 +85,24 @@ describe('the marker lane', () => {
     expect(screen.getByTestId('marker-2').style.getPropertyValue('--al-marker-next')).toBe('')
   })
 
+  it('writes as much of a name as there is room for before the next marker, and says the whole of it', () => {
+    const calls = handlers()
+    const close = [{ id: 'a', sec: 4, name: 'Opening' }, { id: 'b', sec: 6, name: 'Bridge' }, { id: 'c', sec: 6.5, name: '' }]
+    const at = (pxPerSec: number) => {
+      const view = render(<MarkerLane list={close} selectedId={null} renamingId={null} atPlayhead={null} {...calls} pxPerSec={pxPerSec} />)
+      const said = [1, 2, 3].map((number) => screen.getByTestId(`marker-${number}`).textContent)
+      expect(screen.getByTestId('marker-2').getAttribute('aria-label')).toBe('Marker 2, Bridge')
+      view.unmount()
+      return said
+    }
+    expect(at(100)).toEqual(['Opening', 'Bridge', '3'])
+    expect(at(40)).toEqual(['Opening', '2', '3'])
+    expect(at(20)).toEqual(['1', '', '3'])
+    expect(at(10)).toEqual(['1', '', '3'])
+    // Before the field is measured nothing is known of the room.
+    expect(at(0)).toEqual(['Opening', 'Bridge', '3'])
+  })
+
   it('says in the info view what every marker, the lane and the name field are', () => {
     const { view } = lane({ selectedId: 'b' })
     expect(undescribedControls(view.container)).toEqual([])

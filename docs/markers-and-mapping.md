@@ -11,7 +11,8 @@ playhead to a place.
 
 A marker is a place on the timeline to send the playhead to. Markers stand in
 a lane of their own between the ruler and the field (`marker-lane.tsx`), each
-a small flag with its number or its name, and a faint line down the field.
+a small flag with its number or its name, and a faint line down the field. A
+name with no room before the next marker gives way to the number.
 
 | To | Do |
 |---|---|

@@ -3370,7 +3370,7 @@ export default function Timeline({
                   )}
                 />
               )}
-              {markers && !focus && <MarkerLane {...markers} />}
+              {markers && !focus && <MarkerLane {...markers} pxPerSec={pxPerSec} />}
               {visuals?.control.sectionShown && !focus && <VisualLane control={visuals.control} snapBeat={visuals.snapBeat} />}
               <div
                 ref={roomRef}

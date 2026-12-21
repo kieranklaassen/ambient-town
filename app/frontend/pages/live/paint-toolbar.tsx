@@ -1061,6 +1061,7 @@ export default function PaintToolbar({
               realign.value !== "off" &&
               TOOL_RANKS.repeats,
             age > 0 && TOOL_RANKS.age,
+            vibe.id !== CLEAN_VIBE && TOOL_RANKS.vibe,
           ]
         : []
     )

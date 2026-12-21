@@ -215,6 +215,7 @@
   margin-inline: -6px;
   color: var(--pro-accent);
   font-size: var(--pro-text-size);
+  line-height: normal;
   white-space: nowrap;
 }
 
@@ -346,6 +347,7 @@
   color: var(--pro-text);
   font-size: var(--pro-text-size);
   font-weight: 500;
+  line-height: normal;
   white-space: nowrap;
 }
 
@@ -418,6 +420,7 @@
   color: var(--pro-accent);
   font-size: var(--pro-text-size);
   font-weight: 500;
+  line-height: normal;
   white-space: nowrap;
 }
 
@@ -459,6 +462,7 @@
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='4'][data-lit~='4'] > .al-more::after,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='5'][data-lit~='5'] > .al-more::after,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='6'][data-lit~='6'] > .al-more::after,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='8'][data-lit~='8'] > .al-more::after,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='10'][data-lit~='10'] > .al-more::after {
   position: absolute;
   inset-block-start: 4px;
@@ -829,8 +833,8 @@
   inset-block: 0;
   display: flex;
   align-items: flex-start;
-  /* A name ends where the next marker stands, or where the loop does, with the dots a cut name has. By the loop's end it is never narrower than a number. */
-  max-inline-size: min(120px, max(20px, 100% - var(--al-marker-at, 0%)), var(--al-marker-next, 200%) - var(--al-marker-at, 0%));
+  /* A name ends where the next marker stands, or where the loop does, with the dots a cut name has. Where not even a letter has room `markerLabel` gives less. */
+  max-inline-size: min(120px, var(--al-marker-next, 100%) - var(--al-marker-at, 0%));
   padding: 1px 0 0;
   border: 0;
   border-inline-start: 1px solid var(--pro-muted);
@@ -971,6 +975,16 @@
   .workstation-shell.sg-grid .lm-stroke__tag {
     margin-inline-start: -5px;
   }
+
+  /* On a short one it is as long as the ends of the stroke let it be, before a letter is cut. */
+  @container stroke (max-width: 108px) and (max-height: 57px) {
+    .workstation-shell.sg-grid .lm-stroke__tag {
+      left: 3px !important;
+      inset-inline-end: max(3px, var(--al-grip-room, 0px));
+      margin-inline-start: 0;
+      padding-inline: 4px;
+    }
+  }
 }
 
 /* The word of a line is there whole or not at all (the kit wraps what does not fit out of sight), so both are one height. */
@@ -1013,6 +1027,10 @@
   .workstation-shell.sg-grid .lm-stroke__name {
     margin-block: -2.5px -0.5px;
     padding-block: 3px;
+  }
+
+  .workstation-shell.sg-grid .lm-stroke__meta {
+    translate: 0 -1px;
   }
 
   .workstation-shell.sg-grid .lm-stroke__tag .lm-sound-icon {
@@ -1291,7 +1309,7 @@
 /* A phone draws the page larger, and its field has two lines of this. */
 @container empty (width < 340px) {
   .workstation-shell.sg-grid .al-invite {
-    font-size: clamp(16px, 6.6cqi, 19px);
+    font-size: clamp(16px, 7.4cqi, 24px);
     line-height: 1.3;
   }
 }
