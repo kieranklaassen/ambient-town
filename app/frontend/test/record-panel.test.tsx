@@ -7,8 +7,8 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FINGER, resolveInfo } from '@kieranklaassen/live-mix/react'
 
@@ -102,6 +102,8 @@ describe('the Record panel', () => {
     const hits = panel(tools({ mode: 'hits' }))
     expect(screen.getByTestId('sing-plays').textContent).toContain('Slices of your voice, on the grid')
     expect(text('sing-snap')).toContain('grid')
+    // What a step is stands on one line beside the choices.
+    expect(screen.getByText(/^Moves to a step of \d/)).toBeTruthy()
     // In Hits the snap is the finest grid, lit while that is the one.
     expect(screen.getByTestId('sing-snap').getAttribute('aria-pressed')).toBe('true')
     // The voice is what Hits is made of: there is nothing more to keep of it.
@@ -477,45 +479,148 @@ describe('the Record panel on a tight page', () => {
     expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(true)
   })
 
-  it('has its full width there once a way is gone into, and comes into view whole', () => {
-    const scrolled: Element[] = []
-    const { scrollIntoView } = HTMLElement.prototype
-    HTMLElement.prototype.scrollIntoView = function () {
-      scrolled.push(this)
-    }
-    // jsdom lays nothing out: a bar 800 px wide, and the panel under its far edge.
-    const rects = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return this.dataset.testid === 'device-record' ? new DOMRect(600, 0, 380, 200) : new DOMRect(0, 0, 800, 200)
-    })
-    try {
-      window.matchMedia = ((query: string) => ({
-        matches: query === `(max-width: ${RECORD_TIGHT_UNDER_PX - 1}px)`,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      })) as unknown as typeof window.matchMedia
-      const bar = (inside: boolean, tightUnder?: number) => (
-        <div data-testid="device-chain">
-          <RecordPanel enabled instrument="Glass Pad" tightUnder={tightUnder} record={recordTools('grains', { inside })} />
-        </div>
+  describe('in a bar with no room for a way beside the input', () => {
+    // jsdom lays nothing out, so this does: a bar, Input at the chain's start, the panel after it and what comes after that.
+    const INPUT_PX = { tall: 380, low: 572 }
+    const AFTER_PX = 160
+    let room = 888
+    let input = INPUT_PX.low
+    let sized: (() => void)[] = []
+    const tellSize = () => act(() => sized.forEach((tell) => tell()))
+
+    beforeEach(() => {
+      room = 888
+      input = INPUT_PX.low
+      sized = []
+      window.matchMedia = (() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private readonly told: () => void) {}
+          observe(element: HTMLElement) {
+            if (element.dataset.testid === 'device-chain') sized.push(this.told)
+          }
+          disconnect() {
+            sized = sized.filter((tell) => tell !== this.told)
+          }
+        },
       )
-      const { rerender } = render(bar(false))
-      expect(scrolled).toEqual([])
-      rerender(bar(true))
-      const panel = screen.getByTestId('device-record')
-      expect(panel.style.width).toBe(`${RECORD_PANEL_PX}px`)
+      const isBar = (element: Element) => (element as HTMLElement).dataset.testid === 'device-chain'
+      const panelPx = () => parseFloat(screen.queryByTestId('device-record')?.style.width ?? '0')
+      const needs = () => Math.max(room, input + panelPx() + AFTER_PX)
+      const at = new WeakMap<Element, number>()
+      const scrolled = (element: Element) => Math.min(at.get(element) ?? 0, needs() - room)
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+        return isBar(this) ? room : 0
+      })
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+        return isBar(this) ? needs() : 0
+      })
+      vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) {
+        return isBar(this) ? scrolled(this) : 0
+      })
+      vi.spyOn(Element.prototype, 'scrollLeft', 'set').mockImplementation(function (this: Element, to: number) {
+        at.set(this, Math.max(0, Math.min(to, needs() - room)))
+      })
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        if (isBar(this)) return new DOMRect(0, 0, room, 200)
+        return new DOMRect(input - (screen.queryByTestId('device-chain')?.scrollLeft ?? 0), 0, panelPx(), 200)
+      })
+      Element.prototype.scrollIntoView = function (this: Element) {
+        const bar = screen.getByTestId('device-chain')
+        const { left, right } = this.getBoundingClientRect()
+        bar.scrollLeft += right > room ? right - room : Math.min(left, 0)
+      }
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    })
+
+    const chain = (inside: boolean, tightUnder = 1552) => (
+      <div data-testid="device-chain">
+        <RecordPanel enabled instrument="Glass Pad" tightUnder={tightUnder} record={recordTools('grains', { inside })} />
+      </div>
+    )
+    /** The bar with the Mic's chain in it, or with none while the Mix shows. */
+    const tab = (mic: boolean) => <div data-testid="device-chain">{mic && <RecordPanel enabled instrument="Glass Pad" tightUnder={1552} record={recordTools('grains')} />}</div>
+    const bar = () => screen.getByTestId('device-chain')
+    /** How far the bar goes for the whole of a way beside the low input. */
+    const WHOLE = INPUT_PX.low + RECORD_PANEL_PX - 888
+
+    it('has its full width once it is gone into and comes into view whole, and the bar goes back with Record', () => {
+      const { rerender } = render(chain(false))
+      tellSize()
+      expect(bar().scrollLeft).toBe(0)
+      rerender(chain(true))
+      expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_PX}px`)
       expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(false)
-      expect(scrolled).toEqual([panel])
-      // Lower, the bar has a wider Input before it, which moves the panel along.
-      rerender(bar(true, 1552))
-      expect(scrolled).toEqual([panel, panel])
-      // Its list is no wider than it was, and is let be.
-      rerender(bar(false, 1552))
-      rerender(bar(false, 1360))
-      expect(scrolled).toEqual([panel, panel])
-    } finally {
-      rects.mockRestore()
-      HTMLElement.prototype.scrollIntoView = scrollIntoView
-    }
+      expect(bar().scrollLeft).toBe(WHOLE)
+      rerender(chain(false))
+      expect(bar().scrollLeft).toBe(0)
+    })
+
+    it('follows Input as that gets wider and narrower beside it with the height of the bar', () => {
+      input = INPUT_PX.tall
+      const { rerender } = render(chain(false, 1360))
+      rerender(chain(true, 1360))
+      expect(bar().scrollLeft).toBe(0)
+      input = INPUT_PX.low
+      rerender(chain(true, 1552))
+      expect(bar().scrollLeft).toBe(WHOLE)
+      input = INPUT_PX.tall
+      rerender(chain(true, 1360))
+      expect(bar().scrollLeft).toBe(0)
+    })
+
+    it('leaves the bar where a hand has moved it', () => {
+      const { rerender } = render(chain(false))
+      rerender(chain(true))
+      bar().scrollLeft = 20
+      tellSize()
+      expect(bar().scrollLeft).toBe(20)
+      rerender(chain(false))
+      expect(bar().scrollLeft).toBe(20)
+    })
+
+    it('is whole as the Mic comes up with a way open, and the bar still goes back with Record', () => {
+      const { rerender } = render(tab(true))
+      tellSize()
+      expect(bar().scrollLeft).toBe(WHOLE)
+      rerender(tab(false))
+      rerender(tab(true))
+      tellSize()
+      expect(bar().scrollLeft).toBe(WHOLE)
+      fireEvent.click(screen.getByTestId('record-back'))
+      rerender(chain(false))
+      expect(bar().scrollLeft).toBe(0)
+    })
+
+    it('leaves the bar at an effect that was brought into view as the Mic came up', () => {
+      render(tab(true))
+      bar().scrollLeft = 200
+      tellSize()
+      expect(bar().scrollLeft).toBe(200)
+    })
+
+    it('stays whole as the bar gets narrower and wider, and comes up whole as the bar is unfolded', () => {
+      const { rerender } = render(chain(false))
+      rerender(chain(true))
+      tellSize()
+      room = 788
+      tellSize()
+      expect(bar().scrollLeft).toBe(WHOLE + 100)
+      room = 888
+      tellSize()
+      expect(bar().scrollLeft).toBe(WHOLE)
+      room = 0
+      tellSize()
+      room = 888
+      bar().scrollLeft = 0
+      tellSize()
+      expect(bar().scrollLeft).toBe(WHOLE)
+    })
   })
 
   it('stays narrow with a way open in a narrow bar', () => {

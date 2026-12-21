@@ -706,7 +706,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               />
             </Row>
             {hits ? (
-              <Row name="Hits" hint={hitGrid > 0 ? `Each hit moves to a step, ${secondsShort(hitStep)} apart` : 'Hits stay where they fell'}>
+              <Row name="Hits" hint={hitGrid > 0 ? `Moves to a step of ${secondsShort(hitStep)}` : 'Hits stay where they fell'}>
                 <Choice
                   label="The grid a kept hit moves to"
                   value={hitGrid}
