@@ -136,7 +136,8 @@ describe('the stylesheet, for a phone', () => {
   })
 
   it('holds the list and what stands under it only when the page says so, by what it tells them', () => {
-    const held = block(`${DRAWER}[${HELD_ATTR}] > .al-list,\n${DRAWER}[${HELD_ATTR}] > .al-list ~ :is(p, div)`)
+    const list = `${DRAWER}[${HELD_ATTR}] > .al-list`
+    const held = block(`${list},\n${list} ~ p,\n${list} ~ div`)
     expect(held).toMatch(/position:\s*sticky/)
     expect(held).toContain(`inset-block-end: var(${HELD_VAR}, auto)`)
   })
