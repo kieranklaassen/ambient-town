@@ -341,7 +341,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
               {parts.can.length} {parts.can.length === 1 ? 'way fits' : 'ways fit'}
               {lent > 0 && <span className="al-ways__lent">{` with ${LENT_COUNT[lent] ?? lent} lent ${lent === 1 ? 'note' : 'notes'}`}</span>}
             </span>
-            <span className="al-ways__part-count">passes</span>
+            <span>passes</span>
           </span>
         )}
         <div ref={list} className="al-ways__list" onPointerLeave={() => point(null)} data-testid="randomize-way-list">

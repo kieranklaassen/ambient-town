@@ -47,7 +47,6 @@ export default function KeyControl({ scale, onScaleChange, tuning, onTuningChang
             label="Key of the piece"
             value={scale.root}
             onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
-            className="al-key-control__root"
             data-testid="master-key-root"
             {...infoProps('Key', `The note the piece is in. ${REACH}`)}
           >
@@ -63,7 +62,6 @@ export default function KeyControl({ scale, onScaleChange, tuning, onTuningChang
             label="Scale of the piece"
             value={scale.scale}
             onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
-            className="al-key-control__scale"
             data-testid="master-key-scale"
             {...infoProps('Scale', `The scale of the key. ${REACH}`)}
           >
@@ -81,7 +79,6 @@ export default function KeyControl({ scale, onScaleChange, tuning, onTuningChang
             label="Tuning of the piece"
             value={tuning}
             onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
-            className="al-key-control__tuning"
             // The usual tuning is said quietly; any other is something this piece has.
             data-usual={tuning === 'equal' || undefined}
             data-testid="master-key-tuning"

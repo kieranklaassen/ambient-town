@@ -1924,8 +1924,11 @@
 
 .workstation-shell.sg-grid .al-play,
 .workstation-shell.sg-grid .al-randomize {
-  gap: 14px;
   padding: 2px 12px 10px;
+}
+
+.workstation-shell.sg-grid .al-play {
+  gap: 14px;
 }
 
 .workstation-shell.sg-grid .al-chain .lm-group {

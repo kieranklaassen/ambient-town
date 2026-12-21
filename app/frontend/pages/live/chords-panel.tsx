@@ -18,6 +18,7 @@ import {
   type ChordSetup,
 } from '@/audio/chords'
 import type { ScaleLock } from '@/audio/play-tools'
+import DiceGlyph from './dice-glyph'
 import { keyLine, keysLine } from './info-keys'
 import { secondsShort } from './time-text'
 import { LIST_FRAME } from './instrument-rack'
@@ -100,25 +101,6 @@ function PlayGlyph({ playing }: { playing: boolean }) {
   return (
     <svg viewBox="0 0 10 10" className="size-2.5 shrink-0" aria-hidden="true" fill="currentColor">
       {playing ? <rect x="1.5" y="1.5" width="7" height="7" /> : <path d="M2 1 L9 5 L2 9 Z" />}
-    </svg>
-  )
-}
-
-/** A die: what is new is drawn, not chosen. */
-function DiceGlyph() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      className="size-3 shrink-0"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-    >
-      <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-      <circle cx="5.8" cy="5.8" r="0.7" fill="currentColor" />
-      <circle cx="8" cy="8" r="0.7" fill="currentColor" />
-      <circle cx="10.2" cy="10.2" r="0.7" fill="currentColor" />
     </svg>
   )
 }

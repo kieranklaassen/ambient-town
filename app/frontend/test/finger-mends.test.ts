@@ -108,12 +108,10 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     // 26 px within the part's edges, and 7 over and under them.
     expect(menu).toMatch(/\.lm-bar-group > \.lm-plain-action:not\(\[data-lead\]\)::after \{\s*position: absolute;\s*inset: -7px 0;/)
     expect(menu).toMatch(/\.lm-joined > ::after \{\s*position: absolute;\s*inset: -7px 0;/)
-    // A choice cannot have such an area: it is 40 px itself, drawn 6 px inside that.
-    expect(menu).toMatch(/\.lm-dropdown \{\s*block-size: 40px;[^}]*border-width: 6px 0;\s*background-clip: padding-box;/)
-    // So is one that stands in a frame of its own there, as the three of the key do.
+    // A choice cannot have such an area: it is 40 px itself, drawn 6 px inside that. So is one that stands in a frame of its own there, as the three of the key do.
     const top = readFileSync(join(here, '../pro/look/top.css'), 'utf8')
     expect(top).toMatch(
-      /@media \(pointer: coarse\) \{(?:(?!\n\}).)*\[data-menu='open'\] \.al-topbar \.lm-bar-group \.lm-dropdown \{\s*block-size: var\(--al-menu-row\);[^}]*border-width: 6px 0;/s,
+      /@media \(pointer: coarse\) \{(?:(?!\n\}).)*\[data-menu='open'\] \.al-topbar \.lm-bar-group \.lm-dropdown \{\s*block-size: var\(--al-menu-row\);[^}]*border-width: 6px 0;[^}]*background-clip: padding-box;/s,
     )
     expect(top).toMatch(/\[data-menu='open'\] \{\s*--al-menu-row: 40px;/)
   })

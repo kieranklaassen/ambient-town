@@ -283,6 +283,7 @@ import { isRunning as isUploading, useSoundcloud } from './soundcloud/use-soundc
 import { useDestination } from './upload-destination'
 import { channelsCarriedOver } from './channels-carried-over'
 import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
+import { SpeakerIcon } from './channel-signs'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
@@ -614,9 +615,7 @@ function OutputMeter({ live }: { live: boolean }) {
   return (
     <div className="al-gap al-topbar__meter" data-rank={TOP_BAR_RANKS.meter} title={off?.text} {...infoProps('Output level', info)}>
       {/* A line alone could be a slider: a loudspeaker says it is what comes out. */}
-      <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" aria-hidden="true">
-        <path d="M0.5 3.5H2.5L5.5 1V9L2.5 6.5H0.5ZM7.5 3.5V6.5M9.5 2V8" />
-      </svg>
+      <SpeakerIcon />
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
