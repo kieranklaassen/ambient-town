@@ -21,7 +21,7 @@ export const RECORD_MODES = [
   {
     id: 'sing',
     label: 'Sing',
-    line: 'Hum it, or beat out drums',
+    line: 'Hum to play, or beat drums',
     title: 'Sing it in: a hummed line becomes notes, mouth sounds become percussion',
     info: 'Hum, whistle or sing into the live input and the line plays the instrument, or make mouth sounds and they become percussion cut from your own voice.',
   },
@@ -63,7 +63,7 @@ export const RECORD_MODES = [
   {
     id: 'instrument',
     label: 'Instrument',
-    line: 'Made from notes you play',
+    line: 'Made of notes the mic hears',
     title: 'Instrument: play notes into the live input and they become an instrument of your own',
     info: 'Play the notes of an instrument one at a time into the live input. Each is caught, named for its key and laid over the keyboard, and Stop makes an instrument of them in your library and puts it under the keys.',
   },

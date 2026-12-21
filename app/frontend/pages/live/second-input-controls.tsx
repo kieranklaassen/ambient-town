@@ -106,7 +106,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
     >
       <div className="al-input al-input--second">
         <div ref={groups} className="al-input__groups">
-          <Group name="Comes in" className="al-input__source">
+          <Group name="Input" className="al-input__source">
             <Dropdown
               label="Second input device"
               title="The second device to play in from"

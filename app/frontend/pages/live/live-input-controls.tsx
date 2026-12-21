@@ -416,7 +416,7 @@ export default function LiveInputControls({
       <div className="al-input">
         <div ref={groups} className="al-input__groups">
           {source && (
-            <Group name="Comes in" className="al-input__source">
+            <Group name="Input" className="al-input__source">
               <div className="al-input__line">
                 <Dropdown
                   label="Input device"
@@ -567,11 +567,11 @@ export default function LiveInputControls({
                 title="Hear the input through the mix while you play"
                 data-testid="live-input-monitor"
                 {...infoProps(
-                  'Monitor',
+                  link ? 'Hear the channel' : 'Hear myself',
                   infoText(
                     link
-                      ? 'Lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
-                      : 'Lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
+                      ? 'The monitor: lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
+                      : 'The monitor: lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
                     active
                       ? 'Mute on the Mic strip of the mix is this switch turned round.'
                       : waiting
@@ -582,7 +582,7 @@ export default function LiveInputControls({
               >
                 {link ? 'Hear the channel' : 'Hear myself'}
               </Tick>
-              <Hint>{link ? 'Here or in its sender' : 'On headphones'}</Hint>
+              <Hint>{link ? 'Here or in its sender' : 'Use headphones'}</Hint>
             </div>
           </Group>
           {source && (
@@ -598,7 +598,6 @@ export default function LiveInputControls({
                     label: 'With effects',
                     props: {
                       title: 'Takes are recorded with the input’s effects and level',
-                      'data-neutral': '',
                       'data-testid': 'live-input-record-wet',
                       ...infoProps(
                         'A take keeps: with effects',

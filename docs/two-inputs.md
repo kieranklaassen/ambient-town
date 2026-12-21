@@ -9,7 +9,7 @@ together and both are in whatever is recorded.
 ## Where it is
 
 - **Second input**, the tick over the device's list, at the end of the
-  **Comes in** line of the **Live input** panel (the Mic tab of the device
+  **Input** line of the **Live input** panel (the Mic tab of the device
   strip), switches a second device on and off. Its box is filled while one is on.
 - **Second input**, a panel that stands beside the first while a second
   device is on:

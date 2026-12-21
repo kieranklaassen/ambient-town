@@ -1745,8 +1745,9 @@
   background: var(--al-trough);
 }
 
+/* What comes in has the colour of its channel, as the top of its strip has. */
 .workstation-shell.sg-grid .al-input-meter__fill {
-  background: var(--pro-accent);
+  background: var(--al-ch-mic);
 }
 
 .workstation-shell.sg-grid .al-input-meter__fill[data-hot='true'] {
@@ -2068,6 +2069,11 @@
 
 .workstation-shell.sg-grid .al-recway__list .lm-list-row__name {
   flex: 0 0 76px;
+}
+
+/* The sign of a way is the one thing on its row with a colour, the channel's own. */
+.workstation-shell.sg-grid .al-recway__list .lm-list-row__icon {
+  color: var(--al-ch-mic);
 }
 
 .workstation-shell.sg-grid .al-recway__list .lm-list-row__line {
