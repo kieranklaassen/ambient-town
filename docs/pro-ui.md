@@ -108,10 +108,19 @@ strokes wait, and More itself. Of what is left there the vibe with its amount
 goes first, then Depth, the level and the length. The whole order is in
 `app/frontend/pages/live/top-bar-ranks.ts` and `tool-ranks.ts`.
 
+The status bar has no More. Only its hint gives way. A piece read by BPM puts
+the tempo's group there, so in a window under 920 px the computer keyboard's
+switch, Key Map, MIDI Map and the load are cells of the top bar instead, among
+the first to go behind its More (`mapsInTopBar` in
+`app/frontend/pages/live/index.tsx`), and Perform and Mix stay in view.
+
 The tools stand still whatever is picked. Their names and their keys go by the
 width of the row alone (`TOOLS_SHOW_FROM` in `tool-ranks.ts`, written on the row
 as `data-shows`), and the one that is chosen is no heavier than the rest. Where
 they have no names, a screen that is touched has the chosen one's beside them.
+
+Size in the tools' row is the size of the stroke in hand with Select, which it
+shows and changes, and the brush's with Paint.
 
 What the page has to say hangs under the bar as notes, at its right, and goes
 when it is done (`.al-toasts`). Two notes stay until they are answered: the
@@ -124,3 +133,11 @@ See the end of this page's plan,
 [2026-12-20-2150](plans/2026-12-20-2150-feat-pro-ui-in-the-app-plan.md), for what
 was measured before. What was checked of the finished page is written here
 with the change that proves it.
+
+- **Both bars in a narrow window**, in Chromium on a standalone build, by time
+  and by BPM with the longest grid (`1/16T`), at 940, 920, 919, 900, 860, 840,
+  800, 760, 740 and 720 px: neither bar holds more than its width, and the
+  middle of every control it shows takes a press. By BPM under 920 px Key Map
+  was turned on and off and the panel of CPU opened from behind More. The way
+  to the Mac app, which that build lacks, was stood in for by a cell of its
+  width at 920, 900 and 880 px.

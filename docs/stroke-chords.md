@@ -82,9 +82,10 @@ way. A stroke played a way (`docs/stroke-ways.md`) has a pip for each
 different pass its order names, a generated sound's stroke too while it has
 the way. A stroke that stays on a pass (`docs/stroke-passes.md`) has one pip
 while it stays, and the wave of that pass: it plays the same every pass. In
-the sound list, a sound whose strokes can be played a way has a pip beside
-its kind (`soundCanMove`): the pip promises that the Way part of Randomize
-has a way to pick for a stroke of it.
+the sound list, the row under the pointer or the keyboard has a pip after
+its name where strokes of the sound can be played a way (`soundCanMove`): the
+pip promises that the Way part of Randomize has a way to pick for a stroke
+of it.
 
 What the coming passes play is in the stroke's menu, under Chords, each to
 be heard at a press, and **Stay** there keeps the stroke on the chord of one
