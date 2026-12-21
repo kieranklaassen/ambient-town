@@ -1137,7 +1137,6 @@ export default function SessionControls({
   )
   const keys = (shortcut: string) => formatShortcutKeys(shortcut, mac)
 
-  /** The session's name, or how it is kept. */
   // A session of the account that is on no file has a name to change; one on a file is saved as another.
   const renames = signedIn && current !== null && current.id !== null && !onFile
   // Where Save is a line under File and no cell of its own, the name is the cell to save with while there is something to save.
@@ -1371,65 +1370,63 @@ export default function SessionControls({
                 />
               )}
               {signedIn && !hosted && (
-                <MenuRow
-                  apart
-                  label="Open from account…"
-                  name="Open from account"
-                  info={
-                    sessions.shared !== null
-                      ? 'Lists the sessions saved to your account, to open one in place of what is on the field, to share one or to delete one, and under them the pieces other people share with you.'
-                      : 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. One saved on another machine or in a browser is here too.'
-                  }
-                  onPress={() => onPanelChange('account')}
-                  disabled={sessions.busy !== null}
-                  testId="session-account-open"
-                />
-              )}
-              {signedIn && !hosted && (
-                <MenuRow
-                  label={inAccount ? (whose ? `Shared by ${whose}` : 'In your account') : 'Save to account'}
-                  keys={accountState ?? undefined}
-                  name={inAccount ? (whose ? 'Shared with you' : 'In your account') : 'Save to account'}
-                  info={
-                    sessions.newer
-                      ? sessions.newer.named
-                        ? 'Your account already has a session of this name. A press asks which of the two stays.'
-                        : sessions.newer.savedBy
-                          ? `${sessions.newer.savedBy.name ?? 'Someone else'} saved this session since it was opened here, and there is one copy for everyone. A press asks which of the two stays.`
-                          : `${There} has a newer save of this session, from somewhere else. A press asks which of the two stays.`
-                      : inAccount
-                        ? `${
-                            whose
-                              ? `“${current.name}” is ${there}, shared with you: Save ${
-                                  onFile ? 'writes its file and replaces' : 'replaces'
-                                } the one copy for everyone, and a save by someone else is asked about when the app starts or comes back to the front.`
-                              : `“${current.name}” is kept in your account too: Save writes its file and the account together, and a save from another machine is picked up when the app starts or comes back to the front.`
-                          } ${
-                            current.behind
-                              ? `${whose ? There : 'The account'} could not be given the last save; a press tries again.`
-                              : current.edited
-                                ? 'It has changed here since; a press saves it.'
-                                : 'The two are in step.'
-                          }`
-                        : onFile
-                          ? `Saves “${current.name}” to your account as well as to its file, from now on with every Save, so it opens on another machine or in a browser. Factory and generated sounds are made again there; recorded takes go with it.`
-                          : 'Asks for a name and saves the session to your account, so it opens on another machine or in a browser. Factory and generated sounds are made again there; recorded takes go with it.'
-                  }
-                  onPress={sessions.newer ? () => onPanelChange('newer') : inAccount ? hand(onSave) : hand(() => onSaveToAccount?.())}
-                  disabled={saving}
-                  testId="session-account-save"
-                />
-              )}
-              {signedIn && !hosted && (
-                <MenuRow
-                  apart
-                  label="Sign out"
-                  keys={account.email}
-                  name="Sign out"
-                  info={`Signs ${account.email} out of ${where} in this app. Sessions stay in their files and in the account; the app no longer saves to it or looks there.`}
-                  onPress={hand(() => void sessions.signOut().catch(() => {}))}
-                  testId="session-sign-out"
-                />
+                <>
+                  <MenuRow
+                    apart
+                    label="Open from account…"
+                    name="Open from account"
+                    info={
+                      sessions.shared !== null
+                        ? 'Lists the sessions saved to your account, to open one in place of what is on the field, to share one or to delete one, and under them the pieces other people share with you.'
+                        : 'Lists the sessions saved to your account, to open one in place of what is on the field, or to delete one. One saved on another machine or in a browser is here too.'
+                    }
+                    onPress={() => onPanelChange('account')}
+                    disabled={sessions.busy !== null}
+                    testId="session-account-open"
+                  />
+                  <MenuRow
+                    label={inAccount ? (whose ? `Shared by ${whose}` : 'In your account') : 'Save to account'}
+                    keys={accountState ?? undefined}
+                    name={inAccount ? (whose ? 'Shared with you' : 'In your account') : 'Save to account'}
+                    info={
+                      sessions.newer
+                        ? sessions.newer.named
+                          ? 'Your account already has a session of this name. A press asks which of the two stays.'
+                          : sessions.newer.savedBy
+                            ? `${sessions.newer.savedBy.name ?? 'Someone else'} saved this session since it was opened here, and there is one copy for everyone. A press asks which of the two stays.`
+                            : `${There} has a newer save of this session, from somewhere else. A press asks which of the two stays.`
+                        : inAccount
+                          ? `${
+                              whose
+                                ? `“${current.name}” is ${there}, shared with you: Save ${
+                                    onFile ? 'writes its file and replaces' : 'replaces'
+                                  } the one copy for everyone, and a save by someone else is asked about when the app starts or comes back to the front.`
+                                : `“${current.name}” is kept in your account too: Save writes its file and the account together, and a save from another machine is picked up when the app starts or comes back to the front.`
+                            } ${
+                              current.behind
+                                ? `${whose ? There : 'The account'} could not be given the last save; a press tries again.`
+                                : current.edited
+                                  ? 'It has changed here since; a press saves it.'
+                                  : 'The two are in step.'
+                            }`
+                          : onFile
+                            ? `Saves “${current.name}” to your account as well as to its file, from now on with every Save, so it opens on another machine or in a browser. Factory and generated sounds are made again there; recorded takes go with it.`
+                            : 'Asks for a name and saves the session to your account, so it opens on another machine or in a browser. Factory and generated sounds are made again there; recorded takes go with it.'
+                    }
+                    onPress={sessions.newer ? () => onPanelChange('newer') : inAccount ? hand(onSave) : hand(() => onSaveToAccount?.())}
+                    disabled={saving}
+                    testId="session-account-save"
+                  />
+                  <MenuRow
+                    apart
+                    label="Sign out"
+                    keys={account.email}
+                    name="Sign out"
+                    info={`Signs ${account.email} out of ${where} in this app. Sessions stay in their files and in the account; the app no longer saves to it or looks there.`}
+                    onPress={hand(() => void sessions.signOut().catch(() => {}))}
+                    testId="session-sign-out"
+                  />
+                </>
               )}
             </PanelMenu>
           )}

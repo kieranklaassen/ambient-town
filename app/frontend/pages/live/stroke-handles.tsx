@@ -7,7 +7,7 @@ import { fadeReadout, levelReadout } from './paint-tools'
 import { strokeSize } from './timeline-clip'
 import { automationValueAt, type ClipFades } from './timeline-clips'
 import { ROW_PX, STROKE_GAIN_MAX_DB, STROKE_GAIN_MIN_DB, type SampleRegion } from './timeline-model'
-import { LEVEL_GRIP_HALF_PX, clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
+import { LEVEL_GRIP_HALF_PX, LEVEL_GRIP_HEIGHT_PX, clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
 
 // The kit's stroke takes no children and clips what it draws, so what the
 // app adds to one is laid over it: a box of the stroke's size on the field,
@@ -24,8 +24,6 @@ const TRIM_GRIP_HEIGHT_PX = 14
 const TRIM_GRIP_CLEAR_PX = 2
 /** A stroke narrower than this has no room for grips beside its fade handles. */
 export const TRIM_GRIP_MIN_WIDTH_PX = 30
-/** Height of the grip on the level line, as tall as a fade knob. */
-export const LEVEL_GRIP_HEIGHT_PX = 9
 /** Across a ghost automation point, and across the ring of the one in hand. */
 const NODE_PX = 7
 const HOT_NODE_PX = 10

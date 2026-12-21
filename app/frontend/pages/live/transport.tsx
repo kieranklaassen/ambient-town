@@ -427,9 +427,7 @@ export default function Transport({
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
-  // How long the loop is: the piece's length at this tempo.
   const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
-  // Read by tempo the length is a count of bars.
   const loopLabel = signature ? `${bars} ${bars === 1 ? 'bar' : 'bars'}` : lengthText(loopSec)
   // One room for the length and for the drift in its place, as wide as the longer: nothing beside it moves when a hand takes the tape.
   const loopRoom = { minWidth: `${Math.max(DRIFT_FIGURES, loopLabel.length)}ch` }
@@ -612,7 +610,6 @@ export default function Transport({
           <span className="al-time__of">
             {'/ '}
             {drifting ? (
-              // In the place of the loop's length: how far off speed the tape runs.
               <span
                 className={tape.locked ? '' : 'al-time__drift'}
                 style={loopRoom}
@@ -633,7 +630,6 @@ export default function Transport({
                 {tape.locked ? 'rec' : tapeLabel(tape.speed)}
               </span>
             ) : (
-              // Room for the drift, so nothing in the bar moves when a hand takes the tape.
               <span style={tape ? loopRoom : undefined}>{loopLabel}</span>
             )}
           </span>
@@ -999,7 +995,6 @@ function Keeping({ menu, longListen, children }: { menu: boolean; longListen: Re
   )
 }
 
-/** The playhead's time as the readout writes it: minutes and seconds, to the hundredth. */
 const readoutOf = (sec: number) => clockText(sec, 2)
 
 /** Writes over what an element says without making a new text node of it, and only what has changed. */
@@ -1066,7 +1061,6 @@ function PlayheadClock({ playhead, loopSec }: { playhead: PlayheadStore; loopSec
   return <Ticking playhead={playhead} read={clockParts} widest={readoutOf(loopSec).replace(/\d/g, '0')} />
 }
 
-/** The minutes and seconds, and the hundredths with their point. */
 function clockParts(sec: number): readonly [string, string] {
   const text = readoutOf(sec)
   return [text.slice(0, -3), text.slice(-3)]
@@ -1075,7 +1069,6 @@ function clockParts(sec: number): readonly [string, string] {
 /** How fine a place the playhead is kept to after it is put somewhere, in seconds (`use-clip-transport.ts`). */
 const PLAYHEAD_GRAIN_SEC = 0.01
 
-/** The playhead as bar, beat and sixteenth, for a piece read by tempo. */
 function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadStore; bpm: number; bars: number; signature: TimeSignature }) {
   const { beats, unit } = signature
   const read = useCallback(

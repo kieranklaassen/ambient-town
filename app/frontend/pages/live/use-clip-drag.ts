@@ -42,12 +42,13 @@ export const EDGE_ZONE_PX = 10
 export const FADE_HANDLE_PX = 10
 /** Half the width of the grip on a stroke's level line. */
 export const LEVEL_GRIP_HALF_PX = 7
+/** Height of the grip on the level line, as tall as a fade knob. */
+export const LEVEL_GRIP_HEIGHT_PX = 9
+const LEVEL_GRIP_RISE_PX = LEVEL_GRIP_HEIGHT_PX / 2
 /** How far above and below the level line a press still takes the grip. */
 export const LEVEL_GRAB_PX = 4
 /** How far the level line keeps from the stroke's top and bottom edge. */
 export const LEVEL_PAD_PX = 4
-/** Half the height of that grip as it is drawn. */
-const LEVEL_GRIP_RISE_PX = 4.5
 /** Clear space between a stroke's name and the level grip beside it. */
 export const LEVEL_NAME_GAP_PX = 3
 /** A name with less room than this beside the grip says nothing: a letter or two. */

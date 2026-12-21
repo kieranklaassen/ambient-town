@@ -20,18 +20,10 @@ vi.mock('@/audio/take-recorder-processor?worker&url', () => ({ default: '/take-r
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
-/** What the page reads of its surroundings that jsdom does not have. */
-class NothingToObserve {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-
 const until = (holds: () => void, timeout = 8000) => waitFor(holds, { timeout, interval: 20 })
 
 describe('the bars of the live page', () => {
   beforeEach(() => {
-    vi.stubGlobal('ResizeObserver', NothingToObserve)
     vi.stubGlobal('CompressionStream', undefined)
     Object.assign(HTMLElement.prototype, {
       setPointerCapture: () => {},
@@ -78,7 +70,6 @@ describe('the bars of the live page', () => {
       'agent-toggle', 'export', 'top-bar-more',
     ]
     expect(inOrder(one('top-bar')!, ids)).toEqual(ids)
-    // Everything has room: nothing is behind More.
     expect(document.getElementById('top-bar-cells')!.dataset.away).toBeUndefined()
     expect(undescribedControls(one('top-bar')!)).toEqual([])
   }, 60_000)
@@ -100,7 +91,6 @@ describe('the bars of the live page', () => {
   it('puts what has no room behind More, shows it under the row at a press, and puts it away at a press on the field', async () => {
     await open((away) => 1640 - 100 * away)
     const row = document.getElementById('top-bar-cells')!
-    // Two cells have to go: the markers and the long listen are the first two.
     expect(row.dataset.away).toBe(`${TOP_BAR_RANKS.markers} ${TOP_BAR_RANKS.longListen}`)
     const more = one('top-bar-more')!
     expect(more.getAttribute('aria-expanded')).toBe('false')

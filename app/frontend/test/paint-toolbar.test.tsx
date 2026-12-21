@@ -32,7 +32,6 @@ import StrokeHandles, {
   AutomationGuide,
   FADE_KNOB_PX,
   HANDLE_INFO,
-  LEVEL_GRIP_HEIGHT_PX,
   LEVEL_POINT_INFO,
 } from '@/pages/live/stroke-handles'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
@@ -42,6 +41,7 @@ import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/time
 import { TOOL_RANKS, TOOLS_SHOW_FROM } from '@/pages/live/tool-ranks'
 import {
   LEVEL_GRIP_HALF_PX,
+  LEVEL_GRIP_HEIGHT_PX,
   LEVEL_NAME_GAP_PX,
   clipHandles,
   clipShape,
@@ -318,7 +318,6 @@ describe('PaintToolbar, what goes behind More', () => {
       TOOL_RANKS.piece,
     ])
     expect(goes).toEqual([...goes].sort((a, b) => a - b))
-    // A vibe goes with how much of it there is.
     expect(rank(id('vibe-select'))).toBe(TOOL_RANKS.vibe)
     // Alone on More's line Double says what it doubles.
     expect([...id('length-double').querySelectorAll('.al-more-word')].map((word) => word.textContent)).toEqual(['the length'])
@@ -362,7 +361,6 @@ describe('PaintToolbar, what goes behind More', () => {
     for (let index = 1; index < 4; index += 1) {
       expect(goes[index].compareDocumentPosition(goes[index - 1]) & Node.DOCUMENT_POSITION_FOLLOWING, String(index)).toBeTruthy()
     }
-    // The two fades go together.
     expect(rank(id('fade-out-field'))).toBe(TOOL_RANKS.fades)
     expect(undescribedControls(document.body)).toEqual([])
   })
