@@ -102,7 +102,7 @@ function bringWhole(body: HTMLElement): void {
 }
 
 /** The seven ways, one row each. A bar too low for all of them scrolls the list, which says at which end there is more. */
-function WayList({ record, tight }: { record: RecordTools; tight: boolean }) {
+function WayList({ record }: { record: RecordTools }) {
   const { running, onModeChange } = record
   const list = useRef<HTMLDivElement>(null)
   useListFade(list)
@@ -115,7 +115,7 @@ function WayList({ record, tight }: { record: RecordTools; tight: boolean }) {
             key={one.id}
             icon={WAY_ICONS[one.id]}
             name={one.label}
-            line={tight ? one.short : one.line}
+            line={one.line}
             mark={state.lit ? state.text : undefined}
             title={one.title}
             onClick={() => onModeChange(one.id)}
@@ -232,7 +232,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
             {RECORD_BODIES[mode]({ enabled, instrument, record })}
           </>
         ) : (
-          <WayList record={record} tight={tight} />
+          <WayList record={record} />
         )}
       </div>
     </DeviceFrame>

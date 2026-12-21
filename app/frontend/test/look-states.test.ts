@@ -87,9 +87,9 @@ describe('a part under the pointer', () => {
 })
 
 describe('the words of a chord', () => {
-  it('are the muted ink that is brought up to read on what is lifted', () => {
+  it('are the ink a second word has on a pressed ground, for that is what they stand on', () => {
     for (const part of ['al-chord-card__place', 'al-chord-card__state', 'al-chord-card__numeral', 'al-chord-card__notes', 'al-chord__numeral'])
-      expect(look(`<span class="${part}" data-it>iii</span>`).color, part).toBe('var(--pro-muted)')
+      expect(look(`<span class="${part}" data-it>iii</span>`).color, part).toBe('var(--al-press-muted)')
   })
 
   it('are whole on the fill of the swap that is chosen, the numeral told from the name by its weight', () => {

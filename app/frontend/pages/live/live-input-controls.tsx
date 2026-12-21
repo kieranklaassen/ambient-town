@@ -161,7 +161,7 @@ interface InputMeterNaming {
 const FIRST_METER: InputMeterNaming = {
   label: 'Input level',
   title: 'What the device is sending, before the effects, the level and the monitor switch',
-  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Monitor off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
+  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Hear myself off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
   testId: 'live-input-meter',
 }
 
@@ -250,7 +250,6 @@ export function InputMeter({
         {readingText(-Infinity)} dB
       </output>
       <div className="al-input-level__scale" aria-hidden="true">
-        <span>dB</span>
         {METER_MARKS_DB.map((db) => (
           <span key={db} data-db={db} style={{ insetInlineStart: `${(1 - db / METER_FLOOR_DB) * 100}%` }}>
             {db === 0 ? '0' : `−${-db}`}
@@ -261,7 +260,7 @@ export function InputMeter({
   )
 }
 
-/** Mic/instrument input in named groups: its device and channels, the level coming in, its place in the mix, what a take keeps, monitoring, and along the foot the timing. */
+/** Mic/instrument input in named groups: what comes in (its device, its channels and its level), where it goes in the mix and whether the player hears it, what a take keeps, and along the foot the timing. */
 export default function LiveInputControls({
   enabled,
   input,
@@ -489,8 +488,8 @@ export default function LiveInputControls({
                       ),
                     )}
                   >
-                    {/* Where the block is short or narrow the word gives way to "2nd". */}
-                    <span data-short="2nd">Second input</span>
+                    {/* In the lowest bar it is said in one word. */}
+                    <span data-short="Second">Second input</span>
                   </Tick>
                 )}
               </div>
@@ -504,6 +503,7 @@ export default function LiveInputControls({
                   disabled: !enabled || (oneChannel && mode !== 'stereo' && mode !== 'mono'),
                   props: {
                     title: INPUT_MODE_LABELS[mode].title,
+                    'data-neutral': mode === 'stereo' ? '' : undefined,
                     'data-testid': `live-input-mode-${mode}`,
                     ...infoProps(
                       INPUT_MODE_LABELS[mode].label,
@@ -518,11 +518,6 @@ export default function LiveInputControls({
                   },
                 }))}
               />
-              <Hint data-testid="live-input-mode-hint">{INPUT_MODE_LABELS[source.mode].title}</Hint>
-            </Group>
-          )}
-          {source && (
-            <Group name="Level coming in" className="al-input__level">
               <InputMeter active={active} readLevel={source.readLevel} />
             </Group>
           )}
@@ -536,6 +531,7 @@ export default function LiveInputControls({
                 max={LEVEL.max}
                 step={0.01}
                 usual={LEVEL.default}
+                data-usual={input.level === LEVEL.default ? '' : undefined}
                 disabled={!active}
                 onGrab={() => onHeld?.('input.level', true)}
                 onMove={onLevelChange}
@@ -559,6 +555,7 @@ export default function LiveInputControls({
                 max={PAN.max}
                 step={0.01}
                 usual={PAN.default}
+                data-usual={input.pan === PAN.default ? '' : undefined}
                 unit="pan"
                 disabled={!active}
                 onGrab={() => onHeld?.('input.pan', true)}
@@ -568,6 +565,31 @@ export default function LiveInputControls({
                 {...infoProps(PAN.label, infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.'))}
               />
             </Row>
+            <div className="al-input__line">
+              <Tick
+                on={input.monitor}
+                onChange={onMonitorChange}
+                disabled={!active}
+                title="Hear the input through the mix while you play"
+                data-testid="live-input-monitor"
+                {...infoProps(
+                  link ? 'Hear the channel' : 'Hear myself',
+                  infoText(
+                    link
+                      ? 'The monitor: lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
+                      : 'The monitor: lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
+                    active
+                      ? 'Mute on the Mic strip of the mix is this switch turned round.'
+                      : waiting
+                        ? 'Works once the channel is playing in.'
+                        : 'Switch the input on first.',
+                  ),
+                )}
+              >
+                {link ? 'Hear the channel' : 'Hear myself'}
+              </Tick>
+              <Hint>{link ? 'Here or in its sender' : 'Use headphones'}</Hint>
+            </div>
           </Group>
           {source && (
             <Group name="A take keeps" className="al-input__keeps">
@@ -603,15 +625,10 @@ export default function LiveInputControls({
                   },
                 ]}
               />
-              <Hint>
-                {source.recordWet
-                  ? 'The channel as it sounds, with its effects and level'
-                  : 'The input as it comes in, so effects can be chosen after'}
-              </Hint>
             </Group>
           )}
           {source && (
-            <Group name="A new layer" className="al-input__layer">
+            <Group name="Earlier layers" note="dB a pass" className="al-input__layer">
               <Choice
                 label="Layers fade"
                 value={source.layerFadeDb}
@@ -637,42 +654,8 @@ export default function LiveInputControls({
                   'The tape loop: while a recording runs on round the loop, each new layer turns the earlier layers of that recording down by this many dB, so what was played first sinks further back. It can be changed while recording.',
                 )}
               />
-              <Hint>
-                {source.layerFadeDb === 0
-                  ? 'Earlier layers stay as loud'
-                  : `Earlier layers drop by ${source.layerFadeDb} dB`}
-              </Hint>
             </Group>
           )}
-          <Group name="Monitor" className="al-input__monitor">
-            <Tick
-              on={input.monitor}
-              onChange={onMonitorChange}
-              disabled={!active}
-              title="Hear the input through the mix while you play"
-              data-testid="live-input-monitor"
-              {...infoProps(
-                'Monitor',
-                infoText(
-                  link
-                    ? 'Lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
-                    : 'Lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
-                  active
-                    ? 'Mute on the Mic strip of the mix is this switch turned round.'
-                    : waiting
-                      ? 'Works once the channel is playing in.'
-                      : 'Switch the input on first.',
-                ),
-              )}
-            >
-              {link ? 'Hear the channel' : 'Hear myself'}
-            </Tick>
-            <Hint>
-              {link
-                ? 'Monitor here or in the sender, not in both'
-                : 'Use headphones, or the microphone feeds back'}
-            </Hint>
-          </Group>
         </div>
 
         <Row name="Timing" className="al-input__timing" data-alert={input.error || input.notice || measureError ? '' : undefined}>

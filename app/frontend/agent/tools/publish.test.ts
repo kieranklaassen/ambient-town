@@ -1022,7 +1022,7 @@ describe('publishing in the parity matrix', () => {
     // The text and the cover are the same for both destinations, and their rows are as they were.
     const text = rows.filter((row) => row.where === `${page}, Title, Description and Tags`)
     expect(text.map((row) => row.tools)).toEqual([['set_soundcloud']])
-    expect(rows.filter((row) => row.where === `${page}, Another`).map((row) => row.tools)).toEqual([['set_soundcloud']])
+    expect(rows.filter((row) => row.where === `${page}, Another cover`).map((row) => row.tools)).toEqual([['set_soundcloud']])
   })
 
   it('has the switch between the panel\'s two pages as a view too, read by the tools of both', () => {

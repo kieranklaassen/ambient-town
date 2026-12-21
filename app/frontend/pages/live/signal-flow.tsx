@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, type ReactNode } from 'react'
 
 import type { ChannelStrip } from '@kieranklaassen/live-mix'
 import {
+  Chevron,
   DeviceFrame,
   Meter,
   dbToMeterPosition,
@@ -240,7 +241,7 @@ export function InBlock<Id extends string>({
     <DeviceFrame
       title="In"
       info="The start of the Master chain: the audio of every other channel arrives here and is added together."
-      className="w-[112px] shrink-0"
+      className="shrink-0"
       data-testid="device-in"
     >
       {sources.map(({ id, label }) => (
@@ -257,6 +258,7 @@ export function InBlock<Id extends string>({
           )}
         >
           {label}
+          <Chevron />
         </button>
       ))}
     </DeviceFrame>

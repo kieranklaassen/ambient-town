@@ -1268,12 +1268,12 @@ export default function MixView({
                       !s && (inputOff?.info ?? mixOff?.info ?? NEEDS_AUDIO),
                     ),
         ),
-        mute: 'Whether the live input is heard in the mix: Monitor on the Mic channel, turned round. M is filled while the input is silent, and another press brings it back. An input that is not heard is still recorded.',
+        mute: 'Whether the live input is heard in the mix: Hear myself on the Mic channel, turned round. M is filled while the input is silent, and another press brings it back. An input that is not heard is still recorded.',
         level:
           'How loud the live input is in the mix, after its effects. Where a take keeps the effects (A take keeps, on the Live input block), it is recorded at this level too.',
         meter:
           'What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends.',
-        chain: 'EQ and Comp count as effects. The device, its channels and Monitor are there too.',
+        chain: 'EQ and Comp count as effects. The device, its channels and Hear myself are there too.',
       }}
     />
   )

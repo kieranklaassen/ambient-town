@@ -435,19 +435,20 @@ function BlockView({
   } as const
   return (
     <section
-      className="lm-device al-inst w-[160px] shrink-0"
+      className="lm-device al-inst shrink-0"
       aria-label="Instrument"
       data-open={open || undefined}
       data-testid="device-instrument"
       {...infoProps(
         'Instrument block',
         infoText(
-          `What ${channelLabel} plays: the instrument, and under it the preset it is on. Either name opens the picker for every instrument and preset; the two cells step through the presets.`,
+          `What ${channelLabel} plays: the instrument, and under it the preset it is on. Either name opens the picker for every instrument and preset; the two arrows step through the presets.`,
           offInfo,
         ),
       )}
     >
-      <div className="al-inst__head">
+      <h3 className="al-inst__head">Instrument</h3>
+      <div className="al-inst__names">
         <button
           type="button"
           {...popup}
@@ -467,15 +468,13 @@ function BlockView({
           <span className="min-w-0 truncate">{name}</span>
           <ChevronDown />
         </button>
-        <h3 className="shrink-0 pr-1.5 text-[9px] font-normal text-al-dim">Instrument</h3>
-      </div>
-      <div className="flex h-5 shrink-0 border-b border-al-line">
         <button
           type="button"
           {...popup}
           onClick={(event) => onOpen?.(event, 'right')}
           title={`The preset ${name} is on. Click to search every instrument and preset and pick another.`}
           className="al-inst__name"
+          data-usual={canStep || notHere ? undefined : ''}
           data-testid="instrument-preset"
           {...infoProps(
             'Preset',
@@ -493,13 +492,16 @@ function BlockView({
           <span className={`min-w-0 truncate${notHere ? ' text-al-dim' : ''}`}>{preset}</span>
           <ChevronDown />
         </button>
+      </div>
+      {/* Where there is no preset to step to, and nothing else to say, the list over it says so by itself. */}
+      <div className="al-inst__steps" data-none={position === '' || position === 'none' ? '' : undefined}>
         <button
           type="button"
           disabled={disabled || !canStep}
           onClick={() => onStep?.(-1)}
           aria-label="Previous preset"
           title={`Step to the preset before this one, without opening the list`}
-          className="al-cell w-5 border-r-0 border-l border-al-line px-0"
+          className="al-inst__arrow"
           data-testid="preset-previous"
           {...infoProps(
             'Previous preset',
@@ -510,13 +512,27 @@ function BlockView({
         >
           <ChevronLeft />
         </button>
+        <span
+          {...infoProps(
+            'Preset position',
+            offInfo ??
+              (notHere
+                ? keptInfo
+                : canStep
+                  ? `Which of the presets of ${name} is on, counted in the order the two arrows step through, out of how many it has. A dash stands for none of them.`
+                  : `${name} has no presets of its own, so there is nothing to count.`),
+          )}
+          data-testid="preset-position"
+        >
+          {position}
+        </span>
         <button
           type="button"
           disabled={disabled || !canStep}
           onClick={() => onStep?.(1)}
           aria-label="Next preset"
           title={`Step to the next preset, without opening the list`}
-          className="al-cell w-5 border-r-0 border-l border-al-line px-0"
+          className="al-inst__arrow"
           data-testid="preset-next"
           {...infoProps(
             'Next preset',
@@ -528,23 +544,6 @@ function BlockView({
           <ChevronRight />
         </button>
       </div>
-      <p
-        className="flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-line px-1.5 text-[10px] text-al-muted"
-        {...infoProps(
-          'Preset position',
-          offInfo ??
-            (notHere
-              ? keptInfo
-              : canStep
-                ? `Which of the presets of ${name} is on, counted in the order the two cells step through, out of how many it has. A dash stands for none of them.`
-                : `${name} has no presets of its own, so there is nothing to count.`),
-        )}
-      >
-        <span className="shrink-0">Preset</span>
-        <span className="min-w-0 truncate font-mono" data-testid="preset-position">
-          {position}
-        </span>
-      </p>
     </section>
   )
 }

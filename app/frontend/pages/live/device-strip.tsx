@@ -745,7 +745,7 @@ export default function DeviceStrip({
                 <DeviceFrame
                   title="Play"
                   info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
-                  className="w-[264px] shrink-0"
+                  className="w-[240px] shrink-0"
                   data-testid="device-play"
                 >
                   <PlayToolsBar
@@ -846,8 +846,8 @@ export default function DeviceStrip({
             )}
             {open === 'master' && (
               <>
-                <InBlock sources={MASTER_SOURCES} onShow={show} />
-                <div className="w-[216px] shrink-0 [&>*]:h-full">
+                <div className="al-master-in">
+                  <InBlock sources={MASTER_SOURCES} onShow={show} />
                   <MasterControls enabled={enabled} settings={settings} onChange={onChange} onHeld={mix.onHeld} />
                 </div>
                 {live && (

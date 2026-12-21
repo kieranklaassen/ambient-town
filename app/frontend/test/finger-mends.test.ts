@@ -153,29 +153,21 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
 
   it("lays a press of 40 px over a tick of the Play block where the names of its groups show, and moves nothing", () => {
     const tall = play.slice(0, play.indexOf('@container play'))
-    // A tick is 18 px, 16 within its edges: 12 over and under them make the 40.
-    expect(tall).toMatch(/\.al-play \.lm-tick::after \{\s*position: absolute;\s*inset: -12px 0;/)
-    // Voice has Set up inputs 5 px under it: its press is over the lights above it.
-    expect(tall).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -19px 0 -5px;/)
+    // A tick is 24 px at the least: 8 over and under it make the 40.
+    expect(tall).toMatch(/\.al-play \.lm-tick::after \{\s*position: absolute;\s*inset: -8px 0;/)
     expect(tall).not.toMatch(/block-size|padding|margin|gap/)
   })
 
-  it('shares out a flat bar between the ticks of the Play block, and gives each its 40 px where the bar has 130', () => {
-    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (min-height: 130px)'))
-    const roomy = play.slice(play.indexOf('@container play (min-height: 130px) and (max-height: 170px) {'), play.indexOf('@container play (max-height: 110px) {'))
+  it('shares out a flat bar between the ticks of the Play block', () => {
+    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (max-height: 110px) {'))
     const least = play.slice(play.indexOf('@container play (max-height: 110px) {'))
-    // From the key's foot to Set up inputs: 4 + 18 + 13 for the ticks, then 13 + 18 + 5 for Voice.
-    expect(flat).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -5px 0 -14px;/)
-    expect(flat).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -14px 0 -6px;/)
+    // Between the two rows of ticks are only the lamps, which nobody presses: each row reaches 12 px over them, and 4 over what it has on its other side. 40 px each.
+    expect(flat).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -12px;/)
+    expect(flat).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -12px 0 -4px;/)
     expect(flat).not.toMatch(/margin|gap/)
-    // With the lights 9 px from the ticks over and under them: 4 + 18 + 18, then 18 + 18 + 4.
-    expect(roomy).toMatch(/\.al-play__from:has\(\.lm-tick\) \{\s*margin-block-start: 5px;/)
-    expect(roomy).toMatch(/\.al-play__from:has\(\.lm-tick\) > \.al-play__line--wrap \{\s*row-gap: 9px;/)
-    expect(roomy).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -5px 0 -19px;/)
-    expect(roomy).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -19px 0 -5px;/)
-    // Three rows of the module and the block's foot: 25 px each.
-    expect(least).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -5px 0 -4px;/)
-    expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -3px 0 -6px;/)
+    // With the lamps gone the two rows stand 4 px apart.
+    expect(least).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -2px;/)
+    expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -2px 0 -4px;/)
   })
 
   it('draws Close, a tick and an action of the sheet of what plays the Keys 28 px tall, pressed over 40', () => {
