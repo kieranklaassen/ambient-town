@@ -19,10 +19,7 @@
 .workstation-shell.sg-grid .al-topbar.al-fold {
   align-content: flex-start;
   align-items: center;
-  /* The browser's own fold button is an `al-fold` too, in the sheet before this one, and is centred, muted and pressed. */
-  justify-content: flex-start;
   color: var(--pro-text);
-  cursor: default;
   box-sizing: border-box;
   min-block-size: 40px;
   gap: 6px 8px;

@@ -18,15 +18,12 @@
 
   align-content: flex-start;
   align-items: center;
-  /* The browser's own fold button is an `al-fold` too, and is centred, muted and pressed. */
-  justify-content: flex-start;
   box-sizing: border-box;
   min-block-size: var(--al-bar-h);
   gap: 6px 16px;
   padding: 6px 0 6px 8px;
   color: var(--pro-text);
   font-size: var(--pro-text-size);
-  cursor: default;
 }
 
 /* What a hand has open hangs over the ruler and the field. */

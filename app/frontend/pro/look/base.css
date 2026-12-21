@@ -68,6 +68,7 @@
   position: absolute;
   inset-block-start: 0;
   inset-inline: 0;
+  display: flex;
   flex-wrap: nowrap;
 }
 
