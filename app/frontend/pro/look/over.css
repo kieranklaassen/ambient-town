@@ -1473,13 +1473,16 @@
     padding: 0;
   }
 
-  .workstation-shell.sg-grid .al-pick__body--two .al-pick__action .al-pick__of {
-    display: inline;
-  }
-
   /* The tick is of the line that says what plays, which is not here. */
   .workstation-shell.sg-grid .al-pick:has(> .al-pick__body--two) .al-pick__chips-end {
     display: none;
+  }
+
+  /* A phone with its keyboard up: the row in hand has its name and its star already, so the list has their height. */
+  @container (max-width: 479px) {
+    .workstation-shell.sg-grid .al-pick__body:not(.al-pick__body--two) > .al-pick__detail > .al-pick__title {
+      display: none;
+    }
   }
 }
 
