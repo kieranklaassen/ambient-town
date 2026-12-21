@@ -92,13 +92,12 @@ describe('the menu of a stroke, with several strokes selected', () => {
     expect(info?.text.length).toBeLessThanOrEqual(300)
   })
 
-  it('sits above Delete, the last of the rows before Randomize', () => {
+  it('sits above Delete, the last of the rows before the parts that open', () => {
     setup({ several: 2 })
     const rows = [...screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitem"]')].map((row) => row.getAttribute('data-testid'))
     expect(rows.indexOf('stroke-menu-merge')).toBeGreaterThan(rows.indexOf('stroke-menu-mute'))
     expect(rows.indexOf('stroke-menu-merge')).toBe(rows.indexOf('stroke-menu-delete') - 1)
-    // Again is under Randomize, after the rows that are about every selected stroke.
-    expect(rows.indexOf('stroke-menu-again')).toBeGreaterThan(rows.indexOf('stroke-menu-delete'))
+    expect(rows.indexOf('stroke-menu-chords-fold')).toBe(rows.indexOf('stroke-menu-delete') + 1)
   })
 
   it('has no Merge where the page gives it none', () => {

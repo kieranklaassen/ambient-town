@@ -278,8 +278,8 @@ and draws a row again only when what it shows has changed.
 Twenty-five instruments have a pack of their own: five hundred presets in ten
 directions of fifty (`FactoryPack.instrument` and `directions`, and
 `FactoryPreset.direction`). They stand in the Presets list's Pack bar on the
-shelf of the instruments, and inside one of them the groups and the kinds under
-Show only are its directions in place of the bank's categories. They are
+shelf of the instruments, and inside one of them the groups and the kinds over
+the list are its directions in place of the bank's categories. They are
 fetched with the packs' presets, in one chunk of 3.8 MB (about 0.95 MB
 gzipped) that the script the page starts with does not carry.
 

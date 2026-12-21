@@ -79,7 +79,7 @@ function show(overrides: Partial<Props> = {}) {
 }
 
 const rows = () => screen.queryAllByTestId('sample-row')
-const names = () => rows().map((row) => row.querySelector('.truncate')!.textContent)
+const names = () => rows().map((row) => row.querySelector('.al-row__name')!.textContent)
 const bar = () => screen.getByTestId('sound-pack') as HTMLSelectElement
 const choose = (pack: string) => fireEvent.change(bar(), { target: { value: pack } })
 const count = () => screen.getByTestId('sample-count').textContent

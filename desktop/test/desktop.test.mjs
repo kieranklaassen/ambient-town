@@ -1765,7 +1765,7 @@ desktopSuite(
       await page.getByTestId('browser-tab-local').click()
       // The folder that is always there, for voice memos, with none picked yet; nothing is added.
       assert.deepEqual(await heads(), [['Voice memos', '0']])
-      assert.equal(await page.getByTestId('add-local-folder').textContent(), 'Add folder')
+      assert.equal(await page.getByTestId('add-local-folder').getAttribute('aria-label'), 'Add folder')
       // The shell shows the system's folder panel, which the test answers; a person picks the folder there.
       await dialogs.pick(folder)
       await page.getByTestId('add-local-folder').click()
@@ -1924,7 +1924,7 @@ desktopSuite(
           const tags = row.querySelector('[data-testid=sample-tags]')
           return [
             // In the tree a name is its last part, marked with how deep it stands; in one list it is the whole name.
-            (row.querySelector('[data-depth]') ?? row.querySelector('.truncate')).textContent,
+            row.querySelector('.al-row__name').textContent,
             tags ? [...tags.querySelectorAll('.al-filetag')].map((dot) => dot.getAttribute('data-colour')) : [],
             tags ? tags.getAttribute('aria-label') : null,
           ]
@@ -3919,6 +3919,8 @@ desktopSuite(
 
       await libraryRows().filter({ hasText: 'Rain on the roof' }).waitFor()
       assert.equal(await libraryRows().count(), 1)
+      // A library with a sound in it keeps the row that uploads folded, and the plus over the list shows it.
+      await page.getByTestId('library-unfold').click()
       await page.getByTestId('sample-upload-form').waitFor()
       const { sounds } = await call('list_sounds', { source: 'library' })
       assert.deepEqual(sounds.map((sound) => sound.name), ['Rain on the roof'])

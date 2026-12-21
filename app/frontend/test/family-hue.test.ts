@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 
 import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
 import { FACTORY_SAMPLES, endsInTime } from '@/audio/factory-sounds'
-import { familyHueClass, soundKindLabel } from '@/pages/live/family-hue'
+import { familyHueClass, kindHue, soundKindLabel } from '@/pages/live/family-hue'
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
 
@@ -33,6 +33,18 @@ describe('the colour of a family of factory sounds', () => {
       expect(made![1]).not.toMatch(/#[0-9a-f]{3,8}\b/i)
       expect(css).toContain(`[data-testid^='sample-kind-'][data-testid$='-${family}'] { --al-kind: var(--al-kind-${family}); }`)
       expect(css).toContain(`.workstation-shell .al-family--${family} { color: var(--al-kind-${family}); }`)
+    }
+  })
+
+  it('names the colour a sound is known by before it is painted: its family\u2019s, or its kind\u2019s', () => {
+    for (const family of SOUND_FAMILIES) {
+      const one = FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === family)!
+      expect(kindHue(one.sound.kind, one.id)).toBe(`var(--al-kind-${family})`)
+    }
+    // Every kind the bank has is given a colour of its own by the stylesheet.
+    for (const kind of new Set(FACTORY_SAMPLES.map((sample) => sample.sound.kind))) {
+      expect(kindHue(kind, null)).toBe(`var(--al-kind-${kind})`)
+      expect(css, kind).toContain(`--al-kind-${kind}:`)
     }
   })
 

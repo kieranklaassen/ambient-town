@@ -36,7 +36,7 @@ import {
   type TimeSignature,
 } from '@/audio/tempo'
 
-import ContextMenu, { MenuCell, MenuCells, MenuSection, type MenuAt } from './context-menu'
+import ContextMenu, { MenuCell, MenuCells, MenuGroup, MenuSection, type MenuAt } from './context-menu'
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { PanelAction, PanelChoice, PanelGroup, PanelRow, PanelSelect, PanelStatus, PanelSwitch } from './panel-parts'
@@ -292,48 +292,54 @@ export function GridMenu({ at, grid, onChange, onClose }: GridMenuProps) {
   )
   return (
     <ContextMenu at={at} label="Grid menu" onClose={onClose} testId="grid-menu" ofCell>
-      <MenuSection title="Grid" aside={gridLabel(grid)} testId="grid-menu-steps">
-        <MenuCells label="Bars">{bars.map(cell)}</MenuCells>
-        <MenuCells label="Notes">{notes.map(cell)}</MenuCells>
-      </MenuSection>
-      <MenuCells>
-        <MenuCell
-          label={`Narrower ${shortcutLabel('grid.narrow')}`}
-          held={gridStepped(grid, 1) === grid ? 'This is the narrowest grid.' : undefined}
-          info={{ title: 'Narrower grid', text: infoText('Halves the step of the grid.', keyLine('grid.narrow')) }}
-          onPick={() => onChange(gridStepped(grid, 1))}
-          testId="grid-narrow"
-        />
-        <MenuCell
-          label={`Wider ${shortcutLabel('grid.widen')}`}
-          held={gridStepped(grid, -1) === grid ? 'This is the widest grid.' : undefined}
-          info={{ title: 'Wider grid', text: infoText('Doubles the step of the grid.', keyLine('grid.widen')) }}
-          onPick={() => onChange(gridStepped(grid, -1))}
-          testId="grid-widen"
-        />
-      </MenuCells>
-      <MenuCells>
-        <MenuCell
-          label="Triplets"
-          on={grid.triplet}
-          info={{
-            title: 'Triplet grid',
-            text: infoText('Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.', keyLine('grid.triplet')),
-          }}
-          onPick={() => onChange({ ...grid, triplet: !grid.triplet })}
-          testId="grid-triplet"
-        />
-        <MenuCell
-          label="Snap"
-          on={grid.snap}
-          info={{
-            title: 'Snap to grid',
-            text: infoText('On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.', keyLine('grid.snap')),
-          }}
-          onPick={() => onChange({ ...grid, snap: !grid.snap })}
-          testId="grid-snap"
-        />
-      </MenuCells>
+      <MenuGroup>
+        <MenuSection title="Grid" aside={gridLabel(grid)} testId="grid-menu-steps">
+          <MenuCells label="Bars">{bars.map(cell)}</MenuCells>
+          <MenuCells label="Notes">{notes.map(cell)}</MenuCells>
+        </MenuSection>
+      </MenuGroup>
+      <MenuGroup ends>
+        <MenuCells>
+          <MenuCell
+            label={`Narrower ${shortcutLabel('grid.narrow')}`}
+            held={gridStepped(grid, 1) === grid ? 'This is the narrowest grid.' : undefined}
+            info={{ title: 'Narrower grid', text: infoText('Halves the step of the grid.', keyLine('grid.narrow')) }}
+            onPick={() => onChange(gridStepped(grid, 1))}
+            testId="grid-narrow"
+          />
+          <MenuCell
+            label={`Wider ${shortcutLabel('grid.widen')}`}
+            held={gridStepped(grid, -1) === grid ? 'This is the widest grid.' : undefined}
+            info={{ title: 'Wider grid', text: infoText('Doubles the step of the grid.', keyLine('grid.widen')) }}
+            onPick={() => onChange(gridStepped(grid, -1))}
+            testId="grid-widen"
+          />
+        </MenuCells>
+        <MenuCells>
+          <MenuCell
+            label="Triplets"
+            width="al-menu__switch flex-1"
+            on={grid.triplet}
+            info={{
+              title: 'Triplet grid',
+              text: infoText('Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.', keyLine('grid.triplet')),
+            }}
+            onPick={() => onChange({ ...grid, triplet: !grid.triplet })}
+            testId="grid-triplet"
+          />
+          <MenuCell
+            label="Snap"
+            width="al-menu__switch flex-1"
+            on={grid.snap}
+            info={{
+              title: 'Snap to grid',
+              text: infoText('On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.', keyLine('grid.snap')),
+            }}
+            onPick={() => onChange({ ...grid, snap: !grid.snap })}
+            testId="grid-snap"
+          />
+        </MenuCells>
+      </MenuGroup>
     </ContextMenu>
   )
 }

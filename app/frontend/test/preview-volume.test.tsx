@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 //
-// The foot of the browser's pane: how loud its previews are. The fader is the
-// kit's, as a mixer strip's is; the page keeps the level and gives it to the
-// engine.
+// The foot of the browser's pane: how loud its previews are. The slider is Pro
+// UI's; the page keeps the level and gives it to the engine.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,6 +17,7 @@ import SampleBrowser, { type BrowserView } from '@/pages/live/sample-browser'
 import type { SampleItem } from '@/pages/live/sample-library'
 
 import { undescribedControls } from './info-coverage'
+import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
@@ -56,50 +56,62 @@ function show(overrides: Partial<Props> = {}) {
 }
 
 const volume = () => screen.getByTestId('preview-volume')
-const slider = () => within(volume()).getByRole('slider')
-const level = () => screen.getByTestId('preview-volume-db')
+const fader = () => screen.getByTestId('preview-volume-fader')
+/** What a screen reader is told of it: a level in words. */
+const level = () => sliderPart(fader()).getAttribute('aria-valuetext')
 
 describe('the preview volume at the foot of the browser', () => {
-  it('stands under the list, as one group that says its level', () => {
+  it('stands under the list, as one group that says its level', async () => {
     show()
+    await drawn()
     expect(volume().getAttribute('role')).toBe('group')
     expect(volume().getAttribute('aria-label')).toBe('Preview volume')
     // After the list in the pane: the foot, where the search is the head.
     expect(screen.getByTestId('sample-keys').compareDocumentPosition(volume()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('sample-filter').compareDocumentPosition(volume()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(slider().getAttribute('aria-label')).toBe('Preview volume')
-    expect(slider().getAttribute('aria-valuetext')).toBe('−12.0 dB')
-    expect(level().textContent).toBe('−12.0 dB')
+    expect(volume().contains(fader())).toBe(true)
+    expect(sliderPart(fader()).getAttribute('aria-label')).toBe('Preview volume')
+    expect(level()).toBe('−12.0 dB')
   })
 
-  it('reads as a strip does at its rest, over it and at its foot', () => {
+  it('reads as a strip does at its rest, over it and at its foot', async () => {
     const { props, rerender } = show({ previewVolume: 0 })
-    expect(level().textContent).toBe('0.0 dB')
-    rerender(<SampleBrowser {...props} previewVolume={3} />)
-    expect(level().textContent).toBe('+3.0 dB')
-    rerender(<SampleBrowser {...props} previewVolume={-60} />)
-    expect(level().textContent).toBe('−∞ dB')
-    expect(slider().getAttribute('aria-valuetext')).toBe('−∞ dB')
-    // A level from outside the fader's travel is shown at its end.
-    rerender(<SampleBrowser {...props} previewVolume={40} />)
-    expect(level().textContent).toBe('+6.0 dB')
+    const reads = async (previewVolume: number) => {
+      rerender(<SampleBrowser {...props} previewVolume={previewVolume} />)
+      await drawn()
+      return level()
+    }
+    expect(await reads(0)).toBe('0.0 dB')
+    expect(await reads(3)).toBe('+3.0 dB')
+    expect(volume().hasAttribute('data-off')).toBe(false)
+    expect(await reads(-60)).toBe('−∞ dB')
+    // Silent, the speaker is dimmed.
+    expect(volume().hasAttribute('data-off')).toBe(true)
+    // A level from outside the slider's travel is shown at its end.
+    expect(await reads(40)).toBe('+6.0 dB')
   })
 
-  it('is turned with the arrow keys, a tenth of a dB at a time, and tells the page', () => {
+  it('is turned with the arrow keys, half a dB at a time, and tells the page', async () => {
     const { props } = show()
-    slider().focus()
-    fireEvent.keyDown(slider(), { key: 'ArrowUp' })
-    expect(props.onPreviewVolumeChange).toHaveBeenLastCalledWith(-11.9)
-    fireEvent.keyDown(slider(), { key: 'ArrowDown' })
-    expect(props.onPreviewVolumeChange).toHaveBeenLastCalledWith(-12.1)
-    // The keys are the fader's: the list does not walk on them, and nothing is picked or played.
+    await drawn()
+    act(() => sliderPart(fader()).focus())
+    fireEvent.keyDown(sliderPart(fader()), { key: 'ArrowUp' })
+    await drawn()
+    expect(props.onPreviewVolumeChange).toHaveBeenLastCalledWith(-11.5)
+    fireEvent.keyDown(sliderPart(fader()), { key: 'ArrowDown' })
+    await drawn()
+    expect(props.onPreviewVolumeChange).toHaveBeenLastCalledWith(-12.5)
+    // The keys are the slider's: the list does not walk on them, and nothing is picked or played.
     expect(props.onPickBrush).not.toHaveBeenCalled()
     expect(props.onPlay).not.toHaveBeenCalled()
   })
 
-  it('goes back to where it rests on a double-click', () => {
+  it('takes what a hand leaves it at, and goes back to where it rests by a double-click', async () => {
     const { props } = show()
-    fireEvent.doubleClick(slider())
+    await drawn()
+    await handSets(fader(), -20)
+    expect(props.onPreviewVolumeChange).toHaveBeenLastCalledWith(-20)
+    await act(async () => numberHost(fader()).reset())
     expect(props.onPreviewVolumeChange).toHaveBeenLastCalledWith(0)
   })
 
@@ -108,24 +120,28 @@ describe('the preview volume at the foot of the browser', () => {
     expect(screen.queryByTestId('preview-volume')).toBeNull()
   })
 
-  it('is held on a remote, which has no sound of its own, and says where the row is heard', () => {
+  it('is held on a remote, which has no sound of its own, and says where the row is heard', async () => {
     const { props } = show({ remote: { main: 'Studio', library: true } })
-    expect(slider().getAttribute('aria-disabled')).toBe('true')
-    fireEvent.keyDown(slider(), { key: 'ArrowUp' })
+    await drawn()
+    expect(sliderPart(fader()).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.keyDown(sliderPart(fader()), { key: 'ArrowUp' })
+    await drawn()
     expect(props.onPreviewVolumeChange).not.toHaveBeenCalled()
-    expect(resolveInfo(slider())!.text).toBe('Held on a remote: a row played from here is heard on Studio, at the preview volume set there.')
+    for (const part of [volume(), fader()]) {
+      expect(resolveInfo(part)!.text).toBe('Held on a remote: a row played from here is heard on Studio, at the preview volume set there.')
+    }
   })
 
-  it('says in the info view what it is, what it leaves alone and where it is kept', () => {
+  it('says in the info view what it is, what it leaves alone and where it is kept', async () => {
     const view = show()
-    for (const part of [volume(), slider(), level()]) {
+    await drawn()
+    for (const part of [volume(), fader()]) {
       expect(resolveInfo(part)!.title).toBe('Preview volume')
+      expect(resolveInfo(part)!.text).toContain('How loud a row is heard before you use it, here and in the pickers.')
+      expect(resolveInfo(part)!.text).toContain('Nothing in the piece changes.')
+      expect(resolveInfo(part)!.text).toContain('Kept in this browser, not with a piece.')
     }
-    const text = resolveInfo(slider())!.text
-    expect(text).toContain('How loud a row is heard before you use it: a sample, a preset, a chain, an effect or an instrument, here and in the pickers.')
-    expect(text).toContain('Nothing in the piece changes, and painting sounds as loud as the stroke will.')
-    expect(text).toContain('remembered in this browser and not saved with a piece')
-    expect(resolveInfo(level())!.text).toContain('0.0 is a preview as loud as it was made, −∞ is silent')
+    expect(resolveInfo(fader())!.text).toContain('0.0 is as loud as it was made, −∞ is silent. Double-click puts it back; the number can be typed.')
     expect(undescribedControls(view.container)).toEqual([])
   })
 

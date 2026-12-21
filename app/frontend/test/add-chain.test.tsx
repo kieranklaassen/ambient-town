@@ -162,7 +162,7 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.getByTestId('pick-chain-search-count').textContent).toBe(String(everything))
     expect(screen.getByTestId('instrument-chain-add-chain-context-all').textContent).toBe(`All${everything}`)
     expect(rows()).toHaveLength(120)
-    expect(screen.getByTestId('pick-chain-rest').textContent).toBe(`${everything - 120} more belowshow more`)
+    expect(screen.getByTestId('pick-chain-rest').textContent).toBe(`${everything - 120} more belowShow more`)
     fireEvent.click(screen.getByTestId('pick-chain-rest'))
     expect(rows()).toHaveLength(240)
     // The results are a listbox the search field drives.

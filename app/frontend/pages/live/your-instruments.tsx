@@ -6,6 +6,7 @@ import type { PresetPatch } from '@/audio/factory'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { ORIGIN_WORDS, instrumentPatch } from '@/audio/instrument-preview'
 import { INSTRUMENT_NAME_MAX, instrumentSummary, type MadeInstrument } from '@/audio/made-instruments'
+import { CrossMark } from './browser-list'
 import { keysLine } from './info-keys'
 import type { PatchRow } from './patch-browser'
 
@@ -77,13 +78,11 @@ export function InstrumentFileRow({ enabled, onImport }: InstrumentFileRowProps)
   }
   return (
     <div
-      className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border text-[10px]"
+      className="al-files"
       data-testid="instrument-files"
       {...infoProps('Instrument file', `Opens an instrument another tool wrote, an .sfz or a .dspreset file with its samples, as an instrument of your own. It is then listed at the head of this list, under Made, and put under the keys.`)}
     >
-      <span className="flex min-w-0 flex-1 items-center border-r border-al-border px-1.5 text-al-muted">
-        <span className="truncate">Instrument file</span>
-      </span>
+      <span>Instrument file</span>
       <input ref={files} type="file" multiple accept=".sfz,.dspreset,audio/*,.wav,.aif,.aiff,.flac,.ogg,.mp3,.m4a" className="hidden" onChange={(event) => picked(event.currentTarget)} data-testid="instrument-import-files" {...infoProps('Open files', 'The file picker of this computer, which Open files opens.')} />
       {/* A folder: the browser hands over every file in it. */}
       <input ref={folder} type="file" multiple className="hidden" onChange={(event) => picked(event.currentTarget)} data-testid="instrument-import-folder" {...infoProps('Open folder', 'The folder picker of this computer, which Folder opens.')} {...({ webkitdirectory: '' } as Record<string, string>)} />
@@ -91,7 +90,7 @@ export function InstrumentFileRow({ enabled, onImport }: InstrumentFileRowProps)
         type="button"
         disabled={!enabled}
         onClick={() => files.current?.click()}
-        className="al-cell shrink-0 px-1.5"
+        className="al-cell"
         title="Open an .sfz or .dspreset file together with its samples"
         data-testid="instrument-import"
         {...infoProps('Open files', !enabled ? 'Waits for the audio engine: samples are decoded by it.' : 'Opens an instrument file as an instrument of your own: pick the .sfz or .dspreset file and its samples together. What the file asks for that cannot be played is listed afterwards, in plain words. Other instrument formats are not read.')}
@@ -102,7 +101,7 @@ export function InstrumentFileRow({ enabled, onImport }: InstrumentFileRowProps)
         type="button"
         disabled={!enabled}
         onClick={() => folder.current?.click()}
-        className="al-cell shrink-0 border-r-0 px-1.5"
+        className="al-cell"
         title="Open a folder that holds an .sfz or .dspreset file and its samples"
         data-testid="instrument-import-folder-cell"
         {...infoProps('Open folder', !enabled ? 'Waits for the audio engine: samples are decoded by it.' : 'Opens a folder that holds an .sfz or .dspreset file and its samples, as an instrument of your own. With several instrument files in the folder, the first by name is opened.')}
@@ -130,19 +129,19 @@ export function InstrumentNote({ note, onThin = null, onDismiss }: InstrumentNot
   if (!note) return null
   return (
     <div
-      className="flex max-h-32 shrink-0 items-start gap-1.5 overflow-y-auto p-1.5 text-[10px] leading-4 text-al-text shadow-[inset_0_1px_0_var(--color-al-border)]"
+      className="al-said"
       data-testid="instrument-note"
       role="status"
       {...infoProps('About your instruments', 'What the last opening, writing out or deleting of an instrument had to say. The cross puts it away.')}
     >
-      <p className="min-w-0 flex-1 whitespace-pre-line">{note}</p>
+      <p>{note}</p>
       {onThin && (
-        <button type="button" onClick={onThin} className="al-cell h-5 shrink-0 border px-1.5" data-testid="instrument-thin" {...infoProps('Load less of it', 'Loads the instrument thinned until it fits the memory budget: stereo folded to mono, then one take of each round robin, then one velocity layer, then every other sampled key. The keys left out play the nearest one that is kept.')}>
+        <button type="button" onClick={onThin} className="al-cell" data-testid="instrument-thin" {...infoProps('Load less of it', 'Loads the instrument thinned until it fits the memory budget: stereo folded to mono, then one take of each round robin, then one velocity layer, then every other sampled key. The keys left out play the nearest one that is kept.')}>
           Load less
         </button>
       )}
-      <button type="button" onClick={onDismiss} aria-label="Dismiss" className="al-cell size-5 shrink-0 border" data-testid="instrument-note-dismiss" {...infoProps('Dismiss', 'Puts this note away. Nothing else changes.')}>
-        ×
+      <button type="button" onClick={onDismiss} aria-label="Dismiss" className="al-cell" data-testid="instrument-note-dismiss" {...infoProps('Dismiss', 'Puts this note away. Nothing else changes.')}>
+        <CrossMark />
       </button>
     </div>
   )
@@ -162,7 +161,7 @@ export interface InstrumentActionsProps {
 /**
  * What a picked instrument has beyond a preset's Audition and Load, on a
  * line of its own at the foot of the list: Edit opens its sounds, Rename
- * turns the line into a field for its name, and sfz and dsp write it out.
+ * turns the line into a field for its name, and SFZ and DSP write it out.
  */
 export function InstrumentActions({ instrument, enabled, onEdit, onRename, onExport }: InstrumentActionsProps) {
   const [name, setName] = useState<string | null>(null)
@@ -172,7 +171,7 @@ export function InstrumentActions({ instrument, enabled, onEdit, onRename, onExp
   }
   if (name !== null) {
     return (
-      <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-line" data-testid="instrument-actions">
+      <div className="al-list-foot__own" data-testid="instrument-actions">
         <input
           autoFocus
           aria-label={`Name of ${instrument.name}`}
@@ -185,7 +184,7 @@ export function InstrumentActions({ instrument, enabled, onEdit, onRename, onExp
             if (event.key === 'Enter') commit()
             if (event.key === 'Escape') setName(null)
           }}
-          className="al-field min-w-0 flex-1"
+          className="al-field"
           data-testid="instrument-name"
           {...infoProps('Name', infoText('The instrument\'s name. Esc leaves it as it was.', keysLine('Enter')))}
         />
@@ -193,12 +192,12 @@ export function InstrumentActions({ instrument, enabled, onEdit, onRename, onExp
     )
   }
   return (
-    <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-line" data-testid="instrument-actions" data-instrument-id={instrument.id}>
+    <div className="al-list-foot__own" data-testid="instrument-actions" data-instrument-id={instrument.id}>
       {onEdit && <button
         type="button"
         disabled={!enabled}
         onClick={() => onEdit(instrument.id)}
-        className="al-cell min-w-0 flex-1"
+        className="al-cell"
         title="Edit its sounds: where each starts and ends, its fades and its level"
         data-testid="instrument-edit"
         {...infoProps(
@@ -208,12 +207,12 @@ export function InstrumentActions({ instrument, enabled, onEdit, onRename, onExp
             : 'Opens the sounds of this instrument in a window, each as a wave: drag its ends to set where it starts and stops, its top corners to fade it in and out, and set its level. The recording itself is never changed, so every edit can be put back.',
         )}
       >
-        <span className="truncate">Edit sounds</span>
+        Edit sounds
       </button>}
       <button
         type="button"
         onClick={() => setName(instrument.name)}
-        className={`al-cell px-1.5 ${onEdit ? 'shrink-0' : 'min-w-0 flex-1'} ${onExport ? '' : 'border-r-0'}`}
+        className="al-cell"
         data-testid="instrument-rename"
         {...infoProps('Rename', 'Gives this instrument another name. A piece that plays it finds it all the same.')}
       >
@@ -221,11 +220,11 @@ export function InstrumentActions({ instrument, enabled, onEdit, onRename, onExp
       </button>
       {onExport && (
         <>
-          <button type="button" disabled={!enabled} onClick={() => onExport(instrument.id, 'sfz')} aria-label={`Export ${instrument.name} as SFZ`} title="Export as an .sfz file with its samples" className="al-cell shrink-0 px-1.5 font-mono text-[9px]" data-testid="instrument-export-sfz" {...infoProps('Export as SFZ', 'Writes this instrument as an .sfz file with its samples as WAV files beside it, in one zip in your downloads: each sound as it is edited now. What the format cannot hold is said afterwards.')}>
-            sfz
+          <button type="button" disabled={!enabled} onClick={() => onExport(instrument.id, 'sfz')} aria-label={`Export ${instrument.name} as SFZ`} title="Export as an .sfz file with its samples" className="al-cell" data-testid="instrument-export-sfz" {...infoProps('Export as SFZ', 'Writes this instrument as an .sfz file with its samples as WAV files beside it, in one zip in your downloads: each sound as it is edited now. What the format cannot hold is said afterwards.')}>
+            SFZ
           </button>
-          <button type="button" disabled={!enabled} onClick={() => onExport(instrument.id, 'dspreset')} aria-label={`Export ${instrument.name} as dspreset`} title="Export as a .dspreset file with its samples" className="al-cell shrink-0 border-r-0 px-1.5 font-mono text-[9px]" data-testid="instrument-export-dspreset" {...infoProps('Export as .dspreset', 'Writes this instrument as a .dspreset file with its samples as WAV files beside it, in one zip in your downloads: each sound as it is edited now. What the format cannot hold is said afterwards.')}>
-            dsp
+          <button type="button" disabled={!enabled} onClick={() => onExport(instrument.id, 'dspreset')} aria-label={`Export ${instrument.name} as dspreset`} title="Export as a .dspreset file with its samples" className="al-cell" data-testid="instrument-export-dspreset" {...infoProps('Export as .dspreset', 'Writes this instrument as a .dspreset file with its samples as WAV files beside it, in one zip in your downloads: each sound as it is edited now. What the format cannot hold is said afterwards.')}>
+            DSP
           </button>
         </>
       )}

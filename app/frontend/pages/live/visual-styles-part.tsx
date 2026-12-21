@@ -13,7 +13,7 @@ import {
   type VisualPresetWords,
 } from '@kieranklaassen/live-mix/visuals'
 
-import { FooterNote, GroupHeader, ListFooter, Matched, MoreRow, SearchRow, StarCell, useDoublePress, useListKeys } from './browser-list'
+import { CrossMark, FooterNote, GroupHeader, ListFooter, Matched, MoreRow, SearchRow, StarCell, useDoublePress, useListKeys } from './browser-list'
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
@@ -476,12 +476,12 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
     )
     if (tiles) {
       return (
-        <li key={row.id} className="al-tile group" data-picked={lit || undefined}>
+        <li key={row.id} className="al-tile" data-picked={lit || undefined}>
           <button {...press} className="al-tile__press">
             {still}
             <span className="al-tile-name">
               {apart && <span className="al-tile-of">{row.groupName}</span>}
-              <span className="al-list__name block truncate">
+              <span className="al-list__name">
                 <Matched text={row.name} query={filter} />
               </span>
             </span>
@@ -495,22 +495,20 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
     return (
       <li
         key={row.id}
-        className={`group relative flex h-7 items-center border-b border-al-line text-[11px] ${lit ? 'bg-al-raised' : 'hover:bg-al-raised'}`}
+        className={`al-row al-row--still ${lit ? 'al-row--chosen' : ''}`}
         data-picked={lit || undefined}
+        data-cells=""
       >
-        <button {...press} className="flex h-full min-w-0 flex-1 items-center gap-x-1.5 pl-1 pr-1.5 text-left text-al-text">
-          <span className="h-6 w-[42px] shrink-0">{still}</span>
-          <span className={`al-list__name truncate ${apart ? 'max-w-[70%] shrink-0' : 'min-w-0'}`}>
-            <Matched text={row.name} query={filter} />
+        <button {...press} className="al-row__text">
+          <span className="al-row__still">{still}</span>
+          <span className="al-row__line">
+            <span className="al-row__name al-list__name">
+              <Matched text={row.name} query={filter} />
+            </span>
+            {apart && <span className="al-list__aside al-row__detail">{row.groupName}</span>}
           </span>
-          {apart && (
-            <>
-              <span className="min-w-0 flex-1" />
-              <span className="al-list__aside min-w-0 truncate text-[9px] text-al-dim">{row.groupName}</span>
-            </>
-          )}
         </button>
-        {cells}
+        <span className="al-row__cells">{cells}</span>
       </li>
     )
   }
@@ -525,7 +523,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
 
   return (
     <>
-      <div className="al-head shrink-0" data-testid="visual-head">
+      <div className="al-head" data-testid="visual-head">
         <SearchRow
           value={filter}
           onChange={onFilterChange}
@@ -538,12 +536,12 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
           info="Finds styles, bends, presets and the looks you saved by every word you type: in the name, the group or what the picture is or follows. Best match first; presets and looks say their style."
           onInto={intoList}
         />
-        <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-line">
+        <div className="al-head__row">
           <Dropdown
             label="Group"
             value={alone || (only !== null && searching) ? (only ?? '') : ''}
             onChange={(event) => onGroup(event.target.value === '' ? null : event.target.value)}
-            className="al-group-pick min-w-0 flex-1"
+            className="al-vgroups"
             data-testid="visual-group-pick"
             {...infoProps(
               'Group',
@@ -563,7 +561,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             aria-label={tiles ? 'Show as rows' : 'Show as tiles'}
             title={tiles ? 'Show as rows' : 'Show as tiles'}
             onClick={() => control.setTiles(!tiles)}
-            className={`al-cell w-6 shrink-0 border-l border-r-0 px-0 ${tiles ? 'al-cell--on' : ''}`}
+            className={`al-cell al-head__icon ${tiles ? 'al-cell--on' : ''}`}
             data-testid="visual-tiles"
             {...infoProps(
               'Tiles',
@@ -572,7 +570,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
                 : 'The styles are rows now. A press makes each of them a tile, with a larger still of its picture.',
             )}
           >
-            <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill="currentColor">
+            <svg viewBox="0 0 10 10" width="11" height="11" aria-hidden="true" fill="currentColor">
               {tiles ? <path d="M0 0h4.4v4.4H0zM5.6 0H10v4.4H5.6zM0 5.6h4.4V10H0zM5.6 5.6H10V10H5.6z" /> : <path d="M0 1h10v1.6H0zM0 4.2h10v1.6H0zM0 7.4h10V9H0z" />}
             </svg>
           </button>
@@ -583,7 +581,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             aria-label="Pick a style by chance"
             onClick={() => void surprise()}
             title="A style by chance, in a look by chance"
-            className={`al-cell w-6 shrink-0 border-l border-r-0 px-0 ${surprising ? 'al-cell--on' : ''}`}
+            className={`al-cell al-head__icon ${surprising ? 'al-cell--on' : ''}`}
             data-testid="visual-surprise"
             {...infoProps(
               'By chance',
@@ -610,7 +608,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             ? 'The styles and bends: the arrows pick, with Shift left and right go through the presets, Return adds'
             : 'The styles and bends: up and down pick, left and right go through the presets, Return adds'
         }
-        className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
+        className="al-list"
         data-testid="visual-style-list"
         data-tiles={tiles || undefined}
         {...infoProps(
@@ -627,7 +625,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
           <>
             {found.length === 0 && (
               <p
-                className="px-1.5 py-1 text-[10px] leading-4 text-al-dim"
+                className="al-list__line"
                 {...infoProps('No match', 'No style, no bend and no preset has every word of the search. Empty the search to see them all again.')}
               >
                 No match.
@@ -636,7 +634,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             {foundShown.length > 0 && rowList(foundShown, 'visual-found')}
             {found.length > foundShown.length && (
               <p
-                className="px-1.5 py-1 text-[10px] leading-4 text-al-dim"
+                className="al-list__line"
                 data-testid="visual-found-more"
                 {...infoProps('More', 'The search found more than the list shows. Another word, or a longer one, narrows it.')}
               >
@@ -665,7 +663,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
       {refused && (
         <p
           role="status"
-          className="shrink-0 px-1.5 py-0.5 text-[10px] leading-4 text-al-danger shadow-[inset_0_1px_0_var(--color-al-border)]"
+          className="al-list__line al-list__line--alarm"
           data-testid="visual-full-note"
           {...doublePress.props}
           {...infoProps('Piece is full', `${VISUALS_FULL_NOTE} Select one under In piece and press Remove; Add then has room again.`)}
@@ -685,17 +683,17 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
       >
         {current ? (
           <>
-            <div className="al-foot-head">
-              <span className="al-foot-head__name" title={current.what}>
+            <div className="al-list-foot__title">
+              <span className="al-list-foot__name" title={current.what}>
                 {kindLabel(current, 0, preset, worn)}
               </span>
-              <span className="al-foot-head__meta">{current.groupName}</span>
+              <span className="al-list-foot__meta">{current.groupName}</span>
               <button
                 type="button"
                 // What the foot shows: in a search the row that is lit may be a preset's own.
                 onClick={() => addAs(current.kind, { variation, preset, look: worn })}
                 title="Add it to the piece, for the whole piece"
-                className="al-foot-head__add"
+                className="al-cell al-cell--on al-list-foot__add"
                 data-testid="visual-add"
                 {...infoProps(
                   'Add',
@@ -737,7 +735,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             )}
           </>
         ) : (
-          <p className="h-5 min-w-0 truncate px-1.5 text-[10px] leading-5 text-al-dim" data-testid="visual-footer-hint">
+          <p className="al-list-foot__line" data-testid="visual-footer-hint">
             Press a style to see it alone. Double-click adds it.
           </p>
         )}
@@ -759,14 +757,14 @@ function DeleteLookCell({ look, looks, twoPresses }: { look: MadeVisualLook; loo
       onDoubleClick={(event) => event.stopPropagation()}
       aria-label={armed ? `Delete ${look.name}: press again` : `Delete ${look.name}`}
       title="Delete this look"
-      className={`al-cell al-on-hover w-5 border-l border-r-0 px-0 hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+      className={`al-cell al-row__takes-away ${armed ? 'al-cell--armed' : ''}`}
       data-testid="visual-look-delete"
       {...infoProps(
         'Delete look',
         infoText(`Deletes ${look.name} from your looks for good: undo does not bring it back. A visual that is drawn in it keeps it.`, TWO_PRESSES_INFO),
       )}
     >
-      ×
+      <CrossMark />
     </button>
   )
 }

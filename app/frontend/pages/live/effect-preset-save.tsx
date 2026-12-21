@@ -22,7 +22,7 @@ import { usePickPrefs } from './use-pick-prefs'
 // panel above the bar and keeps the preset on Return. Where the browser does
 // not keep what was saved, the panel stays open to say so.
 
-const PANEL = { width: 300, height: 120 } as const
+const PANEL = { width: 340, height: 168 } as const
 
 /** A tray with an arrow into it: what is here is put by. */
 function SaveGlyph() {
@@ -174,8 +174,8 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
             : `Names the preset ${effect} on ${channelLabel} is saved as. Return saves it, Escape or a press outside closes this and saves nothing.`,
         )}
       >
-        <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken">
-          <span className="flex w-5 shrink-0 items-center justify-center text-al-accent" aria-hidden="true">
+        <div className="al-pick__search">
+          <span className="al-pick__glass" aria-hidden="true">
             <SaveGlyph />
           </span>
           <input
@@ -195,7 +195,7 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
             aria-describedby={`${panelId}-note`}
             spellCheck={false}
             autoComplete="off"
-            className="al-field al-pick__field min-w-0 flex-1 pl-0"
+            className="al-field al-pick__field"
             data-testid={`${testId}-name`}
             {...infoProps(
               'Name',
@@ -206,7 +206,7 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
         <p
           id={`${panelId}-note`}
           role={alarming ? 'alert' : undefined}
-          className={`min-h-0 flex-1 overflow-hidden p-1.5 text-[10px] leading-4 ${alarming ? 'text-al-danger' : 'text-al-dim'}`}
+          className={`al-pick__note ${alarming ? 'al-pick__note--alarm' : ''}`}
           data-testid={`${testId}-note`}
           {...infoProps(
             unkept !== null ? 'Saved, not kept' : fault !== null ? 'Not saved yet' : 'What is saved',
@@ -223,7 +223,7 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
             fault === null &&
             ' This browser is not keeping what is made: it lasts until the page closes.'}
         </p>
-        <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-end border-t border-al-rule bg-al-panel">
+        <div className="al-pick__foot">
           <ActionCell
             onClick={save}
             disabled={unkept === null && fault !== null}
@@ -237,7 +237,6 @@ export default function SavePresetCell({ device, registry, channelLabel, testId 
                     : `Save ${effect} as ${wanted} and close this`
             }
             testId={`${testId}-action`}
-            className="max-w-full"
             info={infoProps(
               unkept !== null ? 'Close' : replaces ? 'Replace' : 'Save',
               infoText(

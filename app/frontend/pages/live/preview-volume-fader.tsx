@@ -1,4 +1,6 @@
-import { Fader, infoProps, infoText, normalizeValue } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { Slider } from '@/pro'
 
 import {
   DEFAULT_PREVIEW_VOLUME_DB,
@@ -16,12 +18,12 @@ export interface PreviewVolumeProps {
   onPreviewVolumeChange?: (db: number) => void
 }
 
-/** Where 0 dB is along the fader: a tick there, as on a mixer strip. */
-const UNITY = [normalizeValue(DEFAULT_PREVIEW_VOLUME_DB, PREVIEW_VOLUME_MIN_DB, PREVIEW_VOLUME_MAX_DB, 'fader')] as const
+/** It runs as a level does, with more of its line near 0 dB, and is filled from silence up. */
+const AS_A_LEVEL: object = { taper: 'db', origin: PREVIEW_VOLUME_MIN_DB }
 
 const INFO =
-  'How loud a row is heard before you use it: a sample, a preset, a chain, an effect or an instrument, here and in the pickers. What is sounding follows it. Nothing in the piece changes, and painting sounds as loud as the stroke will.'
-const KEPT = 'One setting, remembered in this browser and not saved with a piece.'
+  'How loud a row is heard before you use it, here and in the pickers. What is sounding follows it. Nothing in the piece changes.'
+const KEPT = 'Kept in this browser, not with a piece.'
 
 interface PreviewVolumeFaderProps {
   /** Where the fader stands, in dB. */
@@ -32,10 +34,10 @@ interface PreviewVolumeFaderProps {
 }
 
 /**
- * The foot of the browser's pane: how loud its previews are. A speaker where
- * the search row at the head has its magnifier, the fader, and the level it
- * stands at. It is under whichever list shows, since all four are heard
- * through it.
+ * The foot of the browser's pane: how loud its previews are. A speaker, a
+ * line, and the level it stands at, which can be typed. It is under whichever
+ * list shows, since all four are heard through it. The slider leaves the
+ * wheel alone, so a scroll over the pane turns no preview up on the way past.
  */
 export default function PreviewVolumeFader({ db, onChange, held = null }: PreviewVolumeFaderProps) {
   const at = clampPreviewVolume(db)
@@ -43,48 +45,35 @@ export default function PreviewVolumeFader({ db, onChange, held = null }: Previe
   const info = held ?? infoText(INFO, KEPT)
   return (
     <div
-      className="al-preview-volume flex h-5 shrink-0 items-center border-t border-al-rule"
+      className="al-preview-volume"
       role="group"
       aria-label="Preview volume"
       data-testid="preview-volume"
+      data-off={held || silent ? '' : undefined}
       {...infoProps('Preview volume', info)}
     >
-      <span aria-hidden="true" className={`flex w-5 shrink-0 items-center justify-center ${held || silent ? 'text-al-dim' : 'text-al-muted'}`}>
-        <svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" strokeLinecap="round">
-          <path d="M1 3.8H2.7L5 1.8V8.2L2.7 6.2H1Z" fill="currentColor" stroke="none" />
-          {/* The waves leave the speaker once it is silent. */}
-          {!silent && <path d="M6.6 3.4Q7.5 5 6.6 6.6M8 2.2Q9.6 5 8 7.8" />}
-        </svg>
-      </span>
-      <Fader
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M2.5 6.2H4.8L8 3.6V12.4L4.8 9.8H2.5Z" fill="currentColor" />
+        {/* The waves leave the speaker once it is silent. */}
+        {!silent && <path d="M10.4 6Q11.6 8 10.4 10M12.4 4.4Q14.6 8 12.4 11.6" />}
+      </svg>
+      <Slider
+        {...AS_A_LEVEL}
+        bare
         label="Preview volume"
         value={at}
-        defaultValue={DEFAULT_PREVIEW_VOLUME_DB}
-        resetValue={DEFAULT_PREVIEW_VOLUME_DB}
         min={PREVIEW_VOLUME_MIN_DB}
         max={PREVIEW_VOLUME_MAX_DB}
         step={0.1}
+        usual={DEFAULT_PREVIEW_VOLUME_DB}
         unit="dB"
-        taper="fader"
-        orientation="horizontal"
-        // The wheel over the pane scrolls its list: it does not turn a preview up on the way past.
-        wheel={false}
-        hideLabel
-        hideValue
-        ticks={UNITY}
         format={previewVolumeText}
         disabled={held !== null}
-        info={info}
-        onChange={(next) => onChange(clampPreviewVolume(next))}
+        onMove={(next) => onChange(clampPreviewVolume(next))}
+        onDone={(next) => onChange(clampPreviewVolume(next))}
         data-testid="preview-volume-fader"
+        {...infoProps('Preview volume', infoText(held ? '' : 'In dB: 0.0 is as loud as it was made, −∞ is silent. Double-click puts it back; the number can be typed.', info))}
       />
-      <output
-        className="w-14 shrink-0 whitespace-nowrap pr-1.5 text-right font-mono text-[9px] text-al-muted"
-        data-testid="preview-volume-db"
-        {...infoProps('Preview volume', infoText('Where the preview volume stands, in dB: 0.0 is a preview as loud as it was made, −∞ is silent.', held))}
-      >
-        {previewVolumeText(at)}
-      </output>
     </div>
   )
 }

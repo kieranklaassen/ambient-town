@@ -440,9 +440,10 @@ describe('EffectBrowser', () => {
   it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {
     const { onChannelChange } = draw({ channel: 'master', onChannel: ['tape-echo'] })
     expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Master')
-    // Beside the channel, the count of its presets gives way whole where both do not fit; a row that is on no channel has no such line.
-    expect(rowOf(effectRowId('tape-echo'))!.querySelector('.al-row__line--yields')).not.toBeNull()
-    expect(screen.getAllByTestId('effect-row').filter((row) => row.querySelector('.al-row__line--yields'))).toHaveLength(1)
+    // The channel stands between the name and the count of its presets, which gives way first; a row that is on no channel names none.
+    const line = rowOf(effectRowId('tape-echo'))!.querySelector('.al-row__line')!
+    expect([...line.children].map((part) => part.classList[0])).toEqual(['al-row__name', 'al-row__where', 'al-list__aside'])
+    expect(screen.getAllByTestId('effect-row').filter((row) => row.querySelector('.al-row__where'))).toHaveLength(1)
     expect(screen.getByTestId('effect-target').getAttribute('data-channel')).toBe('master')
     fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
     expect(screen.getByTestId('effect-load').textContent).toBe('Add to Master')

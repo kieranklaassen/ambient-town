@@ -317,14 +317,19 @@ describe('The Add effect picker', () => {
     const detail = screen.getByTestId('pick-detail')
     // A phone's panel has no room for the list and the detail side by side, and a finger has no return key:
     // the detail goes under the list and keeps its first row (the name) and its last (the action).
-    expect(detail.parentElement?.className).toContain('@max-[479px]:flex-col')
-    expect(detail.className).not.toContain('@max-[479px]:hidden')
-    expect(detail.className).toContain('@max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden')
+    const sheet = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/over.css'), 'utf8')
+    const start = sheet.indexOf('@container (max-width: 479px) {')
+    const narrow = sheet.slice(start, sheet.indexOf('\n}\n', start))
+    expect(detail.parentElement?.className).toBe('al-pick__body')
+    expect(narrow).toMatch(/\.al-pick__body:not\(\.al-pick__body--two\) \{\s*flex-direction: column;/)
+    expect(detail.className).toBe('al-pick__detail')
+    expect(narrow).toMatch(/\.al-pick__detail > :not\(:first-child, :last-child\),[^{}]*\{\s*display: none;/)
     expect(detail.firstElementChild?.textContent).toContain('Repeat')
     expect(detail.lastElementChild?.contains(screen.getByTestId('pick-action'))).toBe(true)
     // The line about Shift and Return is for a keyboard.
     const hint = [...detail.querySelectorAll('p')].find((line) => line.textContent?.includes('adds and keeps this open'))
-    expect(hint?.className).toContain('@max-[479px]:hidden')
+    expect(hint?.parentElement?.className).toBe('al-pick__does')
+    expect(narrow).toMatch(/\.al-pick__does > :not\(\.al-pick__action\) \{\s*display: none;/)
   })
 
   it('shows the row under the cursor: kind, description where there is one, controls and presets', async () => {
@@ -2468,6 +2473,8 @@ describe('The instrument and preset picker', () => {
     registerFake(live, ctx, 'harp', 'Harp', 'instrument', { presets: { 'Quux pluck': { amount: 0.3 } } })
     render(<Keys live={live} />)
     fireEvent.click(screen.getByTestId('instrument-name'))
+    // Shown alone, the presets of the instrument are under the line that names it, with no head to name it again.
+    expect(screen.queryByTestId('preset-group-own')).toBeNull()
     type(soundSearch(), 'quux')
     // Two instruments have one. The one that plays is shown, its match first;
     // the other's is under "In other instruments", with its instrument's name.

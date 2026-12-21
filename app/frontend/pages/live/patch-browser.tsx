@@ -1,23 +1,26 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
-import { Group, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { patchWords } from '@/audio/device-words'
 
 import {
+  AddCell,
+  CrossMark,
+  FoldMark,
   FooterNote,
   FooterTitle,
   GroupHeader,
   KindChips,
   ListFooter,
-  LOADED_ROW,
   Matched,
   MoreRow,
   PlayCell,
   ProgressLine,
   ScopeChips,
   SearchRow,
+  ShowAddProvider,
   StarCell,
   countOf,
   scopeInUse,
@@ -28,6 +31,7 @@ import {
   type ListScope,
   type PreviewModeProps,
   type ScopeChip,
+  type ScopeSign,
 } from './browser-list'
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
@@ -125,6 +129,8 @@ export interface PatchContext<T extends Patch> {
   lead?: readonly string[]
   /** Where the rows it leaves out are, for that last row: "in other instruments". */
   rest?: string
+  /** The sign it is drawn by where there is no room for its words. */
+  sign?: ScopeSign
 }
 
 interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
@@ -186,10 +192,15 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   onDelete?: (patch: T) => void
   /** A row picked from outside the list, by id: the one just made, so the foot of the list says what it is. */
   reveal?: string | null
-  /** A bar between the search and the chips (where a chain goes). */
+  /** A row between the search and the scopes (where a chain goes). */
   children?: ReactNode
-  /** What heads the list itself, under everything that narrows it: the row that makes a new one. */
+  /** The field that narrows the list to one pack: it shares its row with the scopes. */
+  pack?: ReactNode
+  /** What adds one to the list: the rows that make a new one. They wait behind a plus at the end of the search. */
   head?: ReactNode
+  /** What that plus is called, and for the info view what it shows. */
+  addName?: string
+  addShows?: string
   /** For the info view, what the Made group holds, where that is more than patches made in the app. */
   madeInfo?: string
   /** More actions for the picked row, on a line of their own at the foot of the list over Audition; nothing for a row that has none. */
@@ -238,14 +249,14 @@ function useSoundOffInfo(): string {
   return useSwitchedOff('chain')?.info ?? SOUND_OFF_INFO
 }
 
-/** A chain's effects in order, each a small chip with the chain's arrow between two. */
-function StepChips({ steps }: { steps: readonly string[] }) {
+/** A chain's effects in order, as words with the chain's arrow between two: each whole, on to another line where the row is too narrow. */
+function Steps({ steps }: { steps: readonly string[] }) {
   return (
     <>
       {steps.map((step, index) => (
-        <span key={index} className="flex min-w-0 items-center">
-          {index > 0 && <span aria-hidden="true" className="al-arrow al-arrow--tight text-al-accent" />}
-          <span className="al-step">{step}</span>
+        <span key={index} className="al-steps__one">
+          {index > 0 && <span aria-hidden="true" className="al-steps__to" />}
+          {step}
         </span>
       ))}
     </>
@@ -336,23 +347,20 @@ function ListRow<T extends Patch>({
   const auditionInfo = rowAuditionInfo ?? listAuditionInfo
   const deleteNoun = rowDeleteNoun ?? listDeleteNoun
   const deleteInfo = rowDeleteInfo ?? listDeleteInfo
-  // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
-  const tall = steps !== undefined && steps.length > 1
-  // A chain of one effect names it beside its own name, and under it where the list is too narrow for both.
-  const lone = steps !== undefined && steps.length === 1
-  // A loaded row says which channel it is on, with the dim text beside it: that text gives way whole where the three do not fit.
-  const yields = Boolean(where && detail && !steps)
+  // A chain of one effect names it beside its own name; a longer one has a line of them under it.
+  const only = steps?.length === 1 ? steps[0] : null
+  const under = steps && only === null ? steps : null
   return (
     <li
       aria-current={where ? 'true' : undefined}
-      className={`group relative flex items-stretch border-b border-al-line text-[11px] ${tall ? 'al-row--tall' : lone ? 'min-h-5' : 'h-5'} ${
-        where ? LOADED_ROW : isPicked ? 'bg-al-raised' : 'hover:bg-al-raised'
-      }`}
+      className={`al-row al-row--patch group ${under ? 'al-row--tall' : ''} ${isPicked ? 'al-row--chosen' : ''}`}
       data-testid={`${noun}-row`}
       data-patch-id={patch.id}
       data-row-key={patch.id}
       data-picked={isPicked || undefined}
       data-nested={nested || undefined}
+      data-holds={rowsUnder > 0 || undefined}
+      data-cells={deletable || undefined}
       data-warm={warmTarget(noun, patch.id)}
       draggable={draggable || undefined}
       onDragStart={draggable ? (event) => acts.current.drag(patch, event.dataTransfer) : undefined}
@@ -387,7 +395,7 @@ function ListRow<T extends Patch>({
           aria-expanded={unfolded}
           aria-label={unfolded ? `Fold the presets of ${patch.name} away` : `Show the presets of ${patch.name}`}
           title={unfolded ? 'Fold its presets away' : `Show its ${rowsUnder === 1 ? 'preset' : `${rowsUnder} presets`}`}
-          className="al-fold"
+          className="al-row__fold"
           data-testid={`${noun}-fold`}
           {...infoProps(
             'Presets',
@@ -399,9 +407,7 @@ function ListRow<T extends Patch>({
             ),
           )}
         >
-          <svg viewBox="0 0 8 8" width="7" height="7" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2">
-            <path d={unfolded ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
-          </svg>
+          <FoldMark open={unfolded} />
         </button>
       )}
       <button
@@ -410,7 +416,7 @@ function ListRow<T extends Patch>({
         onDoubleClick={() => loadable && acts.current.load(patch)}
         aria-pressed={isPicked}
         title={patch.description}
-        className="flex min-w-0 flex-1 flex-col text-left text-al-text"
+        className="al-row__text"
         data-testid={`${noun}-pick`}
         data-row-name=""
         {...infoProps(
@@ -418,14 +424,12 @@ function ListRow<T extends Patch>({
           infoText(
             `${
               isPicked
-                ? `Picked: the foot of the list says what this ${one} is and holds its actions.`
-                : `Picks this ${one}: the foot of the list then says what it is and holds its actions.`
-            }${previewMode && enabled ? ' Play on click is on, so a click plays it too.' : ''}${
-              loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
-            }`,
+                ? `Picked: the foot of the list says what this ${one} is.`
+                : `A click picks this ${one}${previewMode && enabled ? ' and plays it' : ''}: the foot of the list says what it is.`
+            }${loadable ? ` A double-click loads it, as ${loadLabel} does.` : ''}`,
             [
               where &&
-                `Loaded on ${where} now: the bar at its left and "on ${where}" stay until what it put there is changed.`,
+                `Loaded on ${where} now, until what it put there is changed.`,
               loading ? 'It is loading now.' : (detail || steps) && detailInfo,
               draggable && dragInfo,
             ]
@@ -434,51 +438,39 @@ function ListRow<T extends Patch>({
           ),
         )}
       >
-        <span className={`flex min-h-[19px] w-full flex-1 items-center gap-x-1 pr-1.5 ${nested ? 'pl-8' : rowsUnder > 0 ? 'pl-0.5' : 'pl-1.5'} ${lone ? 'al-row__line--wraps' : yields ? 'al-row__line--yields' : ''}`}>
-          {/* A name leaves room for the dim text beside it. A chain has none there, so its name has the line. Where that
-              text gives way whole, the rule holds the name to what leaves the channel its place beside it as well. */}
-          <span className={`al-list__name truncate ${steps ? 'min-w-0' : yields ? 'shrink-0' : 'max-w-[70%] shrink-0'}`}>
+        <span className="al-row__line">
+          <span className="al-row__name al-list__name">
             <Matched text={patch.name} query={filter} />
           </span>
-          <span className="min-w-0 flex-1" />
           {where && (
-            <span className="shrink-0 text-[9px] text-al-accent" data-testid={`${noun}-where`}>
+            <span className="al-row__where" data-testid={`${noun}-where`}>
               on {where}
             </span>
           )}
           {loading ? (
-            <span className="shrink-0 text-[9px] text-al-dim">…</span>
-          ) : steps && !tall ? (
-            <span className="al-list__aside flex min-w-0 items-center" data-testid={`${noun}-row-steps`}>
-              <StepChips steps={steps} />
-            </span>
+            <span className="al-list__aside al-row__detail">…</span>
           ) : (
-            // On the loaded row's tint the dim ink is too faint to read: there it is the muted one, as a sample's length is.
-            // The channel it is on stands in front of it there, and where both do not fit it gives way whole (`al-row__line--yields`).
-            detail && !steps && <span className={`al-list__aside min-w-0 truncate text-[9px] ${where ? 'text-al-muted' : 'text-al-dim'}`}>{detail}</span>
+            (only !== null || (detail && !steps)) && (
+              <span className="al-list__aside al-row__detail" data-testid={only === null ? undefined : `${noun}-row-steps`}>
+                {only ?? detail}
+              </span>
+            )
           )}
         </span>
-        {/* The line of effects runs on under the star, which sits in the name's line. */}
-        {tall && (
-          <span className="al-list__aside al-steps w-[calc(100%+20px)] overflow-hidden px-1.5" data-testid={`${noun}-row-steps`}>
-            <StepChips steps={steps} />
+        {under && (
+          <span className="al-steps" data-testid={`${noun}-row-steps`}>
+            <Steps steps={under} />
           </span>
         )}
       </button>
-      <span className="al-bar flex shrink-0 self-start">
-        <StarCell
-          on={starred}
-          onToggle={() => acts.current.toggleStar(patch)}
-          name={patch.name}
-          testId={`${noun}-star`}
-        />
+      <span className="al-row__cells">
         {deletable && (
           <button
             type="button"
             onClick={() => acts.current.pressDelete(patch)}
             aria-label={armed ? `Delete ${patch.name}: press again` : `Delete ${patch.name}`}
             title={`Delete this ${deleteNoun}`}
-            className={`al-cell al-on-hover h-[19px] w-5 border-l border-r-0 hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+            className={`al-cell al-row__takes-away ${armed ? 'al-cell--armed' : ''}`}
             data-testid={`${noun}-delete`}
             {...infoProps(
               `Delete ${deleteNoun}`,
@@ -488,9 +480,15 @@ function ListRow<T extends Patch>({
               ),
             )}
           >
-            ×
+            <CrossMark />
           </button>
         )}
+        <StarCell
+          on={starred}
+          onToggle={() => acts.current.toggleStar(patch)}
+          name={patch.name}
+          testId={`${noun}-star`}
+        />
       </span>
       {playing && <ProgressLine durationSec={previewSec} />}
     </li>
@@ -548,7 +546,10 @@ export default function PatchBrowser<T extends Patch>({
   previewMode = false,
   onPreviewModeChange,
   children,
+  pack,
   head,
+  addName = `Make a new ${noun}`,
+  addShows = `Shows the ways to make a new ${noun}.`,
   madeInfo,
   footerActions,
   note,
@@ -565,6 +566,8 @@ export default function PatchBrowser<T extends Patch>({
   // is on, and one that would hide the rest waits to be asked for: All is on.
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<string | null>(null)
+  // The rows that make a new one show: the plus was pressed, or one of them has something to say.
+  const [adding, setAdding] = useState(false)
   const { folded, toggle } = useFolds()
   // The rows whose own rows show under them, by patch id: none to begin with.
   const { folded: unfolded, toggle: toggleUnder } = useFolds()
@@ -799,7 +802,7 @@ export default function PatchBrowser<T extends Patch>({
 
   const chips: ScopeChip[] = [
     ...(context
-      ? [{ id: 'context' as const, label: context.label, count: counts.context, title: context.title, empty: !contextApplies }]
+      ? [{ id: 'context' as const, label: context.label, count: counts.context, title: context.title, empty: !contextApplies, sign: context.sign }]
       : []),
     { id: 'all', label: 'All', count: counts.all, title: `Every one of the ${plural}`, empty: false },
     { id: 'recent', label: 'Recent', count: counts.recent, title: `The ${plural} loaded lately, newest first` },
@@ -874,7 +877,7 @@ export default function PatchBrowser<T extends Patch>({
 
   return (
     <>
-      {/* The head reads as the Samples list's does: the search, what the list holds and where a pick goes, then what narrows it. */}
+      {/* The head reads as the Samples list's does: the search, where a pick goes, then what the list holds and which of it shows. */}
       <div className="al-head shrink-0" data-testid={`${noun}-head`}>
         <SearchRow
           value={filter}
@@ -889,10 +892,19 @@ export default function PatchBrowser<T extends Patch>({
           onInto={intoList}
           previewMode={previewMode}
           onPreviewModeChange={onPreviewModeChange}
-        />
+        >
+          {head && <AddCell name={addName} open={adding} onToggle={() => setAdding(!adding)} testId={`${noun}-unfold`} shows={addShows} />}
+        </SearchRow>
+        {head && (
+          <div className="al-make" data-folds={adding ? 'open' : 'shut'} data-testid={`${noun}-adds`}>
+            <ShowAddProvider value={() => setAdding(true)}>{head}</ShowAddProvider>
+          </div>
+        )}
         {children}
-        <Group name="Show only" note={groups.length > 1 ? 'Press a kind to see it alone' : undefined}>
-          <ScopeChips chips={chips} value={scope} onChange={setChosen} label={`Which ${plural} show`} testId={`${noun}-scope`} />
+        <div className="al-head__narrow">
+          {pack}
+          <ScopeChips chips={chips} value={scope} onChange={setChosen} label={`Which ${plural} show`} testId={`${noun}-scope`} words={!pack} />
+        </div>
           {groups.length > 1 && (
             <KindChips
               kinds={groups.map((group) => ({
@@ -907,9 +919,7 @@ export default function PatchBrowser<T extends Patch>({
               chipTestId={(key) => `${noun}-jump-${key}`}
             />
           )}
-        </Group>
       </div>
-      {head && <div className="al-browser__list-head shrink-0">{head}</div>}
       <div
         ref={list}
         {...listKeys.props}
@@ -919,20 +929,20 @@ export default function PatchBrowser<T extends Patch>({
         }}
         onDoubleClickCapture={doublePress.props.onDoubleClickCapture}
         aria-label={`The ${plural}: up and down pick, Space or Shift+Return plays and stops, Return loads`}
-        className="al-list relative min-h-0 flex-1 overflow-y-auto bg-al-sunken"
+        className="al-list"
         data-testid={`${noun}-list`}
         data-warm-list=""
         {...infoProps(
           `${rowTitle}s`,
           infoText(
-            `The ${plural} the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space or Shift+Return plays and stops it.`,
+            `The ${plural} the search, the scopes and the kinds leave. A click on the list gives it the keys: up and down pick a row, Space or Shift+Return plays and stops it.`,
             `${keysLine('Enter')} It loads the picked ${noun}: the row you clicked or are hearing.`,
           ),
         )}
       >
         {shown.length === 0 ? (
           <p
-            className="px-1.5 py-1 text-[10px] leading-4 text-al-dim"
+            className="al-list__line"
             {...(total === 0
               ? infoProps('Empty list', `There are no ${plural} in this build, and none has been made here yet.`)
               : !searching && scope === 'starred'
@@ -941,7 +951,7 @@ export default function PatchBrowser<T extends Patch>({
                   ? infoProps('Nothing recent', `None of the ${plural} has been loaded lately. All shows every one.`)
                   : infoProps(
                       'No match',
-                      `None of the ${plural} has every word of the search, under the chip and the kind that are on. Empty the search, or switch to All.`,
+                      `None of the ${plural} has every word of the search, under the scope and the kind that are on. Empty the search, or switch to All.`,
                     ))}
           >
             {total === 0
@@ -991,7 +1001,7 @@ export default function PatchBrowser<T extends Patch>({
             type="button"
             onClick={() => drawMore(ROWS_AT_A_TIME)}
             title="Draws the next rows; scrolling toward here does the same"
-            className="flex h-5 w-full items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
+            className="al-row-more"
             data-testid={`${noun}-rest`}
             {...infoProps(
               'More rows',
@@ -999,7 +1009,7 @@ export default function PatchBrowser<T extends Patch>({
             )}
           >
             <span className="min-w-0 truncate">{waiting} more below</span>
-            <span className="al-list__aside shrink-0 text-al-muted">show more</span>
+            <span className="al-row-more__does">show more</span>
           </button>
         )}
         {hidden > 0 && (
@@ -1014,7 +1024,7 @@ export default function PatchBrowser<T extends Patch>({
       {/* Under the list, not above it: the line comes and goes with a press, and no row moves from under the pointer for it. */}
       {error && (
         <p
-          className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_1px_0_var(--color-al-border)]"
+          className="al-list__line al-list__line--alarm"
           data-testid="patch-error"
           {...doublePress.props}
           {...infoProps('Error', `What went wrong with the last load or preview of ${aNoun}. It clears on the next one.`)}
@@ -1038,37 +1048,28 @@ export default function PatchBrowser<T extends Patch>({
             <FooterTitle name={picked.patch.name} meta={picked.meta} />
             {picked.source && (
               <p
-                className="flex h-5 shrink-0 items-center gap-1.5 overflow-hidden border-b border-al-line px-1.5 text-[10px] text-al-muted"
+                className="al-list-foot__line"
                 data-testid={`${noun}-source`}
-                {...infoProps('Pack', `The pack this ${noun} belongs to. The Pack bar above the list narrows the list to one pack and says what the pack is.`)}
+                {...infoProps('Pack', `The pack this ${noun} belongs to. The pack field above the list narrows the list to one pack and says what the pack is.`)}
               >
-                <span className="shrink-0 text-al-dim">Pack</span>
-                <span className="min-w-0 truncate">{picked.source}</span>
+                Pack: {picked.source}
               </p>
             )}
             {picked.steps && picked.steps.length > 0 && (
               <div
-                className="flex min-h-5 shrink-0 flex-wrap items-center gap-y-px overflow-hidden border-b border-al-line px-1.5"
+                className="al-steps"
                 data-testid={`${noun}-steps`}
                 {...infoProps(
                   'Effects in order',
                   `What the ${noun} is made of: its effects, left to right in the order the signal runs through them, as the bottom bar draws them once it is loaded.`,
                 )}
               >
-                {/* Each line of them is one cell; more effects than fit on one run on to the next. */}
-                {picked.steps.map((step, index) => (
-                  <span key={index} className="flex h-[19px] max-w-full min-w-0 items-center">
-                    {index > 0 && <span aria-hidden="true" className="al-arrow text-al-accent" />}
-                    <span className="truncate border border-al-hairline px-1 text-[9px] leading-3 text-al-text">
-                      {step}
-                    </span>
-                  </span>
-                ))}
+                <Steps steps={picked.steps} />
               </div>
             )}
             {picked.patch.description && <FooterNote>{picked.patch.description}</FooterNote>}
             {footerActions?.(picked)}
-            <div className="al-bar flex h-5 shrink-0">
+            <div className="al-list-foot__does">
               <button
                 type="button"
                 disabled={!enabled}
@@ -1079,7 +1080,7 @@ export default function PatchBrowser<T extends Patch>({
                   listKeys.focus()
                 }}
                 title="Hear it first: plays beside what you have, changes nothing"
-                className="al-cell w-20"
+                className="al-cell al-list-foot__hear"
                 data-testid={`${noun}-audition`}
                 {...infoProps(
                   sounding(picked.patch.id) ? 'Stop' : 'Audition',
@@ -1097,7 +1098,7 @@ export default function PatchBrowser<T extends Patch>({
                 disabled={!loadable}
                 onClick={() => load(picked.patch)}
                 title={loadHint}
-                className="al-cell al-cell--on min-w-0 flex-1 border-r-0"
+                className="al-cell al-cell--on"
                 data-testid={`${noun}-load`}
                 {...infoProps(
                   loadLabel,
@@ -1117,8 +1118,8 @@ export default function PatchBrowser<T extends Patch>({
             </div>
           </>
         ) : (
-          <p className="px-1.5 text-[10px] leading-5 text-al-dim" data-testid={`${noun}-footer-hint`}>
-            Pick {aNoun} to load it, or double-click one.
+          <p className="al-list-foot__line" data-testid={`${noun}-footer-hint`}>
+            Pick {aNoun}. A double-click loads it.
           </p>
         )}
       </ListFooter>

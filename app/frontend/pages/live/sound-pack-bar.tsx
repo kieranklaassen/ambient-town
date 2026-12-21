@@ -6,8 +6,9 @@
 import { useEffect, useState } from 'react'
 
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
-import { Dropdown, Hint, infoProps, PlainAction, Row, Tally } from '@kieranklaassen/live-mix/react'
+import { Dropdown, Hint, infoProps } from '@kieranklaassen/live-mix/react'
 
+import { CrossMark } from './browser-list'
 
 /** Which factory sounds the list holds: every one, the bank's own, or one pack's by its id. */
 export type SoundPackChoice = string
@@ -78,7 +79,7 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
   const listed = waiting ? bankCount : bankCount + packCount
   return (
     <div className="al-head__pack" data-testid="sound-packs" data-pack={value}>
-      <Row name="Pack" title="Which factory sounds the list holds: every pack, the factory bank, or one pack">
+      <div className="al-head__field" data-one={value === ALL_SOUND_PACKS ? undefined : ''} title="Which factory sounds the list holds: every pack, the factory bank, or one pack">
         <Dropdown
           label="Pack"
           value={value}
@@ -102,9 +103,11 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
             </option>
           ))}
         </Dropdown>
-        {/* As the Presets' Pack bar: on one pack, or on the bank alone, the way back to every sound is a button with their count. */}
+        {/* As the Presets' Pack bar: on one pack, or on the bank alone, a cross in the place of the field's arrow is the way back to every sound. */}
         {value !== ALL_SOUND_PACKS && (
-          <PlainAction
+          <button
+            type="button"
+            className="al-cell"
             onClick={() => onChange(ALL_SOUND_PACKS)}
             data-testid="sound-pack-all"
             {...infoProps(
@@ -112,13 +115,14 @@ export function SoundPackBar({ packs, value, onChange, bankCount, waiting, onFet
               `The list holds ${chosen ? "one pack's sounds" : 'the factory bank alone'}. A press shows every factory sound again${waiting ? '' : `, ${bankCount + packCount} in all`}.`,
             )}
           >
-            All{!waiting && <> <Tally>{bankCount + packCount}</Tally></>}
-          </PlainAction>
+            <CrossMark />
+            <span className="sr-only">All{!waiting && ` ${bankCount + packCount}`}</span>
+          </button>
         )}
-      </Row>
+      </div>
       {chosen && (
         <Hint className="al-head__line" title={chosen.description} data-testid="sound-pack-note" {...infoProps(chosen.name, `What this pack is: ${chosen.description}`)}>
-          <span className="line-clamp-3">{chosen.description}</span>
+          <span className="line-clamp-2">{chosen.description}</span>
         </Hint>
       )}
       {waiting && value !== BANK_ONLY && (

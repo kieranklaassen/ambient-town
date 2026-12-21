@@ -17,7 +17,7 @@ import { matchRanges } from './pick-search'
 
 // What the bottom bar's two pickers share: the panel that opens upward from
 // a cell of the bar, its search row, the chips under it, the star that leads
-// a row, a name with the letters a search found drawn in the accent, and the
+// a row, a name with the letters a search found drawn heavier, and the
 // one action at the foot. The effect picker and the instrument and preset
 // picker fill it with their own rows.
 
@@ -46,6 +46,9 @@ const CELL_GONE_MS = 300
 /** A window narrower than this is a phone's: a panel fills its width, and the panel's own columns give way under the same width. */
 export const PICKER_PHONE_WIDTH = 480
 
+/** What is left of the page between a panel and the window's edge, in px: its round corners stand clear of it. */
+export const PICKER_EDGE = 8
+
 /**
  * The panel's place above the bar: lined up with its cell and kept whole
  * inside the window. Where the bar leaves less room above it than the panel
@@ -53,12 +56,14 @@ export const PICKER_PHONE_WIDTH = 480
  */
 export function pickerPlace({ anchor, barTop, size, viewport, align }: PickerPlaceInput): PickerPlace {
   // On a phone every panel is as wide as the window, the narrow ones too: none hangs off its cell with a strip of the page beside it.
-  const width = viewport.width < PICKER_PHONE_WIDTH ? viewport.width : Math.min(size.width, viewport.width)
-  const height = Math.min(size.height, viewport.height)
+  const phone = viewport.width < PICKER_PHONE_WIDTH
+  const edge = phone ? 0 : PICKER_EDGE
+  const width = phone ? viewport.width : Math.min(size.width, viewport.width - 2 * edge)
+  const height = Math.min(size.height, viewport.height - 2 * edge)
   const wanted = align === 'end' ? anchor.right - width : anchor.left
   return {
-    left: Math.round(Math.max(0, Math.min(wanted, viewport.width - width))),
-    top: Math.round(Math.max(0, Math.min(barTop - height, viewport.height - height))),
+    left: Math.round(Math.max(edge, Math.min(wanted, viewport.width - edge - width))),
+    top: Math.round(Math.max(edge, Math.min(barTop - height, viewport.height - edge - height))),
     width,
     height,
   }
@@ -552,12 +557,12 @@ export function PickerSearch({
   countInfo,
 }: PickerSearchProps) {
   const fieldInfo =
-    info ?? infoProps('Search', `Finds rows by what is typed and draws the letters it found in the accent colour. ${sentence(hint)}`)
+    info ?? infoProps('Search', `Finds rows by what is typed and draws the letters it found heavier. ${sentence(hint)}`)
   return (
-    <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken">
+    <div className="al-pick__search" data-typed={value ? '' : undefined}>
       <span
         aria-hidden="true"
-        className={`flex w-5 shrink-0 items-center justify-center ${value ? 'text-al-accent' : 'text-al-muted'}`}
+        className="al-pick__glass"
         {...fieldInfo}
       >
         <Glyph>
@@ -580,13 +585,13 @@ export function PickerSearch({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="al-field al-pick__field min-w-0 flex-1 pl-0"
+        className="al-field al-pick__field"
         data-testid={testId}
         {...fieldInfo}
       />
-      <span className="flex shrink-0 items-center gap-1.5 px-1.5">
+      <span className="al-pick__after">
         <span
-          className="font-mono text-[10px] text-al-muted"
+          className="al-pick__count"
           title={shown === total ? `${total} in all` : `${shown} shown of ${total}`}
           data-testid={`${testId}-count`}
           {...(countInfo ??
@@ -687,9 +692,9 @@ export function ChipRow({
     )
   }
   return (
-    <div role="group" aria-label={label} className="flex h-5 shrink-0 overflow-hidden border-b border-al-border" {...rowInfo}>
+    <div role="group" aria-label={label} className="al-pick__chips" {...rowInfo}>
       {children}
-      {end && <span className="ml-auto flex border-l border-al-border">{end}</span>}
+      {end && <span className="al-pick__chips-end">{end}</span>}
     </div>
   )
 }
@@ -716,14 +721,14 @@ export function PickGroup({
   return (
     <div
       role="presentation"
-      className="sticky top-0 z-10 flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-border bg-al-panel px-1.5 text-[10px] uppercase tracking-wide text-al-muted"
+      className="al-pick__head"
       data-pinned-head=""
       data-testid={testId}
       {...(info ??
         infoProps(label, 'Heads a group of rows in the list. The number at its right counts the rows under it.'))}
     >
       <span className="min-w-0 truncate">{label}</span>
-      <span className="shrink-0 font-mono text-[9px] text-al-dim">{count}</span>
+      <span className="al-pick__tally">{count}</span>
     </div>
   )
 }
@@ -739,7 +744,7 @@ interface StarCellProps {
   info?: InfoProps
 }
 
-/** The star of a row: it keeps the row under Starred, and does not pick it. */
+/** The star at a row's end: it keeps the row under Starred, and does not pick it. */
 export function StarCell({ on, onToggle, name, testId, className = '', info }: StarCellProps) {
   return (
     <button
@@ -767,14 +772,14 @@ export function StarCell({ on, onToggle, name, testId, className = '', info }: S
           ),
         ))}
     >
-      <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
+      <svg viewBox="0 0 10 10" width="12" height="12" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
         <path d="M5 1L6.2 3.8L9.2 4L6.9 6L7.6 9L5 7.4L2.4 9L3.1 6L0.8 4L3.8 3.8Z" />
       </svg>
     </button>
   )
 }
 
-/** A name with the letters the search found in the accent colour. */
+/** A name with the letters the search found a step heavier than the rest. */
 export function Highlight({ text, query }: { text: string; query: string }) {
   const ranges = matchRanges(text, query)
   if (ranges.length === 0) return <>{text}</>

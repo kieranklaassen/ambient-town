@@ -13,8 +13,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { Fader, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { visualById, visualKindName } from '@kieranklaassen/live-mix/visuals'
+
+import { Slider } from '@/pro'
 
 import { useFolds } from './browser-list'
 import type { VisualLooks } from './use-visual-looks'
@@ -142,11 +144,11 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
   const triedName = tried && (triedIn === null ? visualKindName(tried.kind) : `${visualKindName(tried.kind)}: ${triedIn}`)
   const counts = { piece: control.set.list.length, pedals: control.laid.length }
   return (
-    <div className="al-vbrowser flex min-h-0 flex-1 flex-col" data-testid="visual-browser" data-part={part}>
+    <div className="al-vbrowser" data-testid="visual-browser" data-part={part}>
       {!control.drawn && (
         <p
           role="status"
-          className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted"
+          className="al-list__line"
           data-testid="visual-not-drawn"
           {...infoProps(
             'No picture here',
@@ -158,7 +160,7 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
       )}
       {/* One cell that is the box's size whatever the picture asks for, so the picture fills it and never makes it taller. */}
       <div
-        className="relative grid min-h-0 w-full shrink-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden bg-al-sunken al-vpicture"
+        className="al-vpicture"
         data-testid="visual-picture-box"
       >
         {picture}
@@ -216,120 +218,115 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
           </button>
         </span>
       </div>
-      <div className="al-bar flex h-5 shrink-0 border-b border-al-line" role="group" aria-label="The picture">
-        <button
-          type="button"
-          aria-pressed={behind.on}
-          title="Draw it behind the strokes"
-          onClick={() => control.setBehind({ on: !behind.on })}
-          className={`al-cell min-w-0 flex-[1.2] ${behind.on ? 'al-cell--on' : ''} border-r-0`}
-          data-testid="visual-behind"
-          {...infoProps('Behind', behindInfo(behind))}
-        >
-          Behind
-        </button>
-        <button
-          type="button"
-          aria-pressed={control.sectionShown}
-          onClick={() => control.setSectionShown(!control.sectionShown)}
-          className={`al-cell min-w-0 flex-1 border-l border-r-0 ${control.sectionShown ? 'al-cell--on' : ''}`}
-          data-testid="visual-section"
-          {...infoProps(
-            'Section',
-            `Shows the Visuals section in the timeline, under the ruler, where visuals are drawn for a stretch of the piece. ${
-              control.sectionShown ? 'It shows now: a press puts it away.' : 'It is put away now.'
-            }`,
-          )}
-        >
-          Section
-        </button>
-        <button
-          type="button"
-          aria-pressed={control.perform}
-          onClick={() => control.setPerform(!control.perform)}
-          className={`al-cell min-w-0 flex-1 gap-1 border-l border-r-0 ${control.perform ? 'al-cell--on' : ''}`}
-          data-testid="visual-perform"
-          data-performing={control.performSays ? '' : undefined}
-          {...infoProps('Follow', followInfo(control.perform, control.performSays))}
-        >
-          {/* The dot keeps its room whether or not the picture is moved now (`al-perform-dot--kept`), so the cells before this one never move under a finger aimed at them. */}
-          <span aria-hidden="true" className="al-perform-dot al-perform-dot--on al-perform-dot--kept" />
-          Follow
-        </button>
-        <button
-          type="button"
-          aria-pressed={control.syncShown}
-          onClick={() => control.setSyncShown(!control.syncShown)}
-          className={`al-cell min-w-0 flex-1 border-l border-r-0 ${control.syncShown ? 'al-cell--on' : ''}`}
-          data-testid="visual-sync"
-          {...infoProps(
-            'Sync',
-            infoText(
-              `Measures how far the picture is behind the sound on this machine while the piece plays. ${control.syncShown ? 'It is on: a press puts it away.' : 'It is off now.'}`,
-              'Draws the sound, the strokes and the picture against each other and says how far apart they move. It needs sounds that come in. Shows in Full and in the Screen window too.',
-            ),
-          )}
-        >
-          Sync
-        </button>
-      </div>
-      {behind.on && (
-        <div className="al-vbehind" role="group" aria-label="Behind the strokes" data-testid="visual-behind-row">
-          <span className="al-vbehind__name">Strength</span>
-          <span className="al-vbehind__fader">
-            <Fader
+      <div className="al-vhead">
+        <div className="al-vhead__row" role="group" aria-label="The picture">
+          <button
+            type="button"
+            aria-pressed={behind.on}
+            title="Draw it behind the strokes"
+            onClick={() => control.setBehind({ on: !behind.on })}
+            className={`al-cell ${behind.on ? 'al-cell--on' : ''}`}
+            data-testid="visual-behind"
+            {...infoProps('Behind', behindInfo(behind))}
+          >
+            Behind
+          </button>
+          <button
+            type="button"
+            aria-pressed={control.sectionShown}
+            onClick={() => control.setSectionShown(!control.sectionShown)}
+            className={`al-cell ${control.sectionShown ? 'al-cell--on' : ''}`}
+            data-testid="visual-section"
+            {...infoProps(
+              'Section',
+              `Shows the Visuals section in the timeline, under the ruler, where visuals are drawn for a stretch of the piece. ${
+                control.sectionShown ? 'It shows now: a press puts it away.' : 'It is put away now.'
+              }`,
+            )}
+          >
+            Section
+          </button>
+          <button
+            type="button"
+            aria-pressed={control.perform}
+            onClick={() => control.setPerform(!control.perform)}
+            className={`al-cell al-vfollow ${control.perform ? 'al-cell--on' : ''}`}
+            data-testid="visual-perform"
+            data-performing={control.performSays ? '' : undefined}
+            {...infoProps('Follow', followInfo(control.perform, control.performSays))}
+          >
+            {/* The dot keeps its room whether or not the picture is moved now (`al-perform-dot--kept`), so the cells before this one never move under a finger aimed at them. */}
+            <span aria-hidden="true" className="al-perform-dot al-perform-dot--on al-perform-dot--kept" />
+            Follow
+          </button>
+          <button
+            type="button"
+            aria-pressed={control.syncShown}
+            onClick={() => control.setSyncShown(!control.syncShown)}
+            className={`al-cell ${control.syncShown ? 'al-cell--on' : ''}`}
+            data-testid="visual-sync"
+            {...infoProps(
+              'Sync',
+              infoText(
+                `Measures how far the picture is behind the sound on this machine while the piece plays. ${control.syncShown ? 'It is on: a press puts it away.' : 'It is off now.'}`,
+                'Draws the sound, the strokes and the picture against each other and says how far apart they move. It needs sounds that come in. Shows in Full and in the Screen window too.',
+              ),
+            )}
+          >
+            Sync
+          </button>
+        </div>
+        {behind.on && (
+          <div className="al-vhead__row al-vbehind" role="group" aria-label="Behind the strokes" data-testid="visual-behind-row">
+            <Slider
               label="Strength"
               value={Math.round(behind.strength * 100)}
-              defaultValue={Math.round(BEHIND_FIRST * 100)}
+              usual={Math.round(BEHIND_FIRST * 100)}
               min={Math.round(BEHIND_LEAST * 100)}
               max={100}
               step={1}
               unit="%"
-              orientation="horizontal"
-              wheel={false}
-              hideLabel
-              hideValue
-              info="How strong the picture is behind the strokes. Faint, the strokes are read with no effort; at full it is the picture itself."
-              onChange={(value) => control.setBehind({ strength: value / 100 })}
+              onMove={(value) => control.setBehind({ strength: value / 100 })}
+              onDone={(value) => control.setBehind({ strength: value / 100 })}
               data-testid="visual-behind-strength"
+              {...infoProps('Strength', 'How strong the picture is behind the strokes. Faint, the strokes are read with no effort; at full it is the picture itself.')}
             />
-          </span>
-          <span className="al-vbehind__value">{`${Math.round(behind.strength * 100)} %`}</span>
-          <button
-            type="button"
-            aria-pressed={behind.stays}
-            title="Keep it behind the strokes when this tab is put away"
-            onClick={() => control.setBehind({ stays: !behind.stays })}
-            className={`al-cell w-12 shrink-0 border-l border-r-0 ${behind.stays ? 'al-cell--on' : ''}`}
-            data-testid="visual-behind-stays"
-            {...infoProps(
-              'Stay',
-              behind.stays
-                ? 'The picture stays behind the strokes when this tab is put away. A press makes it a preview: there while the tab is open.'
-                : 'Keeps the picture behind the strokes when this tab is put away. Until then it is a preview, there while the tab is open.',
-            )}
-          >
-            Stay
-          </button>
+            <button
+              type="button"
+              aria-pressed={behind.stays}
+              title="Keep it behind the strokes when this tab is put away"
+              onClick={() => control.setBehind({ stays: !behind.stays })}
+              className={`al-cell ${behind.stays ? 'al-cell--on' : ''}`}
+              data-testid="visual-behind-stays"
+              {...infoProps(
+                'Stay',
+                behind.stays
+                  ? 'The picture stays behind the strokes when this tab is put away. A press makes it a preview: there while the tab is open.'
+                  : 'Keeps the picture behind the strokes when this tab is put away. Until then it is a preview, there while the tab is open.',
+              )}
+            >
+              Stay
+            </button>
+          </div>
+        )}
+        {control.syncShown && sync && <div className="al-vsync">{sync}</div>}
+        <div className="al-vparts" role="tablist" aria-label="Visuals">
+          {PARTS.map(({ id, label, info }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={part === id}
+              onClick={() => show(id)}
+              className={`al-cell ${part === id ? 'al-cell--on' : ''}`}
+              data-testid={`visual-part-${id}`}
+              {...infoProps(label, info)}
+            >
+              {label}
+              {id !== 'styles' && counts[id] > 0 && <span className="al-vcount">{counts[id]}</span>}
+            </button>
+          ))}
         </div>
-      )}
-      {control.syncShown && sync}
-      <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Visuals">
-        {PARTS.map(({ id, label, info }, index) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={part === id}
-            onClick={() => show(id)}
-            className={`al-cell flex-1 ${part === id ? 'al-cell--on' : ''} ${index === PARTS.length - 1 ? 'border-r-0' : ''}`}
-            data-testid={`visual-part-${id}`}
-            {...infoProps(label, info)}
-          >
-            {label}
-            {id !== 'styles' && counts[id] > 0 && <span className="al-vcount">{counts[id]}</span>}
-          </button>
-        ))}
       </div>
       {part === 'piece' ? (
         <PiecePart control={control} looks={looks} strokeName={strokeName} selectedStrokeId={selectedStrokeId} beatsPerBar={beatsPerBar} onDragChange={onDragChange} />

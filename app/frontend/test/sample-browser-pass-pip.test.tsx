@@ -62,13 +62,12 @@ const rowOf = (name: string) => screen.getByText(name).closest('[data-testid="sa
 const pipOf = (name: string) => within(rowOf(name)).queryByTestId('sample-pass-pip')
 
 describe('the pip on a row of the sound list', () => {
-  it('stands right after the kind of a sound whose strokes can be played a way, and the row says what it is', () => {
+  it('stands right after the name of a sound whose strokes can be played a way, and the row says what it is', () => {
     show({ mode: 'samples', tab: 'factory' })
     const pip = pipOf(moving.name)
     expect(pip).not.toBeNull()
     expect(pip?.getAttribute('aria-hidden')).toBe('true')
-    expect(pip?.previousElementSibling?.classList.contains('lm-sound-icon')).toBe(true)
-    expect(pip?.nextElementSibling?.textContent).toBe(moving.name)
+    expect(pip?.previousElementSibling?.textContent).toBe(moving.name)
     expect(resolveInfo(rowOf(moving.name))!.text).toContain(PASS_PIP_WORDS)
   })
 
@@ -81,13 +80,13 @@ describe('the pip on a row of the sound list', () => {
   it('is not on a sound no way has anything to play on, and that row says what it said', () => {
     show({ mode: 'samples', tab: 'factory' })
     expect(pipOf(still.name)).toBeNull()
-    expect(resolveInfo(rowOf(still.name))!.text).not.toMatch(/pip/)
+    expect(resolveInfo(rowOf(still.name))!.text).not.toContain(PASS_PIP_WORDS)
   })
 
   it('is not on a file: a recording has nothing to play another way', () => {
     show({ mode: 'samples', tab: 'library' })
     expect(pipOf(FILE.name)).toBeNull()
-    expect(resolveInfo(rowOf(FILE.name))!.text).not.toMatch(/pip/)
+    expect(resolveInfo(rowOf(FILE.name))!.text).not.toContain(PASS_PIP_WORDS)
   })
 
   it('leaves every control of the list described', () => {

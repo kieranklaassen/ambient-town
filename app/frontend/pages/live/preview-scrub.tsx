@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 
 import type { WaveformPeaks } from '@kieranklaassen/live-mix'
 import { infoProps, infoText, Waveform } from '@kieranklaassen/live-mix/react'
@@ -41,6 +41,8 @@ export interface PreviewScrubProps {
   /** Plays the sound from that many seconds into it, in place of whatever is being auditioned. */
   onPlay: (fromSec: number) => void
   onStop: () => void
+  /** The colour the wave is painted in, as CSS: the one the sound has on the field, else its kind's. Left out, the quiet ink. */
+  hue?: string
   /** Why the play cannot be moved here, when it cannot: said in the info view in its place. */
   held?: string | null
 }
@@ -64,13 +66,13 @@ interface Drag {
 }
 
 /**
- * A row of the pane's foot: a play cell, the sound's waveform with the play
- * drawn on it, and how far in the play is. A press on the waveform puts the
+ * A row of the pane's foot: a play cell, the sound's waveform painted as a
+ * stroke of it would be, with the play drawn on it, and how far in the play is. A press on the waveform puts the
  * play there and a drag carries it along, the sound following at each step.
  * The line and the tint move every frame, so they are drawn here and not by
  * React; the seconds change once a second, and are this leaf's own state.
  */
-export default function PreviewScrub({ sound, playing, reading, enabled, position, onPlay, onStop, held = null }: PreviewScrubProps) {
+export default function PreviewScrub({ sound, playing, reading, enabled, position, onPlay, onStop, hue, held = null }: PreviewScrubProps) {
   const track = useRef<HTMLButtonElement>(null)
   const played = useRef<HTMLSpanElement>(null)
   const head = useRef<HTMLSpanElement>(null)
@@ -200,7 +202,8 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
 
   return (
     <div
-      className="al-preview-scrub flex h-5 shrink-0 items-stretch border-t border-al-rule"
+      className="al-preview-scrub"
+      style={hue ? ({ '--al-hue': hue } as CSSProperties) : undefined}
       role="group"
       aria-label="Preview position"
       data-testid="preview-scrub"
@@ -236,7 +239,7 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
         aria-valuenow={whole}
         aria-valuetext={length ? `${positionText(whole)} of ${length}` : positionText(whole)}
         aria-disabled={!usable || undefined}
-        className="al-preview-scrub__track relative min-w-0 flex-1 overflow-hidden bg-al-sunken"
+        className="al-preview-scrub__track"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={(event) => onPointerEnd(event, true)}
@@ -250,7 +253,7 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
         <span ref={head} aria-hidden="true" className="al-preview-scrub__head" data-testid="preview-scrub-head" />
       </button>
       <output
-        className={`w-14 shrink-0 whitespace-nowrap pr-1.5 text-right font-mono text-[9px] leading-5 ${sounding ? 'text-al-text' : 'text-al-muted'}`}
+        className="al-preview-scrub__at"
         data-testid="preview-scrub-at"
         {...infoProps('Preview position', infoText('How far into the sound the play is, in minutes and seconds.', length && `${name} is ${length} long.`, held))}
       >

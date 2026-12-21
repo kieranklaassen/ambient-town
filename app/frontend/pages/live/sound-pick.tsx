@@ -4,7 +4,6 @@ import {
   Card,
   Chevron,
   DeviceFrame,
-  Hint,
   infoProps,
   infoText,
   Room,
@@ -15,7 +14,6 @@ import {
   useStrip,
   Waveform,
 } from '@kieranklaassen/live-mix/react'
-
 
 import type { LiveEngine } from '@/audio/live-engine'
 import { familyHueClass, soundKindLabel } from './family-hue'
@@ -321,14 +319,9 @@ export default function SoundPick({
     >
       <Room className="al-soundpick">
         <div className="al-soundpick__sheet">
-          <div className="al-soundpick__says">
-            <Says>
-              {empty
-                ? `This place shows the chain of one sound: ${CHAIN_IS}. The piece has no sounds yet.`
-                : `Pick a sound to see its chain: ${CHAIN_IS}.`}
-            </Says>
-            {!empty && <Hint className="al-soundpick__key">The bar at a card&apos;s edge is its level</Hint>}
-          </div>
+          <Says>
+            {empty ? `This place shows the chain of one sound: ${CHAIN_IS}.` : `Pick a sound to see its chain: ${CHAIN_IS}.`}
+          </Says>
           {body}
         </div>
       </Room>

@@ -1,5 +1,6 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { useShowsItself } from './browser-list'
 import { keysLine } from './info-keys'
 import { MAKE_KINDS, type Make, type MakeKind } from './use-make'
 
@@ -38,6 +39,8 @@ const KEPT: Record<MakeKind, string> = {
 export default function MakeRow({ make }: { make: Make }) {
   const { kind, phase, unavailable } = make
   const making = phase.state === 'making'
+  // How far it is, what was made and why nothing was are said here: the row comes into view for each.
+  useShowsItself(phase.state === 'idle' ? null : phase.state)
   const held = unavailable !== null || make.agentBusy
   const { label, noun } = MAKE_KINDS.find((entry) => entry.id === kind)!
   const line =
@@ -54,7 +57,7 @@ export default function MakeRow({ make }: { make: Make }) {
               : null
   return (
     <div
-      className="shrink-0 border-b border-al-border"
+      className="al-words"
       data-testid="make"
       data-kind={kind}
       data-state={unavailable !== null ? 'unavailable' : phase.state}
@@ -62,7 +65,7 @@ export default function MakeRow({ make }: { make: Make }) {
       {...infoProps(label, unavailable !== null ? `Held: ${unavailable} ${KIND_INFO[kind]}` : KIND_INFO[kind])}
     >
       <form
-        className="al-bar flex h-5 items-stretch text-[10px]"
+        className="al-words__row"
         onSubmit={(event) => {
           event.preventDefault()
           make.start()
@@ -70,7 +73,7 @@ export default function MakeRow({ make }: { make: Make }) {
       >
         <label
           htmlFor={`make-words-${kind}`}
-          className={`flex shrink-0 items-center border-r border-al-border px-1.5 ${unavailable !== null ? 'text-al-dim' : 'text-al-muted'}`}
+          className="al-words__name"
           data-testid="make-label"
         >
           {label}
@@ -84,7 +87,7 @@ export default function MakeRow({ make }: { make: Make }) {
           maxLength={400}
           placeholder={make.unavailableShort ?? PLACEHOLDERS[kind]}
           aria-label={`What the ${noun} should be`}
-          className="al-field min-w-0 flex-1"
+          className="al-field"
           data-testid="make-words"
           {...infoProps(
             'In words',
@@ -102,7 +105,7 @@ export default function MakeRow({ make }: { make: Make }) {
           <button
             type="button"
             onClick={make.stop}
-            className="al-cell w-10 border-l border-r-0"
+            className="al-cell"
             data-testid="make-stop"
             {...infoProps(
               'Stop',
@@ -117,7 +120,7 @@ export default function MakeRow({ make }: { make: Make }) {
             <button
               type="submit"
               disabled={held || !make.words.trim()}
-              className={`al-cell w-10 border-l border-r-0 ${!held && make.words.trim() ? 'al-cell--on' : ''}`}
+              className={`al-cell ${!held && make.words.trim() ? 'al-cell--on' : ''}`}
               data-testid="make-start"
               {...infoProps(
                 'Make',
@@ -135,13 +138,7 @@ export default function MakeRow({ make }: { make: Make }) {
       </form>
       {line && (
         <p
-          className={`border-t border-al-line px-1.5 py-0.5 text-[10px] leading-4 ${
-            phase.state === 'failed' && !make.agentBusy
-              ? 'text-al-danger'
-              : phase.state === 'made' && !make.agentBusy
-                ? 'text-al-text'
-                : 'text-al-muted'
-          }`}
+          className={`al-words__line ${phase.state === 'failed' && !make.agentBusy ? 'al-words__line--alarm' : ''}`}
           // The line of an agent busy elsewhere is no failure, whatever the last Make came to.
           role={phase.state === 'failed' && !make.agentBusy ? 'alert' : 'status'}
           data-testid="make-line"

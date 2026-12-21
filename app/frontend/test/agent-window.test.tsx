@@ -7,6 +7,10 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { findInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -325,8 +329,9 @@ describe('AgentWindow', () => {
     expect(screen.getAllByTestId('agent-group')[1].textContent).toBe('From outside2')
     const rows = screen.getAllByTestId('agent-tool-row')
     expect(rows).toHaveLength(2)
-    // With no conversation to sit under, a step starts at the pane's edge.
-    expect(rows[0].querySelector('button')!.className).toContain('pl-1.5')
+    // A step looks and opens as it does in a conversation.
+    fireEvent.click(rows[0].querySelector('button')!)
+    expect(rows[0].querySelector('pre')).toBeTruthy()
   })
 
   it('offers things to ask for on an empty transcript, and sends the one that is clicked', () => {
@@ -373,7 +378,8 @@ describe('AgentWindow', () => {
     const { model } = show()
     const send = screen.getByTestId('agent-send') as HTMLButtonElement
     expect(send.disabled).toBe(false)
-    expect(send.className).toContain('al-cell--on')
+    // Filled is what a press does now: with nothing written there is nothing to send.
+    expect(send.className).not.toContain('al-agent__send--ready')
     input().blur()
     fireEvent.click(send)
     expect(model.send).not.toHaveBeenCalled()
@@ -381,12 +387,15 @@ describe('AgentWindow', () => {
     type('   ')
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(model.send).not.toHaveBeenCalled()
+    expect(send.className).not.toContain('al-agent__send--ready')
 
     type('Paint it across the first half')
+    expect(send.className).toContain('al-agent__send--ready')
     fireEvent.click(send)
     expect(model.send).toHaveBeenCalledTimes(1)
     expect(model.send).toHaveBeenCalledWith('Paint it across the first half')
     expect(input().value).toBe('')
+    expect(send.className).not.toContain('al-agent__send--ready')
   })
 
   it('shows Stop beside how far the agent is while it works, and keeps what is typed meanwhile', () => {
@@ -398,7 +407,7 @@ describe('AgentWindow', () => {
     })
     const send = screen.getByTestId('agent-send') as HTMLButtonElement
     expect(send.disabled).toBe(true)
-    expect(send.className).not.toContain('al-cell--on')
+    expect(send.className).not.toContain('al-agent__send--ready')
     expect(screen.getByTestId('agent-status').textContent).toBe('working')
     expect(input().placeholder).toBe('Add to this, or ask for a change')
     expect(screen.getByTestId('agent-busy').textContent).toBe('Thinking')
@@ -411,6 +420,8 @@ describe('AgentWindow', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(model.send).not.toHaveBeenCalled()
     expect(input().value).toBe('And then a bell')
+    // Written, and still not to be sent: Send stays unfilled until the agent has finished.
+    expect(send.className).not.toContain('al-agent__send--ready')
 
     fireEvent.click(screen.getByTestId('agent-stop'))
     expect(model.stop).toHaveBeenCalledTimes(1)
@@ -438,9 +449,9 @@ describe('AgentWindow', () => {
 
     const [plain, error] = screen.getAllByTestId('agent-note')
     expect(plain.getAttribute('role')).toBe('status')
-    expect(plain.className).not.toContain('text-al-danger')
+    expect(plain.className).not.toContain('al-agent__note--alarm')
     expect(error.getAttribute('role')).toBe('alert')
-    expect(error.className).toContain('text-al-danger')
+    expect(error.className).toContain('al-agent__note--alarm')
     expect(screen.getByRole('alert').textContent).toBe('The server could not be reached.')
   })
 
@@ -522,15 +533,19 @@ describe('AgentWindow', () => {
       progress: { done: 1, running: { tool: 'create_sound', title: 'Make a sound', arguments: { name: 'Harbour bells' } } },
       entries: [{ id: 1, kind: 'tool', activity: activity({ caller: 'script' }) }],
     })
-    // The name, what it was given and who asked are in two sizes and two faces: centred, each sat at its own height.
+    // Centred, words of two sizes (who asked is a size down) sat at two heights. The mark is not a word: it keeps to the middle.
+    const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/over.css'), 'utf8')
+    const rule = (name: string) => new RegExp(`\\.sg-grid \\.${name} \\{([^}]*)\\}`).exec(sheet)?.[1]
+    expect(rule('al-agent__step')).toMatch(/align-items: baseline;/)
+    expect(rule('al-agent__mark')).toMatch(/align-self: center;/)
     const rows = [screen.getByTestId('agent-tool-row').querySelector('button')!, screen.getByTestId('agent-tool-running')]
     for (const row of rows) {
-      expect(row.className).toContain('items-baseline')
-      expect(row.className).toContain('leading-[19px]')
+      expect(row.classList).toContain('al-agent__step')
       expect(row.className).not.toContain('items-center')
-      // The square is not a word: it keeps to the middle of the row.
-      expect(row.querySelector('[aria-hidden="true"]')!.className).toContain('self-center')
+      expect(row.querySelector('[aria-hidden="true"]')!.classList).toContain('al-agent__mark')
     }
+    // Each says by its mark how it went.
+    expect(rows.map((row) => row.querySelector<HTMLElement>('.al-agent__mark')!.dataset.state)).toEqual(['done', 'running'])
   })
 
   it('offers Undo on a step the history can still take back, and says how far it reaches', () => {
@@ -735,7 +750,7 @@ describe('AgentWindow docked', () => {
         activity: activity({ id: index + 1, caller: 'bridge' }),
       }))
     // One model for each length of the conversation: a draw with no new row hands the pane the rows it had.
-    const models = new Map([3, 40, 90].map((count) => [count, buildModel({ entries: steps(count) })]))
+    const models = new Map([0, 3, 40, 90].map((count) => [count, buildModel({ entries: steps(count) })]))
     const pane = (count: number, place: { docked?: boolean; away?: boolean } = {}) => (
       <AgentWindow
         model={models.get(count)!}
@@ -810,6 +825,21 @@ describe('AgentWindow docked', () => {
       fireEvent.scroll(list)
       view.rerender(pane(90))
       expect(underTheFold()).toBe(0)
+    })
+
+    it('and starts at the top while there is no row yet: what it says first is read first', () => {
+      const view = render(pane(3))
+      const list = screen.getByTestId('agent-transcript')
+      Object.defineProperties(list, {
+        scrollHeight: { configurable: true, value: 900 },
+        clientHeight: { configurable: true, value: 400 },
+      })
+      view.rerender(pane(40))
+      expect(list.scrollTop).toBe(900)
+      view.rerender(pane(0))
+      expect(list.scrollTop).toBe(0)
+      view.rerender(pane(0, { docked: false }))
+      expect(list.scrollTop).toBe(0)
     })
 
     it('when it is popped out as a window, which is shorter than the pane', () => {

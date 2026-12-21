@@ -11,7 +11,6 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { panelLeft } from './header-panel'
 import { keyLine } from './info-keys'
-import { PanelStatus } from './panel-parts'
 
 /** The note's width in px: a whole number of 20px cells. */
 export const RECORD_NOTE_WIDTH = 320
@@ -92,16 +91,16 @@ export default function RecordNote({ buttonRef, heading, text, onShowInput, onDi
       ref={noteRef}
       role="group"
       aria-label={heading}
-      className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+      className="al-note-panel fixed z-40"
       style={{ top: anchor.top, left: anchor.left, width: RECORD_NOTE_WIDTH, maxWidth: '100vw' }}
       onKeyDown={handleKeyDown}
       data-testid="record-note"
     >
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-text">{heading}</p>
-      <PanelStatus tone="error" testId="record-note-text">
+      <p className="al-note-panel__head">{heading}</p>
+      <p className="al-note-panel__text" role="alert" data-testid="record-note-text">
         {text}
-      </PanelStatus>
-      <div className="al-bar flex h-5">
+      </p>
+      <div className="al-note-panel__foot">
         {onShowInput && (
           <button
             type="button"
@@ -109,7 +108,7 @@ export default function RecordNote({ buttonRef, heading, text, onShowInput, onDi
               onShowInput()
               onDismiss()
             }}
-            className="al-cell al-cell--on flex-1"
+            className="al-note-panel__press al-note-panel__press--on"
             data-testid="record-note-input"
             {...infoProps(
               'Show Input',
@@ -122,7 +121,7 @@ export default function RecordNote({ buttonRef, heading, text, onShowInput, onDi
         <button
           type="button"
           onClick={onDismiss}
-          className={`al-cell border-r-0 ${onShowInput ? 'w-[60px]' : 'flex-1'}`}
+          className="al-note-panel__press"
           data-testid="record-note-close"
           {...infoProps(
             'Close',

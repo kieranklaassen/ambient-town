@@ -1,7 +1,8 @@
-import type { CSSProperties, ReactNode, RefObject } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
 import { InfoView, infoProps, infoText, type InfoEntry } from '@kieranklaassen/live-mix/react'
 
+import { CrossMark } from './browser-list'
 import { keyLine } from './info-keys'
 
 interface InfoPaneProps {
@@ -26,16 +27,51 @@ export const INFO_ABOUT: InfoEntry = {
   ),
 }
 
+/** How far over the pane above it a long text may run, in px: over the foot of the browser, whole, and none of its rows. The stylesheet holds it there (`.al-info-pane`). */
+export const INFO_GROWS = 140
+
+/** On the pane while what is described stands where the text would run to: the view then keeps to its own rows. */
+export const INFO_NEAR_ATTR = 'data-near'
+
+type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
+
+/** Whether a control lies, in part or whole, where the info view at `pane` runs to when its text is long. */
+export function underInfo(control: Box, pane: Box): boolean {
+  return control.bottom > pane.top - INFO_GROWS && control.top < pane.top && control.right > pane.left && control.left < pane.right
+}
+
 /**
  * The info view, in the bottom left corner: the name of
  * the control under the pointer and a sentence or two on what it does. Every
  * control of the page carries its text (`infoProps`); the kit's knobs, faders
  * and devices bring their own.
+ *
+ * A text of more lines than the corner has runs up over the foot of the pane
+ * above it, and back when another is shown. It never covers what it is
+ * about: over a control that stands there it keeps to its own rows.
  */
 export default function InfoPane({ root, onHide, className = '', style, fillsFoot = false, children }: InfoPaneProps) {
+  const pane = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const shell = root.current
+    if (!shell) return undefined
+    const look = ({ target }: Event) => {
+      const own = pane.current
+      if (!own || !(target instanceof Element) || own.contains(target)) return
+      const control = target.closest('[data-lm-info]') ?? target
+      own.toggleAttribute(INFO_NEAR_ATTR, underInfo(control.getBoundingClientRect(), own.getBoundingClientRect()))
+    }
+    shell.addEventListener('pointerover', look)
+    shell.addEventListener('focusin', look)
+    return () => {
+      shell.removeEventListener('pointerover', look)
+      shell.removeEventListener('focusin', look)
+    }
+  }, [root])
   return (
     <section
-      className={`workstation-region lm-pane al-info-pane relative border-t border-r border-al-rule bg-al-panel ${className}`}
+      ref={pane}
+      className={`workstation-region lm-pane al-info-pane relative ${className}`}
       style={style}
       data-testid="info-pane"
       data-fill-block-end={fillsFoot ? '' : undefined}
@@ -46,14 +82,13 @@ export default function InfoPane({ root, onHide, className = '', style, fillsFoo
       <InfoView
         root={root}
         idle={INFO_ABOUT}
-        className="h-full"
         data-testid="info-view"
         actions={
           <button
             type="button"
             onClick={onHide}
             aria-label="Hide the info view"
-            className="al-cell h-full w-5 border-l border-r-0"
+            className="al-cell"
             data-testid="info-hide"
             {...infoProps(
               'Hide info',
@@ -63,7 +98,7 @@ export default function InfoPane({ root, onHide, className = '', style, fillsFoo
               ),
             )}
           >
-            ×
+            <CrossMark />
           </button>
         }
       />
