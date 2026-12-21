@@ -522,10 +522,6 @@
   A panel in the head, lifted as whatever is open is: the ways to make a
   sound, a preset or a chain, or the row that uploads a file.
 */
-.workstation-shell.sg-grid .al-browser [data-folds='shut'] {
-  display: none;
-}
-
 .workstation-shell.sg-grid .al-browser .al-make,
 .workstation-shell.sg-grid .al-browser .al-upload {
   display: flex;
