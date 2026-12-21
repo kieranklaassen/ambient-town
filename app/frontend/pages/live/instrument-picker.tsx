@@ -992,7 +992,7 @@ function LoadedBlock({
         </span>
         {(loaded || elsewhere) && (
           <span className="al-pick__beside">
-            {loaded && <span className="al-pick__on">on {channelLabel}</span>}
+            {loaded && <span className="al-pick__on">on {channelLabel}</span>}{' '}
             {elsewhere && instrument.name}
           </span>
         )}

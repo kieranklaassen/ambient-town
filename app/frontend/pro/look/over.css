@@ -821,6 +821,11 @@
   text-overflow: ellipsis;
 }
 
+/* It is a block there, so that the name can be cut with a mark, and a block has no gap. */
+.workstation-shell.sg-grid .al-pick__row[data-elsewhere] > .al-pick__beside > .al-pick__on {
+  margin-inline-end: 3px;
+}
+
 /* On the lifted ground of a row that is pointed at or shown the small words have the ink of a second word there. */
 .workstation-shell.sg-grid .al-pick__row:hover:not(.al-pick__row--cursor) > .al-pick__beside,
 .workstation-shell.sg-grid .al-pick__row--shown > .al-pick__beside {
@@ -1410,6 +1415,71 @@
 
   .workstation-shell.sg-grid .al-pick__action {
     block-size: 40px;
+  }
+}
+
+/* Between a phone's width and the panel's own (a window beside another) the pane gives way, and a row of the list is its name and the star it was given: what plays is said by the line in the pane, and a star is set at the pane's head. */
+@container (min-width: 480px) and (max-width: 639px) {
+  .workstation-shell.sg-grid .al-pick__detail {
+    flex-basis: min(270px, 44%);
+  }
+
+  .workstation-shell.sg-grid .al-pick__body > .al-pick__list .al-pick__beside,
+  .workstation-shell.sg-grid .al-pick__body > .al-pick__list .al-pick-star:not(.al-pick-star--on) {
+    display: none;
+  }
+}
+
+/* In a low window (a phone on its side) the pane is its name, its presets and its action: the words about it need a height that is not there. */
+@media (max-height: 440px) {
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__kind,
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__says,
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__controls,
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__now,
+  .workstation-shell.sg-grid .al-pick__does > :not(.al-pick__action) {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-pick__detail {
+    padding-block: 6px 8px;
+  }
+
+  /* The instruments' presets are a list, and the height is theirs: the star and the action share the line under it. Which instrument they are of is told by the row that is lit beside them and by the action. */
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__detail {
+    display: grid;
+    grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    padding-block-start: 1px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__title > .al-pick__on-plate {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__detail > .al-pick__list--in {
+    grid-area: 1 / 1 / 2 / -1;
+    margin-block-start: 0;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__does {
+    grid-area: 2 / 1;
+    min-inline-size: 0;
+    margin-block-start: 0;
+    padding-block-start: 0;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__title {
+    grid-area: 2 / 2;
+    padding: 0;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__action .al-pick__of {
+    display: inline;
+  }
+
+  /* The tick is of the line that says what plays, which is not here. */
+  .workstation-shell.sg-grid .al-pick:has(> .al-pick__body--two) .al-pick__chips-end {
+    display: none;
   }
 }
 
