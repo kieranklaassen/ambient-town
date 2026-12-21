@@ -555,10 +555,6 @@
     box-shadow: inset 0 0 0 0.5px var(--lm-hairline);
   }
 
-  .al-pip--on {
-    background: var(--lm-muted);
-  }
-
   /* A take while it is being recorded: drawn as a stroke, not yet one to take hold of. */
   .al-recording-stroke {
     position: absolute;
@@ -4405,33 +4401,27 @@ html.al-number-dragging * {
   that the edge of the block after it is in sight. Its body is the kit's room, and what it shows goes by the room it has:
 
     full      (15 bar rows)  everything, the cards with their keyboard picture
-    low       (9 bar rows)   lower cards without the picture, no hint, the
+    low       (9 bar rows)   lower cards without the picture, the
                              settings in one row with their names beside them
     lowest    (7 bar rows)   a card is one line, and so is a swap
-    narrow    (a phone)      the steps are arrows without their words, the
-                             swaps' name goes over them, the settings wrap
+    narrow    (a phone)      the swaps' name and the steps go over the
+                             swaps, the settings wrap
 
   Unlayered, so the utilities and the kit's rules do not win over it.
 */
 .al-chords-frame {
-  flex: 0 1 min(760px, 100vw - 2px);
-  min-inline-size: min(700px, 100vw - 2px);
+  flex: 0 1 min(760px, 100% - 2px);
+  min-inline-size: min(632px, 100% - 2px);
 }
 
 /* In a low bar the settings stand in one row with their names beside them, which takes the whole width. */
 .al-chain:not([data-upright]) .al-chords-frame {
-  min-inline-size: min(760px, 100vw - 2px);
+  min-inline-size: min(760px, 100% - 2px);
 }
 
 /* In the block's head, at its right: what the block holds, and the key it is in. */
 .al-chords__key {
   white-space: nowrap;
-}
-
-@media (max-width: 520px) {
-  .al-chords__key-lead {
-    display: none;
-  }
 }
 
 .al-chords__sheet {
@@ -4440,39 +4430,16 @@ html.al-number-dragging * {
   block-size: 100%;
 }
 
-/* The row of actions: the main one, the two ticks and what they do, and at its end what renews and steps the chords. */
+/* The row on top: what plays the loop, the two ticks that say how it goes on, and at its end what draws four new chords. */
 .al-chords__bar {
   display: flex;
   min-inline-size: 0;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
 }
 
-/* What the two ticks do, whole on two lines. */
-.al-chords__hint {
-  display: -webkit-box;
-  flex: 1 1 0;
-  min-inline-size: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-height: 13px;
-}
-
-/* While the loop is held the cards are pads: the place the swaps go to is named here, where the hint was. */
-.al-chords__aim {
-  display: flex;
-  min-inline-size: 0;
-  flex: 1 1 0;
-  align-items: center;
-  gap: 6px;
-}
-
-.al-chords__aim-name {
-  overflow: hidden;
-  color: var(--lm-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.al-chords__new {
+  margin-inline-start: auto;
 }
 
 /* The loop: four cards in the order they sound, an arrow from each to the next. */
@@ -4492,9 +4459,9 @@ html.al-number-dragging * {
 }
 
 /*
-  What a card shows: its place and how long it lasts on top, the chord and
-  where it stands in the key large in the middle, its notes by name and on a
-  keyboard at the foot.
+  What a card shows: its place on top, and beside it whether it sounds or is
+  held; the chord and where it stands in the key large in the middle with its
+  notes by name under it; and along the foot the keys it is played on.
 */
 .al-chord-card__face {
   display: grid;
@@ -4503,7 +4470,8 @@ html.al-number-dragging * {
   grid-template:
     'place state' auto
     'chord chord' minmax(0, 1fr)
-    'notes keys' auto
+    'notes notes' auto
+    'keys keys' auto
     / minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 6px;
@@ -4529,16 +4497,16 @@ html.al-number-dragging * {
 .al-chord-card__sounding {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: var(--lm-accent);
+  gap: 5px;
+  color: var(--lm-text);
   font-family: var(--lm-font);
 }
 
 .al-chord-card__sounding::before {
-  inline-size: 6px;
-  block-size: 6px;
+  inline-size: 7px;
+  block-size: 7px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--al-ch-keys);
   content: '';
 }
 
@@ -4547,6 +4515,7 @@ html.al-number-dragging * {
   display: flex;
   min-inline-size: 0;
   grid-area: chord;
+  align-self: end;
   align-items: baseline;
   gap: 8px;
   overflow: hidden;
@@ -4557,7 +4526,7 @@ html.al-number-dragging * {
 /*
   `--al-chord-name` is the size a name has where it fits; `--al-name-chars` and `--al-numeral-chars` are how many
   letters the name and the degree have (`chords-panel.tsx`), a letter of the name taken as 0.57 of its size wide
-  and one of the degree as 6 px. No name is set under 9 px: on the lowest bar of a phone a long one is cut.
+  and one of the degree as 6 px. No name is set under 11 px: on the lowest bar of a phone a long one is cut.
 */
 .al-chord-card__name {
   --al-chord-name: 28px;
@@ -4578,7 +4547,6 @@ html.al-number-dragging * {
 .al-chord-card__notes {
   min-inline-size: 0;
   grid-area: notes;
-  align-self: end;
   overflow: hidden;
   color: var(--lm-muted);
   font-family: var(--lm-font-mono);
@@ -4588,27 +4556,34 @@ html.al-number-dragging * {
 }
 
 .al-chord-keys {
-  inline-size: 71px;
-  block-size: 24px;
-  flex: none;
+  inline-size: 100%;
+  block-size: 32px;
   grid-area: keys;
+  margin-block-start: 8px;
 }
 
+/* The keys are a quiet ground in the tone of the card, and the notes on them are what is seen, in the Keys' own colour. */
 .al-chord-keys__white {
-  fill: var(--color-al-key-white);
-  stroke: var(--lm-edge);
-  stroke-width: 0.6;
+  fill: color-mix(in srgb, transparent, var(--lm-text) 20%);
 }
 
 .al-chord-keys__black {
-  fill: var(--color-al-key-black);
+  fill: var(--lm-bg);
 }
 
-.al-chord-keys__lit {
-  fill: var(--lm-accent);
+[data-pro-scheme='own-light'] .al-chord-keys__white {
+  fill: color-mix(in srgb, transparent, var(--lm-text) 11%);
 }
 
-/* The swaps: what they are for at the left, the key's seven chords, and a chord nobody chose at the end. */
+[data-pro-scheme='own-light'] .al-chord-keys__black {
+  fill: color-mix(in srgb, var(--lm-bg), var(--lm-text) 45%);
+}
+
+.al-chord-keys > .al-chord-keys__lit.al-chord-keys__lit {
+  fill: var(--al-ch-keys);
+}
+
+/* The swaps: the chord in hand at the left, the key's seven chords, and a chord nobody chose at the end. */
 .al-chords__swaps {
   display: flex;
   min-inline-size: 0;
@@ -4616,23 +4591,21 @@ html.al-number-dragging * {
   gap: 8px;
 }
 
-.al-chords__swaps-name {
-  display: flex;
-  inline-size: 122px;
+/* The chord in hand and its own notes. While the loop is held the cards are pads: the place is picked here, and its figure says the name. */
+.al-chords__one {
   flex: none;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.al-chords__swaps-title {
-  font-size: 11px;
-  line-height: 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
   white-space: nowrap;
 }
 
-.al-chords__legend {
-  line-height: 11px;
-  text-wrap: balance;
+.al-chords__one[data-held] > .lm-group__name {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* What a swap shows: the chord and where it stands in the key, over its dots. */
@@ -4657,35 +4630,31 @@ html.al-number-dragging * {
 
 [aria-pressed='true'] > .al-chord .al-chord__numeral {
   color: inherit;
-  opacity: 0.8;
+}
+
+/* A dot a note that stays, in the colour the notes have on the cards. */
+.al-chord .al-pips {
+  block-size: 4px;
 }
 
 .al-chord .al-pip {
   inline-size: 4px;
   block-size: 4px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 0.5px var(--lm-muted);
-}
-
-.al-chord .al-pip--on {
-  background: var(--lm-accent);
-  box-shadow: none;
+  background: var(--al-ch-keys);
 }
 
 [aria-pressed='true'] > .al-chord .al-pip {
-  box-shadow: inset 0 0 0 0.5px currentColor;
-}
-
-[aria-pressed='true'] > .al-chord .al-pip--on {
   background: currentColor;
 }
 
-/* The settings: six named pickers in a row, none narrower than its mark and a figure. */
+/* The settings of the loop: five named pickers in a row, none narrower than its mark and a figure. */
 .al-chords__settings {
   display: flex;
   min-inline-size: 0;
-  align-items: flex-end;
-  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   white-space: nowrap;
 }
 
@@ -4693,23 +4662,27 @@ html.al-number-dragging * {
   min-inline-size: 52px;
 }
 
-/* Low: nine bar rows. No hint, no keyboard picture, the settings' names beside their pickers. */
-@container lm-room (max-height: 220px) {
-  .al-chords__hint {
-    visibility: hidden;
+/* A row under the full height comes off the keyboard, so the number of a card stands clear of its chord. */
+@container lm-room (max-height: 259px) {
+  .al-chord-keys {
+    block-size: 24px;
   }
+}
 
+/* Low: nine bar rows. No keyboard picture, and the number on the line of its chord, with the notes under the chord. */
+@container lm-room (max-height: 220px) {
   .al-chord-card__face {
     grid-template:
-      'place chord state' minmax(0, 1fr)
-      'place notes notes' auto
+      'place chord state' auto
+      '. notes notes' auto
       / auto minmax(0, 1fr) auto;
+    align-content: center;
   }
 
   .al-chord-card__place,
   .al-chord-card__state {
-    align-self: start;
-    padding-block-start: 3px;
+    align-self: end;
+    padding-block-end: 3px;
   }
 
   .al-chord-card__name {
@@ -4725,10 +4698,6 @@ html.al-number-dragging * {
     display: none;
   }
 
-  .al-chords__swaps-name {
-    inline-size: 150px;
-  }
-
   .al-chord {
     gap: 3px;
   }
@@ -4738,13 +4707,14 @@ html.al-number-dragging * {
 @container lm-room (max-height: 140px) {
   .al-chord-card__face {
     grid-template: 'place chord notes state' minmax(0, 1fr) / auto auto minmax(0, 1fr) auto;
+    align-content: stretch;
   }
 
   .al-chord-card__place,
   .al-chord-card__state,
-  .al-chord-card__notes {
+  .al-chord-card__chord {
     align-self: center;
-    padding-block-start: 0;
+    padding-block-end: 0;
   }
 
   /* On one line the chord is as wide as its words, and the notes beside it give way: no row to measure a name by. */
@@ -4760,32 +4730,16 @@ html.al-number-dragging * {
     line-height: 18px;
   }
 
-  .al-chords__swaps-name {
-    inline-size: auto;
-  }
-
-  .al-chords__legend {
-    display: none;
-  }
-
   .al-chord {
     flex-direction: row;
     gap: 5px;
   }
 }
 
-/* Narrow: a phone. The steps lose their words, the swaps' name goes over them, the settings wrap. */
+/* Narrow: a phone. The chord in hand and the two steps have a line over the swaps, the settings wrap. */
 @container lm-room (max-width: 520px) {
   .al-chords__bar {
     gap: 4px;
-  }
-
-  .al-chords__hint {
-    visibility: hidden;
-  }
-
-  .al-chords__word {
-    display: none;
   }
 
   .al-chords__loop {
@@ -4827,12 +4781,20 @@ html.al-number-dragging * {
     gap: 3px 4px;
   }
 
-  .al-chords__swaps-name {
-    inline-size: auto;
+  /* The seven have a line of their own under all the rest of the row. */
+  .al-chords__swaps > .al-chords__ring {
     flex: 1 0 100%;
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
+    order: 1;
+  }
+
+  .al-chords__one {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .al-chords__one > .lm-dropdown {
+    flex: 0 1 auto;
+    min-inline-size: 52px;
   }
 
   .al-chord__head {
@@ -4856,12 +4818,12 @@ html.al-number-dragging * {
   }
 }
 
-/* Narrow and low: a card keeps its place, its chord and its notes and no longer says how long it lasts, and the settings are one row that scrolls sideways. */
+/* Narrow and low: a card keeps its place, its chord and its notes and no longer says how long it lasts. */
 @container lm-room (max-width: 520px) and (max-height: 220px) {
   .al-chord-card__face {
     grid-template:
-      'place chord state' minmax(0, 1fr)
-      'place notes notes' auto
+      'place chord state' auto
+      '. notes notes' auto
       / auto minmax(0, 1fr) auto;
     column-gap: 4px;
   }
@@ -4879,17 +4841,16 @@ html.al-number-dragging * {
     white-space: nowrap;
   }
 
-  .al-chords__legend {
-    display: none;
-  }
-
   .al-chord__head {
     flex-direction: row;
     align-items: baseline;
     gap: 2px;
     font-size: 11px;
   }
+}
 
+/* Narrow, and not as tall as eighteen rows: the settings are one row that scrolls sideways, and the cards have the height of the second. */
+@container lm-room (max-width: 520px) and (max-height: 299px) {
   .al-chords__settings {
     flex-wrap: nowrap;
     gap: 8px;
@@ -4902,14 +4863,13 @@ html.al-number-dragging * {
   }
 }
 
-/* Narrow and lowest: a card is its place and its chord, and the swaps stand without their name. */
+/* Narrow and lowest: a card is its place and its chord. */
 @container lm-room (max-width: 520px) and (max-height: 140px) {
   .al-chord-card__face {
     grid-template: 'place chord state' minmax(0, 1fr) / auto minmax(0, 1fr) auto;
   }
 
-  .al-chord-card__notes,
-  .al-chords__swaps-name {
+  .al-chord-card__notes {
     display: none;
   }
 
@@ -5789,7 +5749,7 @@ html.al-number-dragging * {
   On a phone a chord's card is a few letters wide and its chord has a row of the card's height, so a name is set
   by both: on one line as large as the whole of it fits, or broken at its bracket ("C♯m" over "(add♭9)") as large
   as its longer part fits on two, whichever is the larger, with the degree after it (a letter taken as 0.64 of
-  its size here, where a sharp and an m make up most of a short name). No name is under 9 px: a name that is
+  its size here, where a sharp and an m make up most of a short name). No name is under 11 px: a name that is
   still too long there keeps that size and the degree goes under it.
 */
 @container lm-room (max-width: 520px) {

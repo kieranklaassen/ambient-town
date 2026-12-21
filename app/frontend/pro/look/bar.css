@@ -1255,7 +1255,6 @@
 .workstation-shell.sg-grid .al-input__route,
 .workstation-shell.sg-grid .al-input__readings,
 .workstation-shell.sg-grid .al-chords__key,
-.workstation-shell.sg-grid .al-chords__legend,
 .workstation-shell.sg-grid .al-chord-card__place,
 .workstation-shell.sg-grid .al-chord-card__state,
 .workstation-shell.sg-grid .al-chord-card__sounding,
@@ -1280,7 +1279,6 @@
 }
 
 .workstation-shell.sg-grid .al-input__takes,
-.workstation-shell.sg-grid .al-chords__aim-name,
 .workstation-shell.sg-grid .al-ways__part-name,
 .workstation-shell.sg-grid .al-ways__row,
 .workstation-shell.sg-grid .al-way__now,
@@ -1796,12 +1794,6 @@
   }
 }
 
-@container lm-room (max-height: 180px) {
-  .workstation-shell.sg-grid .al-chords__legend {
-    display: none;
-  }
-}
-
 @container lm-room (max-height: 140px) {
   .workstation-shell.sg-grid .al-chords__sheet {
     gap: 4px;
@@ -1817,12 +1809,25 @@
   .workstation-shell.sg-grid .al-chords__sheet {
     padding-inline: 8px;
   }
+
+  .workstation-shell.sg-grid .al-chords__one .lm-choice__option {
+    min-inline-size: 24px;
+    padding-inline: 0;
+  }
+
+  .workstation-shell.sg-grid .al-chords__swaps > .al-chords__step {
+    min-inline-size: 28px;
+    padding-inline: 0;
+  }
+
+  .workstation-shell.sg-grid .al-chords__swaps > .al-chords__any {
+    padding-inline: 6px;
+  }
 }
 
-/* A phone upright: a card has the height for its place and its chord, and none for its notes. */
-@container lm-room (max-width: 520px) and (min-height: 221px) and (max-height: 299px) {
-  .workstation-shell.sg-grid .al-chord-card__notes {
-    display: none;
+@container lm-room (max-width: 520px) and (min-height: 221px) {
+  .workstation-shell.sg-grid .al-chords__sheet {
+    gap: 8px;
   }
 }
 
@@ -1831,6 +1836,19 @@
   .workstation-shell.sg-grid .al-chord-card__sounding {
     font-size: 0;
   }
+}
+
+/* The small words on a chord stand on a ground that is pressed, so they have the ink of a second word there. */
+.workstation-shell.sg-grid .al-chord-card__place,
+.workstation-shell.sg-grid .al-chord-card__state,
+.workstation-shell.sg-grid .al-chord-card__numeral,
+.workstation-shell.sg-grid .al-chord-card__notes,
+.workstation-shell.sg-grid .al-chord__numeral {
+  color: var(--al-press-muted);
+}
+
+.workstation-shell.sg-grid [aria-pressed='true'] > .al-chord .al-chord__numeral {
+  color: inherit;
 }
 
 .workstation-shell.sg-grid .al-chords__key {
@@ -1846,11 +1864,41 @@
   border-color: transparent;
 }
 
+/* What sounds has a ground of the Keys' own colour, and the line along its foot says how far it is. The frame is the card that is picked. */
+.workstation-shell.sg-grid .al-chords__loop .lm-card[data-active] {
+  --al-press-muted: var(--pro-text);
+
+  background: color-mix(in srgb, var(--lm-raised), var(--al-ch-keys) 16%);
+}
+
+/* The name of the row is the chord in hand. */
+.workstation-shell.sg-grid .al-chords__one > .lm-group__name {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-chords__loop .lm-card__progress {
+  background: var(--al-ch-keys);
+}
+
+/* Where the block is wide the settings of the loop stand in one row, each beside its name. */
+@container lm-room (min-width: 521px) {
+  .workstation-shell.sg-grid .al-chords__settings > .lm-group {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
 /* A swap is a chord over its dots, and as tall as the two lines are where the bar has it. */
 @container lm-room (min-height: 221px) {
   .workstation-shell.sg-grid .al-chords__swaps .lm-choice__option {
     block-size: 32px;
   }
+}
+
+/* A chord of the row is as wide as its name needs, and what is left over is shared out. */
+.workstation-shell.sg-grid .al-chords__ring > .lm-choice__option {
+  flex: 1 1 auto;
+  padding-inline: 4px;
 }
 
 .workstation-shell.sg-grid .al-notes__body {

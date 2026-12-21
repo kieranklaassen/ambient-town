@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 
-import { Card, Chevron, Choice, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, MainAction, PlainAction, Room, Tick } from '@kieranklaassen/live-mix/react'
+import { Card, Chevron, Choice, DeviceFrame, Dropdown, Group, infoProps, infoText, MainAction, PlainAction, Room, Tick } from '@kieranklaassen/live-mix/react'
 
 
 import {
@@ -9,6 +9,7 @@ import {
   CHORD_OCTAVES,
   CHORD_RHYTHMS,
   CHORD_SLOTS,
+  DEFAULT_CHORDS,
   chordColours,
   chordKeyName,
   chordNames,
@@ -16,7 +17,7 @@ import {
   type ChordChoice,
   type ChordSetup,
 } from '@/audio/chords'
-import { NOTE_NAMES, type ScaleLock } from '@/audio/play-tools'
+import type { ScaleLock } from '@/audio/play-tools'
 import { keyLine, keysLine } from './info-keys'
 import { secondsShort } from './time-text'
 import { LIST_FRAME } from './instrument-rack'
@@ -76,17 +77,23 @@ function nameFit(label: string, numeral: string): CSSProperties {
 }
 
 /** As many dots as a swap has room for; a chord of more notes can share more. */
-const PIPS = [0, 1, 2] as const
+const PIPS = 3
 
-/** One octave of keys from C: the white ones by pitch class, and each black one with the white key it follows. */
-const WHITE_KEYS = [0, 2, 4, 5, 7, 9, 11] as const
-const BLACK_KEYS = [
-  [1, 0],
-  [3, 1],
-  [6, 3],
-  [8, 4],
-  [10, 5],
-] as const
+/** The keys of an octave that are black, counted from C. */
+const BLACK_KEYS = new Set([1, 3, 6, 8, 10])
+
+/**
+ * The keys all four chords are drawn on, so that what stays and what moves from one to the next is seen: from the C
+ * or the F under the lowest note to the E or the B over the highest, where a white key has no black one beside it.
+ */
+function keysSpan(chords: readonly { keys: readonly number[] }[]): readonly [number, number] {
+  const notes = chords.flatMap(({ keys }) => keys)
+  let low = Math.min(...notes)
+  let high = Math.max(...notes)
+  while (low % 12 !== 0 && low % 12 !== 5) low -= 1
+  while (high % 12 !== 4 && high % 12 !== 11) high += 1
+  return [low, high]
+}
 
 /** What a click on Play does next: a triangle to start, a square to stop. */
 function PlayGlyph({ playing }: { playing: boolean }) {
@@ -116,41 +123,33 @@ function DiceGlyph() {
   )
 }
 
-/** A chord on an octave of keys: the keys of its notes are lit, whatever octave it sounds them in. */
-function KeysPicture({ notes }: { notes: string }) {
-  const lit = new Set(notes.split(' ').map((name) => (NOTE_NAMES as readonly string[]).indexOf(name)))
+/** A chord on the keys it is played on, at the height it is played: the keys of its notes are lit. */
+const KeysPicture = memo(function KeysPicture({ notes, low, high }: { notes: readonly number[]; low: number; high: number }) {
+  const white: ReactNode[] = []
+  const black: ReactNode[] = []
+  const part = (kind: 'white' | 'black', note: number) =>
+    `al-chord-keys__${kind}${notes.includes(note) ? ' al-chord-keys__lit' : ''}`
+  for (let note = low; note <= high; note += 1) {
+    if (BLACK_KEYS.has(note % 12)) {
+      black.push(<rect key={note} x={white.length * 10 - 3} width="6" height="14" className={part('black', note)} />)
+    } else {
+      white.push(<rect key={note} x={white.length * 10 + 0.6} width="8.8" height="24" className={part('white', note)} />)
+    }
+  }
   return (
-    <svg viewBox="0 0 71 24" className="al-chord-keys" aria-hidden="true">
-      {WHITE_KEYS.map((note, at) => (
-        <rect
-          key={note}
-          x={at * 10 + 0.5}
-          y="0.5"
-          width="10"
-          height="23"
-          className={`al-chord-keys__white ${lit.has(note) ? 'al-chord-keys__lit' : ''}`}
-        />
-      ))}
-      {BLACK_KEYS.map(([note, after]) => (
-        <rect
-          key={note}
-          x={after * 10 + 7.5}
-          y="0.5"
-          width="6"
-          height="14"
-          className={`al-chord-keys__black ${lit.has(note) ? 'al-chord-keys__lit' : ''}`}
-        />
-      ))}
+    <svg viewBox={`0 0 ${white.length * 10} 24`} preserveAspectRatio="none" className="al-chord-keys" aria-hidden="true">
+      {white}
+      {black}
     </svg>
   )
-}
+})
 
-/** How many notes a chord shares with the one it follows: a dot a note, filled from the left. */
+/** How many notes a chord shares with the one it follows: a dot a note. */
 function Pips({ count }: { count: number }) {
   return (
     <span className="al-pips" aria-hidden="true">
-      {PIPS.map((pip) => (
-        <span key={pip} className={`al-pip ${pip < count ? 'al-pip--on' : ''}`} />
+      {Array.from({ length: Math.min(count, PIPS) }, (_, pip) => (
+        <span key={pip} className="al-pip" />
       ))}
     </span>
   )
@@ -201,7 +200,8 @@ function choiceTitle(choice: ChordChoice, before: string): string {
 
 /**
  * Four chords that play the instrument, in front of it as a note source, and
- * the control that swaps them while they sound. A row of actions on top;
+ * the control that swaps them while they sound. A row on top plays the loop,
+ * says how it goes on and draws four new chords;
  * under it the loop as four cards, left to right in the order they sound;
  * under the cards the key's seven chords in a ring of thirds, so a chord's
  * neighbours are the ones nearest to it: a press puts that chord in the place
@@ -233,6 +233,7 @@ export default function ChordsPanel({
 }: ChordsPanelProps) {
   // A held loop plays its chord voiced for itself: the notes a place names are the ones it sounds with then.
   const names = useMemo(() => chordNames(setup, scale, hold), [setup, scale, hold])
+  const [low, high] = keysSpan(names)
   // While the loop stays on a chord, a swap is heard against that chord itself.
   const rows = useMemo(
     () =>
@@ -241,10 +242,10 @@ export default function ChordsPanel({
   )
   const colours = chordColours(setup.feel)
   const shared = setup.colours.every((colour) => colour === setup.colours[0])
-  // The Steps feel counts no shared notes: its swaps have no dots to explain.
+  // The Steps feel counts no shared notes: its swaps have no dots.
   const counted = rows[0][0].shared !== null
   // A chord of four or five notes can share more than the three dots show.
-  const crowded = rows[target].some((choice) => (choice.shared ?? 0) > PIPS.length)
+  const crowded = rows[target].some((choice) => (choice.shared ?? 0) > PIPS)
   // The chord a swap is heard after: the one before the picked place, or the held chord itself.
   const before = hold === target ? 'the chord it replaces' : `${names[(target + 3) % 4].label} before it`
   // What the info view says about each setting, on its name and on its picker alike.
@@ -263,7 +264,7 @@ export default function ChordsPanel({
     colour: `Which notes all four chords are made of: ${colours
       .map(({ label }) => label)
       .join(', ')}. Mixed says that the four differ; a choice here makes them alike.`,
-    one: `Which notes chord ${target + 1} alone is made of. It is the card with the frame, the one edits go to.`,
+    one: `Which notes chord ${target + 1} alone is made of; the other three keep theirs. It is the card with the frame, the one edits go to.`,
   }
 
   return (
@@ -283,7 +284,7 @@ export default function ChordsPanel({
             'The seven chords of the row of swaps come from this key and scale. It is set in the Play block: change it there and all four chords follow.',
           )}
         >
-          <span className="al-chords__key-lead">A loop of four chords, </span>in {chordKeyName(scale)}
+          In {chordKeyName(scale)}
         </span>
       }
       // The body is as tall as the strip leaves it, and lays itself out by that height.
@@ -344,33 +345,8 @@ export default function ChordsPanel({
             >
               Drift
             </Tick>
-            {hold === null ? (
-              <Hint className="al-chords__hint">Hold: one chord. Drift: one changes each round.</Hint>
-            ) : (
-              <span className="al-chords__aim">
-                <span className="al-chords__aim-name">Swap</span>
-                <Choice
-                  label="The chord the swaps go to"
-                  value={target}
-                  onChange={onAim}
-                  options={CHORD_SLOTS.map((slot) => ({
-                    value: slot,
-                    label: slot + 1,
-                    props: {
-                      'aria-label': `Swaps go to chord ${slot + 1}`,
-                      'data-testid': `chords-aim-${slot}`,
-                      ...infoProps(
-                        `Swaps go to chord ${slot + 1}`,
-                        slot === hold
-                          ? `The swaps, the step buttons and Any go to chord ${slot + 1}, the one the loop is held on.`
-                          : `Sends the swaps, the step buttons and Any to chord ${slot + 1} while the loop stays held on chord ${hold + 1}. A press on a card moves the loop there.`,
-                      ),
-                    },
-                  }))}
-                />
-              </span>
-            )}
             <PlainAction
+              className="al-chords__new"
               icon={<DiceGlyph />}
               title="Compose four new chords"
               onClick={() => onGenerate(null)}
@@ -381,38 +357,6 @@ export default function ChordsPanel({
               )}
             >
               New four
-            </PlainAction>
-            <PlainAction
-              icon={<Chevron back />}
-              aria-label={`Chord ${target + 1} one step down the ring`}
-              title={`Chord ${target + 1} moves to its nearest neighbour on the left ( [ )`}
-              onClick={() => onNudge(-1)}
-              data-testid="chords-nudge-down"
-              {...infoProps(
-                'Step left',
-                infoText(
-                  `Moves chord ${target + 1} one step to the left in the row of swaps: to its nearest relative, the gentlest change there is. From the first it goes round to the last.`,
-                  keyLine('chord.nudgeDown'),
-                ),
-              )}
-            >
-              <span className="al-chords__word">Step left</span>
-            </PlainAction>
-            <PlainAction
-              icon={<Chevron />}
-              aria-label={`Chord ${target + 1} one step up the ring`}
-              title={`Chord ${target + 1} moves to its nearest neighbour on the right ( ] )`}
-              onClick={() => onNudge(1)}
-              data-testid="chords-nudge-up"
-              {...infoProps(
-                'Step right',
-                infoText(
-                  `Moves chord ${target + 1} one step to the right in the row of swaps: to its nearest relative on that side. From the last it goes round to the first.`,
-                  keyLine('chord.nudgeUp'),
-                ),
-              )}
-            >
-              <span className="al-chords__word">Step right</span>
             </PlainAction>
           </div>
           <div
@@ -453,8 +397,8 @@ export default function ChordsPanel({
                           : hold !== null
                             ? 'Moves the held loop to this chord: it sounds from now on and stays.'
                             : target === slot
-                              ? `The swaps under the cards, the step buttons and Chord ${slot + 1} only work on this chord now. A press keeps them on it or, if they were kept on it already, lets them follow the chord that sounds again.`
-                              : `Picks this chord: the swaps under the cards, the step buttons, the [ and ] keys and the setting Chord ${slot + 1} only go to it.`,
+                              ? `The swaps under the cards, the step buttons and the notes of chord ${slot + 1} work on this chord now. A press keeps them on it or, if they were kept on it already, lets them follow the chord that sounds again.`
+                              : `Picks this chord: the swaps under the cards, the step buttons, the [ and ] keys and the notes of chord ${slot + 1} go to it.`,
                         `${names[slot].detail}.${
                           step === slot ? ' It sounds now: the line along its lower edge shows how far through it is.' : ''
                         }`,
@@ -469,10 +413,8 @@ export default function ChordsPanel({
                       <span className="al-chord-card__state" data-testid={`chord-state-${slot}`}>
                         {step === slot ? (
                           <span className="al-chord-card__sounding">sounding</span>
-                        ) : hold === slot ? (
-                          'held'
                         ) : (
-                          secondsShort(chordSec)
+                          hold === slot && 'held'
                         )}
                       </span>
                       <span className="al-chord-card__chord">
@@ -497,7 +439,7 @@ export default function ChordsPanel({
                       <span className="al-chord-card__notes" data-testid={`chord-notes-${slot}`}>
                         {spelled(current?.notes ?? '')}
                       </span>
-                      <KeysPicture notes={current?.notes ?? ''} />
+                      <KeysPicture notes={names[slot].keys} low={low} high={high} />
                     </span>
                   </Card>
                 </Fragment>
@@ -510,34 +452,78 @@ export default function ChordsPanel({
             {...infoProps(
               `Swaps for chord ${target + 1}`,
               counted
-                ? `The seven chords of the key in a ring of thirds: neighbours share two of their three notes. A press puts that chord in place ${target + 1} of the loop, the card with the frame, also while it sounds.`
+                ? infoText(
+                    `The seven chords of the key in a ring of thirds: neighbours share two of their three notes. A press puts that chord in place ${target + 1} of the loop, the card with the frame, also while it sounds.`,
+                    `Each dot is a note it shares with ${
+                      hold === target ? 'the chord it replaces' : 'the chord before'
+                    }: the more, the smoother the change.${crowded ? ' Three dots stand for three or more.' : ''}`,
+                  )
                 : `The seven notes of the scale, step by step: in this feel one voice moves over the home chord. A press puts that note in place ${target + 1} of the loop, the card with the frame, also while it sounds.`,
             )}
           >
-            <span className="al-chords__swaps-name">
-              <span className="al-chords__swaps-title" data-testid="chords-swap-title">
-                Swap chord {target + 1} for
-              </span>
-              {counted && (
-                <Hint
-                  className="al-chords__legend"
-                  data-testid="chords-legend"
-                  {...infoProps(
-                    'Dots',
-                    `A filled dot is a note the chord on that button shares with the chord heard before it: the more, the smoother the change.${
-                      crowded ? ' Three dots stand for three or more.' : ''
-                    }`,
-                  )}
-                >
-                  Dots: notes shared with {hold === target ? 'the chord it replaces' : 'the chord before'}
-                  {crowded ? ', three for three or more' : ''}
-                </Hint>
+            {/* All of the chord in hand is in this row: its notes, the seven it may be swapped for, and one nobody chose. */}
+            <Group
+              name={`Chord ${target + 1}`}
+              className="al-chords__one"
+              data-held={hold !== null || undefined}
+              {...infoProps(`Chord ${target + 1}`, `All of this row goes to chord ${target + 1}, the card with the frame: its own notes, then the chord that stands there.`)}
+            >
+              {hold !== null && (
+                <Choice
+                  label="The chord the swaps go to"
+                  value={target}
+                  onChange={onAim}
+                  options={CHORD_SLOTS.map((slot) => ({
+                    value: slot,
+                    label: slot + 1,
+                    props: {
+                      'aria-label': `Swaps go to chord ${slot + 1}`,
+                      'data-testid': `chords-aim-${slot}`,
+                      ...infoProps(
+                        `Swaps go to chord ${slot + 1}`,
+                        slot === hold
+                          ? `The swaps, the step buttons and Any go to chord ${slot + 1}, the one the loop is held on.`
+                          : `Sends the swaps, the step buttons and Any to chord ${slot + 1} while the loop stays held on chord ${hold + 1}. A press on a card moves the loop there.`,
+                      ),
+                    },
+                  }))}
+                />
               )}
-            </span>
+              <Dropdown
+                label={`Colour of chord ${target + 1}`}
+                title={`How many notes chord ${target + 1} has, and which`}
+                value={setup.colours[target]}
+                onChange={(event) => onColourChange(target, Number(event.target.value))}
+                data-testid={`chord-colour-${target}`}
+                data-usual={shared ? '' : undefined}
+                {...infoProps(`Notes of chord ${target + 1}`, settingInfo.one)}
+              >
+                {colours.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Dropdown>
+            </Group>
+            <PlainAction
+              className="al-chords__step"
+              icon={<Chevron back />}
+              aria-label={`Chord ${target + 1} one step down the ring`}
+              title={`Chord ${target + 1} moves to its nearest neighbour on the left ( [ )`}
+              onClick={() => onNudge(-1)}
+              data-testid="chords-nudge-down"
+              {...infoProps(
+                'Step left',
+                infoText(
+                  `Moves chord ${target + 1} one step to the left in the row of swaps: to its nearest relative, the gentlest change there is. From the first it goes round to the last.`,
+                  keyLine('chord.nudgeDown'),
+                ),
+              )}
+            />
             <Choice
               fill
               tall
-              label={`Chord ${target + 1}`}
+              label={`Swaps for chord ${target + 1}`}
               className="al-chords__ring"
               value={setup.degrees[target]}
               onChange={(degree) => onSwap(degree, target)}
@@ -571,6 +557,22 @@ export default function ChordsPanel({
               }))}
             />
             <PlainAction
+              className="al-chords__step"
+              icon={<Chevron />}
+              aria-label={`Chord ${target + 1} one step up the ring`}
+              title={`Chord ${target + 1} moves to its nearest neighbour on the right ( ] )`}
+              onClick={() => onNudge(1)}
+              data-testid="chords-nudge-up"
+              {...infoProps(
+                'Step right',
+                infoText(
+                  `Moves chord ${target + 1} one step to the right in the row of swaps: to its nearest relative on that side. From the last it goes round to the first.`,
+                  keyLine('chord.nudgeUp'),
+                ),
+              )}
+            />
+            <PlainAction
+              className="al-chords__any"
               icon={<DiceGlyph />}
               aria-label={`New chord ${target + 1}`}
               title={`A new chord in place ${target + 1}, chosen to fit its neighbours`}
@@ -599,6 +601,7 @@ export default function ChordsPanel({
                 value={setup.feel}
                 onChange={(event) => onFeelChange(Number(event.target.value))}
                 data-testid="chords-feel"
+                data-usual={setup.feel === DEFAULT_CHORDS.feel ? '' : undefined}
                 {...infoProps('Feel', settingInfo.feel)}
               >
                 {CHORD_FEELS.map(({ id, label }) => (
@@ -615,6 +618,7 @@ export default function ChordsPanel({
                 value={setup.rhythm}
                 onChange={(event) => onSetupChange({ rhythm: Number(event.target.value) })}
                 data-testid="chords-rhythm"
+                data-usual={setup.rhythm === DEFAULT_CHORDS.rhythm ? '' : undefined}
                 {...infoProps('Rhythm', settingInfo.rhythm)}
               >
                 {CHORD_RHYTHMS.map(({ value, label }) => (
@@ -632,6 +636,7 @@ export default function ChordsPanel({
                 onChange={(event) => onSetupChange({ length: Number(event.target.value) })}
                 className="font-mono"
                 data-testid="chords-length"
+                data-usual={setup.length === DEFAULT_CHORDS.length ? '' : undefined}
                 {...infoProps('Each chord', settingInfo.length)}
               >
                 {CHORD_LENGTHS.map(({ value, seconds }) => (
@@ -649,6 +654,7 @@ export default function ChordsPanel({
                 onChange={(event) => onSetupChange({ octave: Number(event.target.value) })}
                 className="font-mono"
                 data-testid="chords-octave"
+                data-usual={setup.octave === DEFAULT_CHORDS.octave ? '' : undefined}
                 {...infoProps('Octave', settingInfo.octave)}
               >
                 {CHORD_OCTAVES.map((octave) => (
@@ -665,26 +671,10 @@ export default function ChordsPanel({
                 value={shared ? setup.colours[0] : ''}
                 onChange={(event) => onColourChange(null, Number(event.target.value))}
                 data-testid="chords-colour"
+                data-usual={shared && setup.colours[0] === DEFAULT_CHORDS.colours[0] ? '' : undefined}
                 {...infoProps('Notes', settingInfo.colour)}
               >
                 {!shared && <option value="">Mixed</option>}
-                {colours.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </Dropdown>
-            </Group>
-            {/* The same chord the swaps, the step buttons and Any change. */}
-            <Group beside name={`Chord ${target + 1} only`} {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}>
-              <Dropdown
-                label={`Colour of chord ${target + 1}`}
-                title={`How many notes chord ${target + 1} has, and which`}
-                value={setup.colours[target]}
-                onChange={(event) => onColourChange(target, Number(event.target.value))}
-                data-testid={`chord-colour-${target}`}
-                {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}
-              >
                 {colours.map(({ value, label }) => (
                   <option key={value} value={value}>
                     {label}

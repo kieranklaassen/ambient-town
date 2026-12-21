@@ -443,7 +443,7 @@ export const playingTools: AgentTool[] = [
     name: 'swap_chord',
     title: 'Swap one chord',
     description:
-      'Puts another chord of the key in one place of the loop while the other three stay: a press in the block\'s row of swaps, Step left and Step right, the [ and ] keys, or Shift+1 to Shift+7. Give degree (0 to 6) to name the chord, or step (-1 or 1) to move it one place round the ring to its nearest relative. Without slot it changes the target: the chord the loop is held on, else the one that sounds. get_chords with slot lists the choices and how many notes each shares with the chord before it. One undo step.',
+      'Puts another chord of the key in one place of the loop while the other three stay: a press in the block\'s row of swaps, the arrows at its two ends, the [ and ] keys, or Shift+1 to Shift+7. Give degree (0 to 6) to name the chord, or step (-1 or 1) to move it one place round the ring to its nearest relative. Without slot it changes the target: the chord the loop is held on, else the one that sounds. get_chords with slot lists the choices and how many notes each shares with the chord before it. One undo step.',
     area: 'playing',
     input: object({
       slot: SLOT,
