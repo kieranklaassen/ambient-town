@@ -38,25 +38,30 @@ export const INFO_MORE_ATTR = 'data-more'
  *
  * It keeps its height whatever it says. A text longer than the corner starts
  * at its top, says that it goes on (`data-more`) and scrolls: over its own
- * words the pointer describes nothing else, so they stay to be read.
+ * words the pointer describes nothing else, so they stay to be read. They stay
+ * where they were scrolled to while the control's own words change, as those
+ * with a figure in them do.
  */
 export default function InfoPane({ root, onHide, className = '', style, fillsFoot = false, children }: InfoPaneProps) {
   const pane = useRef<HTMLElement>(null)
   useEffect(() => {
     const own = pane.current
     const text = own?.querySelector<HTMLElement>('.lm-info__text')
-    if (!own || !text) return undefined
+    const title = own?.querySelector<HTMLElement>('.lm-info__title')
+    if (!own || !text || !title) return undefined
     // The last 8 px are the room under the words: with no more than that out of sight every line shows.
     const look = () => own.toggleAttribute(INFO_MORE_ATTR, text.scrollHeight - text.clientHeight - text.scrollTop > 8)
-    const another = () => {
-      text.scrollTop = 0
+    let named = title.textContent
+    const reworded = () => {
+      if (title.textContent !== named) text.scrollTop = 0
+      named = title.textContent
       look()
     }
     // The view follows the pointer and the keyboard from the shell: over its words neither gets there.
     const hold = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('.lm-info__title, .lm-info__text')) event.stopPropagation()
     }
-    const words = new MutationObserver(another)
+    const words = new MutationObserver(reworded)
     words.observe(own, { subtree: true, childList: true, characterData: true })
     const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look)
     size?.observe(text)
