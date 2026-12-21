@@ -267,15 +267,23 @@
   }
 }
 
+/*
+  A phone held upright. The four places are whole and the list beside them
+  has what is left, so it is told by its word and not taken for the fold that
+  stands after it. Every channel's meter is in the Mix and at the end of its
+  chain: in the tabs it stands while the bar is folded and nothing else says
+  what sounds.
+*/
 @container al-bar-tabs (max-width: 459px) {
   /* The list beside the tabs names the place that has a tab only while it shows. */
-  .workstation-shell.sg-grid .al-bar-tabs:not([data-folded]) .al-bar-tab[data-passing] {
+  .workstation-shell.sg-grid .al-bar-tabs:not([data-folded]) .al-bar-tab[data-passing],
+  .workstation-shell.sg-grid .al-bar-tabs:not([data-folded]) .al-bar-tab .lm-meter {
     display: none;
   }
 
   .workstation-shell.sg-grid .al-bar-tab {
     gap: 5px;
-    padding-inline: 6px;
+    padding-inline: 5px;
   }
 
   .workstation-shell.sg-grid .al-bar-tab .lm-meter,
@@ -288,7 +296,10 @@
   }
 
   .workstation-shell.sg-grid .al-bar-tabs__channel > select {
-    inline-size: 84px;
+    --al-arrow-in: 6px;
+
+    inline-size: clamp(72px, 100cqi - 240px, 136px);
+    padding: 0 18px 0 6px;
   }
 }
 
@@ -2029,7 +2040,7 @@
   --pro-accent: color-mix(in srgb, var(--al-sound-hue, var(--al-accent-fill)), var(--pro-text) calc(20% + var(--al-ink-share, 0%)));
 }
 
-.workstation-shell.sg-grid .al-randomize__amounts > [data-usual] {
+.workstation-shell.sg-grid .al-randomize__amounts > pro-slider[data-usual] {
   --pro-text: var(--pro-muted);
   --pro-accent: color-mix(in srgb, var(--pro-panel), var(--al-sound-hue, var(--pro-muted)) 72%);
 }

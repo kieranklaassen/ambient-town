@@ -184,25 +184,26 @@ export interface KnobProps extends NumberProps, DataProps {
 /**
  * The library writes the figure beside the hand from the value the dial has as soon as a move is told, which is before
  * the page has answered: it would say where the dial was a move ago. So the dial goes where the hand has it at once,
- * and as the hand lets go it stands where the page has it.
+ * and as the hand lets go it stands where the page has it. The rest of letting go is every number's: the keys go back
+ * to the page, and Delete is about this one.
  */
-function besideTheHand({ value, onMove, onRelease }: KnobProps): Record<string, unknown> {
+function besideTheHand({ value, onMove }: KnobProps, { onrelease }: ReturnType<typeof told>) {
   return {
     onInput: (event: { currentTarget: ProKnob; nativeEvent: Event }) => {
       const to = (event.nativeEvent as CustomEvent<{ value: number }>).detail.value
       onMove?.(to)
       event.currentTarget.value = to
     },
-    onrelease: (event: CustomEvent<{ changed: boolean }>) => {
+    onrelease: (event: Event) => {
       const dial = event.currentTarget as ProKnob
       dial.value = value
-      onRelease?.(event.detail.changed)
+      onrelease(event)
     },
   }
 }
 
 export function Knob({ ref, size, taper, hideLabel, hideValue, ...props }: KnobProps) {
-  return <pro-knob ref={ref} {...numberProps(props)} {...said({ size, taper, hideLabel, hideValue })} {...(hideValue && besideTheHand(props))} />
+  return <pro-knob ref={ref} {...numberProps(props)} {...said({ size, taper, hideLabel, hideValue })} {...(hideValue && besideTheHand(props, told(props)))} />
 }
 
 export interface FaderProps extends NumberProps, DataProps {

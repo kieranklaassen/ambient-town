@@ -256,6 +256,29 @@ describe('a control of a number', () => {
     expect(document.activeElement).toBe(host)
   })
 
+  it('does both where its figure is not under it, as in a low bar of the Mix', async () => {
+    const released = vi.fn()
+    render(<Knob label="Pan" value={0} min={-1} max={1} step={0.01} usual={0} unit="pan" size={28} hideValue data-testid="pan" onMove={() => {}} onRelease={released} />)
+    await drawn()
+    const host = screen.getByTestId('pan')
+    // A finger drags it: the next Delete is about it, and not about the stroke in hand.
+    pulls(host, { y: -60 }, 'touch')
+    await act(async () => void fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'touch' }))
+    await drawn()
+    expect(lastLetGo()).toBe(host)
+    expect(document.activeElement).toBe(document.body)
+    // Escape calls a drag off: the keys are the page's, wherever the pointer is by then.
+    pulls(host, { x: 200, y: -60 })
+    act(() => sliderPart(host).focus())
+    fireEvent.keyDown(sliderPart(host), { key: 'Escape' })
+    fireEvent.pointerUp(document.body, { pointerId: 1 })
+    await drawn()
+    expect(document.activeElement).toBe(document.body)
+    expect(lastLetGo()).toBe(host)
+    // And it says of each whether another value was left.
+    expect(released.mock.calls).toEqual([[true], [false]])
+  })
+
   it('gives the keys back with Enter and with Escape after a press opened its number', async () => {
     render(
       <>
