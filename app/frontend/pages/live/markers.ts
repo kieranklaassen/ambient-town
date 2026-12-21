@@ -100,9 +100,21 @@ export function markerNumber(markers: readonly Marker[], id: string): number {
   return markers.findIndex((marker) => marker.id === id) + 1
 }
 
-/** What the lane writes beside a marker: its name, or its number. */
-export function markerLabel(marker: Marker, number: number): string {
-  return marker.name !== '' ? marker.name : String(number)
+/** Less room than this has no place for three letters of a name and the dots after them. */
+const LEAST_NAME_PX = 44
+
+/** About how wide a word is in the lane, with its sides. */
+const wordPx = (word: string) => 12 + 6.5 * word.length
+
+/**
+ * What the lane writes beside a marker that has `roomPx` to the next one: its
+ * name, or its number where it has none or too little of it has room, and
+ * nothing where a number would be cut.
+ */
+export function markerLabel(marker: Marker, number: number, roomPx = Infinity): string {
+  if (marker.name !== '' && roomPx >= Math.min(LEAST_NAME_PX, wordPx(marker.name))) return marker.name
+  const digits = String(number)
+  return roomPx >= wordPx(digits) ? digits : ''
 }
 
 /** What a marker is called in a sentence: `marker 3`, or `marker 3 (Bridge)`. */

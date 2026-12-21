@@ -73,6 +73,7 @@ import PlateLookSwitch from './plate-look'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import { TimeRows, type PieceTimeControls } from './time-controls'
 import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
+import { onlyShuts } from '@/pro/only-shuts'
 import type { AccountKey } from './use-account-key'
 import type { AccountName } from './use-account-name'
 import type { AgentKey } from './use-agent-key'
@@ -1108,6 +1109,7 @@ export default function SettingsMenu({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null
       if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
+      onlyShuts(event)
       onOpenChange(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)

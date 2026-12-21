@@ -3253,6 +3253,7 @@ export default function Timeline({
             className="al-timeline-view flex min-h-0 flex-1 flex-col"
             onScroll={handleViewScroll}
             data-testid="timeline-view"
+            data-painted-on=""
             data-zoom={zoom}
           >
             <div
@@ -3369,7 +3370,7 @@ export default function Timeline({
                   )}
                 />
               )}
-              {markers && !focus && <MarkerLane {...markers} />}
+              {markers && !focus && <MarkerLane {...markers} pxPerSec={pxPerSec} />}
               {visuals?.control.sectionShown && !focus && <VisualLane control={visuals.control} snapBeat={visuals.snapBeat} />}
               <div
                 ref={roomRef}
@@ -3859,7 +3860,7 @@ function EmptyFieldHint({
   return (
     <p
       // Over the part of the loop that is in the pane, however far in it is zoomed.
-      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim"
+      className="al-empty pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim"
       style={{ left: scrollPx, width: widthPx }}
       data-testid="timeline-empty"
     >

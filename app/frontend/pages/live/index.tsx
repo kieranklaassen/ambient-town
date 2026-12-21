@@ -247,6 +247,7 @@ import HistoryControls from './history-controls'
 import { historyLine } from './history-line'
 import { keyLine } from './info-keys'
 import { MoreCell, useBarFold } from '@/pro/bar-row'
+import { onlyShuts } from '@/pro/only-shuts'
 
 import HintedStatusBar from './hinted-status-bar'
 import { installNumberDrag } from './number-drag'
@@ -5912,6 +5913,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('[data-menu], [role="dialog"], [data-of-cell]')) return
+      onlyShuts(event)
       setMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -8727,6 +8729,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 }
               }
               selectedCount={chosen.length}
+              selectedMixed={chosen.some((stroke) => stroke.rows !== chosen[0].rows)}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}

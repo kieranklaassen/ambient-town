@@ -93,7 +93,7 @@ interface DepthRulerProps {
   rowPx?: number
   /** The stroke whose place is pointed out: the selected one. */
   marked: StrokeRows | null
-  /** What sits under the ruler's own heading, beside the lane under the seconds: the markers' Set cell. */
+  /** What sits under the ruler's own heading, beside the lane under the seconds: the flag that sets a marker. */
   corner?: ReactNode
 }
 

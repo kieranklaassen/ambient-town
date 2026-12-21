@@ -234,6 +234,20 @@ describe('PerformanceMeter', () => {
     expect(screen.queryByTestId('performance-panel')).toBeNull()
   })
 
+  it('is shut by a press on the field that lays nothing there', () => {
+    const { view } = setup(MEASURED, true)
+    const heard = vi.fn()
+    const field = document.createElement('div')
+    field.setAttribute('data-painted-on', '')
+    field.addEventListener('pointerdown', heard)
+    field.addEventListener('click', heard)
+    view.container.append(field)
+    fireEvent.pointerDown(field)
+    fireEvent.click(field, { detail: 1 })
+    expect(screen.queryByTestId('performance-panel')).toBeNull()
+    expect(heard).not.toHaveBeenCalled()
+  })
+
   it('is pressed once by a Return that is held: the panel does not open and shut for every repeat', () => {
     for (const bare of [false, true]) {
       const { meter, view } = setup(MEASURED, false, bare)

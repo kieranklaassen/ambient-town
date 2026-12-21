@@ -12,13 +12,14 @@
 //   on the element itself, which is what a click or a hover anywhere in it
 //   is seen as from outside.
 // - A pointer that lets go gives the keyboard back to the page. The keys of
-//   the tools, the arrows and Delete are the piece's after a drag; a control
-//   that Tab came to keeps them, and one that is being typed in does too.
+//   the tools, the arrows and Delete are the piece's after a drag. A number
+//   that a press opened to be typed gives them back with Enter or Escape. A
+//   control that Tab came to keeps them, after a typed number too.
 
 import '@kieranklaassen/live-mix/pro-ui/numbers'
 import type {} from '@kieranklaassen/live-mix/pro-ui/react'
 import type { ProFader, ProKnob, ProSlider } from '@kieranklaassen/live-mix/pro-ui'
-import type { CSSProperties, ReactNode, Ref } from 'react'
+import type { CSSProperties, KeyboardEvent, ReactNode, Ref } from 'react'
 
 import { inHand } from './inner'
 
@@ -66,14 +67,26 @@ function told({ onGrab, onMove, onDone, onRelease }: NumberProps) {
   }
 }
 
-/** After the element's own answer to the pointer, which may be to open its number to be typed. */
-function givesTheKeysBack(event: { currentTarget: HTMLElement }) {
-  const host = event.currentTarget
+/** The controls whose number stands open to be typed because a press opened it. */
+const openedByPress = new WeakSet<HTMLElement>()
+
+/** After the element's own answer to a pointer or a key, which may be to open its number or to shut it. */
+function givesTheKeysBack(host: HTMLElement) {
   setTimeout(() => {
     if (document.activeElement !== host) return
     const part = inHand(host)
-    if (part instanceof HTMLElement && !(part instanceof HTMLInputElement)) part.blur()
+    if (part instanceof HTMLInputElement) openedByPress.add(host)
+    else if (part instanceof HTMLElement) part.blur()
   })
+}
+
+const byPress = (event: { currentTarget: HTMLElement }) => givesTheKeysBack(event.currentTarget)
+
+/** The box keeps what is typed in it to itself, so its keys are heard on their way down to it. */
+function heardOnTheWayDown(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== 'Enter' && event.key !== 'Escape') return
+  if (event.nativeEvent.isComposing || !openedByPress.has(event.currentTarget)) return
+  givesTheKeysBack(event.currentTarget)
 }
 
 /** Only what is said: a property set to `undefined` is one the element would read as said. */
@@ -86,7 +99,11 @@ function numberProps(props: NumberProps) {
   const { label, value, min, max, step, usual, unit, format, disabled, why, className, style } = props
   return said({
     controlled: true, label, value, min, max, step, default: usual, unit, format, disabled: disabled === true, why, className, style,
-    onPointerUp: givesTheKeysBack,
+    onPointerUp: byPress,
+    // A finger's click, which is what opens a number, comes some moments after it is lifted.
+    onClick: byPress,
+    onKeyDownCapture: heardOnTheWayDown,
+    onBlur: (event: { currentTarget: HTMLElement }) => openedByPress.delete(event.currentTarget),
     ...told(props),
   })
 }

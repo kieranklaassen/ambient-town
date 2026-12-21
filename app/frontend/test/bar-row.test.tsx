@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
+import { infoProps } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MoreCell, ranksAway, useBarFold, type FoldableRow } from '@/pro/bar-row'
+import { MoreCell, ranksAway, shownAt, useBarFold, type FoldableRow } from '@/pro/bar-row'
 
 import { MAP_SKIP } from '@/pages/live/map-targets'
 
@@ -46,8 +47,19 @@ describe('what goes behind More', () => {
   })
 })
 
+describe('what a row shows by its width alone', () => {
+  const from = { answers: 400, names: 900, keys: 1500 }
+
+  it('is each part from the width it is given room at', () => {
+    expect(shownAt(399, from)).toBe('')
+    expect(shownAt(400, from)).toBe('answers')
+    expect(shownAt(1499, from)).toBe('answers names')
+    expect(shownAt(1500, from)).toBe('answers names keys')
+  })
+})
+
 /** `panel`: Pick has a panel, and it is open. */
-function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed' }: { on?: boolean; onPick?: () => void; panel?: boolean; words?: string }) {
+function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed', onField, onPlay }: BarProps) {
   const row = useRef<HTMLDivElement>(null)
   const fold = useBarFold(row, on)
   return (
@@ -57,6 +69,7 @@ function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed' }: { 
         <button type="button" data-rank="1" onClick={onPick} data-testid="pick" aria-haspopup={panel ? 'dialog' : undefined} aria-expanded={panel || undefined}>
           Pick
         </button>
+        <input data-rank="1" aria-label="Fade" data-testid="typed" {...infoProps('Fade', 'How long it takes to come in.')} />
         <MoreCell fold={fold} of="tools" testId="more" />
       </div>
       {panel && (
@@ -64,9 +77,22 @@ function Bar({ on = true, onPick = () => {}, panel = false, words = 'Seed' }: { 
           <span data-testid="in-panel" />
         </div>
       )}
-      <p data-testid="field" />
+      <div data-testid="field" data-painted-on="" onPointerDown={onField} onClick={onField} onContextMenu={onField} />
+      <button type="button" data-testid="play" onPointerDown={onPlay} onClick={onPlay}>
+        Play
+      </button>
     </>
   )
+}
+
+interface BarProps {
+  on?: boolean
+  onPick?: () => void
+  panel?: boolean
+  words?: string
+  /** A press on what is painted on, and one on another control of the page. */
+  onField?: () => void
+  onPlay?: () => void
 }
 
 /** jsdom lays nothing out: the row says it is `has` px wide, and that each cell it shows takes 100. */
@@ -118,6 +144,21 @@ describe('a bar of one row', () => {
     expect(document.activeElement).toBe(more)
   })
 
+  it('leaves Escape to a figure being typed in it, and is shut by the next', () => {
+    laidOut(150)
+    render(<Bar />)
+    const more = screen.getByTestId('more')
+    const typed = screen.getByTestId('typed')
+    fireEvent.click(more)
+    typed.focus()
+    // It comes to the field as it was pressed: what was typed is put back there.
+    expect(fireEvent.keyDown(typed, { key: 'Escape' })).toBe(true)
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    typed.blur()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('stays open for a press inside it, and shuts for one outside', () => {
     laidOut(150)
     const picked = vi.fn()
@@ -129,6 +170,72 @@ describe('a bar of one row', () => {
     expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('true')
     act(() => void fireEvent.pointerDown(screen.getByTestId('field')))
     expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('is shut by a press on the field that does nothing else there', () => {
+    laidOut(150)
+    const onField = vi.fn()
+    render(<Bar onField={onField} />)
+    const field = screen.getByTestId('field')
+    fireEvent.click(screen.getByTestId('more'))
+    // Neither the press nor the click after it is heard: a tool in hand lays no stroke.
+    fireEvent.pointerDown(field)
+    fireEvent.click(field, { detail: 1 })
+    expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+    expect(onField).not.toHaveBeenCalled()
+    // The next press is the field's again.
+    fireEvent.pointerDown(field)
+    fireEvent.click(field, { detail: 1 })
+    expect(onField).toHaveBeenCalledTimes(2)
+  })
+
+  it('is shut by a right press on the field that asks for no menu there', () => {
+    laidOut(150)
+    const onField = vi.fn()
+    render(<Bar onField={onField} />)
+    const field = screen.getByTestId('field')
+    fireEvent.click(screen.getByTestId('more'))
+    fireEvent.pointerDown(field, { button: 2 })
+    // The browser's own menu is not asked for either.
+    expect(fireEvent.contextMenu(field)).toBe(false)
+    expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+    expect(onField).not.toHaveBeenCalled()
+    fireEvent.pointerDown(field, { button: 2 })
+    fireEvent.contextMenu(field)
+    expect(onField).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes no click but that of the press that shut it', () => {
+    laidOut(150)
+    const onPlay = vi.fn()
+    render(<Bar onPlay={onPlay} />)
+    fireEvent.click(screen.getByTestId('more'))
+    // The press ends as a drag, with no click of its own; Play is then pressed by a key, which is no pointer's click.
+    fireEvent.pointerDown(screen.getByTestId('field'))
+    fireEvent.click(screen.getByTestId('play'), { detail: 0 })
+    expect(onPlay).toHaveBeenCalledOnce()
+  })
+
+  it('is shut by a press on another control that does what it says as well', () => {
+    laidOut(150)
+    const onPlay = vi.fn()
+    render(<Bar onPlay={onPlay} />)
+    fireEvent.click(screen.getByTestId('more'))
+    fireEvent.pointerDown(screen.getByTestId('play'))
+    fireEvent.click(screen.getByTestId('play'))
+    expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
+    expect(onPlay).toHaveBeenCalledTimes(2)
+  })
+
+  it('has a ground under what More let down for as long as it is open', () => {
+    laidOut(150)
+    render(<Bar />)
+    const ground = () => screen.getByTestId('row').querySelector('[data-more-sheet]')
+    expect(ground()).toBeNull()
+    fireEvent.click(screen.getByTestId('more'))
+    expect(ground()?.getAttribute('aria-hidden')).toBe('true')
+    fireEvent.click(screen.getByTestId('more'))
+    expect(ground()).toBeNull()
   })
 
   it('lets the panel of one of its cells be worked and shut first', () => {

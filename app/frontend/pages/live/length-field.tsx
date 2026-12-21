@@ -93,7 +93,7 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, byTempo = false, 
 
   return (
     <>
-      <BarGroup name={byTempo ? 'Bars' : 'Length'} className="al-piece__length">
+      <BarGroup name={byTempo ? 'Bars' : 'Length'} className="al-piece__length" data-rank={TOOL_RANKS.length}>
         <Figure
           unit={byTempo ? undefined : 's'}
           chars={LENGTH_CHARS}

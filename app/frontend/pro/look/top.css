@@ -37,8 +37,7 @@
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold[data-open] {
-  justify-content: flex-end;
-  padding-inline-end: 8px;
+  padding-inline-end: 20px;
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold[data-open]::before {

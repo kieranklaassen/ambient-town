@@ -11,18 +11,19 @@ playhead to a place.
 
 A marker is a place on the timeline to send the playhead to. Markers stand in
 a lane of their own between the ruler and the field (`marker-lane.tsx`), each
-a small flag with its number or its name, and a faint line down the field.
+a small flag with its number or its name, and a faint line down the field. A
+name with no room before the next marker gives way to the number.
 
 | To | Do |
 |---|---|
-| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
+| Set one where the playhead is | The flag with a plus at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
 | Set one anywhere | Double-click the open lane |
 | Go to one | Click it. Playing, the timeline carries on from there at once |
 | Play from one | Double-click it |
 | Go to the one before the playhead, or the next | The two cells left of the playhead readout, or **,** and **.** Before the first marker, "previous" goes to the start; after the last, "next" stays put. While it plays, "previous" within three quarters of a second of a marker goes to the one before it, as the back button of a tape deck does |
 | Move one | Drag it; it snaps as a stroke does (Alt, or Cmd on a Mac, lets go of the snap), or the left and right arrows with it selected |
 | Name one | **Mod+R** with it selected; Enter keeps the name, Esc leaves it. Up to 24 characters |
-| Remove one | **Delete** with it selected, or **Set** (which reads **Del**) while the stopped playhead stands on it |
+| Remove one | **Delete** with it selected, or that flag (which then has a minus) while the stopped playhead stands on it |
 
 **Markers are numbered by where they stand**, from the left from 1, not by
 when they were set. Marker 3 is the third from the start. Set one before it
