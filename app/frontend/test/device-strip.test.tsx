@@ -1233,11 +1233,13 @@ describe('Playing tools on the keyboard', () => {
     tap('a')
     tap('l')
     expect(notes).toEqual([])
-    // The keys on screen stay there to be played by hand.
+    // The keys on screen stay there to be played by hand, and the sheet says where the letters are switched on again.
     expect(key('a').hasAttribute('disabled')).toBe(false)
     fireEvent.click(toggle)
     tap('a')
     expect(notes).toEqual(['on 48', 'off 48'])
+    expect(screen.getByTestId('device-keyboard').textContent).toContain('Computer keys off')
+    expect(screen.getByTestId('device-keyboard').textContent).toContain('The cell left of Key Map lets the letters play.')
   })
 
   it('lets go of a letter that is held when the computer keyboard is turned off', () => {
@@ -1458,6 +1460,14 @@ describe('Playing tools on the keyboard', () => {
     fireEvent.click(screen.getByTestId('inputs-close'))
     expect(ground.hidden).toBe(true)
     fireEvent.click(open)
+    // A window as Settings is: a cross, which is read out as Close, one kind of button, and nothing at the foot.
+    const close = within(sheet).getByRole('button', { name: 'Close' })
+    expect(close).toBe(screen.getByTestId('inputs-close'))
+    expect(close.classList.contains('al-panel__close')).toBe(true)
+    expect(sheet.classList.contains('al-panel')).toBe(true)
+    expect(sheet.querySelector('.lm-kept-sheet__foot')).toBeNull()
+    expect(sheet.querySelector('.lm-button, .lm-plain-action')).toBeNull()
+    expect(undescribedControls(sheet)).toEqual([])
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(ground.hidden).toBe(true)
     fireEvent.click(open)
@@ -1574,6 +1584,9 @@ describe('Playing tools on the keyboard', () => {
   })
 
   it('says in the info view what the playing tools and the keys do, latched and locked', () => {
+    // Off, it says what it does; what Keep and Record take of it is said while it plays.
+    expect(screen.getByTestId('device-voice').textContent).toContain('Hum, sing or whistle, and each note plays the instrument.')
+    expect(screen.getByTestId('device-voice').textContent).not.toContain(VOICE_TAKES.keys)
     const { container } = render(<Strip enabled />)
     fireEvent.click(screen.getByTestId('scale-toggle'))
     fireEvent.click(screen.getByTestId('latch-toggle'))

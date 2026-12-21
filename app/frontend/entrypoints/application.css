@@ -3967,30 +3967,6 @@ html.al-number-dragging * {
   }
 }
 
-/* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
-.al-inputs__keys {
-  block-size: 96px;
-  max-inline-size: 360px;
-  overflow: hidden;
-}
-
-.al-inputs__list {
-  display: flex;
-  flex-direction: column;
-  max-block-size: 140px;
-  max-inline-size: 360px;
-  overflow-y: auto;
-  font-size: 11px;
-}
-
-/* A switch and the way to where it is set up, side by side; on a narrow sheet the second goes under the first. */
-.al-inputs__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-}
-
 /* ---- Live input and Second input, redrawn ---- */
 
 /*
@@ -6451,56 +6427,6 @@ html.al-number-dragging * {
     .al-play__from .lm-tick::after {
       inset: -2px 0 -4px;
     }
-  }
-}
-
-/*
-  The sheet of what plays the Keys under a finger: Close, a tick and an
-  action are drawn 28 px tall, as a part of a group is in the opened menu, and
-  pressed 6 px over and under that, 40 in all, and no narrower. An action
-  that follows something in its list stands 6 px from it. A choice and the
-  cells of a row are 40 px themselves. A phone's sheet scrolled already, and
-  has 30 px more to scroll.
-*/
-@media (pointer: coarse) {
-  .al-inputs :is(.lm-kept-sheet__close, .lm-tick, .lm-plain-action),
-  .al-inputs__list .lm-button {
-    position: relative;
-    block-size: 28px;
-  }
-
-  .al-inputs :is(.lm-kept-sheet__close, .lm-tick, .lm-plain-action)::after,
-  .al-inputs__list .lm-button::after {
-    position: absolute;
-    inset: -7px 0;
-    content: '';
-  }
-
-  .al-inputs__list .lm-button {
-    min-inline-size: 40px;
-  }
-
-  .al-inputs__list > div > .lm-button:not(:first-child) {
-    margin-block-start: 6px;
-  }
-
-  /* The switch and the way to where it is set up, where the second goes under the first. */
-  .al-inputs__row {
-    row-gap: 12px;
-  }
-
-  .al-inputs__list .al-field {
-    block-size: 40px;
-  }
-
-  /* The cells stand inside the row's frame, a pixel over and under them. */
-  .al-inputs__list [role='group'] {
-    block-size: 42px;
-  }
-
-  /* A list is as long as what it holds: it scrolls with the sheet, not inside it under the same finger. */
-  .al-inputs__list {
-    max-block-size: none;
   }
 }
 

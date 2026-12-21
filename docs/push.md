@@ -53,8 +53,8 @@ been checked; if **Connect screen** fails there, that is the first suspect.
 ## Connecting
 
 1. Open **Keys** in the bottom bar and press **Set up inputs** in its Play
-   block: the sheet of what plays the Keys opens. Next to **MIDI** in it is a
-   **Push** block.
+   block: the sheet of what plays the Keys opens. Under **MIDI** in it is
+   **Push**.
 2. **Connect Push**. The browser asks for MIDI with sysex the first time
    (sysex is how the pad colours get there). The pads light up.
 3. **Connect screen**. The browser shows its USB chooser; pick the Push. In

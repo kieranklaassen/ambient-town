@@ -1960,6 +1960,155 @@
   flex: none;
   align-self: center;
   inline-size: 7px;
+/*
+  ---- What plays the Keys (`device-strip.tsx`) ----
+
+  A window as Settings is, from the parts of a panel. The names stand down
+  the left, each with how it stands under it, and what is pressed stands to
+  the right of them on one edge. Air parts one from the next.
+*/
+
+.workstation-shell.sg-grid .lm-kept-sheet-ground {
+  align-items: flex-start;
+  padding: max(8px, 12vh) 8px 8px;
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-inputs {
+  max-inline-size: 560px;
+  padding: 0;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__head {
+  block-size: 48px;
+  padding: 0 16px;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__title {
+  font-size: var(--pro-title-size);
+  font-weight: 400;
+  line-height: 24px;
+}
+
+/* The kit writes the word Close, which is what is read out. What is seen is the cross of every other window. */
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__close {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  text-indent: -999px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__close:hover {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__close::before {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 12px;
+  block-size: 12px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M2 2 10 10M10 2 2 10'/%3E%3C/svg%3E") center / 12px no-repeat;
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__body {
+  container: al-inputs / inline-size;
+  padding: 2px 16px 20px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-content: start;
+  gap: 0 24px;
+  padding: 0;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part + .lm-sheet-part {
+  margin-block-start: 20px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part > * {
+  grid-column: 2;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part > .lm-sheet-part__head {
+  grid-area: 1 / 1 / span 2;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+/* As tall as what is pressed beside it, so the two are on one line. */
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__name {
+  font-size: var(--pro-text-size);
+  line-height: var(--al-part);
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__state {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__state[data-on] {
+  color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-inputs .al-panel__stands {
+  min-block-size: var(--al-part);
+}
+
+/* The name of what is connected has the room, and what is pressed stands after it. */
+.workstation-shell.sg-grid .al-inputs .al-panel__stands > .lm-dropdown,
+.workstation-shell.sg-grid .al-inputs .al-panel__stands > .al-panel__words {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .al-panel__stands > .lm-tick {
+  margin-inline: -4px auto;
+}
+
+/* The keys keep the size of a piano's under a finger: what a phone has no room for is past the window's edge. */
+.workstation-shell.sg-grid .al-inputs__keys {
+  overflow-x: clip;
+}
+
+.workstation-shell.sg-grid .al-inputs__keys > * {
+  padding: 0;
+}
+
+@container al-inputs (max-width: 420px) {
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part > * {
+    grid-column: 1;
+  }
+
+  /* The name and how it stands share the line over what is pressed. */
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part > .lm-sheet-part__head {
+    grid-area: 1 / 1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part__name {
+    line-height: 24px;
+  }
+}
+
   block-size: 7px;
   border-radius: 50%;
   background: var(--pro-accent);

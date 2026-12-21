@@ -3351,15 +3351,6 @@
   inline-size: 28px;
 }
 
-/* What is set up in the sheet stands under the words that say what it is. */
-.workstation-shell.sg-grid :is(.al-inputs__list, .al-inputs__keys) > * {
-  padding-inline: 0;
-}
-
-.workstation-shell.sg-grid .al-inputs__row > .lm-tick {
-  margin-inline-start: -4px;
-}
-
 /*
   ---- Under a finger ----
 

@@ -15,6 +15,8 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { midiToFrequency, velocityToGain } from '@/audio/midi'
 
+import { PanelAction, PanelSelect, PanelStands, PanelStatus } from './panel-parts'
+
 interface MidiControlsProps {
   enabled: boolean
   /** Takes every control event from the selected port; a note it maps or learns never reaches the synth. */
@@ -511,20 +513,18 @@ export default function MidiControls({
 
   if (status.kind === 'unsupported') {
     return (
-      <p
-        className="p-1.5 text-[10px] text-al-dim"
+      <PanelStatus
         data-testid="midi-status"
         {...infoProps(
           'No MIDI',
           'Web MIDI is missing from this browser, so a MIDI keyboard cannot play here. Chrome, Edge, Firefox and the desktop app have it. The on-screen keys and the computer keyboard play all the same.',
         )}
       >
-        No MIDI in this browser.
-      </p>
+        No MIDI in this browser. Chrome, Edge and Firefox have it, and the desktop app.
+      </PanelStatus>
     )
   }
 
-  // The picker's entry in the info view, on the field and on its label alike.
   const inputInfo = infoProps(
     'MIDI input',
     infoText(
@@ -534,13 +534,11 @@ export default function MidiControls({
   )
 
   return (
-    <div className="space-y-1 p-1.5" data-testid="midi-controls">
+    <div className="al-parts" data-testid="midi-controls">
       {status.kind !== 'ready' && (
-        <button
-          type="button"
+        <PanelAction
           disabled={!enabled || status.kind === 'connecting'}
           onClick={() => void connectMidi()}
-          className="lm-button lm-button--neutral"
           {...infoProps(
             'Connect MIDI',
             status.kind === 'connecting'
@@ -551,30 +549,29 @@ export default function MidiControls({
           )}
         >
           {status.kind === 'connecting' ? 'Connecting…' : 'Connect MIDI'}
-        </button>
+        </PanelAction>
       )}
 
       {status.kind === 'denied' && (
-        <p
-          className="text-[10px] text-al-danger"
+        <PanelStatus
+          tone="error"
           data-testid="midi-status"
           {...infoProps(
             'MIDI refused',
             'The browser did not hand over MIDI; the message gives its reason. Allow MIDI for this page in the site settings of the browser, then press Connect MIDI again.',
           )}
         >
-          MIDI permission denied — {status.message}. Pointer and computer keys still work.
-        </p>
+          MIDI permission denied: {status.message}. Pointer and computer keys still work.
+        </PanelStatus>
       )}
 
       {status.kind === 'ready' && (
-        <label className="flex flex-col gap-1 text-[10px] text-al-dim" {...inputInfo}>
-          MIDI input
-          <select
+        <PanelStands>
+          <PanelSelect
+            aria-label="MIDI input"
             value={selectedId}
             disabled={!enabled}
             onChange={(event) => selectInput(event.target.value)}
-            className="al-field al-field--boxed disabled:opacity-40"
             data-testid="midi-input-select"
             {...inputInfo}
           >
@@ -585,14 +582,12 @@ export default function MidiControls({
               </option>
             ))}
             <option value="">None</option>
-          </select>
-          {inputs.length === 0 && (
-            <span>None found. A keyboard plays as soon as it is plugged in.</span>
-          )}
-        </label>
+          </PanelSelect>
+          {children}
+        </PanelStands>
       )}
 
-      {status.kind === 'ready' && children}
+      {status.kind === 'ready' && inputs.length === 0 && <PanelStatus>A keyboard plays as soon as it is plugged in.</PanelStatus>}
     </div>
   )
 }

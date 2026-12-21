@@ -340,6 +340,8 @@ describe('a MIDI keyboard', () => {
     // With nothing plugged in the picker says so, and is still described.
     await unplug(port('1', 'Keystation 61'))
     expect(screen.getByText(/plays as soon as it is plugged in/)).toBeTruthy()
+    // The list is named for whoever hears the page: what is seen beside it is the part it stands in.
+    expect(screen.getByRole('combobox', { name: 'MIDI input' })).toBe(picker())
     expect(undescribedControls(container)).toEqual([])
   })
 
