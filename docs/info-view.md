@@ -4,7 +4,7 @@ The box in the bottom left corner says what the control under the pointer is and
 
 It takes the corner under the browser, as wide as the browser up to 18 cells, and wider while the bottom bar keeps 36 cells beside it. Under a browser of its own width it is eight rows tall, at the foot of the corner, and the browser comes down beside the bottom bar to meet it, so a tall bar costs the lists nothing more than those eight rows; the bar's own top edge is then the one that is dragged. Beside a wider browser, or with the browser put away, it is as tall as the bottom bar. The bottom bar starts to its right.
 
-Its height does not follow its text, so nothing over it moves while the pointer crosses the page, and it covers nothing. A text longer than the box fades out at its foot and scrolls: with the pointer over its words the box keeps them, where anywhere else it says what the pointer is on. It stays where it was scrolled to while the words of that control change, and goes back to its top with another control's. The first paragraph is in the page's own size and what follows in a smaller one. While the box is on screen the status bar leaves out the line on what the tool in hand does, which the box says in full, and keeps the one on the part of a stroke under the pointer.
+Its height does not follow its text, so nothing over it moves while the pointer crosses the page, and it covers nothing. A text longer than the box shows as many whole lines as there is room for, has a small arrow at the foot that says there is more, and scrolls: with the pointer over its words the box keeps them, where anywhere else it says what the pointer is on. It stays where it was scrolled to while the words of that control change, and goes back to its top with another control's. The first sentence says what the thing is and stands by itself, in the full ink; the rest is under it, muted and a size smaller. While the box is on screen the status bar leaves out the line on what the tool in hand does, which the box says in full, and keeps the one on the part of a stroke under the pointer.
 
 ## How a control gets its text
 
@@ -27,7 +27,7 @@ import { keyLine } from './info-keys'
 
 - The **title** is what is printed on the control, or what a musician would call it.
 - The **text** is one to three sentences on what it does to the music or the page, in the first paragraph. Where a press does something different by state (on or off, playing or stopped, disabled), the text follows the state.
-- A **key** goes in a last paragraph of its own: `keyLine(action)` takes it from the keymap, so it follows the map when a key moves; `keysLine('Enter')` is for a key the keymap has no action for.
+- A **key** goes in a last paragraph of its own: `keyLine(action)` takes it from the keymap, so it follows the map when a key moves; `keysLine('Enter')` is for a key the keymap has no action for. The box shows it as a key beside the title and leaves the paragraph out, when it is no longer than a head has room for; a longer one stays a line of the text.
 - The kit's controls take the text as a prop: `<Knob info="…">`, `<Fader info="…">`, `<Meter info="…">`, `<DeviceFrame info="…">`. A knob or a fader adds how it is worked (drag, scroll, Shift, double-click) by itself; a knob of two places, a switch, says a press or Enter switches it and Delete puts it back.
 - A device's own knobs are described in live-mix: `description` on each parameter of its `device.json`.
 

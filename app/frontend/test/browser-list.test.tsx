@@ -21,7 +21,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Patch, SoundKind } from '@kieranklaassen/live-mix'
 
-import { useListKeys } from '@/pages/live/browser-list'
+import { ScopeChips, useListKeys } from '@/pages/live/browser-list'
 import PatchBrowser, { type PatchRow } from '@/pages/live/patch-browser'
 import { resetPickPrefs, soundKey } from '@/pages/live/pick-prefs'
 import SampleBrowser, { type FactorySampleItem } from '@/pages/live/sample-browser'
@@ -239,6 +239,30 @@ describe('the row of kinds', () => {
     line.scrollTop = 52
     fireEvent.change(screen.getByTestId('sample-kinds-menu'), { target: { value: '' } })
     expect(line.scrollTop).toBe(0)
+  })
+})
+
+describe('the scopes beside the pack', () => {
+  const chips = (label: string, short: string) => (
+    <ScopeChips
+      chips={[{ id: 'context', label, short, count: 3, title: 'The sounds made for it' }]}
+      value="context"
+      onChange={() => {}}
+      label="Which presets show"
+      testId="preset-scope"
+    />
+  )
+  const chip = () => screen.getByTestId('preset-scope-context')
+  /** What of its name is drawn, and not only read out. */
+  const drawn = () => [...chip().querySelector('.al-scopes__name')!.childNodes].filter((part) => !(part instanceof Element && part.classList.contains('sr-only'))).map((part) => part.textContent).join('')
+
+  it('end a name too long for the row in its short one, and say it whole all the same', () => {
+    const { rerender } = render(chips('For Ember', 'Ember'))
+    expect(drawn()).toBe('For Ember')
+    rerender(chips('For Wavetable', 'Wavetable'))
+    expect(drawn()).toBe('Wavetable')
+    expect(chip().textContent).toBe('For Wavetable 3')
+    expect(chip().getAttribute('data-lm-info-title')).toBe('For Wavetable')
   })
 })
 

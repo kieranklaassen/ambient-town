@@ -3588,7 +3588,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     return used
   }, [sounds, madeLibrary.sounds])
 
-  /** The samples with a stroke on the field: the browser's "In this piece". */
+  /** The samples with a stroke on the field: the browser's "In piece". */
   const samplesInPiece = useMemo(() => {
     const used = new Set<number>()
     for (const sound of sounds) if (sound.strokes > 0) used.add(sound.sampleId)
@@ -8363,7 +8363,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 )
               }
               previewMode={previewMode}
-              onPreviewModeChange={changePreviewMode}
             />
           }
           chains={
@@ -8383,7 +8382,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
               make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
               previewMode={previewMode}
-              onPreviewModeChange={changePreviewMode}
             />
           }
           effects={
@@ -8406,7 +8404,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               }}
               onPreview={factory.previewChain}
               previewMode={previewMode}
-              onPreviewModeChange={changePreviewMode}
             />
           }
           visuals={

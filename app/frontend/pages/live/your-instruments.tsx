@@ -40,8 +40,10 @@ export function instrumentDeleted(name: string): string {
  */
 export function instrumentRow(instrument: MadeInstrument, { playing = false, fixed = false }: { playing?: boolean; fixed?: boolean } = {}): PatchRow<PresetPatch> {
   const summary = instrumentSummary(instrument)
+  const patch = instrumentPatch(instrument)
   return {
-    patch: instrumentPatch(instrument),
+    patch,
+    plate: { deviceId: patch.instrument.deviceId, shape: 'instrument' },
     detail: summary,
     meta: `Your instrument · ${summary}`,
     own: true,

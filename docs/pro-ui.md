@@ -48,7 +48,8 @@ pointer is on it.
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
 | Find | a field of 40 px, rows of 28; a place begins with an arrow, stands at the right or, where it does not fit, under the name, and what was typed is never cut off. Its foot says how many are shown at the left and what Enter does at the right |
 | A right-click menu | what is done at once, by groups, then what is set, each with what it is set to at the right. A row that opens shows an amount as a scale with a line along its foot as far as the amount goes, which is dragged along and has places to press, and its figure with less and more beside it |
-| The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
+| The info view | eight cells high whatever it says, on lines of 17 px that are whole or not there. Its first sentence stands by itself, 13 px in the full ink; what follows is under it, 12 px and muted. The key that does the same is a small key beside the name, and a small arrow at its foot says that there is more |
+| The foot of the browser | one muted line on what a click and a double-click do, until something is picked: then what that is, and the wave of what is heard. A low pane leaves the line out. Last, how loud its rows are heard and whether a click plays them |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, a step quieter than full ink until the pointer is on them; 20 px between its groups, which are what is done to the piece, what plays it, the app itself and what shows. Under 1240 px the switch of the computer's keys is its sign alone |
 | A strip of the mix | two columns under its name: what is set (pan, the fader and its figure, EQ) and what is heard (mute, solo, the meter and its peak, Comp), and a line across both for the way into its chain: the word, a chip in the colour of each effect's plate, and an arrow. A chip gives way to a number where there are more than fit. The figures of the scale stand on the Master alone, which has its peak at its head |
 | A value at its usual place | a step quieter than full ink: pan in the middle, a level at 0 dB. Once it is moved it is in full ink (`data-usual`). The quietest ink is for what is not heard; mute and solo are in full ink always |
@@ -63,8 +64,9 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 
 | State | Look | Where |
 | --- | --- | --- |
-| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment in the browser and the bottom bar, a value in a menu, the row in hand, the name of the strip in hand (with a line of 1 px in the same colour round its column), Play while the piece plays |
+| Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment in the bottom bar, a value in a menu, the row in hand, the name of the strip in hand (with a line of 1 px in the same colour round its column), Play while the piece plays |
 | Chosen, where many are chosen at once or something beside it is filled | a part of the accent (18 % of `--al-accent-fill` over the segment's own ground), words in `--pro-text` | a value of a segment in a panel (Settings, Export, Publish), the size of a stroke |
+| Chosen, and it is a place | the accent's soft ground, words in `--al-on-soft` | where a list of the browser looks (Factory, Made), where a pick goes (Onto Keys), the three parts of the Visuals tab |
 | Chosen, and it stands for nothing done | lifted (`--al-press-chosen`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off and None in a row of values |
 | Set to its usual value | words in `--pro-muted` in a menu, and in a bar half-way from there to `--pro-text`, where it is read all day; what was changed is in `--pro-text`. By `data-usual` | the tuning, the level at 0 dB, what a menu's row is set to |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
@@ -82,8 +84,19 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
 
 The accent fills nothing else. A sound's own colour is on its glyph, its
-stroke, its tab, the top of its strip and the wave of its preview. A dot of it
-in a list has a thin ring in a darker shade, so a pale one is seen on paper.
+stroke, its tab, the top of its strip and the wave of its preview. In the list
+of samples a sound that is on the field has a short stroke of that colour in
+its glyph's place, with a thin ring in a darker shade, so a pale one is seen on
+paper.
+
+A preset and an effect have their plate in the browser's lists as small as a
+letter (`plate-mark.tsx`), in the colours the plate has at the bottom of the
+page, and a chain has the pedals of its effects there, one behind the other.
+What they are is always said in words too. A run of presets of one instrument
+says its name on the first and on every eighth after it, and each says it in
+hand. A chain's row names its first effect and how many more there are, and
+all of them in a browser dragged to 440 px; they are in its tooltip and in the
+info view too, and at the foot once the row is picked.
 
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
 under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, two of the

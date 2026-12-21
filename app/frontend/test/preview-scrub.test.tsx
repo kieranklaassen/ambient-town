@@ -102,7 +102,7 @@ describe('the preview position at the foot of the browser', () => {
     expect(playCell().getAttribute('aria-label')).toBe('Play Rain.mp3')
   })
 
-  it('says when it has no sound to show, which a low window leaves its row out for', () => {
+  it('says when it has no sound to show, which its row is left out for', () => {
     show()
     expect(scrub().hasAttribute('data-empty')).toBe(false)
     cleanup()

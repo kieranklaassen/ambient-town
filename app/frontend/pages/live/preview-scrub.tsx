@@ -196,7 +196,8 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
         : durationSec === null || durationSec <= 0
           ? 'This sound has not been read yet, so how long it is is not known. Its play cell reads it.'
           : null)
-  const length = durationSec !== null && durationSec > 0 ? positionText(durationSec) : null
+  // To the nearest second, as its row says it.
+  const length = durationSec !== null && durationSec > 0 ? positionText(Math.round(durationSec)) : null
   const name = sound?.name ?? 'the picked sound'
   const sounding = playing || reading
 
@@ -208,7 +209,7 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
       aria-label="Preview position"
       data-testid="preview-scrub"
       data-state={reading ? 'reading' : playing ? 'playing' : 'idle'}
-      // With no sound to be of, the row says nothing: in a low window the list has its room.
+      // With no sound to be of, the row is not shown: the list has its room.
       data-empty={sound ? undefined : ''}
       {...infoProps('Preview position', why ?? infoText(INFO, length && `${name} is ${length} long.`))}
     >

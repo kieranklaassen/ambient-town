@@ -104,7 +104,7 @@ const CATEGORY_LABELS = new Map(
 function presetRow(patch: PresetPatch): PatchRow<PresetPatch> {
   const instrument = instrumentName(patch.instrument.deviceId)
   const category = CATEGORY_LABELS.get(patch.category) ?? patch.category
-  return { patch, detail: instrument, meta: `${instrument} · ${category}` }
+  return { patch, plate: { deviceId: patch.instrument.deviceId, shape: 'instrument' }, detail: instrument, meta: `${instrument} · ${category}` }
 }
 
 /** A pack's preset as a row: found by its pack's name too, and in an instrument's pack by its direction, which the footer says. */
@@ -138,13 +138,14 @@ function storedPackChoice(key: string, packs: readonly FactoryPack[]): PackChoic
   return ALL_PACKS
 }
 
-/** A chain with its devices by name in order: its row draws them as chips, and a search finds it by them. */
+/** A chain with its devices in order: its row draws their pedals before the name and says them at its end, and a search finds it by them. */
 function chainRow(patch: ChainPatch): PatchRow<ChainPatch> {
   const steps = chainSteps(patch)
   return {
     patch,
     meta: `${steps.length} ${steps.length === 1 ? 'effect' : 'effects'}`,
     steps,
+    board: patch.effects.map(({ deviceId }) => deviceId),
   }
 }
 
@@ -229,8 +230,8 @@ interface PackBarProps {
 /**
  * The Pack bar of the Presets list and of the Chains list: which of them the
  * list holds. Every pack, the factory ones alone, or one pack, which is then
- * described under the field. Until what the packs hold has arrived a line
- * says so, and says what mends a fetch that failed.
+ * described over the first of its rows. Until what the packs hold has arrived
+ * a line says so, and says what mends a fetch that failed.
  */
 function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, failed, onFetch, bankInfo, allInfo }: PackBarProps) {
   const plural = `${noun}s`
@@ -239,9 +240,7 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
   // More than a screen of packs is listed by its shelves; the ones with chains all stand on one.
   const shelves = shelved(packs)
   const option = (pack: FactoryPack) => (
-    <option key={pack.id} value={pack.id}>
-      {waiting ? pack.name : `${pack.name} · ${held(pack)}`}
-    </option>
+    <option key={pack.id} value={pack.id}>{pack.name}</option>
   )
   return (
     <div className="al-head__pack" data-testid={`${noun}-packs`} data-pack={value}>
@@ -250,7 +249,6 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
           label="Pack"
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          // As the Samples' Pack field: a name and count wider than the field end in dots, so a count is never read short.
           data-testid={`${noun}-pack`}
           {...infoProps(
             'Pack',
@@ -261,9 +259,9 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
                 : `${allInfo} ${waiting ? `They have not arrived yet, so the list holds the ${bankCount} factory ${plural}; with them it holds ${bankCount + packCount}.` : `All packs shows them with the factory ${plural}, ${bankCount + packCount} in all.`}`,
           )}
         >
-          {/* A count is of what is here, as in the Samples' Pack field: until the packs' have arrived every pack's list is the factory ones alone and one pack's is empty. */}
-          <option value={ALL_PACKS}>All packs · {waiting ? bankCount : bankCount + packCount}</option>
-          <option value={FACTORY_ONLY}>Factory · {bankCount}</option>
+          {/* As the Samples' Pack field: how many that leaves is the search's to say. */}
+          <option value={ALL_PACKS}>All packs</option>
+          <option value={FACTORY_ONLY}>Factory</option>
           {shelves.length > 1
             ? shelves.map((shelf) => (
                 <optgroup key={shelf.name} label={shelf.name}>
@@ -289,16 +287,6 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
           </button>
         )}
       </div>
-      {chosen && (
-        <Hint
-          className="al-head__line"
-          title={chosen.description}
-          data-testid={`${noun}-pack-note`}
-          {...infoProps(chosen.name, `What this pack is: ${chosen.description}`)}
-        >
-          <span className="line-clamp-2">{chosen.description}</span>
-        </Hint>
-      )}
       {waiting && value !== FACTORY_ONLY && (
         // The words of a fetch that failed are what says how it is mended, so where the pane is too narrow for them on one row they take a second.
         <Hint className="al-head__line" data-testid={`${noun}-packs-waiting`}>
@@ -404,7 +392,6 @@ export function PresetBrowser({
   instrumentActions,
   note,
   previewMode,
-  onPreviewModeChange,
 }: PresetBrowserProps) {
   // What was made here, in one group: the person's instruments as the library keeps them, then the presets made in the app.
   const fixed = onDeleteInstrument === undefined
@@ -437,7 +424,8 @@ export function PresetBrowser({
     if (instrumentId === undefined) return undefined
     const name = instrumentName(instrumentId)
     return {
-      label: name,
+      label: `For ${name}`,
+      short: name,
       sign: 'keys',
       title: `The sounds made for ${name}, the instrument on ${keys} now`,
       has: (row) => row.patch.instrument.deviceId === instrumentId,
@@ -505,7 +493,8 @@ export function PresetBrowser({
       detailInfo={categories === FACTORY_PRESET_CATEGORIES ? 'At the right is its instrument.' : 'At the right is what kind of preset it is.'}
       error={error ?? preview.error}
       previewMode={previewMode}
-      onPreviewModeChange={onPreviewModeChange}
+      onePack={pack !== ALL_PACKS}
+      packLead={PACKS.find(({ id }) => id === pack)}
       pack={PACKS.length > 0 ? (
         <PackBar
           noun="preset"
@@ -645,7 +634,6 @@ export function ChainBrowser({
   reveal,
   make,
   previewMode,
-  onPreviewModeChange,
 }: ChainBrowserProps) {
   const needsSound = channel === 'sound' && !sound
   const madeRows = useMemo(() => made.map(chainRow), [made])
@@ -716,10 +704,11 @@ export function ChainBrowser({
       }
       loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="Its effects are beside its name, or under it in the order the signal runs through them."
+      detailInfo="The pedals before its name are those effects, each in the colours of its plate."
       error={error ?? preview.error}
       previewMode={previewMode}
-      onPreviewModeChange={onPreviewModeChange}
+      onePack={pack !== ALL_PACKS}
+      packLead={CHAIN_PACKS.find(({ id }) => id === pack)}
       // Only the packs that have chains are offered; with none, the list is the factory chains and has no pack field.
       pack={CHAIN_PACKS.length > 0 ? (
         <PackBar

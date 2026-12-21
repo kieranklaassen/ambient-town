@@ -150,11 +150,11 @@ describe('SampleBrowser Made tab', () => {
     expect(plus()).toEqual([])
   })
 
-  it('reads from the top: the search, the sources with the plus at their end, what the plus shows, and what narrows the list', () => {
+  it('reads from the top: the search with the plus at its end, the sources, what the plus shows, and what narrows the list', () => {
     const pad: FactorySampleItem = { ...FACTORY[0], id: FACTORY[0].id + 1, name: 'Shipped pad', url: '/shipped-pad', kind: 'pad' }
-    show({ factorySamples: [...FACTORY, pad], generate: GENERATE, onPreviewModeChange: () => {} })
+    show({ factorySamples: [...FACTORY, pad], generate: GENERATE })
     const head = screen.getByTestId('sample-head')
-    const order = ['sample-filter', 'preview-mode', 'browser-tab-factory', 'generate-unfold', 'generate', 'sample-scope', 'sample-kinds'].map((id) => within(head).getByTestId(id))
+    const order = ['sample-filter', 'generate-unfold', 'browser-tab-factory', 'generate', 'sample-scope', 'sample-kinds'].map((id) => within(head).getByTestId(id))
     for (let index = 1; index < order.length; index++) {
       expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
@@ -460,7 +460,7 @@ describe('SampleBrowser Made tab', () => {
     expect(rows().map((item) => item.textContent)).toEqual([`Rain on tin${formatLength(75)}`])
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'tuba' } })
     expect(rows()).toHaveLength(0)
-    expect(screen.getByTestId('sample-browser').textContent).toContain('No match.')
+    expect(screen.getByText('No “tuba” in the sounds made here.')).toBeTruthy()
     expect(screen.getByTestId('sample-browser').textContent).not.toContain('Nothing made yet')
   })
 

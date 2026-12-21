@@ -85,14 +85,14 @@ describe('the Presets list when the packs did not arrive', () => {
     expect(screen.queryByTestId('preset-packs-reload')).toBeNull()
   })
 
-  it('counts in its Pack field the presets that are here, and gives a pack no count until its presets are', async () => {
+  it('says at its Pack field how many presets are here, and how many a pack will have', async () => {
     online(true)
     await draw()
     const field = screen.getByTestId('preset-pack') as HTMLSelectElement
-    // As the Samples' Pack field: every pack's list is the factory presets alone, which is what the search under it counts.
+    // As the Samples' Pack field: every pack's list is the factory presets alone, which is what the search over it counts.
     expect([...field.options].map((option) => option.textContent)).toEqual([
-      `All packs · ${PRESETS.length}`,
-      `Factory · ${PRESETS.length}`,
+      'All packs',
+      'Factory',
       ...PACKS.map((pack) => pack.name),
     ])
     expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${PRESETS.length} sounds`)

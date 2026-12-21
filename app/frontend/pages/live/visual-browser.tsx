@@ -287,6 +287,7 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
               step={1}
               unit="%"
               onMove={(value) => control.setBehind({ strength: value / 100 })}
+              data-usual={behind.strength === BEHIND_FIRST ? '' : undefined}
               data-testid="visual-behind-strength"
               {...infoProps('Strength', 'How strong the picture is behind the strokes. Faint, the strokes are read with no effort; at full it is the picture itself.')}
             />
@@ -328,7 +329,7 @@ export default function VisualBrowser({ control, looks, picture, sync, strokeNam
         </div>
       </div>
       {part === 'piece' ? (
-        <PiecePart control={control} looks={looks} strokeName={strokeName} selectedStrokeId={selectedStrokeId} beatsPerBar={beatsPerBar} onDragChange={onDragChange} />
+        <PiecePart onStyles={() => show('styles')} control={control} looks={looks} strokeName={strokeName} selectedStrokeId={selectedStrokeId} beatsPerBar={beatsPerBar} onDragChange={onDragChange} />
       ) : part === 'pedals' ? (
         <PedalsPart control={control} />
       ) : (

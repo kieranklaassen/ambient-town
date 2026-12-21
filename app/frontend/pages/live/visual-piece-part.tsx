@@ -23,7 +23,7 @@ import {
 
 import { Slider } from '@/pro'
 
-import { CrossMark, rowReach, useListKeys } from './browser-list'
+import { CrossMark, EmptyList, rowReach, useListKeys } from './browser-list'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { usePickPrefs } from './use-pick-prefs'
 import type { VisualLooks } from './use-visual-looks'
@@ -314,6 +314,8 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
 }
 
 interface PiecePartProps {
+  /** Turns to Styles. */
+  onStyles: () => void
   control: VisualsControl
   looks: VisualLooks
   strokeName: (strokeId: string) => string | null
@@ -323,7 +325,7 @@ interface PiecePartProps {
 }
 
 /** The piece's own visuals: what lies over all of them, the list, and the selected one under it. */
-export default function PiecePart({ control, looks, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: PiecePartProps) {
+export default function PiecePart({ onStyles, control, looks, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: PiecePartProps) {
   const { set } = control
   const list = useRef<HTMLDivElement>(null)
   const selected = visualById(set, control.selectedId)
@@ -376,6 +378,7 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
           onGrab={() => control.beginGesture()}
           onMove={(value) => control.setGrain(value / 100)}
           onRelease={() => control.endGesture()}
+          data-usual={percentOf(set.grain) === percentOf(DEFAULT_GRAIN) ? '' : undefined}
           data-testid="visual-grain"
           {...infoProps('Grain', 'Film grain over the whole picture, whatever the visuals draw: at nothing the picture is clean.')}
         />
@@ -395,16 +398,13 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
         )}
       >
         {set.list.length === 0 ? (
-          <p
-            className="al-list__line"
-            data-testid="visual-none"
-            {...infoProps(
-              'No visuals',
-              'This piece has no visuals yet. Styles lists every style there is: pick one to see it alone, then add it, or drag its row onto the timeline.',
-            )}
-          >
-            No visuals yet. Press Styles, pick one and add it, or drag it onto the timeline.
-          </p>
+          <EmptyList
+            testId="visual-none"
+            says="No visuals yet. Pick a style and add it, or drag it onto the timeline."
+            way={{ does: 'Show the styles', info: 'Turns to Styles, which lists every style there is, each with a still of its picture.', act: onStyles }}
+            title="No visuals"
+            info="This piece has no visuals yet. Styles lists every style there is: pick one to see it alone, then add it, or drag its row onto the timeline."
+          />
         ) : (
           <ul role="list">
             {set.list.map((visual, index) => {

@@ -74,6 +74,23 @@ describe('the preview volume at the foot of the browser', () => {
     expect(level()).toBe('−12.0 dB')
   })
 
+  it('has the headphones of Play on click at its start, under every list a row is heard from', () => {
+    const onPreviewModeChange = vi.fn()
+    show()
+    expect(screen.queryByTestId('preview-mode')).toBeNull()
+    for (const mode of ['samples', 'presets', 'chains', 'effects'] as const) {
+      cleanup()
+      show({ view: { mode, tab: 'local' }, previewMode: true, onPreviewModeChange })
+      const cell = screen.getByTestId('preview-mode')
+      expect(volume().firstElementChild).toBe(cell)
+      expect(cell.getAttribute('aria-pressed')).toBe('true')
+      expect(resolveInfo(cell)!.title).toBe('Play on click')
+      expect(undescribedControls(volume())).toEqual([])
+    }
+    fireEvent.click(screen.getByTestId('preview-mode'))
+    expect(onPreviewModeChange).toHaveBeenCalledWith(false)
+  })
+
   it('reads as a strip does at its rest, over it and at its foot', async () => {
     const { props, rerender } = show({ previewVolume: 0 })
     const reads = async (previewVolume: number) => {
