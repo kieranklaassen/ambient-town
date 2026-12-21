@@ -1,8 +1,11 @@
+import { useRef } from 'react'
+
 import { Choice, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { Slider } from '@/pro'
 import { INPUT_MODE_LABELS, InputMeter, METER_FLOOR_DB } from './live-input-controls'
+import { useListFade } from './list-fade'
 import { SECOND_INPUT_GAIN_MAX, secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
 import type { SecondCapture } from './use-second-input'
@@ -82,6 +85,8 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       ? (capture.deviceLabel ?? 'Input')
       : (capture.error ?? capture.notice ?? 'Off')
   const trouble = capture.error !== null
+  const groups = useRef<HTMLDivElement>(null)
+  useListFade(groups)
 
   return (
     <DeviceFrame
@@ -100,7 +105,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       data-testid="device-second-input"
     >
       <div className="al-input al-input--second">
-        <div className="al-input__groups">
+        <div ref={groups} className="al-input__groups">
           <Group name="Input" className="al-input__source">
             <Dropdown
               label="Second input device"

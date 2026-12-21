@@ -2402,7 +2402,7 @@
   gap: 12px;
   box-sizing: border-box;
   block-size: 100%;
-  padding: 12px 16px;
+  padding: 12px;
 }
 
 .workstation-shell.sg-grid .al-soundpick__sheet > .lm-says {

@@ -9,6 +9,7 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { Slider } from '@/pro'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
+import { useListFade } from './list-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { SecondInputSource } from './second-input-controls'
 import { readingText } from './signal-flow'
@@ -349,6 +350,9 @@ export default function LiveInputControls({
     trip: link ? 'not used' : measuring ? 'measuring…' : roundTripText(measurement),
   }
   const measured = source?.compensation.source === 'measured'
+  // In a bar too low for all of them the groups scroll, and say at which end there is more.
+  const groups = useRef<HTMLDivElement>(null)
+  useListFade(groups)
 
   return (
     <DeviceFrame
@@ -411,7 +415,7 @@ export default function LiveInputControls({
       data-testid="device-live-input"
     >
       <div className="al-input">
-        <div className="al-input__groups">
+        <div ref={groups} className="al-input__groups">
           {source && (
             <Group name="Input" className="al-input__source">
               <div className="al-input__line">
@@ -629,8 +633,8 @@ export default function LiveInputControls({
               />
               <Hint>
                 {source.layerFadeDb === 0
-                  ? 'Leaves the earlier layers of a recording as loud as they were'
-                  : `Turns the earlier layers of a recording down by ${source.layerFadeDb} dB`}
+                  ? 'Earlier layers stay as loud'
+                  : `Earlier layers drop by ${source.layerFadeDb} dB`}
               </Hint>
             </Group>
           )}
@@ -659,8 +663,8 @@ export default function LiveInputControls({
             </Tick>
             <Hint>
               {link
-                ? 'Through the mix. Monitor here or in the sender, not in both'
-                : 'Through the mix. Use headphones, or the microphone feeds back'}
+                ? 'Monitor here or in the sender, not in both'
+                : 'Use headphones, or the microphone feeds back'}
             </Hint>
           </Group>
         </div>

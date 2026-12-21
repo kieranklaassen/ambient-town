@@ -115,6 +115,7 @@ export default function PlayThisBody({ enabled, play }: { enabled: boolean; play
       <Says>Shows something small to play, made from the key and the chord that sounds. It is a suggestion: nothing is scored.</Says>
       <div className="al-way__acts">
         <MainAction
+          tone="line"
           title="Another: a different one of this kind"
           onClick={onAnother}
           data-testid="play-another"

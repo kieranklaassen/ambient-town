@@ -196,7 +196,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
         >
           Latch
         </Tick>
-        <Hint className="al-way__hint">{latch ? 'One press holds, the next lets go' : 'Held only while the pad is pressed'}</Hint>
+        <Hint className="al-way__hint">{latch ? 'Each press holds or lets go' : 'Held while it is pressed'}</Hint>
         <KeepAction
           keeping={keeping}
           more="the moment"

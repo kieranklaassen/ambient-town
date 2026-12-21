@@ -50,12 +50,13 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import type { LiveEngine } from '@/audio/live-engine'
+import type { StripToolId } from '@/audio/strip-tools'
 import { Fader, Knob } from '@/pro'
 import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
-import { familyHueClass, soundKindLabel } from './family-hue'
+import { soundKindLabel } from './family-hue'
 import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
@@ -344,11 +345,36 @@ interface StripProps {
 const SideContext = createContext(false)
 
 /** The marks of a strip's one scale, in dB: what the fader and the meter beside it are both read against. */
-const SCALE_MARKS = '6 0 -12 -24 -36 -48 -60'
+const SCALE_MARKS = '6 0 -6 -12 -24 -36 -48 -60'
 
 /**
- * One strip, a calm column: its colour, whose it is with the highest peak, pan, the fader with its
- * meter on one scale, mute and solo, the strip's own tools with the way into its chain, and its name at
+ * Under this many rows of view a fader has no height to be moved in: it lies flat, with its number after it.
+ * Beside a chain a strip has no name at its foot, and its fader stands a row longer.
+ */
+const FLAT_UNDER_ROWS = 9
+const FLAT_UNDER_ROWS_BESIDE = 8
+/** Whether the faders of the strips in view lie flat. */
+const FlatContext = createContext(false)
+
+/** The last word of a name, where it is a short one: a note, a number, what tells two sounds of one name apart. */
+export function nameEnd(name: string): string {
+  return /\S\s+(\S{1,6})$/.exec(name)?.[1] ?? ''
+}
+
+/** The name of a strip. One too long for it is cut before its last word, which stays whole. */
+function Name({ name }: { name: string }) {
+  const end = nameEnd(name)
+  return (
+    <>
+      <span className="truncate">{end ? name.slice(0, -end.length) : name}</span>
+      {end && <span className="al-strip__name-end">{end}</span>}
+    </>
+  )
+}
+
+/**
+ * One strip, a calm column: its colour, whose it is with the highest peak, pan beside mute and solo, the
+ * fader with its meter on one scale, the strip's own tools with the way into its chain, and its name at
  * the foot. Which of those a low bar leaves out, and in what order, the stylesheet says (`bar.css`).
  */
 function Strip({
@@ -392,6 +418,7 @@ function Strip({
   info,
 }: StripProps) {
   const side = useContext(SideContext)
+  const flat = useContext(FlatContext)
   // On a remote nothing here waits for audio: the mix, its meters and the chains are the main station's.
   const mixOff = useSwitchedOff('mixer')
   const metersOff = useSwitchedOff('meters')
@@ -425,6 +452,7 @@ function Strip({
       data-carried={carried || undefined}
       data-drop={dropTarget || undefined}
       data-side={side ? '' : undefined}
+      data-flat={flat ? '' : undefined}
       {...info.strip}
     >
       <div className="al-strip__head">
@@ -475,26 +503,66 @@ function Strip({
         )}
         <StripPeak id={peak} name={name} testId={peakTestId ?? `${testId}-peak`} />
       </div>
-      {pan && (
-        <Knob
-          label={`${name} pan`}
-          hideLabel
-          value={pan.value}
-          min={-1}
-          max={1}
-          step={0.01}
-          usual={0}
-          unit="pan"
-          panRange={1}
-          size={PAN_KNOB_PX}
-          disabled={disabled}
-          onGrab={pan.onStart}
-          onMove={pan.onChange}
-          onRelease={pan.onEnd}
-          className="al-strip__pan"
-          data-testid={`${testId}-pan`}
-          {...infoProps(`${name} pan`, infoText(STRIP_INFO.pan, waiting))}
-        />
+      {(pan || mute || solo) && (
+        <div className="al-strip__balance">
+          {pan && (
+            <Knob
+              label={`${name} pan`}
+              hideLabel
+              value={pan.value}
+              min={-1}
+              max={1}
+              step={0.01}
+              usual={0}
+              unit="pan"
+              panRange={1}
+              size={PAN_KNOB_PX}
+              disabled={disabled}
+              onGrab={pan.onStart}
+              onMove={pan.onChange}
+              onRelease={pan.onEnd}
+              className="al-strip__pan"
+              data-testid={`${testId}-pan`}
+              {...infoProps(`${name} pan`, infoText(STRIP_INFO.pan, waiting))}
+            />
+          )}
+          {(mute || solo) && (
+            <div className="al-strip__switches">
+              {mute && (
+                <button
+                  type="button"
+                  aria-pressed={mute.on}
+                  aria-label={`Mute ${name}`}
+                  title={mute.on ? 'Muted: a press brings it back' : 'Mute: a press silences it'}
+                  disabled={disabled}
+                  onClick={() => mute.onChange(!mute.on)}
+                  className="al-strip__switch"
+                  data-tone="mute"
+                  data-testid={`${testId}-mute`}
+                  {...infoProps('Mute', infoText(info.mute ?? STRIP_MUTE, waiting, keyed))}
+                >
+                  M
+                </button>
+              )}
+              {solo && (
+                <button
+                  type="button"
+                  aria-pressed={solo.on}
+                  aria-label={`Solo ${name}`}
+                  title="Solo: only soloed strips are heard"
+                  disabled={disabled}
+                  onClick={() => solo.onChange(!solo.on)}
+                  className="al-strip__switch"
+                  data-tone="solo"
+                  data-testid={`${testId}-solo`}
+                  {...infoProps('Solo', infoText(STRIP_INFO.solo, waiting))}
+                >
+                  S
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       )}
       {readings && <div className="al-strip__readings">{readings}</div>}
       <Fader
@@ -510,11 +578,11 @@ function Strip({
         // Straight in dB, as the meter beside it is drawn, so the one scale is read by both.
         taper="linear"
         marks={SCALE_MARKS}
-        limit={stops ? stop : undefined}
-        limitWhy={stops ? 'The fader goes no higher here' : undefined}
+        flat={flat}
         disabled={disabled}
         onGrab={onLevelStart}
-        onMove={(db) => onLevelChange(faderDbToLevel(db))}
+        // Where it stops short of the top it is held there by the level it is handed back.
+        onMove={(db) => onLevelChange(faderDbToLevel(Math.min(db, stop)))}
         onRelease={onLevelEnd}
         className="al-strip__fader"
         data-testid={`${testId}-fader`}
@@ -523,57 +591,23 @@ function Strip({
           infoText(
             info.level,
             `The meter beside it is read against the same scale: a fader level with the 12 is at −12 dB, and 0 is the level the channel came in at. ${
-              stops ? `It stops at ${levelText(maxLevel)}: the hatched top is out of its reach.` : 'What is over the 0 is the 6 dB it can add.'
-            } The number under it can be typed.`,
+              stops ? `It stops at ${levelText(maxLevel)}, the most this channel takes.` : 'What is over the 0 is the 6 dB it can add.'
+            } Its number can be typed.`,
             waiting,
           ),
         )}
         meter={
-          <div slot="meter" className="al-strip__meters">
-            {/* A click on the bars lets go of the peak, as the number at the head does; the meter puts its own lamp out. */}
-            <div className="al-strip__meter" onClick={() => resetPeaks(peak)}>
-              {meter ? <Meter key={resets} {...meterProps} source={meter} /> : <Meter {...meterProps} reading={SILENT_READING} />}
+          !flat && (
+            <div slot="meter" className="al-strip__meters">
+              {/* A click on the bars lets go of the peak, as the number at the head does; the meter puts its own lamp out. */}
+              <div className="al-strip__meter" onClick={() => resetPeaks(peak)}>
+                {meter ? <Meter key={resets} {...meterProps} source={meter} /> : <Meter {...meterProps} reading={SILENT_READING} />}
+              </div>
+              {reduction}
             </div>
-            {reduction}
-          </div>
+          )
         }
       />
-      {(mute || solo) && (
-        <div className="al-strip__switches">
-          {mute && (
-            <button
-              type="button"
-              aria-pressed={mute.on}
-              aria-label={`Mute ${name}`}
-              title={mute.on ? 'Muted: a press brings it back' : 'Mute: a press silences it'}
-              disabled={disabled}
-              onClick={() => mute.onChange(!mute.on)}
-              className="al-strip__switch"
-              data-tone="mute"
-              data-testid={`${testId}-mute`}
-              {...infoProps('Mute', infoText(info.mute ?? STRIP_MUTE, waiting, keyed))}
-            >
-              M
-            </button>
-          )}
-          {solo && (
-            <button
-              type="button"
-              aria-pressed={solo.on}
-              aria-label={`Solo ${name}`}
-              title="Solo: only soloed strips are heard"
-              disabled={disabled}
-              onClick={() => solo.onChange(!solo.on)}
-              className="al-strip__switch"
-              data-tone="solo"
-              data-testid={`${testId}-solo`}
-              {...infoProps('Solo', infoText(STRIP_INFO.solo, waiting))}
-            >
-              S
-            </button>
-          )}
-        </div>
-      )}
       <div className="al-strip__foot">
         {tools}
         {!side && (
@@ -635,11 +669,11 @@ function Strip({
             ),
           )}
         >
-          <span className="truncate">{name}</span>
+          <Name name={name} />
         </button>
       ) : (
         <div className="al-strip__name" title={name} data-testid={`${testId}-name`}>
-          <span className="truncate">{name}</span>
+          <Name name={name} />
         </div>
       )}
     </section>
@@ -749,7 +783,7 @@ const SoundStrip = memo(function SoundStrip({
       name={channel.name}
       hue={`var(--lm-brush-${channel.colour})`}
       note={merged.length > 0 ? soundsText(names.length) : strokesText(channel.strokes)}
-      noteIcon={channel.kind && <SoundIcon kind={channel.kind} className={`shrink-0 ${familyHueClass(channel.sampleId)}`} />}
+      noteIcon={channel.kind && <SoundIcon kind={channel.kind} className="shrink-0" />}
       selected={selected}
       onSelect={() => acts.select(channel.sampleId)}
       quiet={s.mute || s.implicitlyMuted}
@@ -876,7 +910,11 @@ const RMS_INFO = infoProps(
   'The average level at the output, in dBFS, read after the master reverb and the effects on the Master. It follows how loud the mix sounds more closely than the peak does.',
 )
 
-/** Where the other strips have pan, the Master has its average level. */
+/** The Master has no pan, mute or solo: its limiter stands there with its reading, and its other tools at its foot. */
+const MASTER_FOOT: readonly StripToolId[] = ['eq', 'comp']
+const MASTER_LIMIT: readonly StripToolId[] = ['limit']
+
+/** Over the limiter's reading the Master has its average level. */
 function MasterReading({ master }: { master: MasterBus | null }) {
   return (
     <div className="al-strip__reading" title="Average (RMS) level at the output, dBFS" {...RMS_INFO}>
@@ -921,6 +959,8 @@ interface MixViewProps extends MixProps {
    * yet (a brush not painted with), nothing is drawn.
    */
   side?: { channel: DeviceChannel; sampleId: number | null }
+  /** How many rows the bar's view has: in a low one the faders lie flat. */
+  rows?: number
 }
 
 /**
@@ -942,6 +982,7 @@ export default function MixView({
   onOpenChain,
   side,
   merging: handed,
+  rows = Infinity,
 }: MixViewProps) {
   // On a remote the gap says where the mix is worked: no strip is merged or split here, and a question
   // about a merge that was open when this station stopped playing is put away.
@@ -1143,6 +1184,7 @@ export default function MixView({
           target={masterEffects}
           name="Master"
           id="master"
+          only={MASTER_FOOT}
         />
       }
       peak="master"
@@ -1150,7 +1192,18 @@ export default function MixView({
       readings={
         <>
           <MasterReading master={live?.engine.master ?? null} />
-          <ToolReductionReadout target={masterEffects} tool="limit" testId="mixer-master-limit" />
+          {/* The limiter stands before what it takes off, level with the Solo of the other strips. */}
+          <div className="al-strip__limit">
+            <StripToolCells
+              live={live}
+              channel="master"
+              target={masterEffects}
+              name="Master"
+              id="master"
+              only={MASTER_LIMIT}
+            />
+            <ToolReductionReadout target={masterEffects} tool="limit" testId="mixer-master-limit" />
+          </div>
         </>
       }
       reduction={<ToolReductionMeter target={masterEffects} tool="limit" testId="mixer-strip-master-reduction" />}
@@ -1175,127 +1228,132 @@ export default function MixView({
       }}
     />
   )
+  const flat = rows < (side ? FLAT_UNDER_ROWS_BESIDE : FLAT_UNDER_ROWS)
   if (side) {
     const sound =
       side.channel === 'sound' ? channels.find((channel) => channel.sampleId === side.sampleId) : null
     return (
       <SideContext value>
-        {sound && (
-          <SoundStrip
-            key={sound.sampleId}
-            live={live}
-            channel={sound}
-            number={channels.indexOf(sound) + 1}
-            selected
-            acts={acts}
-          />
-        )}
-        {side.channel === 'instrument' &&
-          (live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null))}
-        {side.channel === 'input' &&
-          (live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null))}
-        {side.channel === 'master' &&
-          (live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0))}
+        <FlatContext value={flat}>
+          {sound && (
+            <SoundStrip
+              key={sound.sampleId}
+              live={live}
+              channel={sound}
+              number={channels.indexOf(sound) + 1}
+              selected
+              acts={acts}
+            />
+          )}
+          {side.channel === 'instrument' &&
+            (live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null))}
+          {side.channel === 'input' &&
+            (live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null))}
+          {side.channel === 'master' &&
+            (live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0))}
+        </FlatContext>
       </SideContext>
     )
   }
   return (
-    <div
-      role="region"
-      id="device-mix"
-      aria-labelledby="strip-view-mix"
-      className="al-mix"
-      data-testid="mixer"
-      {...infoProps(
-        'Mix',
-        'One strip for everything that makes sound: each painted sound, then the keys and the mic, and the Master they all run into. The strips scroll sideways and the Master stays at the right edge.',
-      )}
-    >
+    <FlatContext value={flat}>
       <div
-        ref={stripsHost}
-        className={`al-mix__strips ${carry.carried ? 'al-mix__strips--carrying' : ''}`}
-        // How many strips it holds, the keys and the mic among them: the room it asks for is theirs at their widest.
-        style={{ '--al-mix-strips': channels.length + 2 } as CSSProperties}
-        data-testid="mixer-strips"
-      >
-        {channels.map((channel, index) => (
-          <SoundStrip
-            key={channel.sampleId}
-            live={live}
-            channel={channel}
-            number={index + 1}
-            selected={channel.sampleId === activeSampleId}
-            acts={acts}
-            carries={merging !== undefined && channels.length > 1}
-            carried={carry.carried?.from === channel.sampleId}
-            dropTarget={carry.carried?.over === channel.sampleId}
-            showsMerged={merging !== undefined}
-          />
-        ))}
-        {live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null)}
-        {live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null)}
-      </div>
-      <div
-        className="al-mix__gap"
-        data-testid="mixer-gap"
-        {...(mixOff
-          ? infoProps(mixOff.heading, mixOff.info)
-          : channels.length === 0
-            ? infoProps(
-                'No sounds yet',
-                'Nothing is painted on the field. The first stroke of a sound gives that sound a strip here, to the left of the keys.',
-              )
-            : {})}
-      >
-        {mixOff ? (
-          <span className="truncate" title={mixOff.text} data-testid="mixer-off">
-            {mixOff.text}
-          </span>
-        ) : (
-          channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>
+        role="region"
+        id="device-mix"
+        aria-labelledby="strip-view-mix"
+        className="al-mix"
+        data-testid="mixer"
+        {...infoProps(
+          'Mix',
+          'One strip for everything that makes sound: each painted sound, then the keys and the mic, and the Master they all run into. The strips scroll sideways and the Master stays at the right edge.',
         )}
-      </div>
-      {live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0)}
-      {carriedChannel &&
-        createPortal(
-          // The name in hand, under the pointer: what is carried, and where it would go.
-          <div ref={carry.labelRef} className="al-mix__carried" aria-hidden="true" data-testid="mixer-carried">
-            <span
-              className="size-2 shrink-0 rounded-full"
-              style={{ background: `var(--lm-brush-${carriedChannel.colour})` }}
+      >
+        <div
+          ref={stripsHost}
+          className={`al-mix__strips ${carry.carried ? 'al-mix__strips--carrying' : ''}`}
+          // How many strips it holds, the keys and the mic among them: the room it asks for is theirs at their widest.
+          style={{ '--al-mix-strips': channels.length + 2 } as CSSProperties}
+          data-testid="mixer-strips"
+        >
+          {channels.map((channel, index) => (
+            <SoundStrip
+              key={channel.sampleId}
+              live={live}
+              channel={channel}
+              number={index + 1}
+              selected={channel.sampleId === activeSampleId}
+              acts={acts}
+              carries={merging !== undefined && channels.length > 1}
+              carried={carry.carried?.from === channel.sampleId}
+              dropTarget={carry.carried?.over === channel.sampleId}
+              showsMerged={merging !== undefined}
             />
-            <span className="truncate">{carriedChannel.name}</span>
-            {overChannel && <span className="shrink-0 text-al-muted">into {overChannel.name}</span>}
-          </div>,
-          stripsElement?.closest<HTMLElement>('[data-lm-theme]') ?? document.body,
+          ))}
+          {live ? <OfStrip strip={live.synth.strip}>{keysStrip}</OfStrip> : keysStrip(null)}
+          {live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null)}
+        </div>
+        <div
+          className="al-mix__gap"
+          data-testid="mixer-gap"
+          {...(mixOff
+            ? infoProps(mixOff.heading, mixOff.info)
+            : channels.length === 0
+              ? infoProps(
+                  'No sounds yet',
+                  'Nothing is painted on the field. The first stroke of a sound gives that sound a strip here, to the left of the keys.',
+                )
+              : {})}
+        >
+          {mixOff ? (
+            <span className="truncate" title={mixOff.text} data-testid="mixer-off">
+              {mixOff.text}
+            </span>
+          ) : (
+            channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>
+          )}
+        </div>
+        {live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0)}
+        {carriedChannel &&
+          createPortal(
+            // The name in hand, under the pointer: what is carried, and where it would go.
+            <div ref={carry.labelRef} className="al-mix__carried" aria-hidden="true" data-testid="mixer-carried">
+              <span
+                className="size-2 shrink-0 rounded-full"
+                style={{ background: `var(--lm-brush-${carriedChannel.colour})` }}
+              />
+              <span className="truncate">{carriedChannel.name}</span>
+              {overChannel && <span className="shrink-0 text-al-muted">into {overChannel.name}</span>}
+            </div>,
+            stripsElement?.closest<HTMLElement>('[data-lm-theme]') ?? document.body,
+          )}
+        {merging && ask && askFrom && askInto && (
+          <MergeAskPanel
+            anchor={partOf(ask.into, '.al-strip__name')}
+            from={askSide(askFrom)}
+            into={askSide(askInto)}
+            onKeep={(keep) => merging.onKeep(ask.from, ask.into, keep)}
+            onClose={merging.onCancel}
+          />
         )}
-      {merging && ask && askFrom && askInto && (
-        <MergeAskPanel
-          anchor={partOf(ask.into, '.al-strip__name')}
-          from={askSide(askFrom)}
-          into={askSide(askInto)}
-          onKeep={(keep) => merging.onKeep(ask.from, ask.into, keep)}
-          onClose={merging.onCancel}
-        />
-      )}
-      {merging && listedChannel && (
-        <CarriedPanel
-          anchor={partOf(listedChannel.sampleId, '.al-strip__note')}
-          nameAnchor={partOf(listedChannel.sampleId, '.al-strip__name')}
-          name={listedChannel.name}
-          sounds={listedChannel.merged ?? []}
-          onSplit={(sampleId) => {
-            setListOf(null)
-            merging.onSplit(sampleId)
-          }}
-          onSplitAll={() => {
-            setListOf(null)
-            merging.onSplit(listedChannel.sampleId)
-          }}
-          onClose={() => setListOf(null)}
-        />
-      )}
-    </div>
+        {merging && listedChannel && (
+          <CarriedPanel
+            anchor={partOf(listedChannel.sampleId, '.al-strip__note')}
+            nameAnchor={partOf(listedChannel.sampleId, '.al-strip__name')}
+            name={listedChannel.name}
+            sounds={listedChannel.merged ?? []}
+            onSplit={(sampleId) => {
+              setListOf(null)
+              merging.onSplit(sampleId)
+            }}
+            onSplitAll={() => {
+              setListOf(null)
+              merging.onSplit(listedChannel.sampleId)
+            }}
+            onClose={() => setListOf(null)}
+          />
+        )}
+      </div>
+    </FlatContext>
   )
 }
 

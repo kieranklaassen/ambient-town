@@ -36,7 +36,7 @@ function Mark({ mark, width, height }: { mark: PassMark; width: number; height: 
 }
 
 /** The passes of a way, each a small roll of its notes; the one that sounds is lit. */
-export default function WayPicture({ passes, lit = null, width = 22, height = 16, className = '', testId }: WayPictureProps) {
+export default function WayPicture({ passes, lit = null, width = 20, height = 16, className = '', testId }: WayPictureProps) {
   return (
     <span className={`al-way-picture ${className}`} aria-hidden="true" data-testid={testId}>
       {passes.map((pass, index) => (

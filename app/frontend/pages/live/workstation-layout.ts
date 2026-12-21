@@ -17,6 +17,14 @@ export const MIN_DEVICE_ROWS = 2
 /** The least rows of the field's pane: two for its tools, one for the ruler, one for the markers, and three to paint on. */
 export const MIN_TIMELINE_ROWS = 7
 /**
+ * On a small screen the field has more than its least over an open bar, and the bar gives way first: upright its
+ * tools take up to six rows there and leave seven to paint on, on its side they take four.
+ */
+export const NARROW_FIELD_ROWS = 15
+export const SHORT_FIELD_ROWS = 9
+/** The bar gives way to that down to a view of this many rows, which hold a strip's name, its switches, its level and the way to its chain. */
+export const LOW_VIEW_LEAST_ROWS = 3
+/**
  * In focus mode the field's pane holds the bar on its foot as well (the hand
  * or the perform bar, up to two rows of two cells): the mixer brought up
  * under it leaves the pane this many rows.
@@ -565,10 +573,12 @@ export function layoutWorkstation(
   const stripFits = rowCount - headerRows - statusRows - foldedRows - MIN_TIMELINE_ROWS >= INFO_STRIP_ROWS
   const infoRows = intent.infoView && narrow && stripFits ? INFO_STRIP_ROWS : 0
 
-  // The bar is open only where the field keeps its least over it.
-  const maxDeviceRows = rowCount - headerRows - statusRows - infoRows - MIN_TIMELINE_ROWS
+  // The bar is open only where the field keeps its least over it, and on a small screen it leaves the field more.
+  const spareRows = rowCount - headerRows - statusRows - infoRows
   const overView = rowsOverView(deck, narrow)
-  const barOpen = (intent.barOpen ?? true) && maxDeviceRows >= MIN_DEVICE_ROWS + overView
+  const barOpen = (intent.barOpen ?? true) && spareRows - MIN_TIMELINE_ROWS >= MIN_DEVICE_ROWS + overView
+  const fieldRows = fieldRowsOver({ narrow, short }, deck, spareRows - overView)
+  const maxDeviceRows = Math.max(MIN_DEVICE_ROWS + overView, spareRows - fieldRows)
   const barTabsRows = barOpen ? overView : 0
   const deviceRows = barOpen
     ? clamp(intent.deviceRows + overView, MIN_DEVICE_ROWS + overView, maxDeviceRows)
@@ -617,6 +627,15 @@ export function layoutWorkstation(
 /** Whether the browser, where it shows, is low for what it is. */
 export function browserIsLow({ browser, browserRows }: Pick<WorkstationLayout, 'browser' | 'browserRows'>): boolean {
   return browser !== 'hidden' && browserRows < (browser === 'drawer' ? LOW_DRAWER_ROWS : LOW_BROWSER_ROWS)
+}
+
+/**
+ * The rows the field keeps over the open bar, of the `roomRows` it shares with the bar's view. The perform deck is
+ * what is played while it stands there, so over it the field has its least on every screen.
+ */
+function fieldRowsOver({ narrow, short }: WorkstationForm, deck: boolean, roomRows: number): number {
+  if (deck || (!narrow && !short)) return MIN_TIMELINE_ROWS
+  return Math.max(MIN_TIMELINE_ROWS, Math.min(narrow ? NARROW_FIELD_ROWS : SHORT_FIELD_ROWS, roomRows - LOW_VIEW_LEAST_ROWS))
 }
 
 /**

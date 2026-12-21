@@ -17,7 +17,7 @@ export const ROOM_ROWS = 24
 /** Height of one row before the pane has been measured, and in a pane 480 px tall. */
 export const ROW_PX = 20
 /** A row is never drawn thinner than this: a stroke one row tall can still be taken hold of. */
-export const MIN_ROW_PX = 6
+export const MIN_ROW_PX = 5
 /** The brush size a new stroke gets: two rows plays the sample at its own level. */
 export const DEFAULT_STROKE_ROWS = 2
 export const MAX_STROKE_ROWS = 4
@@ -216,11 +216,14 @@ export function clampRow(row: number, rows: number): number {
 /**
  * How tall a row is drawn when the room is fitted into a pane `heightPx`
  * tall: whole pixels, so the grid's lines stay sharp. What is left over
- * (under a row's worth for every row) stays empty under the field.
+ * (under a row's worth for every row) stays empty under the field. Where rows
+ * are thin a pane one pixel short of their height is taken as tall enough: a
+ * pixel off every row would be a sixth of every stroke.
  */
 export function rowPxFor(heightPx: number): number {
   if (!(heightPx > 0)) return ROW_PX
-  return Math.max(MIN_ROW_PX, Math.floor(heightPx / ROOM_ROWS))
+  const thin = heightPx < ROOM_ROWS * (ROW_PX / 2)
+  return Math.max(MIN_ROW_PX, Math.floor((heightPx + (thin ? 1 : 0)) / ROOM_ROWS))
 }
 
 /** A stroke's own level kept inside its range, to a tenth of a dB; anything that is not a number is 0. */

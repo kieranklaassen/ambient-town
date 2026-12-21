@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 
 import {
   Card,
@@ -16,7 +16,7 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import type { LiveEngine } from '@/audio/live-engine'
-import { familyHueClass, soundKindLabel } from './family-hue'
+import { soundKindLabel } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
 import { effectsText, listed, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
@@ -95,8 +95,8 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
       )}
     >
       <span className="al-soundpick__head">
-        <span className="al-soundpick__kind" style={{ borderColor: hue }}>
-          {channel.kind ? <SoundIcon kind={channel.kind} size={14} className={familyHueClass(channel.sampleId)} /> : <i style={{ background: hue }} />}
+        <span className="al-soundpick__kind" style={{ '--al-sound-hue': hue } as CSSProperties}>
+          {channel.kind ? <SoundIcon kind={channel.kind} size={14} /> : <i />}
         </span>
         <span className="al-soundpick__words">
           <span className="al-soundpick__name" data-testid={`sound-card-${channel.sampleId}-name`}>

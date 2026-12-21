@@ -198,9 +198,25 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     renderPanel({ mode: 'left', layerFadeDb: 3 })
     const group = (name: string) => screen.getByRole('group', { name })
     expect(screen.getByTestId('live-input-mode-hint').textContent).toBe(INPUT_MODE_LABELS.left.title)
-    expect(group('A new layer').textContent).toContain('Turns the earlier layers of a recording down by 3 dB')
+    expect(group('A new layer').textContent).toContain('Earlier layers drop by 3 dB')
     expect(group('A take keeps').textContent).toContain('The channel as it sounds, with its effects and level')
     expect(group('Monitor').textContent).toContain('Use headphones')
+  })
+
+  it('says at which end its groups go on, where the bar is too low for all of them', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(54)
+    const needs = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(90)
+    try {
+      renderPanel()
+      const groups = screen.getByTestId('live-input-level').closest<HTMLElement>('.al-input__groups')!
+      expect(groups.dataset.cut).toBe('end')
+      groups.scrollTop = 36
+      fireEvent.scroll(groups)
+      expect(groups.dataset.cut).toBe('start')
+    } finally {
+      height.mockRestore()
+      needs.mockRestore()
+    }
   })
 
   it('writes the held peak beside the meter as a number, outside React', () => {
