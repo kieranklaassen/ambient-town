@@ -23,7 +23,7 @@ import {
 
 import { Slider } from '@/pro'
 
-import { CrossMark, useListKeys } from './browser-list'
+import { CrossMark, rowReach, useListKeys } from './browser-list'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { usePickPrefs } from './use-pick-prefs'
 import type { VisualLooks } from './use-visual-looks'
@@ -417,6 +417,7 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
                 <li key={visual.id} aria-current={on ? 'true' : undefined} className={`al-row al-layer ${on ? 'al-row--chosen' : ''}`}>
                   <button
                     type="button"
+                    tabIndex={-1}
                     draggable
                     onDragStart={(event) => drag(visual, event)}
                     onDragEnd={() => onDragChange?.(null)}
@@ -451,6 +452,7 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
                   <span className="al-row__cells">
                     <button
                       type="button"
+                      tabIndex={rowReach(on)}
                       onClick={() => control.remove(visual.id)}
                       aria-label={`Remove ${label}`}
                       title="Take it out of the piece"

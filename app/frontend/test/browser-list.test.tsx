@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useRef, useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -182,6 +182,63 @@ describe('a row of the browser', () => {
     expect(dot(brush.id)?.style.getPropertyValue('--al-dot')).toBe('var(--lm-brush-5)')
     // A sound the arrows only passed was given a colour, and shows none.
     expect(dot(walked.id)).toBeNull()
+  })
+})
+
+describe('Tab in a list, which is one stop however long it is', () => {
+  /** What Tab stops at among the rows and the heads, by test id, each with the row it is on. */
+  const stops = (list: HTMLElement) =>
+    [...list.querySelectorAll<HTMLElement>('button, a[href], input, select, [tabindex]')]
+      .filter((element) => element.tabIndex >= 0)
+      .map((element) => `${element.dataset.testid} ${element.closest('[data-row-key]')?.getAttribute('data-row-key') ?? ''}`.trim())
+
+  it('has the list and one head, and none of its rows, while no sound is in hand', () => {
+    const list = samples()
+    expect(list.tabIndex).toBe(0)
+    expect(stops(list)).toEqual(['sample-group'])
+    // A press reaches what Tab goes past.
+    expect(within(list).getAllByTestId('sample-play')).toHaveLength(SOUNDS.length)
+  })
+
+  it('has Play and Star of the brush after the head of its kind, and of no other row', () => {
+    const pad = SOUNDS.find((sound) => sound.kind === 'pad')!
+    const list = samples({ brushSampleId: pad.id })
+    expect(stops(list)).toEqual(['sample-group', `sample-play ${pad.id}`, `sample-star ${pad.id}`])
+    const head = [...list.querySelectorAll<HTMLElement>('[data-testid="sample-group"]')].find((element) => element.tabIndex >= 0)
+    expect(head?.textContent).toContain('Pad')
+  })
+
+  it('keeps a folded head in reach, since only its own press opens it', () => {
+    const list = samples()
+    const heads = () => within(list).getAllByTestId('sample-group')
+    fireEvent.click(heads()[2])
+    expect(heads().map((head) => head.tabIndex)).toEqual([0, -1, 0])
+  })
+
+  it('is the same in the lists of presets: the picked one with what it has, and one head', () => {
+    const list = patches()
+    expect(stops(list)).toEqual(['preset-group'])
+    const row = within(list).getAllByTestId('preset-row')[2]
+    fireEvent.click(within(row).getByTestId('preset-pick'))
+    const key = row.closest('[data-row-key]')?.getAttribute('data-row-key')
+    expect(stops(list)).toEqual(['preset-group', `preset-play ${key}`, `preset-star ${key}`])
+  })
+})
+
+describe('the row of kinds', () => {
+  it('is at its start again when the kind that was on is let go', () => {
+    samples()
+    const line = screen.getByTestId('sample-kinds')
+    const texture = screen.getByTestId('sample-kind-texture')
+    fireEvent.click(texture)
+    line.scrollTop = 52
+    fireEvent.click(texture)
+    expect(line.scrollTop).toBe(0)
+    // And so it is when the list of every kind lets go of it.
+    fireEvent.click(texture)
+    line.scrollTop = 52
+    fireEvent.change(screen.getByTestId('sample-kinds-menu'), { target: { value: '' } })
+    expect(line.scrollTop).toBe(0)
   })
 })
 

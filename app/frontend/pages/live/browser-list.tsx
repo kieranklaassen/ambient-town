@@ -34,13 +34,15 @@ interface PlayCellProps {
   testId?: string
   /** What the cell does now, for the info view; its name there is Play, or Stop while the row sounds. */
   info: string
+  tabIndex?: RowReach
 }
 
 /** The square cell that leads a row: play, or stop while the row sounds. */
-export function PlayCell({ playing, rendering = false, disabled, onClick, label, title, testId, info }: PlayCellProps) {
+export function PlayCell({ playing, rendering = false, disabled, onClick, label, title, testId, info, tabIndex }: PlayCellProps) {
   return (
     <button
       type="button"
+      tabIndex={tabIndex}
       disabled={disabled}
       onClick={(event) => {
         event.stopPropagation()
@@ -97,6 +99,8 @@ interface GroupHeaderProps {
   testId?: string
   /** What the group holds, for the info view: a sentence after the one on folding. */
   info?: string
+  /** Out of the reach of Tab while it is open (`groupInReach`): its rows are walked with the arrows. Folded it is always in reach, since no key of the list opens it. */
+  tabIndex?: RowReach
 }
 
 /**
@@ -107,7 +111,7 @@ interface GroupHeaderProps {
  * the arrow keys land on going up shows below the header, not under it, and
  * the first row of a group shows with its header.
  */
-export function GroupHeader({ label, count, open, onToggle, testId, info }: GroupHeaderProps) {
+export function GroupHeader({ label, count, open, onToggle, testId, info, tabIndex }: GroupHeaderProps) {
   return (
     <div
       className="al-group"
@@ -125,7 +129,7 @@ export function GroupHeader({ label, count, open, onToggle, testId, info }: Grou
       )}
     >
       <h3>
-        <button type="button" disabled={!onToggle} onClick={onToggle} aria-expanded={open} className="al-group__fold" data-testid={testId}>
+        <button type="button" tabIndex={open ? tabIndex : undefined} disabled={!onToggle} onClick={onToggle} aria-expanded={open} className="al-group__fold" data-testid={testId}>
           <FoldMark open={open} />
           <span className="truncate">{label}</span>
         </button>
@@ -532,7 +536,7 @@ export function kindInfo(name: string, on: boolean, count: number, noun: ChipNou
 
 /**
  * One chip per kind: a press shows that kind alone, another press all again.
- * They stand on one line (two in a very tall pane), each whole. What the
+ * They stand on one line (three in a very tall pane), each whole. What the
  * line has no room for is on lines of its own under it: the wheel and Tab
  * bring those up a line at a time, and the cell at the line's end lists every
  * kind with its count. The chip of the one picked there is brought into sight.
@@ -561,8 +565,10 @@ export function KindChips({ kinds, value, onChange, label, testId, chipTestId, s
     return () => watch.disconnect()
   }, [said])
   // The line of the chip that is on is the one in sight: one picked from the list may stand on another.
+  // With none on it is the first line, whichever way the last one was let go.
   useEffect(() => {
     const row = line.current
+    if (row && value === null) row.scrollTop = 0
     const lit = value === null ? null : row?.querySelector<HTMLElement>('[aria-pressed="true"]')
     if (!row || !lit) return
     const top = lit.offsetTop - row.offsetTop
@@ -594,11 +600,7 @@ export function KindChips({ kinds, value, onChange, label, testId, chipTestId, s
         label={`${label}, as a list`}
         title={`${noun.every}, as a list`}
         value={value ?? ''}
-        onChange={(event) => {
-          onChange(event.target.value === '' ? null : event.target.value)
-          // Every one again: the first line is back.
-          if (event.target.value === '' && line.current) line.current.scrollTop = 0
-        }}
+        onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
         className="al-kinds__all"
         data-testid={`${testId}-menu`}
         {...infoProps(noun.every, `Lists every ${noun.one} with how many rows it holds now, for the ones the line has no room to show. Picking one narrows the list to it, as a press on its chip does; ${noun.every} shows them all again.`)}
@@ -622,13 +624,15 @@ interface StarCellProps {
   testId: string
   /** What a press does, for the info view, in a list with no Starred. */
   info?: string
+  tabIndex?: RowReach
 }
 
 /** The cell that ends a row: its star. It neither picks the row nor plays it. Not given, it shows only on the row in hand (`al-row` in the stylesheet). */
-export function StarCell({ on, onToggle, name, testId, info }: StarCellProps) {
+export function StarCell({ on, onToggle, name, testId, info, tabIndex }: StarCellProps) {
   return (
     <button
       type="button"
+      tabIndex={tabIndex}
       onClick={(event) => {
         event.stopPropagation()
         onToggle()
@@ -837,6 +841,23 @@ interface ListKeysInput<T> {
 
 /** How many rows a page key moves where the list cannot be measured: it is not laid out. */
 const ROWS_A_PAGE = 10
+
+/** The `tabIndex` of what stands in a list: -1 is out of the reach of Tab. */
+export type RowReach = -1 | undefined
+
+/**
+ * Tab stops at a list once: the arrows walk its rows, and on from the list
+ * Tab comes to what the picked row can do and to nothing of any other row. A
+ * list of thousands would else hold the keyboard for as many presses.
+ */
+export function rowReach(picked: boolean): RowReach {
+  return picked ? undefined : -1
+}
+
+/** The group whose head Tab comes to while every group is open: the one the picked row is in, else the first. */
+export function groupInReach<G>(groups: readonly G[], holdsPicked: (group: G) => boolean): G | undefined {
+  return groups.find(holdsPicked) ?? groups[0]
+}
 
 /**
  * A list's own keys while it has the focus: up and down walk the rows, each

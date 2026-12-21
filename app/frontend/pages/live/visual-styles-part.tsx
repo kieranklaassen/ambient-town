@@ -13,7 +13,7 @@ import {
   type VisualPresetWords,
 } from '@kieranklaassen/live-mix/visuals'
 
-import { CrossMark, FooterNote, GroupHeader, ListFooter, Matched, MoreRow, SearchRow, StarCell, useDoublePress, useListKeys } from './browser-list'
+import { CrossMark, FooterNote, GroupHeader, groupInReach, ListFooter, Matched, MoreRow, rowReach, SearchRow, StarCell, useDoublePress, useListKeys, type RowReach } from './browser-list'
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
@@ -421,6 +421,14 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
     if (walkable.length > 0 && !walkable.some((row) => row.id === currentId)) pick(walkable[0])
   }
 
+  // A press may be on one that stands half under the foot, or under the one that opens with it: it is brought whole into sight.
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (!pressed.current || currentId === null) return
+    pressed.current = false
+    rowElement(list.current, currentId)?.scrollIntoView?.({ block: 'nearest' })
+  }, [currentId])
+
   const renderRow = (row: KindRow) => {
     const lit = row.id === currentId
     const key = starOf(row)
@@ -430,6 +438,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
     const cells = (
       <>
         <StarCell
+          tabIndex={rowReach(lit)}
           on={isStarred}
           onToggle={() => prefs.toggleStar(key)}
           name={row.name}
@@ -440,16 +449,19 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
               : `Stars ${row.name}, to find it again under Starred at the top of Styles. The star neither picks the row nor adds it.`
           }
         />
-        {row.look && !row.id.startsWith('starred:') && <DeleteLookCell look={row.look} looks={looks} twoPresses={twoPresses} />}
+        {row.look && !row.id.startsWith('starred:') && <DeleteLookCell tabIndex={rowReach(lit)} look={row.look} looks={looks} twoPresses={twoPresses} />}
       </>
     )
     const press = {
       type: 'button' as const,
+      // The list has the keys that pick one.
+      tabIndex: -1,
       draggable: true,
       onDragStart: (event: DragEvent<HTMLElement>) => drag(row, event),
       onDragEnd: () => onDragChange?.(null),
       onClick: (event: { detail: number }) => {
         doublePress.began(row, event.detail)
+        pressed.current = true
         pick(row)
       },
       onDoubleClick: () => add(row),
@@ -486,7 +498,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
               </span>
             </span>
           </button>
-          <span className="al-tile__cells" data-starred={isStarred || undefined}>
+          <span className="al-tile__cells">
             {cells}
           </span>
         </li>
@@ -517,6 +529,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
       {of.map(renderRow)}
     </ul>
   )
+  const headInReach = groupInReach(groups, (group) => group.rows.some((row) => row.id === currentId))
   const elsewhere = searching ? foundAll.length - found.length : 0
   // What moves it is said and not what it looks like: the still and the picture show that.
   const note = current ? (current.follows ?? current.what) : ''
@@ -652,7 +665,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             const open = !folded.has(group.key)
             return (
               <section key={group.key} aria-label={group.name} data-group={group.key}>
-                <GroupHeader label={group.name} count={group.rows.length} open={open} onToggle={() => onFold(group.key)} testId="visual-group" info={group.info} />
+                <GroupHeader label={group.name} count={group.rows.length} open={open} tabIndex={rowReach(group === headInReach)} onToggle={() => onFold(group.key)} testId="visual-group" info={group.info} />
                 {open && rowList(group.rows)}
               </section>
             )
@@ -745,11 +758,12 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
 }
 
 /** The cross on the row of a saved look. */
-function DeleteLookCell({ look, looks, twoPresses }: { look: MadeVisualLook; looks: VisualLooks; twoPresses: TwoPresses }) {
+function DeleteLookCell({ look, looks, twoPresses, tabIndex }: { look: MadeVisualLook; looks: VisualLooks; twoPresses: TwoPresses; tabIndex: RowReach }) {
   const armed = twoPresses.armed === look.id
   return (
     <button
       type="button"
+      tabIndex={tabIndex}
       onClick={(event) => {
         event.stopPropagation()
         twoPresses.press(look.id, () => looks.remove(look.id))
