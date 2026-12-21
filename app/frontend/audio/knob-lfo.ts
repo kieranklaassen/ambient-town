@@ -291,6 +291,20 @@ export function formatKnobLfoRate(rateHz: number): string {
   return `${rateHz >= 10 ? rateHz.toFixed(1) : rateHz.toFixed(2)} Hz`
 }
 
+/**
+ * A rate as a person types it, in hertz: `8 s` and `250 ms` are how long a
+ * cycle takes, `2 Hz` how many there are in a second. A bare figure is of the
+ * kind that stands there, which `shown` says. NaN when it is no rate.
+ */
+export function readKnobLfoRate(text: string, shown: number): number {
+  const typed = /^\s*(\d*[.,]?\d+)\s*(hz|ms|s)?\s*$/i.exec(text)
+  if (!typed) return NaN
+  const figure = Number(typed[1].replace(',', '.'))
+  const unit = typed[2]?.toLowerCase() ?? (shown < 1 ? 's' : 'hz')
+  if (!(figure > 0)) return NaN
+  return unit === 'hz' ? figure : (unit === 'ms' ? 1000 : 1) / figure
+}
+
 /** A depth as it is shown: the share of the knob's travel, each way. */
 export function formatKnobLfoDepth(depth: number): string {
   return `±${Math.round(depth * 100)}%`

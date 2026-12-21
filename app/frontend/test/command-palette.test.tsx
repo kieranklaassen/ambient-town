@@ -12,7 +12,7 @@ import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PLACE } from '@/lib/place'
-import CommandPalette from '@/pages/live/command-palette'
+import CommandPalette, { noteFound } from '@/pages/live/command-palette'
 import { shortcutLabel, type ShortcutAction } from '@/pages/live/keymap'
 import {
   palettePlaces,
@@ -348,6 +348,36 @@ describe('CommandPalette', () => {
     expect(onClose).not.toHaveBeenCalled()
     expect(resolveInfo(row, document.body)).toMatchObject({ title: 'Where it is done' })
     expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('marks what was typed in the place too, and leaves that place whole', () => {
+    open()
+    type('fade knobs')
+    const place = rows()[0].querySelector('.al-palette__w')!
+    expect(place.textContent).toBe(PLACES[0].where)
+    expect([...place.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['fade', 'knobs', 'Fade', 'Fade'])
+    expect(place.hasAttribute('data-found')).toBe(true)
+    type('tempo')
+    expect(rows()[0].querySelector('.al-palette__w')?.hasAttribute('data-found')).toBe(false)
+  })
+
+  it('shows what it knows of a place where only that has the word typed', () => {
+    const known: PalettePlace = {
+      action: 'Split a stroke',
+      where: 'Mod+E, at the playhead',
+      note: 'With atSec (a second of the reverse loop). The pieces lie end to end: fade, reverse or remove a piece after (update_strokes).',
+      group: 'Strokes',
+    }
+    expect(noteFound(known, 'split')).toBeNull()
+    expect(noteFound(known, 'rev')).toBe('fade, reverse or remove a piece after')
+    expect(noteFound(known, 'split rev')).toBe('fade, reverse or remove a piece after')
+    // What is in brackets is said to the agent.
+    expect(noteFound(known, 'update')).toBeNull()
+    open(commands(), [known])
+    type('rev')
+    const shown = rows()[0].querySelector('.al-palette__note')
+    expect(shown?.textContent).toBe('fade, reverse or remove a piece after')
+    expect(shown?.querySelector('mark')?.textContent).toBe('rev')
   })
 
   it('lights a place that is pressed, and only the lit one is opened out', () => {

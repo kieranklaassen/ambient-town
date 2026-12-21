@@ -9,6 +9,7 @@ import { CHAINS, chainById, type ChainPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACK_CHAIN_COUNT, loadPackChains, packById } from '@/audio/factory-packs'
 import { PlayCell } from './browser-list'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
+import ChipLines from './chip-lines'
 import type { DeviceChannel } from './device-strip'
 import type { EffectPreview } from './effect-presets'
 import { keysLine } from './info-keys'
@@ -309,7 +310,7 @@ export function AddModes({ mode, onChange, channelLabel, testId }: AddModesProps
   )
 }
 
-const PANEL = { width: 640, height: 478 } as const
+const PANEL = { width: 640, height: 502 } as const
 
 /** How many rows the list draws at first, and how many more each time its end nears: there are thousands of chains. */
 const ROWS_AT_FIRST = 120
@@ -489,6 +490,7 @@ export function ChainPanel({
       label={label}
       count={total}
       on={context === id}
+      neutral={id === 'all'}
       // "All" is what the others fall back to; pressing one that is on goes back to it.
       onClick={() => {
         setContext(context === id ? 'all' : id)
@@ -872,7 +874,7 @@ export function ChainPanel({
                   <span className="al-pick__aside">in the order the sound passes them</span>
                 </p>
               </div>
-              <div
+              <ChipLines
                 className="al-pick__steps"
                 data-testid="pick-chain-steps"
                 {...infoProps(
@@ -899,7 +901,7 @@ export function ChainPanel({
                     </span>
                   )
                 })}
-              </div>
+              </ChipLines>
             </>
           )}
           <div className="al-pick__does">

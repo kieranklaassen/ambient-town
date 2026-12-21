@@ -321,7 +321,11 @@ export function shortcutLabel(action: ShortcutAction, isMac: boolean = isMacPlat
   return formatShortcutKeys(shortcutKeys(action), isMac)
 }
 
-/** Active bindings, grouped by what they are about, handled by resolveShortcutAction. */
+/**
+ * Active bindings, grouped by what they are about, handled by
+ * resolveShortcutAction. The sheet keeps a group whole in its column: in this
+ * order the two long ones head a column each, and the three are about as tall.
+ */
 export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Transport',
@@ -368,6 +372,40 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         keys: 'Mod+Shift+K, then a marker, then a key',
         description: 'Give a marker a key of its own: the key then sends the playhead there',
       },
+    ],
+  },
+  {
+    title: 'Tools',
+    entries: [
+      { keys: 'B', description: 'Draw mode: the paint tool, or back to select' },
+      { keys: 'A', description: 'Automation mode: the automate tool, or back to select', keysOff: true },
+      { keys: '1 / 2 / 3 / 4 / 5', description: 'Select, paint, erase, automate or sketch', own: true },
+      {
+        keys: 'Mod+drag on the field',
+        description:
+          'With Paint, or with Select on the open field: sketch a sound to be made. From its start to its end, up for loud and down for soft; then say what it is',
+        own: true,
+      },
+    ],
+  },
+  {
+    title: 'Playing',
+    entries: [
+      {
+        keys: 'N',
+        description:
+          'Computer keyboard on or off: its letters play notes, or are shortcuts. It is usually on M, which is the mixer here',
+      },
+      { keys: 'A S D F G H J K L', description: 'White keys, from C' },
+      { keys: 'W E T Y U O P', description: 'Black keys' },
+      { keys: 'Z', description: 'Octave down' },
+      { keys: 'X', description: 'Octave up' },
+      {
+        keys: '[ / ]',
+        description: 'Move the chord that plays one step round the ring, to its nearest relative',
+        own: true,
+      },
+      { keys: 'Shift+1 … Shift+7', description: 'Swap the chord that plays for chord 1 to 7 of the key', own: true },
     ],
   },
   {
@@ -480,20 +518,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     ],
   },
   {
-    title: 'Tools',
-    entries: [
-      { keys: 'B', description: 'Draw mode: the paint tool, or back to select' },
-      { keys: 'A', description: 'Automation mode: the automate tool, or back to select', keysOff: true },
-      { keys: '1 / 2 / 3 / 4 / 5', description: 'Select, paint, erase, automate or sketch', own: true },
-      {
-        keys: 'Mod+drag on the field',
-        description:
-          'With Paint, or with Select on the open field: sketch a sound to be made. From its start to its end, up for loud and down for soft; then say what it is',
-        own: true,
-      },
-    ],
-  },
-  {
     title: 'View',
     entries: [
       { keys: 'Mod+Shift+F', description: 'Follow: the timeline moves with the playhead, or stays put' },
@@ -578,26 +602,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description:
           'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut. It is usually without Shift, on the key that is Find here',
       },
-    ],
-  },
-  {
-    title: 'Playing',
-    entries: [
-      {
-        keys: 'N',
-        description:
-          'Computer keyboard on or off: its letters play notes, or are shortcuts. It is usually on M, which is the mixer here',
-      },
-      { keys: 'A S D F G H J K L', description: 'White keys, from C' },
-      { keys: 'W E T Y U O P', description: 'Black keys' },
-      { keys: 'Z', description: 'Octave down' },
-      { keys: 'X', description: 'Octave up' },
-      {
-        keys: '[ / ]',
-        description: 'Move the chord that plays one step round the ring, to its nearest relative',
-        own: true,
-      },
-      { keys: 'Shift+1 … Shift+7', description: 'Swap the chord that plays for chord 1 to 7 of the key', own: true },
     ],
   },
 ] as const

@@ -50,6 +50,7 @@ import type { ChainPatch } from '@/audio/factory'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
 import { AddModes, ChainGlyph, ChainPanel, useRecentChains, type AddMode } from './chain-picker'
+import ChipLines from './chip-lines'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
@@ -139,7 +140,7 @@ const HEARD_ON: Record<DeviceChannel, string> = {
   master: 'the whole mix',
 }
 
-const PANEL = { width: 640, height: 440 } as const
+const PANEL = { width: 640, height: 464 } as const
 /** How tall the row at the list's head is that goes from the effects to the chains. */
 const MODES_ROW = 38
 
@@ -864,6 +865,7 @@ function AddEffect({
       label={label}
       count={total}
       on={context === id}
+      neutral={id === 'all'}
       // "All" is what the others fall back to; pressing one that is on goes back to it.
       onClick={() => setContext(context === id ? 'all' : id)}
       title={title}
@@ -1447,7 +1449,7 @@ function AddEffect({
                         />
                       )}
                       <p className="al-pick__play-line">
-                                                <span className="al-pick__word">Presets</span>
+                        <span className="al-pick__word">Presets</span>
                         <span className="al-pick__tally">{cursor.presets.length}</span>
                         <span className="al-pick__aside" data-testid="pick-preset-picked">
                           {preset !== null
@@ -1456,7 +1458,8 @@ function AddEffect({
                         </span>
                       </p>
                     </div>
-                    <ul
+                    <ChipLines
+                      as="ul"
                       className="al-pick__tags"
                       aria-label={`Presets of ${cursor.name}`}
                       data-testid="pick-presets"
@@ -1503,7 +1506,7 @@ function AddEffect({
                           </li>
                         )
                       })}
-                    </ul>
+                    </ChipLines>
                   </>
                 )}
               </>

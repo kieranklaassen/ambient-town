@@ -37,22 +37,36 @@ function rowKey(row: Row): string {
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
 
-/** The letters a name was found by, a step heavier than the rest. Find looks from the start of a word, so they are marked only there. */
-function Found({ text, query }: { text: string; query: string }) {
-  const typed = query.toLowerCase().match(/[\p{L}\p{N}]+/gu)
-  if (!typed) return <>{text}</>
+/** A text in parts, each with how many of its first letters were typed. Find looks from the start of a word, so only a word has any. */
+function foundIn(text: string, query: string): { part: string; letters: number }[] {
+  const typed = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
   // Split by its words, and the words kept: every second part is one.
   return text.split(/([\p{L}\p{N}]+)/u).map((part, index) => {
     const word = part.toLowerCase()
-    const letters = index % 2 === 0 ? 0 : Math.max(0, ...typed.filter((start) => word.startsWith(start)).map((start) => start.length))
-    if (letters === 0) return <Fragment key={index}>{part}</Fragment>
-    return (
-      <Fragment key={index}>
-        <mark className="al-match">{part.slice(0, letters)}</mark>
-        {part.slice(letters)}
-      </Fragment>
-    )
+    return { part, letters: index % 2 === 0 ? 0 : Math.max(0, ...typed.filter((start) => word.startsWith(start)).map((start) => start.length)) }
   })
+}
+
+/** The letters a name was found by, a step heavier than the rest. */
+function Found({ text, query }: { text: string; query: string }) {
+  return foundIn(text, query).map(({ part, letters }, index) => (
+    <Fragment key={index}>
+      {letters > 0 && <mark className="al-match">{part.slice(0, letters)}</mark>}
+      {part.slice(letters)}
+    </Fragment>
+  ))
+}
+
+/**
+ * What a place was found by where neither its name nor its place holds a word that was typed: the clause of its note that
+ * does. What a note says in brackets is for the agent, and is left out.
+ */
+export function noteFound(place: PalettePlace, query: string): string | null {
+  const said = `${place.action} ${place.where}`
+  const missing = (query.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !foundIn(said, word).some(({ letters }) => letters > 0))
+  if (missing.length === 0 || !place.note) return null
+  const clauses = place.note.replace(/ ?\([^)]*\)/g, '').split(/[.;:](?:\s+|$)/)
+  return clauses.find((clause) => foundIn(clause, missing.join(' ')).some(({ letters }) => letters > 0)) ?? null
 }
 
 /** The keys that walk the list while the typing stays in the field. */
@@ -377,6 +391,8 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
             }
             if (result.kind === 'place') {
               const { place } = result
+              const where = placeWords(place.where, isMac)
+              const note = noteFound(place, query)
               return (
                 <li
                   key={`place-${place.group}-${place.action}-${place.where}`}
@@ -390,7 +406,15 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                   <span className="al-palette__t">
                     <Found text={place.action} query={query} />
                   </span>
-                  <span className="al-palette__w">{placeWords(place.where, isMac)}</span>
+                  {/* On one line, as long as that is, but for a place that holds what was typed: that one is read whole. */}
+                  <span className="al-palette__w" data-found={foundIn(where, query).some(({ letters }) => letters > 0) ? '' : undefined}>
+                    <Found text={where} query={query} />
+                  </span>
+                  {note && (
+                    <span className="al-palette__w al-palette__note" data-found="">
+                      <Found text={note} query={query} />
+                    </span>
+                  )}
                 </li>
               )
             }

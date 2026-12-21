@@ -235,10 +235,6 @@
   font-weight: 500;
 }
 
-.workstation-shell.sg-grid .al-menu__cell--on:focus-visible {
-  outline-color: var(--pro-text);
-}
-
 /* A switch is on in the accent's soft ground: nothing was chosen from among others. */
 .workstation-shell.sg-grid .al-menu__switch.al-menu__cell--on,
 .workstation-shell.sg-grid .al-menu__switch.al-menu__cell--on:is(:hover, :active):not(:disabled) {
@@ -541,6 +537,13 @@
   color: var(--pro-on-accent);
   font-weight: 500;
   box-shadow: none;
+}
+
+/* All: nothing is narrowed, so it is lifted and not filled. */
+.workstation-shell.sg-grid .al-pick-chip--on[data-neutral],
+.workstation-shell.sg-grid .al-pick-chip--on[data-neutral]:hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-pick-chip--on .al-pick-chip__count {
@@ -875,17 +878,34 @@
 }
 
 .workstation-shell.sg-grid :is(.al-pick__tags, .al-pick__steps) {
+  position: relative;
   display: flex;
-  min-block-size: 24px;
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 4px;
   overflow-y: auto;
+  padding-inline-start: 4px;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+
+.workstation-shell.sg-grid :is(.al-pick__tags, .al-pick__steps) > * {
+  scroll-snap-align: start;
+}
+
+/* Where there are more than fit they are cut under a whole line, and how many are left is said under it (`chip-lines.tsx`). */
+.workstation-shell.sg-grid .al-chip-lines {
+  flex: 1 1 auto;
+  min-block-size: 42px;
+  overflow: hidden;
   margin-block-start: 6px;
-  padding: 0 0 12px 4px;
-  scrollbar-width: thin;
-  /* Where there are more than fit, the last row fades and is not cut through. */
-  mask-image: linear-gradient(to top, transparent, black 14px);
+}
+
+.workstation-shell.sg-grid .al-chip-lines__more {
+  padding-inline-start: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 20px;
 }
 
 .workstation-shell.sg-grid :is(.al-tag, .al-step) {
@@ -920,7 +940,7 @@
 }
 
 .workstation-shell.sg-grid .al-step[data-left-out] {
-  color: var(--pro-off);
+  color: var(--pro-muted);
   text-decoration: line-through;
 }
 
@@ -949,10 +969,6 @@
   color: var(--pro-on-accent);
   font-weight: 500;
   box-shadow: none;
-}
-
-.workstation-shell.sg-grid button.al-tag[aria-pressed='true']:focus-visible {
-  outline-color: var(--pro-text);
 }
 
 /* ---- Its one action, and what the keys do ---- */
@@ -1173,17 +1189,9 @@
   color: var(--pro-muted);
 }
 
-.workstation-shell.sg-grid .al-lfo__row .lm-fader {
+.workstation-shell.sg-grid .al-lfo__row > pro-slider {
   flex: 1 1 0;
   min-inline-size: 0;
-}
-
-.workstation-shell.sg-grid .al-lfo__value {
-  flex: 0 0 56px;
-  font-family: inherit;
-  font-size: var(--pro-number-size);
-  font-variant-numeric: tabular-nums;
-  text-align: end;
 }
 
 .workstation-shell.sg-grid .al-pick.al-lfo > .al-channel-panel__row {
@@ -1284,7 +1292,7 @@
   color: var(--pro-muted);
 }
 
-/* Fourteen rows show, and the rest scroll. A row brought into view stops below its group's head, and not under it. */
+/* Fourteen rows of one line show, and the rest scroll. A row brought into view stops below its group's head, and not under it. */
 .workstation-shell.sg-grid .al-palette__list {
   flex: 0 1 auto;
   min-block-size: 0;
@@ -1345,12 +1353,11 @@
   color: var(--pro-on-accent);
 }
 
+/* A name is read whole, on as many lines as it takes: the word it was found by may be its last. */
 .workstation-shell.sg-grid .al-palette__t {
   flex: 1 1 auto;
   min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding-block: 4px;
 }
 
 .workstation-shell.sg-grid .al-palette__w {
@@ -1361,6 +1368,35 @@
   font-size: var(--pro-label-size);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+  A place stands at the right of its name where the two fit on one line, and
+  under it where they do not: as one line, or whole where it holds what was
+  typed or the row is lit. What is known of it besides has a line of its own.
+*/
+.workstation-shell.sg-grid .al-palette__row[data-kind='place'] {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: 4px;
+}
+
+.workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__t {
+  padding-block: 0;
+}
+
+.workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__w {
+  max-inline-size: 100%;
+  line-height: 18px;
+}
+
+.workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__note {
+  flex-basis: 100%;
+}
+
+.workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__w[data-found],
+.workstation-shell.sg-grid .al-palette__row[data-kind='place'].al-palette__row--open > .al-palette__w {
+  white-space: normal;
 }
 
 /* A command's group is one or two words, read whole: the name beside it gives way, as it does to the key. */
@@ -1389,25 +1425,19 @@
   color: inherit;
 }
 
-/* The lit row is read whole: a name one line cannot hold takes as many as it needs. */
-.workstation-shell.sg-grid :is(.al-palette__row--on, .al-palette__row--at)[data-kind='command'] > .al-palette__t {
-  padding-block: 4px;
-  white-space: normal;
-}
-
-/* A place that is lit says under its name where it is done, on as many lines as that takes. */
-.workstation-shell.sg-grid .al-palette__row--open {
+/* The agent's row, held and lit, says why under its name. */
+.workstation-shell.sg-grid .al-palette__row--open[data-kind='ask'] {
   display: block;
-  padding-block: 4px;
+  padding-block-end: 4px;
 }
 
-.workstation-shell.sg-grid .al-palette__row--open > * {
+.workstation-shell.sg-grid .al-palette__row--open[data-kind='ask'] > * {
   display: block;
   max-inline-size: none;
   white-space: normal;
 }
 
-.workstation-shell.sg-grid .al-palette__row--open > .al-palette__w {
+.workstation-shell.sg-grid .al-palette__row--open[data-kind='ask'] > .al-palette__w {
   line-height: 18px;
 }
 
@@ -1471,29 +1501,12 @@
   }
 }
 
-/* On a phone a name and its place are too long for one line: the place is under the name. */
-@media (max-width: 480px) {
-  .workstation-shell.sg-grid .al-palette__row[data-kind='place'] {
-    display: block;
-    padding-block: 5px;
-  }
-
-  .workstation-shell.sg-grid .al-palette__row[data-kind='place'] > * {
-    display: block;
-    max-inline-size: none;
-  }
-
-  .workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__w {
-    line-height: 16px;
-  }
-}
-
 /*
   ---- The sheet of shortcuts (`shortcut-overlay.tsx`) ----
 
   A page of keys to look one up on: what a key does on the left, the key on
-  the right, in as many columns as the window has room for. What more there is
-  to know about them is under each line once Details is pressed.
+  the right, in as many columns as the window has room for, which scroll as
+  one. What more there is to know about them is under each line once Details is pressed.
 */
 .workstation-shell.sg-grid .al-sheet-page {
   position: fixed;
@@ -1571,6 +1584,11 @@
   font-weight: 500;
   line-height: 16px;
   break-after: avoid;
+}
+
+/* A part is whole in its column, so every column begins with a heading and is read from its top to its foot. */
+.workstation-shell.sg-grid .al-sheet__body > section {
+  break-inside: avoid;
 }
 
 .workstation-shell.sg-grid .al-sheet__body > section + section {
@@ -1651,7 +1669,7 @@
 
 .workstation-shell.sg-grid .al-sheet__off,
 .workstation-shell.sg-grid .al-sheet__off > .al-keycap {
-  color: var(--pro-off);
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-sheet__foot {
@@ -2180,10 +2198,6 @@
 
 .workstation-shell.sg-grid .al-agent__send--ready:hover {
   background: color-mix(in srgb, var(--al-accent-fill), var(--pro-text) 12%);
-}
-
-.workstation-shell.sg-grid .al-agent__send--ready:focus-visible {
-  outline-color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-agent__send:disabled {

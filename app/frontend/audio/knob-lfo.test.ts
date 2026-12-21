@@ -16,6 +16,7 @@ import {
   knobLfoBlock,
   knobLfoOf,
   knobLfos,
+  readKnobLfoRate,
   removeKnobLfoOp,
   setKnobLfoOp,
 } from './knob-lfo'
@@ -213,6 +214,15 @@ describe('how an LFO is written', () => {
     expect(formatKnobLfoRate(1)).toBe('1.00 Hz')
     expect(formatKnobLfoRate(7.5)).toBe('7.50 Hz')
     expect(formatKnobLfoRate(20)).toBe('20.0 Hz')
+  })
+
+  it('is read back as it is typed: a time or a rate, and a bare figure as the kind that stands there', () => {
+    expect(readKnobLfoRate('8 s', 2)).toBe(0.125)
+    expect(readKnobLfoRate('250 ms', 0.25)).toBe(4)
+    expect(readKnobLfoRate('0,5 Hz', 0.25)).toBe(0.5)
+    expect(readKnobLfoRate('5', 0.25)).toBe(0.2)
+    expect(readKnobLfoRate('5', 2)).toBe(5)
+    for (const text of ['', '0', 'slow', '3 bars']) expect(readKnobLfoRate(text, 2)).toBeNaN()
   })
 
   it('shows the depth as a share of the travel each way', () => {

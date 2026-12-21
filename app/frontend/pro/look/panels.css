@@ -202,8 +202,11 @@
   font-weight: 500;
 }
 
-.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on:focus-visible {
-  outline-color: var(--pro-text);
+/* The one that stands for nothing done (Off) is lifted where it is chosen. The panel has the lifted ground itself, so it is lifted from that. */
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral],
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral]:hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
 }
 
 /* Tabs over what they change: a line of the accent under the one that shows. */
@@ -359,10 +362,6 @@
   font-weight: 500;
 }
 
-.workstation-shell.sg-grid .al-panel__action--main:focus-visible {
-  outline-color: var(--pro-text);
-}
-
 .workstation-shell.sg-grid .al-panel__action--danger {
   border-color: var(--pro-danger);
   color: var(--pro-danger);
@@ -437,6 +436,16 @@
   font-size: var(--pro-label-size);
   line-height: 16px;
   overflow-wrap: anywhere;
+}
+
+/* The line about a row stands close under it, and off the row that follows: it is read with its own and with no other. */
+.workstation-shell.sg-grid .al-panel__row + .al-panel__status {
+  margin-block-start: -2px;
+  padding-block-start: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__row + .al-panel__status:not(:last-child) {
+  margin-block-end: 8px;
 }
 
 /* A press between rows stands off the one before it as far as the line after it does. */
@@ -675,9 +684,9 @@
   background: var(--al-accent-fill);
 }
 
-/* What takes a row away is as quiet as what is off, until the pointer or the keyboard is on the row. */
+/* What takes a row away is muted until the pointer or the keyboard is on the row. */
 .workstation-shell.sg-grid .al-panel__item:not(:hover, :focus-within) > .al-panel__action--sign:not([data-armed]) {
-  color: var(--pro-off);
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-panel__ask {
@@ -1297,7 +1306,7 @@
 }
 
 .workstation-shell.sg-grid .al-map__source[data-stands='none'] {
-  color: var(--pro-off);
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-map__row[data-selected] :is(.al-map__source, .al-panel__action--sign) {
@@ -1310,6 +1319,52 @@
 
 .workstation-shell.sg-grid .al-map__foot {
   border-block-start: 1px solid var(--pro-line);
+}
+
+/*
+  Over every control that can be given a key or a controller, an edge and no
+  ground, so a switch that is on is read as ever. The layer is only drawn and
+  takes no press. What a control has stands on its edge at the right-hand
+  corner: 5 px of it lie in the control, over the control's letters.
+*/
+.workstation-shell.sg-grid .al-map-layer {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-map-box {
+  position: fixed;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--pro-accent) 60%, transparent);
+  border-radius: var(--pro-radius);
+  /* On a plate the accent may be as light, or as dark, as what it lies on: a hair of the page's ground round it is seen there, and nowhere else. */
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pro-ground) 40%, transparent);
+}
+
+.workstation-shell.sg-grid .al-map-box--mapped {
+  border-color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-map-box--selected {
+  border: 2px solid var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-map-box__source {
+  position: absolute;
+  inset-block-end: calc(100% - 4px);
+  inset-inline-end: -1px;
+  padding-inline: 4px;
+  border-radius: var(--pro-radius);
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+  font-size: var(--pro-hint-size);
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--pro-ground);
 }
 
 /* ---- Plug-ins, and Push: parts in a block of a chain and in a sheet ---- */

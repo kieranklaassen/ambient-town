@@ -1058,12 +1058,12 @@ describe('SHORTCUT_HELP', () => {
     expect(SHORTCUT_SECTIONS.map((section) => section.title)).toEqual([
       'Transport',
       'Markers',
+      'Tools',
+      'Playing',
       'Editing',
       'Session',
-      'Tools',
       'View',
       'Mixer and MIDI',
-      'Playing',
     ])
     expect(SHORTCUT_SECTIONS.flatMap((section) => section.entries)).toEqual(SHORTCUT_HELP)
   })
