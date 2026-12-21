@@ -18,7 +18,7 @@ import {
   type NoteMakerDescriptor,
   type PatchMaker,
 } from '@kieranklaassen/live-mix'
-import { DeviceFrame, DevicePanel, DeviceToggle, Dropdown, Group, Hint, PlainAction, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, DevicePanel, DeviceToggle, Dropdown, Hint, PlainAction, Row, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { playsMakerPart } from '@/audio/live-engine'
 import { makerKeyOf, makerOnPreset, makerValues, makerWithParam, makerWithPart } from '@/audio/note-maker'
@@ -142,32 +142,31 @@ export default function NotesBlock({ maker, scale, kit, instruments, onChange }:
           'Stands between everything that plays the Keys (the keys, MIDI, the chords, a sung note) and the instrument. A note maker picked here writes notes of its own from the ones played: a second voice, a mirror, a chord over a bass, a melody. Off, the notes go to the instrument as they are played.',
           'A drum kit takes its keys as drums, so a maker leaves a kit alone.',
         )}
-        className={`al-notes w-[212px] shrink-0 ${LIST_FRAME}`}
+        className={`al-notes ${maker ? 'al-notes--made ' : ''}shrink-0 ${LIST_FRAME}`}
         data-testid="device-notes"
       >
         <div className="al-notes__body">
-          <Group name="Maker" {...infoProps('Note maker', MAKER_INFO)}>
-            <Dropdown
-              label="Note maker"
-              title="What writes the notes the instrument plays"
-              value={maker?.makerId ?? ''}
-              onChange={(event) => pick(event.target.value)}
-              data-testid="notes-maker"
-              {...infoProps('Note maker', `${descriptor ? `${descriptor.name}. ${descriptor.description} ` : ''}${MAKER_INFO}`)}
-            >
-              <option value="">None</option>
-              {unknown && <option value={maker.makerId}>{maker.makerId} (not in this build)</option>}
-              {NOTE_MAKERS.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </Dropdown>
-          </Group>
+          <Dropdown
+            label="Note maker"
+            title="What writes the notes the instrument plays"
+            value={maker?.makerId ?? ''}
+            onChange={(event) => pick(event.target.value)}
+            data-testid="notes-maker"
+            data-usual={maker ? undefined : ''}
+            {...infoProps('Note maker', `${descriptor ? `${descriptor.name}. ${descriptor.description} ` : ''}${MAKER_INFO}`)}
+          >
+            <option value="">As played</option>
+            {unknown && <option value={maker.makerId}>{maker.makerId} (not in this build)</option>}
+            {NOTE_MAKERS.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Dropdown>
           {descriptor &&
             maker &&
             descriptor.parts.map((part) => (
-              <Group key={part.id} name={part.name} {...infoProps(part.name, partInfo(part.name, part.description))}>
+              <Row key={part.id} name={part.name} {...infoProps(part.name, partInfo(part.name, part.description))}>
                 <Dropdown
                   label={`What plays ${part.name}`}
                   title={part.description}
@@ -179,9 +178,10 @@ export default function NotesBlock({ maker, scale, kit, instruments, onChange }:
                     )
                   }
                   data-testid={`notes-part-${part.id}`}
+                  data-usual={maker.parts?.[part.id] ? undefined : ''}
                   {...infoProps(part.name, partInfo(part.name, part.description))}
                 >
-                  <option value="">The Keys' instrument</option>
+                  <option value="">The Keys</option>
                   {instruments
                     .filter(({ id }) => playsMakerPart(id))
                     .map(({ id, name }) => (
@@ -190,7 +190,7 @@ export default function NotesBlock({ maker, scale, kit, instruments, onChange }:
                       </option>
                     ))}
                 </Dropdown>
-              </Group>
+              </Row>
             ))}
           {kit && maker && (
             <Hint {...infoProps('Drum kit', 'The instrument is a kit, whose keys are drums and not pitches: what is played goes to it as it is, and the maker waits for another instrument.')}>
@@ -222,13 +222,13 @@ export default function NotesBlock({ maker, scale, kit, instruments, onChange }:
 }
 
 const MAKER_INFO = infoText(
-  'Which note maker writes the notes. None plays them as they come.',
+  'Which note maker writes the notes. As played, they go to the instrument as they come.',
   'The piece keeps it, picking is one undo step, and an export has it in it. A preset from the bank brings its own, or takes out the one that is there.',
 )
 
 function partInfo(name: string, description: string): string {
   return infoText(
-    `${description} The voice ${name} plays the Keys' instrument, or another one picked here, which goes through the same effects.`,
+    `${description} The voice ${name} plays the instrument of the Keys, or another one picked here, which goes through the same effects.`,
     'Kits, the sampler, the granular synth and hosted plug-ins cannot play a voice.',
   )
 }
@@ -378,8 +378,7 @@ function NotesPicture({ maker, descriptor, scale }: { maker: PatchMaker; descrip
     >
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        width={width}
-        height={height}
+        preserveAspectRatio="none"
         role="img"
         aria-label={`What ${descriptor.name} writes of an example, in the piece's key`}
         {...infoProps('Example', 'The outlined bars are played, the filled ones are written by the maker. Time goes to the right, pitch up.')}

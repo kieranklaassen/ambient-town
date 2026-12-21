@@ -922,25 +922,64 @@
     justify-content: center;
   }
 
-  /* The Instrument block: the instrument's name in the title row, its preset's under it. */
-  .al-inst__head {
-    display: flex;
-    align-items: stretch;
-    box-sizing: border-box;
+  /* The Instrument block: under its title the instrument and its preset, a list each, and under them the way through the presets. */
+  .al-inst {
+    inline-size: 160px;
   }
 
-  .al-inst__head > h3 {
+  .al-inst__head {
     display: flex;
+    flex: none;
     align-items: center;
     margin: 0;
   }
 
+  .al-inst__names {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+  }
+
   .al-inst__name {
-    flex: 1 1 0;
+    justify-content: space-between;
+  }
+
+  /* The line is as high as its letters, tails and all: what is cut is only what is too long. */
+  .al-inst__name > span {
+    line-height: 1.4;
   }
 
   .al-inst__name > svg {
+    flex: none;
     color: var(--lm-muted);
+  }
+
+  .al-inst__steps {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--lm-muted);
+    white-space: nowrap;
+  }
+
+  .al-inst__steps[data-none] {
+    display: none;
+  }
+
+  .al-inst__arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    color: var(--lm-text);
+    cursor: pointer;
+  }
+
+  .al-inst__arrow:disabled {
+    color: var(--lm-dim);
+    cursor: default;
   }
 
   /*
@@ -4359,7 +4398,15 @@ html.al-number-dragging * {
 
 /* ---- Chords, redrawn ---- */
 
-/* The Notes block: the maker's name and what plays its voices, one under the other. */
+/* The Notes block: one list and no wider than it while the notes go on as they are played; with a maker, what plays each of its voices under it, a row each. */
+.al-notes {
+  inline-size: 132px;
+}
+
+.al-notes--made {
+  inline-size: 236px;
+}
+
 .al-notes__body {
   display: flex;
   block-size: 100%;
@@ -4367,29 +4414,32 @@ html.al-number-dragging * {
   overflow-y: auto;
 }
 
-/* As tall as it is drawn, and no taller than a low bar. */
+/* The picture has the whole of its block, whatever the height of the bar. */
 .al-notes-picture svg {
   display: block;
-  max-block-size: calc(100% - 12px);
-  margin: 6px;
+  inline-size: calc(100% - 24px);
+  block-size: calc(100% - 12px);
+  margin: 0 12px 12px;
 }
 
 .al-notes-picture__written {
-  fill: var(--lm-accent);
+  fill: var(--al-ch-keys);
 }
 
 /* A voice with an instrument of its own. */
 .al-notes-picture__part {
   fill: none;
-  stroke: var(--lm-accent);
+  stroke: var(--al-ch-keys);
   stroke-dasharray: 2 1.5;
   stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
 }
 
 .al-notes-picture__played {
   fill: none;
   stroke: var(--lm-text);
   stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 /*

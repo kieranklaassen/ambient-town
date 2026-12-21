@@ -55,7 +55,7 @@ describe('the Notes block', () => {
   it('lists every maker, and shows nothing more while there is none', () => {
     const { container } = show()
     const options = within(screen.getByTestId('notes-maker')).getAllByRole('option').map((option) => option.textContent)
-    expect(options).toEqual(['None', ...NOTE_MAKERS.map(({ name }) => name)])
+    expect(options).toEqual(['As played', ...NOTE_MAKERS.map(({ name }) => name)])
     expect(screen.queryByTestId('notes-panel')).toBeNull()
     expect(undescribedControls(container)).toEqual([])
   })
@@ -119,7 +119,7 @@ describe('the Notes block', () => {
   it('gives a voice an instrument that can play one, and takes it back', () => {
     const { last } = show({ start: { makerId: 'mirror-on-d' } })
     const voice = screen.getByTestId('notes-part-mirror')
-    expect(within(voice).getAllByRole('option').map((option) => option.textContent)).toEqual(["The Keys' instrument", 'Sine', 'Choir'])
+    expect(within(voice).getAllByRole('option').map((option) => option.textContent)).toEqual(['The Keys', 'Sine', 'Choir'])
     pick('notes-part-mirror', 'choir')
     expect(last()[0]).toEqual({ makerId: 'mirror-on-d', parts: { mirror: { deviceId: 'choir' } } })
     expect(document.querySelectorAll('.al-notes-picture__part').length).toBeGreaterThan(0)

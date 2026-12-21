@@ -1902,8 +1902,37 @@
 }
 
 .workstation-shell.sg-grid .al-notes__body {
-  gap: 10px;
-  padding: 2px 12px 10px;
+  gap: 4px;
+  padding: 0 12px 10px;
+}
+
+.workstation-shell.sg-grid .al-notes__body > .lm-dropdown {
+  flex: none;
+  margin-block-end: 6px;
+}
+
+.workstation-shell.sg-grid .al-notes__body > .lm-block-row {
+  gap: 8px;
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-notes__body > .lm-block-row > .lm-block-row__name {
+  flex: 0 0 76px;
+}
+
+.workstation-shell.sg-grid .al-notes__body > .lm-block-row > .lm-dropdown {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+/* A maker's knobs stand four over each other in a bar that stands upright, so a name is nearer its own knob than the figure over it. */
+.workstation-shell.sg-grid .al-chain[data-upright] [data-testid='notes-controls'] {
+  --lm-rack-rows: 4;
+}
+
+/* Their columns are as wide as the names over them need. */
+.workstation-shell.sg-grid [data-testid='notes-controls'] .lm-device__params {
+  grid-auto-columns: 76px;
 }
 
 /* ---- Record ---- */
@@ -2296,55 +2325,53 @@
 
 /* ---- The Instrument block, and the sheet of what plays the Keys ---- */
 
-.workstation-shell.sg-grid .al-chain .al-inst {
-  inline-size: 188px;
-}
-
-.workstation-shell.sg-grid .al-chain .al-inst > div,
-.workstation-shell.sg-grid .al-chain .al-inst > p {
-  align-items: center;
-  block-size: 24px;
-  border: 0;
-  padding-inline: 6px;
-}
-
-.workstation-shell.sg-grid .al-chain .al-inst > p {
-  padding-inline: 12px;
-}
-
-.workstation-shell.sg-grid .al-chain .al-inst > .al-inst__head {
-  flex: 0 0 30px;
-  padding-block-start: 2px;
-}
-
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-inst > .al-inst__head {
-  flex-basis: 24px;
-  padding-block-start: 0;
-}
-
-.workstation-shell.sg-grid .al-chain .al-inst__name {
-  block-size: 24px;
-  border-radius: var(--pro-radius);
+.workstation-shell.sg-grid .al-chain .al-inst__head {
+  block-size: 30px;
+  padding: 2px 12px 0;
+  color: var(--pro-text);
   font-size: var(--pro-text-size);
-}
-
-.workstation-shell.sg-grid .al-chain .al-inst__head > .al-inst__name {
   font-weight: 500;
 }
 
-.workstation-shell.sg-grid .al-chain .al-inst__name:is(:hover:not(:disabled), [aria-expanded='true']) {
-  background: var(--pro-raised);
+.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-inst__head {
+  block-size: 22px;
+  padding-block-start: 0;
 }
 
-.workstation-shell.sg-grid .al-chain .al-inst > div > .al-cell {
-  inline-size: 24px;
-  block-size: 24px;
-  border: 0;
+.workstation-shell.sg-grid .al-chain .al-inst__names {
+  gap: 4px;
+  padding-inline: 12px;
 }
 
-.workstation-shell.sg-grid .al-chain .al-inst h3 {
-  padding-inline-end: 6px;
+.workstation-shell.sg-grid .al-chain .al-inst__name,
+.workstation-shell.sg-grid .al-chain .al-inst__arrow {
+  block-size: var(--al-part, var(--pro-row));
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-chain .al-inst__name {
+  padding-inline: 8px 6px;
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-chain .al-inst__name[data-usual] {
+  color: var(--al-press-muted);
+}
+
+.workstation-shell.sg-grid .al-chain .al-inst__name:is(:hover:not(:disabled), [aria-expanded='true']),
+.workstation-shell.sg-grid .al-chain .al-inst__arrow:hover:not(:disabled) {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-chain .al-inst__steps {
+  padding: 4px 12px 0;
   color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-chain .al-inst__arrow {
+  inline-size: 28px;
 }
 
 /* What is set up in the sheet stands under the words that say what it is. */
