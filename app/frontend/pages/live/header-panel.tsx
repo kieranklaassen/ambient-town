@@ -14,7 +14,7 @@ import { PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { useShutByPressOutside } from '@/pro/only-shuts'
 
-import { PANEL_EDGE, panelBlock, panelLift } from './settings-menu'
+import { PANEL_EDGE, panelBlock, panelHook, panelLift } from './settings-menu'
 
 interface HeaderPanelProps {
   open: boolean
@@ -109,13 +109,11 @@ export default function HeaderPanel({
       if (!button || !host) return
       // The panel hangs under the whole bar and not under the cell, so two panels of a bar hang from one line.
       const bar = button.closest<HTMLElement>('.al-bar') ?? button
-      // A cell that is behind the bar's More has no place of its own: its panel hangs from More.
-      const more = button.getClientRects().length === 0 ? bar.querySelector('[data-more]') : null
       setAnchor({
         host,
         top: Math.max(0, bar.getBoundingClientRect().bottom),
         left: panelLeft(
-          (more ?? button).getBoundingClientRect(),
+          panelHook(button, bar).getBoundingClientRect(),
           width,
           document.documentElement.clientWidth,
           align,

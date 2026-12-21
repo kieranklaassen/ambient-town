@@ -283,6 +283,11 @@ export function panelPlace(cell: Box, viewportWidth: number, width = 0): { top: 
   return { top: Math.max(0, cell.bottom), right: Math.max(PANEL_EDGE, right) }
 }
 
+/** What the panel of a cell of `bar` hangs from: the cell, or the bar's More while the cell is behind it and has no place of its own. */
+export function panelHook(cell: HTMLElement, bar: HTMLElement): Element {
+  return (cell.getClientRects().length === 0 ? bar.querySelector('[data-more]') : null) ?? cell
+}
+
 /** A panel that starts this far down is no taller than the screen under it, and no wider: what does not fit scrolls inside it. */
 export function panelFit(top: number): { maxHeight: string; maxWidth: string; overflowY: 'auto' } {
   return { maxHeight: `calc(100dvh - ${top + PANEL_EDGE}px)`, maxWidth: `calc(100vw - ${2 * PANEL_EDGE}px)`, overflowY: 'auto' }

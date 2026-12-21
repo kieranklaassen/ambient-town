@@ -19,7 +19,10 @@ import {
 } from '@/audio/performance'
 import PerformanceMeter, { meterTitle } from '@/pages/live/performance-meter'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 const MB = 1024 * 1024
 
@@ -232,6 +235,27 @@ describe('PerformanceMeter', () => {
     expect(screen.queryByTestId('performance-panel')).not.toBeNull()
     fireEvent.pointerDown(screen.getByTestId('elsewhere'))
     expect(screen.queryByTestId('performance-panel')).toBeNull()
+  })
+
+  // The window is drawn narrower with the panel open, and the cell goes from the status bar to behind the top bar's More.
+  it('hangs its panel from the bar’s More while its cell is behind it and has no place of its own', () => {
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(900)
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([] as unknown as DOMRectList)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'performance-meter') return new DOMRect(0, 0, 0, 0)
+      return this.hasAttribute('data-more') ? new DOMRect(860, 8, 32, 24) : new DOMRect(0, 0, 900, 40)
+    })
+    render(
+      <main data-lm-theme="graphite">
+        <header className="al-bar">
+          <PerformanceMeter monitor={fakeMonitor(MEASURED).monitor} open onOpenChange={() => {}} bare />
+          <button type="button" data-more="" />
+        </header>
+      </main>,
+    )
+    // Under the bar, its right edge that of the three dots.
+    const { top, right } = screen.getByTestId('performance-panel').style
+    expect([top, right]).toEqual(['44px', '8px'])
   })
 
   it('is shut by a press on the field that lays nothing there', () => {
