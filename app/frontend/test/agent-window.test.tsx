@@ -21,6 +21,7 @@ import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import AgentWindow, {
   AGENT_WINDOW_PLACE_KEY,
+  failedWords,
   missingKeyWords,
   ownKeyWords,
   progressWords,
@@ -82,6 +83,13 @@ function ownKey(overrides: Partial<AccountKey> = {}) {
 
 const input = () => screen.getByTestId('agent-input') as HTMLTextAreaElement
 
+/** How an agent outside the page gets here, read with what it can do opened. */
+function waysIn(): string | null {
+  const what = screen.getAllByTestId('agent-group').find((group) => group.textContent?.startsWith('What it can do'))!
+  if (what.getAttribute('aria-expanded') !== 'true') fireEvent.click(what)
+  return screen.getByTestId('agent-outside-way').textContent
+}
+
 const type = (text: string) => fireEvent.change(input(), { target: { value: text } })
 
 function activity(overrides: Partial<ToolActivity> = {}): ToolActivity {
@@ -129,9 +137,10 @@ describe('AgentWindow', () => {
     expect(note.textContent).toContain('The chat needs the full app and a model key, and this build runs without them.')
     expect(note.textContent).toContain('An agent outside this page')
     expect(screen.getByTestId('agent-status').textContent).toBe('not available')
-    expect(note.textContent).toContain('WebMCP')
-    expect(note.textContent).toContain('window.ambientLive')
     expect(note.textContent).not.toContain('ANTHROPIC_API_KEY')
+    // The two ways in stand with what can be done through them, for whoever opens that.
+    expect(note.textContent).not.toContain('window.ambientLive')
+    expect(waysIn()).toBe('A browser’s own assistant reaches them through WebMCP, and a script through window.ambientLive.')
 
     expect(screen.queryByTestId('agent-model')).toBeNull()
     expect(screen.queryByTestId('agent-suggestions')).toBeNull()
@@ -148,7 +157,7 @@ describe('AgentWindow', () => {
     expect(note.textContent).toContain('The agent has no API key yet.')
     expect(note.textContent).toContain('ANTHROPIC_API_KEY')
     expect(note.textContent).toContain('(the model is claude-test)')
-    expect(note.textContent).toContain('window.ambientLive')
+    expect(waysIn()).toContain('window.ambientLive')
     expect(screen.getByTestId('agent-model').textContent).toBe('claude-test')
     expect(screen.queryByTestId('agent-suggestions')).toBeNull()
     expect(input().disabled).toBe(true)
@@ -169,7 +178,7 @@ describe('AgentWindow', () => {
     // The server's own way is still said, after the field, and so is what works from outside.
     expect(container.textContent).toContain('Whoever runs the server can give it a key instead: ANTHROPIC_API_KEY')
     expect(container.textContent).toContain('(the model is claude-test)')
-    expect(container.textContent).toContain('window.ambientLive')
+    expect(waysIn()).toContain('window.ambientLive')
     expect(screen.queryByTestId('agent-own-key-note')).toBeNull()
 
     const field = screen.getByTestId('agent-own-key') as HTMLInputElement
@@ -242,7 +251,7 @@ describe('AgentWindow', () => {
     expect(words.at(-1)).toContain('Being signed in to Claude Code does not count.')
     // There is no server here whose environment could be set.
     expect(note.textContent).not.toContain('restart')
-    expect(note.textContent).toContain('window.ambientLive')
+    expect(waysIn()).toContain('window.ambientLive')
     expect(note.getAttribute('data-lm-info')).toContain('Agent key in Settings')
     expect(input().disabled).toBe(true)
     fireEvent.submit(input().closest('form')!)
@@ -366,19 +375,22 @@ describe('AgentWindow', () => {
     expect(screen.getAllByTestId('agent-tool-row')).toHaveLength(8)
   })
 
-  it('names who asked for a step once, where one after another is the same agent’s', () => {
-    show({
+  it('names who asked for steps once, over the first of them, and says where the window’s own go on', () => {
+    const { container } = show({
       entries: [
-        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'script' }) },
+        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'window' }) },
         { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'script' }) },
-        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'webmcp' }) },
+        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'script' }) },
+        { id: 4, kind: 'tool', activity: activity({ id: 4, caller: 'webmcp' }) },
+        { id: 5, kind: 'tool', activity: activity({ id: 5, caller: 'window' }) },
       ],
     })
-    expect(screen.getAllByTestId('agent-tool-row').map((row) => row.querySelector('.al-agent__by')?.textContent ?? null)).toEqual([
-      'script',
-      null,
-      'WebMCP',
-    ])
+    const lines = [...container.querySelectorAll('.al-agent__by, [data-testid="agent-tool-row"]')].map((line) =>
+      line.classList.contains('al-agent__by') ? line.textContent : 'step',
+    )
+    // The window's own need no name while nobody else has asked for anything.
+    expect(lines).toEqual(['step', 'By a script', 'step', 'step', 'By an assistant in the browser', 'step', 'By the agent here', 'step'])
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it('offers things to ask for on an empty transcript, and sends the one that is clicked', () => {
@@ -537,10 +549,8 @@ describe('AgentWindow', () => {
 
     expect(failed.dataset.tool).toBe('add_strokes')
     expect(failed.dataset.ok).toBe('false')
-    // One that failed says why, in the place of what it was given.
-    expect(failed.querySelector('button')!.textContent).toBe(
-      'Paint strokesThere is no sound 2000000000. Call list_sounds for the ids there are.',
-    )
+    // One that failed says why, in the place of what it was given. What to do about it is said to the agent.
+    expect(failed.querySelector('button')!.textContent).toBe('Paint strokesThere is no sound 2000000000.')
     fireEvent.click(failed.querySelector('button')!)
     expect(failed.querySelector('p')!.textContent).toBe(
       'There is no sound 2000000000. Call list_sounds for the ids there are.',
@@ -551,18 +561,25 @@ describe('AgentWindow', () => {
     )
   })
 
-  it('marks a call that came from outside the window with who made it', () => {
-    show({
+  it('goes by the name an outside agent gave, and says in words what each kind of caller is', () => {
+    const { container } = show({
       entries: [
-        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'window' }) },
-        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'webmcp' }) },
-        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'script' }) },
+        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'bridge', agent: 'Harbour' }) },
+        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'bridge' }) },
+        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'station' }) },
       ],
     })
-    const badges = screen
-      .getAllByTestId('agent-tool-row')
-      .map((row) => row.querySelector('[title="Called by an agent outside this window"]')?.textContent ?? null)
-    expect(badges).toEqual([null, 'WebMCP', 'script'])
+    const callers = [...container.querySelectorAll('[title="Called by an agent outside this window"]')]
+    expect(callers.map((line) => line.textContent)).toEqual(['By Harbour', 'By an agent outside the app', 'By another station'])
+  })
+
+  it('says why a step failed in words of the page, and a tool there is not by its name in words', () => {
+    expect(failedWords('There is no stroke 7. Call list_strokes for the ids there are.')).toBe('There is no stroke 7.')
+    expect(failedWords('Those arguments do not fit add_strokes: soundId is missing')).toBe('It was asked for in a way that does not fit: soundId is missing')
+    expect(failedWords('set_theme needs a name.')).toBe('“Change the colour scheme” needs a name.')
+    expect(failedWords('There is no tool make_waves.')).toBe('There is no tool make_waves.')
+    show({ entries: [{ id: 1, kind: 'tool', activity: activity({ tool: 'make_waves', title: 'make_waves', arguments: {}, outcome: { ok: false, error: 'There is no tool make_waves.' } }) }] })
+    expect(screen.getByTestId('agent-tool-row').querySelector('.al-agent__did')!.textContent).toBe('Make waves')
   })
 
   it('shows the call that runs now as a step of its own, and counts the steps in words', () => {
@@ -661,7 +678,7 @@ describe('AgentWindow', () => {
   it('shows what the conversation has cost once it has cost something', () => {
     show({ usage: { input: 12345, output: 678 } })
     expect(screen.getByTestId('agent-usage').textContent).toBe(
-      `${(12345).toLocaleString()} in · ${(678).toLocaleString()} out`,
+      `${(12345).toLocaleString()} tokens read, ${(678).toLocaleString()} written`,
     )
   })
 

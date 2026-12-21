@@ -211,6 +211,7 @@
 }
 
 .workstation-shell.sg-grid .al-menu__inside .al-menu__word {
+  inline-size: 52px;
   padding-inline-start: 4px;
 }
 
@@ -242,13 +243,6 @@
   background: var(--al-accent-fill);
   color: var(--pro-on-accent);
   font-weight: 500;
-}
-
-/* The usual one is lifted, and no more. */
-.workstation-shell.sg-grid .al-menu__cell--on[data-neutral],
-.workstation-shell.sg-grid .al-menu__cell--on[data-neutral]:is(:hover, :active):not(:disabled) {
-  background: var(--al-press-chosen);
-  color: var(--pro-text);
 }
 
 /* A switch is on in the accent's soft ground: nothing was chosen from among others. */
@@ -297,7 +291,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The scale has a line along its foot as far as the amount goes. The three places to jump to stand over it where
+/* The scale is dragged along; a finger that goes up or down moves the menu. It has a line along its foot as far as the amount goes. The three places to jump to stand over it where
    they are, clear of the line, so their words are on one ground whatever the amount is. */
 .workstation-shell.sg-grid .al-menu__scale {
   position: relative;
@@ -307,6 +301,7 @@
   overflow: hidden;
   border-radius: var(--pro-radius);
   background: var(--al-press);
+  touch-action: pan-y;
 }
 
 .workstation-shell.sg-grid .al-menu__scale::before {
@@ -326,6 +321,7 @@
   padding-inline: 6px;
   border-radius: 0;
   color: var(--al-press-muted);
+  cursor: ew-resize;
 }
 
 .workstation-shell.sg-grid .al-menu__jump:first-child {
@@ -758,6 +754,11 @@
   background: none;
   color: inherit;
   font-weight: 600;
+}
+
+/* Down the long list of Find they are what the eye runs along: in the accent, but for the row that is lit. */
+.workstation-shell.sg-grid .al-palette__row:not(.al-palette__row--on, .al-palette__row--off) .al-match {
+  color: var(--pro-accent);
 }
 
 /* The star is there on the row in hand, and stays where it is set. */
@@ -1432,11 +1433,11 @@
   color: var(--pro-on-accent);
 }
 
-/* The accent is for a row Enter does. A place is only read, so the light on it is the ground of a thing in hand. */
+/* The whole accent is for a row Enter does. A place is only read: a part of it is enough to find the row by. */
 .workstation-shell.sg-grid .al-palette__row--on[data-kind='place'],
 .workstation-shell.sg-grid .al-palette__row--on[data-kind='place']:hover {
-  background: var(--al-press-over);
-  color: inherit;
+  background: color-mix(in srgb, var(--pro-raised), var(--al-accent-fill) 28%);
+  color: var(--pro-text);
 }
 
 /* A name is read whole, on as many lines as it takes: the word it was found by may be its last. */
@@ -1478,7 +1479,6 @@
 
 .workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__note {
   flex-basis: 100%;
-  padding-inline-start: 18px;
 }
 
 .workstation-shell.sg-grid .al-palette__row[data-kind='place'] > .al-palette__w[data-found],
@@ -1495,8 +1495,12 @@
   display: inline-block;
   inline-size: 18px;
   margin-inline-start: -18px;
-  color: var(--pro-muted);
+  color: var(--pro-accent);
   content: '→' / '';
+}
+
+.workstation-shell.sg-grid .al-palette__row--on > .al-palette__place::before {
+  color: inherit;
 }
 
 /* A command's group is one or two words, read whole: the name beside it gives way, as it does to the key. */
@@ -2031,11 +2035,10 @@
   place-items: center;
 }
 
+/* A step that failed is told by its sign and by why. The agent goes on from it, so it is no alarm. */
 .workstation-shell.sg-grid .al-agent__mark[data-state='failed'] {
-  border-radius: 50%;
-  background: var(--pro-danger);
-  color: var(--pro-on-danger);
-  font-size: 11px;
+  color: var(--pro-danger);
+  font-size: var(--pro-text-size);
   font-weight: 700;
   line-height: 12px;
 }
@@ -2068,7 +2071,28 @@
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid .al-agent__by,
+/* Why a step failed is read whole, under its name. */
+.workstation-shell.sg-grid .al-agent__step[data-failed] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.workstation-shell.sg-grid .al-agent__step[data-failed] > .al-agent__with {
+  flex-basis: 100%;
+  padding-block-end: 4px;
+  padding-inline-start: 20px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.workstation-shell.sg-grid .al-agent__by {
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 20px;
+}
+
 .workstation-shell.sg-grid .al-agent__fate {
   flex: none;
   font-size: var(--pro-hint-size);

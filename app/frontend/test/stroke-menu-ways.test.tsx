@@ -160,7 +160,7 @@ describe('StrokeMenu, the ways a stroke can be played', () => {
     // None stands first and is lit, with Another way beside it.
     expect(buttons().slice(0, 2).map((each) => each.textContent)).toEqual(['None', 'Another way'])
     expect(litCells()).toEqual(['None'])
-    expect(aside()).toBe('none')
+    expect(aside()).toBe('as written')
     // Each family that has a way is a line with its name, in the library's order, and under it its ways by their names.
     const families = [...part().querySelectorAll('[data-testid^="stroke-menu-way-family-"]')]
     expect(families.map((each) => each.querySelector('p')!.textContent)).toEqual(offered.families.map((family) => family.name))

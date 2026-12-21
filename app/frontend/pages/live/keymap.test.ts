@@ -1071,15 +1071,15 @@ describe('SHORTCUT_HELP', () => {
   it('lists the stroke keys as active bindings', () => {
     expect(entry('Delete')?.description).toBe('Remove the selected strokes or marker; with a part selected, the part, which leaves a gap')
     expect(entry('0')?.description).toBe(
-      'Mute or unmute the selected stroke, on the top row or the number pad; with a part selected, the part alone',
+      'Mute or unmute the selected stroke: the 0 of the top row or of the number pad; with a part selected, the part alone',
     )
     // 0 is the usual key for it, and so is Home for the start of the piece.
     expect(entry('0')?.own).toBeUndefined()
     expect(entry('Shift+0')).toBeUndefined()
-    expect(entry('Home')?.description).toMatch(/^Put the playhead at the start of the piece/)
+    expect(entry('Home')?.description).toMatch(/^Put the playhead at the start: /)
     expect(entry('Home')?.own).toBeUndefined()
     expect(entry('Mod+D')?.description).toBe(
-      'Duplicate the selected stroke, or the selected strokes together after the last of them; with a part selected, the part again right after itself; with none selected, the whole loop',
+      'Duplicate the selected strokes: together, after the last of them; with a part selected, the part again right after itself; with none selected, the whole loop',
     )
     expect(entry('Mod+Shift+D')?.description).toMatch(/^Duplicate the loop: the piece is twice as long/)
     expect(shortcutKeys('loop.duplicate')).toBe('Mod+Shift+D')

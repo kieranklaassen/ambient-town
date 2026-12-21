@@ -272,7 +272,7 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
             ? askSays
             : `${
                 current?.kind === 'place'
-                  ? 'The lit one is done where its row says.'
+                  ? 'Not done from here: its row says where.'
                   : current?.kind === 'command' && current.command.disabled
                     ? 'Enter leaves this one alone as things stand.'
                     : current?.kind === 'command' && current.command.fill !== undefined

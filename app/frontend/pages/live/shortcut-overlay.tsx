@@ -76,8 +76,8 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
     const off = entry.deferred || asleep ? 'al-sheet__off' : ''
     const { does, more } = lineParts(placeWords(entry.description, isMac))
     return (
-      <li key={`${entry.keys}-${entry.description}`} className="al-sheet__line" data-asleep={asleep ? '' : undefined}>
-        <div className="al-sheet__says" aria-describedby={asleep ? 'shortcut-overlay-asleep' : undefined}>
+      <li key={`${entry.keys}-${entry.description}`} className="al-sheet__line" data-asleep={asleep ? '' : undefined} aria-describedby={asleep ? 'shortcut-overlay-asleep' : undefined}>
+        <div className="al-sheet__says">
           <p className={off}>{does}</p>
           {entry.keysOff && details && (
             <p className="al-sheet__more">With the computer keyboard off ({shortcutKeys('keyboard.toggle')})</p>

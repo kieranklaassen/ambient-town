@@ -441,7 +441,7 @@ describe('StrokeMenu, the parts that open', () => {
   it('are each one row that says how the part stands, until one is pressed', () => {
     openAt()
     expect(PARTS.map(open)).toEqual([false, false, false, false])
-    expect(PARTS.map((part) => screen.getByTestId(`stroke-menu-${part}-aside`).textContent)).toEqual([everyPass(named(0)), 'none', 'sounds every pass', 'all the same'])
+    expect(PARTS.map((part) => screen.getByTestId(`stroke-menu-${part}-aside`).textContent)).toEqual([everyPass(named(0)), 'as written', 'sounds every pass', 'all the same'])
     // Nothing here was set by anybody: all of it is said quietly.
     expect(PARTS.map((part) => screen.getByTestId(`stroke-menu-${part}-aside`).dataset.usual)).toEqual(['true', 'true', 'true', 'true'])
     // Shut, a part has nothing in the page: neither the arrow keys nor a screen reader comes to what is in it.
@@ -583,6 +583,37 @@ describe('StrokeMenu, Randomize', () => {
     expect(cell('randomize-chords-more').disabled).toBe(false)
     expect(isOpen()).toBe(true)
     expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('sets an amount by a drag along its scale, in steps, and takes a press that does not move for the place it is on', () => {
+    const { spies } = setup()
+    const scale = cell('randomize-chords-50').parentElement!
+    scale.getBoundingClientRect = () => ({ left: 100, width: 200 }) as DOMRect
+    const half = cell('randomize-chords-50')
+
+    fireEvent.pointerDown(half, { button: 0, buttons: 1, clientX: 200 })
+    fireEvent.pointerMove(half, { buttons: 1, clientX: 202 })
+    expect(spies.onVary).not.toHaveBeenCalled()
+    fireEvent.pointerMove(half, { buttons: 1, clientX: 253 })
+    expect(spies.onVary).toHaveBeenLastCalledWith({ chords: 75 })
+    expect(amount('chords')).toBe('75')
+    // Where the step is the same nothing is set again, and past an end the amount is that end's.
+    const set = spies.onVary.mock.calls.length
+    fireEvent.pointerMove(scale, { buttons: 1, clientX: 251 })
+    expect(spies.onVary).toHaveBeenCalledTimes(set)
+    fireEvent.pointerMove(scale, { buttons: 1, clientX: 900 })
+    expect(spies.onVary).toHaveBeenLastCalledWith({ chords: 100 })
+    fireEvent.pointerUp(scale, { clientX: 900 })
+    // The click a browser sends after the drag is no press on the place under it.
+    fireEvent.click(half)
+    expect(amount('chords')).toBe('100')
+    expect(isOpen()).toBe(true)
+
+    // With no button held the pointer only passes over it, also when it was let go outside.
+    fireEvent.pointerDown(half, { button: 0, buttons: 1, clientX: 200 })
+    fireEvent.pointerMove(scale, { buttons: 0, clientX: 120 })
+    fireEvent.pointerMove(scale, { buttons: 1, clientX: 140 })
+    expect(amount('chords')).toBe('100')
   })
 
   it('offers every share of the passes a stroke can sound on, with the stroke\'s own lit, and sets it under a press', () => {

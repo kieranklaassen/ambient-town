@@ -526,7 +526,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
         </MenuSection>
         <MenuSection
           title="Way"
-          aside={wayAside ?? 'none'}
+          aside={wayAside ?? 'as written'}
           usual={!wayAside}
           fold={{ id: 'way', asked: startsOnWay, info: { title: 'Way', text: 'Opens and shuts the ways this stroke can be played: the same notes, in another order or with some left out, from pass to pass.' } }}
           testId="stroke-menu-way"

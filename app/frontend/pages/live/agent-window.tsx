@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -56,11 +57,11 @@ const SUGGESTIONS = [
 
 const CALLER_LABELS: Record<ToolCaller, string | null> = {
   window: null,
-  webmcp: 'WebMCP',
-  script: 'script',
-  bridge: 'outside',
+  webmcp: 'an assistant in the browser',
+  script: 'a script',
+  bridge: 'an agent outside the app',
   // A call from a station goes by that station's name.
-  station: 'station',
+  station: 'another station',
 }
 
 interface Place {
@@ -124,6 +125,28 @@ export function summarizeArguments(value: unknown): string {
   return parts.join(' · ')
 }
 
+/** What each tool is called on the page, by the name an agent calls it by. */
+const TOOL_TITLES = new Map(AGENT_TOOLS.map((tool) => [tool.name, tool.title]))
+
+/** A step's name. One that asked for a tool there is not has only the name it asked by, which is said in words. */
+function stepName(title: string): string {
+  return /^[a-z\d]+(_[a-z\d]+)+$/.test(title) ? title.charAt(0).toUpperCase() + title.slice(1).replace(/_/g, ' ') : title
+}
+
+/**
+ * Why a step failed, for a person: what was wrong, with the control by the name it has on the page. What it says
+ * after that is for the agent, which is given the whole line; the row has it too, once it is opened.
+ */
+export function failedWords(error: string): string {
+  const first = /^.*?[.!?](?=\s|$)/s.exec(error)?.[0] ?? error
+  return first
+    .replace(/^Those arguments do not fit \w+: /, 'It was asked for in a way that does not fit: ')
+    .replace(/\b[a-z\d]+(?:_[a-z\d]+)+\b/g, (name) => {
+      const title = TOOL_TITLES.get(name)
+      return title === undefined ? name : `“${title}”`
+    })
+}
+
 /** How far the agent is, in words. The model never says how many steps are to come, so no total is shown. */
 export function progressWords(progress: AgentProgress | null): string {
   if (!progress) return 'Working'
@@ -147,17 +170,44 @@ function StepMark({ state }: { state: 'done' | 'failed' | 'running' }) {
 /** Who asked for a step: an agent that came over the bridge and said who it is goes by its own name. Null for this window's own. */
 const callerOf = (activity: ToolActivity): string | null => activity.agent ?? CALLER_LABELS[activity.caller]
 
+/** Whose the steps under it are, once for all of them. */
+function StepsBy({ activity }: { activity: ToolActivity }) {
+  const caller = callerOf(activity)
+  if (caller === null) {
+    return (
+      <p className="al-agent__by" {...infoProps('This agent', 'The steps under it are this window’s own again: the ones above were asked for from outside.')}>
+        By the agent here
+      </p>
+    )
+  }
+  return (
+    <p
+      className="al-agent__by"
+      title="Called by an agent outside this window"
+      {...infoProps(
+        'Outside agent',
+        activity.caller === 'webmcp'
+          ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
+          : activity.caller === 'bridge'
+            ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
+            : activity.caller === 'station'
+              ? 'Asked for by an agent on another station of this account, one in control mode: what it asks for is done here, where the sound is. It goes by that station\'s name.'
+              : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
+      )}
+    >
+      By {caller}
+    </p>
+  )
+}
+
 interface ToolRowProps {
   activity: ToolActivity
   model: AgentWindowModel
-  /** The row above is a step of the same agent, whose name stands there. */
-  same: boolean
 }
 
-function ToolRow({ activity, model, same }: ToolRowProps) {
+function ToolRow({ activity, model }: ToolRowProps) {
   const [open, setOpen] = useState(false)
   const { outcome } = activity
-  const caller = same ? null : callerOf(activity)
   const summary = summarizeArguments(activity.arguments)
   const undo = model.undoFor(activity)
   return (
@@ -174,6 +224,7 @@ function ToolRow({ activity, model, same }: ToolRowProps) {
           aria-expanded={open}
           title="What was asked and what came back"
           className="al-agent__step"
+          data-failed={outcome.ok ? undefined : ''}
           {...infoProps(
             'Step',
             outcome.ok
@@ -190,27 +241,9 @@ function ToolRow({ activity, model, same }: ToolRowProps) {
           )}
         >
           <StepMark state={outcome.ok ? 'done' : 'failed'} />
-          <span className="al-agent__did">{activity.title}</span>
-          {/* Of one that failed the reason is what is asked first. */}
-          <span className="al-agent__with">{outcome.ok ? summary : outcome.error}</span>
-          {caller && (
-            <span
-              className="al-agent__by"
-              title="Called by an agent outside this window"
-              {...infoProps(
-                'Outside agent',
-                activity.caller === 'webmcp'
-                  ? 'Asked for by an agent outside this window, through WebMCP: an assistant built into the browser, for instance.'
-                  : activity.caller === 'bridge'
-                    ? 'Asked for by an agent outside the app, such as Claude Code or Codex, over the bridge on this machine. It goes by the name it gave. The switch is Outside agent in Settings.'
-                    : activity.caller === 'station'
-                      ? 'Asked for by an agent on another station of this account, one in control mode: what it asks for is done here, where the sound is. It goes by that station\'s name.'
-                      : 'Asked for from outside this window, by a script that drives the page through window.ambientLive.',
-              )}
-            >
-              {caller}
-            </span>
-          )}
+          <span className="al-agent__did">{stepName(activity.title)}</span>
+          {/* Of one that failed the reason is what is asked first, and it is read whole, on lines of its own. */}
+          <span className="al-agent__with">{outcome.ok ? summary : failedWords(outcome.error)}</span>
         </button>
         {undo === 'undone' && (
           <span
@@ -339,14 +372,15 @@ function Steps({ steps, model }: { steps: readonly ToolEntry[]; model: AgentWind
           {`${earlier.length} earlier steps${failed > 0 ? `, ${failed} failed` : ''}`}
         </button>
       )}
-      {shown.map((step, index) => (
-        <ToolRow
-          key={step.id}
-          activity={step.activity}
-          model={model}
-          same={index > 0 && callerOf(shown[index - 1].activity) === callerOf(step.activity)}
-        />
-      ))}
+      {shown.map(({ id, activity }, index) => {
+        const before = index > 0 ? callerOf(shown[index - 1].activity) : null
+        return (
+          <Fragment key={id}>
+            {callerOf(activity) !== before && <StepsBy activity={activity} />}
+            <ToolRow activity={activity} model={model} />
+          </Fragment>
+        )
+      })}
     </>
   )
 }
@@ -474,7 +508,7 @@ export function ownKeyWords(key: Pick<AccountKey, 'status'>): string {
 
 /** Why the chat cannot run here, and what works all the same. */
 function Unavailable({ model }: { model: AgentWindowModel }) {
-  const outside = 'An agent outside this page can still work every control, through WebMCP or window.ambientLive.'
+  const outside = 'An agent outside this page can still work every control.'
   // Signed in to the Rails app with no key anywhere: the account can be given one of its own, here.
   const ownKey = model.server?.signedOut ? undefined : model.server?.ownKey
   const onTheServer = model.server && (
@@ -552,6 +586,17 @@ function Unavailable({ model }: { model: AgentWindowModel }) {
         folded
         info="Every tool an agent outside the page can call, grouped by the part of the page it works."
       >
+        {/* How it gets here is for whoever sets one up, who looks at what it can do. */}
+        <p
+          className="al-agent__words"
+          data-testid="agent-outside-way"
+          {...infoProps(
+            'From outside',
+            'An assistant built into the browser finds these tools by itself, through WebMCP. A script calls them through window.ambientLive on this page: window.ambientLive.call with the name of a tool and what it is given.',
+          )}
+        >
+          A browser’s own assistant reaches them through WebMCP, and a script through <code>window.ambientLive</code>.
+        </p>
         {TOOLS_BY_AREA.map((area) => (
           <p
             key={area.id}
@@ -978,10 +1023,10 @@ export default function AgentWindow({
           data-testid="agent-usage"
           {...infoProps(
             'Tokens used',
-            'Tokens this conversation has used so far: in were sent to the model, out were written by it. New starts the count again.',
+            'What this conversation has used so far, in tokens, which are pieces of words: the first figure is what the model was sent to read, the second what it wrote. New starts the count again.',
           )}
         >
-          {model.usage.input.toLocaleString()} in · {model.usage.output.toLocaleString()} out
+          {model.usage.input.toLocaleString()} tokens read, {model.usage.output.toLocaleString()} written
         </p>
       )}
       {docked && children}

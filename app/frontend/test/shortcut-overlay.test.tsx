@@ -30,7 +30,7 @@ describe('ShortcutOverlay', () => {
       expect(faded(row.querySelector('p')!)).toBe(true)
       expect(faded(row.querySelector('kbd')!)).toBe(true)
       // Each of them leads to the one line that says why, for who hears the list read.
-      const reason = document.getElementById(row.querySelector('[aria-describedby]')!.getAttribute('aria-describedby')!)!
+      const reason = document.getElementById(row.getAttribute('aria-describedby')!)!
       expect(faded(reason)).toBe(false)
       expect(reason.textContent).toBe('A dim letter plays a note while the computer keyboard is on: N turns it off.')
     }
@@ -84,8 +84,8 @@ describe('ShortcutOverlay', () => {
       const keys = line.querySelector('kbd')!
       return { text: keys.textContent, caps: [...keys.querySelectorAll('.al-keycap')].map((cap) => cap.textContent) }
     }
-    expect(keysOf('Merge the selected strokes into one stroke of one new sound, rendered to audio')).toEqual({ text: 'Ctrl+J', caps: ['Ctrl', 'J'] })
-    expect(keysOf('Zoom the timeline in or out (Ctrl+wheel zooms where the pointer is)')).toEqual({ text: '+ / -', caps: ['+', '-'] })
+    expect(keysOf('Merge the selected strokes')).toEqual({ text: 'Ctrl+J', caps: ['Ctrl', 'J'] })
+    expect(keysOf('Zoom the timeline in or out')).toEqual({ text: '+ / -', caps: ['+', '-'] })
     expect(keysOf('Open the settings')).toEqual({ text: 'Ctrl+,', caps: ['Ctrl', ','] })
     expect(keysOf('With Select: add the stroke to the selection, or take it out')).toEqual({ text: 'Shift+click a stroke', caps: ['Shift'] })
     expect(keysOf('Open the effects of its sound in the bottom bar')).toEqual({ text: 'Double-click a stroke', caps: [] })

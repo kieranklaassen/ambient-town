@@ -442,8 +442,6 @@ interface MenuCellProps {
   name?: string
   /** It is the one that is chosen, or the step that is being set: said for a cell that is a choice, left out for one that does a thing. */
   on?: boolean
-  /** Chosen, it stands for the usual or for nothing done: it is lifted, and the accent is left to what was set. */
-  neutral?: boolean
   held?: string
   /** A press shuts the menu; left out, the menu stays open for the next press. */
   shuts?: boolean
@@ -455,7 +453,7 @@ interface MenuCellProps {
 }
 
 /** One cell of a row of cells. */
-export function MenuCell({ label, name, on, neutral = false, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
+export function MenuCell({ label, name, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
   const close = useContext(CloseContext)
   return (
     <button
@@ -470,7 +468,6 @@ export function MenuCell({ label, name, on, neutral = false, held, shuts = false
         onPick()
       }}
       className={`al-menu__cell ${width ?? 'min-w-0 flex-1'} ${on ? 'al-menu__cell--on' : ''}`}
-      data-neutral={neutral ? '' : undefined}
       data-testid={testId}
       {...infoProps(info.title, held ?? info.text)}
     >
