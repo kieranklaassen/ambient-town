@@ -109,7 +109,7 @@ list.
   whatever the sound (`waysListed`), in the order that answers what can be
   pressed (`waysByPress`). The ways that have two different passes or more
   on the stroke stand first, under **Can play this stroke** and how many
-  they are: each is a row with an edge of its own, to press, with its count
+  they are: each is a row to press, as in any list of the page, with its count
   of passes beside its name. The line over the list says to press one of
   them. The ways that have none follow, held and fainter, in groups under
   what each lacks in a few words ("Needs a phrase", "Needs a held chord"):

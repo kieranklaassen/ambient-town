@@ -192,8 +192,10 @@ describe('the Way part of Randomize', () => {
     }
   })
 
-  it('draws a way to press as a thing to press, and a held one with no accent in it', () => {
-    expect(rule('.al-ways__part:not([data-held]) .al-ways__row', round10)).toContain('border: 1px solid var(--lm-edge);')
+  it('draws the ways as a bare list, and a held one with no accent in it', () => {
+    // A row has no edge of its own: the lit one is filled, as in every list of the page.
+    expect(rule('.al-ways__part:not([data-held]) .al-ways__row', round10)).toBe('')
+    expect(bar).toMatch(/\.al-ways__row\[data-on\] \{\s*background: var\(--al-accent-fill\);/)
     // The heading over them has its count at the other end of the line, in the bar's one grey for a heading.
     expect(rule('.al-ways__part:not([data-held]) > .al-ways__part-name', round10)).toContain('justify-content: space-between;')
     expect(bar).toMatch(/:is\([^{]*\.al-ways__part-name,[^{]*\)\s*\{\s*color: var\(--pro-muted\);/)

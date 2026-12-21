@@ -3,6 +3,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
+import { LOW_VIEW_LEAST_ROWS } from '@/pages/live/workstation-layout'
+
 /*
   A strip of the Mix is laid out by the stylesheet: where the meter stands beside the fader, and
   what the strip leaves out as the bar gets lower. jsdom lays nothing out, so the tests of the
@@ -34,8 +36,8 @@ function px(selector: string, property: string): number {
 /** The heights of the view at which a strip changes its layout, as the sheet has them. */
 const STEPS = [...css.matchAll(/@container al-strips \(max-height: (\d+)px\) \{/g)].map((found) => Number(found[1]))
 const step = (height: number) => block(`@container al-strips (max-height: ${height}px) {`)
-/** How high a view of this many rows is, less the rule over the row of tabs. */
-const viewOf = (rows: number) => rows * 20 - 1
+/** How high a view of this many rows is. On a phone on its side the bar has up to a row less a pixel more: what the rows leave of the screen. */
+const viewOf = (rows: number) => rows * 20
 
 describe('the stylesheet of a mixer strip', () => {
   it('draws the meter and the reduction beside the fader on the fader\'s own scale, from its 0 dB down', () => {
@@ -49,38 +51,57 @@ describe('the stylesheet of a mixer strip', () => {
   })
 
   it('leaves one thing out at a time as the view gets lower, tallest step first', () => {
-    expect(STEPS).toEqual([279, 239, 199, 149, 129, 88, 64, 59])
-    // The pan keeps its knob and loses its number.
-    expect(step(279)).toMatch(/\.al-strip__pan \{\s*block-size: 32px;\s*overflow: clip;/)
-    expect(step(239)).toMatch(/\.al-strip:not\(\.al-strip--wide\) > \.al-strip__foot,[^{]*\{\s*display: none;/)
-    expect(step(199)).toMatch(/:is\(\.al-strip__pan, \.al-strip__readings\) \{\s*display: none;/)
-    expect(step(149)).toMatch(/\.al-strip:not\(\.al-strip--side\) > \.al-strip__fader \{\s*display: none;/)
-    expect(step(129)).toMatch(/\.al-strip--side > \.al-strip__fader \{\s*display: none;/)
-    expect(step(88)).toMatch(/\.al-strip__head \{\s*display: none;/)
-    expect(step(59)).toMatch(/\.al-strip \{\s*flex-direction: row;/)
+    expect(STEPS).toEqual([202, 139, 119, 79, 59])
+    expect(step(202)).toMatch(/\.al-strip__pan,[^{]*\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
+    // Mute and solo then stand side by side.
+    expect(step(202)).toMatch(/\.al-strip__switches \{\s*grid-template-columns: 1fr 1fr;/)
+    expect(step(139)).toMatch(/\.al-strip__head \{\s*display: none;/)
+    expect(step(119)).toMatch(/\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
+    expect(step(119)).toContain("grid-template: 'switches chain' auto 'fader fader' auto 'name name' auto")
+    expect(step(79)).toContain("grid-template: 'name switches switches' 1fr 'fader fader chain' 1fr")
+    expect(step(59)).toMatch(/\.al-strip__fader,[^{]*\.al-strip__chain \{\s*display: none;/)
   })
 
-  it('leaves mute, solo and the name in the lowest view', () => {
+  it('leaves mute, solo and the name in the lowest view, and the level with the way into the chain down to three rows', () => {
     for (const height of STEPS) {
+      const kept = height >= viewOf(LOW_VIEW_LEAST_ROWS) + 19 ? /al-strip__(?:switches|switch|name|fader|chain)\b/ : /al-strip__(?:switches|switch|name)\b/
       for (const rule of step(height).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-        if (/display: none/.test(rule[2])) expect(rule[1]).not.toMatch(/al-strip__(?:switches|switch|name)\b/)
+        if (/display: none/.test(rule[2])) expect(rule[1]).not.toMatch(kept)
       }
     }
+    // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
+    for (const height of STEPS.slice(1)) expect((height + 1) % 20).toBe(0)
   })
 
-  it('keeps near 60 px of fader down to the height it goes at', () => {
+  it('keeps near 60 px of fader down to the height it lies flat at', () => {
+    const row = Number(/--al-strip-row: (\d+)px/.exec(block(`${SHELL}.al-strip {`))![1])
     const head = px('.al-strip__head', 'block-size')
-    const switches = px(':is(.al-strip__switches, .al-strip__foot)', 'block-size') + px(':is(.al-strip__switches, .al-strip__foot)', 'margin-block-start')
+    const foot = px('.al-strip__foot', 'block-size') + px('.al-strip__foot', 'margin-block-start')
     const name = px('.al-strip__name', 'block-size') + /margin: (\d+)px 0 0/.exec(block(`${SHELL}.al-strip__name {`))!.map(Number)[1]
     const edge = /padding: (\d+)px 0 0/.exec(block(`${SHELL}.al-strip {`))!.map(Number)[1] + px('.al-strip__fader', 'margin-block-start')
-    /** The knob with its number under it is 52 px high (`Knob`), and 32 without. */
-    const fader = (view: number) => {
-      const has = (height: number) => view > height
-      return view - edge - head - switches - name - (has(279) ? 52 : has(199) ? 32 : 0) - (has(239) ? switches : 0)
+    /** What a view of this height leaves the fader: pan stands beside mute and solo, two switches high, until it goes. */
+    const fader = (view: number) => view - edge - head - foot - name - (view > 202 ? 2 * row + 4 : row)
+    expect(fader(203)).toBeGreaterThanOrEqual(59)
+    // The last height it stands at is that of nine rows (`FLAT_UNDER_ROWS`).
+    expect(fader(viewOf(9))).toBeGreaterThanOrEqual(59)
+    // A bar of its usual rows takes no step: it has every control of a strip, and the fader has more than half of its height.
+    const clear = px('.al-bar-view:not([data-low]) > :is(.al-mix, .al-chain-side)', 'padding-block-start')
+    for (const rows of [15, 16, 18]) {
+      expect(viewOf(rows) - clear).toBeGreaterThan(202)
+      expect(fader(viewOf(rows) - clear)).toBeGreaterThan((viewOf(rows) - clear) / 2)
     }
-    // At each step the layout before it has its last whole pixel.
-    for (const height of [279, 239, 199, 149]) expect(fader(height + 1)).toBeGreaterThanOrEqual(59)
-    // So a bar of its usual sixteen, fifteen or eighteen rows takes no step that takes a control away.
-    for (const rows of [15, 16, 18]) expect(viewOf(rows)).toBeGreaterThan(239)
+  })
+
+  it('leaves a switch that is on its colour under the pointer, and its edge', () => {
+    // The hover rule outweighs the one for what is pressed, so it leaves that out.
+    expect(css).toContain(`${SHELL}.al-strip__switch:hover:not(:disabled, [aria-pressed='true']) {`)
+    expect(css).not.toMatch(/\.al-strip__switch:hover:not\(:disabled\) \{/)
+    expect(block(`${SHELL}.al-strip__switch[aria-pressed='true'] {`)).not.toContain('border')
+  })
+
+  it('keeps what is read of a strip that is not heard: only its colour, its meter and the cap step back', () => {
+    for (const rule of css.matchAll(/([^{}]*\.al-strip\[data-quiet\][^{]*)\{([^{}]*)\}/g)) {
+      if (/opacity/.test(rule[2])) expect(rule[1]).toMatch(/::before|al-strip__meters/)
+    }
   })
 })

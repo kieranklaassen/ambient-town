@@ -69,6 +69,7 @@ import { halfCardWidth } from '@/pages/live/sound-pick'
 import {
   effectsText,
   levelText,
+  nameEnd,
   strokesText,
   type MixChannel,
   type MixMerging,
@@ -960,9 +961,9 @@ describe('DeviceStrip before audio starts', () => {
     expect(side.getByTestId('mixer-strip-mic')).toBeTruthy()
     openChain('master')
     expect(side.getByTestId('mixer-strip-master')).toBeTruthy()
-    // Strokes with no sound in hand has no strip to show.
+    // Strokes with no sound in hand has no strip to show, and leaves no empty place for one.
     openChain('sound')
-    expect(screen.getByTestId('chain-side').querySelectorAll('.al-strip, pro-fader, pro-knob')).toHaveLength(0)
+    expect(screen.queryByTestId('chain-side')).toBeNull()
   })
 
   it('draws the Keys channel left to right: sources, play, chords, instrument, out', () => {
@@ -1877,8 +1878,8 @@ describe('DeviceStrip with audio', () => {
     const { rerender } = render(<Strip live={live} rows={18} />)
     const strip = () => within(screen.getByTestId('chain-side')).getByTestId('mixer-strip-keys')
     const inStrip = (name: string) => within(strip()).getByTestId(`mixer-strip-keys-${name}`)
-    // What a low bar leaves out of a strip is the stylesheet's: the strip is drawn the same in every one of them.
-    for (const rows of [18, 13, 12, 5]) {
+    // What a low bar leaves out of a strip is the stylesheet's: the strip is drawn the same down to eight rows.
+    for (const rows of [18, 13, 12, 8]) {
       rerender(<Strip live={live} rows={rows} />)
       expect(strip().getAttribute('data-side'), `${rows} rows`).toBe('')
       const level = sliderPart(inStrip('fader'))
@@ -1890,7 +1891,14 @@ describe('DeviceStrip with audio', () => {
       expect([...meter.querySelectorAll('.lm-meter__bar')].map((bar) => bar.getAttribute('data-kind'))).toEqual(['peak', 'rms'])
       expect(inStrip('peak')).toBeTruthy()
       expect(findInfo(meter, document.body)?.entry.text).toContain('A click on the meter resets the peak number')
+      expect(strip().getAttribute('data-flat')).toBeNull()
     }
+    // Lower than that a fader has no height to be moved in: it lies flat, its number after it, and no meter stands beside it.
+    rerender(<Strip live={live} rows={7} />)
+    expect(strip().getAttribute('data-flat')).toBe('')
+    await waitFor(() => expect(sliderPart(inStrip('fader')).getAttribute('aria-orientation')).toBe('horizontal'))
+    expect(within(strip()).queryByTestId('mixer-strip-keys-meter')).toBeNull()
+    expect(undescribedControls(strip())).toEqual([])
     // The way into the chain and the name are the Mix's alone: here the chain is open under its tab.
     expect(within(strip()).queryByTestId('mix-open-chain-keys')).toBeNull()
     expect(within(strip()).queryByTestId('mixer-strip-keys-name')).toBeNull()
@@ -2798,8 +2806,11 @@ describe('Chords in front of the instrument', () => {
     const clock = { now: 50, tick: () => {} }
     render(<Strip enabled notes={notes} clock={clock} />)
     const play = screen.getByTestId('chords-play')
+    // Filled only while it runs: with nothing playing it has an edge.
+    expect(play.dataset.tone).toBe('line')
     fireEvent.click(play)
     expect(play.getAttribute('aria-pressed')).toBe('true')
+    expect(play.dataset.tone).not.toBe('line')
     // Open strums: the first note is there at once, the others within its 32 ms.
     expect(notes).toEqual([`on ${C_MAJOR_LOOP[0][0]}`])
     advance(clock, 0.05)
@@ -3402,8 +3413,6 @@ describe('The mix', () => {
   const text = (id: string | number, name: string) => part(id, name).textContent
   /** The slider inside the fader or the pan of a strip. */
   const fader = (id: string | number, name = 'fader') => sliderPart(part(id, name))
-  /** The hatched part of a fader's travel that is out of its reach, where it has one. */
-  const limit = (id: string | number) => part(id, 'fader').shadowRoot!.querySelector<HTMLElement>('.limit:not([hidden])')
   /** The level as the number under the fader reads it. */
   const db = (id: string | number) => fader(id).getAttribute('aria-valuetext')
   const stripIds = () =>
@@ -3518,8 +3527,8 @@ describe('The mix', () => {
       expect(fader(id).getAttribute('aria-valuemin')).toBe('-60')
       expect(part(id, 'meter').getAttribute('role')).toBe('meter')
     }
-    // A sound's goes as far as the scale does; the others stop where the page's own control does.
-    expect(['7', '9', 'keys', 'mic', 'master'].map((id) => Number(fader(id).getAttribute('aria-valuemax')).toFixed(1))).toEqual(['6.0', '6.0', '3.5', '3.5', '3.5'])
+    // They have one scale, though the Keys', the Mic's and the Master's stop short of its top.
+    expect(['7', '9', 'keys', 'mic', 'master'].map((id) => fader(id).getAttribute('aria-valuemax'))).toEqual(Array(5).fill('6'))
     expect(['7', '9', 'keys', 'mic'].map(db)).toEqual(Array(4).fill('0.0 dB'))
     expect(db('master')).toBe(levelText(DEFAULT_MASTER_SETTINGS.masterGain))
     // Every meter has two bars, the peak and the average level; nothing reaches the Master yet.
@@ -4338,7 +4347,10 @@ describe('The mix', () => {
         ['EQ', 'Comp'],
         ['EQ', 'Comp'],
       ])
-      expect(cells('master')).toEqual(['EQ', 'Comp', 'Limit'])
+      expect(cells('master')).toEqual(['EQ', 'Comp'])
+      expect(part('master', 'limit').textContent).toBe('Limit')
+      // It stands before what it takes off, on one line.
+      expect(part('master', 'limit').closest('.al-strip__limit')?.contains(screen.getByTestId('mixer-master-limit'))).toBe(true)
       // Nothing is on a channel until it is asked for, but the Master's limiter: a piece starts with that on.
       for (const id of ['7', 'keys', 'mic', 'master']) {
         expect([state(id, 'eq'), state(id, 'comp')]).toEqual(['none', 'none'])
@@ -4349,8 +4361,7 @@ describe('The mix', () => {
       expect(part('master', 'limit').title).toBe(
         'Ambient Limiter: on. Click to switch it off; its knobs are in the chain.',
       )
-      // The row sits under the body of the strip, the controls and the fader, and over the way into the chain.
-      expect(part(7, 'tools').previousElementSibling).toBe(part(7, 'solo').closest('.al-strip__body'))
+      // They stand before the way into the chain, on one line under the fader.
       expect(part(7, 'tools').nextElementSibling).toBe(screen.getByTestId('mix-open-chain-7'))
       // A sound's EQ says what it will be set for: this one is a texture.
       expect(part(7, 'eq').title).toBe(
@@ -4362,7 +4373,7 @@ describe('The mix', () => {
     it('show before audio has started, switched off', () => {
       render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
       expect(cells('keys')).toEqual(['EQ', 'Comp'])
-      expect(cells('master')).toEqual(['EQ', 'Comp', 'Limit'])
+      expect(cells('master')).toEqual(['EQ', 'Comp'])
       expect((part('master', 'limit') as HTMLButtonElement).disabled).toBe(true)
     })
 
@@ -4732,11 +4743,9 @@ describe('The mix', () => {
     pulls(part(7, 'fader'), { y: 40 })
     fireEvent.pointerUp(window, { pointerId: 1 })
     await waitFor(() => expect(track.level).toBeLessThan(1))
-    // A sound's fader runs the whole scale: nothing is marked off at the top. The Keys' stops short of it, and its info says where.
-    expect(limit(7)).toBeNull()
+    // A sound's fader runs the whole scale. The Keys' stops short of it, and its info says where.
     expect(findInfo(part(7, 'fader'), document.body)?.entry.text).toContain('What is over the 0 is the 6 dB it can add.')
-    expect(limit('keys')).not.toBeNull()
-    expect(findInfo(part('keys', 'fader'), document.body)?.entry.text).toContain('It stops at +3.5 dB: the hatched top is out of its reach.')
+    expect(findInfo(part('keys', 'fader'), document.body)?.entry.text).toContain('It stops at +3.5 dB, the most this channel takes.')
 
     fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
     await waitFor(() => expect(track.pan).toBeCloseTo(-0.01, 5))
@@ -4827,10 +4836,12 @@ describe('The mix', () => {
     fireEvent.click(part('mic', 'solo'))
     await waitFor(() => expect(live.input.strip.solo).toBe(true))
 
-    // These faders stop where the page's controls do, short of the top of the scale: it is marked, 2.5 dB of the 66.
-    for (const id of ['keys', 'mic', 'master']) {
-      expect(Number(limit(id)!.style.getPropertyValue('--p')), id).toBeCloseTo(2.5 / 66, 3)
-    }
+    // These faders stop where the page's controls do, short of the top of the scale: what is over it is asked for as the
+    // most there is. Nothing is drawn at the stop, which the cap at 0 dB stands on in a bar of the usual height.
+    calls.length = 0
+    for (const id of ['keys', 'mic', 'master']) fireEvent.keyDown(fader(id), { key: 'End' })
+    expect(calls).toEqual(['keys', 'mic', 'master'].map((id) => `${id} ${STRIP_LEVEL_MAX.toFixed(3)}`))
+    for (const id of ['keys', 'mic', 'master']) expect(part(id, 'fader').shadowRoot!.querySelector<HTMLElement>('.limit')!.hidden, id).toBe(true)
   })
 
   it('dims the mic while it is off or not monitored', async () => {
@@ -4955,7 +4966,7 @@ describe('The mix', () => {
     const said = (id: string) => findInfo(part(7, id), document.body)?.entry.text ?? ''
     expect(said('name')).toContain('Makes this sound the brush')
     expect(findInfo(screen.getByTestId('mix-open-chain-7'), document.body)?.entry.text).toContain('The door into the chain of this channel')
-    expect(said('fader')).toContain('The number under it can be typed.')
+    expect(said('fader')).toContain('Its number can be typed.')
     // The reset is in the row of tabs, so a bar dragged low has it as a high one does.
     rerender(<Strip live={live} view="mix" rows={MIN_DEVICE_ROWS} mix={{ channels }} />)
     expect(screen.getByTestId('mix-reset-peaks').textContent).toBe('Reset peaks')
@@ -4977,6 +4988,14 @@ describe('The mix', () => {
 })
 
 describe('A strip of the Mix as a channel of a console', () => {
+  it('keeps the last word of a name whole where it is a short one, so two pitches of one sound are told apart', () => {
+    expect(nameEnd('Low drone A♭')).toBe(' A♭')
+    expect(nameEnd('Strings E♭m7')).toBe(' E♭m7')
+    expect(nameEnd('Take 12')).toBe(' 12')
+    expect(nameEnd('Hill waterfall')).toBe('')
+    expect(nameEnd('Birds')).toBe('')
+  })
+
   const strip = (id: string) => screen.getByTestId(`mixer-strip-${id}`)
 
   const part = (id: string, name: string) => screen.getByTestId(`mixer-strip-${id}-${name}`)
@@ -4998,7 +5017,7 @@ describe('A strip of the Mix as a channel of a console', () => {
     render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
     for (const id of ['keys', 'master']) {
       const fader = part(id, 'fader') as HTMLElement & { marks: string; min: number; max: number }
-      expect(fader.marks).toBe('6 0 -12 -24 -36 -48 -60')
+      expect(fader.marks).toBe('6 0 -6 -12 -24 -36 -48 -60')
       // One scale for the two: none of the meter's own stands beside it.
       expect(strip(id).querySelector('.lm-meter-scale')).toBeNull()
       expect([fader.min, fader.max]).toEqual([-60, 6])
@@ -5017,8 +5036,8 @@ describe('A strip of the Mix as a channel of a console', () => {
 
   it('has the marks of the strip beside the meter in Out, at the other end of the chain', () => {
     render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
-    // The meter's part of the scale: what is over 0 is the fader's alone.
-    const marks = (part('keys', 'fader') as HTMLElement & { marks: string }).marks.split(' ').map(Number).filter((mark) => mark <= 0)
+    // The meter's part of the scale: what is over 0 is the fader's alone, and so is the 6 under it, where a level is set.
+    const marks = (part('keys', 'fader') as HTMLElement & { marks: string }).marks.split(' ').map(Number).filter((mark) => mark <= 0 && mark !== -6)
     cleanup()
     render(<Strip />)
     const scale = screen.getByTestId('device-out').querySelector('.al-out__scale')!

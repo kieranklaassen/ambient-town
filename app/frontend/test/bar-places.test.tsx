@@ -69,6 +69,12 @@ describe('the tabs of the bottom bar', () => {
     expect(screen.getByTestId('bar-place-plugins-note').textContent).toBe('4')
   })
 
+  it('marks such a tab, which a row too narrow for all of them leaves out: the list beside it says the same', () => {
+    render(<BarPlaces here="master" notes={notes} levels={LEVELS} onShow={() => {}} />)
+    const passing = [...screen.getByTestId('bar-places').children].filter((tab) => tab.hasAttribute('data-passing'))
+    expect(passing.map((tab) => (tab as HTMLElement).dataset.testid)).toEqual(['bar-place-master'])
+  })
+
   it('underlines none while the bar is folded, and says which was pressed all the same', () => {
     const onShow = vi.fn()
     render(<BarPlaces here="instrument" folded notes={notes} levels={LEVELS} onShow={onShow} />)

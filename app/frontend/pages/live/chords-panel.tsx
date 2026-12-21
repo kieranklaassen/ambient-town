@@ -287,7 +287,7 @@ export default function ChordsPanel({
         </span>
       }
       // The body is as tall as the strip leaves it, and lays itself out by that height.
-      className={`al-chords-frame shrink-0 ${LIST_FRAME}`}
+      className={`al-chords-frame ${LIST_FRAME}`}
       data-testid="device-chords"
     >
       <Room className="al-chords">
@@ -295,7 +295,7 @@ export default function ChordsPanel({
           <div className="al-chords__bar">
             <MainAction
               icon={<PlayGlyph playing={playing} />}
-              tone={playing ? 'line' : 'fill'}
+              tone={playing ? 'fill' : 'line'}
               aria-label="Play"
               aria-pressed={playing}
               disabled={!enabled}
@@ -345,10 +345,10 @@ export default function ChordsPanel({
               Drift
             </Tick>
             {hold === null ? (
-              <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one each time round.</Hint>
+              <Hint className="al-chords__hint">Hold: one chord. Drift: one changes each round.</Hint>
             ) : (
               <span className="al-chords__aim">
-                <span className="al-chords__aim-name">Swaps go to</span>
+                <span className="al-chords__aim-name">Swap</span>
                 <Choice
                   label="The chord the swaps go to"
                   value={target}

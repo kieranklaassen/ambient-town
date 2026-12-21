@@ -4001,7 +4001,7 @@ html.al-number-dragging * {
 /* Four passes wide whatever a way shows, so the names stand in one line. */
 .al-ways__row > .al-way-picture {
   flex-wrap: nowrap;
-  inline-size: 94px;
+  inline-size: 86px;
 }
 
 .al-ways__name {
@@ -4153,14 +4153,18 @@ html.al-number-dragging * {
     'mix monitor';
   align-content: start;
   min-block-size: 0;
-  overflow: hidden;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.al-input__groups::-webkit-scrollbar {
+  display: none;
 }
 
 .al-input__groups::before,
 .al-input__groups::after {
   grid-row: 1 / -1;
   grid-column: 2;
-  margin-block: -8px;
   border-inline-start: 1px solid var(--lm-border);
   pointer-events: none;
   content: '';
@@ -4423,7 +4427,7 @@ html.al-number-dragging * {
   }
 }
 
-@container input (max-width: 439px) and (min-height: 270px) {
+@container input (max-width: 439px) and (min-height: 330px) {
   .al-input__timing {
     flex-wrap: wrap;
     align-content: center;
@@ -4544,7 +4548,8 @@ html.al-number-dragging * {
   actions, the loop as four cards left to right, the swaps for the picked card
   in one row under them, and the settings as named pickers along the bottom.
   The block is wide enough for four cards to read, and no wider than the
-  window. Its body is the kit's room, and what it shows goes by the room it has:
+  window. In a bar the chain does not fit it gives up some of its width, so
+  that the edge of the block after it is in sight. Its body is the kit's room, and what it shows goes by the room it has:
 
     full      (15 bar rows)  everything, the cards with their keyboard picture
     low       (9 bar rows)   lower cards without the picture, no hint, the
@@ -4556,7 +4561,13 @@ html.al-number-dragging * {
   Unlayered, so the utilities and the kit's rules do not win over it.
 */
 .al-chords-frame {
-  inline-size: min(760px, 100vw - 2px);
+  flex: 0 1 min(760px, 100vw - 2px);
+  min-inline-size: min(700px, 100vw - 2px);
+}
+
+/* In a low bar the settings stand in one row with their names beside them, which takes the whole width. */
+.al-chain:not([data-upright]) .al-chords-frame {
+  min-inline-size: min(760px, 100vw - 2px);
 }
 
 /* In the block's head, at its right: what the block holds, and the key it is in. */
@@ -4584,11 +4595,15 @@ html.al-number-dragging * {
   gap: 6px;
 }
 
+/* What the two ticks do, whole on two lines. */
 .al-chords__hint {
+  display: -webkit-box;
   flex: 1 1 0;
+  min-inline-size: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 13px;
 }
 
 /* While the loop is held the cards are pads: the place the swaps go to is named here, where the hint was. */
@@ -5509,15 +5524,6 @@ html.al-number-dragging * {
   white-space: nowrap;
 }
 
-.al-way__rec > svg,
-.al-way__rec[aria-pressed='true'] {
-  color: var(--lm-danger);
-}
-
-.al-way__rec:not(:disabled) {
-  border-color: var(--lm-danger);
-}
-
 /* The strip the speed is dragged on, with Wobble beside it. */
 .al-way__reel {
   display: flex;
@@ -5598,8 +5604,8 @@ html.al-number-dragging * {
   text-align: end;
 }
 
-/* A list on a low bar: the names alone, on rows a cell tall, and it scrolls where seven do not fit. */
-@container record (max-height: 199px) {
+/* A list on a low bar: the names alone, on rows a cell tall, and it scrolls where seven do not fit. Seven names with their lines need 224 px. */
+@container record (max-height: 224px) {
   .al-recway__list .lm-list-row__line {
     display: none;
   }
@@ -5726,15 +5732,6 @@ html.al-number-dragging * {
     display: block;
     flex: none;
     inline-size: 62px;
-  }
-
-  /* The line goes on to a second row and no further: a row with a mark has less room for it. */
-  .al-recway__list .lm-list-row__line {
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 11px;
-    white-space: normal;
   }
 
   /* The other ways at work are a lamp alone: the list names them. */
@@ -5920,13 +5917,6 @@ html.al-number-dragging * {
   }
 }
 
-/* Narrow and tall enough for the lines of the list: each is a box that can be cut at its second row. */
-@container record (max-width: 299px) and (min-height: 200px) {
-  .al-recway__list .lm-list-row__line {
-    display: -webkit-box;
-  }
-}
-
 /* The list Repeats opens: its head, the choices, and a line at its foot. */
 .al-repeats > .lm-block-head {
   padding-inline: 10px;
@@ -6011,16 +6001,6 @@ html.al-number-dragging * {
 
 .al-recway__body.lm-finger :is(.lm-block-head__back, .al-field) {
   min-inline-size: 40px;
-}
-
-/*
-  Record's list in its narrow form, where each way's line takes two rows: under fourteen rows of bar seven such
-  ways do not fit and lay into each other, so the names stand alone there, as on a low bar.
-*/
-@container record (max-width: 299px) and (max-height: 254px) {
-  .al-recway__list .lm-list-row__line {
-    display: none;
-  }
 }
 
 /* Tape's speed strip: the hint stands on a band of its own at the strip's foot, clear of the middle line and of the speed mark. */
@@ -6821,9 +6801,9 @@ html.al-number-dragging * {
 
 /*
   The list of ways answers one question before any other: which of these can be pressed. Those stand first
-  (`waysByPress`), under a heading in the colour of the text that counts them, and each has an edge of its own,
-  as a thing to press has. The ways that have nothing to play on the stroke follow, and are drawn as what is
-  not to be pressed: fainter, their pictures with no accent in them, under a heading that is the reason itself.
+  (`waysByPress`), under a heading that counts them. The ways that have nothing to play on the stroke follow, and
+  are drawn as what is not to be pressed: fainter, their pictures with no accent in them, under a heading that is
+  the reason itself.
 */
 .al-ways__part:not([data-held]) {
   gap: 2px;
@@ -6837,19 +6817,6 @@ html.al-number-dragging * {
 
 .al-ways__part-count {
   font-variant-numeric: tabular-nums;
-}
-
-.al-ways__part:not([data-held]) .al-ways__row {
-  border: 1px solid var(--lm-edge);
-  background: var(--lm-raised);
-}
-
-.al-ways__part:not([data-held]) .al-ways__row:hover {
-  border-color: var(--lm-text);
-}
-
-.al-ways__part:not([data-held]) .al-ways__row[data-on] {
-  border-color: var(--lm-accent);
 }
 
 /* What a held group lacks is a sentence, and is set as one: no capitals, and it wraps where it is long. */

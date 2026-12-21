@@ -121,6 +121,8 @@ export default function BarPlaces({
             style={hue ? ({ '--al-tab-hue': hue } as CSSProperties) : undefined}
             data-testid={id === 'mix' ? 'strip-view-mix' : `bar-place-${id}`}
             data-at-work={working || undefined}
+            // The list of channels beside the tabs names such a place too: a row too narrow for both leaves this out.
+            data-passing={PASSING.includes(id) || undefined}
             {...infoProps(INFO[id].title, INFO[id].text)}
           >
             {/* Before the word, as the mark of whose tab it is: between the word and its note it reads as a line that parts them. */}

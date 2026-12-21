@@ -112,7 +112,7 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
       <div className="al-way__acts">
         <MainAction
           icon={on ? WAY_ICONS.stop : WAY_ICONS.start}
-          tone={on ? 'line' : 'fill'}
+          tone={on ? 'fill' : 'line'}
           aria-pressed={on}
           disabled={!enabled}
           title="Answer: a short call sounds, then as long again is left for your answer"

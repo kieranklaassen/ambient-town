@@ -242,6 +242,9 @@ export const TALL_INPUT_ROWS = 15
 /** How wide the Live input block is standing tall, as on a phone, and lying low, where its three columns need the room. */
 const TALL_INPUT_PX = 380
 const LOW_INPUT_PX = 572
+/** The Second input beside it: one column standing tall, two lying low. */
+const TALL_SECOND_PX = 300
+const LOW_SECOND_PX = 420
 /**
  * The page width under which Record gives way to its narrow form, so that the chain of the live input fits the bar
  * with the browser open: the strip, the input, Record, the Add effect place and Out, at 1440 wide and
@@ -579,6 +582,8 @@ export default function DeviceStrip({
     if (scrolledChain.current !== null && chainBar.current) chainBar.current.scrollLeft = 0
     scrolledChain.current = here
   }, [view, here])
+  // A sound with nothing on the field has no strip in the Mix, and so none beside its chain.
+  const hasStrip = shown !== 'sound' || mix.channels.some((entry) => entry.sampleId === sound?.sampleId)
   const tallInput = rows >= TALL_INPUT_ROWS
   const squareRandomize = rows >= SQUARE_RANDOMIZE_ROWS
   const out = (id: DeviceChannel) => {
@@ -684,13 +689,13 @@ export default function DeviceStrip({
           data-pro-wheel="off"
           hidden={!barOpen}
         >
-          {view === 'chain' && !narrow && shown !== PLUGINS_TAB.id && (
+          {view === 'chain' && !narrow && shown !== PLUGINS_TAB.id && hasStrip && (
             <div className="al-chain-side" data-testid="chain-side">
-              <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null }} />
+              <MixView {...mixView} rows={rows} side={{ channel: shown, sampleId: sound?.sampleId ?? null }} />
             </div>
           )}
           {view === 'mix' && (
-            <MixView {...mixView} />
+            <MixView {...mixView} rows={rows} />
           )}
           {/* The chain stays mounted under the mix: its note sources go on playing. */}
           <div
@@ -798,7 +803,7 @@ export default function DeviceStrip({
                 </div>
                 {liveInput.second?.on && (
                   // Beside the first: the two play in side by side and meet before the effects.
-                  <div className="w-[300px] max-w-full shrink-0 [&>*]:h-full">
+                  <div className="max-w-full shrink-0 [&>*]:h-full" style={{ width: tallInput ? TALL_SECOND_PX : LOW_SECOND_PX }}>
                     <SecondInputControls enabled={enabled} second={liveInput.second} />
                   </div>
                 )}

@@ -579,7 +579,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
       <div className="al-way__acts">
         <MainAction
           icon={on ? WAY_ICONS.stop : WAY_ICONS.sing}
-          tone={on ? 'line' : 'fill'}
+          tone={on ? 'fill' : 'line'}
           aria-pressed={on}
           disabled={!enabled || busy}
           title="Sing it in: listen to the live input for a sung line or for mouth percussion"
