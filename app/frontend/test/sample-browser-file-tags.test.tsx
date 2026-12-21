@@ -76,7 +76,7 @@ const show = (folders: readonly LocalFolderView[] = [MEMOS, SOUNDS], tags: Reado
 
 const rowOf = (name: string) => screen.getByText(name).closest('[data-testid="sample-row"]') as HTMLElement
 const dotsOf = (name: string) => [...rowOf(name).querySelectorAll('.al-filetag')].map((dot) => dot.getAttribute('data-colour'))
-const names = () => screen.getAllByTestId('sample-row').map((row) => row.querySelector('.truncate')!.textContent)
+const names = () => screen.getAllByTestId('sample-row').map((row) => row.querySelector('.al-row__name')!.textContent)
 const chip = (colour: string) => screen.getByTestId(`local-tag-${colour}`)
 const chips = () => within(screen.getByTestId('local-tags')).getAllByRole('button').map((button) => `${button.getAttribute('data-testid')} ${within(button).getByTestId('kind-count').textContent}`)
 const openDrums = () => fireEvent.click(screen.getAllByTestId('local-subfolder-fold').find((button) => button.textContent!.startsWith('Drums'))!)
@@ -102,7 +102,7 @@ describe('the colour tags on a local file’s row', () => {
     // Tagged, with no colour: it is named all the same, and no colour chip counts it.
     expect(dotsOf('Bell.wav')).toEqual(['none'])
     expect(within(rowOf('Bell.wav')).getByTestId('sample-tags').getAttribute('title')).toBe('Tagged on this Mac: To sort')
-    expect(resolveInfo(rowOf('Bell.wav'))!.text).toContain('the tags its file has on this Mac (To sort)')
+    expect(resolveInfo(rowOf('Bell.wav'))!.text).toContain('Its file is tagged To sort on this Mac.')
   })
 
   it('are three at most', () => {
@@ -114,14 +114,14 @@ describe('the colour tags on a local file’s row', () => {
 
   it('are said in the row’s info text, with the tags’ names', () => {
     show()
-    expect(resolveInfo(rowOf('Rain on the roof.m4a'))!.text).toContain('the tags its file has on this Mac (Red)')
-    expect(resolveInfo(rowOf('Kitchen hum.m4a'))!.text).not.toContain('tags its file has')
+    expect(resolveInfo(rowOf('Rain on the roof.m4a'))!.text).toContain('Its file is tagged Red on this Mac.')
+    expect(resolveInfo(rowOf('Kitchen hum.m4a'))!.text).not.toContain('tagged')
   })
 
   it('names a few of a file’s many tags in the info text, and cuts a long name', () => {
     const many = new Map([[PAD.id, [{ name: 'A tag with a name that goes on and on', colour: 'red' as const }, ...['Two', 'Three', 'Four', 'Five', 'Six'].map((name) => ({ name, colour: null }))]]])
     show([SOUNDS], many)
-    expect(resolveInfo(rowOf('Pad.wav'))!.text).toContain('the tags its file has on this Mac (A tag with a name that…, Two, Three, Four and 2 more)')
+    expect(resolveInfo(rowOf('Pad.wav'))!.text).toContain('Its file is tagged A tag with a name that…, Two, Three, Four and 2 more on this Mac.')
   })
 
   it('are not there where no tags are read: a browser, and an app that is not on a Mac', () => {
@@ -198,7 +198,7 @@ describe('narrowing the Local list to a colour', () => {
     const { container } = show()
     expect(resolveInfo(chip('red'))!.text).toContain('Narrows the list to Red alone; another press shows every colour again.')
     expect(resolveInfo(chip('red'))!.text).toContain('the app reads them and changes none')
-    expect(chip('red').getAttribute('title')).toBe('Show Red alone')
+    expect(chip('red').getAttribute('title')).toBe('Show Red alone: 2')
     fireEvent.click(chip('red'))
     expect(chip('red').getAttribute('title')).toBe('Showing Red alone. Click to show every colour again.')
     expect(resolveInfo(screen.getByTestId('local-tags-menu'))!.title).toBe('Every colour')

@@ -454,7 +454,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           hits
             ? 'For Voice'
             : waits
-              ? 'Click a boxed knob or fader. Esc leaves.'
+              ? 'Click a marked knob or fader. Esc leaves.'
               : first
                 ? undefined
                 : lost
@@ -479,8 +479,8 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                 ? 'The vowel you shape moves the knob it is given, as a hand on a mod wheel would: at the first vowel the knob stands at the start of its range, at the second at the end, and between them as your mouth moves.'
                 : 'How loud you sing moves the knob it is given: with no voice it stands at the start of its range, at your loudest at the end.',
               waits
-                ? 'Picking: every knob and fader that can be moved is boxed. Click one and it is this one\'s; buttons work as they always do. Esc, or this again, leaves.'
-                : 'A press boxes every knob and fader that can be moved: an effect\'s knobs, the instrument\'s, the mixer\'s faders and pans, the master, the reverb. Click one and it is this one\'s. It is moved from where it stands then to the top of its travel; the two lists beside it set another range.',
+                ? 'Picking: every knob and fader that can be moved is marked. Click one and it is this one\'s; buttons work as they always do. Esc, or this again, leaves.'
+                : 'A press marks every knob and fader that can be moved: an effect\'s knobs, the instrument\'s, the mixer\'s faders and pans, the master, the reverb. Click one and it is this one\'s. It is moved from where it stands then to the top of its travel; the two lists beside it set another range.',
               first && 'A knob stays where your voice left it, and is saved there with the piece. Where your voice puts it is no step for undo: undo goes to the last thing done by hand.',
               hits && 'For Voice only: Hits follows no voice.',
             ),
@@ -579,7 +579,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
       <div className="al-way__acts">
         <MainAction
           icon={on ? WAY_ICONS.stop : WAY_ICONS.sing}
-          tone={on ? 'line' : 'fill'}
+          tone={on ? 'fill' : 'line'}
           aria-pressed={on}
           disabled={!enabled || busy}
           title="Sing it in: listen to the live input for a sung line or for mouth percussion"
@@ -716,6 +716,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                       title: perBeat === 0 ? 'Free: hits stay where they fell' : `${GRID_NAMES[perBeat]}: move each hit onto a grid of ${GRID_NAMES[perBeat]} notes`,
                       // The finest grid is what the snap was when it was a switch: it keeps its name.
                       'data-testid': perBeat === 4 ? 'sing-snap' : `sing-hit-grid-${perBeat}`,
+                      'data-neutral': perBeat === 0 ? '' : undefined,
                       ...infoProps(
                         perBeat === 0 ? 'Free' : `Grid, ${GRID_NAMES[perBeat]}`,
                         perBeat === 0
@@ -750,6 +751,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                       props: {
                         title: 'Free: each note sounds where you sing it, between the keys too',
                         'data-testid': 'sing-pitch-free',
+                        'data-neutral': '',
                         ...infoProps(
                           'Free',
                           'Each note sounds at the pitch you settle on, between two keys too: nothing is pulled. The pitch is taken when the note begins and held, so a slide is a new note once it has gone more than half a semitone. An instrument that is a hosted plug-in plays the nearest key.',
@@ -840,6 +842,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                     props: {
                       title: perBeat === 0 ? 'Free: notes play when you sing them' : `${GRID_NAMES[perBeat]}: a note sung ahead of a step waits for it`,
                       'data-testid': `sing-grid-${perBeat}`,
+                      'data-neutral': perBeat === 0 ? '' : undefined,
                       ...infoProps(
                         perBeat === 0 ? 'Time, free' : `Time, ${GRID_NAMES[perBeat]}`,
                         perBeat === 0

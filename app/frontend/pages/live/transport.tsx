@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { BarGroup, Dropdown, infoProps, infoText, Joined, PlainAction, Tick } from '@kieranklaassen/live-mix/react'
-
 
 import type { LinkAudioState } from '@/audio/link-sync'
 import { TAPE_MAX_DRIFT, tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
+import { PanelLine, PanelMenu, PanelTick } from './panel-parts'
 import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
 import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, barBeatsOf, barPlaceLabel, beatSecAt, bpmLabel, loopLengthAt, type TimeSignature } from '@/audio/tempo'
@@ -13,16 +13,20 @@ import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from '
 import { ChevronDown } from './picker'
 import type { PlayheadStore } from './playhead-store'
 import RecordNote from './record-note'
+import { TOP_BAR_RANKS } from './top-bar-ranks'
 import { ZOOM_MIN, stepZoom, zoomLabel, zoomMax, type FollowState } from './timeline-view'
 import {
   KEEP_SOURCES,
   KEEP_SOURCE_HINTS,
   KEEP_SOURCE_LABELS,
+  KEEP_SOURCE_ROWS,
   KEEP_SOURCE_SAID,
   keepLands,
   type KeepSource,
   type KeepState,
 } from './use-keep'
+import { clockText } from './time-text'
+import { TOOL_RANKS } from './tool-ranks'
 import { useValue, type ReadableValue } from './value-store'
 import type { RecordFault, RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
@@ -85,9 +89,9 @@ interface TransportProps {
   recordError?: string | null
   /** The note under the button was shut: the reason has been read, and is let go. */
   onRecordErrorDismiss?: () => void
-  /** What that press ran into: it names the note under the button, and only an input the Input tab can help with is sent there. */
+  /** What that press ran into: it names the note under the button, and only an input the Mic tab can help with is sent there. */
   recordFault?: RecordFault | null
-  /** Shows the Input tab, from the note under the button. */
+  /** Shows the Mic tab, from the note under the button. */
   onShowInput?: () => void
   /** Keeping what was just played; left out, the bar has no keep button. */
   keep?: KeepShown
@@ -132,106 +136,8 @@ interface TransportProps {
   onLinkToggle?: () => void
   /** What the arrow beside the Link cell opens; left out where Link cannot run, and the arrow is there and does nothing. */
   linkMenu?: LinkMenu
-  /** How much room the bar has for the row's words; left out, all of it. */
-  room?: TransportRoom
-}
-
-/**
- * How much room the top bar has for the transport's words. `wide`: every group has its name.
- * `mid`: the names go, but for Pass and Key, which a count and a note need. `tight`: Loop, Keep and
- * Long listen are their signs alone as well. `menu`: a small screen's one row and the menu under it,
- * where Play, Stop, Record and Keep lead the row by themselves.
- */
-export type TransportRoom = 'wide' | 'mid' | 'tight' | 'menu'
-
-/** A room of the top bar's wide form: a small screen's menu aside. */
-type WideRoom = Exclude<TransportRoom, 'menu'>
-
-/**
- * What a room's words take in the row over the tight one, in px, as they measure in the bar's
- * type: `mid` the words on Loop, Keep and Long listen and the groups standing apart, `wide` the
- * names of the groups as well.
- */
-const ROOM_TAKES: Record<WideRoom, number> = { tight: 0, mid: 171, wide: 419 }
-/** A row of the bar, in px: notes this far down it are under the transport's row, which has wrapped. */
-const BAR_ROW_PX = 20
-/** The row's notes keep this much of it whatever is said in the bar (the first width of `al-topbar__notes`). */
-const NOTES_PX = 60
-/** A room is given while the row would have this much to spare with it, */
-const ROOM_SPARE_PX = 20
-/** and given up when it has less than this. */
-const ROOM_LEAST_PX = 4
-
-const ROOMS: readonly WideRoom[] = ['tight', 'mid', 'wide']
-
-/**
- * The room to stand in, from the room stood in and what the row would have to spare as the tight
- * one, in px. The band between the two thresholds keeps a room from being given and given up in turn.
- */
-export function roomWith(now: WideRoom, sparePx: number): WideRoom {
-  const fits = (room: WideRoom, least: number) => sparePx >= ROOM_TAKES[room] + least
-  let at = ROOMS.indexOf(now)
-  while (at > 0 && !fits(ROOMS[at], ROOM_LEAST_PX)) at--
-  while (at < ROOMS.length - 1 && fits(ROOMS[at + 1], ROOM_SPARE_PX)) at++
-  return ROOMS[at]
-}
-
-/**
- * How much room the top bar has for the transport's words, measured off the bar itself: what its
- * notes have over their first width is what the row has to spare, whatever cells stand in it (an
- * account's, a station's). So the names and the words go before the bar would take a row more,
- * and come back when there is room. `menu` is a small screen's one row; `shown` is false while
- * the bar has no notes in it to measure by (the menu, focus mode).
- */
-export function useTransportRoom(bar: RefObject<HTMLElement | null>, menu: boolean, shown: boolean): TransportRoom {
-  const [room, setRoom] = useState<WideRoom>('tight')
-  const roomRef = useRef(room)
-  // The bar's width when a room was last given up: at that width it is not given again, so a
-  // measure that is off (a face not loaded yet) cannot set the two going round.
-  const gaveUpAt = useRef(-1)
-  // What the row had to spare when it was first measured after that. With clearly more than
-  // that at the same width (a cell gone from the bar) the room is tried again.
-  const spareThen = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const el = bar.current
-    const notes = el?.querySelector<HTMLElement>('.al-topbar__notes')
-    if (!el || !notes || !shown) return
-    // Shown again, the bar is measured as if for the first time.
-    gaveUpAt.current = -1
-    spareThen.current = null
-    const fit = () => {
-      // A bar not laid out has nothing to read: the room stays.
-      if (el.offsetHeight === 0) return
-      const now = roomRef.current
-      // The transport's own row has wrapped where the notes are under it. The right half on a
-      // row of its own is not that: the notes still say what the first row has.
-      const wrapped = notes.offsetTop >= BAR_ROW_PX
-      let sparePx = notes.offsetWidth - NOTES_PX + ROOM_TAKES[now]
-      // With the right half under the row, the room that would have it back in the row comes
-      // first; where none would, the first row's own room is the transport's.
-      const end = el.querySelector<HTMLElement>('.al-topbar__end')
-      if (end && end.offsetTop > notes.offsetTop && sparePx >= end.offsetWidth) sparePx -= end.offsetWidth
-      // Wrapped, the notes' width says nothing of the row: the room below is tried.
-      const next = wrapped ? ROOMS[Math.max(0, ROOMS.indexOf(now) - 1)] : roomWith(now, sparePx)
-      const up = ROOMS.indexOf(next) - ROOMS.indexOf(now)
-      const held = gaveUpAt.current === el.offsetWidth
-      if (held && !wrapped && spareThen.current === null) spareThen.current = sparePx
-      if (up === 0) return
-      if (up > 0 && held && (spareThen.current === null || sparePx <= spareThen.current + ROOM_SPARE_PX)) return
-      if (up < 0) {
-        gaveUpAt.current = el.offsetWidth
-        spareThen.current = null
-      }
-      roomRef.current = next
-      setRoom(next)
-    }
-    fit()
-    const observer = new ResizeObserver(fit)
-    observer.observe(el)
-    observer.observe(notes)
-    return () => observer.disconnect()
-  }, [bar, shown])
-  return menu ? 'menu' : room
+  /** A small screen's one row and the menu under it: Play, Stop, Record and Keep lead the row, each a cell by itself. */
+  menu?: boolean
 }
 
 /** The most figures the tape's drift is written with: "+6.0%". */
@@ -332,9 +238,9 @@ export function linkInfo(link: LinkCell, bpm?: number): string {
   )
 }
 
-/** Seconds as the bar shows them: whole when they are, to two places otherwise. */
-function formatSeconds(sec: number): string {
-  return String(Math.round(sec * 100) / 100)
+/** A length as the bar shows it: minutes and seconds as the ruler writes them, and to the hundredth where it is not whole. */
+function lengthText(sec: number): string {
+  return clockText(sec, Number.isInteger(Math.round(sec * 100) / 100) ? 0 : 2)
 }
 
 /** What the pass readout says: which pass it is, and what the count is for. */
@@ -462,8 +368,8 @@ export function followTitle(follow: FollowState, isMac: boolean = isMacPlatform(
 }
 
 /**
- * The transport's row of the top bar, in named groups: Play (with Stop and Loop), Record (with Keep,
- * what it keeps and the long listen), the playhead, the markers, the pass and Link.
+ * The transport's row of the top bar: Play, Stop, Loop and Record in one frame, the time, Keep with
+ * what it keeps, and then what is seldom pressed, the long listen, the markers, the pass and Link.
  */
 export default function Transport({
   transport,
@@ -498,7 +404,7 @@ export default function Transport({
   link,
   onLinkToggle,
   linkMenu,
-  room = 'wide',
+  menu = false,
 }: TransportProps) {
   // On a remote Record waits for no audio engine: a recording is made on the main station.
   const recordOff = useSwitchedOff('recording')
@@ -522,19 +428,13 @@ export default function Transport({
   // Off its own speed, or with a hand on it: the bar says so until it is back.
   const drifting = tape !== undefined && (tape.held || tape.speed !== 1)
   const linkable = link?.status === 'on' || link?.status === 'off'
-  // How long the loop is: the piece's length at this tempo, in seconds.
   const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
-  // Read by tempo the length is a count of bars. The count stands by itself: the row over the field says bars
-  // beside it, and a word here would be one more the bar has to find room for.
-  const loopLabel = signature ? String(bars) : `${formatSeconds(loopSec)}s`
-  // The room the length has, and the drift in its place: six figures, or as many as a long piece's length takes ("626.94s").
-  // A count of bars is short, and has the room the drift itself takes: the readout is then no wider than the one in seconds.
-  const loopRoom = { width: `${Math.max(signature ? DRIFT_FIGURES : 6, loopLabel.length)}ch` }
-  const named = room === 'wide'
-  const worded = room === 'wide' || room === 'mid'
+  const loopLabel = signature ? `${bars} ${bars === 1 ? 'bar' : 'bars'}` : lengthText(loopSec)
+  // One room for the length and for the drift in its place, as wide as the longer: nothing beside it moves when a hand takes the tape.
+  const loopRoom = { minWidth: `${Math.max(DRIFT_FIGURES, loopLabel.length)}ch` }
   return (
-    <div className="al-topbar__cells al-transport" role="group" aria-label="Transport" data-room={room}>
-      <BarGroup low name="Play" bare={!named} className="al-gap al-transport__loose">
+    <div className="al-topbar__cells al-transport" role="group" aria-label="Transport">
+      <Frame name="Play" menu={menu} className="al-transport__play">
         <PlainAction
           onClick={(event) => {
             if (tape?.answered(event)) return
@@ -579,12 +479,12 @@ export default function Transport({
                 />
               )}
               {playing ? (
-                <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+                <svg viewBox="0 0 10 10" className="size-3" aria-hidden="true">
                   <rect x="1.5" y="1" width="2.5" height="8" fill="currentColor" />
                   <rect x="6" y="1" width="2.5" height="8" fill="currentColor" />
                 </svg>
               ) : (
-                <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+                <svg viewBox="0 0 10 10" className="size-3" aria-hidden="true">
                   <path d="M2 1 L9 5 L2 9 Z" fill="currentColor" />
                 </svg>
               )}
@@ -594,6 +494,8 @@ export default function Transport({
         <PlainAction
           onClick={() => onTransportChange('stopped')}
           data-testid="transport-stop"
+          // With nothing to stop it is quiet: a press still sends the playhead home.
+          data-usual={transport === 'stopped' || undefined}
           data-lead=""
           aria-label="Stop"
           title="Stop and go back to where the playhead was put (Space); again for the start"
@@ -607,7 +509,7 @@ export default function Transport({
                 ),
           )}
           icon={
-            <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+            <svg viewBox="0 0 10 10" className="size-3" aria-hidden="true">
               <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
             </svg>
           }
@@ -622,155 +524,164 @@ export default function Transport({
           {...infoProps(
             'Loop',
             infoText(
-              `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
+              `Starts the piece over each time playing reaches its end, at ${lengthText(loopSec)}: the brace on the ruler is lit while it is on. Off, the piece plays once and stops there.`,
               'With the loop brace around a part of the piece, the loop comes round on that part alone, and off, the piece plays through whole.',
               keyLine('loop.toggle'),
               'With a stroke or a part of one selected, the key puts the brace around it and switches the loop on.',
             ),
           )}
           icon={
-            <svg viewBox="0 0 12 10" className="h-2.5 w-3" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+            <svg viewBox="0 0 12 10" className="h-3 w-3.5" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
               <path d="M2.5 6.5 V4 a1.5 1.5 0 0 1 1.5 -1.5 H9.5 M8 1 L9.5 2.5 L8 4" />
               <path d="M9.5 3.5 V6 a1.5 1.5 0 0 1 -1.5 1.5 H2.5 M4 9 L2.5 7.5 L4 6" />
             </svg>
           }
         >
-          {worded ? 'Loop' : undefined}
+          {menu ? undefined : <span data-rank={TOP_BAR_RANKS.words}>Loop</span>}
         </PlainAction>
-      </BarGroup>
-      {follow !== undefined && <FollowCell follow={follow} onToggle={onFollowToggle} />}
-      {(recording !== undefined || keep !== undefined) && (
-        <BarGroup low name="Record" bare={!named} className="al-gap al-transport__loose">
-          {recording !== undefined && (
-            <PlainAction
-              onClick={onRecordToggle}
-              disabled={!recordEnabled || recording === 'arming' || recording === 'finishing'}
-              ref={recordRef}
-              className={`al-record ${takingPlace ? 'al-record--on' : ''} ${refused ? 'al-record--refused' : ''}`}
-              aria-pressed={takingPlace}
-              aria-label="Record"
-              data-testid="transport-record"
-              data-lead=""
-              data-recording={recording}
-              data-refused={refused ? '' : undefined}
-              title={
-                recordOff
-                  ? recordOff.text
-                  : refused
-                    ? `${recordHeading}: ${recordError}`
-                    : recordsKeys && recording === 'idle'
-                      ? RECORD_KEYS_TITLE
-                      : RECORD_TITLES[recording]
-              }
-              {...infoProps(
-                'Record',
-                infoText(
-                  recordEnabled
-                    ? RECORD_INFO[recording]
-                    : (recordOff?.info ??
-                        'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.'),
-                  recordEnabled && recordsKeys && RECORD_KEYS_INFO,
-                  refused && `${cutShort ? 'The last take was cut short.' : 'The last press did not record.'} ${recordError}`,
-                  recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
-                ),
-              )}
-              icon={
-                <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
-                  <circle cx="5" cy="5" r="3.5" fill="currentColor" />
-                </svg>
-              }
-            />
-          )}
-          {recording !== undefined && refused && (
-            <RecordNote
-              buttonRef={recordRef}
-              heading={recordHeading}
-              text={recordError}
-              onShowInput={recordFault === 'input' ? onShowInput : undefined}
-              onDismiss={shutNote}
-            />
-          )}
-          {keep !== undefined && (
-            <>
-              {/* Keep and what it keeps are one control; in a small screen's menu Keep leads the row and its picker follows on. */}
-              <KeepFrame joined={room !== 'menu'}>
-                <KeepButton keep={keep} enabled={keepEnabled} onKeep={onKeep} worded={worded} />
-                <Dropdown
-                  label="Keep from"
-                  value={keep.source}
-                  disabled={!onKeepSourceChange || keep.state === 'keeping'}
-                  onChange={(event) => onKeepSourceChange?.(event.target.value as KeepSource)}
-                  className="al-transport__source"
-                  data-testid="transport-keep-source"
-                  title={`What Keep listens to. ${KEEP_SOURCE_HINTS[keep.source]}`}
-                  {...infoProps(
-                    'Keep from',
-                    infoText(
-                      `What Keep listens to, ${KEEP_SOURCE_LABELS[keep.source]} now. ${KEEP_SOURCE_HINTS[keep.source]}`,
-                      keep.state === 'keeping' && 'Held while a section is being kept.',
-                    ),
-                  )}
-                >
-                  {KEEP_SOURCES.map((source) => (
-                    <option key={source} value={source} title={KEEP_SOURCE_HINTS[source]}>
-                      {KEEP_SOURCE_LABELS[source]}
-                    </option>
-                  ))}
-                </Dropdown>
-              </KeepFrame>
-              {openWindow && <OpenWindowCell enabled={keepEnabled} tools={openWindow} plain word={worded} />}
-            </>
-          )}
-        </BarGroup>
+        {recording !== undefined && (
+          <PlainAction
+            onClick={onRecordToggle}
+            disabled={!recordEnabled || recording === 'arming' || recording === 'finishing'}
+            ref={recordRef}
+            className={`al-record ${takingPlace ? 'al-record--on' : ''} ${refused ? 'al-record--refused' : ''}`}
+            aria-pressed={takingPlace}
+            aria-label="Record"
+            data-testid="transport-record"
+            data-lead=""
+            data-recording={recording}
+            data-refused={refused ? '' : undefined}
+            title={
+              recordOff
+                ? recordOff.text
+                : refused
+                  ? `${recordHeading}: ${recordError}`
+                  : recordsKeys && recording === 'idle'
+                    ? RECORD_KEYS_TITLE
+                    : RECORD_TITLES[recording]
+            }
+            {...infoProps(
+              'Record',
+              infoText(
+                recordEnabled
+                  ? RECORD_INFO[recording]
+                  : (recordOff?.info ??
+                      'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.'),
+                recordEnabled && recordsKeys && RECORD_KEYS_INFO,
+                refused && `${cutShort ? 'The last take was cut short.' : 'The last press did not record.'} ${recordError}`,
+                recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
+              ),
+            )}
+            icon={
+              // A ring that is filled while a take runs, and half filled while one is asked for or is arriving.
+              <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
+                <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                {recording !== 'idle' && <circle cx="6" cy="6" r={recording === 'recording' ? 4.75 : 2} fill="currentColor" />}
+              </svg>
+            }
+          >
+            {menu ? undefined : <span data-rank={TOP_BAR_RANKS.words}>Record</span>}
+          </PlainAction>
+        )}
+      </Frame>
+      {recording !== undefined && refused && (
+        <RecordNote
+          buttonRef={recordRef}
+          heading={recordHeading}
+          text={recordError}
+          onShowInput={recordFault === 'input' ? onShowInput : undefined}
+          onDismiss={shutNote}
+        />
       )}
-      <BarGroup low name="Playhead" bare={!named} className="al-gap">
+      {follow !== undefined && <FollowCell follow={follow} onToggle={onFollowToggle} />}
+      <div className="al-gap al-time" role="group" aria-label="Playhead">
         <span
-          className="al-transport__readout"
+          className="al-time__at"
           data-testid="playhead-readout"
           {...infoProps(
             'Playhead',
             signature
-              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after "of" how many bars the piece is. A click on the ruler or the open field puts the playhead there.'
-              : 'Where the playhead is, in seconds from the start of the piece, and after "of" how long the piece is. A click on the ruler or the open field puts the playhead there.',
+              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after it how many bars the piece is. A click on the ruler or the open field puts the playhead there.'
+              : 'Where the playhead is, in minutes and seconds from the start of the piece, and after it how long the piece is. A click on the ruler or the open field puts the playhead there.',
           )}
         >
           {signature ? (
             <PlayheadBars playhead={playhead} bpm={bpm ?? DEFAULT_BPM} bars={bars} signature={signature} />
           ) : (
-            <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
+            <PlayheadClock playhead={playhead} loopSec={loopSec} />
           )}
-          <span className="al-transport__of">of</span>
-          {drifting ? (
-            // In the place of the loop's length, and as wide: how far off speed the tape runs.
-            <span
-              className={tape.locked ? 'text-al-dim' : 'text-al-control-value'}
-              style={loopRoom}
-              data-testid="tape-speed"
-              aria-live="off"
-              {...infoProps(
-                'Tape speed',
-                tape.locked
-                  ? `${TAPE_LOCKED_TITLE}.`
-                  : 'How much faster or slower than its own speed the tape is running, while Play is held and dragged and until it is back up to speed. It stands where the length of the loop is otherwise.',
-              )}
-              title={
-                tape.locked
-                  ? TAPE_LOCKED_TITLE
-                  : 'How much faster or slower than its own speed the tape is running'
-              }
-            >
-              {tape.locked ? 'rec' : tapeLabel(tape.speed)}
-            </span>
-          ) : tape ? (
-            // Room for the drift, so nothing in the bar moves when a hand takes the tape.
-            <span style={loopRoom}>{loopLabel}</span>
-          ) : (
-            loopLabel
-          )}
+          <span className="al-time__of">
+            {'/ '}
+            {drifting ? (
+              <span
+                className={tape.locked ? '' : 'al-time__drift'}
+                style={loopRoom}
+                data-testid="tape-speed"
+                aria-live="off"
+                {...infoProps(
+                  'Tape speed',
+                  tape.locked
+                    ? `${TAPE_LOCKED_TITLE}.`
+                    : 'How much faster or slower than its own speed the tape is running, while Play is held and dragged and until it is back up to speed. It stands where the length of the loop is otherwise.',
+                )}
+                title={
+                  tape.locked
+                    ? TAPE_LOCKED_TITLE
+                    : 'How much faster or slower than its own speed the tape is running'
+                }
+              >
+                {tape.locked ? 'rec' : tapeLabel(tape.speed)}
+              </span>
+            ) : (
+              <span style={tape ? loopRoom : undefined}>{loopLabel}</span>
+            )}
+          </span>
         </span>
-      </BarGroup>
+      </div>
+      {keep !== undefined && (
+        <Keeping
+          menu={menu}
+          longListen={
+            openWindow && (
+              <OpenWindowCell enabled={keepEnabled} tools={openWindow} plain word={!menu} rank={TOP_BAR_RANKS.longListen} />
+            )
+          }
+        >
+          <KeepButton keep={keep} enabled={keepEnabled} onKeep={onKeep} worded={!menu} />
+          {/* The list stands apart from the sign there, so it says what it is a list for. */}
+          {menu && (
+            <span className="al-transport__source-name" aria-hidden="true">
+              Keep
+            </span>
+          )}
+          <Dropdown
+            label="Keep from"
+            value={keep.source}
+            disabled={!onKeepSourceChange || keep.state === 'keeping'}
+            onChange={(event) => onKeepSourceChange?.(event.target.value as KeepSource)}
+            className="al-transport__source"
+            data-rank={TOP_BAR_RANKS.keepSource}
+            data-testid="transport-keep-source"
+            data-usual={keep.source === 'played' || undefined}
+            title={`What Keep listens to. ${KEEP_SOURCE_HINTS[keep.source]}`}
+            {...infoProps(
+              'Keep from',
+              infoText(
+                `What Keep listens to, ${KEEP_SOURCE_ROWS[keep.source]} now. ${KEEP_SOURCE_HINTS[keep.source]}`,
+                keep.state === 'keeping' && 'Held while a section is being kept.',
+              ),
+            )}
+          >
+            {KEEP_SOURCES.map((source) => (
+              <option key={source} value={source} title={KEEP_SOURCE_HINTS[source]}>
+                {KEEP_SOURCE_ROWS[source]}
+              </option>
+            ))}
+          </Dropdown>
+        </Keeping>
+      )}
       {markers && (
-        <BarGroup low name="Marker" bare={!named} className="al-gap">
+        <BarGroup low name="Marker" bare={menu} className="al-gap al-says-itself" data-rank={TOP_BAR_RANKS.markers}>
           <PlainAction
             onClick={markers.onPrevious}
             disabled={markers.count === 0}
@@ -782,7 +693,7 @@ export default function Transport({
               'Previous marker',
               infoText(
                 markers.count === 0
-                  ? 'Sends the playhead to the marker before it. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  ? 'Sends the playhead to the marker before it. There are no markers yet: the flag at the left of the lane under the ruler sets one.'
                   : 'Sends the playhead to the marker before it, and to the start when there is none. Playing, it carries on from there; just after a marker it goes to the one before that.',
                 keyLine('marker.previous'),
               ),
@@ -805,7 +716,7 @@ export default function Transport({
               'Next marker',
               infoText(
                 markers.count === 0
-                  ? 'Sends the playhead to the next marker. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  ? 'Sends the playhead to the next marker. There are no markers yet: the flag at the left of the lane under the ruler sets one.'
                   : 'Sends the playhead to the next marker along the timeline. Playing, it carries on from there. After the last marker it stays where it is.',
                 keyLine('marker.next'),
               ),
@@ -820,9 +731,9 @@ export default function Transport({
         </BarGroup>
       )}
       {pass !== undefined && onPassChange && (
-        // The one group that keeps its name at every width: a count says nothing by itself.
-        <BarGroup low name="Pass" className="al-gap">
-          <Joined>
+        // The one group that keeps its name wherever it stands: a count says nothing by itself.
+        <BarGroup low name="Pass" className="al-gap" data-rank={TOP_BAR_RANKS.pass}>
+          <Joined className="al-quiet-group">
             <PlainAction
               onClick={() => onPassChange(pass - 1)}
               disabled={pass <= 0}
@@ -870,7 +781,14 @@ export default function Transport({
       )}
       {/* What keeps the piece in time with others, after where it is. The tempo has no cell: this one says what it is. */}
       {link !== undefined && (
-        <BarGroup low name="In time with" bare={!named} className="al-gap">
+        <BarGroup
+          low
+          name="In time with"
+          bare={menu}
+          className="al-gap al-says-itself"
+          // Where Link cannot run nothing can be pressed here: it is the first to go behind More, with the markers.
+          data-rank={linkable ? TOP_BAR_RANKS.link : TOP_BAR_RANKS.markers}
+        >
           <Joined>
             <Tick
               on={link.status === 'on'}
@@ -917,6 +835,8 @@ export function FollowCell({
       aria-pressed={follow !== 'off'}
       aria-label="Follow"
       data-testid="transport-follow"
+      data-view-switch=""
+      data-rank={TOOL_RANKS.follow}
       data-follow={follow}
       title={followTitle(follow)}
       {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine('view.follow')))}
@@ -925,6 +845,8 @@ export function FollowCell({
         <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
         <path d="M10 1 V9" />
       </svg>
+      {/* Over the field the sign has its word beside it where there is room for it, and behind More. */}
+      <span className="al-more-word">Follow</span>
     </button>
   )
 }
@@ -946,8 +868,8 @@ export function ZoomCells({
   // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
   const mostZoom = zoomMax(bars)
   return (
-    // The three are one control: where a bar wraps they go onto the next row together.
-    <div className="flex shrink-0 items-stretch">
+    // The three are one control, in one edge: they go behind More together.
+    <div className="al-joined flex shrink-0 items-stretch" data-rank={TOOL_RANKS.zoom}>
       <button
         type="button"
         onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}
@@ -1037,7 +959,8 @@ function KeepButton({
       onClick={onKeep}
       disabled={!enabled || keep.state === 'keeping'}
       on={keep.state === 'keeping'}
-      className="al-transport__keep"
+      className="al-gap al-transport__keep"
+      data-rank={TOP_BAR_RANKS.keep}
       aria-label="Keep what was just played"
       data-testid="transport-keep"
       data-lead=""
@@ -1058,101 +981,132 @@ function KeepButton({
   )
 }
 
-/** Keep and its picker in one frame; apart where Keep leads a small screen's row. */
-function KeepFrame({ joined, children }: { joined: boolean; children: ReactNode }) {
-  return joined ? <Joined>{children}</Joined> : <>{children}</>
+/** Controls in one frame, a rule between them; in a small screen's menu they are the bar's own cells, one by one. */
+function Frame({ name, menu, className, children }: { name: string; menu: boolean; className: string; children: ReactNode }) {
+  return menu ? (
+    <BarGroup low bare name={name} className="al-transport__loose">
+      {children}
+    </BarGroup>
+  ) : (
+    <Joined role="group" aria-label={name} className={`al-gap ${className}`}>
+      {children}
+    </Joined>
+  )
 }
 
-/** The playhead's seconds as the readout writes them: to the hundredth, with noughts ahead of them up to `figures`. */
-const readoutOf = (sec: number, figures = 5) => sec.toFixed(2).padStart(figures, '0')
+/**
+ * Keep, what it keeps, and the long listen. Each goes behind More on its own, so each is a cell of the
+ * row; that Keep and its picker are one control is drawn under the pointer (`look/top.css`).
+ */
+function Keeping({ menu, longListen, children }: { menu: boolean; longListen: ReactNode; children: ReactNode }) {
+  return menu ? (
+    <BarGroup low bare name="Keep" className="al-transport__loose">
+      {children}
+      {longListen}
+    </BarGroup>
+  ) : (
+    <div className="contents" role="group" aria-label="Keep">
+      <div className="contents al-quiet-group">{children}</div>
+      {longListen}
+    </div>
+  )
+}
+
+const readoutOf = (sec: number) => clockText(sec, 2)
+
+/** Writes over what an element says without making a new text node of it, and only what has changed. */
+function write(el: HTMLElement, text: string): void {
+  const node = el.firstChild
+  if (!node) el.textContent = text
+  else if (node.nodeValue !== text) node.nodeValue = text
+}
 
 /**
- * The playhead's seconds in the readout. They change with every hundredth
- * while the transport plays, so they are written to the page as the playhead
- * moves, with no render, into a cell that is as wide as its figures and is
- * laid out and painted by itself: counting on lays out nothing else in the bar.
- * `figures` is how many the end of the loop is written with: the seconds are
- * that wide from the start, so the cells after the readout stay where they are
- * as the playhead passes 100 seconds.
+ * The time, large: `read` says where the playhead is as two parts, what is read at a glance and the
+ * finest figures after it, which are quieter. It changes with every hundredth while the transport plays,
+ * so it is written to the page as the playhead moves, with no render, into a cell that is as wide as its
+ * figures (`widest`) and is laid out by itself: counting on lays out nothing else in the bar, and the
+ * first part is written only when it has moved on.
  */
-function PlayheadSeconds({ playhead, figures: width }: { playhead: PlayheadStore; figures: number }) {
+function Ticking({
+  playhead,
+  read,
+  widest,
+  testId,
+}: {
+  playhead: PlayheadStore
+  read: (sec: number) => readonly [string, string]
+  /** The most the cell ever says, with a nought for each figure: every figure of the bar's type is as wide as one. */
+  widest: string
+  testId?: string
+}) {
   const cellRef = useRef<HTMLSpanElement>(null)
-  const figuresRef = useRef<HTMLSpanElement>(null)
+  const wholeRef = useRef<HTMLSpanElement>(null)
+  const restRef = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const cell = cellRef.current
-    const figures = figuresRef.current
-    if (!cell || !figures) return
-    let shown = ''
+    const whole = wholeRef.current
+    const rest = restRef.current
+    if (!cell || !whole || !rest) return
+    let room = widest.length
+    cell.dataset.figures = widest
     const move = () => {
-      const next = readoutOf(playhead.get(), width)
-      if (next === shown) return
-      // The cell is as wide as this many figures: every figure of the bar's type is as wide as a nought.
-      if (next.length !== shown.length) cell.dataset.figures = next.replace(/\d/g, '0')
-      shown = next
-      // The same text node, with new figures in it.
-      if (figures.firstChild) figures.firstChild.nodeValue = next
-      else figures.textContent = next
+      const [first, last] = read(playhead.get())
+      // A playhead past what the cell was made for: a figure more, and the cell with it.
+      if (first.length + last.length > room) {
+        room = first.length + last.length
+        cell.dataset.figures = `${first}${last}`.replace(/\d/g, '0')
+      }
+      write(whole, first)
+      write(rest, last)
     }
     move()
     return playhead.subscribe(move)
-  }, [playhead, width])
+  }, [playhead, read, widest])
   return (
-    <span ref={cellRef} className="al-ticking text-al-control-value">
-      <span ref={figuresRef} />
+    <span ref={cellRef} className="al-ticking al-time__now" data-testid={testId}>
+      <span>
+        <span ref={wholeRef} />
+        <span ref={restRef} className="al-time__rest" />
+      </span>
     </span>
   )
+}
+
+/** The playhead as minutes and seconds, in a cell as wide as the end of the loop is written. */
+function PlayheadClock({ playhead, loopSec }: { playhead: PlayheadStore; loopSec: number }) {
+  return <Ticking playhead={playhead} read={clockParts} widest={readoutOf(loopSec).replace(/\d/g, '0')} />
+}
+
+function clockParts(sec: number): readonly [string, string] {
+  const text = readoutOf(sec)
+  return [text.slice(0, -3), text.slice(-3)]
 }
 
 /** How fine a place the playhead is kept to after it is put somewhere, in seconds (`use-clip-transport.ts`). */
 const PLAYHEAD_GRAIN_SEC = 0.01
 
-/**
- * The playhead as bar, beat and sixteenth, for a piece read by tempo: written
- * to the page as the playhead moves, as the seconds are, into a cell as wide
- * as the last place of the piece is written.
- */
 function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadStore; bpm: number; bars: number; signature: TimeSignature }) {
-  const figuresRef = useRef<HTMLSpanElement>(null)
   const { beats, unit } = signature
-  // The widest the place is ever written: the last sixteenth of the last bar.
-  const widest = `${bars}.${beats}.4`.replace(/\d/g, '0')
-  useLayoutEffect(() => {
-    const figures = figuresRef.current
-    if (!figures) return
-    const beatSec = beatSecAt(bpm)
-    let shown = ''
-    const move = () => {
+  const read = useCallback(
+    (sec: number): readonly [string, string] => {
+      const beatSec = beatSecAt(bpm)
       // The playhead is kept to a hundredth of a second, which at most tempos is no whole part of a beat: half
       // of that is added, so a playhead put on a line reads as on it and not as a sixteenth before.
       // Never past the last sixteenth of the piece: there is no bar after its last.
-      const at = Math.min(playhead.get() + PLAYHEAD_GRAIN_SEC / 2, Math.max(0, bars * barBeatsOf({ beats, unit }) * beatSec - 1e-6))
-      const next = barPlaceLabel(at / beatSec, { beats, unit })
-      if (next === shown) return
-      shown = next
-      if (figures.firstChild) figures.firstChild.nodeValue = next
-      else figures.textContent = next
-    }
-    move()
-    return playhead.subscribe(move)
-  }, [playhead, bpm, bars, beats, unit])
-  return (
-    <span className="al-ticking text-right text-al-control-value" data-figures={widest} data-testid="playhead-bars">
-      <span ref={figuresRef} className="text-right" />
-    </span>
+      const at = Math.min(sec + PLAYHEAD_GRAIN_SEC / 2, Math.max(0, bars * barBeatsOf({ beats, unit }) * beatSec - 1e-6))
+      const text = barPlaceLabel(at / beatSec, { beats, unit })
+      const cut = text.lastIndexOf('.')
+      return [text.slice(0, cut), text.slice(cut)]
+    },
+    [bpm, bars, beats, unit],
   )
+  // The widest the place is ever written: the last sixteenth of the last bar.
+  return <Ticking playhead={playhead} read={read} widest={`${bars}.${beats}.4`.replace(/\d/g, '0')} testId="playhead-bars" />
 }
 
 const LINK_MENU_INFO =
   'Opens Link\'s menu: whether Play and Stop are shared with the session, whether the master is sent to it as audio, the programs in it, and the way to the rest of Link in the settings.'
-
-/** The mark a row of the menu has while it is on, in a column of its own so the words line up. */
-function MenuTick({ on }: { on: boolean }) {
-  return (
-    <span className="w-3 shrink-0" aria-hidden="true">
-      {on ? '\u2713' : ''}
-    </span>
-  )
-}
 
 /**
  * The arrow beside the Link cell and the menu under it:
@@ -1183,85 +1137,81 @@ function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefin
       lit={on}
       disabled={menu === undefined}
       name="Ableton Link"
-      width={220}
+      width={260}
       testId="transport-link-menu"
       cellProps={{ 'aria-label': 'Link menu' }}
       info={infoProps('Link menu', LINK_MENU_INFO)}
     >
       {menu && (
-        <>
-          <button
-            type="button"
-            onClick={() => menu.onStartStopSyncChange(!menu.startStopSync)}
-            aria-pressed={menu.startStopSync}
-            className="al-tab w-full gap-1"
-            title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
-            data-testid="link-menu-start-stop"
-            data-autofocus
-            {...infoProps(
-              'Link Start Stop Sync',
-              infoText(
-                'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
-                !on && 'It takes effect once Link is on: the Link cell beside the arrow.',
-              ),
-            )}
-          >
-            <MenuTick on={menu.startStopSync} />
-            Link Start Stop Sync
-          </button>
-          <button
-            type="button"
-            onClick={() => menu.onAudioChange(menu.audio === 'off')}
-            aria-pressed={audioOn}
-            className="al-tab w-full gap-1"
-            title={
-              menu.audioError ??
-              `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${on ? '' : ' It sends once Link is on.'}`
-            }
-            data-testid="link-menu-audio"
-            data-audio={menu.audio}
-            {...infoProps(
-              'Link Audio',
-              infoText(
-                'The master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
-                menu.audioError !== null && `It is not sending: ${menu.audioError}`,
-                !on && 'It sends once Link is on: the Link cell beside the arrow.',
-              ),
-            )}
-          >
-            <MenuTick on={audioOn} />
-            Link Audio
-            {audioStands !== '' && <span className="ml-auto text-al-dim">{audioStands}</span>}
-          </button>
-          {peers.map((peer) => (
-            <p
-              key={peer.name}
-              className="flex h-5 items-center gap-1 border-b border-al-border px-1.5 text-al-text"
-              data-testid="link-menu-peer"
+        <PanelMenu>
+          <li>
+            <PanelLine
+              onClick={() => menu.onStartStopSyncChange(!menu.startStopSync)}
+              tick={menu.startStopSync}
+              aria-pressed={menu.startStopSync}
+              title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
+              data-testid="link-menu-start-stop"
+              data-autofocus
+              {...infoProps(
+                'Link Start Stop Sync',
+                infoText(
+                  'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+                  !on && 'It takes effect once Link is on: the Link cell beside the arrow.',
+                ),
+              )}
             >
-              <MenuTick on={false} />
-              <span className="min-w-0 truncate">{peer.name}</span>
-              <span className="ml-auto shrink-0 pl-1.5 text-al-dim">{peer.stands}</span>
-            </p>
+              Link Start Stop Sync
+            </PanelLine>
+          </li>
+          <li>
+            <PanelLine
+              onClick={() => menu.onAudioChange(menu.audio === 'off')}
+              tick={audioOn}
+              aside={audioStands === '' ? undefined : audioStands}
+              aria-pressed={audioOn}
+              title={
+                menu.audioError ??
+                `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${on ? '' : ' It sends once Link is on.'}`
+              }
+              data-testid="link-menu-audio"
+              data-audio={menu.audio}
+              {...infoProps(
+                'Link Audio',
+                infoText(
+                  'The master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
+                  menu.audioError !== null && `It is not sending: ${menu.audioError}`,
+                  !on && 'It sends once Link is on: the Link cell beside the arrow.',
+                ),
+              )}
+            >
+              Link Audio
+            </PanelLine>
+          </li>
+          {peers.map((peer) => (
+            <li key={peer.name} className="al-panel__line" data-testid="link-menu-peer">
+              <PanelTick on={false} />
+              <span className="al-panel__words">{peer.name}</span>
+              <span className="al-panel__aside">{peer.stands}</span>
+            </li>
           ))}
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false)
-              menu.onConfigure()
-            }}
-            className="al-tab w-full gap-1"
-            title="Opens the settings at Link, where the rest of it is"
-            data-testid="link-menu-configure"
-            {...infoProps(
-              'Configure Link',
-              'Opens the settings at their Link section, where the rest of Link is: its two switches again, and where audio from the session comes in.',
-            )}
-          >
-            <MenuTick on={false} />
-            Configure Link…
-          </button>
-        </>
+          <li className="al-panel__apart">
+            <PanelLine
+              onClick={() => {
+                setOpen(false)
+                menu.onConfigure()
+              }}
+              tick={false}
+              title="Opens the settings at Link, where the rest of it is"
+              data-testid="link-menu-configure"
+              {...infoProps(
+                'Configure Link',
+                'Opens the settings at their Link section, where the rest of Link is: its two switches again, and where audio from the session comes in.',
+              )}
+            >
+              Configure Link…
+            </PanelLine>
+          </li>
+        </PanelMenu>
       )}
     </HeaderPanel>
   )

@@ -7,7 +7,7 @@ import type { WorkstationPanes } from './use-workstation-panes'
  * The channel the device strip shows, which the browser's chains load onto,
  * and the page's own way of bringing one up from anywhere else: a stroke
  * double-clicked, an effect added, an agent's show_channel, the record
- * note's Show Input.
+ * note's Show Mic.
  */
 export interface ShownChannel {
   channel: DeviceChannel
@@ -24,7 +24,7 @@ export interface ShownChannel {
    * What the door of a mixer strip does, from anywhere else on the page.
    */
   showChain: (channel: DeviceChannel) => void
-  /** The Input tab, brought up like any chain: where the device is picked and a refusal is spelled out. */
+  /** The Mic tab, brought up like any chain: where the device is picked and a refusal is spelled out. */
   showInput: () => void
   /**
    * The chain of the sound in hand, brought up for what a double-click on a stroke or on a sample looks for
@@ -49,7 +49,7 @@ export function useShownChannel({ setStripView, setBarOpen, setRandomizeOpen }: 
     [setStripView, setBarOpen],
   )
 
-  // As any chain is brought up: on a folded bar, or behind the Plug-ins tab, the Input tab would not be in front of anything.
+  // As any chain is brought up: on a folded bar, or behind the Plug-ins tab, the Mic tab would not be in front of anything.
   const showInput = useCallback(() => showChain('input'), [showChain])
 
   const showSettings = useCallback(() => {

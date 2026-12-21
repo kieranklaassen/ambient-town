@@ -2,11 +2,12 @@
 
 import { useRef } from 'react'
 
-import { Group, infoProps, Knob } from '@kieranklaassen/live-mix/react'
+import { deviceSkin, Group, infoProps, Knob } from '@kieranklaassen/live-mix/react'
 import { PEDAL_FIRST_SIZE, PEDAL_LEAST_SIZE, PEDAL_MOST_SIZE, PEDAL_MOST_TURN, VISUAL_PEDALS_MAX } from '@kieranklaassen/live-mix/visuals'
 
-import { FooterNote, FooterTitle, LOADED_ROW, useListKeys } from './browser-list'
+import { EmptyList, FooterNote, FooterTitle, useListKeys } from './browser-list'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
+import { PlateMark } from './plate-mark'
 import { keysButSpace } from './visual-list-keys'
 import { pedalLabel, shareOfPicture, type LaidPedal, type PedalDevice } from './visual-pedals'
 import { PEDALS_FULL_NOTE, type VisualsControl } from './visuals-control'
@@ -50,14 +51,15 @@ function PickedPedal({ control, laid }: { control: VisualsControl; laid: LaidPed
   const move = control.movePedal
   return (
     <div
-      className="flex min-h-0 flex-col overflow-y-auto border-t border-al-rule bg-al-panel"
+      className="al-vpicked"
+      data-shares=""
       data-testid="pedal-knobs"
       {...infoProps('Picked pedal', 'The pedal picked in the list or on the picture: where it lies, how large it is and how far it is turned, and taking it off the picture.')}
     >
       <FooterTitle name={effect.name} meta={effect.where} />
       <FooterNote>On the picture. Drag it there to move it. Its own knobs are turned in the bottom bar.</FooterNote>
-      <Group name="Place" className="shrink-0 border-b border-al-line px-1.5 py-1">
-        <div className="grid grid-cols-4 gap-x-1.5">
+      <Group name="Place" className="al-vplace">
+        <div className="al-vplace__knobs">
           <PedalKnob
             control={control}
             name="Across"
@@ -108,15 +110,15 @@ function PickedPedal({ control, laid }: { control: VisualsControl; laid: LaidPed
           />
         </div>
       </Group>
-      <div className="al-bar flex h-5 shrink-0">
+      <div className="al-list-foot__own">
         <button
           type="button"
           onClick={() => control.liftPedal(pedal.device)}
-          className="al-cell min-w-0 flex-1 border-r-0 hover:text-al-danger"
+          className="al-cell al-takes-away"
           data-testid="pedal-lift"
           {...infoProps('Take off', 'Takes this pedal off the picture. The effect stays on its channel as it is, and undo lays the pedal back.')}
         >
-          <span className="truncate">Take off</span>
+          Take off
         </button>
       </div>
     </div>
@@ -157,24 +159,22 @@ export default function PedalsPart({ control }: { control: VisualsControl }) {
         {...listKeys.props}
         onKeyDown={keysButSpace(listKeys.props.onKeyDown)}
         aria-label="The effects of the piece: a press lays one on the picture"
-        className="al-list relative min-h-10 flex-1 overflow-y-auto bg-al-sunken"
+        className="al-list"
         data-testid="pedal-list"
         {...infoProps(
           'Effects of the piece',
-          `Every effect the piece has, with the channel it is on. A press lays one on the picture as a pedal; one marked with a dot lies there already, and a press picks it for its place, its size and its turn. Up to ${VISUAL_PEDALS_MAX} lie on a picture.`,
+          `Every effect the piece has, with the channel it is on. A press lays one on the picture as a pedal; one that says so lies there already, and a press picks it for its place, its size and its turn. Up to ${VISUAL_PEDALS_MAX} lie on a picture.`,
         )}
       >
         {effects.length === 0 ? (
-          <p
-            className="px-1.5 py-1 text-[10px] leading-4 text-al-muted"
-            data-testid="pedal-none"
-            {...infoProps(
-              'No effects',
-              'Nothing to lay on the picture yet. An effect on any channel (the Keys, a sound, the Mic or the Master) can lie on the picture as a pedal: add one in the bottom bar, with the audio started, and it is listed here. A station that follows another plays nothing itself, so it lists and draws none.',
-            )}
-          >
-            No effects to lay yet. Add one to a channel in the bottom bar and it is listed here.
-          </p>
+          <EmptyList
+            testId="pedal-none"
+            says="No effects to lay yet. Add one to a channel in the bottom bar and it is listed here."
+            title="No effects"
+            info={
+              'Nothing to lay on the picture yet. An effect on any channel (the Keys, a sound, the Mic or the Master) can lie on the picture as a pedal: add one in the bottom bar, with the audio started, and it is listed here. A station that follows another plays nothing itself, so it lists and draws none.'
+            }
+          />
         ) : (
           <ul role="list">
             {effects.map((effect) => {
@@ -183,14 +183,14 @@ export default function PedalsPart({ control }: { control: VisualsControl }) {
               const label = pedalLabel(effect)
               const cannot = !on && full
               return (
-                <li key={effect.id} aria-current={here ? 'true' : undefined} className="flex h-5 items-stretch border-b border-al-line text-[11px]">
+                <li key={effect.id} aria-current={here ? 'true' : undefined} className={`al-row ${here ? 'al-row--chosen' : ''}`}>
                   <button
                     type="button"
                     onClick={() => press(effect)}
                     aria-pressed={on}
                     aria-disabled={cannot || undefined}
                     aria-label={`${label}${on ? ', on the picture' : ''}`}
-                    className={`flex min-w-0 flex-1 items-center gap-x-1.5 px-1.5 text-left text-al-text ${here ? LOADED_ROW : 'hover:bg-al-raised'} ${cannot ? 'opacity-60' : ''}`}
+                    className="al-row__text"
                     data-testid="pedal-row"
                     data-row-key={effect.id}
                     data-on={on ? '' : undefined}
@@ -205,12 +205,12 @@ export default function PedalsPart({ control }: { control: VisualsControl }) {
                           : 'Lays this effect on the picture as a pedal: its own plate, with its knobs where they stand, on the next free spot. Drag it on the picture to move it.',
                     )}
                   >
-                    <span className="w-3 shrink-0 text-center text-[9px] text-al-accent" aria-hidden="true">
-                      {on ? '●' : ''}
+                    <PlateMark skin={deviceSkin(effect.device)} shape="effect" className="al-row__glyph" />
+                    <span className="al-row__line">
+                      <span className="al-row__name al-list__name">{effect.name}</span>
+                      {on && <span className="al-row__where">on the picture</span>}
+                      <span className="al-list__aside al-row__detail">{effect.where}</span>
                     </span>
-                    <span className="al-list__name max-w-[70%] shrink-0 truncate">{effect.name}</span>
-                    <span className="min-w-0 flex-1" />
-                    <span className={`al-list__aside min-w-0 truncate text-[9px] ${here ? 'text-al-muted' : 'text-al-dim'}`}>{effect.where}</span>
                   </button>
                 </li>
               )

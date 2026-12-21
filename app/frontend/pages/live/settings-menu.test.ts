@@ -5,28 +5,29 @@ import { panelFit, panelFocusStep, panelPlace, sectionStep, settingsSections } f
 describe('panelPlace', () => {
   it('hangs the panel under the cell with their right edges together', () => {
     // The Settings cell is the header's last: 60 px wide, one 20 px row high.
-    expect(panelPlace({ bottom: 20, right: 1440 }, 1440)).toEqual({ top: 20, right: 0 })
+    // Eight pixels stay between a panel and the window's edge.
+    expect(panelPlace({ bottom: 20, right: 1440 }, 1440)).toEqual({ top: 20, right: 8 })
     expect(panelPlace({ bottom: 20, right: 1380 }, 1440)).toEqual({ top: 20, right: 60 })
   })
 
   it('stays on screen when the cell is cut off by a narrow window', () => {
-    expect(panelPlace({ bottom: 20, right: 1300 }, 1280)).toEqual({ top: 20, right: 0 })
+    expect(panelPlace({ bottom: 20, right: 1300 }, 1280)).toEqual({ top: 20, right: 8 })
     expect(panelPlace({ bottom: -5, right: 100 }, 1280).top).toBe(0)
   })
 
   it('does not start left of the screen under a cell at the left of a phone\'s menu', () => {
-    // A 180 px panel under a cell that ends 60 px in: its left edge is the screen's.
-    expect(panelPlace({ bottom: 40, right: 60 }, 393, 180)).toEqual({ top: 40, right: 213 })
+    // A 180 px panel under a cell that ends 60 px in: its left edge is 8 px off the screen's.
+    expect(panelPlace({ bottom: 40, right: 60 }, 393, 180)).toEqual({ top: 40, right: 205 })
     // Under a cell far enough in, it still hangs from the cell's right edge.
     expect(panelPlace({ bottom: 40, right: 300 }, 393, 180)).toEqual({ top: 40, right: 93 })
-    // A panel wider than the screen starts at its right edge and is cut to it by panelFit.
-    expect(panelPlace({ bottom: 40, right: 60 }, 160, 180)).toEqual({ top: 40, right: 0 })
+    // A panel wider than the screen starts beside its right edge and is cut to it by panelFit.
+    expect(panelPlace({ bottom: 40, right: 60 }, 160, 180)).toEqual({ top: 40, right: 8 })
   })
 })
 
 describe('panelFit', () => {
-  it('keeps a panel inside the screen under the bar, and scrolls what does not fit', () => {
-    expect(panelFit(20)).toEqual({ maxHeight: 'calc(100dvh - 20px)', maxWidth: '100vw', overflowY: 'auto' })
+  it('keeps a panel 8 px inside the screen under the bar, and scrolls what does not fit', () => {
+    expect(panelFit(20)).toEqual({ maxHeight: 'calc(100dvh - 28px)', maxWidth: 'calc(100vw - 16px)', overflowY: 'auto' })
   })
 })
 

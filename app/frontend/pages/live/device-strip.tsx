@@ -22,7 +22,7 @@ import LiveInputControls, { type LiveInputPanelProps } from './live-input-contro
 import SecondInputControls from './second-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
-import MixView, { MixSide, type MixProps } from './mixer'
+import MixView, { MixActs, soundsOf, soundsText, type MixChannel, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
 import NotesBlock, { type NoteMakerTools } from './notes-block'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
@@ -69,27 +69,32 @@ export const PLUGINS_TAB = { id: 'plugins', label: 'Plug-ins' } as const
 
 export type DeviceChannel = (typeof DEVICE_CHANNELS)[number]['id']
 
-/** What the info view says about the row that names the chain: whose it is, and how to show another. */
-const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; text: string }> = {
+/** What the info view says about the list of channels over a chain: whose the chain is, and how to show another. */
+const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; text: string; list: string }> = {
   instrument: {
     title: 'Keys chain',
-    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects. Under this row is its strip from the Mix. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects.',
+    list: 'The list opens the chain of another channel.',
   },
   sound: {
     title: 'Sound chain',
-    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush. Under this row is its strip from the Mix. The list opens the chain of another sound or channel.',
+    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush.',
+    list: 'The list opens the chain of another sound or channel.',
   },
   input: {
     title: 'Mic chain',
-    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer. Under this row is its strip from the Mix. The list opens the chain of another channel.',
+    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer.',
+    list: 'The list opens the chain of another channel.',
   },
   master: {
     title: 'Master chain',
-    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers. Under this row is its strip from the Mix. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers.',
+    list: 'The list opens the chain of another channel.',
   },
   plugins: {
     title: 'Plug-ins',
-    text: 'Not a channel: the VST3 and Audio Unit plug-ins the desktop app found, which the instrument list and every Add effect list offer. The list opens the chain of a channel.',
+    text: 'Not a channel: the VST3 and Audio Unit plug-ins the desktop app found, which the instrument list and every Add effect list offer.',
+    list: 'The list opens the chain of a channel.',
   },
 }
 
@@ -111,6 +116,9 @@ export interface ActiveSound {
   /** Brush colour index, once the sound has one. */
   colour: number | null
 }
+
+/** The colour of a sound's strokes, as a value of CSS, once it has one. */
+const hueOf = (sound: ActiveSound): string | undefined => (sound.colour ? `var(--lm-brush-${sound.colour})` : undefined)
 
 interface DeviceStripProps {
   enabled: boolean
@@ -161,6 +169,8 @@ interface DeviceStripProps {
   /** Hearing an effect on one of its own presets before it is loaded, from the effect's preset list. */
   effectPreview?: EffectPreview | null
   sound: ActiveSound | null
+  /** What kind of sound that is, where it is known: its tab wears the sign of it. */
+  soundKind?: MixChannel['kind']
   /**
    * The Sound channel is showing a sound that has no track yet (a brush not
    * painted with so far): give it one, so effects can be set up first.
@@ -199,11 +209,11 @@ interface DeviceStripProps {
   samples?: SoundPickSamples
   /** The desktop app's plug-in host; with it the strip gains a Plug-ins tab. */
   plugins?: PluginsProps | null
-  /** The strip's height in cells of the shell's module, title row included. */
+  /** How high the view under the tabs is, in cells of the shell's module: the row of tabs is not counted. */
   rows: number
   /**
-   * Whether the bar is open. Folded, it is one row that names what it holds
-   * and opens it again; everything in it stays as it is and goes on playing.
+   * Whether the bar is open. Folded, the row of its tabs is all there is of it, and a tab
+   * opens it there; everything in it stays as it is and goes on playing.
    * Left out, the bar is open and has no way to fold.
    */
   open?: boolean
@@ -220,9 +230,7 @@ interface DeviceStripProps {
    */
   mixShown?: boolean
   /**
-   * A narrow shell: what stands at the left of the bar (where you are, the
-   * way back, the mix's counts) lies across its first row, and the strips or
-   * the chain have the whole width under it. A chain's own strip is left to the Mix.
+   * A narrow shell: a chain has the whole width, and its own strip is left to the Mix.
    */
   narrow?: boolean
   className?: string
@@ -235,14 +243,6 @@ interface DeviceStripProps {
 /** A connected Push plays through its own script: its ports leave the MIDI picker. */
 const isPushPort = (name: string): boolean => parsePushPortName(name) !== null
 
-/** The first row of the left column: the bar's title in the Mix, the channel the chain belongs to in a chain. */
-const SWITCH_ROWS = 1
-/** A strip on its side: pan, mute and solo, its tools, the level and the meter (the Master: two readings). */
-const SIDE_ROWS = 5
-/** Whose chain a sound's is, said under its strip: three lines of a name that wraps. */
-const SOUND_NOTE_ROWS = 3
-/** From this many rows the strip at a chain's left stands its fader up, as in the Mix: the Master's, with the most rows over it, keeps four for the well. */
-const UPRIGHT_SIDE_ROWS = 13
 /**
  * From this many rows of chain the Live input block stands in its tall form, two columns that fit a phone's width.
  * Under it the block lies low in three: the tall form is not whole in fewer rows. The CSS turns at the same height
@@ -251,20 +251,26 @@ const UPRIGHT_SIDE_ROWS = 13
 export const TALL_INPUT_ROWS = 15
 /** How wide the Live input block is standing tall, as on a phone, and lying low, where its three columns need the room. */
 const TALL_INPUT_PX = 380
-const LOW_INPUT_PX = 480
+const LOW_INPUT_PX = 572
+/** The Second input beside it: one column standing tall, two lying low. */
+const TALL_SECOND_PX = 300
+const LOW_SECOND_PX = 420
 /**
  * The page width under which Record gives way to its narrow form, so that the chain of the live input fits the bar
- * with the browser open: the places, the strip, the input, Record, the Add effect place and Out, at 1440 wide and
+ * with the browser open: the strip, the input, Record, the Add effect place and Out, at 1440 wide and
  * up. Lying low the input is wider, and Record gives way sooner.
  */
-const RECORD_TIGHT_UNDER = { tall: 1480, low: 1576 } as const
+const RECORD_TIGHT_UNDER = { tall: 1360, low: 1552 } as const
 
 /**
- * From this many rows of chain Randomize stands its knobs two by two, with Again and Sounds each on a line under
- * them, and is about half as wide. Under it the block has its four across: in thirteen rows the square form has
- * nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
+ * From this many rows of chain Randomize stands its four amounts in one column, with Vary again and how often it
+ * sounds each on a line under them, and is about half as wide. Under it they stand two by two: in thirteen rows the
+ * square form has nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
  */
 export const SQUARE_RANDOMIZE_ROWS = 14
+
+/** Under this many rows of view the head of a block is a lower one: what is under it needs the height more. */
+const LOW_VIEW_ROWS = 12
 
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
@@ -399,6 +405,7 @@ export default function DeviceStrip({
   presetPreview = null,
   effectPreview = null,
   sound,
+  soundKind = null,
   onSoundNeeded,
   randomize,
   channel: shownChannel,
@@ -452,17 +459,10 @@ export default function DeviceStrip({
     setOwnView(next)
     onViewChange?.(next)
   }
-  // Across the top the side takes a row from what is under it.
-  const bodyRows = narrow ? rows - SWITCH_ROWS : rows
   // Upright plates are drawn no wider than lets the whole chain stand in the bar.
-  useChainFit(chainBar, view === 'chain' && standsUpright(bodyRows))
+  useChainFit(chainBar, view === 'chain' && standsUpright(rows))
   // No scroll bar is drawn in a chain: the wheel moves one wider than its bar, and its cut end fades.
   useChainReach(chainBar)
-  const foldClass = `border-b border-l border-r-0 border-al-border ${narrow ? 'order-last' : ''}`
-  // The rows left under the channel's name and its strip, for the sound's note.
-  // Where the strip's fader stands the room under the strip is the fader's: the note has none.
-  const sideUpright = !narrow && rows >= UPRIGHT_SIDE_ROWS && shown !== PLUGINS_TAB.id
-  const spareRows = sideUpright ? 0 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
   // What the chain draws; nothing while the mix shows in its place.
   const open = view === 'chain' ? shown : null
   const keys = open === 'instrument'
@@ -545,32 +545,37 @@ export default function DeviceStrip({
       setView('chain')
     },
   }
-  // The four places at the bar's left edge: the one that shows is lit, and a press on another goes there.
-  const place: BarPlace | null =
-    view === 'mix' ? 'mix' : shown === 'sound' || shown === 'instrument' || shown === 'input' ? shown : null
-  const sounds = mix.channels.length
+  const place: BarPlace = view === 'mix' ? 'mix' : shown
+  const sounds = soundsOf(mix.channels)
+  const showPlugins = () => {
+    show(PLUGINS_TAB.id)
+    setView('chain')
+  }
   const places = (
     <BarPlaces
       here={place}
+      folded={!barOpen}
       notes={{
-        mix: sounds === 0 ? 'No sounds yet' : sounds === 1 ? '1 sound' : `${sounds} sounds`,
+        mix: sounds === 0 ? 'No sounds yet' : soundsText(sounds),
         // With none in hand a press shows the sounds of the piece to pick from, so none is named here.
         sound: sound?.name ?? (mix.channels.length > 0 ? 'None picked' : 'None yet'),
         instrument: instrumentName,
         input: inputPlaceNote(liveInput.input.enabled, record?.running ?? []),
+        plugins: String(pluginCount),
       }}
       atWork={(record?.running.length ?? 0) > 0}
-      levels={{ sound: levels.sound, instrument: levels.instrument, input: levels.input }}
-      sound={sound?.name}
+      levels={levels}
+      sound={sound && { name: sound.name, hue: hueOf(sound) ?? null, kind: soundKind }}
       onShow={(next) => {
-        if (next === 'mix') return setView('mix')
-        show(next)
-        setView('chain')
+        if (next === 'mix') setView('mix')
+        else {
+          show(next)
+          setView('chain')
+        }
+        if (!barOpen) onOpenChange?.(true)
       }}
-      across={narrow}
     />
   )
-  // The channel whose chain shows, as the picker in the side's first row names it.
   const here = shown === 'sound' && sound ? soundKey(sound.sampleId) : shown
   const pick = (value: string) => {
     if (value.startsWith(SOUND_KEY)) {
@@ -585,8 +590,10 @@ export default function DeviceStrip({
     if (scrolledChain.current !== null && chainBar.current) chainBar.current.scrollLeft = 0
     scrolledChain.current = here
   }, [view, here])
-  const tallInput = bodyRows >= TALL_INPUT_ROWS
-  const squareRandomize = bodyRows >= SQUARE_RANDOMIZE_ROWS
+  // A sound with nothing on the field has no strip in the Mix, and so none beside its chain.
+  const hasStrip = shown !== 'sound' || mix.channels.some((entry) => entry.sampleId === sound?.sampleId)
+  const tallInput = rows >= TALL_INPUT_ROWS
+  const squareRandomize = rows >= SQUARE_RANDOMIZE_ROWS
   const out = (id: DeviceChannel) => {
     const { label } = DEVICE_CHANNELS.find((entry) => entry.id === id)!
     return (
@@ -612,320 +619,256 @@ export default function DeviceStrip({
       {...infoProps(
         'Bottom bar',
         view === 'mix'
-          ? 'In the Mix now, where the bar starts: every channel as a mixer strip. The four places at the left edge go to the chain of the sound in hand, of the Keys or of the Mic, and Chain at the foot of a strip goes into that channel\'s.'
-          : `In the chain of ${shownLabel} now: one channel from left to right, from where its sound starts to where it goes, with its strip from the Mix at the left. Mix, the first of the four places at the left edge, goes back to every channel.`,
+          ? 'In the Mix, where the bar starts: every channel as a mixer strip. The tabs over it go to the chain of the sound in hand, of the Keys or of the Mic, and the arrow at the foot of a strip goes into that channel\'s.'
+          : `In the chain of ${shownLabel}: one channel from left to right, from where its sound starts to where it goes, with its strip from the Mix at the left. Mix, the first tab, goes back to every channel.`,
       )}
     >
       {children}
-      {!barOpen && (
-        <div className="al-bar flex h-5 items-stretch" data-testid="device-folded">
-          <button
-            type="button"
-            onClick={() => onOpenChange?.(true)}
-            title="Open the bottom bar"
-            className="al-door min-w-0 flex-1 border-b-0"
-            data-testid="bar-open"
-            {...infoProps(
-              'Bottom bar',
-              view === 'mix'
-                ? 'The bottom bar, folded to this row to leave the field the room. A press opens it on the Mix: every channel as a strip.'
-                : `The bottom bar, folded to this row to leave the field the room. A press opens it on the chain of ${shownLabel}.`,
-            )}
-          >
-            <span className="min-w-0 flex-1 truncate">{view === 'mix' ? 'Mix' : `${shownLabel} chain`}</span>
-          </button>
-          {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="border-l border-r-0" />}
-        </div>
-      )}
       {/* The peak each channel has reached is kept whether the Mix shows or not. */}
       <PeakWatch sounds={mix.channels} keys={levels.instrument} mic={levels.input} master={levels.master} />
-      {/* Folded, the body stays mounted under the row: the note sources and the chain go on playing. */}
-      <div
-        id="device-body"
-        className={barOpen ? `flex h-full min-h-0 ${narrow ? 'flex-col' : ''}` : 'hidden'}
-        hidden={!barOpen}
-      >
-        {!narrow && places}
-        <div
-          className={
-            narrow
-              ? 'al-bar al-bar-side flex h-5 shrink-0 items-stretch'
-              : 'al-mix-side flex w-[120px] shrink-0 flex-col border-r border-al-border'
-          }
-          data-testid="strip-side"
-        >
-          {view === 'mix' ? (
-            <>
-              <div className={narrow ? 'contents' : 'flex h-5 shrink-0 items-stretch'}>
-                {narrow ? (
-                  places
-                ) : (
-                  <h2
-                    className="al-here al-here--head min-w-0 flex-1"
-                    data-testid="strip-view-title"
-                    {...infoProps(
-                      'Mix',
-                      'Where the bottom bar starts: every channel as a mixer strip, side by side. Chain, at the foot of a strip, goes into the chain of that channel, and Mix, the first of the four places at the left edge, comes back here.',
-                    )}
-                  >
-                    Mix
-                  </h2>
-                )}
-                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
-              </div>
-              {plugins && (
-                <button
-                  type="button"
-                  title="Open the list of plug-ins the desktop app found"
-                  onClick={() => {
-                    show(PLUGINS_TAB.id)
-                    setView('chain')
-                  }}
-                  className={narrow ? 'al-door flex-[0_0_100px] border-l' : 'al-door'}
-                  data-testid="mix-open-plugins"
-                  {...infoProps(
-                    'Plug-ins',
-                    'Opens the list of VST3 and Audio Unit plug-ins the desktop app found on this computer, with the scan and the buffer choice. The number is how many it found. Mix, at the left edge, comes back here.',
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate">{PLUGINS_TAB.label}</span>
-                  <span className="al-strip__count">{pluginCount}</span>
-                  <span aria-hidden="true" className="al-arrow" />
-                </button>
-              )}
-              <MixSide live={live} channels={mix.channels} rows={rows - SWITCH_ROWS - (plugins ? 1 : 0)} across={narrow} />
-            </>
-          ) : (
-            <>
-              <div className={narrow ? 'contents' : 'flex h-5 shrink-0 items-stretch'}>
-                {narrow && places}
-                <label
-                  className={narrow ? 'al-here flex-[1_1_0]' : 'al-here min-w-0 flex-1'}
-                  // A long name is cut by the cell: the whole of it is here.
+      <div className="al-bar-frame">
+        <div className="al-bar-tabs" data-testid="bar-tabs" data-folded={barOpen ? undefined : ''}>
+          {places}
+          <div className="al-bar-tabs__end">
+            {barOpen && view === 'chain' && (
+              <label className="al-bar-tabs__channel">
+                <span className="al-bar-tabs__word">Chain of</span>
+                <select
+                  aria-label="Channel whose chain shows"
+                  // A long name is cut by the field: the whole of it is here.
                   title={`${shownLabel}: the channel whose chain shows`}
+                  value={here}
+                  onChange={(event) => pick(event.target.value)}
+                  className="lm-dropdown"
+                  data-testid="device-channel"
                   {...infoProps(
                     HERE_INFO[shown].title,
-                    // A sound is named whole first: the cell cuts a long name. The strip has no room on a phone: it is in the Mix.
-                    (shown === 'sound' && sound ? `${sound.name}. ` : '') +
-                      (narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix\./, '') : HERE_INFO[shown].text),
+                    [
+                      // A sound is named whole first: the field cuts a long name.
+                      shown === 'sound' && sound && `${sound.name}.`,
+                      HERE_INFO[shown].text,
+                      // The strip has no room on a phone: it is in the Mix.
+                      !narrow && shown !== PLUGINS_TAB.id && 'At the left is its strip from the Mix.',
+                      HERE_INFO[shown].list,
+                    ]
+                      .filter(Boolean)
+                      .join(' '),
                   )}
                 >
-                  {shown === 'sound' && sound?.colour ? (
-                    <span
-                      aria-hidden="true"
-                      className="size-2 shrink-0 rounded-full border border-current"
-                      style={{ background: `var(--lm-brush-${sound.colour})` }}
-                    />
-                  ) : null}
-                  <select
-                    aria-label="Channel whose chain shows"
-                    value={here}
-                    onChange={(event) => pick(event.target.value)}
-                    data-testid="device-channel"
-                  >
-                    {mix.channels.map((entry) => (
-                      <option key={entry.sampleId} value={soundKey(entry.sampleId)}>
-                        {entry.name}
+                  {mix.channels.map((entry) => (
+                    <option key={entry.sampleId} value={soundKey(entry.sampleId)}>
+                      {entry.name}
+                    </option>
+                  ))}
+                  {sound && !mix.channels.some((entry) => entry.sampleId === sound.sampleId) && (
+                    <option value={soundKey(sound.sampleId)}>{sound.name}</option>
+                  )}
+                  {!sound && <option value="sound">{STROKES_LABEL}</option>}
+                  {tabs
+                    .filter((tab) => tab.id !== 'sound')
+                    .map((tab) => (
+                      <option key={tab.id} value={tab.id}>
+                        {tab.label}
                       </option>
                     ))}
-                    {sound && !mix.channels.some((entry) => entry.sampleId === sound.sampleId) && (
-                      <option value={soundKey(sound.sampleId)}>{sound.name}</option>
-                    )}
-                    {!sound && <option value="sound">{STROKES_LABEL}</option>}
-                    {tabs
-                      .filter((tab) => tab.id !== 'sound')
-                      .map((tab) => (
-                        <option key={tab.id} value={tab.id}>
-                          {tab.label}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
-              </div>
-              {!narrow && (
-                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="chain-side">
-                  {shown !== PLUGINS_TAB.id && (
-                    <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null, upright: sideUpright }} />
-                  )}
-                  {shown === 'sound' && sound && spareRows >= SOUND_NOTE_ROWS && (
-                    // The chain starts at the strip's own edge: what it is the chain of is said here, in room nothing else had.
-                    <p
-                      className="al-side-note"
-                      data-testid="device-sound"
-                      {...infoProps(
-                        sound.name,
-                        'The painted sound whose chain this is: that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects to the right, after the stroke\'s own level.',
-                      )}
-                    >
-                      Effects on every stroke of <b>{sound.name}</b>.
-                    </p>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+                </select>
+              </label>
+            )}
+            <MixActs live={live} channels={mix.channels} shows={barOpen && view === 'mix'} />
+            {plugins && barOpen && view === 'mix' && (
+              <button
+                type="button"
+                title="Open the list of plug-ins the desktop app found"
+                onClick={showPlugins}
+                className="al-cell al-bar-tabs__plugins"
+                data-testid="mix-open-plugins"
+                {...infoProps(
+                  'Plug-ins',
+                  'Opens the list of VST3 and Audio Unit plug-ins the desktop app found on this computer, with the scan and the buffer choice. The number is how many it found. Mix, the first tab, comes back here.',
+                )}
+              >
+                {PLUGINS_TAB.label}
+                <span className="al-bar-tabs__count">{pluginCount}</span>
+                <span aria-hidden="true" className="al-arrow" />
+              </button>
+            )}
+            {onOpenChange && <BarFoldCell open={barOpen} onOpenChange={onOpenChange} away={foldsAway} className="al-bar-tabs__fold" />}
+          </div>
         </div>
-        {view === 'mix' && (
-          <MixView {...mixView} />
-        )}
-        {/* The chain stays mounted under the mix: its note sources go on playing. */}
+        {/* Folded, the body stays mounted under the row: the note sources and the chain go on playing. */}
         <div
-          role="region"
-          id="device-chain"
-          aria-label={shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`}
-          ref={chainBar}
-          hidden={view !== 'chain'}
-          className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
-          // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger.
-          style={{ '--lm-rack-rows': knobRows(bodyRows), '--al-plate-zoom': plateZoom(bodyRows) } as CSSProperties}
-          data-testid="device-chain"
-          // The effects stand upright where the bar has the rows for them.
-          data-upright={standsUpright(bodyRows) || undefined}
-          data-channel={shown}
-          // Tab can put the focus on a control the bar's edge cuts, and a browser does not scroll sideways
-          // for one that is partly in view: the next key would turn a knob nobody sees.
-          onFocus={(event) => bringIntoBar(event.currentTarget, event.target)}
-          // Whose chain it is, the sound told from the next: what joins it is told from another chain coming up.
-          data-chain={here}
-          {...infoProps(
-            shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`,
-            shown === PLUGINS_TAB.id
-              ? 'What the plug-in host of the desktop app found: the plug-ins the instrument list and every Add effect list offer.'
-              : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. Notes run as far as the instrument, audio from there on.`,
-          )}
+          id="device-body"
+          className={barOpen ? 'al-bar-view' : 'hidden'}
+          data-low={rows < LOW_VIEW_ROWS ? '' : undefined}
+          // A swipe or a wheel over the bar moves its row of strips or blocks: a fader or a knob that lies in its way is not moved by it.
+          data-pro-wheel="off"
+          hidden={!barOpen}
         >
-          <UprightPlates value={standsUpright(bodyRows)}>
-          {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
-          <SwitchedOffLine what="chain" className="w-60 shrink-0" />
-          {keys && (
-            <>
-              <DeviceFrame
-                title="Play"
-                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
-                className="w-[212px] shrink-0"
-                data-testid="device-play"
-              >
-                <PlayToolsBar
-                  {...play}
-                  from={{
-                    midi: midiInputs > 0,
-                    push: push ? push.status.midi === 'on' : undefined,
-                    open: inputsOpen,
-                    onSetUp: () => setInputsOpen(true),
-                  }}
-                />
-              </DeviceFrame>
-              <ChordsPanel enabled={playable} {...chords} />
-              {notes && <NotesBlock {...notes} instruments={noteInstruments} />}
-              <InstrumentRack
-                live={live}
-                instrumentId={instrumentId}
-                loadingId={instrumentLoadingId}
-                error={instrumentError}
-                made={madeInstrument}
-                onInstrumentChange={onInstrumentChange}
-                // A scan changes what the registry offers; the list is read again.
-                pluginCount={pluginCount}
-                channelLabel={CHANNEL_LABELS.instrument}
-                preview={presetPreview}
-                effectPreview={effectPreview}
-              />
-              {out('instrument')}
-            </>
+          {view === 'chain' && !narrow && shown !== PLUGINS_TAB.id && hasStrip && (
+            <div className="al-chain-side" data-testid="chain-side">
+              <MixView {...mixView} rows={rows} side={{ channel: shown, sampleId: sound?.sampleId ?? null }} />
+            </div>
           )}
-          {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
-          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
-          {open === 'sound' &&
-            (live && sound ? (
-              <SoundChain
-                live={live}
-                sound={sound}
-                onSoundNeeded={onSoundNeeded}
-                randomize={randomize}
-                squareRandomize={squareRandomize}
-                channelLabel={CHANNEL_LABELS.sound}
-                preview={effectPreview}
-                out={out('sound')}
-              />
-            ) : live ? (
-              // No sound in hand: the sounds of the piece to pick from. A card opens a chain as Chain at the foot of a strip in the Mix does.
-              <SoundPick
-                live={live}
-                channels={mix.channels}
-                onOpen={(sampleId) => {
-                  mix.onSelect(sampleId)
-                  mixView.onOpenChain('sound')
-                }}
-                samples={samples}
-              />
-            ) : (
-              <Hint
-                infoTitle="No sound picked"
-                info="The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
-              >
-                Pick a sound to give it its own effects.
-              </Hint>
-            ))}
-          {open === 'input' && (
-            <>
-              {/* Standing tall the block is two columns, as wide as a phone; lying low it needs its three. Where the screen is narrower than the block (a phone at its larger size) the chain scrolls: pressed into less, its groups lay over each other. */}
-              <div className="shrink-0 [&>*]:h-full" style={{ width: tallInput ? TALL_INPUT_PX : LOW_INPUT_PX }}>
-                <LiveInputControls enabled={enabled} {...liveInput} />
-              </div>
-              {liveInput.second?.on && (
-                // Beside the first: the two play in side by side and meet before the effects.
-                <div className="w-[300px] max-w-full shrink-0 [&>*]:h-full">
-                  <SecondInputControls enabled={enabled} second={liveInput.second} />
-                </div>
-              )}
-              {record && (
-                <RecordPanel
-                  enabled={enabled}
-                  instrument={instrumentName}
-                  narrow={narrow}
-                  tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
-                  record={record}
-                />
-              )}
-              {live && (
-                <EffectChain
-                  strip={live.input}
+          {view === 'mix' && (
+            <MixView {...mixView} rows={rows} />
+          )}
+          {/* The chain stays mounted under the mix: its note sources go on playing. */}
+          <div
+            role="region"
+            id="device-chain"
+            aria-label={shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`}
+            ref={chainBar}
+            hidden={view !== 'chain'}
+            className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
+            // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger. The colour is the sound's whose chain it is.
+            style={{ '--lm-rack-rows': knobRows(rows), '--al-plate-zoom': plateZoom(rows), '--al-sound-hue': shown === 'sound' && sound ? hueOf(sound) : undefined } as CSSProperties}
+            data-testid="device-chain"
+            data-upright={standsUpright(rows) || undefined}
+            data-channel={shown}
+            // Tab can put the focus on a control the bar's edge cuts, and a browser does not scroll sideways
+            // for one that is partly in view: the next key would turn a knob nobody sees.
+            onFocus={(event) => bringIntoBar(event.currentTarget, event.target)}
+            // Whose chain it is, the sound told from the next: what joins it is told from another chain coming up.
+            data-chain={here}
+            {...infoProps(
+              shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`,
+              shown === PLUGINS_TAB.id
+                ? 'What the plug-in host of the desktop app found: the plug-ins the instrument list and every Add effect list offer.'
+                : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. Notes run as far as the instrument, audio from there on.`,
+            )}
+          >
+            <UprightPlates value={standsUpright(rows)}>
+            {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
+            <SwitchedOffLine what="chain" className="w-60 shrink-0" />
+            {keys && (
+              <>
+                <DeviceFrame
+                  title="Play"
+                  info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
+                  className="w-[240px] shrink-0"
+                  data-testid="device-play"
+                >
+                  <PlayToolsBar
+                    {...play}
+                    from={{
+                      midi: midiInputs > 0,
+                      push: push ? push.status.midi === 'on' : undefined,
+                      open: inputsOpen,
+                      onSetUp: () => setInputsOpen(true),
+                    }}
+                  />
+                </DeviceFrame>
+                <ChordsPanel enabled={playable} {...chords} />
+                {notes && <NotesBlock {...notes} instruments={noteInstruments} />}
+                <InstrumentRack
                   live={live}
-                  preview={effectPreview}
-                  channel="input"
-                  channelLabel={CHANNEL_LABELS.input}
-                  panelProps={CHAIN_PANEL}
-                  data-testid="input-chain"
+                  instrumentId={instrumentId}
+                  loadingId={instrumentLoadingId}
+                  error={instrumentError}
+                  made={madeInstrument}
+                  onInstrumentChange={onInstrumentChange}
+                  // A scan changes what the registry offers; the list is read again.
+                  pluginCount={pluginCount}
+                  channelLabel={CHANNEL_LABELS.instrument}
+                  preview={presetPreview}
+                  effectPreview={effectPreview}
                 />
-              )}
-              {out('input')}
-            </>
-          )}
-          {open === 'master' && (
-            <>
-              <InBlock sources={MASTER_SOURCES} onShow={show} />
-              <div className="w-40 shrink-0 [&>*]:h-full">
-                <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
-              </div>
-              {live && (
-                <MasterEffectsContext live={live}>
+                {out('instrument')}
+              </>
+            )}
+            {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
+            {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
+            {open === 'sound' &&
+              (live && sound ? (
+                <SoundChain
+                  live={live}
+                  sound={sound}
+                  onSoundNeeded={onSoundNeeded}
+                  randomize={randomize}
+                  squareRandomize={squareRandomize}
+                  channelLabel={CHANNEL_LABELS.sound}
+                  preview={effectPreview}
+                  out={out('sound')}
+                />
+              ) : live ? (
+                // No sound in hand: the sounds of the piece to pick from. A card opens a chain as the arrow of a strip in the Mix does.
+                <SoundPick
+                  live={live}
+                  channels={mix.channels}
+                  onOpen={(sampleId) => {
+                    mix.onSelect(sampleId)
+                    mixView.onOpenChain('sound')
+                  }}
+                  samples={samples}
+                />
+              ) : (
+                <Hint
+                  infoTitle="No sound picked"
+                  info="The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
+                >
+                  Pick a sound to give it its own effects.
+                </Hint>
+              ))}
+            {open === 'input' && (
+              <>
+                {/* Standing tall the block is two columns, as wide as a phone; lying low it needs its three. Where the screen is narrower than the block (a phone at its larger size) the chain scrolls: pressed into less, its groups lay over each other. */}
+                <div className="shrink-0 [&>*]:h-full" style={{ width: tallInput ? TALL_INPUT_PX : LOW_INPUT_PX }}>
+                  <LiveInputControls enabled={enabled} {...liveInput} onHeld={mix.onHeld} />
+                </div>
+                {liveInput.second?.on && (
+                  // Beside the first: the two play in side by side and meet before the effects.
+                  <div className="max-w-full shrink-0 [&>*]:h-full" style={{ width: tallInput ? TALL_SECOND_PX : LOW_SECOND_PX }}>
+                    <SecondInputControls enabled={enabled} second={liveInput.second} />
+                  </div>
+                )}
+                {record && (
+                  <RecordPanel
+                    enabled={enabled}
+                    instrument={instrumentName}
+                    narrow={narrow}
+                    tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
+                    record={record}
+                  />
+                )}
+                {live && (
                   <EffectChain
-                    strip={live.masterEffects}
+                    strip={live.input}
                     live={live}
                     preview={effectPreview}
-                    channel="master"
-                    channelLabel={CHANNEL_LABELS.master}
+                    channel="input"
+                    channelLabel={CHANNEL_LABELS.input}
                     panelProps={CHAIN_PANEL}
-                    data-testid="master-chain"
+                    data-testid="input-chain"
                   />
-                </MasterEffectsContext>
-              )}
-              {out('master')}
-            </>
-          )}
-          {open === 'plugins' && plugins && <PluginsPanel {...plugins} />}
-          </UprightPlates>
+                )}
+                {out('input')}
+              </>
+            )}
+            {open === 'master' && (
+              <>
+                <div className="al-master-in">
+                  <InBlock sources={MASTER_SOURCES} onShow={show} />
+                  <MasterControls enabled={enabled} settings={settings} onChange={onChange} onHeld={mix.onHeld} />
+                </div>
+                {live && (
+                  <MasterEffectsContext live={live}>
+                    <EffectChain
+                      strip={live.masterEffects}
+                      live={live}
+                      preview={effectPreview}
+                      channel="master"
+                      channelLabel={CHANNEL_LABELS.master}
+                      panelProps={CHAIN_PANEL}
+                      data-testid="master-chain"
+                    />
+                  </MasterEffectsContext>
+                )}
+                {out('master')}
+              </>
+            )}
+            {open === 'plugins' && plugins && <PluginsPanel {...plugins} />}
+            </UprightPlates>
+          </div>
         </div>
       </div>
       {/*
@@ -953,7 +896,7 @@ export default function DeviceStrip({
             line={
               play.computerKeys
                 ? 'Press a key with the pointer or a finger, or play the letter on it.'
-                : 'Press a key with the pointer or a finger. The switch that lets the letters play is in the top bar.'
+                : 'Press a key with the pointer or a finger. The switch that lets the letters play is the cell left of Key Map.'
             }
             data-testid="device-keyboard"
             {...infoProps(

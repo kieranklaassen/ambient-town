@@ -16,6 +16,11 @@ export function familyHueClass(sampleId: number | null): string {
   return family ? `al-family--${family}` : ''
 }
 
+/** The colour a sound is known by before it is on the field: its family's where it has one, else its kind's, as its glyph and its chip have. */
+export function kindHue(kind: SoundKind, sampleId: number | null): string {
+  return `var(--al-kind-${(sampleId === null ? undefined : soundFamily(sampleId)) ?? kind})`
+}
+
 /**
  * What a sound's kind is called where one sound is named: the bank's word for
  * the kind, but for a beat that keeps time and ends, a drum fill. The bank

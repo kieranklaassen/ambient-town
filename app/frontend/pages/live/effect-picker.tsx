@@ -50,9 +50,10 @@ import type { ChainPatch } from '@/audio/factory'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
 import { AddModes, ChainGlyph, ChainPanel, useRecentChains, type AddMode } from './chain-picker'
+import ChipLines from './chip-lines'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
-import { PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import SavePresetCell from './effect-preset-save'
 import EffectPresets, {
   effectCanPreview,
@@ -71,7 +72,6 @@ import {
   ActionCell,
   Chip,
   ChipRow,
-  Highlight,
   Keycap,
   PickGroup,
   PickerPanel,
@@ -139,9 +139,7 @@ const HEARD_ON: Record<DeviceChannel, string> = {
   master: 'the whole mix',
 }
 
-const PANEL = { width: 560, height: 340 } as const
-/** How tall the row at the list's head is that goes from the effects to the chains. */
-const MODES_ROW = 27
+const PANEL = { width: 680, height: 488 } as const
 
 /** One effect as the picker lists it. */
 export interface EffectRow {
@@ -248,17 +246,22 @@ export function findEffects(rows: readonly EffectRow[], query: string): { named:
 /** One of the picker's filters; a plug-in format is a filter by its name. */
 export type EffectContext = 'all' | 'piece' | 'recent' | 'starred' | 'builtin' | `format:${string}`
 
+/** The filters that leave a handful of effects of many kinds. */
+const PICKED_FEW: ReadonlySet<EffectContext> = new Set<EffectContext>(['piece', 'recent', 'starred'])
+
 export interface EffectGroup {
   key: string
   label: string
   rows: FoundEffect[]
+  /** A kind that usually suits the channel, which leads the list. */
+  fits?: boolean
 }
 
 interface EffectResultsInput {
   rows: readonly EffectRow[]
   query: string
   channel: DeviceChannel
-  /** "For <channel>": what suits the channel comes first. Off, the rows are under their kinds. */
+  /** "For <channel>": what suits the channel comes first. Off, the kinds are in the kit's order. */
   forChannel: boolean
   context: EffectContext
   /** Narrow to one kind (its kit name), or null. */
@@ -306,21 +309,27 @@ export function effectResults({
   const deep = found.deep.filter((entry) => ofKind(entry.row))
 
   const groups: EffectGroup[] = []
-  if (forChannel) {
-    const order = CHANNEL_FITS[channel]
-    const fits = new Set<DeviceCategory>(order)
-    const fitting = named.filter((entry) => fits.has(entry.row.category))
-    // With nothing typed the kinds come in the table's order (a master's dynamics before its reverbs); a search keeps best first.
-    if (queryWords(query).length === 0) {
-      fitting.sort((a, b) => order.indexOf(a.row.category) - order.indexOf(b.row.category))
+  const order = CHANNEL_FITS[channel]
+  const fits = new Set<DeviceCategory>(order)
+  const kindsOf = (from: readonly EffectRow[]) => new Set(from.map((row) => row.kind))
+  if (forChannel && queryWords(query).length === 0 && !PICKED_FEW.has(context)) {
+    // With nothing typed the whole list is read down kind by kind: the ones that suit the channel in the table's
+    // order (a master's dynamics before its reverbs), then the others in the kit's.
+    const place = (row: EffectRow) => (fits.has(row.category) ? order.indexOf(row.category) : order.length)
+    for (const label of kindsOf([...rows].sort((a, b) => place(a) - place(b)))) {
+      const own = named.filter((entry) => entry.row.kind === label)
+      groups.push({ key: `kind:${label}`, label, rows: own, fits: own.some((entry) => fits.has(entry.row.category)) })
     }
+  } else if (forChannel) {
+    // A search keeps best first, and the few that are in the piece, recent or starred need no head for each kind.
+    const fitting = named.filter((entry) => fits.has(entry.row.category))
     groups.push(
       { key: 'fits', label: FITS_HEAD[channel], rows: fitting },
       { key: 'rest', label: 'Everything else', rows: named.filter((entry) => !fits.has(entry.row.category)) },
     )
   } else {
     // Under their kinds, in the kit's order, which is the order the rows came in.
-    for (const label of new Set(rows.map((row) => row.kind))) {
+    for (const label of kindsOf(rows)) {
       groups.push({ key: `kind:${label}`, label, rows: named.filter((entry) => entry.row.kind === label) })
     }
   }
@@ -346,7 +355,7 @@ function groupInfo(group: EffectGroup, channelLabel: string): string {
     case 'deep':
       return 'Effects that have the typed word in a control or a preset of theirs, not in their name, kind or maker. Each row says what was found, in front of its kind. The number counts the rows of the group.'
     default:
-      return `The effects of one kind, ${group.label}, that the search and the chips leave. The list goes by kind while For ${channelLabel} is off. The number counts the rows of the group.`
+      return `The effects of one kind, ${group.label}, that the search and the chips leave.${group.fits ? ` It is one of the kinds that usually suit ${channelLabel}, which come first while For ${channelLabel} is on.` : ''}`
   }
 }
 
@@ -357,14 +366,14 @@ function contextInfo(id: EffectContext, on: boolean, counted: boolean): string {
   switch (id) {
     case 'all':
       return on
-        ? 'On: no chip beside it narrows the list, so it has every effect the search and the kind chips leave. The number is how many effects there are in all.'
-        : 'Lists every effect again, in place of the chip beside it that is on. The number is how many effects there are in all.'
+        ? 'On: no chip beside it narrows the list, so it has every effect the search and the kind chips leave.'
+        : 'Lists every effect again, in place of the chip beside it that is on.'
     case 'piece':
       return `Narrows the list to effects already on a chain of this piece: the keys, a painted sound, the mic or the master.${number}${back}`
     case 'recent':
       return `Narrows the list to the effects added lately from an Add effect list, as this browser remembers them.${number}${back}`
     case 'starred':
-      return `Narrows the list to the effects whose star is on. The star at the start of a row sets it, and this browser remembers it.${number}${back}`
+      return `Narrows the list to the effects whose star is on. The star at the end of a row sets it, and this browser remembers it.${number}${back}`
     case 'builtin':
       return `Narrows the list to the effects the app comes with, leaving out the plug-ins found on this machine.${number}${back}`
     default: {
@@ -627,6 +636,16 @@ const DEVICE_KEY = deviceKey('')
 /** How many starred effects, how many recent ones and how many recent chains the end of a chain names. */
 const QUICK_PICKS = 5
 
+/** What one of the two buttons adds. In a place too narrow for both words the stylesheet leaves the second, beside the button's sign. */
+function AddWords({ what }: { what: 'effect' | 'chain' }) {
+  return (
+    <span>
+      <span className="al-add__verb">Add </span>
+      <span className="al-add__what">{what}</span>
+    </span>
+  )
+}
+
 function AddEffect({
   handle,
   onSwapping,
@@ -645,6 +664,7 @@ function AddEffect({
 }: AddEffectProps) {
   const cellRef = useRef<HTMLButtonElement>(null)
   const chainCellRef = useRef<HTMLButtonElement>(null)
+  const actsRef = useRef<HTMLDivElement>(null)
   // The cell the panel hangs off: the Add effect cell, the Add chain cell, or the swap cell of the effect it is aimed at.
   const anchorRef = useRef<HTMLElement | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -720,7 +740,11 @@ function AddEffect({
   useRowInView(activeId, open)
 
   const formats = [...new Set(rows.filter((row) => row.plugin).map(pluginFormat))]
-  const kindLabels = [...new Set(rows.map((row) => row.kind))]
+  // The kinds stand beside the list in the order it has them, so the one is found where the other is.
+  const kindLabels = useMemo(() => {
+    const all = effectResults({ rows, query: '', channel, forChannel, context: 'all', kind: null, inPiece, starred, recent })
+    return all.groups.map((group) => group.label)
+  }, [rows, channel, forChannel, inPiece, starred, recent])
   const count = (test: (row: EffectRow) => boolean) => rows.filter(test).length
 
   const shownInserts = inserts.slice(pinned)
@@ -743,6 +767,12 @@ function AddEffect({
   // Which of the two lists is open to add from: a chain's own way in is the Add chain cell.
   const addsEffect = adds && mode === 'effect'
   const addsChain = adds && mode === 'chain'
+  // One line over the path says where what is picked in the list goes, or what is held over the place. An empty chain needs none: the two buttons on the path say it.
+  const caption = adds
+    ? { title: 'Where it lands', says: beforeLimiter ? `The ${mode} lands before ${lastName}.` : `The ${mode} lands here.` }
+    : receiving
+      ? { title: 'Let go here', says: 'Let go to add it here.' }
+      : null
   const puts = target ? `puts it in the place of ${targetName}` : `adds it to ${landing}`
   const action = cursor
     ? target
@@ -751,7 +781,7 @@ function AddEffect({
         : `Swap in for ${targetName}`
       : preset !== null
         ? `Add on ${preset} to ${channelLabel}`
-        : `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}`
+        : lastName ? `Add ${place} ${lastName}` : `Add to ${channelLabel}`
     : target
       ? 'Nothing to swap in'
       : 'Nothing to add'
@@ -864,6 +894,7 @@ function AddEffect({
       label={label}
       count={total}
       on={context === id}
+      neutral={id === 'all'}
       // "All" is what the others fall back to; pressing one that is on goes back to it.
       onClick={() => setContext(context === id ? 'all' : id)}
       title={title}
@@ -876,72 +907,107 @@ function AddEffect({
     <div
       className="al-add"
       data-open={addsEffect || undefined}
-      data-chains={chainable || undefined}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-block`}
       {...infoProps(
         'End of the chain',
         beforeLimiter
           ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here goes in front of ${lastName}, which stays the last thing the sound passes, and is heard on ${HEARD_ON[channel]}.`
-          : `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here is the last the sound passes, and is heard on ${HEARD_ON[channel]}.`,
+          : last
+            ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here is the last the sound passes, and is heard on ${HEARD_ON[channel]}.`
+            : `Nothing stands in the ${channelLabel} chain, so the sound goes through to Out as it is. An effect${chainable ? ' or a chain' : ''} added here, or an effect dragged here from the browser, is heard on ${HEARD_ON[channel]}.`,
       )}
     >
-      <button
-        ref={cellRef}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={addsEffect}
-        aria-controls={addsEffect ? panelId : undefined}
-        disabled={!registry || adding}
-        onClick={() => toggle()}
-        title={`Add an effect to ${landing}: opens a list of every effect, with a search`}
-        className="al-add__cell"
-        data-testid={testId}
-        {...infoProps(
-          'Add effect',
-          infoText(
-            !registry
-              ? 'Waits for the audio engine: the effects are listed once it runs.'
-              : adding
-                ? 'An effect is being made for this chain, which can take a moment: a module to compile, a plug-in to load. The cell works again once it is in.'
-                : addsEffect
-                  ? `Closes the list of effects without adding one to the ${channelLabel} chain.`
-                  : `Opens a list of every effect, with a search, to add one to ${landing}. There it is heard on ${HEARD_ON[channel]}.`,
-            addsEffect && keysLine('Escape'),
-          ),
-        )}
-      >
-        <span className="min-w-0 truncate">{adding ? 'Adding…' : 'Add effect'}</span>
-        <PlusGlyph />
-      </button>
-      {chainable && (
+      {error ? (
+        <p
+          role="alert"
+          className="al-add__says"
+          data-tone="danger"
+          title={error}
+          data-testid={`${testId}-error`}
+          {...infoProps(
+            'Could not add',
+            'What went wrong with the last effect or chain added here, in its own words. The note goes when the next one is added.',
+          )}
+        >
+          {error}
+        </p>
+      ) : (
+        caption && (
+          <p
+            className="al-add__says"
+            data-testid={`${testId}-says`}
+            {...infoProps(
+              caption.title,
+              adds
+                ? beforeLimiter
+                  ? `The ${mode} picked in the list goes to ${landingAt}.`
+                  : `Marks the place the ${mode} picked in the list goes to: ${landingAt}.`
+                : `The effect held over this place is added to ${landingAt} when it is let go.`,
+            )}
+          >
+            {caption.says}
+          </p>
+        )
+      )}
+      <div ref={actsRef} className="al-add__acts">
         <button
-          ref={chainCellRef}
+          ref={cellRef}
           type="button"
           aria-haspopup="dialog"
-          aria-expanded={addsChain}
-          aria-controls={addsChain ? `${panelId}-chains` : undefined}
-          disabled={adding}
-          onClick={() => toggle('chain')}
-          title={`Add a whole chain to ${landing}: opens a list of every chain, with a search`}
-          className="al-add__chain"
-          data-testid={`${testId}-chain`}
+          aria-expanded={addsEffect}
+          aria-controls={addsEffect ? panelId : undefined}
+          disabled={!registry || adding}
+          onClick={() => toggle()}
+          title={`Add an effect to ${landing}: opens a list of every effect, with a search`}
+          className="al-add__cell"
+          data-testid={testId}
           {...infoProps(
-            'Add chain',
+            'Add effect',
             infoText(
-              adding
-                ? 'An effect is being made for this chain, which can take a moment. The cell works again once it is in.'
-                : addsChain
-                  ? `Closes the list of chains without adding one to the ${channelLabel} chain.`
-                  : `Opens a list of every chain, with a search, to add one whole to ${landing}: a few effects set to work together, in their own order. The effects that are there stay, and one undo takes the chain out again.`,
-              addsChain && keysLine('Escape'),
+              !registry
+                ? 'Waits for the audio engine: the effects are listed once it runs.'
+                : adding
+                  ? 'An effect is being made for this chain, which can take a moment: a module to compile, a plug-in to load. The cell works again once it is in.'
+                  : addsEffect
+                    ? `Closes the list of effects without adding one to the ${channelLabel} chain.`
+                    : `Opens a list of every effect, with a search, to add one to ${landing}. There it is heard on ${HEARD_ON[channel]}.`,
+              addsEffect && keysLine('Escape'),
             ),
           )}
         >
-          <span className="min-w-0 truncate">Add chain</span>
-          <ChainGlyph />
+          <PlusGlyph />
+          {adding ? <span>Adding…</span> : <AddWords what="effect" />}
         </button>
-      )}
+        {chainable && (
+          <button
+            ref={chainCellRef}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={addsChain}
+            aria-controls={addsChain ? `${panelId}-chains` : undefined}
+            disabled={adding}
+            onClick={() => toggle('chain')}
+            title={`Add a whole chain to ${landing}: opens a list of every chain, with a search`}
+            className="al-add__chain"
+            data-testid={`${testId}-chain`}
+            {...infoProps(
+              'Add chain',
+              infoText(
+                adding
+                  ? 'An effect is being made for this chain, which can take a moment. The cell works again once it is in.'
+                  : addsChain
+                    ? `Closes the list of chains without adding one to the ${channelLabel} chain.`
+                    : `Opens a list of every chain, with a search, to add one whole to ${landing}: a few effects set to work together, in their own order. The effects that are there stay, and one undo takes the chain out again.`,
+                addsChain && keysLine('Escape'),
+              ),
+            )}
+          >
+            <ChainGlyph />
+            <AddWords what="chain" />
+          </button>
+        )}
+      </div>
       {quick.starred.length + quick.recent.length + quickChains.length > 0 && !adds && !error && (
         <div className="al-add__quick" data-testid={`${testId}-quick`}>
           {(['starred', 'recent'] as const).map(
@@ -1021,42 +1087,15 @@ function AddEffect({
           )}
         </div>
       )}
-      {error ? (
-        <p
-          role="alert"
-          className="p-1.5 text-[10px] leading-4 text-al-danger"
-          data-testid={`${testId}-error`}
-          {...infoProps(
-            'Could not add',
-            'What went wrong with the last effect or chain added here, in its own words. The note goes when the next one is added.',
-          )}
-        >
-          {error}
-        </p>
-      ) : (
-        adds && (
-          <p
-            className="p-1.5 text-[9px] leading-[14px] text-al-dim"
-            {...infoProps(
-              'Where it lands',
-              beforeLimiter
-                ? `The ${mode} picked in the list goes to ${landingAt}.`
-                : `Marks the place the ${mode} picked in the list goes to: ${landingAt}.`,
-            )}
-          >
-            {beforeLimiter ? `The ${mode} lands before ${lastName}.` : `The ${mode} lands here.`}
-          </p>
-        )
-      )}
       <PickerPanel
         open={open && !addsChain}
         anchorRef={anchorRef}
+        besideRef={target ? undefined : actsRef}
         onClose={close}
         label={target ? `Swap ${targetName} for another effect` : `Add an effect to ${channelLabel}`}
         id={panelId}
         width={PANEL.width}
-        // The row that goes over to the chains is one more than a swap's list has.
-        height={PANEL.height + (modes && !target ? MODES_ROW : 0)}
+        height={PANEL.height}
         // Over the effect it swaps, as far as there is room; the Add cell's ends where the chain does.
         align={target ? 'start' : 'end'}
         searchRef={searchRef}
@@ -1079,27 +1118,29 @@ function AddEffect({
               )
         }
       >
-        {!target && modes}
-        <PickerSearch
-          inputRef={searchRef}
-          value={query}
-          onChange={search}
-          placeholder="Search effects"
-          label="Search effects"
-          hint={`Type a name, a kind, a maker, a control or a preset. Up and down move, return ${words.does}.`}
-          shown={shown}
-          total={rows.length}
-          controls={`${panelId}-list`}
-          activeId={activeId}
-          testId="pick-search"
-          info={infoProps(
-            'Search effects',
-            infoText(
-              'Narrows the list as you type to the effects that have every typed word in their name, kind, maker, controls or presets, and lights the letters it found. A letter typed anywhere in the list lands here.',
-              `From here up and down move the cursor in the list, and return ${words.does} its row.`,
-            ),
-          )}
-        />
+        <div className="al-pick__top">
+          {!target && modes}
+          <PickerSearch
+            inputRef={searchRef}
+            value={query}
+            onChange={search}
+            placeholder="Search effects"
+            label="Search effects"
+            hint={`Type a name, a kind, a maker, a control or a preset. Up and down move, return ${words.does}.`}
+            shown={shown}
+            total={rows.length}
+            controls={`${panelId}-list`}
+            activeId={activeId}
+            testId="pick-search"
+            info={infoProps(
+              'Search effects',
+              infoText(
+                'Narrows the list as you type to the effects that have every typed word in their name, kind, maker, controls or presets, and lights the letters it found. A letter typed anywhere in the list lands here.',
+                `From here up and down move the cursor in the list, and return ${words.does} its row.`,
+              ),
+            )}
+          />
+        </div>
         <ChipRow
           label="Which effects"
           info={infoProps(
@@ -1128,62 +1169,64 @@ function AddEffect({
             onClick={() => setForChannel(!forChannel)}
             title={
               forChannel
-                ? `What suits ${channelLabel} is listed first, everything else under it. Click to list the effects by kind.`
-                : `The effects are listed by kind. Click to put what suits ${channelLabel} first.`
+                ? `What suits ${channelLabel} is listed first, everything else under it. Click for the plain order of kinds.`
+                : `The kinds are in their plain order. Click to put what suits ${channelLabel} first.`
             }
             testId={`${testId}-for`}
+            className="al-pick-chip--switch"
             info={infoProps(
               `For ${channelLabel}`,
               forChannel
-                ? `On: the kinds of effect that usually suit ${channelLabel} lead the list, with everything else under them. A press lists the effects under their kinds. No effect is hidden either way.`
-                : `Off: the effects are listed under their kinds. A press puts the kinds that usually suit ${channelLabel} first, with everything else under them. No effect is hidden either way.`,
+                ? `On: the kinds of effect that usually suit ${channelLabel} lead the list, with everything else under them. A press puts the kinds back in their plain order. No effect is hidden either way.`
+                : `Off: the kinds are listed in their plain order. A press puts the kinds that usually suit ${channelLabel} first, with everything else under them. No effect is hidden either way.`,
             )}
           />
-          {contextChip('all', 'All', 'Every effect', rows.length)}
+          {/* Its number stands in the search, as what is shown of it does. */}
+          {contextChip('all', 'All', 'Every effect', undefined)}
           {contextChip('piece', 'In this piece', 'Only effects already on a chain of this piece', count((row) => inPiece.has(row.id)))}
           {contextChip('recent', 'Recent', 'Only effects added lately', count((row) => recent.includes(deviceKey(row.id))) || undefined)}
           {contextChip('starred', 'Starred', 'Only effects you starred', count((row) => starred.has(deviceKey(row.id))) || undefined)}
         </ChipRow>
-        <ChipRow
-          label="Kind of effect"
-          wrap
-          info={infoProps(
-            'Kind of effect',
-            'A chip for each kind of effect. One that is on narrows the list to its kind, and a second press lists every kind again. The numbers count what the search and the chips above leave of each kind.',
-          )}
-        >
-          {kindLabels.map((label) => {
-            const total = kinds.get(label) ?? 0
-            return (
-              <Chip
-                key={label}
-                label={SHORT_KIND[label] ?? label}
-                count={total}
-                on={kind === label}
-                disabled={total === 0 && kind !== label}
-                onClick={() => setKind(kind === label ? null : label)}
-                title={kind === label ? `Only ${label} is listed. Click to list every kind.` : `Only ${label}`}
-                testId={`${testId}-kind-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                className="al-pick-chip--kind"
-                info={infoProps(
-                  label,
-                  kind === label
-                    ? `Only ${label} is listed now. A second press lists every kind again. The number counts the effects of this kind the search and the chips above leave.`
-                    : total === 0
-                      ? 'The search and the chips that are on leave no effect of this kind, so there is nothing to narrow the list to.'
-                      : `Narrows the list to ${label} alone. The number counts the effects of this kind the search and the chips above leave.`,
-                )}
-              />
-            )
-          })}
-        </ChipRow>
-        <div className="flex min-h-0 flex-1 @max-[479px]:flex-col">
+        <div className="al-pick__body">
+          <ChipRow
+            label="Kind of effect"
+            upright
+            info={infoProps(
+              'Kind of effect',
+              'A chip for each kind of effect. One that is on narrows the list to its kind, and a second press lists every kind again. The numbers count what the search and the chips above leave of each kind.',
+            )}
+          >
+            {kindLabels.map((label) => {
+              const total = kinds.get(label) ?? 0
+              return (
+                <Chip
+                  key={label}
+                  label={SHORT_KIND[label] ?? label}
+                  count={total}
+                  on={kind === label}
+                  disabled={total === 0 && kind !== label}
+                  here={kind === null && cursor?.kind === label}
+                  onClick={() => setKind(kind === label ? null : label)}
+                  title={kind === label ? `Only ${label} is listed. Click to list every kind.` : `Only ${label}`}
+                  testId={`${testId}-kind-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                  info={infoProps(
+                    label,
+                    kind === label
+                      ? `Only ${label} is listed now. A second press lists every kind again. The number counts the effects of this kind the search and the chips above leave.`
+                      : total === 0
+                        ? 'The search and the chips that are on leave no effect of this kind, so there is nothing to narrow the list to.'
+                        : `Narrows the list to ${label} alone. The number counts the effects of this kind the search and the chips above leave.`,
+                  )}
+                />
+              )
+            })}
+          </ChipRow>
           <div
             id={`${panelId}-list`}
             role="listbox"
             aria-label="Effects"
             // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
-            className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
+            className="al-pick__list"
             data-testid="pick-list"
             // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
             tabIndex={-1}
@@ -1200,7 +1243,8 @@ function AddEffect({
               <div key={group.key} role="group" aria-label={group.label}>
                 <PickGroup
                   label={group.label}
-                  count={group.rows.length}
+                  // The kinds beside the list have their numbers.
+                  count={group.key.startsWith('kind:') ? undefined : group.rows.length}
                   testId={`pick-group-${group.key}`}
                   info={infoProps(group.label, groupInfo(group, channelLabel))}
                 />
@@ -1244,22 +1288,16 @@ function AddEffect({
                         ),
                       )}
                     >
-                      <StarCell
-                        on={starred.has(deviceKey(row.id))}
-                        onToggle={() => prefs.toggleStar(deviceKey(row.id))}
-                        name={row.name}
-                        testId={`pick-star-${row.id}`}
-                      />
                       <i
                         aria-hidden="true"
                         className="al-pick__plate"
                         style={DEVICE_SKINS[row.id] ? { background: DEVICE_SKINS[row.id].plate } : undefined}
                         data-testid={`pick-plate-${row.id}`}
                       />
-                      <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
-                        <Highlight text={row.name} query={query} />
+                      <span className="al-pick__name">
+                        <Matched text={row.name} query={query} />
                       </span>
-                      <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">
+                      <span className="al-pick__beside">
                         {found && (
                           <span
                             data-testid={`pick-found-${row.id}`}
@@ -1268,12 +1306,19 @@ function AddEffect({
                               `The search found this effect by its ${found.where} ${found.text}, not by its name, kind or maker. A click on the row shows the effect on the right, a double-click ${words.its}.`,
                             )}
                           >
-                            <Highlight text={found.text} query={query} />
+                            <Matched text={found.text} query={query} />
                             {' · '}
                           </span>
                         )}
-                        {row.kind}
+                        {/* Under the head of its kind a row has its name alone. */}
+                        {group.key.startsWith('kind:') ? null : row.kind}
                       </span>
+                      <StarCell
+                        on={starred.has(deviceKey(row.id))}
+                        onToggle={() => prefs.toggleStar(deviceKey(row.id))}
+                        name={row.name}
+                        testId={`pick-star-${row.id}`}
+                      />
                     </div>
                   )
                 })}
@@ -1282,7 +1327,7 @@ function AddEffect({
             {flat.length === 0 && (
               <p
                 // A long word typed with no space breaks inside the list: the list never scrolls sideways for it.
-                className="p-1.5 text-[10px] leading-4 text-al-dim [overflow-wrap:anywhere]"
+                className="al-pick__line"
                 data-testid="pick-empty"
                 {...infoProps(
                   'Nothing to list',
@@ -1291,7 +1336,7 @@ function AddEffect({
                       ? 'No effect that the chips leave has what is typed. All, and a second press on a kind that is on, put every effect back in the search.'
                       : 'No effect has every typed word in its name, kind, maker, controls or presets. Fewer letters find more.'
                     : context === 'starred'
-                      ? `Starred lists the effects whose star is on, and none ${kind ? `of the kind ${kind} ` : ''}is. The star at the start of a row puts the effect here. Stars are remembered in this browser.`
+                      ? `Starred lists the effects whose star is on, and none ${kind ? `of the kind ${kind} ` : ''}is. The star at the end of a row puts the effect here. Stars are remembered in this browser.`
                       : context === 'recent'
                         ? `Recent lists the effects added lately from an Add effect list, and none ${kind ? `of the kind ${kind} ` : ''}was. Recent picks are remembered in this browser.`
                         : context === 'piece'
@@ -1302,7 +1347,7 @@ function AddEffect({
                 {query.trim()
                   ? `No effect answers “${query.trim()}”${context !== 'all' || kind ? ' under these chips' : ''}.`
                   : context === 'starred'
-                    ? 'Nothing starred yet. The star at the left of a row keeps it here.'
+                    ? 'Nothing starred yet. The star at the end of a row keeps it here.'
                     : context === 'recent'
                       ? 'Nothing added yet. What you add from here shows under Recent.'
                       : context === 'piece'
@@ -1312,7 +1357,7 @@ function AddEffect({
             )}
             {flat.some((entry) => entry.found) && (
               <p
-                className="py-1 pl-[26px] pr-1.5 text-[9px] leading-3 text-al-dim"
+                className="al-pick__line"
                 {...infoProps(
                   'Order of the results',
                   'Effects found by name, kind or maker come first, the best match on top. After them come the ones that have the typed word only in a control or a preset, each saying which.',
@@ -1324,7 +1369,7 @@ function AddEffect({
           </div>
           <div
             // Under the list on a narrow panel: the picked effect's name and the cell that adds it, which a finger has no return key for.
-            className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:flex-none @max-[479px]:border-t @max-[479px]:border-al-border @max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden"
+            className="al-pick__detail"
             data-testid="pick-detail"
             {...infoProps(
               'About the effect',
@@ -1335,18 +1380,16 @@ function AddEffect({
           >
             {cursor && (
               <>
-                <div
-                  // The head wears the effect's plate: its colour, and the name in the plate's ink.
-                  className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px] text-al-text"
-                  style={
-                    DEVICE_SKINS[cursor.id]
-                      ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
-                      : undefined
-                  }
-                  data-testid="pick-detail-head"
-                >
+                <div className="al-pick__title">
                   <span
-                    className="min-w-0 truncate"
+                    // The name stands on the effect's plate: its colour, in the plate's ink.
+                    className={`min-w-0 truncate ${DEVICE_SKINS[cursor.id] ? 'al-pick__on-plate' : ''}`}
+                    style={
+                      DEVICE_SKINS[cursor.id]
+                        ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
+                        : undefined
+                    }
+                    data-testid="pick-detail-head"
                     {...infoProps(
                       'Picked effect',
                       `The effect the cursor is on in the list, on the colour of its plate where it has a look of its own: the square on its row is the same colour. The action at the foot of this pane ${words.does} this one, as return does.`,
@@ -1359,11 +1402,10 @@ function AddEffect({
                     onToggle={() => prefs.toggleStar(deviceKey(cursor.id))}
                     name={cursor.name}
                     testId="pick-detail-star"
-                    className={`border-r-0 ${DEVICE_SKINS[cursor.id] ? 'text-inherit' : ''}`}
                   />
                 </div>
                 <p
-                  className="flex h-5 shrink-0 items-center truncate border-b border-al-line px-1.5 text-[10px] text-al-muted"
+                  className="al-pick__kind"
                   {...infoProps(
                     'Kind',
                     cursor.plugin
@@ -1377,33 +1419,33 @@ function AddEffect({
                 </p>
                 {cursor.description && (
                   <p
-                    className="shrink-0 border-b border-al-line px-1.5 py-1 text-[10px] leading-4 text-al-muted"
+                    className="al-pick__says"
                     title={cursor.description}
                     {...infoProps(
                       'What it does',
-                      `What ${cursor.name} does to the sound that passes through it, in the effect's own words. Where three lines cut it short, resting the pointer on it shows the rest.`,
+                      `What ${cursor.name} does to the sound that passes through it, in the effect's own words. Where five lines cut it short, resting the pointer on it shows the rest.`,
                     )}
                   >
-                    <span className="line-clamp-3">{cursor.description}</span>
+                    <span className="line-clamp-5">{cursor.description}</span>
                   </p>
                 )}
                 {cursor.controls.length > 0 && (
                   <p
-                    className="flex shrink-0 gap-2 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4"
+                    className="al-pick__controls"
                     title={cursor.controls.join(', ')}
                     {...infoProps(
                       'Controls',
                       `The knobs and switches ${cursor.name} has on its panel once it is in the chain, by name. Typing one of these names in the search finds the effect.`,
                     )}
                   >
-                    <span className="w-11 shrink-0 text-al-muted">Controls</span>
-                    <span className="line-clamp-2 min-w-0 text-al-text">{cursor.controls.join(', ')}</span>
+                    <span className="al-pick__word">Controls</span>
+                    <span className="line-clamp-2 min-w-0">{cursor.controls.join(', ')}</span>
                   </p>
                 )}
                 {cursor.presets.length > 0 && (
                   <>
                     <div
-                      className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
+                      className="al-pick__play"
                       {...infoProps(
                         'Presets',
                         `How many presets ${cursor.name} has, the ones you saved with the ones it came with, and the one that is picked. Their names are under this line. A press on a name picks it and ${words.nothing}: the play cell plays it, and ${words.Do}, Return or a double-click on the name puts the effect into the chain on it.`,
@@ -1445,19 +1487,21 @@ function AddEffect({
                           }
                         />
                       )}
-                      <p className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-                        {/* Beside the play cell the word is no wider than itself, so the line after it is whole ("twice to swap"). */}
-                        <span className={`${canPreview ? 'w-8' : 'w-11'} shrink-0 text-al-muted`}>Presets</span>
-                        <span className="shrink-0 font-mono text-al-text">{cursor.presets.length}</span>
-                        <span className="min-w-0 truncate text-al-dim" data-testid="pick-preset-picked">
-                          {preset !== null
-                            ? `${preset} picked, not ${words.done} yet`
-                            : `press one to pick it, twice to ${target ? 'swap' : 'add'}`}
-                        </span>
+                      <p className="al-pick__play-line">
+                        <span className="al-pick__word">Presets</span>
+                        <span className="al-pick__tally">{cursor.presets.length}</span>
+                        {preset !== null ? (
+                          <span className="al-pick__aside" data-testid="pick-preset-picked">
+                            picked, not {words.done} yet
+                          </span>
+                        ) : (
+                          <span className="al-pick__aside">press to pick, twice to {target ? 'swap' : 'add'}</span>
+                        )}
                       </p>
                     </div>
-                    <ul
-                      className="flex min-h-0 flex-wrap content-start gap-[3px] overflow-y-auto px-1.5 py-[3px]"
+                    <ChipLines
+                      as="ul"
+                      className="al-pick__tags"
                       aria-label={`Presets of ${cursor.name}`}
                       data-testid="pick-presets"
                       {...infoProps(
@@ -1488,7 +1532,7 @@ function AddEffect({
                                   : `${name}${yours ? ', a preset you saved' : ''}: click to pick it and hear it first, double-click to ${target ? 'swap in' : 'add'} ${cursor.name} on it at once`
                               }
                               // A name of your own can be longer than the panel is wide: it is cut short there, and whole in the title.
-                              className="al-tag max-w-full min-w-0"
+                              className="al-tag"
                               data-yours={yours || undefined}
                               data-testid={`pick-preset-${presetSlug(name)}`}
                               {...infoProps(
@@ -1503,12 +1547,12 @@ function AddEffect({
                           </li>
                         )
                       })}
-                    </ul>
+                    </ChipLines>
                   </>
                 )}
               </>
             )}
-            <div className="mt-auto flex shrink-0 flex-col">
+            <div className="al-pick__does">
               <ActionCell
                 onClick={() => cursor && pick(cursor, false)}
                 disabled={!cursor}
@@ -1536,7 +1580,7 @@ function AddEffect({
               </ActionCell>
               {!target && (
               <p
-                className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim @max-[479px]:hidden"
+                className="al-pick__hint"
                 {...infoProps(
                   'Add and keep open',
                   infoText(
@@ -1545,9 +1589,8 @@ function AddEffect({
                   ),
                 )}
               >
-                <Keycap>shift</Keycap>
-                <Keycap>return</Keycap>
-                adds and keeps this open
+                <Keycap>shift return</Keycap>
+                adds and stays open
               </p>
               )}
             </div>
@@ -1559,6 +1602,7 @@ function AddEffect({
           key={opening}
           open={addsChain}
           anchorRef={anchorRef}
+          besideRef={actsRef}
           onClose={close}
           id={`${panelId}-chains`}
           head={modes}

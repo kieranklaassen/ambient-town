@@ -438,6 +438,10 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
   it('joins an Ableton Link session through the plug-in host, and leaves it', async () => {
     // The host is the Link peer, so the cell is live here; in a browser tab it is not.
     const cell = page.getByTestId('transport-link')
+    // At the width the window opens with, the top bar may have put the cell behind More.
+    const more = page.getByTestId('top-bar-more')
+    await cell.waitFor({ state: 'attached' })
+    if (!(await cell.isVisible())) await more.click()
     await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()
     await cell.click()
     await page.locator('[data-testid="transport-link"][data-link="on"]').waitFor()
@@ -454,6 +458,8 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
 
     await cell.click()
     await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()
+    // Left open, More would take the next test's first press on the page: it shuts, and does nothing else.
+    if ((await more.getAttribute('aria-expanded')) === 'true') await page.keyboard.press('Escape')
   })
 
   it('finds the plug-ins in the person’s plug-in folder', async () => {
@@ -549,7 +555,7 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
     await meter.click()
     const panel = page.getByTestId('performance-panel')
     assert.match(await panel.getByTestId('performance-load').textContent(), /^Load\d/)
-    // The top bar's cell is the load alone: what the app holds is in the panel.
+    // The status bar's cell is the load alone: what the app holds is in the panel.
     assert.match(
       await panel.getByTestId('performance-app-memory').textContent(),
       /^App, as the system sees it\d+(\.\d)? [MG]B$/,
@@ -564,7 +570,8 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
       .waitFor({ timeout: 10000 })
     const text = await panel.textContent()
     assert.match(text, /Plug-in host, of one core/)
-    assert.match(text, /Load is measured/)
+    // Where the figure comes from is what the info view says of it.
+    assert.equal(await panel.locator('[data-lm-info*="Load is measured"]').count(), 1)
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'detached' })
   })
@@ -1765,7 +1772,7 @@ desktopSuite(
       await page.getByTestId('browser-tab-local').click()
       // The folder that is always there, for voice memos, with none picked yet; nothing is added.
       assert.deepEqual(await heads(), [['Voice memos', '0']])
-      assert.equal(await page.getByTestId('add-local-folder').textContent(), 'Add folder')
+      assert.equal(await page.getByTestId('add-local-folder').getAttribute('aria-label'), 'Add folder')
       // The shell shows the system's folder panel, which the test answers; a person picks the folder there.
       await dialogs.pick(folder)
       await page.getByTestId('add-local-folder').click()
@@ -1924,7 +1931,7 @@ desktopSuite(
           const tags = row.querySelector('[data-testid=sample-tags]')
           return [
             // In the tree a name is its last part, marked with how deep it stands; in one list it is the whole name.
-            (row.querySelector('[data-depth]') ?? row.querySelector('.truncate')).textContent,
+            row.querySelector('.al-row__name').textContent,
             tags ? [...tags.querySelectorAll('.al-filetag')].map((dot) => dot.getAttribute('data-colour')) : [],
             tags ? tags.getAttribute('aria-label') : null,
           ]
@@ -3919,6 +3926,8 @@ desktopSuite(
 
       await libraryRows().filter({ hasText: 'Rain on the roof' }).waitFor()
       assert.equal(await libraryRows().count(), 1)
+      // A library with a sound in it keeps the row that uploads folded, and the plus over the list shows it.
+      await page.getByTestId('library-unfold').click()
       await page.getByTestId('sample-upload-form').waitFor()
       const { sounds } = await call('list_sounds', { source: 'library' })
       assert.deepEqual(sounds.map((sound) => sound.name), ['Rain on the roof'])

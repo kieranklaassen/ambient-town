@@ -1,8 +1,10 @@
 // A way of playing, drawn (`way-pictures.ts`): its passes side by side, each
 // a small roll of the notes it plays, time left to right and pitch upward.
-// A note as written is drawn in the ink of the text, a note the way wrote or
-// moved in the accent, and a written note the pass leaves out faint. It is a
-// picture and takes no pointer: the control it stands in says what it shows.
+// It is drawn in the colour of the sound that plays it, as its stroke is on
+// the field: a note the way wrote or moved in the whole colour, a note as
+// written in a quieter one, and a written note the pass leaves out faint. It
+// is a picture and takes no pointer: the control it stands in says what it
+// shows.
 
 import type { PassMark, PassPicture } from './way-pictures'
 
@@ -10,6 +12,10 @@ import type { PassMark, PassPicture } from './way-pictures'
 const dotOf = (height: number): number => Math.max(1.3, height / 13)
 /** A note this many dots long or longer in the picture is drawn as a bar; a shorter one is a dot. */
 const BAR_FROM = 2.7
+
+/** One pass in the list, in px. */
+const LISTED_WIDE = 24
+const LISTED_HIGH = 16
 
 interface WayPictureProps {
   passes: readonly PassPicture[]
@@ -36,7 +42,7 @@ function Mark({ mark, width, height }: { mark: PassMark; width: number; height: 
 }
 
 /** The passes of a way, each a small roll of its notes; the one that sounds is lit. */
-export default function WayPicture({ passes, lit = null, width = 22, height = 16, className = '', testId }: WayPictureProps) {
+export default function WayPicture({ passes, lit = null, width = LISTED_WIDE, height = LISTED_HIGH, className = '', testId }: WayPictureProps) {
   return (
     <span className={`al-way-picture ${className}`} aria-hidden="true" data-testid={testId}>
       {passes.map((pass, index) => (

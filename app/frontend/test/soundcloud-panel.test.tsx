@@ -13,6 +13,9 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -38,7 +41,7 @@ import type {
   SoundcloudStatus,
   SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
-import PublishPage, { SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
+import PublishPage, { COVER_VIEW, SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import { pieceFacts, textFromFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
 import {
   COVER_CHOICES_KEY,
@@ -1004,6 +1007,13 @@ describe('the text', () => {
 })
 
 describe('the cover', () => {
+  it('is drawn at the side the panel shows it at', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/panels.css'), 'utf8')
+    const at = css.indexOf('\n.workstation-shell.sg-grid .al-cover__picture {')
+    expect(at).toBeGreaterThan(0)
+    expect(css.slice(at, css.indexOf('}', at))).toContain(`inline-size: ${COVER_VIEW}px;`)
+  })
+
   it('saves the cover as a JPEG on Download cover', async () => {
     canvasThatDraws()
     const saved: { name: string; type: string }[] = []
@@ -1055,9 +1065,9 @@ describe('the cover', () => {
     expect(chosen('style', COVER_STYLES)).toEqual(['brush'])
     expect(chosen('ground', COVER_GROUNDS)).toEqual(['plain'])
     expect(chosen('texture', COVER_TEXTURES)).toEqual(['tape'])
-    expect(button('cover-style-brush').className).toContain('al-tab--on')
-    expect(button('cover-ground-plain').className).toContain('al-cell--on')
-    expect(button('cover-style-rings').className).not.toContain('al-tab--on')
+    expect(button('cover-style-brush').className).toContain('al-panel__option--on')
+    expect(button('cover-ground-plain').className).toContain('al-panel__option--on')
+    expect(button('cover-style-rings').className).not.toContain('al-panel__option--on')
     // Each group is one choice, said so to a screen reader.
     for (const name of ['Cover style', 'Cover ground', 'Cover texture']) {
       expect(screen.getByRole('radiogroup', { name })).toBeTruthy()
@@ -1362,9 +1372,9 @@ describe('what goes up', () => {
     expect(mp3Cell.textContent).toBe('MP3')
     // The WAV goes up until the MP3 is asked for.
     expect(wavCell.getAttribute('aria-checked')).toBe('true')
-    expect(wavCell.className).toContain('al-cell--on')
+    expect(wavCell.className).toContain('al-panel__option--on')
     expect(mp3Cell.getAttribute('aria-checked')).toBe('false')
-    expect(mp3Cell.className).not.toContain('al-cell--on')
+    expect(mp3Cell.className).not.toContain('al-panel__option--on')
     expect(info('soundcloud-file-wav')).toMatch(/^Sends the exported WAV.* Chosen now\.$/)
     expect(info('soundcloud-file-mp3')).toMatch(/^Sends the exported MP3/)
     expect(info('soundcloud-file-mp3')).not.toContain('Chosen now.')

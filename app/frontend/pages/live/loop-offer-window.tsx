@@ -14,6 +14,8 @@ import {
   loopOfferText,
   type LoopOffer,
 } from './loop-offer'
+import { PanelAction, PanelFoot, PanelTitle } from './panel-parts'
+import { SHADE } from './wave-window'
 
 interface LoopOfferWindowProps {
   /** The offer as it stands; nothing is drawn for none. */
@@ -40,8 +42,7 @@ interface LoopOfferWindowProps {
  * answers from there.
  *
  * It is a window over the page as Clean and the list of shortcuts are, on
- * every screen and in focus mode alike. Its answers are two rows tall, so
- * they are as easy under a finger as under a pointer.
+ * every screen and in focus mode alike.
  */
 export function LoopOfferWindow({ offer, ...rest }: LoopOfferWindowProps) {
   return offer ? <Asking offer={offer} {...rest} /> : null
@@ -63,10 +64,9 @@ function Asking({ offer, byTempo, bpm, onAnswer }: Omit<LoopOfferWindowProps, 'o
       if ((!active || active === document.body || asking?.contains(active)) && before instanceof HTMLElement && before.isConnected) before.focus()
     }
   }, [])
-  const answer = 'al-cell flex-1'
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-al-chrome/70 sg-p-2"
+      className={SHADE}
       role="presentation"
       data-testid="loop-offer-backdrop"
       onPointerDown={(event) => {
@@ -89,7 +89,7 @@ function Asking({ offer, byTempo, bpm, onAnswer }: Omit<LoopOfferWindowProps, 'o
         aria-labelledby="loop-offer-title"
         aria-describedby="loop-offer-says"
         tabIndex={-1}
-        className="flex w-full max-w-[420px] flex-col border border-al-border bg-al-panel text-[11px] outline-none"
+        className="al-panel al-window al-window--asks"
         data-testid="loop-offer"
         data-stroke={offer.strokeId}
         onKeyDown={(event) => {
@@ -106,35 +106,28 @@ function Asking({ offer, byTempo, bpm, onAnswer }: Omit<LoopOfferWindowProps, 'o
         }}
         {...infoProps(LOOP_OFFER_HEADING, loopOfferInfo(offer, byTempo, bpm))}
       >
-        <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-raised">
-          <h2 id="loop-offer-title" className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-text" title={loopOfferText(offer)}>
-            {loopOfferText(offer)}
-          </h2>
-        </div>
-        <p id="loop-offer-says" className="border-b border-al-border px-1.5 leading-5 text-al-text" data-testid="loop-offer-says">
+        <PanelTitle id="loop-offer-title">{loopOfferText(offer)}</PanelTitle>
+        <p id="loop-offer-says" data-testid="loop-offer-says">
           {loopOfferQuestion(offer, byTempo, bpm)}
         </p>
-        <div className="al-bar flex h-10 shrink-0 items-stretch">
-          <button
-            type="button"
+        <PanelFoot>
+          <PanelAction
+            tone="main"
             onClick={() => onAnswer(true)}
-            className={`${answer} al-cell--on`}
             data-testid="loop-offer-extend"
             data-bars={offer.toBars}
             {...infoProps(EXTEND_LOOP, infoText(extendLoopInfo(offer, byTempo, bpm), keysLine('Enter')))}
           >
             {EXTEND_LOOP}
-          </button>
-          <button
-            type="button"
+          </PanelAction>
+          <PanelAction
             onClick={() => onAnswer(false)}
-            className={`${answer} border-r-0`}
             data-testid="loop-offer-keep"
             {...infoProps(KEEP_LOOP, infoText(keepLoopInfo(offer, byTempo, bpm), keyLine('overlay.dismiss')))}
           >
             {KEEP_LOOP}
-          </button>
-        </div>
+          </PanelAction>
+        </PanelFoot>
       </div>
     </div>
   )

@@ -1,6 +1,9 @@
-import { DeviceFrame, Fader, infoText } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { liveControl, type LiveControlId, type LiveControlValues } from '@/audio/live-controls'
+import { Slider } from '@/pro'
+
+import type { ControlHeld } from './mixer'
 import { useSwitchedOff } from './use-station-notes'
 
 export interface MasterSettings {
@@ -26,33 +29,40 @@ interface MasterControlsProps {
   enabled: boolean
   settings: MasterSettings
   onChange: (field: keyof MasterSettings, value: number) => void
+  onHeld?: ControlHeld
 }
 
-export default function MasterControls({ enabled, settings, onChange }: MasterControlsProps) {
+export default function MasterControls({ enabled, settings, onChange, onHeld }: MasterControlsProps) {
   const waits = useSwitchedOff('mixer')?.info ?? 'Works once audio has started.'
   return (
     <DeviceFrame
-      title="Master"
+      title="Master gain"
       info="The level of the whole mix: one fader that everything passes on its way into the effects on the Master."
       data-testid="device-master"
     >
-      <div className="p-1.5">
-      <Fader
-        label={MASTER_GAIN.label}
-        orientation="horizontal"
-        value={settings.masterGain}
-        min={MASTER_GAIN.min}
-        max={MASTER_GAIN.max}
-        step={0.01}
-        defaultValue={DEFAULT_MASTER_SETTINGS.masterGain}
-        disabled={!enabled}
-        info={infoText(
-          'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The effects on the Master come after it, so it also sets how hard they are driven.',
-          !enabled && waits,
-        )}
-        onChange={(value) => onChange('masterGain', value)}
-        data-testid="master-gain"
-      />
+      <div className="al-master-gain">
+        <Slider
+          label={MASTER_GAIN.label}
+          bare
+          value={settings.masterGain}
+          min={MASTER_GAIN.min}
+          max={MASTER_GAIN.max}
+          step={0.01}
+          usual={DEFAULT_MASTER_SETTINGS.masterGain}
+          data-usual={settings.masterGain === DEFAULT_MASTER_SETTINGS.masterGain ? '' : undefined}
+          disabled={!enabled}
+          onGrab={() => onHeld?.('master.gain', true)}
+          onMove={(value) => onChange('masterGain', value)}
+          onRelease={() => onHeld?.('master.gain', false)}
+          data-testid="master-gain"
+          {...infoProps(
+            MASTER_GAIN.label,
+            infoText(
+              'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The effects on the Master come after it, so it also sets how hard they are driven.',
+              !enabled && waits,
+            ),
+          )}
+        />
       </div>
     </DeviceFrame>
   )

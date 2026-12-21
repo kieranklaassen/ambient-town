@@ -194,13 +194,34 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     expect(screen.getByTestId('live-input-device').textContent).toBe('Off')
   })
 
-  it('says under a choice what the chosen one means', () => {
+  it('stands in groups named for the input, where it goes and what a take keeps, and says what a choice means in its info entry', () => {
     renderPanel({ mode: 'left', layerFadeDb: 3 })
-    const group = (name: string) => screen.getByRole('group', { name })
-    expect(screen.getByTestId('live-input-mode-hint').textContent).toBe(INPUT_MODE_LABELS.left.title)
-    expect(group('A new layer').textContent).toContain('Turns the earlier layers of a recording down by 3 dB')
-    expect(group('A take keeps').textContent).toContain('The channel as it sounds, with its effects and level')
-    expect(group('Monitor').textContent).toContain('Use headphones')
+    const group = (name: string) => within(screen.getByRole('group', { name }))
+    const means = (testId: string) => resolveInfo(screen.getByTestId(testId))?.text ?? ''
+    expect(group('Input').getByTestId('live-input-meter')).toBeTruthy()
+    expect(means('live-input-mode-left')).toContain('Takes input 1 alone')
+    expect(group('In the mix').getByTestId('live-input-monitor')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'In the mix' }).textContent).toContain('Use headphones')
+    expect(group('A take keeps').getByTestId('live-input-record-wet')).toBeTruthy()
+    // The unit of the four choices is said once, beside the group's name.
+    expect(screen.getByRole('group', { name: 'Earlier layers' }).textContent).toContain('dB a pass')
+    expect(means('live-input-layer-fade-3')).toMatch(/3 dB/)
+  })
+
+  it('says at which end its groups go on, where the bar is too low for all of them', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(54)
+    const needs = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(90)
+    try {
+      renderPanel()
+      const groups = screen.getByTestId('live-input-level').closest<HTMLElement>('.al-input__groups')!
+      expect(groups.dataset.cut).toBe('end')
+      groups.scrollTop = 36
+      fireEvent.scroll(groups)
+      expect(groups.dataset.cut).toBe('start')
+    } finally {
+      height.mockRestore()
+      needs.mockRestore()
+    }
   })
 
   it('writes the held peak beside the meter as a number, outside React', () => {
@@ -279,7 +300,7 @@ describe('the record button', () => {
   }
 
   describe('after a press that could not record', () => {
-    const WHY = 'Record needs the live input. No microphone was found. Plug an input in or switch it on, then pick it under Device on the Input tab.'
+    const WHY = 'Record needs the live input. No microphone was found. Plug an input in or switch it on, then pick it under Device on the Mic tab.'
 
     function renderRefused(props: Partial<Parameters<typeof Transport>[0]> = {}) {
       const onShowInput = vi.fn()
@@ -332,10 +353,10 @@ describe('the record button', () => {
       expect(screen.getByTestId('record-note').contains(document.activeElement)).toBe(false)
     })
 
-    it('goes to the Input tab from there, and shuts', () => {
+    it('goes to the Mic tab from there, and shuts', () => {
       const { onShowInput, onRecordErrorDismiss } = renderRefused()
       const show = screen.getByTestId('record-note-input')
-      expect(show.getAttribute('data-lm-info')).toContain('Input tab')
+      expect(show.getAttribute('data-lm-info')).toContain('Mic tab')
       fireEvent.click(show)
       expect(onShowInput).toHaveBeenCalledTimes(1)
       expect(screen.queryByTestId('record-note')).toBeNull()
@@ -382,13 +403,13 @@ describe('the record button', () => {
       expect(screen.queryByTestId('record-note')).toBeNull()
     })
 
-    it('has only Close where the page has no Input tab to show', () => {
+    it('has only Close where the page has no Mic tab to show', () => {
       renderRefused({ onShowInput: undefined })
       expect(screen.queryByTestId('record-note-input')).toBeNull()
       expect(screen.getByTestId('record-note-close')).toBeTruthy()
     })
 
-    it('says a take was cut short when one did start, and sends nobody to the Input tab for it', () => {
+    it('says a take was cut short when one did start, and sends nobody to the Mic tab for it', () => {
       const WHY_CUT = 'The take could not be laid on the field.'
       renderRefused({ recordError: WHY_CUT, recordFault: 'take' })
       const record = screen.getByTestId('transport-record') as HTMLButtonElement

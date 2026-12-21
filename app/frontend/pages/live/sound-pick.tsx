@@ -1,10 +1,9 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 
 import {
   Card,
   Chevron,
   DeviceFrame,
-  Hint,
   infoProps,
   infoText,
   Room,
@@ -16,11 +15,10 @@ import {
   Waveform,
 } from '@kieranklaassen/live-mix/react'
 
-
 import type { LiveEngine } from '@/audio/live-engine'
-import { familyHueClass, soundKindLabel } from './family-hue'
+import { soundKindLabel } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
-import { effectsText, listed, soundsText, strokesText, type MixChannel } from './mixer'
+import { effectsText, listed, soundsOf, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
 
 /** The browser's Samples list, as the Sound place points to it while no sound is in hand. */
@@ -97,8 +95,8 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
       )}
     >
       <span className="al-soundpick__head">
-        <span className="al-soundpick__kind" style={{ borderColor: hue }}>
-          {channel.kind ? <SoundIcon kind={channel.kind} size={14} className={familyHueClass(channel.sampleId)} /> : <i style={{ background: hue }} />}
+        <span className="al-soundpick__kind" style={{ '--al-sound-hue': hue } as CSSProperties}>
+          {channel.kind ? <SoundIcon kind={channel.kind} size={14} /> : <i />}
         </span>
         <span className="al-soundpick__words">
           <span className="al-soundpick__name" data-testid={`sound-card-${channel.sampleId}-name`}>
@@ -247,7 +245,7 @@ export default function SoundPick({
   /** Left out where there is no browser to show (focus mode): the place then only says where sounds come from. */
   samples?: SoundPickSamples
 }) {
-  const sounds = channels.reduce((count, channel) => count + 1 + (channel.merged?.length ?? 0), 0)
+  const sounds = soundsOf(channels)
   const empty = channels.length === 0
   const row = useCardRow(channels.length)
   let body: ReactNode
@@ -283,11 +281,11 @@ export default function SoundPick({
           number={3}
           name="Or record one"
           line="Record, in the top bar, lays what comes into the live input on the field as a stroke."
-          foot="The input is set in the Mic place"
+          foot="The input is set in the Mic tab"
           data-testid="sound-step-3"
           {...infoProps(
             'Record one',
-            'The other way to a first sound: Record, in the top bar, records the live input onto the field as a stroke of a new sound. The input is switched on and set up in the Mic place.',
+            'The other way to a first sound: Record, in the top bar, records the live input onto the field as a stroke of a new sound. The input is switched on and set up in the Mic tab.',
           )}
         />
       </div>
@@ -321,14 +319,9 @@ export default function SoundPick({
     >
       <Room className="al-soundpick">
         <div className="al-soundpick__sheet">
-          <div className="al-soundpick__says">
-            <Says>
-              {empty
-                ? `This place shows the chain of one sound: ${CHAIN_IS}. The piece has no sounds yet.`
-                : `Pick a sound to see its chain: ${CHAIN_IS}.`}
-            </Says>
-            {!empty && <Hint className="al-soundpick__key">The bar at a card&apos;s edge is its level</Hint>}
-          </div>
+          <Says>
+            {empty ? `This place shows the chain of one sound: ${CHAIN_IS}.` : `Pick a sound to see its chain: ${CHAIN_IS}.`}
+          </Says>
           {body}
         </div>
       </Room>

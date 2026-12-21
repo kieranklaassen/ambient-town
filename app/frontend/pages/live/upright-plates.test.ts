@@ -64,11 +64,11 @@ describe('plateZoom', () => {
   })
 
   it('fills the bar a chain starts with from its top to its foot, in a low window and a tall one', () => {
-    // Windows 760, 800, 900 and 1080 px high: the bar is seventeen rows in the first and eighteen in the others.
+    // Windows 760, 800, 900 and 1080 px high: the view is at its least in the first two, sixteen rows in the third and eighteen in the last.
     for (const shellRows of [38, 40, 45, 54]) {
       const barRows = defaultViewRows('chain', shellRows)
       expect(plateZoom(barRows) * UPRIGHT_PLATE_PX).toBeCloseTo(barRows * WORKSTATION_CELL, 9)
     }
-    expect([38, 40, 45, 54].map((shellRows) => defaultViewRows('chain', shellRows))).toEqual([17, 18, 18, 18])
+    expect([38, 40, 45, 54].map((shellRows) => defaultViewRows('chain', shellRows))).toEqual([15, 15, 16, 18])
   })
 })

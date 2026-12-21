@@ -266,6 +266,8 @@ export interface ChordName {
   label: string
   /** The label with its bass when inverted, and the notes that sound. */
   detail: string
+  /** The notes that sound, as MIDI numbers from low to high. */
+  keys: readonly number[]
 }
 
 /**
@@ -287,6 +289,7 @@ export function chordNames(
     return {
       label: chordLabel(p, degree, step),
       detail: `${voiced}: ${notes.map(noteName).join(' ')}`,
+      keys: notes,
     }
   })
 }

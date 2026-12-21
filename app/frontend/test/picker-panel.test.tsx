@@ -8,6 +8,9 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -471,10 +474,15 @@ describe('PickGroup, the head that stays at the top of its list', () => {
   it('says that it stays there, so its list keeps a row brought into view below it, not under it', () => {
     openPicker()
     const list = screen.getByTestId('list')
-    const head = list.querySelector<HTMLElement>('.sticky')!
-    // The head is one row high and at the top; the mark is what the stylesheet gives a list room at its top for.
-    expect(head.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'top-0', 'h-5']))
-    expect(head.hasAttribute('data-pinned-head')).toBe(true)
+    // The mark is what the stylesheet holds at the top by, and gives a list room at its top for: as high as the head is.
+    const heads = list.querySelectorAll<HTMLElement>('[data-pinned-head]')
+    expect(heads).toHaveLength(1)
+    expect(heads[0].textContent).toContain(String(NAMES.length))
+    const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/over.css'), 'utf8')
+    const head = /\.al-pick \[data-pinned-head\] \{([^}]*)\}/.exec(sheet)?.[1]
+    expect(head).toMatch(/position: sticky;/)
+    expect(head).toMatch(/inset-block-start: 0;/)
+    expect(head).toMatch(/block-size: 26px;/)
     expect(list.querySelectorAll('[role="option"]')).toHaveLength(NAMES.length)
   })
 })

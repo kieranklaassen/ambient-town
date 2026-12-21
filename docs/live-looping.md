@@ -20,11 +20,11 @@ nothing armed at all. It uses the same recorder and the same clock; see
 |---|---|
 | Input: the device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Studio)`): see "Link Audio in" in `docs/link.md`. |
 | Input: Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
-| Level coming in | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
-| In the mix | Level and Pan of the channel, after its effects. |
+| Input: the meter | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
+| In the mix: Level, Pan | Of the channel, after its effects. |
+| In the mix: Hear myself | Hear the input through the mix. Use headphones: a microphone near the speakers feeds back. Recording works with it off. |
 | A take keeps `With effects` / `Dry` | Whether takes carry the input's effect chain and level, or the input as it comes in. |
-| A new layer `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
-| Monitor: Hear myself | Hear the input through the mix. Recording works with it off. |
+| Earlier layers `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
 
 Along the block's foot is **Timing**: how far a take is moved earlier to sit
 where it was played, in words, the figures behind it, and Measure. The info
@@ -44,16 +44,16 @@ next is a layer of its own (`docs/sing.md`).
 **When there is no input to record from.** The press does not sit silent: the
 dot is ringed and a note hangs under it that says what Record needs, what the
 browser said of the microphone, and what to do about it. No device found:
-plug one in and pick it under Device on the Input tab. Not allowed: allow it
+plug one in and pick it under Device on the Mic tab. Not allowed: allow it
 beside the address in a browser, under System Settings, Privacy & Security,
 Microphone for the desktop app; and a page shown inside another page (a
 preview in a frame) is told to open the app in a tab of its own. **Show
-Input** on the note brings the Input tab forward, in front of the mix. A Link
+Input** on the note brings the Mic tab forward, in front of the mix. A Link
 channel picked as the input says in the same note why it cannot be recorded
 (`docs/link.md`): a browser tab has no way in from Link, the host needs
 building again, or the channel is still waited for. The
 note takes no focus. It is said once: the top bar's own red line does not
-repeat it. Shutting the note (Close, Escape from inside it, Show Input, a
+repeat it. Shutting the note (Close, Escape from inside it, Show Mic, a
 press anywhere else) lets the reason go, ring and all, since it has been
 read; the next press on Record that cannot start says it again, and the
 input coming on clears a refusal that was the input's. The loop is not
@@ -61,7 +61,7 @@ started for a recording that did not start, and one that is playing plays
 on.
 
 A press that got no take going for some other reason (the loop never ran,
-audio has not started) gets the same note without **Show Input**: the Input
+audio has not started) gets the same note without **Show Mic**: the Input
 tab has nothing to do with it. A take that did start and was then cut short
 (one that could not be laid on the field, or a capture that ended of itself)
 is headed **Recording was cut short** instead, so the note never claims a

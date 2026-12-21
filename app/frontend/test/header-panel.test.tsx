@@ -27,7 +27,8 @@ function windowWithBarAt(top: number) {
   })
 }
 
-function Bar({ panels }: { panels?: 'up' }) {
+/** `more`: the bar has a More, which the cell may be behind. */
+function Bar({ panels, more = false }: { panels?: 'up'; more?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <main data-lm-theme="graphite" data-testid="shell">
@@ -37,6 +38,7 @@ function Bar({ panels }: { panels?: 'up' }) {
             <button type="button">In the panel</button>
             <input aria-label="A field of words" data-testid="words" />
           </HeaderPanel>
+          {more && <span data-more="" />}
         </div>
       </div>
     </main>
@@ -51,10 +53,39 @@ describe('HeaderPanel', () => {
     const panel = screen.getByTestId('cell-panel')
     // In the shell, not in the bar, which clips what hangs out of it.
     expect(panel.parentElement).toBe(screen.getByTestId('shell'))
-    expect(panel.style.top).toBe('20px')
+    // It hangs 4 px off the bar, and keeps 8 px between itself and the foot of the window.
+    expect(panel.style.top).toBe('24px')
     expect(panel.style.bottom).toBe('')
     expect(panel.style.left).toBe('780px')
-    expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+    expect(panel.style.maxHeight).toBe('calc(100dvh - 32px)')
+  })
+
+  it('hangs its panel from the bar’s More while its cell is behind it and has no place of its own', () => {
+    windowWithBarAt(0)
+    const laidOut = vi.spyOn(HTMLElement.prototype, 'getClientRects')
+    const boxes = (of: HTMLElement) => (of.dataset.testid === 'cell' ? [] : [new DOMRect(1240, 0, 32, 20)]) as unknown as DOMRectList
+    laidOut.mockImplementation(function (this: HTMLElement) {
+      return boxes(this)
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'cell') return new DOMRect(0, 0, 0, 0)
+      return this.hasAttribute('data-more') ? new DOMRect(1240, 0, 32, 20) : new DOMRect(0, 0, 1280, 20)
+    })
+    render(<Bar more />)
+    // Opened from the keyboard or by the agent: the cell itself is not to be pressed.
+    fireEvent.click(screen.getByTestId('cell'))
+    const panel = screen.getByTestId('cell-panel')
+    expect(panel.style.top).toBe('24px')
+    expect(panel.style.left).toBe('972px')
+  })
+
+  it('gives its first control the keyboard without scrolling to it, so it opens at its top', () => {
+    windowWithBarAt(0)
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    render(<Bar />)
+    fireEvent.click(screen.getByTestId('cell'))
+    expect(document.activeElement?.textContent).toBe('In the panel')
+    expect(focus.mock.lastCall).toEqual([{ preventScroll: true }])
   })
 
   it('opens upward from a cell of the status bar at the foot', () => {
@@ -62,11 +93,11 @@ describe('HeaderPanel', () => {
     render(<Bar panels="up" />)
     fireEvent.click(screen.getByTestId('cell'))
     const panel = screen.getByTestId('cell-panel')
-    // Its foot is on the bar's top, and it is no taller than the screen over the bar.
-    expect(panel.style.bottom).toBe('20px')
+    // Its foot is 4 px over the bar's top, and it is no taller than the screen over the bar.
+    expect(panel.style.bottom).toBe('24px')
     expect(panel.style.top).toBe('')
     expect(panel.style.left).toBe('780px')
-    expect(panel.style.maxHeight).toBe('calc(100dvh - 20px)')
+    expect(panel.style.maxHeight).toBe('calc(100dvh - 32px)')
   })
 
   it('stays open on an Escape that only calls off a word being composed in one of its fields', () => {

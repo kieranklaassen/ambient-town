@@ -1,0 +1,3013 @@
+/*
+  The browser and the info view.
+
+  The browser is a catalogue: a head that says what is listed, the rows, and
+  a foot that says what is picked and lets it be heard. The head's controls,
+  the rows' glyphs and the foot all start on one line, a side's width in from
+  the pane's edge (`--al-side`), and end on another. Nothing has a box that
+  is not a control, and the rows have no rules between them: a row is told
+  from the next by its own height.
+*/
+.workstation-shell.sg-grid > .al-browser.workstation-region {
+  --al-side: 12px;
+  --al-gap: 8px;
+  --al-round: 8px;
+  /* The accent's soft ground for one part of a joined row: on the pane's own, since on the row's its words would not read in every scheme. */
+  --al-place: linear-gradient(var(--pro-accent-soft), var(--pro-accent-soft)) var(--pro-panel);
+
+  container: al-browser / inline-size;
+  border-width: 0 1px 0 0;
+  font-size: var(--pro-text-size);
+}
+
+/* Every pane but a very tall one: the head's rows stand closer, so the list has a name more. */
+.workstation-shell.sg-grid > .al-browser--folds.workstation-region {
+  --al-gap: 6px;
+}
+
+/* In a low window every part above and under the list stands a little closer, and the list has two names more. */
+@media (max-height: 860px) {
+  .workstation-shell.sg-grid > .al-browser.workstation-region {
+    --al-round: 6px;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-foot-note > span {
+    -webkit-line-clamp: 1;
+  }
+
+  .workstation-shell.sg-grid .al-browser > .al-preview-scrub .al-preview-scrub__track {
+    block-size: 24px;
+  }
+
+  .workstation-shell.sg-grid .al-browser.workstation-region > .al-preview-volume {
+    padding-block: 3px 4px;
+  }
+}
+
+/* A low pane, and a phone's drawer, are the list's: what stands round it is as close as it can be, and what is said of the picked sound is its name. */
+.workstation-shell.sg-grid > .al-browser--low.workstation-region {
+  --al-gap: 4px;
+  --al-round: 4px;
+}
+
+.workstation-shell.sg-grid .al-browser--low[data-mode='samples'] .al-foot-note:not(.al-foot-note--alarm) {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-browser--low.workstation-region > .al-preview-volume {
+  padding-block: 2px;
+}
+
+.workstation-shell.sg-grid .al-browser > div {
+  border-block-end-width: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/*
+  A dot is in the colour of a kind, a stroke, a channel or a tag (`--al-dot`),
+  with a ring in a darker shade of it, or a lighter one where the ground is
+  dark: a pale one alone would be lost on paper.
+*/
+.workstation-shell.sg-grid .al-browser .al-row__dot,
+.workstation-shell.sg-grid .al-browser .al-filetag,
+.workstation-shell.sg-grid .al-browser .lm-named-chip__swatch,
+.workstation-shell.sg-grid .al-head__onto > .lm-choice__option[data-testid]::before {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--al-dot) 45%, var(--pro-text));
+}
+
+/* ---- The five lists, as tabs ---- */
+
+.workstation-shell.sg-grid .al-browser > .al-browser__tabs {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  padding-inline: calc(var(--al-side) - 6px);
+  box-shadow: inset 0 -1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-browser__tabs > .al-cell {
+  flex: 1 0 auto;
+  block-size: 40px;
+  padding-inline: 6px;
+}
+
+@container al-browser (max-width: 267px) {
+  .workstation-shell.sg-grid .al-browser__tabs > .al-cell {
+    padding-inline: 2px;
+    font-size: var(--pro-label-size);
+  }
+}
+
+/* The drawer of the smallest phones has them on two rows, whole. */
+@container al-browser (max-width: 215px) {
+  .workstation-shell.sg-grid .al-browser__tabs > .al-cell {
+    block-size: 32px;
+    padding-inline: 6px;
+  }
+}
+
+/*
+  ---- The head: what is listed ----
+
+  The same rows in the same order over every list: the search, with the plus
+  that adds one at its end; where they come from, or where they go; the pack
+  and which of them show; and the kinds. Each of them starts on one line and
+  ends on another. Where one looks, and where a pick goes, has the accent's
+  soft ground; All is lifted and no more. The accent's fill is kept for what
+  holds rows of the list back, so a head with none of it is over the whole list.
+*/
+
+.workstation-shell.sg-grid .al-browser > .al-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--al-gap);
+  padding: 10px var(--al-side);
+  border: 0;
+  container: al-head / inline-size;
+}
+
+.workstation-shell.sg-grid .al-browser--folds > .al-head {
+  padding-block: var(--al-round);
+}
+
+.workstation-shell.sg-grid .al-head__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--al-gap);
+  min-inline-size: 0;
+}
+
+/* The search, with the plus at its end. */
+.workstation-shell.sg-grid .al-search {
+  display: flex;
+  gap: var(--al-gap);
+}
+
+.workstation-shell.sg-grid .al-search > .lm-search-field {
+  flex: 1 1 0;
+  gap: 8px;
+  block-size: 28px;
+  padding-inline: 9px 6px;
+  border-color: transparent;
+  border-radius: var(--pro-radius);
+  background: var(--pro-field);
+  box-shadow: inset 0 0 0 1px var(--pro-line);
+  color: var(--pro-muted);
+  container: al-search-field / inline-size;
+}
+
+.workstation-shell.sg-grid .al-search > .lm-search-field:hover {
+  box-shadow: inset 0 0 0 1px var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-search > .lm-search-field:focus-within {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-search .lm-search-field[data-typed] > .lm-search-field__glass {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-search .lm-search-field__field {
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-search .lm-search-field__field::placeholder {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-search .lm-search-field__field:focus-visible {
+  outline: 0;
+}
+
+/* A field too narrow for what is typed and how many it found keeps what is typed. */
+@container al-search-field (max-width: 159px) {
+  .workstation-shell.sg-grid .al-search .lm-tally {
+    display: none;
+  }
+}
+
+.workstation-shell.sg-grid .al-search > .al-head__add {
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+}
+
+.workstation-shell.sg-grid .al-search > .al-head__add:not(:hover) {
+  background: var(--al-press);
+}
+
+/* Where the sounds come from, one joined row that shares out the width by the length of their names. */
+.workstation-shell.sg-grid .al-browser .al-sources > .lm-choice__option {
+  flex: 1 1 auto;
+  padding-inline: 4px;
+}
+
+/* Which place is open, over a list: said as a switch that is on is, and less loud than what narrows the list under it. */
+.workstation-shell.sg-grid .al-browser :is(.al-sources, .al-head__onto) > .lm-choice__option:is([aria-pressed='true'], [aria-checked='true']):not(:disabled) {
+  background: var(--al-place);
+  color: var(--al-on-soft);
+}
+
+/* A narrow head has them in a row a size smaller, and one too narrow for that has them on two, each row whole. */
+@container al-head (max-width: 239px) {
+  .workstation-shell.sg-grid .al-browser :is(.al-sources, .al-scopes) > .lm-choice__option {
+    padding-inline: 2px;
+    font-size: var(--pro-label-size);
+  }
+}
+
+@container al-head (max-width: 203px) {
+  .workstation-shell.sg-grid .al-browser .al-sources {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 1px;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-sources > .lm-choice__option {
+    grid-column: span 2;
+    padding-inline: 0;
+    border: 0;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-sources > .lm-choice__option:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+/* The narrowest shares each row out by the length of its names, a size smaller. */
+@container al-head (max-width: 179px) {
+  .workstation-shell.sg-grid .al-browser .al-sources {
+    display: flex;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-sources > .lm-choice__option {
+    padding-inline: 3px;
+    font-size: var(--pro-label-size);
+  }
+}
+
+/* Which of them show: the pack's field takes what the scopes leave. */
+.workstation-shell.sg-grid .al-head__narrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--al-gap);
+}
+
+/* How a fetch of the packs stands goes under both. */
+.workstation-shell.sg-grid .al-head__pack {
+  display: contents;
+}
+
+.workstation-shell.sg-grid .al-head__pack > .al-head__line {
+  flex: 0 0 100%;
+  order: 1;
+}
+
+.workstation-shell.sg-grid .al-head__field {
+  display: flex;
+  position: relative;
+  flex: 1 1 84px;
+  min-inline-size: 0;
+}
+
+/* Narrowed to one, its name is whole on a row of its own, in the ink of what is on. */
+.workstation-shell.sg-grid .al-head__field[data-one] {
+  flex: 1 1 100%;
+}
+
+.workstation-shell.sg-grid .al-head__field[data-one] > .lm-dropdown,
+.workstation-shell.sg-grid .al-head__field[data-one] > .lm-dropdown:hover:not(:disabled) {
+  background-color: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-head__field > .lm-dropdown {
+  flex: 1 1 0;
+}
+
+/* On one pack its arrow is the way back to them all. */
+.workstation-shell.sg-grid .al-head__field[data-one] > .lm-dropdown {
+  background-image: none;
+  padding-inline-end: 22px;
+}
+
+.workstation-shell.sg-grid .al-head__field > .al-cell {
+  position: absolute;
+  inset-block: 2px;
+  inset-inline-end: 2px;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-browser .al-scopes > .lm-choice__option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-inline-size: 26px;
+  padding-inline: 5px;
+}
+
+.workstation-shell.sg-grid .al-browser .al-scopes > .lm-choice__option:first-child {
+  padding-inline: 8px;
+}
+
+/* Beside a pack's field a size smaller they are as narrow as their signs. */
+@container al-head (max-width: 239px) {
+  .workstation-shell.sg-grid .al-browser .al-scopes > .lm-choice__option {
+    min-inline-size: 21px;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-scopes > .lm-choice__option:first-child {
+    padding-inline: 5px;
+  }
+
+  .workstation-shell.sg-grid .al-head__field {
+    flex-basis: 96px;
+  }
+
+  .workstation-shell.sg-grid .al-head__field > .lm-dropdown {
+    --al-arrow-in: 3px;
+
+    padding-inline: 5px 15px;
+    font-size: var(--pro-label-size);
+  }
+}
+
+/* Under the field, where the head has no room beside it, they are as wide as it is. */
+@container al-head (max-width: 203px) {
+  .workstation-shell.sg-grid .al-browser .al-scopes {
+    display: flex;
+    flex: 1 1 100%;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-scopes > .lm-choice__option {
+    flex: 1 1 auto;
+  }
+}
+
+/* With no room for them the name and the count are said and not drawn; a short name has the room, where the head is as wide as it is made. */
+.workstation-shell.sg-grid .al-scopes:not([data-words]) > .lm-choice__option > svg ~ span,
+.workstation-shell.sg-grid .al-scopes .al-scopes__count {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.workstation-shell.sg-grid .al-browser .al-scopes[data-words] {
+  display: flex;
+  flex: 1 1 0;
+}
+
+.workstation-shell.sg-grid .al-browser .al-scopes[data-words] > .lm-choice__option {
+  flex: 1 0 auto;
+  padding-inline: 4px;
+}
+
+.workstation-shell.sg-grid .al-scopes[data-words] > .lm-choice__option > svg {
+  display: none;
+}
+
+@container al-head (min-width: 240px) {
+  .workstation-shell.sg-grid .al-scopes:not([data-words]) > .lm-choice__option[data-says] > svg ~ .al-scopes__name {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    clip-path: none;
+  }
+
+  .workstation-shell.sg-grid .al-scopes:not([data-words]) > .lm-choice__option[data-says] > svg {
+    display: none;
+  }
+}
+
+/* A pane with room to spare writes the scopes out beside the pack too. */
+@container al-head (min-width: 420px) {
+  .workstation-shell.sg-grid .al-scopes:not([data-words]) > .lm-choice__option > svg ~ .al-scopes__name {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    clip-path: none;
+  }
+}
+
+@container al-head (min-width: 340px) {
+  .workstation-shell.sg-grid .al-scopes[data-words] .al-scopes__count {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    clip-path: none;
+  }
+}
+
+/* A scope with nothing behind it yet is still read, to know that it is there: muted, where the ones that can be picked are in the full ink. */
+.workstation-shell.sg-grid .al-browser .al-scopes > .lm-choice__option:disabled:not([aria-pressed='true']) {
+  color: var(--pro-muted);
+}
+
+/* A choice that is on is in the accent's own ink, its count with it. */
+.workstation-shell.sg-grid .al-browser [aria-pressed='true'] .lm-tally {
+  color: inherit;
+  opacity: 1;
+}
+
+/* A line of the head that says how things stand: under what it is about, on as many rows as it needs. */
+.workstation-shell.sg-grid .al-head__line {
+  display: block;
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-head__line--one {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-head__line--alarm {
+  color: var(--pro-danger);
+}
+
+/* The line of a fetch that failed is the button that mends it: it reads as the line it is, underlined. */
+.workstation-shell.sg-grid .al-head__retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pro-text);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-head__under {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-head__under:empty {
+  display: none;
+}
+
+/* Onto: the word, then the channels, each with a dot in its own colour. */
+.workstation-shell.sg-grid .al-head__under > .lm-block-row {
+  gap: 8px;
+  min-block-size: 0;
+}
+
+.workstation-shell.sg-grid .al-head__under > .lm-block-row > .lm-block-row__name {
+  flex: none;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-head__onto > .lm-choice__option {
+  flex: 1 1 auto;
+}
+
+.workstation-shell.sg-grid .al-head__onto > .lm-choice__option[data-testid]::before {
+  --al-dot: var(--al-ch, var(--pro-muted));
+
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  background: var(--al-dot);
+  vertical-align: 1px;
+  content: '';
+}
+
+/* Strokes is many sounds, in the colours they are painted in. */
+.workstation-shell.sg-grid .al-head__onto > .lm-choice__option[data-testid$='-target-sound']::before {
+  background: conic-gradient(var(--lm-brush-1) 25%, var(--lm-brush-2) 0 50%, var(--lm-brush-5) 0 75%, var(--lm-brush-4) 0);
+}
+
+/* The four channels say what they are for in a head with no room for the word; in the narrowest they are two by two. */
+@container al-head (max-width: 231px) {
+  .workstation-shell.sg-grid .al-head__under > .lm-block-row > .lm-block-row__name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container al-head (max-width: 179px) {
+  .workstation-shell.sg-grid .al-browser .al-head__onto {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-head__onto > .lm-choice__option {
+    border: 0;
+  }
+}
+
+/* The sound a chain or an effect goes onto: its dot, then its name, under the channels. */
+.workstation-shell.sg-grid .al-head__sound {
+  padding-inline-start: 36px;
+}
+
+.workstation-shell.sg-grid .al-head__sound > i {
+  display: inline-block;
+  box-sizing: border-box;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: 6px;
+  border: 1px solid var(--pro-edge);
+  border-radius: 50%;
+}
+
+/*
+  ---- What the plus opens ----
+
+  A panel in the head, lifted as whatever is open is: the ways to make a
+  sound, a preset or a chain, or the row that uploads a file.
+*/
+.workstation-shell.sg-grid .al-browser .al-make,
+.workstation-shell.sg-grid .al-browser .al-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--pro-panel-radius);
+  background: var(--pro-raised);
+}
+
+.workstation-shell.sg-grid .al-browser .al-make[data-folds='shut'],
+.workstation-shell.sg-grid .al-browser .al-upload[data-folds='shut'] {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-make > .lm-offer__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 0;
+}
+
+.workstation-shell.sg-grid .al-make .lm-offer__plus {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-make .lm-offer__name {
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-make .lm-offer__beside {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-make .lm-offer__line {
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+/* In every pane but a very tall one the sentence is the info view's to say. */
+.workstation-shell.sg-grid .al-browser--folds .al-make .lm-offer__line {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-make__kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* What says that nothing can be made here, where that is so. */
+.workstation-shell.sg-grid .al-make > p {
+  margin: 0;
+  padding: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+/* A kind is a round chip. One that narrows the list is quiet until it is in hand: a soft ground, its name and a dot in its colour, which comes up behind the name under the pointer. */
+.workstation-shell.sg-grid .al-make__kinds > .lm-plain-action,
+.workstation-shell.sg-grid .al-kinds .lm-named-chip {
+  --al-chip: var(--al-kind, var(--al-filetag, var(--pro-edge)));
+
+  block-size: 22px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: var(--al-press);
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-kinds .lm-named-chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--al-chip) 28%, transparent);
+}
+
+/* One that makes a sound is a button in the colour of what it makes. */
+.workstation-shell.sg-grid .al-make__kinds > .lm-plain-action {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding-inline: 7px;
+  background: color-mix(in srgb, var(--al-chip) 18%, transparent);
+}
+
+.workstation-shell.sg-grid .al-make__kinds > .lm-plain-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--al-chip) 32%, transparent);
+}
+
+/* In words: what it makes, what it should be, and Make. */
+.workstation-shell.sg-grid .al-words {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workstation-shell.sg-grid .al-words__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.workstation-shell.sg-grid .al-words__name {
+  flex: 0 0 100%;
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid :is(.al-words__row, .al-upload__row) > .al-field {
+  flex: 1 1 80px;
+  min-inline-size: 0;
+  block-size: 24px;
+  padding-inline: 8px;
+  box-shadow: inset 0 0 0 1px var(--pro-line);
+}
+
+.workstation-shell.sg-grid :is(.al-words__row, .al-upload__row, .al-files) > .al-cell {
+  flex: none;
+  block-size: 24px;
+  padding-inline: 10px;
+}
+
+.workstation-shell.sg-grid :is(.al-words__row, .al-upload__row, .al-files) > .al-cell:not(.al-cell--on, :hover) {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-words__line {
+  margin: 0;
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-words__line--alarm {
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-upload__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workstation-shell.sg-grid .al-upload__file {
+  max-inline-size: 104px;
+  cursor: pointer;
+}
+
+/* Opening an instrument file is a way to a new preset too: its words, then the two ways to pick one. */
+.workstation-shell.sg-grid .al-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.workstation-shell.sg-grid .al-files > span {
+  flex: 0 0 100%;
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+}
+
+/*
+  ---- The kinds ----
+
+  One line of chips, each whole. What has no room is on lines under it, which
+  the wheel, a finger and Tab bring up one at a time; the round cell at the
+  line's end lists every kind with its count.
+*/
+.workstation-shell.sg-grid .al-kinds {
+  --al-lines: 1;
+
+  display: flex;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+/* A very tall pane has the room for all of them. */
+.workstation-shell.sg-grid .al-browser:not(.al-browser--folds) .al-kinds {
+  --al-lines: 3;
+}
+
+.workstation-shell.sg-grid .al-kinds__line {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-inline-size: 0;
+  max-block-size: calc(var(--al-lines) * 26px - 4px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+
+.workstation-shell.sg-grid .al-kinds__line::-webkit-scrollbar {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-kinds .lm-named-chip {
+  gap: 5px;
+  max-inline-size: 100%;
+  padding-inline: 7px 8px;
+  scroll-snap-align: start;
+}
+
+/* On the accent a kind's own colour may be as dark as the ground, or as light: a ring in the chip's ink parts the two. */
+.workstation-shell.sg-grid .al-kinds .lm-named-chip[aria-pressed='true'] .lm-named-chip__swatch {
+  box-shadow: 0 0 0 1.5px currentColor;
+}
+
+.workstation-shell.sg-grid .al-kinds .lm-named-chip__swatch {
+  --al-dot: var(--al-chip);
+
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+}
+
+/* The count is drawn where the chips have the room; the list of every kind, the tooltip and the info view have it anywhere. */
+.workstation-shell.sg-grid .al-kinds .lm-named-chip__count {
+  display: none;
+}
+
+@container al-head (min-width: 340px) {
+  .workstation-shell.sg-grid .al-kinds .lm-named-chip__count {
+    display: inline;
+  }
+}
+
+/* Nothing of that kind is left: the chip keeps its place and its shape, and its words are muted. */
+.workstation-shell.sg-grid .al-kinds .lm-named-chip:disabled {
+  color: var(--pro-muted);
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-kinds .lm-named-chip:disabled .lm-named-chip__swatch {
+  opacity: 0.5;
+}
+
+.workstation-shell.sg-grid .al-kinds .lm-named-chip[aria-pressed='true'],
+.workstation-shell.sg-grid .al-kinds .lm-named-chip[aria-pressed='true']:hover {
+  border-color: transparent;
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-kinds .lm-named-chip[aria-pressed='true'] .lm-named-chip__count {
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .al-kinds .al-kinds__all {
+  display: none;
+}
+
+/* Three dots, round as the chips are: a list to pick from, so it opens as every list does. */
+.workstation-shell.sg-grid .al-kinds[data-spills] .al-kinds__all {
+  --al-dot: radial-gradient(circle, var(--pro-text) 1.2px, transparent 1.7px);
+
+  display: block;
+  flex: none;
+  inline-size: 26px;
+  block-size: 22px;
+  padding: 0 0 0 26px;
+  border-color: transparent;
+  border-radius: 11px;
+  background-color: transparent;
+  background-image: var(--al-dot), var(--al-dot), var(--al-dot);
+  background-position:
+    4px center,
+    9px center,
+    14px center;
+  background-size: 5px 5px;
+}
+
+.workstation-shell.sg-grid .al-kinds[data-spills] .al-kinds__all:hover {
+  background-color: var(--pro-quiet-over);
+}
+
+/*
+  ---- The list ----
+
+  The names are what the pane is for, and before each stands the one lively
+  thing of its row. A sound has a glyph in its kind's colour, and in the piece
+  a short stroke in the colour it is painted in. A preset has its instrument's
+  plate, an effect its pedal, a chain the pedals of its effects one behind the
+  other. At a row's end is what tells it from the next, in words: a length, an
+  instrument, a chain's effects. What a row can do comes up on the one in hand (under the
+  pointer, or the keyboard's place) over what stands there, so nothing moves:
+  play over the glyph, and at the end the star and the cells that take it
+  away over the length. A finger has no hover: there they always show, each
+  in a place of its own.
+*/
+.workstation-shell.sg-grid :is(.al-browser, .al-vbrowser) > .al-list {
+  position: relative;
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--pro-panel);
+  box-shadow: 0 -1px 0 var(--pro-line);
+  container-type: inline-size;
+  scrollbar-gutter: auto;
+}
+
+/* The list has the keys: up and down pick, Space plays. Its line says so, after a click as much as after Tab. */
+.workstation-shell.sg-grid :is(.al-browser, .al-vbrowser) > .al-list:focus {
+  outline: none;
+  box-shadow: 0 -1px 0 var(--pro-accent);
+}
+
+/* A group's head stays at the top of its list: a row brought into view stops below it, not under it. */
+.workstation-shell.sg-grid .al-list:has([data-pinned-head]) {
+  scroll-padding-block-start: 24px;
+}
+
+.workstation-shell.sg-grid .al-list__line {
+  margin: 0;
+  padding: 8px var(--al-side);
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 18px;
+}
+
+.workstation-shell.sg-grid .al-list__line--alarm {
+  color: var(--pro-danger);
+}
+
+/* A list with no row in it: what is so, and the one thing to do about it, on the line of the rows' names. */
+.workstation-shell.sg-grid .al-list__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 8px;
+  padding: 10px var(--al-side);
+  overflow-wrap: anywhere;
+}
+
+.workstation-shell.sg-grid .al-list__empty > .al-list__line {
+  padding: 0;
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-list__empty > .al-cell {
+  block-size: 24px;
+  padding-inline: 10px;
+  background: var(--al-press);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-list__empty > .al-cell:hover {
+  background: var(--al-press-over);
+}
+
+/* What a pack is, over the first of its rows: whole, and gone with them once the list is scrolled. */
+.workstation-shell.sg-grid .al-list__lead {
+  margin: 0;
+  padding: var(--al-round) var(--al-side) 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid :is(.al-browser, .al-vbrowser) > .al-list__line--alarm {
+  flex: none;
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+/* ---- The head of a group ---- */
+
+.workstation-shell.sg-grid .al-group {
+  display: flex;
+  position: sticky;
+  z-index: 2;
+  inset-block-start: 0;
+  align-items: center;
+  block-size: 24px;
+  padding-inline-end: calc(var(--al-side) + 20px);
+  border: 0;
+  background: var(--pro-panel);
+}
+
+.workstation-shell.sg-grid .al-group > h3 {
+  display: flex;
+  flex: 1 1 0;
+  align-self: stretch;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.workstation-shell.sg-grid .al-group__fold {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-inline-size: 0;
+  padding: 0 0 0 calc(var(--al-side) + 3px);
+  border: 0;
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-group__fold > svg {
+  flex: none;
+  margin-inline-end: 11px;
+}
+
+.workstation-shell.sg-grid .al-group__fold:hover:not(:disabled) {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-group .al-group__count,
+.workstation-shell.sg-grid .al-group .al-group__beside {
+  flex: none;
+  color: var(--pro-muted);
+  font-family: var(--pro-figures);
+  font-size: var(--pro-hint-size);
+  font-weight: 400;
+}
+
+/* Clear of the ring that marks the keyboard's place on the head beside it. */
+.workstation-shell.sg-grid .al-group .al-group__count {
+  margin-inline-start: 8px;
+}
+
+.workstation-shell.sg-grid .al-group .al-group__beside {
+  flex: 0 1 auto;
+  overflow: hidden;
+  margin-inline-start: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-group > .al-cell {
+  flex: none;
+  block-size: 20px;
+  min-inline-size: 20px;
+  padding-inline: 0;
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-group > .al-cell.al-group__does {
+  margin-inline-end: 6px;
+  padding-inline: 6px;
+}
+
+.workstation-shell.sg-grid .al-group > .al-cell.al-group__does:not(:hover) {
+  background: var(--al-press);
+}
+
+/* ---- A row ---- */
+
+.workstation-shell.sg-grid .al-browser .al-row {
+  --al-in: calc(var(--al-side) + var(--al-depth, 0) * 14px);
+  --al-row-ink: var(--pro-text);
+  --al-row-quiet: var(--pro-muted);
+
+  display: flex;
+  position: relative;
+  align-items: center;
+  min-block-size: 24px;
+  padding-inline-end: calc(var(--al-side) + 20px);
+  border: 0;
+  background: transparent;
+  color: var(--al-row-ink);
+  font-size: var(--pro-text-size);
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row:hover {
+  background: var(--pro-quiet-over);
+}
+
+/* The row that is chosen: the brush, or what the foot is about. It is filled, and all of it is in the ink that goes on the fill. */
+.workstation-shell.sg-grid .al-browser .al-row.al-row--chosen {
+  --al-row-ink: var(--pro-on-accent);
+  --al-row-quiet: var(--pro-on-accent);
+
+  background: var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid .al-row__text {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  align-self: stretch;
+  min-inline-size: 0;
+  padding: 0 0 0 calc(var(--al-in) + 22px);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-row .al-row__glyph {
+  position: absolute;
+  inset-inline-start: var(--al-in);
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-row__glyph {
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .al-row .al-row__name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The letters a search found. On the fill they would vanish in the accent, so there they are underlined. */
+.workstation-shell.sg-grid .al-browser .al-match {
+  background: none;
+  color: var(--pro-accent);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row--chosen .al-match {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.workstation-shell.sg-grid .al-row[data-unreadable]:not(.al-row--chosen) .al-row__name {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-row__fault {
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+  color: var(--pro-danger);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-row__fault {
+  color: inherit;
+}
+
+/* What is on the field has a short stroke of its colour in the glyph's place, as long as the glyph is wide. */
+.workstation-shell.sg-grid .al-row__dot {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: var(--al-in);
+  inline-size: 14px;
+  block-size: 8px;
+  border-radius: 4px;
+  background: var(--al-dot);
+}
+
+/* Its kind is still said to a screen reader. */
+.workstation-shell.sg-grid .al-row[data-painted] .al-row__glyph {
+  opacity: 0;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row--chosen .al-row__dot {
+  box-shadow: 0 0 0 1.5px var(--pro-on-accent);
+}
+
+/* A plate as small as a letter: its body in the plate's colour, with an edge that shows it on a pane of the same shade. */
+.workstation-shell.sg-grid .al-plate-mark {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-plate-mark rect {
+  fill: var(--al-plate);
+  stroke: color-mix(in srgb, var(--al-plate) 55%, var(--pro-text));
+}
+
+.workstation-shell.sg-grid .al-row > .al-row__text > .al-plate-mark {
+  inset-block-start: 5px;
+}
+
+.workstation-shell.sg-grid .al-row .al-plate-mark--stack {
+  inline-size: 17px;
+}
+
+.workstation-shell.sg-grid .al-row .al-row__length {
+  flex: none;
+  min-inline-size: 26px;
+  margin-inline-start: 6px;
+  color: var(--al-row-quiet);
+  font-size: var(--pro-hint-size);
+  text-align: end;
+}
+
+/* The colour tags of a file, right after its name, lapping over each other, the tag given last on top. */
+.workstation-shell.sg-grid .al-filetags {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: 7px;
+}
+
+.workstation-shell.sg-grid .al-filetag {
+  --al-dot: var(--al-filetag, var(--pro-off));
+
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--al-dot);
+}
+
+/* A ring of the row's own ground keeps two dots apart where they lap. */
+.workstation-shell.sg-grid .al-filetags > .al-filetag {
+  outline: 1px solid var(--pro-panel);
+}
+
+.workstation-shell.sg-grid .al-filetag + .al-filetag {
+  margin-inline-start: -2px;
+}
+
+/* A file whose tags have no colour: one hollow dot. */
+.workstation-shell.sg-grid .al-filetags > .al-filetag[data-colour='none'] {
+  --al-dot: var(--pro-muted);
+
+  background: transparent;
+  outline: 0;
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-filetags > .al-filetag {
+  outline-color: var(--pro-on-accent);
+}
+
+/* A stroke of it can be played a way: two of the bars a stroke shows its passes with, on the row in hand alone. */
+.workstation-shell.sg-grid .al-row .al-passpip {
+  display: none;
+  align-self: center;
+  inline-size: 5px;
+  block-size: 3px;
+  margin: 0 7px 0 7px;
+  border-radius: 1px;
+  background: var(--al-row-quiet);
+  box-shadow: 7px 0 0 var(--al-row-quiet);
+}
+
+/* ---- What a row can do ---- */
+
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play] {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  inset-inline-start: calc(var(--al-in) - 5px);
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  opacity: 0;
+}
+
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play] > svg {
+  inline-size: 11px;
+  block-size: 11px;
+}
+
+.workstation-shell.sg-grid .al-row__cells {
+  display: flex;
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 0;
+  inset-inline-end: calc(var(--al-side) - 5px);
+}
+
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-cell {
+  inline-size: 22px;
+  block-size: 24px;
+  padding: 0;
+  color: var(--al-row-quiet);
+  opacity: 0;
+}
+
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-star > svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-star--on {
+  color: var(--pro-accent);
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-row__cells > .al-star--on {
+  color: inherit;
+}
+
+/* The menu of a row is the right-click's; only a finger has a cell for it. */
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-row__menu {
+  display: none;
+}
+
+/* The sign that plays a row, or stops it, has the place of its stroke. */
+.workstation-shell.sg-grid .al-row:is(:hover, :focus-within) > .al-row__dot,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen > .al-row__dot,
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']) ~ .al-row__dot {
+  visibility: hidden;
+}
+
+/* The row in hand, and whatever of it sounds or asks again. */
+.workstation-shell.sg-grid .al-row:is(:hover, :focus-within) > .al-cell[data-row-play],
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen > .al-cell[data-row-play],
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']),
+.workstation-shell.sg-grid .al-row:is(:hover, :focus-within) .al-row__cells > .al-cell,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen .al-row__cells > .al-cell,
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-cell--on,
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-cell--armed {
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-row:is(:hover, :focus-within) .al-row__glyph,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen .al-row__glyph,
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']) ~ .al-row__text > .al-row__glyph,
+.workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__length,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__length {
+  visibility: hidden;
+}
+
+.workstation-shell.sg-grid .al-row:is(:hover, :focus-within) .al-passpip,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen .al-passpip {
+  display: block;
+}
+
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play],
+.workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:is(:hover, :active):not(:disabled) {
+  color: var(--al-row-ink);
+}
+
+.workstation-shell.sg-grid .al-row > .al-cell--on[data-row-play],
+.workstation-shell.sg-grid .al-row > .al-cell--on[data-row-play]:is(:hover, :active):not(:disabled) {
+  background: transparent;
+  color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-row--chosen > .al-cell--on[data-row-play],
+.workstation-shell.sg-grid .al-row--chosen > .al-cell--on[data-row-play]:is(:hover, :active):not(:disabled) {
+  color: inherit;
+}
+
+/* Off, whether the row sounds or not. In the row in hand it keeps the ink that goes on the fill: the ink of what is off is lost there. */
+.workstation-shell.sg-grid .al-row:not(.al-row--chosen) > .al-cell[data-row-play]:disabled {
+  color: var(--pro-off);
+}
+
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-cell:hover:not(:disabled, .al-cell--armed) {
+  background: transparent;
+  color: var(--al-row-ink);
+}
+
+.workstation-shell.sg-grid .al-row:not(.al-row--chosen) .al-row__cells > .al-row__takes-away:hover:not(:disabled, .al-cell--armed) {
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-browser .al-row :focus-visible {
+  outline-offset: -3px;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row--chosen :focus-visible {
+  outline-color: var(--pro-on-accent);
+}
+
+/* How far a sound that plays has got, along the foot of its row: it grows over the length of what plays (the element's `animation-duration`) and is gone when that has run out. */
+.workstation-shell.sg-grid .al-row > .al-progress {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  block-size: 2px;
+  background: var(--pro-accent);
+  animation: al-progress linear 1;
+  pointer-events: none;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+@keyframes al-progress {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.workstation-shell.sg-grid .al-row--chosen > .al-progress {
+  background: var(--pro-on-accent);
+}
+
+/* ---- A folder of the Local tree, and a row for what waits below ---- */
+
+.workstation-shell.sg-grid .al-browser .al-row--folder > .al-row__text {
+  padding-inline-start: calc(var(--al-in) + 3px);
+}
+
+.workstation-shell.sg-grid .al-row--folder > .al-row__text > svg {
+  flex: none;
+  margin-inline-end: 11px;
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-row--folder .al-row__name {
+  flex: 1 1 auto;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  inline-size: 100%;
+  block-size: 24px;
+  padding: 0 calc(var(--al-side) + 20px) 0 calc(var(--al-side) + 22px);
+  border: 0;
+  background: transparent;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row-more:hover {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-row-more__does {
+  flex: none;
+  color: var(--pro-text);
+}
+
+/* ---- A row of a preset, a chain or an effect ---- */
+
+/* What a run of rows all say at their end is said by the first and now and then again: between them a row says it while it is in hand. */
+.workstation-shell.sg-grid .al-row:not(:hover, :focus-within, .al-row--chosen) .al-row__detail[data-said] {
+  opacity: 0;
+}
+
+/*
+  What stands beside a name gives way before the name does, and is whole or
+  not there: what has no room on the line goes to a line under it, which the
+  row does not show. A count cut in half would be read as another count.
+*/
+.workstation-shell.sg-grid .al-row__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: baseline;
+  gap: 0 8px;
+  min-inline-size: 0;
+  block-size: 24px;
+  overflow: hidden;
+}
+
+.workstation-shell.sg-grid .al-row__line > .al-row__name {
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+}
+
+/* Where an effect is in use is said beside the longest name too. */
+.workstation-shell.sg-grid .al-row__line:has(> .al-row__where) > .al-row__name {
+  max-inline-size: calc(100% - 72px);
+}
+
+.workstation-shell.sg-grid .al-row__where {
+  flex: none;
+  color: var(--pro-accent);
+  font-size: var(--pro-hint-size);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-row__where {
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .al-row .al-row__detail {
+  flex: 1 0 auto;
+  max-inline-size: 100%;
+  overflow: hidden;
+  color: var(--al-row-quiet);
+  font-size: var(--pro-hint-size);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-row--patch[data-cells]:is(:hover, :focus-within) .al-row__detail,
+.workstation-shell.sg-grid .al-list:focus .al-row--patch.al-row--chosen[data-cells] .al-row__detail {
+  visibility: hidden;
+}
+
+/* What a chain is made of, in words: its first effect and how many more there are, with all of them for a screen reader. */
+.workstation-shell.sg-grid .al-made-of__all {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A pane dragged wide has room for every one of them. */
+@container al-browser (min-width: 440px) {
+  .workstation-shell.sg-grid .al-made-of__short {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-made-of__all {
+    display: flex;
+    position: static;
+    align-items: center;
+    justify-content: flex-end;
+    inline-size: auto;
+    block-size: auto;
+    clip-path: none;
+  }
+}
+
+/* A chain's effects in order, in the foot, whole: they run on to another line and are never cut. */
+.workstation-shell.sg-grid .al-browser .al-steps {
+  display: flex;
+  flex-wrap: wrap;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-steps__one {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-steps__to {
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  margin-inline: 5px 7px;
+  border-block-start: 1px solid currentColor;
+  border-inline-end: 1px solid currentColor;
+  opacity: 0.7;
+  transform: rotate(45deg);
+}
+
+/* An effect has its presets under it, set in a step: how many there are is at its end, and opens them. */
+.workstation-shell.sg-grid .al-browser .al-row[data-nested] {
+  --al-in: calc(var(--al-side) + 14px);
+}
+
+.workstation-shell.sg-grid .al-row__fold {
+  display: inline-flex;
+  flex: none;
+  order: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-inline-size: 38px;
+  block-size: 20px;
+  margin-inline: 4px -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: transparent;
+  color: var(--al-row-quiet);
+  font-size: var(--pro-hint-size);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-row:hover > .al-row__fold {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-row > .al-row__fold:hover {
+  background: var(--al-press-over);
+  color: var(--al-row-ink);
+}
+
+.workstation-shell.sg-grid .al-row--chosen > .al-row__fold,
+.workstation-shell.sg-grid .al-row--chosen > .al-row__fold:hover {
+  background: transparent;
+  color: inherit;
+}
+
+/*
+  ---- The foot: what is picked, and how it is heard ----
+*/
+.workstation-shell.sg-grid :is(.al-browser, .al-vbrowser) > .al-list-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--al-round) var(--al-side) 0;
+  background: var(--pro-panel);
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+/* A low pane has the room for a row and not for the line on what a click does. */
+.workstation-shell.sg-grid .al-browser--low > .al-list-foot[data-hint] {
+  display: none;
+}
+
+/* A list that nothing is heard from after its foot has room under its last line. */
+.workstation-shell.sg-grid :is(.al-browser, .al-vbrowser) > .al-list-foot:last-child {
+  padding-block-end: 8px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 18px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-list-foot__meta {
+  flex: 1 100 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-foot-note,
+.workstation-shell.sg-grid .al-list-foot__line {
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-foot-note > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.workstation-shell.sg-grid .al-foot-note--alarm {
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-list-foot__does {
+  display: flex;
+  gap: 6px;
+  margin-block-start: 4px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__does > .al-cell {
+  flex: 1 1 0;
+  block-size: 26px;
+  min-inline-size: 0;
+  padding-inline: 8px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__does > .al-list-foot__hear {
+  flex: 0 0 auto;
+  min-inline-size: 72px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__does > .al-list-foot__hear:not(.al-cell--on, :hover) {
+  background: var(--al-press);
+}
+
+/*
+  The sound being heard, painted as a stroke of it is: a long round shape in
+  its colour with its wave in it. What has played is painted fuller, and a
+  line stands where the play is; both are moved by their transform alone,
+  every frame. A finger that slides along it carries the play and does not
+  scroll the page.
+*/
+.workstation-shell.sg-grid .al-browser > .al-preview-scrub {
+  display: grid;
+  flex: none;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: var(--al-round) var(--al-side) 0 calc(var(--al-side) - 5px);
+  background: var(--pro-panel);
+}
+
+/* With nothing picked it is the foot's first row, and draws its line. */
+.workstation-shell.sg-grid .al-browser > .al-list + .al-preview-scrub {
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+/* With no sound to play there is nothing on the row, and the list has it: the volume is then the foot's first. */
+.workstation-shell.sg-grid .al-browser > .al-preview-scrub[data-empty] {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-browser > .al-list + .al-preview-scrub[data-empty] + .al-preview-volume {
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-preview-scrub > .al-cell {
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub > .al-cell > svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__track {
+  --al-ink: var(--al-hue, var(--pro-edge));
+
+  position: relative;
+  block-size: 28px;
+  min-inline-size: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--al-ink) 60%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--al-ink) 18%, var(--pro-panel));
+  color: color-mix(in srgb, var(--al-ink), var(--pro-text) 12%);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__track:hover:not(:disabled) {
+  border-color: var(--al-ink);
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__track:disabled {
+  cursor: default;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__wave {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline: 0;
+  inline-size: 100%;
+  block-size: calc(100% - 6px);
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__played,
+.workstation-shell.sg-grid .al-preview-scrub__head {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: left;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__played {
+  background: color-mix(in srgb, var(--al-ink) 36%, transparent);
+  transform: scaleX(0);
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__head {
+  margin-inline-start: -1px;
+  border-inline-start: 2px solid var(--pro-text);
+}
+
+/* Silent, the play is at the start and the line would only mark the edge. */
+.workstation-shell.sg-grid .al-preview-scrub[data-state='idle'] .al-preview-scrub__head {
+  visibility: hidden;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub__at {
+  min-inline-size: 30px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  text-align: end;
+}
+
+.workstation-shell.sg-grid .al-preview-scrub:not([data-state='idle']) .al-preview-scrub__at {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-browser > .al-preview-volume {
+  display: grid;
+  flex: none;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 4px calc(var(--al-side) - 4px) 6px calc(var(--al-side) - 5px);
+  background: var(--pro-panel);
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-preview-volume > :last-child {
+  justify-self: stretch;
+}
+
+/* A line of the pane that stands where it usually does is quiet; moved, it has the colour of a number that was turned. */
+.workstation-shell.sg-grid .al-browser pro-slider[data-usual] {
+  --pro-accent: var(--pro-muted);
+}
+
+/* The headphones stand in the play cell's column. On, a click on a row is heard. */
+.workstation-shell.sg-grid .al-preview-volume > .al-cell {
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+}
+
+.workstation-shell.sg-grid .al-browser > .al-list + .al-preview-volume {
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-preview-volume[data-off] > svg {
+  color: var(--pro-off);
+}
+
+/* What an instrument of the person's own has beyond a preset, on a row of the foot; and the field its name is typed in. */
+.workstation-shell.sg-grid .al-list-foot__own {
+  display: flex;
+  gap: 4px;
+  margin-block-start: 4px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__own > .al-cell {
+  flex: 1 1 auto;
+  block-size: 24px;
+  min-inline-size: 0;
+  padding-inline: 6px;
+  box-shadow: inset 0 0 0 1px var(--pro-line);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-list-foot__own > .al-field {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: 24px;
+  padding-inline: 8px;
+}
+
+/* What the last opening, writing or deleting had to say: under the list, over its foot, so no row moves for it. */
+.workstation-shell.sg-grid .al-browser > .al-said {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 6px;
+  max-block-size: 152px;
+  padding: 8px 6px 8px var(--al-side);
+  overflow-y: auto;
+  background: var(--pro-panel);
+  box-shadow: inset 0 1px 0 var(--pro-line);
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  line-height: 18px;
+}
+
+.workstation-shell.sg-grid .al-said > p {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  margin: 0;
+  white-space: pre-line;
+}
+
+.workstation-shell.sg-grid .al-said > .al-cell {
+  flex: none;
+  block-size: 24px;
+  min-inline-size: 24px;
+  margin-block-start: -3px;
+}
+
+.workstation-shell.sg-grid .al-said > .al-cell:not(:last-child) {
+  order: 1;
+  margin-block-start: 0;
+  padding-inline: 10px;
+}
+
+.workstation-shell.sg-grid .al-said > .al-cell:not(:last-child, :hover) {
+  background: var(--al-press);
+}
+
+/*
+  ---- The info view ----
+
+  What the pointer is on, in the corner under the browser: its name, and what
+  it does. The first sentence says what the thing is: it stands by itself, in
+  the full ink. The rest is quieter, to be read on. The pane keeps its height
+  whatever it says, so nothing beside it moves while the pointer crosses the
+  page. As many whole lines show as it has room for (`info-pane.tsx` counts
+  them): a text that goes on (`data-more`) is not cut through a line, has a
+  small arrow at the pane's foot, and scrolls.
+*/
+.workstation-shell.sg-grid > .al-info-pane.workstation-region {
+  --al-info-line: 17px;
+  --al-info-gap: 4px;
+
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-info-pane > .lm-info {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  padding-block-start: 9px;
+  border-inline-end: 1px solid var(--pro-line);
+  background: var(--pro-panel);
+  box-shadow: inset 0 1px 0 var(--pro-line);
+  font-family: inherit;
+  line-height: var(--al-info-line);
+}
+
+.workstation-shell.sg-grid .al-info-pane[data-more] > .lm-info::after {
+  position: absolute;
+  inset-block-end: 5px;
+  inset-inline-end: 15px;
+  inline-size: 6px;
+  block-size: 6px;
+  border: solid var(--pro-text);
+  border-width: 0 1.5px 1.5px 0;
+  content: '';
+  transform: rotate(45deg);
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__header {
+  align-items: start;
+  gap: 8px;
+  block-size: auto;
+  min-block-size: 0;
+  padding: 0 6px 0 12px;
+  border: 0;
+  background: none;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__title {
+  flex: 0 1 auto;
+  overflow: visible;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: inherit;
+  text-transform: none;
+  white-space: normal;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__actions {
+  flex: 1 0 auto;
+  align-items: start;
+  align-self: start;
+  justify-content: space-between;
+  block-size: var(--al-info-line);
+}
+
+/* The key that does the same, as a key: beside the name, where the eye is. */
+.workstation-shell.sg-grid .al-info-key {
+  padding-inline: 5px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+  color: var(--al-press-muted);
+  font-family: inherit;
+  font-size: var(--pro-hint-size);
+  line-height: var(--al-info-line);
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p[data-key] {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__actions > .al-cell {
+  inline-size: 24px;
+  block-size: 24px;
+  margin-block: -3px;
+  margin-inline-start: auto;
+  padding: 0;
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__actions > .al-cell:hover {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__text {
+  padding: 0 12px;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  line-height: inherit;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* In a pane dragged wide a line ends where the eye still finds the next. */
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p {
+  max-inline-size: 480px;
+}
+
+/* The first sentence, what follows it, and the paragraphs under them: each a block, with a little air before it. */
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p > span {
+  display: block;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p + p,
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p > span + span {
+  margin: var(--al-info-gap) 0 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+/*
+  ---- The Visuals tab ----
+
+  The picture is as wide as the pane and 16 by 9, and it is what the tab is
+  for. Under it the pane is as quiet as any other: how it is drawn, and the
+  three parts of the tab. In a low pane the picture gives up height, and in a
+  lower one the tiles scroll as one with what stands over them, so there is
+  always a line of tiles, or a visual and its knobs, under it.
+*/
+.workstation-shell.sg-grid .al-vbrowser {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  container: visuals / size;
+}
+
+.workstation-shell.sg-grid .al-vbrowser > :not(.al-list) {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-vpicture {
+  display: grid;
+  position: relative;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  inline-size: 100%;
+  aspect-ratio: 16 / 9;
+  max-block-size: max(88px, 100cqh - 540px);
+  overflow: hidden;
+  background: var(--pro-sunken);
+}
+
+/* Over the picture, in white on a dark of its own whatever the theme: the picture is what it stands on. */
+.workstation-shell.sg-grid .al-vshows {
+  position: absolute;
+  inset-block-end: 8px;
+  inset-inline-start: 8px;
+  max-inline-size: calc(100% - 16px);
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: rgb(0 0 0 / 0.55);
+  color: rgb(255 255 255 / 0.92);
+  font-size: var(--pro-hint-size);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-vshows[data-tried] {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-vover {
+  display: flex;
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  gap: 2px;
+}
+
+.workstation-shell.sg-grid .al-vover__cell {
+  display: grid;
+  inline-size: 24px;
+  block-size: 24px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: rgb(0 0 0 / 0.45);
+  color: rgb(255 255 255 / 0.92);
+  place-items: center;
+}
+
+.workstation-shell.sg-grid .al-vover__cell:hover {
+  background: rgb(0 0 0 / 0.8);
+}
+
+.workstation-shell.sg-grid .al-vover__cell[aria-pressed='true'] {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-vhead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px var(--al-side) 6px;
+}
+
+/* What the picture does: four switches of one width on one ground, so each is seen to be one, on or off. */
+.workstation-shell.sg-grid .al-vhead__row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+}
+
+.workstation-shell.sg-grid .al-vhead__row > .al-cell {
+  block-size: 24px;
+  padding-inline: 4px;
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-vhead__row > .al-cell:not(.al-cell--on) {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-vhead__row > .al-cell:not(.al-cell--on):hover {
+  background: var(--al-press-over);
+}
+
+/* How strong it is behind the strokes, and whether it stays there: under Behind, Stay in the last switch's column. */
+.workstation-shell.sg-grid .al-vbehind {
+  --pro-label: 52px;
+}
+
+.workstation-shell.sg-grid .al-vbehind > pro-slider {
+  grid-column: span 3;
+  min-inline-size: 0;
+}
+
+/* The dot that says the picture is being moved stands beside the word and moves it nowhere. */
+.workstation-shell.sg-grid .al-vfollow {
+  position: relative;
+}
+
+.workstation-shell.sg-grid .al-vfollow > .al-perform-dot {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+}
+
+/* A drawer too narrow for the four in a row has them two by two. */
+@container visuals (max-width: 215px) {
+  .workstation-shell.sg-grid .al-vhead__row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workstation-shell.sg-grid .al-vbehind {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .workstation-shell.sg-grid .al-vbehind > pro-slider {
+    grid-column: auto;
+  }
+}
+
+/* The three parts of the tab are one choice, joined; so are the two forms a style is drawn in. */
+.workstation-shell.sg-grid .al-vparts {
+  display: flex;
+  overflow: hidden;
+  padding: 1px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-vparts > .al-cell {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: 22px;
+  padding-inline: 4px;
+  border-radius: 2px;
+  box-shadow: none;
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-vparts > .al-cell.al-cell--on:is(*, :hover, :active):not(:disabled) {
+  background: var(--al-place);
+  box-shadow: none;
+  color: var(--al-on-soft);
+  font-weight: 500;
+}
+
+/* Under the switches they begin what is listed. */
+.workstation-shell.sg-grid .al-vhead > .al-vparts {
+  margin-block-start: 6px;
+}
+
+.workstation-shell.sg-grid .al-vcount {
+  margin-inline-start: 5px;
+  color: var(--pro-muted);
+  font-family: var(--pro-figures);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-cell--on > .al-vcount {
+  color: inherit;
+}
+
+/* The list fills what is left; a list with a picked one's knobs under it leaves them the larger part. */
+.workstation-shell.sg-grid .al-vbrowser > .al-list {
+  flex: 1 1 0;
+  min-block-size: 40px;
+}
+
+.workstation-shell.sg-grid .al-vbrowser > .al-list[data-shares] {
+  flex: 0 1 auto;
+  max-block-size: 40%;
+  container-type: normal;
+}
+
+.workstation-shell.sg-grid .al-vbrowser > .al-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--al-gap);
+  padding: 0 var(--al-side) 8px;
+  border: 0;
+  container: al-head / inline-size;
+}
+
+.workstation-shell.sg-grid .al-vgroups {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+@container visuals (max-width: 215px) {
+  .workstation-shell.sg-grid .al-vbrowser .al-head__row {
+    flex-wrap: wrap;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser .al-vgroups {
+    flex-basis: 100%;
+  }
+}
+
+.workstation-shell.sg-grid .al-head__icon {
+  flex: none;
+  inline-size: 28px;
+  block-size: 24px;
+  padding: 0;
+}
+
+.workstation-shell.sg-grid .al-head__icon:not(.al-cell--on) {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-head__icon:not(.al-cell--on):hover {
+  background: var(--al-press-over);
+}
+
+/* ---- Stills ---- */
+
+/* A still fills the room it is given, whatever its own size. */
+.workstation-shell.sg-grid .al-still {
+  display: block;
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--pro-panel) 40%, black);
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-still > img,
+.workstation-shell.sg-grid .al-still > svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.workstation-shell.sg-grid .al-still > svg {
+  padding: 14%;
+}
+
+.workstation-shell.sg-grid .al-still > .al-still__under {
+  filter: saturate(0.4);
+  opacity: 0.35;
+}
+
+.workstation-shell.sg-grid .al-tiles {
+  display: grid;
+  /* Two to a line at the least. */
+  grid-template-columns: repeat(auto-fill, minmax(min(104px, 50% - 3px), 1fr));
+  gap: 6px;
+  padding: 2px var(--al-side) 8px;
+}
+
+.workstation-shell.sg-grid .al-tile {
+  position: relative;
+  min-inline-size: 0;
+  aspect-ratio: 16 / 9;
+}
+
+.workstation-shell.sg-grid .al-tile__press,
+.workstation-shell.sg-grid .al-strip-tile {
+  display: block;
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--pro-radius);
+}
+
+.workstation-shell.sg-grid .al-tile__press {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-tile__press:is(:hover, :focus-visible)::after,
+.workstation-shell.sg-grid .al-strip-tile:is(:hover, :focus-visible)::after,
+.workstation-shell.sg-grid .al-tile[data-picked] > .al-tile__press::after,
+.workstation-shell.sg-grid .al-strip-tile[aria-pressed='true']::after {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgb(255 255 255 / 0.55);
+  border-radius: inherit;
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-tile[data-picked] > .al-tile__press::after,
+.workstation-shell.sg-grid .al-strip-tile[aria-pressed='true']::after {
+  border: 2px solid var(--pro-accent);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.5);
+}
+
+/* The name over a still: white on the foot of the picture. */
+.workstation-shell.sg-grid .al-tile-name {
+  display: block;
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  padding: 14px 7px 4px;
+  overflow: hidden;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.72) 62%);
+  color: rgb(255 255 255 / 0.95);
+  font-size: var(--pro-hint-size);
+  line-height: 14px;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-tile-name > .al-list__name {
+  display: block;
+  overflow: hidden;
+  color: inherit;
+  text-overflow: ellipsis;
+}
+
+.workstation-shell.sg-grid .al-tile-of {
+  display: block;
+  overflow: hidden;
+  opacity: 0.75;
+  text-overflow: ellipsis;
+}
+
+/* The star and the cross of a tile come with the pointer; a star that is given stays, and so does a cross that asks again. */
+.workstation-shell.sg-grid .al-tile__cells {
+  display: flex;
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  gap: 2px;
+}
+
+.workstation-shell.sg-grid .al-tile__cells > .al-cell {
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  background: rgb(0 0 0 / 0.5);
+  color: rgb(255 255 255 / 0.95);
+  opacity: 0;
+}
+
+.workstation-shell.sg-grid .al-tile:is(:hover, :focus-within) .al-tile__cells > .al-cell,
+.workstation-shell.sg-grid .al-tile__cells > .al-star--on,
+.workstation-shell.sg-grid .al-tile__cells > .al-cell--armed {
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-tile__cells > .al-cell:hover:not(.al-cell--armed) {
+  background: rgb(0 0 0 / 0.8);
+  color: white;
+}
+
+.workstation-shell.sg-grid .al-tile__cells > .al-star--on {
+  color: var(--pro-accent);
+}
+
+/* A row with a still at its start, where the glyph of a sample is. */
+.workstation-shell.sg-grid .al-browser .al-row--still {
+  min-block-size: 30px;
+}
+
+.workstation-shell.sg-grid .al-browser .al-row--still > .al-row__text {
+  gap: 8px;
+  padding-inline-start: var(--al-side);
+}
+
+.workstation-shell.sg-grid .al-row__still {
+  flex: none;
+  inline-size: 44px;
+  block-size: 26px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.workstation-shell.sg-grid .al-row__text > .al-row__line {
+  flex: 1 1 0;
+}
+
+.workstation-shell.sg-grid .al-row--still > .al-row__cells {
+  inset-block-start: 3px;
+}
+
+.workstation-shell.sg-grid .al-row--still[data-cells]:is(:hover, :focus-within) .al-row__detail {
+  visibility: hidden;
+}
+
+/* What a style can be drawn in: a strip of small stills, with a step to either side. */
+.workstation-shell.sg-grid .al-strip-row {
+  display: flex;
+  block-size: 42px;
+  margin-inline: calc(var(--al-side) * -1 + 2px);
+}
+
+.workstation-shell.sg-grid .al-strip-row > .al-strip-step {
+  flex: none;
+  inline-size: 18px;
+  block-size: 42px;
+  min-inline-size: 0;
+  padding: 0;
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-strip-view {
+  display: flex;
+  position: relative;
+  flex: 1 1 0;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.workstation-shell.sg-grid .al-strip-view::-webkit-scrollbar {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-strip-one {
+  display: flex;
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-strip-tile {
+  inline-size: 74px;
+  block-size: 42px;
+}
+
+.workstation-shell.sg-grid .al-strip-tile > .al-tile-name {
+  padding: 10px 5px 2px;
+}
+
+.workstation-shell.sg-grid .al-tile-star {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 4px;
+  color: var(--pro-accent);
+  font-size: var(--pro-hint-size);
+  line-height: 12px;
+  text-shadow: 0 0 3px black;
+}
+
+.workstation-shell.sg-grid .al-strip-lead {
+  display: grid;
+  margin-inline: 2px 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 1;
+  place-items: center;
+  transform: rotate(180deg);
+  writing-mode: vertical-rl;
+}
+
+.workstation-shell.sg-grid .al-strip-lead--wait {
+  transform: none;
+  writing-mode: horizontal-tb;
+}
+
+.workstation-shell.sg-grid .al-list-foot__title > .al-list-foot__add {
+  flex: none;
+  align-self: center;
+  block-size: 24px;
+  padding-inline: 14px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__own > .al-cell > svg {
+  flex: none;
+  margin-inline-end: 6px;
+}
+
+.workstation-shell.sg-grid .al-list-foot__own > .al-star {
+  flex: none;
+  inline-size: 28px;
+  padding: 0;
+}
+
+.workstation-shell.sg-grid .al-list-foot__own > .al-star > svg {
+  margin: 0;
+}
+
+.workstation-shell.sg-grid .al-list-foot__own > .al-star--on {
+  color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-takes-away:hover:not(:disabled) {
+  color: var(--pro-danger);
+}
+
+/* ---- What the visuals hear ---- */
+
+/* A live bar: a hair of a track, and as much of it lit as there is. The bar is moved by its transform alone. */
+.workstation-shell.sg-grid .al-live {
+  display: block;
+  position: relative;
+  block-size: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-live > i {
+  position: absolute;
+  inset: 0;
+  background: var(--pro-muted);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+}
+
+.workstation-shell.sg-grid .al-live--on > i {
+  background: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-live--upright {
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-live--upright > i {
+  transform: scaleY(0);
+  transform-origin: 50% 100%;
+}
+
+.workstation-shell.sg-grid .al-music {
+  padding-block-end: 4px;
+}
+
+.workstation-shell.sg-grid .al-music__head {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+  block-size: 24px;
+  padding: 0 var(--al-side) 0 calc(var(--al-side) + 3px);
+  border: 0;
+  background: none;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-music__head > svg {
+  flex: none;
+  margin-inline-end: 11px;
+}
+
+.workstation-shell.sg-grid .al-music__head:hover {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-music__bars {
+  display: flex;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  margin-inline-start: 8px;
+  justify-content: flex-end;
+  gap: 2px;
+  block-size: 14px;
+}
+
+.workstation-shell.sg-grid .al-music__bars > .al-live {
+  flex: 0 1 7px;
+}
+
+.workstation-shell.sg-grid .al-music__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 0 16px;
+  padding: 0 var(--al-side) 4px;
+}
+
+.workstation-shell.sg-grid .al-music__row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  block-size: 18px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-music__row[data-by] {
+  color: var(--pro-text);
+}
+
+/* ---- The visuals the piece has, as layers ---- */
+
+.workstation-shell.sg-grid .al-vtone {
+  --pro-label: 52px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 var(--al-side) 4px;
+}
+
+.workstation-shell.sg-grid .al-vtone > label {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-browser .al-layer {
+  min-block-size: 42px;
+  padding-inline-end: 0;
+}
+
+.workstation-shell.sg-grid .al-layer__press {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  block-size: 42px;
+  padding: 0 calc(var(--al-side) + 16px) 0 var(--al-side);
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-layer__still {
+  flex: none;
+  inline-size: 60px;
+  block-size: 34px;
+  overflow: hidden;
+  border-radius: var(--pro-radius);
+}
+
+.workstation-shell.sg-grid .al-layer__words {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  min-inline-size: 0;
+  line-height: 15px;
+}
+
+/* Its number is before the name here, which is cut and never put under it. */
+.workstation-shell.sg-grid .al-layer__words > .al-row__line {
+  flex-wrap: nowrap;
+  gap: 6px;
+  block-size: 16px;
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-layer__at {
+  flex: none;
+  color: var(--al-row-quiet);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-live {
+  background: color-mix(in srgb, var(--pro-on-accent) 25%, transparent);
+}
+
+.workstation-shell.sg-grid .al-row--chosen .al-live--on > i {
+  background: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-layer > .al-row__cells {
+  inset-block-start: 9px;
+}
+
+/* ---- The visual, or the pedal, that is picked ---- */
+
+.workstation-shell.sg-grid .al-vbrowser > .al-vpicked {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 6px;
+  min-block-size: 0;
+  padding: 8px var(--al-side);
+  overflow-y: auto;
+  background: var(--pro-panel);
+  box-shadow: inset 0 1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-vbrowser > .al-vpicked[data-shares] {
+  flex: 0 0 auto;
+}
+
+.workstation-shell.sg-grid .al-vpicked > * {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-vpicked > .al-list-foot__own {
+  margin: 0;
+}
+
+.workstation-shell.sg-grid .al-vknobs {
+  padding-block-start: 2px;
+}
+
+.workstation-shell.sg-grid .al-vknobs__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.workstation-shell.sg-grid .al-vknob {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 112px;
+  align-items: center;
+  gap: 8px;
+  block-size: 38px;
+}
+
+.workstation-shell.sg-grid .al-vknob__name {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  font-size: var(--pro-label-size);
+  line-height: 15px;
+}
+
+.workstation-shell.sg-grid .al-vknob__at {
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-vknob__by {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-vknob:not([data-followed]) .al-vknob__by select {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-vplace__knobs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.workstation-shell.sg-grid .al-row > .al-row__text[aria-disabled='true'] {
+  color: var(--pro-off);
+}
+
+/* The strip that draws the sound and the picture against each other keeps its own dark ground. */
+.workstation-shell.sg-grid .al-vsync {
+  overflow: hidden;
+  border-radius: var(--pro-radius);
+}
+
+/* A low pane is the list's: what is said of the picked one goes first. */
+@container visuals (max-height: 580px) {
+  .workstation-shell.sg-grid .al-vbrowser .al-foot-note,
+  .workstation-shell.sg-grid .al-vbrowser .al-list-foot[data-hint] {
+    display: none;
+  }
+}
+
+/*
+  Lower still, Styles scrolls as one: the picture and what narrows the list go
+  up with it, so the list has all of the height but the foot's, where the
+  picked one stays with its presets and Add.
+*/
+@container visuals (max-height: 500px) {
+  .workstation-shell.sg-grid .al-vbrowser > .al-list:not([data-shares]) {
+    flex: none;
+    overflow: visible;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser > .al-list-foot {
+    position: sticky;
+    z-index: 3;
+    inset-block-end: 0;
+    /* A page drawn larger can leave part of a pixel under it, where the pictures would show. */
+    box-shadow: inset 0 1px 0 var(--pro-line), 0 2px 0 var(--pro-panel);
+  }
+
+  /* One brought into view stops clear of its group's head and of that foot. */
+  .workstation-shell.sg-grid .al-vbrowser [data-row-key] {
+    scroll-margin-block: 28px 120px;
+  }
+}
+
+@container visuals (max-height: 400px) {
+  .workstation-shell.sg-grid .al-vpicture {
+    max-block-size: 60px;
+  }
+}
+
+/*
+  On the lowest phones every part of the tab scrolls as one, and what can be
+  done without goes: the picture, since what is tried shows behind the
+  strokes, how strong it is there, and the strip of presets. The two cells
+  that show the picture larger stand beside the ones under it.
+*/
+@container visuals (max-height: 330px) {
+  .workstation-shell.sg-grid .al-vpicture {
+    aspect-ratio: auto;
+    block-size: 0;
+    overflow: visible;
+  }
+
+  .workstation-shell.sg-grid .al-vpicture > :not(.al-vover),
+  .workstation-shell.sg-grid .al-vbehind,
+  .workstation-shell.sg-grid .al-vbrowser .al-strip-row {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-vover {
+    inset-block-start: 4px;
+    inset-inline-end: var(--al-side);
+  }
+
+  .workstation-shell.sg-grid .al-vover__cell:not([aria-pressed='true'], :hover) {
+    background: transparent;
+    color: var(--pro-text);
+  }
+
+  .workstation-shell.sg-grid .al-vhead {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-vhead > .al-vhead__row {
+    margin-inline-end: 54px;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser > .al-head {
+    padding-block-end: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser > .al-list[data-shares],
+  .workstation-shell.sg-grid .al-vbrowser > .al-vpicked {
+    flex: none;
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .workstation-shell.sg-grid .al-tiles {
+    grid-template-columns: repeat(auto-fill, minmax(min(76px, 50% - 3px), 1fr));
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser [data-row-key] {
+    scroll-margin-block-end: 72px;
+  }
+}
+
+/* Held sideways a phone has room in the foot for one row: Randomize, Save and the star are there when it is upright. */
+@container visuals (max-height: 260px) {
+  .workstation-shell.sg-grid .al-vlook {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser [data-row-key] {
+    scroll-margin-block-end: 40px;
+  }
+}
+
+/*
+  ---- The browser as a drawer, on a phone ----
+
+  An open bottom bar can leave it less height than its own parts take. The
+  drawer then scrolls as one, and the list keeps a group's head and the rows
+  under it.
+*/
+.workstation-shell.sg-grid > .al-browser.al-drawer {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.workstation-shell.sg-grid > .al-browser.al-drawer > .al-list {
+  min-block-size: 96px;
+}
+
+.workstation-shell.sg-grid .al-drawer > .al-browser__tabs > .al-cell {
+  block-size: 32px;
+}
+
+/*
+  On a phone held sideways the list comes before all else. What narrows it is
+  on three lines: where there is room for one round cell beside the packs or
+  the scopes, the kinds wait behind it until one is chosen. The preview's
+  volume comes with the first sound heard. Of what is picked only its name and
+  what can be done with it stand under the list, which leaves both in sight.
+*/
+@media (max-height: 480px) and (orientation: landscape) {
+  .workstation-shell.sg-grid .al-drawer > .al-list-foot > .al-foot-note:not(.al-foot-note--alarm),
+  .workstation-shell.sg-grid .al-drawer > .al-list-foot > .al-steps {
+    display: none;
+  }
+
+  /* So the search field is whole over a list with its foot open. */
+  .workstation-shell.sg-grid .al-drawer > .al-browser__tabs > .al-cell {
+    block-size: 28px;
+  }
+
+  .workstation-shell.sg-grid .al-browser--low.al-drawer.workstation-region > .al-preview-volume {
+    padding-block: 1px;
+  }
+
+  .workstation-shell.sg-grid .al-drawer[data-mode='samples'] > .al-list-foot {
+    padding-block-end: 5px;
+  }
+
+  .workstation-shell.sg-grid .al-drawer > .al-head {
+    flex-flow: row wrap;
+  }
+
+  .workstation-shell.sg-grid .al-drawer > .al-head > * {
+    flex: 1 1 100%;
+  }
+
+  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > .al-head__narrow,
+  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > .al-kinds {
+    flex: 1 1 0;
+  }
+
+  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > .al-kinds[data-spills]:not(:has([aria-pressed='true'])) {
+    flex: none;
+  }
+
+  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > .al-kinds[data-spills]:not(:has([aria-pressed='true'])) > .al-kinds__line {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-drawer > .al-preview-scrub[data-empty] + .al-preview-volume {
+    display: none;
+  }
+}
+
+/*
+  A drawer with more in it than it has height for holds the list and what
+  stands under it (a line on what went wrong, the picked row's foot) at its
+  own foot, in sight, while what narrows the list goes up under them, to be
+  scrolled back. The page says when (`data-held`) and tells each how much
+  stands under it (`drawer-foot.ts`). It says neither in a drawer so low
+  that they would fill it, where every part scrolls in its own place, nor
+  in one with room for everything.
+*/
+.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list,
+.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list ~ p,
+.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list ~ div {
+  position: sticky;
+  z-index: 3;
+  inset-block-end: var(--al-held, auto);
+}
+
+/* The line on what went wrong has no ground of its own, and held so it lies over the head's cells. */
+.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list ~ p {
+  background: var(--pro-panel);
+}
+
+/*
+  ---- Under a finger ----
+
+  A finger has no hover, so what a row can do always shows, each in a place
+  of its own: play where the glyph is, and the other cells in a column at the
+  row's end, after the length.
+*/
+@media (hover: none), (pointer: coarse) {
+  .workstation-shell.sg-grid .al-row > .al-cell[data-row-play] {
+    opacity: 1;
+  }
+
+  .workstation-shell.sg-grid .al-row:not(.al-row--chosen) > .al-cell[data-row-play][data-state='idle'] {
+    color: var(--al-kind, var(--pro-muted));
+  }
+
+  .workstation-shell.sg-grid .al-row > .al-cell[data-row-play] ~ .al-row__text > .al-row__glyph {
+    visibility: hidden;
+  }
+
+  /* What is on the field: the play sign lies on its stroke. */
+  .workstation-shell.sg-grid .al-row > .al-cell[data-row-play] ~ .al-row__dot {
+    inset-block-start: 4px;
+    inset-inline-start: calc(var(--al-in) - 3px);
+    inline-size: 20px;
+    block-size: 16px;
+    border-radius: 8px;
+    visibility: visible;
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-row[data-painted] > .al-cell[data-row-play]:not(:disabled) {
+    color: var(--pro-panel);
+  }
+
+  .workstation-shell.sg-grid .al-browser .al-row:has(> .al-row__cells) {
+    padding-inline-end: 2px;
+  }
+
+  /* After the figure that opens an effect too, so the stars are in one column. */
+  .workstation-shell.sg-grid .al-row > .al-row__cells {
+    position: static;
+    order: 1;
+    margin-inline-start: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-row .al-row__cells > .al-cell,
+  .workstation-shell.sg-grid .al-row .al-row__cells > .al-row__menu {
+    display: inline-flex;
+    inline-size: 26px;
+    opacity: 1;
+  }
+
+  .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__length,
+  .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__length,
+  .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) .al-row__detail,
+  .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] .al-row__detail {
+    visibility: visible;
+  }
+
+  .workstation-shell.sg-grid .al-tile__cells > .al-cell {
+    opacity: 1;
+  }
+}
+
+/* In a list too narrow for both a sound's length goes, and its name has the row. */
+@container al-browser (max-width: 205px) {
+  .workstation-shell.sg-grid .al-row > .al-row__length {
+    display: none;
+  }
+}

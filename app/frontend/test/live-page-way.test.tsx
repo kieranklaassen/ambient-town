@@ -60,6 +60,10 @@ import { Station } from '@/station/station'
 import { STATION_CHOICE_KEY, STATION_PAGE_KEY } from '@/station/station-storage'
 import { createTestLine, type TestLine } from '@/station/testing'
 
+import { openEveryStrokeMenuPart } from './stroke-menu-parts'
+
+beforeEach(openEveryStrokeMenuPart)
+
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/take-recorder-processor?worker&url', () => ({ default: '/take-recorder-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))

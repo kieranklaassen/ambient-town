@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
+import { PanelAction, PanelEntry } from './panel-parts'
 import type { AccountKey } from './use-account-key'
 
 /** Where the account's key stands, in a line: whose key the agent asks with, or why the last press kept nothing. */
@@ -51,7 +52,7 @@ export default function AccountKeyField({ accountKey, testId }: AccountKeyFieldP
   }
 
   return (
-    <form className="al-bar flex h-5 border-b border-al-border" onSubmit={(event) => void submit(event)}>
+    <PanelEntry onSubmit={(event) => void submit(event)}>
       <input
         // Text drawn as dots, and not a password field: a browser would offer to save a password
         // field's key as this site's password, over the one the person signs in with.
@@ -64,7 +65,7 @@ export default function AccountKeyField({ accountKey, testId }: AccountKeyFieldP
         aria-label="Your API key"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
-        className="al-field min-w-0 flex-1 [-webkit-text-security:disc]"
+        className="al-field [-webkit-text-security:disc]"
         data-testid={testId}
         {...infoProps(
           'Your API key',
@@ -74,10 +75,9 @@ export default function AccountKeyField({ accountKey, testId }: AccountKeyFieldP
           ),
         )}
       />
-      <button
+      <PanelAction
         type="submit"
         disabled={!given || accountKey.busy}
-        className={`al-cell w-[60px] border-l border-r-0 ${given && !accountKey.busy ? 'al-cell--on' : ''}`}
         data-testid={`${testId}-keep`}
         {...infoProps(
           'Keep key',
@@ -89,7 +89,7 @@ export default function AccountKeyField({ accountKey, testId }: AccountKeyFieldP
         )}
       >
         {accountKey.busy ? '…' : 'Keep'}
-      </button>
-    </form>
+      </PanelAction>
+    </PanelEntry>
   )
 }

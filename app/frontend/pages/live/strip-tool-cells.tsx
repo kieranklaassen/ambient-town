@@ -66,6 +66,8 @@ interface CellsProps {
   /** What the strip is called, in labels and test ids. */
   name: string
   id: string
+  /** Which of the channel's tools these cells are; all of them where it is not said. */
+  only?: readonly StripToolId[]
 }
 
 /**
@@ -91,8 +93,8 @@ function LiveCells(props: CellsProps & { live: LiveEngine; target: EffectHost })
   return <Cells {...props} devices={useEffects(props.target)} />
 }
 
-function Cells({ live, channel, sampleId, kind = null, name, id, devices }: CellsProps & { devices: readonly Device[] }) {
-  const tools = stripToolsFor(channel)
+function Cells({ live, channel, sampleId, kind = null, name, id, only, devices }: CellsProps & { devices: readonly Device[] }) {
+  const tools = stripToolsFor(channel).filter((tool) => !only || only.includes(tool.id))
   // On a remote the cells wait for no audio: the mix is the main station's.
   const mixOff = useSwitchedOff('mixer')
   // A tool being added: its device is on its way into the chain.
@@ -119,13 +121,12 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
       .finally(() => setAdding((ids) => ids.filter((other) => other !== tool.id)))
   }
   return (
-    <div className="al-strip__row al-strip__cells" data-testid={`mixer-strip-${id}-tools`}>
-      {tools.map((tool, index) => {
+    <div className="al-strip__tools" data-testid={tools.length > 1 ? `mixer-strip-${id}-tools` : undefined}>
+      {tools.map((tool) => {
         const device = stripToolDevice(devices, tool)
         const shared = {
           tool,
           name,
-          last: index === tools.length - 1,
           disabled: !live || adding.includes(tool.id),
           testId: `mixer-strip-${id}-${tool.id}`,
           fault: faults[tool.id],
@@ -144,7 +145,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
             }
             disabled={shared.disabled}
             onClick={() => set(tool, true, false)}
-            className={`al-cell al-tool flex-1 ${shared.last ? 'border-r-0' : ''} ${shared.fault ? FAULT_CLASS : ''}`}
+            className={`al-cell al-tool ${shared.fault ? FAULT_CLASS : ''}`}
             data-state="none"
             data-fault={shared.fault}
             data-testid={shared.testId}
@@ -178,7 +179,6 @@ function faultInfo(fault: string): string {
 function ToolCell({
   tool,
   name,
-  last,
   disabled,
   testId,
   fault,
@@ -187,7 +187,6 @@ function ToolCell({
 }: {
   tool: StripTool
   name: string
-  last: boolean
   disabled: boolean
   testId: string
   /** What went wrong at the last press of this cell, until one goes through. */
@@ -211,7 +210,7 @@ function ToolCell({
       }
       disabled={disabled}
       onClick={() => onChange(!on)}
-      className={`al-cell al-tool flex-1 ${last ? 'border-r-0' : ''} ${on ? 'al-cell--on' : 'al-tool--kept'} ${working ? 'al-tool--working' : ''} ${fault ? FAULT_CLASS : ''}`}
+      className={`al-cell al-tool ${on ? 'al-cell--on' : 'al-tool--kept'} ${working ? 'al-tool--working' : ''} ${fault ? FAULT_CLASS : ''}`}
       data-state={on ? 'on' : 'off'}
       data-fault={fault}
       data-reduction={working ? reduction.toFixed(1) : undefined}
@@ -222,7 +221,7 @@ function ToolCell({
           TOOL_INFO[tool.id],
           fault && faultInfo(fault),
           on
-            ? `On. The warm bar along the foot of the cell shows ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and with no bar the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
+            ? `On. The line along the foot of the cell fills to show ${TOOL_BAR_INFO[tool.id]} right now: it is full at ${TOOL_BAR_DB} dB, and while it is empty the sound is left alone. Switches it off, with its settings kept; its knobs are in the chain of this channel.`
             : 'Switched off, with its settings kept. Switches it back on.',
         ),
       )}
@@ -327,7 +326,7 @@ export function ToolReductionMeter({
   )
 }
 
-/** The same reading as a number over the fader's, a caption and its figure, holding the most taken off for a moment. */
+/** The same reading as a number after the tool's own cell, holding the most taken off for a moment. */
 export function ToolReductionReadout({
   target,
   tool,
@@ -356,11 +355,13 @@ function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripTool
       data-testid={testId}
       {...infoProps(
         `${name} at work`,
-        `GR, gain reduction: how many dB the ${name} is taking off the mix, held for two seconds so it can be read. At 0.0 it is leaving the mix alone; a number that stays up means the mix is pushing into it.`,
+        `Gain reduction: how many dB the ${name} is taking off the mix, held for two seconds so it can be read. At 0.0 it is leaving the mix alone; a number that stays up means the mix is pushing into it.`,
       )}
     >
-      <span>GR </span>
-      {state === 'on' ? (working ? `−${held.toFixed(1)}` : '0.0') : 'off'}
+      {/* The tool's own cell stands before it: what the number is needs saying only where the line is read out. */}
+      <span className="sr-only">GR </span>
+      <b>{state === 'on' ? (working ? `−${held.toFixed(1)}` : '0.0') : 'off'}</b>
+      {state === 'on' && <span className="al-strip__unit"> dB</span>}
     </output>
   )
 }

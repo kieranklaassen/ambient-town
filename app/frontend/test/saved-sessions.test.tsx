@@ -7,7 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -218,6 +218,8 @@ interface Setup {
   refusal?: { message: string | null }
   /** The desktop app: New, Open and Save under one File cell even with an account, which it reaches through its shell. */
   menu?: boolean
+  /** The page of the account's own server in a window with no room for a cell each: the three are lines under File there too. */
+  hosted?: boolean
   /** Whether the account's server has answered yet (the desktop app before it has seen it: false). */
   reachable?: boolean
 }
@@ -234,7 +236,8 @@ function setup({
   storage = memoryStorage(),
   saveState = 'saved',
   refusal = { message: null },
-  menu,
+  hosted = false,
+  menu = hosted ? true : undefined,
   reachable,
 }: Setup = {}) {
   const held: { sessions: SavedSessions | null; pickFile: (path?: string) => void } = {
@@ -334,18 +337,19 @@ function setup({
               if (sessions.files) saveFile(true)
             }}
             onSaveFile={() => saveFile(true)}
-            onOpen={() => (sessions.available && !menu ? setPanel('open') : pickFile())}
+            onOpen={() => (sessions.available && (hosted || !menu) ? setPanel('open') : pickFile())}
             onPickFile={pickFile}
             onOpenFile={openFile}
             fileAsk={fileAsk}
             menu={menu}
-            serverName={menu ? 'ambient.town' : null}
+            hosted={hosted}
+            serverName={menu && !hosted ? 'ambient.town' : null}
             onSaveToAccount={saveToAccount}
           />
           <SharedNote
             showing={sharedNote.showing}
             waits={error !== null || sessions.ended !== null}
-            onShow={() => setPanel(menu ? 'account' : 'open')}
+            onShow={() => setPanel(menu && !hosted ? 'account' : 'open')}
             onDismiss={sharedNote.dismiss}
           />
           {error && <span data-testid="session-error">{error}</span>}
@@ -355,7 +359,7 @@ function setup({
             ) : (
               <SilentSoundsNote sessions={sessions} onShow={() => setPanel('silent')} />
             ))}
-          {!menu && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
+          {(hosted || !menu) && <SignInCell sessions={sessions} panel={panel} onPanelChange={setPanel} />}
         </header>
         <button type="button" data-testid="elsewhere">
           Elsewhere
@@ -1274,20 +1278,16 @@ describe('a session in a file, in the desktop app', () => {
     expect(screen.queryByTestId('session-menu-lines')).toBeNull()
   })
 
-  it('takes no more of the top bar than the two cells that stood there before files', async () => {
+  it('has the name of a file in the one cell the bar has for it, cut to it and whole in the tooltip', async () => {
     const disk = fakeDisk()
     const page = setup({ files: disk.files })
-    const widths = () =>
-      [screen.getByTestId('session-menu'), screen.getByTestId('save-state')].map((cell) =>
-        cell.className.split(' ').filter((name) => /^(w-|min-w-|max-w-)/.test(name)),
-      )
-    expect(widths()).toEqual([['w-10'], ['w-[60px]']])
     act(() => page.arrangement.commit([stroke('a')], 'Paint'))
     disk.pick('/music/A name that is far too long for sixty pixels.ambient')
     await act(async () => void (await page.sessions.saveFile()))
-    // The name is cut to the cell, never the cell grown to the name.
-    expect(widths()).toEqual([['w-10'], ['w-[60px]']])
     const state = screen.getByTestId('save-state')
+    // The sheet holds the cell to its most (`top-look.test.ts`): the name is cut to the cell, never the cell grown to the name.
+    expect(state.classList.contains('al-session__name')).toBe(true)
+    expect(screen.getByText('A name that is far too long for sixty pixels').classList.contains('truncate')).toBe(true)
     expect(state.getAttribute('data-session-name')).toBe('A name that is far too long for sixty pixels')
     expect(state.getAttribute('title')).toMatch(/^A name that is far too long for sixty pixels\. /)
   })
@@ -2026,6 +2026,69 @@ describe('a session in a file, in a browser', () => {
     await settle()
     // The field is a session of its own now: the account's is as it was saved.
     expect(page.sessions.current).toBeNull()
+  })
+})
+
+describe('New, Open and Save as lines under File beside an account, where the window has no room for a cell each', () => {
+  /** What one says to the info view and does is the same as in a cell of its own: here it is where it stands. */
+  const lines = () => within(screen.getByTestId('session-menu-lines')).getAllByRole('button').map((each) => each.dataset.testid)
+  const file = () => fireEvent.click(screen.getByTestId('session-menu'))
+
+  it('has the three and no line of the account: signing in has its cell, and Open and Save are the account’s', async () => {
+    const { server } = fakeServer()
+    setup({ server, account: OWNER, files: fakeDisk({ keepsPaths: false }).files, hosted: true })
+    await settle()
+    file()
+    expect(lines()).toEqual(['session-new', 'session-open', 'session-save'])
+    expect(screen.getByTestId('session-menu').getAttribute('data-lm-info')).toContain('Open lists the sessions saved to your account')
+    expect(screen.getByTestId('session-open').getAttribute('data-lm-info')).toContain('account')
+    expect(undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')).toEqual([])
+  })
+
+  it('saves to the account under a name and opens it again, each in File’s own panel', async () => {
+    const { server } = fakeServer()
+    const page = setup({ server, account: OWNER, files: fakeDisk({ keepsPaths: false }).files, hosted: true })
+    act(() => page.arrangement.commit([stroke('a')], 'Paint'))
+    file()
+    fireEvent.click(screen.getByTestId('session-save'))
+    const panel = () => screen.getByTestId('session-menu-panel')
+    expect(panel().contains(screen.getByTestId('save-session-form'))).toBe(true)
+    // A file is a row below the account's, as under a cell of its own.
+    expect(panel().contains(screen.getByTestId('save-session-file'))).toBe(true)
+    expect(undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')).toEqual([])
+    type('save-session-name', 'Rain study')
+    fireEvent.submit(screen.getByTestId('save-session-form'))
+    await waitFor(() => expect(page.sessions.current).toMatchObject({ id: 1, name: 'Rain study' }))
+    await waitFor(() => expect(screen.queryByTestId('session-menu-panel')).toBeNull())
+
+    file()
+    fireEvent.click(screen.getByTestId('session-open'))
+    await waitFor(() => expect(screen.getByTestId('saved-session')).toBeTruthy())
+    expect(panel().contains(screen.getByTestId('saved-sessions'))).toBe(true)
+    expect(panel().contains(screen.getByTestId('open-session-file'))).toBe(true)
+    expect(undescribedControls(document.body).filter((name) => name !== '[data-testid="elsewhere"]')).toEqual([])
+  })
+
+  it('asks for the sign-in under Open and Save, and shows it under Sign in alone when that is what was pressed', async () => {
+    const { server } = fakeServer({ signedIn: false })
+    const page = setup({ server, files: fakeDisk({ keepsPaths: false }).files, hosted: true })
+    await settle()
+    fireEvent.click(screen.getByTestId('sign-in'))
+    expect(screen.getAllByTestId('sign-in-form')).toHaveLength(1)
+    expect(screen.queryByTestId('session-menu-panel')).toBeNull()
+    expect(screen.getByTestId('session-menu').getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(screen.getByTestId('sign-in'))
+
+    file()
+    fireEvent.click(screen.getByTestId('session-open'))
+    expect(screen.getByTestId('session-menu-panel').textContent).toContain('Sign in to save sessions and open them again.')
+    type('sign-in-email', OWNER.email)
+    type('sign-in-password', PASSWORD)
+    fireEvent.submit(screen.getByTestId('sign-in-form'))
+    // Signed in from Open, it goes on to what is in the account.
+    await waitFor(() => expect(screen.getByTestId('saved-sessions')).toBeTruthy())
+    expect(page.sessions.account).toEqual(OWNER)
+    expect(screen.queryByTestId('sign-in')).toBeNull()
   })
 })
 

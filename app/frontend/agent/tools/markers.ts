@@ -55,7 +55,7 @@ export const markerTools: AgentTool[] = [
   {
     name: 'set_marker',
     title: 'Set a marker',
-    description: `Markers are places on the timeline to send the playhead to: they stand in a lane under the ruler, are saved with the piece and are an undo step. They are counted from the left, so marker 3 is the third from the start, and a marker moved past another takes the number of where it lands. With no marker given, this sets one at positionSec, or where the playhead is (what the Set cell and Shift+M do; while it plays, on the nearest beat); a place that has a marker already keeps that one. With marker, it moves that marker to positionSec and, with name, names it (an empty name goes back to its number). Up to ${MARKER_MAX} markers, names up to ${MARKER_NAME_MAX} characters. The answer lists every marker.`,
+    description: `Markers are places on the timeline to send the playhead to: they stand in a lane under the ruler, are saved with the piece and are an undo step. They are counted from the left, so marker 3 is the third from the start, and a marker moved past another takes the number of where it lands. With no marker given, this sets one at positionSec, or where the playhead is (what the flag at the left of the lane and Shift+M do; while it plays, on the nearest beat); a place that has a marker already keeps that one. With marker, it moves that marker to positionSec and, with name, names it (an empty name goes back to its number). Up to ${MARKER_MAX} markers, names up to ${MARKER_NAME_MAX} characters. The answer lists every marker.`,
     area: 'transport',
     input: object({
       marker: MARKER,
@@ -97,7 +97,7 @@ export const markerTools: AgentTool[] = [
     name: 'remove_marker',
     title: 'Remove a marker',
     description:
-      'Takes a marker off the timeline (Delete with it selected, or the Set cell, which reads Del while the playhead stands on one). The markers after it each count one lower, so a key or pad mapped to "marker 3" then means the marker that was fourth. With all: true, every marker goes. One undo step.',
+      'Takes a marker off the timeline (Delete with it selected, or the flag at the left of the lane while the playhead stands on one). The markers after it each count one lower, so a key or pad mapped to "marker 3" then means the marker that was fourth. With all: true, every marker goes. One undo step.',
     area: 'transport',
     input: object({ marker: MARKER, all: boolean('Remove every marker.') }),
     run: async (args: { marker?: number; all?: boolean }, host) => {

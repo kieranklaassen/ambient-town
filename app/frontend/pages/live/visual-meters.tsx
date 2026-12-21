@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { frameIntervalMs, infoProps, subscribeFrames, useFrameScheduler } from '@kieranklaassen/live-mix/react'
 import { VISUAL_SOURCES, type VisualSet, type VisualSource } from '@kieranklaassen/live-mix/visuals'
 
+import { FoldMark } from './browser-list'
 import type { VisualLive } from './visual-live'
 
 const METER_FPS = 24
@@ -72,7 +73,7 @@ export function MusicNow({ set, live, labelOf }: MusicNowProps) {
   const users = usersOf(set, labelOf)
   return (
     <div
-      className="shrink-0 border-b border-al-line"
+      className="al-music"
       data-testid="visual-music"
       {...infoProps(
         'Music now',
@@ -87,10 +88,8 @@ export function MusicNow({ set, live, labelOf }: MusicNowProps) {
         data-testid="visual-music-open"
         {...infoProps('Music now', open ? 'Folds the list of what a knob can follow away; the bars stay.' : 'Opens the bars into a list that says what each of them is, and which knobs follow it.')}
       >
-        <svg viewBox="0 0 8 8" width="7" height="7" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2" className="shrink-0">
-          <path d={open ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
-        </svg>
-        <span className="shrink-0">Music now</span>
+        <FoldMark open={open} />
+        <span>Music now</span>
         <span className="al-music__bars">
           {SOURCES.map(({ id }) => (
             <LiveBar key={id} upright read={() => live.source(id, null)} className={users.has(id) ? 'al-live--on' : ''} />
@@ -104,7 +103,8 @@ export function MusicNow({ set, live, labelOf }: MusicNowProps) {
             return (
               <li
                 key={id}
-                className={`al-music__row ${by ? 'text-al-text' : 'text-al-dim'}`}
+                className="al-music__row"
+                data-by={by ? '' : undefined}
                 title={what}
                 {...infoProps(name, by ? `${what[0].toUpperCase()}${what.slice(1)}. Followed by ${by.slice(0, 4).join(', ')}${by.length > 4 ? ` and ${by.length - 4} more` : ''}.` : `${what[0].toUpperCase()}${what.slice(1)}. No knob of this piece follows it.`)}
               >

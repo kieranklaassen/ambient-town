@@ -7,25 +7,26 @@ import { fadeReadout, levelReadout } from './paint-tools'
 import { strokeSize } from './timeline-clip'
 import { automationValueAt, type ClipFades } from './timeline-clips'
 import { ROW_PX, STROKE_GAIN_MAX_DB, STROKE_GAIN_MIN_DB, type SampleRegion } from './timeline-model'
-import { LEVEL_GRIP_HALF_PX, clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
+import { LEVEL_GRIP_HALF_PX, LEVEL_GRIP_HEIGHT_PX, clipHandles, clipShape, type ClipDragTarget } from './use-clip-drag'
 
 // The kit's stroke takes no children and clips what it draws, so what the
 // app adds to one is laid over it: a box of the stroke's size on the field,
 // which never takes a pointer event. Presses go to the stroke underneath and
 // are tested against the same geometry these are drawn from.
 
-/** Side of a fade handle's knob, in px. */
-export const FADE_KNOB_PX = 7
-/** Where the two ticks of a trim grip stand, in px from the stroke's end: where the kit draws its own. */
-export const TRIM_GRIP_TICKS_PX = [5, 8] as const
-/** Half the height of a trim grip's ticks. */
-const TRIM_GRIP_REACH_PX = 5
+/** Across a fade handle's knob, in px. It is drawn smaller than it is taken hold of (`FADE_HANDLE_PX`). */
+export const FADE_KNOB_PX = 9
+/** How far in from the stroke's end a trim grip stands, how wide it is and how tall, in px. */
+const TRIM_GRIP_INSET_PX = 5
+const TRIM_GRIP_WIDTH_PX = 4
+const TRIM_GRIP_HEIGHT_PX = 14
+/** What a trim grip leaves of the stroke above and under it, in px: on a thin one it is shorter. */
+const TRIM_GRIP_CLEAR_PX = 2
 /** A stroke narrower than this has no room for grips beside its fade handles. */
 export const TRIM_GRIP_MIN_WIDTH_PX = 30
-/** Height of the grip on the level line, as tall as a fade knob. */
-export const LEVEL_GRIP_HEIGHT_PX = 7
-/** Side of a ghost automation point, as the kit draws a real one. */
-const NODE_PX = 5
+/** Across a ghost automation point, and across the ring of the one in hand. */
+const NODE_PX = 7
+const HOT_NODE_PX = 10
 
 /**
  * What the info view says about each part of a stroke the select tool takes
@@ -175,7 +176,8 @@ export default function StrokeHandles({
   // Where the level grip stood when a drag took it.
   const heldX = useRef<number | null>(null)
   const { width, height } = strokeSize(clip, pxPerSec, rowPx)
-  const shape = clipShape(clip, fades, width, height, 1 / pxPerSec, nameBox?.right)
+  const name = nameBox ? { endPx: nameBox.right, topPx: nameBox.top, bottomPx: nameBox.bottom } : undefined
+  const shape = clipShape(clip, fades, width, height, 1 / pxPerSec, name)
   // Until its sound has decoded a stroke can only be moved.
   if (!shape.trimmable) return null
   const { fadeInX, fadeOutX, level } = clipHandles(shape)
@@ -197,35 +199,35 @@ export default function StrokeHandles({
       ]
     : [[0, width]]
   const grips = width >= TRIM_GRIP_MIN_WIDTH_PX
+  const gripHeight = Math.min(TRIM_GRIP_HEIGHT_PX, height - 2 * TRIM_GRIP_CLEAR_PX)
 
   const knob = (x: number, part: ClipDragTarget, testId: string) => (
     <span
-      className={`absolute top-0 border border-al-text ${hot === part ? 'bg-al-text' : 'bg-al-panel'}`}
-      style={{ left: Math.round(x - FADE_KNOB_PX / 2), width: FADE_KNOB_PX, height: FADE_KNOB_PX }}
+      className="al-grip"
+      data-hot={hot === part || undefined}
+      style={{ left: Math.round(x - FADE_KNOB_PX / 2), top: 0, width: FADE_KNOB_PX, height: FADE_KNOB_PX }}
       data-testid={testId}
       {...handleInfo(part)}
     />
   )
-  const grip = (part: ClipDragTarget, fromEnd: boolean) =>
-    TRIM_GRIP_TICKS_PX.map((x) => (
-      <span
-        key={`${part}-${x}`}
-        className={`absolute w-px outline ${
-          hot === part ? 'bg-al-panel outline-al-text' : 'bg-al-text outline-al-panel'
-        }`}
-        style={{
-          [fromEnd ? 'right' : 'left']: x,
-          top: height / 2 - TRIM_GRIP_REACH_PX,
-          height: TRIM_GRIP_REACH_PX * 2,
-        }}
-        data-testid={`trim-grip-${fromEnd ? 'end' : 'start'}`}
-        {...handleInfo(part)}
-      />
-    ))
+  const grip = (part: ClipDragTarget, fromEnd: boolean) => (
+    <span
+      className="al-grip"
+      data-hot={hot === part || undefined}
+      style={{
+        [fromEnd ? 'right' : 'left']: TRIM_GRIP_INSET_PX,
+        top: Math.round((height - gripHeight) / 2),
+        width: TRIM_GRIP_WIDTH_PX,
+        height: gripHeight,
+      }}
+      data-testid={`trim-grip-${fromEnd ? 'end' : 'start'}`}
+      {...handleInfo(part)}
+    />
+  )
   const readout = (sec: number, style: CSSProperties) => (
     <span
-      className="absolute top-0 border border-al-text bg-al-panel px-1 font-mono text-[9px] leading-[11px] whitespace-nowrap text-al-text"
-      style={style}
+      className="al-stroke-readout"
+      style={{ top: 0, ...style }}
       data-testid="fade-readout"
       {...infoProps('Fade length', 'How long the fade being dragged is, in seconds.')}
     >
@@ -247,7 +249,8 @@ export default function StrokeHandles({
           {levelSpans.map(([from, to]) => (
             <span
               key={from}
-              className={`absolute h-px bg-al-text ${levelHot ? '' : 'opacity-60'}`}
+              className="al-level-line"
+              data-hot={levelHot || undefined}
               style={{ left: from, width: Math.max(0, to - from), top: levelY }}
               data-testid="level-line"
               {...infoProps(
@@ -260,7 +263,8 @@ export default function StrokeHandles({
       )}
       {level && levelGrip && (
         <span
-          className={`absolute flex items-center border border-al-text ${levelHot ? 'bg-al-text' : 'bg-al-panel'}`}
+          className="al-grip"
+          data-hot={levelHot || undefined}
           style={{
             left: levelX - LEVEL_GRIP_HALF_PX,
             top: levelY - (LEVEL_GRIP_HEIGHT_PX - 1) / 2,
@@ -269,17 +273,14 @@ export default function StrokeHandles({
           }}
           data-testid="level-grip"
           {...handleInfo('gain')}
-        >
-          {/* The line runs on through the grip, so it reads as a fader's cap. */}
-          <span className={`h-px w-full ${levelHot ? 'bg-al-panel' : 'bg-al-text'}`} />
-        </span>
+        />
       )}
       {level && levelHot && (
         <span
-          className="absolute border border-al-text bg-al-panel px-1 font-mono text-[9px] leading-[11px] whitespace-nowrap text-al-text"
+          className="al-stroke-readout"
           style={{
             left: levelX + LEVEL_GRIP_HALF_PX + 3,
-            top: Math.max(0, levelY - 6),
+            top: Math.max(0, levelY - 8),
           }}
           data-testid="level-readout"
           {...infoProps('Stroke level', "The stroke's own level in dB, read out while the pointer is on the grip.")}
@@ -352,11 +353,10 @@ export function AutomationGuide({
       )}
       <svg width={width} height={height} className="absolute inset-0 block overflow-visible">
         {ghost && (
-          <rect
-            x={ghost[0] - NODE_PX / 2}
-            y={ghost[1] - NODE_PX / 2}
-            width={NODE_PX}
-            height={NODE_PX}
+          <circle
+            cx={ghost[0]}
+            cy={ghost[1]}
+            r={NODE_PX / 2}
             className="fill-al-panel"
             strokeWidth="1"
             strokeDasharray="2 1"
@@ -366,11 +366,10 @@ export function AutomationGuide({
           />
         )}
         {hot && (
-          <rect
-            x={hot[0] - NODE_PX / 2 - 2}
-            y={hot[1] - NODE_PX / 2 - 2}
-            width={NODE_PX + 4}
-            height={NODE_PX + 4}
+          <circle
+            cx={hot[0]}
+            cy={hot[1]}
+            r={HOT_NODE_PX / 2}
             className="stroke-al-panel"
             strokeWidth="1"
             style={{ fill: 'var(--lm-automation)' }}

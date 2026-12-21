@@ -1,18 +1,9 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import {
-  CPU_PRESSURES,
   PRESSURE_WORDS,
   cpuCell,
   formatBytes,
@@ -22,7 +13,9 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
-import { panelBlock, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
+import { useShutByPressOutside } from '@/pro/only-shuts'
+import { PanelHeading, PanelReading, PanelStatus } from './panel-parts'
+import { panelBlock, panelHook, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
 
 interface PerformanceMeterProps {
   monitor: PerformanceMonitor
@@ -30,12 +23,12 @@ interface PerformanceMeterProps {
   onOpenChange: (open: boolean) => void
   /** What a kind of device is called; the engine knows it by its id. */
   deviceName?: (deviceId: string) => string
-  /** The load alone, as a cell two cells wide: the top bar's. */
+  /** The load alone, with its name: the status bar's cell. */
   bare?: boolean
 }
 
-/** The panel's width: thirteen cells. */
-const PANEL_WIDTH = 260
+/** The panel's width: a name and two figures. */
+const PANEL_WIDTH = 300
 
 /** How many kinds of device the panel lists before it sums the rest. */
 const DEVICE_ROWS = 6
@@ -70,47 +63,19 @@ export function meterTitle(reading: PerformanceReading): string {
   return `${cpu}. ${ram}. Click for the detail.`
 }
 
-function Heading({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex h-5 items-center border-b border-al-border bg-al-sunken px-1.5 text-al-dim">
-      {children}
-    </p>
-  )
-}
-
-function Row({
-  label,
-  value,
-  detail,
-  testId,
-}: {
-  label: ReactNode
-  value: ReactNode
-  /** A second figure, left of the value. */
-  detail?: ReactNode
-  testId?: string
-}) {
-  return (
-    <p
-      className="flex h-5 items-center gap-1.5 border-b border-al-border px-1.5"
-      data-testid={testId}
-    >
-      <span className="min-w-0 flex-1 truncate text-al-muted">{label}</span>
-      {detail !== undefined && (
-        <span className="w-14 shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-al-dim">
-          {detail}
-        </span>
-      )}
-      <span className="w-16 shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-al-text">
-        {value}
-      </span>
-    </p>
-  )
-}
-
 const NONE = '—'
 
 const sameName = (deviceId: string) => deviceId
+
+/** What helps, where the sound is short of time: the engine too busy, or the output run dry with time to spare. Null while all is well. */
+export function performanceAdvice(reading: PerformanceReading): string | null {
+  const { tone } = cpuCell(reading)
+  if (reading.audio.load !== null && tone !== 'calm') {
+    return 'The devices below are what it goes to. Switch one off, or take one away.'
+  }
+  if (reading.audio.dropouts) return 'A larger Buffer helps, under Audio in Settings.'
+  return null
+}
 
 function PerformancePanel({
   reading,
@@ -123,19 +88,36 @@ function PerformancePanel({
   const measured = audio.load !== null
   const listed = audio.devices.slice(0, DEVICE_ROWS)
   const rest = audio.devices.slice(DEVICE_ROWS)
+  const cpu = cpuCell(reading)
+  // Where the figures come from: what the first says of the load is the lead's entry in the info view, and the second the memory's.
+  const [ofLoad, ofMemory] = performanceNotes(reading)
+  const known = measured || pressure !== null
+  const advice = performanceAdvice(reading)
   return (
     <>
-      <Heading>Audio engine</Heading>
-      <Row
-        label="Load"
-        value={measured && audio.load !== null ? formatShare(audio.load) : NONE}
-        testId="performance-load"
-      />
-      <Row
-        label="Peak, last 10 s"
-        value={measured && audio.peak !== null ? formatShare(audio.peak) : NONE}
-      />
-      <Row
+      <div
+        className="al-load-lead"
+        data-tone={cpu.tone}
+        data-steps={measured ? undefined : ''}
+        {...infoProps(measured ? 'Load' : 'CPU', ofLoad)}
+      >
+        <PanelReading
+          label={known && !measured ? 'CPU' : 'Load'}
+          value={measured && audio.load !== null ? formatShare(audio.load) : pressure ? PRESSURE_WORDS[pressure] : NONE}
+          testId={known && !measured ? 'performance-pressure' : 'performance-load'}
+        />
+        {known && (
+          <span aria-hidden="true" className="al-load-lead__bar">
+            <span className={TONE_BAR[cpu.tone]} style={{ inlineSize: `${cpu.level * 100}%` }} />
+          </span>
+        )}
+      </div>
+      {/* With nothing to read, why not is the one thing there is to say. */}
+      {!known && <PanelStatus>{ofLoad}</PanelStatus>}
+      {measured && (
+        <PanelReading label="Peak, last 10 s" value={audio.peak !== null ? formatShare(audio.peak) : NONE} />
+      )}
+      <PanelReading
         label="Dropouts"
         value={audio.dropouts === null ? 'not counted' : audio.dropouts}
         detail={
@@ -144,7 +126,7 @@ function PerformancePanel({
         testId="performance-dropouts"
       />
       {audio.sampleRate !== null && (
-        <Row
+        <PanelReading
           label="Output"
           value={`${(audio.sampleRate / 1000).toFixed(1)} kHz`}
           detail={
@@ -154,18 +136,11 @@ function PerformancePanel({
           }
         />
       )}
-      {!measured && (
-        <Row
-          label="Computer"
-          value={pressure ? `${CPU_PRESSURES.indexOf(pressure) + 1} of 4` : NONE}
-          detail={pressure ? PRESSURE_WORDS[pressure] : undefined}
-          testId="performance-pressure"
-        />
-      )}
+      {advice && <PanelStatus data-testid="performance-advice">{advice}</PanelStatus>}
 
-      {listed.length > 0 && <Heading>Devices</Heading>}
+      {listed.length > 0 && <PanelHeading>Devices</PanelHeading>}
       {listed.map((device) => (
-        <Row
+        <PanelReading
           key={device.label}
           label={
             device.count > 1
@@ -178,7 +153,7 @@ function PerformancePanel({
         />
       ))}
       {rest.length > 0 && (
-        <Row
+        <PanelReading
           label={`${rest.reduce((sum, device) => sum + device.count, 0)} more`}
           detail={
             measured ? formatShare(rest.reduce((sum, device) => sum + device.load, 0)) : undefined
@@ -187,52 +162,49 @@ function PerformancePanel({
         />
       )}
 
-      <Heading>Memory</Heading>
-      <Row
+      <PanelHeading aside={formatBytes(shownMemoryBytes(reading))} data-testid="performance-memory" {...infoProps('Memory', ofMemory)}>
+        Memory
+      </PanelHeading>
+      <PanelReading
         label={`Sounds (${memory.sampleCount})`}
         value={formatBytes(memory.samplesBytes)}
         testId="performance-sounds"
       />
-      <Row label={`Devices (${memory.deviceCount})`} value={formatBytes(memory.devicesBytes)} />
-      <Row
+      <PanelReading label={`Devices (${memory.deviceCount})`} value={formatBytes(memory.devicesBytes)} />
+      <PanelReading
         label="Page script"
         value={memory.heapBytes === null ? NONE : formatBytes(memory.heapBytes)}
       />
       {system && (
         <>
-          <Row
+          <PanelReading
             label="App, as the system sees it"
             value={formatBytes(system.app.memoryBytes)}
             testId="performance-app-memory"
           />
-          {system.host && <Row label="Plug-in host" value={formatBytes(system.host.memoryBytes)} />}
-          <Row
+          {system.host && <PanelReading label="Plug-in host" value={formatBytes(system.host.memoryBytes)} />}
+          <PanelReading
             label={`Computer, of ${formatBytes(system.system.memoryBytes)}`}
             value={formatBytes(system.system.memoryBytes - system.system.freeMemoryBytes)}
           />
-          <Heading>Processor</Heading>
-          <Row
+          <PanelHeading>Processor</PanelHeading>
+          <PanelReading
             label="App, of one core"
             value={system.app.cpu === null ? NONE : formatShare(system.app.cpu)}
             testId="performance-app-cpu"
           />
           {system.host && (
-            <Row
+            <PanelReading
               label="Plug-in host, of one core"
               value={system.host.cpu === null ? NONE : formatShare(system.host.cpu)}
             />
           )}
-          <Row
+          <PanelReading
             label={`Computer, ${system.system.cores} cores`}
             value={system.system.cpu === null ? NONE : formatShare(system.system.cpu)}
           />
         </>
       )}
-      {performanceNotes(reading).map((note) => (
-        <p key={note} className="border-b border-al-border px-1.5 py-[3px] leading-[14px] text-al-dim last:border-b-0">
-          {note}
-        </p>
-      ))}
     </>
   )
 }
@@ -241,9 +213,9 @@ function PerformancePanel({
  * The CPU and memory cell, and the panel it opens. The cell shows the audio
  * engine's load where the page can measure it and the computer's pressure
  * where it cannot, with a bar under it, and beside it the memory the app
- * holds; it turns red for a moment when the output ran dry. At the right end
- * of the top bar it is the load alone (`bare`), and the memory is in the
- * panel. The panel says where each figure comes from. Like the settings panel
+ * holds; it turns red for a moment when the output ran dry. In the status bar
+ * it is the load alone (`bare`), and the memory is in the panel. The panel
+ * says where each figure comes from. Like the settings panel
  * it is rendered into the shell, since the header clips what hangs out of it.
  */
 export default function PerformanceMeter({
@@ -275,7 +247,7 @@ export default function PerformanceMeter({
       const bar = button.closest<HTMLElement>('.al-bar') ?? button
       const cell = {
         bottom: bar.getBoundingClientRect().bottom,
-        right: button.getBoundingClientRect().right,
+        right: panelHook(button, bar).getBoundingClientRect().right,
       }
       setAnchor({
         host,
@@ -288,16 +260,7 @@ export default function PerformanceMeter({
     return () => window.removeEventListener('resize', place)
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      onOpenChange(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, onOpenChange])
+  useShutByPressOutside(open, panelRef, buttonRef, onOpenChange)
 
   // A dropout is over in a moment; the cell keeps its mark long enough to be seen.
   const { dropouts } = reading.audio
@@ -350,24 +313,18 @@ export default function PerformanceMeter({
           aria-expanded={open}
           aria-controls="performance-panel"
           title={meterTitle(reading)}
-          className={`al-cell al-gap relative w-10 shrink-0 border-l border-r-0 px-0 ${open ? 'al-cell--on' : ''}`}
+          className={`al-cell al-gap al-load ${open ? 'al-cell--on' : ''}`}
           data-testid="performance-meter"
           data-tone={tone}
           {...cellInfo}
         >
-          <span className="sr-only">CPU</span>
-          <span
-            className={`font-mono text-[10px] tabular-nums ${TONE_TEXT[tone]}`}
-            data-testid="performance-cpu"
-          >
+          <span>CPU</span>
+          <span aria-hidden="true" className="al-load__scale">
+            <span className={`al-load__line ${TONE_BAR[tone]}`} style={{ width: `${cpu.level * 100}%` }} />
+          </span>
+          <span className={`al-load__figure ${TONE_TEXT[tone]}`} data-testid="performance-cpu">
             {cpu.text}
           </span>
-          {/* The bar's ground covers two pixels at the foot of its row: the load is drawn over them. */}
-          <span
-            aria-hidden="true"
-            className={`absolute bottom-0.5 left-1 h-0.5 ${TONE_BAR[tone]}`}
-            style={{ width: `calc((100% - 4px) * ${cpu.level})` }}
-          />
         </button>
       ) : (
         <>
@@ -424,7 +381,7 @@ export default function PerformanceMeter({
             id="performance-panel"
             role="dialog"
             aria-label="Processor and memory"
-            className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+            className="al-panel fixed z-40"
             style={{ right: anchor.right, width: PANEL_WIDTH, ...panelBlock(anchor) }}
             data-testid="performance-panel"
             {...infoProps(

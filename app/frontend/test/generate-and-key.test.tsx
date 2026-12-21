@@ -70,7 +70,9 @@ describe('KeyControl', () => {
     const { container, rerender } = render(<KeyControl {...props} tuning="equal" />)
     const picker = select('master-key-tuning')
     const text = () => findInfo(picker, container)?.entry.text ?? ''
-    expect(select('master-key-scale').nextElementSibling).toBe(picker)
+    // In a group of its own after the scale's: it goes behind the bar's More before the key does.
+    expect(select('master-key-scale').compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(picker.closest('[data-rank]')).not.toBe(select('master-key-scale').closest('[data-rank]'))
     expect([...picker.options].map((option) => option.value)).toEqual([...KEY_TUNINGS])
     expect([...picker.options].map((option) => option.textContent)).toEqual([
       'Equal',
@@ -103,6 +105,21 @@ describe('KeyControl', () => {
     expect(text()).toContain('sets the scale to Minor')
     expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
     expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('has the name that shows behind each list, which makes the list as wide as it, so its arrow stands beside its name and not beside the next', () => {
+    const props = { onScaleChange: vi.fn(), onTuningChange: vi.fn() }
+    const behind = (testId: string) => {
+      const name = select(testId).previousElementSibling!
+      // It is for the eye's room alone: the list itself says what is chosen.
+      expect(name.getAttribute('aria-hidden')).toBe('true')
+      return name.textContent
+    }
+    const letters = () => ['master-key-root', 'master-key-scale', 'master-key-tuning'].map(behind)
+    const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning="equal" />)
+    expect(letters()).toEqual(['E', 'Minor', 'Equal'])
+    rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning="pythagorean" />)
+    expect(letters()).toEqual(['E', 'Major pentatonic', 'Pythagorean'])
   })
 })
 

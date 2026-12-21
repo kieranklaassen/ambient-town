@@ -7,8 +7,9 @@ import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { patchWords } from '@/audio/device-words'
 import { CHAINS, chainById, type ChainPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACK_CHAIN_COUNT, loadPackChains, packById } from '@/audio/factory-packs'
-import { PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
+import ChipLines from './chip-lines'
 import type { DeviceChannel } from './device-strip'
 import type { EffectPreview } from './effect-presets'
 import { keysLine } from './info-keys'
@@ -18,7 +19,6 @@ import {
   ActionCell,
   Chip,
   ChipRow,
-  Highlight,
   Keycap,
   PickGroup,
   PickerPanel,
@@ -93,18 +93,23 @@ export interface ChainGroup {
   key: string
   label: string
   rows: FoundChain[]
+  /** A group that usually suits the channel, which leads the list. */
+  fits?: boolean
 }
 
 /** The one group a search lists, best match first, and the one Recent lists, newest first. */
 export const FOUND_GROUP = 'found'
 export const RECENT_GROUP = 'recent'
 
-/** The head over the chains that suit a channel. */
-const FITS_HEAD: Record<DeviceChannel, string> = {
-  instrument: 'Fits keys',
-  sound: 'Fits strokes',
-  input: 'Fits a mic',
-  master: 'Fits a master',
+/**
+ * The groups of the bank as they are listed: the ones that suit the channel
+ * first, in the table's order (tape before texture for strokes), then the
+ * others in the bank's; a category the bank does not name follows, under its
+ * own id.
+ */
+function chainKindOrder(rows: readonly ChainPick[], channel: DeviceChannel, forChannel: boolean): string[] {
+  const lead = forChannel ? CHAIN_GROUPS_FOR[channel] : []
+  return [...new Set<string>([...lead, ...FACTORY_CHAIN_CATEGORIES.map(({ id }) => id), ...rows.filter((row) => !row.made).map((row) => row.kind)])]
 }
 
 interface ChainResultsInput {
@@ -179,26 +184,13 @@ export function chainResults({
   } else {
     groups.push({ key: MADE_KIND, label: 'Made', rows: listed.filter((entry) => entry.row.made) })
     const bank = listed.filter((entry) => !entry.row.made)
-    if (forChannel) {
-      const lead = CHAIN_GROUPS_FOR[channel]
-      // The groups that fit come in the table's order (tape before texture for strokes).
-      const fitting = bank
-        .filter((entry) => lead.includes(entry.row.kind))
-        .sort((a, b) => lead.indexOf(a.row.kind) - lead.indexOf(b.row.kind))
-      groups.push(
-        { key: 'fits', label: FITS_HEAD[channel], rows: fitting },
-        { key: 'rest', label: 'Everything else', rows: bank.filter((entry) => !lead.includes(entry.row.kind)) },
-      )
-    } else {
-      // Under their groups in the bank's order; a category the bank does not name follows, under its own id.
-      const order = [...new Set([...FACTORY_CHAIN_CATEGORIES.map(({ id }) => id), ...bank.map((entry) => entry.row.kind)])]
-      for (const id of order) {
-        groups.push({
-          key: `kind:${id}`,
-          label: CATEGORY_LABELS.get(id) ?? id,
-          rows: bank.filter((entry) => entry.row.kind === id),
-        })
-      }
+    for (const id of chainKindOrder(bank.map((entry) => entry.row), channel, forChannel)) {
+      groups.push({
+        key: `kind:${id}`,
+        label: CATEGORY_LABELS.get(id) ?? id,
+        rows: bank.filter((entry) => entry.row.kind === id),
+        fits: forChannel && CHAIN_GROUPS_FOR[channel].includes(id),
+      })
     }
   }
   const filled = groups.filter((group) => group.rows.length > 0)
@@ -264,7 +256,7 @@ interface AddModesProps {
 export function AddModes({ mode, onChange, channelLabel, testId }: AddModesProps) {
   return (
     <div
-      className="flex shrink-0 border-b border-al-border bg-al-sunken px-1.5 py-[3px]"
+      className="al-pick__modes"
       data-testid={`${testId}-modes`}
       {...infoProps(
         'Effect or chain',
@@ -309,7 +301,7 @@ export function AddModes({ mode, onChange, channelLabel, testId }: AddModesProps
   )
 }
 
-const PANEL = { width: 560, height: 360 } as const
+const PANEL = { width: 680, height: 488 } as const
 
 /** How many rows the list draws at first, and how many more each time its end nears: there are thousands of chains. */
 const ROWS_AT_FIRST = 120
@@ -321,17 +313,13 @@ const DRAW_AHEAD_ROWS = 20
 function groupInfo(group: ChainGroup, channelLabel: string): string {
   switch (group.key) {
     case MADE_KIND:
-      return 'The chains made in the app: written by the agent, or saved from a channel as it was set. They lead the list. The number counts the rows of the group.'
-    case 'fits':
-      return `The groups of chains that usually suit ${channelLabel}, listed first while For ${channelLabel} is on. A suggestion, not a rule. The number counts the rows of the group.`
-    case 'rest':
-      return `Every other chain the chips leave. They work on ${channelLabel} as well, and are only less usual there. The number counts the rows of the group.`
+      return 'The chains made in the app: written by the agent, or saved from a channel as it was set. They lead the list.'
     case FOUND_GROUP:
       return 'Every chain that has what is typed, best match first: a name that has the words leads one found by its group, its effects, its pack or what it says of itself. A search is one list, whatever group a chain is in. The number counts the rows.'
     case RECENT_GROUP:
       return 'The chains added from here or loaded from the Chains list lately, newest first, as this browser remembers them. The number counts the rows.'
     default:
-      return `The chains of one group, ${group.label}, that the search and the chips leave. The list goes by group while For ${channelLabel} is off. The number counts the rows of the group.`
+      return `The chains of one group, ${group.label}, that the search and the chips leave.${group.fits ? ` It is one of the groups that usually suit ${channelLabel}, which come first while For ${channelLabel} is on.` : ''}`
   }
 }
 
@@ -342,12 +330,12 @@ function contextInfo(id: ChainContext, on: boolean, counted: boolean): string {
   switch (id) {
     case 'all':
       return on
-        ? 'On: no chip beside it narrows the list, so it has every chain the search and the group chips leave. The number is how many chains there are in all.'
-        : 'Lists every chain again, in place of the chip beside it that is on. The number is how many chains there are in all.'
+        ? 'On: no chip beside it narrows the list, so it has every chain the search and the group chips leave.'
+        : 'Lists every chain again, in place of the chip beside it that is on.'
     case 'recent':
       return `Narrows the list to the chains added from here or loaded from the Chains list lately, as this browser remembers them.${number}${back}`
     case 'starred':
-      return `Narrows the list to the chains whose star is on. The star at the start of a row sets it, here and in the Chains list, and this browser remembers it.${number}${back}`
+      return `Narrows the list to the chains whose star is on. The star at the end of a row sets it, here and in the Chains list, and this browser remembers it.${number}${back}`
   }
 }
 
@@ -355,6 +343,8 @@ interface ChainPanelProps {
   open: boolean
   /** The cell the panel hangs off. */
   anchorRef: RefObject<HTMLElement | null>
+  /** The cells the panel stands by, where it is reached from another list beside it. */
+  besideRef?: RefObject<HTMLElement | null>
   onClose: () => void
   id: string
   /** The row at the panel's head that goes over to the single effects. */
@@ -386,6 +376,7 @@ interface ChainPanelProps {
 export function ChainPanel({
   open,
   anchorRef,
+  besideRef,
   onClose,
   id: panelId,
   head,
@@ -452,9 +443,8 @@ export function ChainPanel({
   const count = (test: (row: ChainPick) => boolean) => rows.filter(test).length
   const kindChips = [
     ...(rows.some((row) => row.made) ? [{ id: MADE_KIND, label: 'Made' }] : []),
-    ...[...new Set([...FACTORY_CHAIN_CATEGORIES.map((category) => category.id), ...rows.filter((row) => !row.made).map((row) => row.kind)])].map(
-      (id) => ({ id, label: CATEGORY_LABELS.get(id) ?? id }),
-    ),
+    // In the order the list has them, so the one is found where the other is.
+    ...chainKindOrder(rows, channel, forChannel).map((id) => ({ id, label: CATEGORY_LABELS.get(id) ?? id })),
   ]
 
   /** The list is another one: it starts at its best answer, with its first lot of rows, from its top. */
@@ -489,6 +479,7 @@ export function ChainPanel({
       label={label}
       count={total}
       on={context === id}
+      neutral={id === 'all'}
       // "All" is what the others fall back to; pressing one that is on goes back to it.
       onClick={() => {
         setContext(context === id ? 'all' : id)
@@ -500,7 +491,7 @@ export function ChainPanel({
     />
   )
 
-  const action = cursor ? `Add to ${channelLabel}${lastName ? `, ${place} ${lastName}` : ''}` : 'Nothing to add'
+  const action = !cursor ? 'Nothing to add' : lastName ? `Add ${place} ${lastName}` : `Add to ${channelLabel}`
   const effects = (number: number) => `${number} ${number === 1 ? 'effect' : 'effects'}`
   // What of the picked chain goes in, in a sentence: all of it, or all but the limiter it ends in.
   const goesIn = cursor
@@ -524,6 +515,7 @@ export function ChainPanel({
     <PickerPanel
       open={open}
       anchorRef={anchorRef}
+      besideRef={besideRef}
       onClose={onClose}
       label={`Add a chain to ${channelLabel}`}
       id={panelId}
@@ -543,27 +535,29 @@ export function ChainPanel({
         `Every chain there is to add to the ${channelLabel} chain: a search and chips on top, the list on the left, and on the right what the row under the cursor is made of. The one picked is added whole after the effects that are there, and nothing comes off. Escape or a press outside closes it without adding one.`,
       )}
     >
-      {head}
-      <PickerSearch
-        inputRef={searchRef}
-        value={query}
-        onChange={search}
-        placeholder="Search chains"
-        label="Search chains"
-        hint="Type a name, a group, an effect or a pack. Up and down move, return adds."
-        shown={shown}
-        total={rows.length}
-        controls={`${panelId}-list`}
-        activeId={activeId}
-        testId="pick-chain-search"
-        info={infoProps(
-          'Search chains',
-          infoText(
-            'Narrows the list as you type to the chains that have every typed word in their name, their group, their effects, their pack or what they say of themselves, and lights the letters it found. A letter typed anywhere in the list lands here.',
-            'From here up and down move the cursor in the list, and return adds its row.',
-          ),
-        )}
-      />
+      <div className="al-pick__top">
+        {head}
+        <PickerSearch
+          inputRef={searchRef}
+          value={query}
+          onChange={search}
+          placeholder="Search chains"
+          label="Search chains"
+          hint="Type a name, a group, an effect or a pack. Up and down move, return adds."
+          shown={shown}
+          total={rows.length}
+          controls={`${panelId}-list`}
+          activeId={activeId}
+          testId="pick-chain-search"
+          info={infoProps(
+            'Search chains',
+            infoText(
+              'Narrows the list as you type to the chains that have every typed word in their name, their group, their effects, their pack or what they say of themselves, and lights the letters it found. A letter typed anywhere in the list lands here.',
+              'From here up and down move the cursor in the list, and return adds its row.',
+            ),
+          )}
+        />
+      </div>
       <ChipRow
         label="Which chains"
         info={infoProps(
@@ -580,65 +574,67 @@ export function ChainPanel({
           }}
           title={
             forChannel
-              ? `What suits ${channelLabel} is listed first, everything else under it. Click to list the chains by group.`
-              : `The chains are listed by group. Click to put what suits ${channelLabel} first.`
+              ? `What suits ${channelLabel} is listed first, everything else under it. Click for the plain order of groups.`
+              : `The groups are in their plain order. Click to put what suits ${channelLabel} first.`
           }
           testId={`${testId}-for`}
+          className="al-pick-chip--switch"
           info={infoProps(
             `For ${channelLabel}`,
             forChannel
-              ? `On: the groups of chains that usually suit ${channelLabel} lead the list, with everything else under them. A press lists the chains under their groups. No chain is hidden either way, and a search is one list, best match first, whichever this is.`
-              : `Off: the chains are listed under their groups. A press puts the groups that usually suit ${channelLabel} first, with everything else under them. No chain is hidden either way, and a search is one list, best match first, whichever this is.`,
+              ? `On: the groups of chains that usually suit ${channelLabel} lead the list, with everything else under them. A press puts the groups back in their plain order. No chain is hidden either way, and a search is one list, best match first, whichever this is.`
+              : `Off: the groups are listed in their plain order. A press puts the groups that usually suit ${channelLabel} first, with everything else under them. No chain is hidden either way, and a search is one list, best match first, whichever this is.`,
           )}
         />
-        {contextChip('all', 'All', 'Every chain', rows.length)}
+        {/* Its number stands in the search, as what is shown of it does. */}
+        {contextChip('all', 'All', 'Every chain', undefined)}
         {contextChip('recent', 'Recent', 'Only chains added or loaded lately', count((row) => recent.includes(chainKey(row.patch.id))) || undefined)}
         {contextChip('starred', 'Starred', 'Only chains you starred', count((row) => starred.has(chainKey(row.patch.id))) || undefined)}
       </ChipRow>
-      <ChipRow
-        label="Group of chains"
-        wrap
-        info={infoProps(
-          'Group of chains',
-          'A chip for each group of chains. One that is on narrows the list to its group, and a second press lists every group again. The numbers count what the search and the chips above leave of each group.',
-        )}
-      >
-        {kindChips.map(({ id, label }) => {
-          const total = kinds.get(id) ?? 0
-          return (
-            <Chip
-              key={id}
-              label={label}
-              count={total}
-              on={kind === id}
-              disabled={total === 0 && kind !== id}
-              onClick={() => {
-                setKind(kind === id ? null : id)
-                anew()
-              }}
-              title={kind === id ? `Only ${label} is listed. Click to list every group.` : `Only ${label}`}
-              testId={`${testId}-kind-${id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-              className="al-pick-chip--kind"
-              info={infoProps(
-                label,
-                kind === id
-                  ? `Only ${label} is listed now. A second press lists every group again. The number counts the chains of this group the search and the chips above leave.`
-                  : total === 0
-                    ? 'The search and the chips that are on leave no chain of this group, so there is nothing to narrow the list to.'
-                    : `Narrows the list to ${label} alone. The number counts the chains of this group the search and the chips above leave.`,
-              )}
-            />
-          )
-        })}
-      </ChipRow>
-      <div className="flex min-h-0 flex-1 @max-[479px]:flex-col">
+      <div className="al-pick__body">
+        <ChipRow
+          label="Group of chains"
+          upright
+          info={infoProps(
+            'Group of chains',
+            'A chip for each group of chains. One that is on narrows the list to its group, and a second press lists every group again. The numbers count what the search and the chips above leave of each group.',
+          )}
+        >
+          {kindChips.map(({ id, label }) => {
+            const total = kinds.get(id) ?? 0
+            return (
+              <Chip
+                key={id}
+                label={label}
+                count={total}
+                on={kind === id}
+                here={kind === null && cursor?.kind === id}
+                disabled={total === 0 && kind !== id}
+                onClick={() => {
+                  setKind(kind === id ? null : id)
+                  anew()
+                }}
+                title={kind === id ? `Only ${label} is listed. Click to list every group.` : `Only ${label}`}
+                testId={`${testId}-kind-${id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                info={infoProps(
+                  label,
+                  kind === id
+                    ? `Only ${label} is listed now. A second press lists every group again. The number counts the chains of this group the search and the chips above leave.`
+                    : total === 0
+                      ? 'The search and the chips that are on leave no chain of this group, so there is nothing to narrow the list to.'
+                      : `Narrows the list to ${label} alone. The number counts the chains of this group the search and the chips above leave.`,
+                )}
+              />
+            )
+          })}
+        </ChipRow>
         <div
           ref={listRef}
           id={`${panelId}-list`}
           role="listbox"
           aria-label="Chains"
           // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
-          className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
+          className="al-pick__list"
           data-testid="pick-chain-list"
           // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
           tabIndex={-1}
@@ -658,7 +654,8 @@ export function ChainPanel({
               <div key={group.key} role="group" aria-label={group.label}>
                 <PickGroup
                   label={group.label}
-                  count={group.rows.length}
+                  // The groups beside the list have their numbers.
+                  count={group.key === MADE_KIND || group.key.startsWith('kind:') ? undefined : group.rows.length}
                   testId={`pick-chain-group-${group.key}`}
                   info={infoProps(group.label, groupInfo(group, channelLabel))}
                 />
@@ -689,16 +686,10 @@ export function ChainPanel({
                         ),
                       )}
                     >
-                      <StarCell
-                        on={starred.has(key)}
-                        onToggle={() => prefs.toggleStar(key)}
-                        name={row.patch.name}
-                        testId={`pick-chain-star-${row.patch.id}`}
-                      />
-                      <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
-                        <Highlight text={row.patch.name} query={query} />
+                      <span className="al-pick__name">
+                        <Matched text={row.patch.name} query={query} />
                       </span>
-                      <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">
+                      <span className="al-pick__beside">
                         {step !== undefined && (
                           <span
                             data-testid={`pick-chain-found-${row.patch.id}`}
@@ -707,12 +698,19 @@ export function ChainPanel({
                               `The search found this chain by its effect ${step}, not by its name. A click on the row shows the chain on the right, a double-click adds it.`,
                             )}
                           >
-                            <Highlight text={step} query={query} />
+                            <Matched text={step} query={query} />
                             {' · '}
                           </span>
                         )}
-                        {row.kindLabel}
+                        {/* Under the head of its group a row has its name alone. */}
+                        {group.key.startsWith('kind:') || group.key === MADE_KIND ? null : row.kindLabel}
                       </span>
+                      <StarCell
+                        on={starred.has(key)}
+                        onToggle={() => prefs.toggleStar(key)}
+                        name={row.patch.name}
+                        testId={`pick-chain-star-${row.patch.id}`}
+                      />
                     </div>
                   )
                 })}
@@ -726,7 +724,7 @@ export function ChainPanel({
               tabIndex={-1}
               onClick={() => setMore(drawn)}
               title="Draws the next rows; scrolling toward here does the same"
-              className="flex h-5 w-full shrink-0 items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
+              className="al-pick__rest"
               data-testid="pick-chain-rest"
               {...infoProps(
                 'More rows',
@@ -734,13 +732,13 @@ export function ChainPanel({
               )}
             >
               <span className="min-w-0 truncate">{flat.length - drawn} more below</span>
-              <span className="shrink-0 text-al-muted">show more</span>
+              <span className="shrink-0">Show more</span>
             </button>
           )}
           {flat.length === 0 && (
             <p
               // A long word typed with no space breaks inside the list: the list never scrolls sideways for it.
-              className="p-1.5 text-[10px] leading-4 text-al-dim [overflow-wrap:anywhere]"
+              className="al-pick__line"
               data-testid="pick-chain-empty"
               {...infoProps(
                 'Nothing to list',
@@ -749,7 +747,7 @@ export function ChainPanel({
                     ? 'No chain that the chips leave has what is typed. All, and a second press on a group that is on, put every chain back in the search.'
                     : 'No chain has every typed word in its name, its group, its effects or its pack. Fewer letters find more.'
                   : context === 'starred'
-                    ? 'Starred lists the chains whose star is on, and none is. The star at the start of a row puts the chain here. Stars are remembered in this browser.'
+                    ? 'Starred lists the chains whose star is on, and none is. The star at the end of a row puts the chain here. Stars are remembered in this browser.'
                     : context === 'recent'
                       ? 'Recent lists the chains added from here or loaded from the Chains list lately, and none was. Recent picks are remembered in this browser.'
                       : 'The chips that are on leave no chain to list. All, and a second press on a group that is on, bring the others back.',
@@ -758,7 +756,7 @@ export function ChainPanel({
               {query.trim()
                 ? `No chain answers “${query.trim()}”${context !== 'all' || kind ? ' under these chips' : ''}.`
                 : context === 'starred'
-                  ? 'Nothing starred yet. The star at the left of a row keeps it here.'
+                  ? 'Nothing starred yet. The star at the end of a row keeps it here.'
                   : context === 'recent'
                     ? 'Nothing added yet. What you add from here shows under Recent.'
                     : 'No chains here.'}
@@ -766,7 +764,7 @@ export function ChainPanel({
           )}
           {waiting && (
             <p
-              className="py-1 pl-[26px] pr-1.5 text-[9px] leading-3 text-al-dim"
+              className="al-pick__line"
               data-testid="pick-chain-packs"
               {...infoProps(
                 'Chains of the packs',
@@ -781,7 +779,7 @@ export function ChainPanel({
         </div>
         <div
           // Under the list on a narrow panel: the picked chain's name and the cell that adds it, which a finger has no return key for.
-          className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:flex-none @max-[479px]:border-t @max-[479px]:border-al-border @max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden"
+          className="al-pick__detail"
           data-testid="pick-chain-detail"
           {...infoProps(
             'About the chain',
@@ -793,7 +791,7 @@ export function ChainPanel({
           {cursor && (
             <>
               <div
-                className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px] text-al-text"
+                className="al-pick__title"
                 data-testid="pick-chain-detail-head"
               >
                 <span
@@ -810,11 +808,10 @@ export function ChainPanel({
                   onToggle={() => prefs.toggleStar(chainKey(cursor.patch.id))}
                   name={cursor.patch.name}
                   testId="pick-chain-detail-star"
-                  className="border-r-0"
                 />
               </div>
               <p
-                className="flex h-5 shrink-0 items-center truncate border-b border-al-line px-1.5 text-[10px] text-al-muted"
+                className="al-pick__kind"
                 data-testid="pick-chain-from"
                 {...infoProps(
                   'Group',
@@ -829,18 +826,18 @@ export function ChainPanel({
               </p>
               {cursor.patch.description && (
                 <p
-                  className="shrink-0 border-b border-al-line px-1.5 py-1 text-[10px] leading-4 text-al-muted"
+                  className="al-pick__says"
                   title={cursor.patch.description}
                   {...infoProps(
                     'What it does',
-                    `What ${cursor.patch.name} does to the sound that passes through it, in the chain's own words. Where three lines cut it short, resting the pointer on it shows the rest.`,
+                    `What ${cursor.patch.name} does to the sound that passes through it, in the chain's own words. Where five lines cut it short, resting the pointer on it shows the rest.`,
                   )}
                 >
-                  <span className="line-clamp-3">{cursor.patch.description}</span>
+                  <span className="line-clamp-5">{cursor.patch.description}</span>
                 </p>
               )}
               <div
-                className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
+                className="al-pick__play"
                 {...infoProps(
                   'Effects',
                   `How many effects ${cursor.patch.name} is made of. They are named under this line, in the order the sound passes them. The play cell plays the chain without adding it.`,
@@ -866,14 +863,13 @@ export function ChainPanel({
                     }
                   />
                 )}
-                <p className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-                  <span className={`${canPreview ? 'w-8' : 'w-11'} shrink-0 text-al-muted`}>Effects</span>
-                  <span className="shrink-0 font-mono text-al-text">{cursor.steps.length}</span>
-                  <span className="min-w-0 truncate text-al-dim">in the order the sound passes them</span>
+                <p className="al-pick__play-line">
+                  <span className="al-pick__word">Effects</span>
+                  <span className="al-pick__tally">{cursor.steps.length}</span>
                 </p>
               </div>
-              <div
-                className="flex min-h-0 shrink flex-wrap content-start items-center gap-y-[3px] overflow-y-auto px-1.5 py-[3px]"
+              <ChipLines
+                className="al-pick__steps"
                 data-testid="pick-chain-steps"
                 {...infoProps(
                   'Effects in order',
@@ -887,10 +883,10 @@ export function ChainPanel({
                 {cursor.steps.map((step, index) => {
                   const leftOut = index >= adds
                   return (
-                    <span key={index} className="flex h-[15px] max-w-full min-w-0 items-center">
-                      {index > 0 && <span aria-hidden="true" className="al-arrow al-arrow--tight text-al-accent" />}
+                    <span key={index} className="flex max-w-full min-w-0 items-center">
+                      {index > 0 && <span aria-hidden="true" className="al-arrow al-arrow--tight" />}
                       <span
-                        className={`al-step ${leftOut ? 'line-through opacity-50' : ''}`}
+                        className="al-step"
                         data-left-out={leftOut || undefined}
                         title={leftOut ? `${step}: left out, the Master keeps its own limiter` : step}
                       >
@@ -899,13 +895,13 @@ export function ChainPanel({
                     </span>
                   )
                 })}
-              </div>
+              </ChipLines>
             </>
           )}
-          <div className="mt-auto flex shrink-0 flex-col">
+          <div className="al-pick__does">
             {cursor && (
               <p
-                className="border-t border-al-line px-1.5 py-[3px] text-[9px] leading-[13px] text-al-dim @max-[479px]:hidden"
+                className="al-pick__fine"
                 data-testid="pick-chain-says"
                 {...infoProps(
                   'What adding does',
@@ -915,8 +911,8 @@ export function ChainPanel({
                 {adds < cursor.patch.effects.length
                   ? `Adds ${effects(adds)} ${place} ${lastName}; the Master keeps its own limiter.`
                   : beforeLimiter
-                    ? `Adds its ${effects(adds)} before ${lastName}. Nothing comes off.`
-                    : `Adds its ${effects(adds)} after the ones here. Nothing comes off.`}
+                    ? `Adds ${effects(adds)} before ${lastName}.`
+                    : `Adds ${effects(adds)}${lastName ? ' after the ones here' : ''}.`}
               </p>
             )}
             <ActionCell
@@ -937,7 +933,7 @@ export function ChainPanel({
               {action}
             </ActionCell>
             <p
-              className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim @max-[479px]:hidden"
+              className="al-pick__hint"
               {...infoProps(
                 'Add and keep open',
                 infoText(
@@ -946,9 +942,8 @@ export function ChainPanel({
                 ),
               )}
             >
-              <Keycap>shift</Keycap>
-              <Keycap>return</Keycap>
-              adds and keeps this open
+              <Keycap>shift return</Keycap>
+              adds and stays open
             </p>
           </div>
         </div>

@@ -168,8 +168,6 @@ interface Opening {
   id?: string
   /** The browser's storage: the remembered choice among it. */
   local?: ReturnType<typeof memoryStorage>
-  /** The notes stand over the field, as in focus mode and under a one-row bar. */
-  overField?: boolean
   /** The page is in focus mode: the field alone, with the hand's bar and the notes on its foot. */
   focus?: boolean
   /** How the page records a catch: a stand-in for a phone's microphone. */
@@ -375,7 +373,7 @@ describe('a page among stations', () => {
     return { station, arrangement: host.arrangement, host }
   }
 
-  function open({ id, local = memoryStorage(), overField = false, focus = false, media }: Opening = {}): OpenPage {
+  function open({ id, local = memoryStorage(), focus = false, media }: Opening = {}): OpenPage {
     const session = memoryStorage()
     if (id) session.setItem(STATION_PAGE_KEY, JSON.stringify({ id, claimedAt: null, seenAt: null, choice: null }))
     const made = new MadeLibrary()
@@ -453,7 +451,7 @@ describe('a page among stations', () => {
       const [handSay, setHandSay] = useState<string | null>(null)
       const row = (
         <>
-          <StationOffer station={notes} overField={focus || overField} />
+          <StationOffer station={notes} />
           <StationNoteLine station={notes} />
         </>
       )
@@ -616,9 +614,9 @@ describe('a page among stations', () => {
       expect(screen.queryByTestId('station-offer')).toBeNull()
     })
 
-    it('has cells a finger lands on where it stands over the field, and cells of the row in the two-row bar', async () => {
+    it('has cells a finger lands on', async () => {
       // No layout in jsdom: the classes are what a coarse pointer gets.
-      await beside({ overField: true })
+      await beside()
       expect(screen.getByTestId('station-offer').className).toContain('pointer-coarse:h-10!')
       for (const id of ['station-offer-control', 'station-offer-play']) {
         expect(screen.getByTestId(id).className).toContain('pointer-coarse:min-w-16')
@@ -628,11 +626,6 @@ describe('a page among stations', () => {
       expect(words().textContent).toBe(offerNote(MAIN).text)
       expect(words().className).toContain('pointer-coarse:line-clamp-2')
       expect(words().className).toContain('pointer-coarse:whitespace-normal')
-      cleanup()
-      await beside()
-      expect(screen.getByTestId('station-offer').className).not.toContain('pointer-coarse:h-10!')
-      expect(words().className).not.toContain('line-clamp')
-      expect(screen.getByTestId('station-offer-control').className).toContain('pointer-coarse:min-w-16')
     })
   })
 
@@ -1056,7 +1049,8 @@ describe('a page among stations', () => {
     it('is in the mark\'s list in focus mode, under a finger', async () => {
       await remoteOf({ focus: true, media: microphone().media })
       fireEvent.click(screen.getByTestId('station-mark'))
-      expect(screen.getByTestId('walk').className).toContain('pointer-coarse:h-\[41px\]')
+      // It is a group of the list's own panel, whose parts the sheet makes 40 px tall under a finger.
+      expect(screen.getByTestId('walk').closest('.al-panel')).toBe(screen.getByTestId('station-mark-panel'))
       expect(screen.getByTestId('walk-catch').textContent).toBe('Catch')
       expect(undescribedControls(document.body)).toEqual([])
     })

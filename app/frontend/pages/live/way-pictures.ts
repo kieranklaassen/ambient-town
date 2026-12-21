@@ -80,6 +80,14 @@ export function passPictures(written: VariedPlaying, passes: readonly VariedPlay
   })
 }
 
+/**
+ * The notes as written, drawn: any pass of a way has them among its marks,
+ * the ones it plays as they are and the ones it leaves out.
+ */
+export function writtenPicture(pass: PassPicture): PassPicture {
+  return { marks: pass.marks.filter((mark) => mark.kind !== 'new').map((mark) => ({ ...mark, kind: 'same' })) }
+}
+
 type Named = Parameters<typeof wayPassesPlayed>[0]
 type NoteSounds = Parameters<typeof wayPassesPlayed>[1]
 

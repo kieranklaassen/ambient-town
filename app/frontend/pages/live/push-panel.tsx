@@ -6,6 +6,8 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 import type { PushConnection, PushStatus } from '@/push/connection'
 import { PUSH_PAD_MODES, type PushPadMode } from '@/push/model'
 
+import { PanelAction, PanelChoice, PanelRow, PanelStands, PanelStatus } from './panel-parts'
+
 interface PushPanelProps {
   enabled: boolean
   connection: PushConnection
@@ -51,8 +53,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
 
   if (!status.midiSupported) {
     return (
-      <p
-        className="p-1.5 text-[10px] text-al-dim"
+      <PanelStatus
         data-testid="push-status"
         {...infoProps(
           'No Push here',
@@ -60,18 +61,16 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
         )}
       >
         No MIDI in this browser, so no Push. Chrome and Edge have it, and the desktop app.
-      </p>
+      </PanelStatus>
     )
   }
 
   if (!on) {
     return (
-      <div className="space-y-1 p-1.5" data-testid="push-controls">
-        <button
-          type="button"
+      <div className="al-parts" data-testid="push-controls">
+        <PanelAction
           disabled={!enabled || status.midi === 'connecting'}
           onClick={() => void connection.connect()}
-          className="lm-button lm-button--neutral"
           data-testid="push-connect"
           {...infoProps(
             'Connect Push',
@@ -83,10 +82,10 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           )}
         >
           {status.midi === 'connecting' ? 'Connecting…' : 'Connect Push'}
-        </button>
+        </PanelAction>
         {status.error ? (
-          <p
-            className="text-[10px] text-al-danger"
+          <PanelStatus
+            tone="error"
             data-testid="push-status"
             {...infoProps(
               'Push not connected',
@@ -94,27 +93,26 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
             )}
           >
             {status.error}
-          </p>
+          </PanelStatus>
         ) : (
-          <p
-            className="text-[10px] text-al-dim"
+          <PanelStatus
             {...infoProps(
               'Before connecting',
               'The Push\'s own software holds the Push display while it runs, and on Windows its MIDI ports too: quit it, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
             )}
           >
             Push 2 or 3 over USB. Quit the Push's own software first: it holds the pads and the screen.
-          </p>
+          </PanelStatus>
         )}
       </div>
     )
   }
 
   return (
-    <div className="space-y-1 p-1.5" data-testid="push-controls">
-      <div className="flex items-center gap-1.5 text-[10px] text-al-dim">
+    <div className="al-parts" data-testid="push-controls">
+      <PanelStands>
         <span
-          className="min-w-0 flex-1 truncate text-al-text"
+          className="al-panel__words"
           data-testid="push-status"
           {...infoProps(
             'Connected Push',
@@ -124,10 +122,8 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           Push {status.model}
           {status.screen === 'on' ? ' with its screen' : ''}
         </span>
-        <button
-          type="button"
+        <PanelAction
           onClick={() => void connection.disconnect()}
-          className="lm-button lm-button--neutral"
           data-testid="push-disconnect"
           {...infoProps(
             'Disconnect',
@@ -135,15 +131,15 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           )}
         >
           Disconnect
-        </button>
-      </div>
+        </PanelAction>
+      </PanelStands>
       <canvas
         ref={mirrorRef}
         width={MIRROR_WIDTH}
         height={MIRROR_HEIGHT}
         role="img"
         aria-label="What the Push screen shows"
-        className="block w-full border border-al-border"
+        className="al-push__screen"
         style={{ aspectRatio: `${PUSH_DISPLAY_WIDTH} / ${PUSH_DISPLAY_HEIGHT}` }}
         data-testid="push-mirror"
         {...infoProps(
@@ -151,34 +147,30 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           'A small copy of what the Push display shows: the labels of the buttons above and below it, and the name and value at each of the eight encoders. It is drawn here whether or not the display itself is connected.',
         )}
       />
-      <div className="flex h-5 border border-al-border" role="group" aria-label="Pads">
-        {PUSH_PAD_MODES.map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            aria-pressed={status.settings.pads === mode}
-            title={PAD_TITLES[mode]}
-            onClick={() =>
-              // The chord grid and the performance each bring their page of the display with them.
-              connection.set({
-                pads: mode,
-                page: mode === 'chords' || mode === 'perform' ? mode : status.settings.page,
-              })
-            }
-            className={`al-cell flex-1 last:border-r-0 ${status.settings.pads === mode ? 'al-cell--on' : ''}`}
-            data-testid={`push-pads-${mode}`}
-            {...infoProps(`Pads: ${PAD_LABELS[mode]}`, PAD_INFO[mode])}
-          >
-            {PAD_LABELS[mode]}
-          </button>
-        ))}
-      </div>
+      <PanelRow label="Pads">
+        <PanelChoice
+          aria-label="Pads"
+          value={status.settings.pads}
+          onChoose={(mode) =>
+            // The chord grid and the performance each bring their page of the display with them.
+            connection.set({
+              pads: mode,
+              page: mode === 'chords' || mode === 'perform' ? mode : status.settings.page,
+            })
+          }
+          options={PUSH_PAD_MODES.map((mode) => ({
+            value: mode,
+            label: PAD_LABELS[mode],
+            title: PAD_TITLES[mode],
+            testId: `push-pads-${mode}`,
+            info: infoProps(`Pads: ${PAD_LABELS[mode]}`, PAD_INFO[mode]),
+          }))}
+        />
+      </PanelRow>
       {status.usbSupported && status.screen !== 'on' && (
-        <button
-          type="button"
+        <PanelAction
           disabled={status.screen === 'connecting'}
           onClick={() => void connection.connectScreen(true)}
-          className="lm-button lm-button--neutral"
           data-testid="push-connect-screen"
           {...infoProps(
             'Connect screen',
@@ -188,11 +180,11 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           )}
         >
           {status.screen === 'connecting' ? 'Connecting…' : 'Connect screen'}
-        </button>
+        </PanelAction>
       )}
       {status.screenError && (
-        <p
-          className="text-[10px] text-al-danger"
+        <PanelStatus
+          tone="error"
           data-testid="push-screen-status"
           {...infoProps(
             'Screen not connected',
@@ -200,11 +192,10 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           )}
         >
           {status.screenError}
-        </p>
+        </PanelStatus>
       )}
       {!status.usbSupported && (
-        <p
-          className="text-[10px] text-al-dim"
+        <PanelStatus
           data-testid="push-screen-status"
           {...infoProps(
             'No screen here',
@@ -212,18 +203,17 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           )}
         >
           No WebUSB in this browser: the Push screen stays dark. Pads, buttons and encoders work.
-        </p>
+        </PanelStatus>
       )}
       {!status.ownColors && (
-        <p
-          className="text-[10px] text-al-dim"
+        <PanelStatus
           {...infoProps(
             'Pad colours',
             'The colours of the page reach the pads as sysex messages, which the browser did not allow. The pads play as they should and light in the colours built into the Push.',
           )}
         >
           The browser gave MIDI without sysex: the pads light in Push's own colours.
-        </p>
+        </PanelStatus>
       )}
     </div>
   )

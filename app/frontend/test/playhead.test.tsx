@@ -9,6 +9,10 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -121,26 +125,33 @@ describe('The playhead on the timeline', () => {
     expect(playheadAt()).toBe('translateX(125px)')
   })
 
-  it('draws it as before: a line down the field and a triangle on the ruler, each with what it is', () => {
+  it('draws it as a line down the field and its round head on the ruler, each with what it is', () => {
     const { playhead } = timeline({ playhead: createPlayheadStore(8) })
     const line = screen.getByTestId('playhead')
-    // From the left edge, a layer of its own (`al-playhead`), moved to its place.
-    expect(line.className).toBe('al-playhead pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-al-playhead')
+    // From the left edge, a layer of its own (`al-playhead`), moved to its place, a pixel wide and in no hand's way.
+    expect(line.className).toBe('al-playhead al-playhead--line')
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
+    const rule = (selector: string) => css.slice(css.indexOf(`\n.workstation-shell.sg-grid ${selector} {`)).match(/\{([^}]*)\}/)![1]
+    for (const said of ['inset-block: 0;', 'inset-inline-start: 0;', 'inline-size: 1px;', 'background: var(--pro-playhead);', 'pointer-events: none;']) {
+      expect(rule('.al-playhead--line'), said).toContain(said)
+    }
     expect(line.getAttribute('aria-hidden')).toBe('true')
     expect(line.parentElement).toBe(screen.getByTestId('timeline-surface'))
     // The last thing on the field, over the strokes.
     expect(line.nextElementSibling).toBeNull()
 
     // On the ruler it stands just before the loop brace, at the same place.
-    const triangle = screen.getByTestId('loop-brace').previousElementSibling!.lastElementChild as HTMLElement
-    expect(triangle.className).toContain('border-t-al-playhead')
-    expect(triangle.className).toContain('al-playhead')
-    expect(playheadAt(triangle)).toBe('translateX(200px)')
+    const head = screen.getByTestId('loop-brace').previousElementSibling!.lastElementChild as HTMLElement
+    expect(head.className).toBe('al-playhead al-ruler__head')
+    // The middle of the dot is over the line: nine px wide, it begins four to its left.
+    expect(rule('.al-playhead.al-ruler__head')).toContain('inset-inline-start: 0;')
+    expect(rule('.al-ruler__start')).toMatch(/inline-size: 9px;[^}]*margin-inline-start: -4px;/)
+    expect(playheadAt(head)).toBe('translateX(200px)')
     expect(playheadAt(line)).toBe('translateX(200px)')
-    expect(triangle.parentElement!.className).toBe('pointer-events-none absolute inset-0 overflow-clip')
-    expect(triangle.parentElement!.parentElement).toBe(screen.getByTestId('timeline-ruler'))
+    expect(head.parentElement!.className).toBe('pointer-events-none absolute inset-0 overflow-clip')
+    expect(head.parentElement!.parentElement).toBe(screen.getByTestId('timeline-ruler'))
     act(() => playhead.set(16))
-    expect(playheadAt(triangle)).toBe('translateX(400px)')
+    expect(playheadAt(head)).toBe('translateX(400px)')
     expect(playheadAt(line)).toBe('translateX(400px)')
   })
 
@@ -334,7 +345,7 @@ describe('Following the playhead', () => {
     const { onFollowHold } = timeline({ zoom: 4, follow: true, regions: [] })
     const hint = screen.getByTestId('timeline-empty')
     expect(hint.parentElement).toBe(screen.getByTestId('timeline-surface'))
-    expect(hint.className).toBe('pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim')
+    expect(hint.className).toBe('al-empty pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim')
     expect(hint.textContent).toBe('Pick a sample as your brush, or drag one here')
     // Over the part of the loop that is in the pane: a pane's width of a loop of four.
     expect(hint.style.left).toBe('0px')
@@ -500,18 +511,25 @@ describe('The readouts that count with the playhead', () => {
     const readout = screen.getByTestId('playhead-readout')
     const seconds = readout.firstElementChild as HTMLElement
     // A cell as wide as its figures (`al-ticking`), written to as the playhead moves: no render, so no `act`.
-    expect(seconds.className).toBe('al-ticking text-al-control-value')
-    expect(seconds.textContent).toBe('03.50')
-    expect(seconds.dataset.figures).toBe('00.00')
+    expect([...seconds.classList]).toContain('al-ticking')
+    expect(seconds.textContent).toBe('0:03.50')
+    // The hundredths and their point are a part of their own, which is drawn quieter.
+    expect(seconds.querySelector('.al-time__rest')?.textContent).toBe('.50')
+    expect(seconds.dataset.figures).toBe('0:00.00')
     playhead.set(3.516)
-    expect(seconds.textContent).toBe('03.52')
+    expect(seconds.textContent).toBe('0:03.52')
     playhead.set(12.004)
-    expect(seconds.textContent).toBe('12.00')
+    expect(seconds.textContent).toBe('0:12.00')
     expect(readout.firstElementChild).toBe(seconds)
-    // A long piece runs past a hundred seconds: the cell is a figure wider.
-    playhead.set(100.5)
-    expect(seconds.textContent).toBe('100.50')
-    expect(seconds.dataset.figures).toBe('000.00')
+    playhead.set(75.5)
+    expect(seconds.textContent).toBe('1:15.50')
+    // Just short of a minute it is the minute, and never sixty seconds.
+    playhead.set(59.998)
+    expect(seconds.textContent).toBe('1:00.00')
+    // A long piece runs past ten minutes: the cell is a figure wider.
+    playhead.set(600.5)
+    expect(seconds.textContent).toBe('10:00.50')
+    expect(seconds.dataset.figures).toBe('00:00.00')
   })
 
   it('counts down to when the sounds next meet with how long the timeline has run', () => {

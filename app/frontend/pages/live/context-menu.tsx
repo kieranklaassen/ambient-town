@@ -8,8 +8,14 @@
 //
 //   MenuItem     a row that does one thing and shuts the menu: its name on
 //                the left, its key on the right
+//   MenuGroup    rows that belong together, with air above them, and a line
+//                where one part of the menu ends (`ends`)
 //   MenuSection  a headed group of rows, for a part of the menu that is
-//                about one thing
+//                about one thing. With `fold` its heading is a row that
+//                opens and shuts it: shut, it says at its right how the
+//                part stands, and the menu is as short as its rows
+//   MenuChoice   one of several on a row of its own, with a mark before the
+//                one that is chosen. It leaves the menu open
 //   MenuCells    a row of small cells side by side: a choice of a few, or
 //                steps that are set one after another. A cell leaves the
 //                menu open unless it says `shuts`
@@ -53,8 +59,8 @@ export interface MenuAt {
   y: number
 }
 
-/** A menu's width in px: a whole number of 20px cells. */
-export const MENU_WIDTH = 240
+/** A menu's width in px: a row of six cells under a word is whole in it. */
+export const MENU_WIDTH = 280
 /** How near the window's edge a menu may come, in px. */
 const MENU_EDGE = 4
 
@@ -65,6 +71,15 @@ export interface MenuInfo {
 }
 
 const CloseContext = createContext<() => void>(() => {})
+
+/** The folded parts that were left open, by their `fold.id`: a menu opens with them as they were left, for as long as the page is there. */
+const leftOpen = new Set<string>()
+
+/** Leaves these parts open, and no other: the next menu that has them shows what is in them. */
+export function leaveMenuPartsOpen(ids: readonly string[]) {
+  leftOpen.clear()
+  for (const id of ids) leftOpen.add(id)
+}
 
 /**
  * Where the menu's top left corner goes so that all of it is inside a window
@@ -271,7 +286,7 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
         role="menu"
         aria-label={label}
         tabIndex={-1}
-        className="al-context-menu fixed z-40 bg-al-panel text-[11px] text-al-text outline outline-al-rule focus:outline-al-rule"
+        className="al-context-menu fixed z-40"
         style={{ left: place?.left ?? at.x, top: place?.top ?? at.y, width: MENU_WIDTH, maxWidth: '100vw', visibility: place ? 'visible' : 'hidden' }}
         onKeyDown={handleKeyDown}
         onPointerDownCapture={(event) => {
@@ -315,26 +330,98 @@ export function MenuItem({ label, keys, held, info, onPick, testId }: MenuItemPr
         close()
         onPick()
       }}
-      className="al-cell group flex h-5 w-full justify-between gap-2 border-b px-1.5 text-left"
+      className="al-menu__row"
       data-testid={testId}
       {...infoProps(info.title, held ?? info.text)}
     >
-      <span className="min-w-0 truncate">{label}</span>
-      {/* Dim, so it does not read as a second name; on the row the pointer or the keyboard is on, the dim ink is too near its ground. Under a finger there is no key to press, and it is not shown. */}
-      {keys && <span className="shrink-0 font-mono text-[9px] text-al-dim group-hover:text-al-muted group-focus-visible:text-al-muted pointer-coarse:hidden">{keys}</span>}
+      <span className="al-menu__name">{label}</span>
+      {/* Under a finger there is no key to press, and it is not shown. */}
+      {keys && <span className="al-menu__key">{keys}</span>}
     </button>
   )
 }
 
-/** A headed group of rows: a part of the menu that is about one thing. `aside` is said at the right of the heading. */
-export function MenuSection({ title, aside, children, testId }: { title: string; aside?: string; children: ReactNode; testId?: string }) {
+interface MenuChoiceProps {
+  label: string
+  on: boolean
+  info: MenuInfo
+  onPick: () => void
+  testId?: string
+}
+
+/** One of several, on a row of its own: a mark stands before the one that is chosen. The menu stays open. */
+export function MenuChoice({ label, on, info, onPick, testId }: MenuChoiceProps) {
   return (
-    <div role="group" aria-label={title} data-testid={testId}>
-      <p className="flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-[9px] uppercase tracking-wide text-al-dim">
-        <span>{title}</span>
-        {aside && <span className="min-w-0 truncate font-mono normal-case tracking-normal" data-testid={testId ? `${testId}-aside` : undefined}>{aside}</span>}
-      </p>
+    <button type="button" role="menuitemradio" aria-checked={on} onClick={onPick} className="al-menu__row al-menu__choice" data-testid={testId} {...infoProps(info.title, info.text)}>
+      <svg className="al-menu__mark" viewBox="0 0 12 12" aria-hidden="true">
+        {on && <path d="M2.5 6.5 5 9l4.5-6" />}
+      </svg>
+      <span className="al-menu__name">{label}</span>
+    </button>
+  )
+}
+
+/** Rows that belong together. `ends`: a part of the menu ends before them, and a line says so. */
+export function MenuGroup({ ends = false, children }: { ends?: boolean; children: ReactNode }) {
+  return (
+    <div role="none" className={`al-menu__group ${ends ? 'al-menu__group--ends' : ''}`}>
       {children}
+    </div>
+  )
+}
+
+interface MenuSectionProps {
+  title: string
+  /** Said at the right of the heading: how the part stands. */
+  aside?: string
+  /** It stands as nobody set it: it is said quietly, and what was set is what is read down the menu. */
+  usual?: boolean
+  /**
+   * The part is shut until its heading is pressed, and is left as it was put (`leftOpen`, under `id`). `asked`: the
+   * menu was opened for this part, which then stands open whatever it was left as.
+   */
+  fold?: { id: string; info: MenuInfo; asked?: boolean }
+  children: ReactNode
+  testId?: string
+}
+
+/** A headed group of rows: a part of the menu that is about one thing. */
+export function MenuSection({ title, aside, usual = false, fold, children, testId }: MenuSectionProps) {
+  const [open, setOpen] = useState(() => fold === undefined || fold.asked === true || leftOpen.has(fold.id))
+  const says = aside && (
+    <span className="al-menu__aside" data-usual={usual || undefined} data-testid={testId ? `${testId}-aside` : undefined}>
+      {aside}
+    </span>
+  )
+  return (
+    <div role="group" aria-label={title} className="al-menu__part" data-open={fold && open ? '' : undefined} data-testid={testId}>
+      {fold ? (
+        <button
+          type="button"
+          role="menuitem"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) leftOpen.delete(fold.id)
+            else leftOpen.add(fold.id)
+            setOpen(!open)
+          }}
+          className="al-menu__row al-menu__fold"
+          data-testid={testId ? `${testId}-fold` : undefined}
+          {...infoProps(fold.info.title, fold.info.text)}
+        >
+          <span className="al-menu__name">{title}</span>
+          {says}
+          <svg className="al-menu__arrow" viewBox="0 0 8 8" aria-hidden="true">
+            <path d="M2.5 1 5.5 4 2.5 7" />
+          </svg>
+        </button>
+      ) : (
+        <p className="al-menu__head">
+          <span>{title}</span>
+          {says}
+        </p>
+      )}
+      {open && (fold ? <div role="none" className="al-menu__inside">{children}</div> : children)}
     </div>
   )
 }
@@ -342,8 +429,8 @@ export function MenuSection({ title, aside, children, testId }: { title: string;
 /** A row of cells side by side, under a word that says what they set. */
 export function MenuCells({ label, children, testId }: { label?: string; children: ReactNode; testId?: string }) {
   return (
-    <div className="al-bar flex min-h-5 flex-wrap items-stretch border-b border-al-border" data-testid={testId}>
-      {label && <span className="flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-muted">{label}</span>}
+    <div className="al-menu__cells" data-testid={testId}>
+      {label && <span className="al-menu__word">{label}</span>}
       {children}
     </div>
   )
@@ -360,7 +447,7 @@ interface MenuCellProps {
   shuts?: boolean
   info: MenuInfo
   onPick: () => void
-  /** How wide, as a Tailwind width; left out, it takes an equal share of the row. */
+  /** Its width, as a class; left out, it takes an equal share of the row. */
   width?: string
   testId?: string
 }
@@ -380,7 +467,7 @@ export function MenuCell({ label, name, on, held, shuts = false, info, onPick, w
         if (shuts) close()
         onPick()
       }}
-      className={`al-cell h-5 ${width ?? 'min-w-0 flex-1'} ${on ? 'al-cell--on' : ''}`}
+      className={`al-menu__cell ${width ?? 'min-w-0 flex-1'} ${on ? 'al-menu__cell--on' : ''}`}
       data-testid={testId}
       {...infoProps(info.title, held ?? info.text)}
     >
@@ -392,7 +479,7 @@ export function MenuCell({ label, name, on, held, shuts = false, info, onPick, w
 /** A line of text in a menu: why something is held, or what a row means. */
 export function MenuNote({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <p className="border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid={testId}>
+    <p className="al-menu__note" data-testid={testId}>
       {children}
     </p>
   )

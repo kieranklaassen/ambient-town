@@ -1,5 +1,6 @@
-// The surface of a theme: a little grit over the whole shell, so a pane reads
-// as paper, a sprayed case or a wash, not as a flat fill. One still picture
+// The surface of a theme: a little grit over the paint field, so it reads as
+// paper, a sprayed case or a wash, not as a flat fill. The bars and panes
+// around it are flat: they are read, and grain over a small word blurs it. One still picture
 // per theme, drawn by an SVG filter into a small tile that the browser draws
 // once and repeats. Nothing in it moves, and it is laid over with plain
 // transparency, so it costs nothing while the piece plays.
@@ -73,8 +74,8 @@ export const SURFACES: Record<Scheme, Surface> = {
   mist: { sheet: { image: tile(480, WASH_SHADE), size: 480, strength: 0.07 }, grain: 0.035 },
 }
 
-/** The grit of a theme, over everything in the shell and under no pointer. */
-export default function Grit({ scheme }: { scheme: Scheme }) {
+/** The grit of a theme, over the field and its strokes and under no pointer. `topPx` is where the field begins in its pane. */
+export default function Grit({ scheme, topPx = 0 }: { scheme: Scheme; topPx?: number }) {
   const { sheet, grain } = SURFACES[scheme]
   const layer = (image: string, size: number, opacity: number): CSSProperties => ({
     backgroundImage: image,
@@ -82,7 +83,7 @@ export default function Grit({ scheme }: { scheme: Scheme }) {
     opacity,
   })
   return (
-    <div className="al-grit" aria-hidden="true" data-testid="grit" data-scheme={scheme}>
+    <div className="al-grit" style={{ insetBlockStart: topPx }} aria-hidden="true" data-testid="grit" data-scheme={scheme}>
       {sheet && <i style={layer(sheet.image, sheet.size, sheet.strength)} />}
       <i style={layer(GRAIN_TILE, 200, grain)} />
     </div>

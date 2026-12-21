@@ -21,7 +21,19 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import { PLACE } from '@/lib/place'
 import { formatDuration, formatFileSize, saveCover } from '../export-file'
-import { PanelNote } from '../header-panel'
+import {
+  PanelAction,
+  PanelActionRow,
+  PanelBar,
+  PanelChoice,
+  PanelFoot,
+  PanelGroup,
+  PanelHeading,
+  PanelRow,
+  PanelStands,
+  PanelStatus,
+  PanelWay,
+} from '../panel-parts'
 import PublishPanel from '../publish/publish-panel'
 import type { Publish } from '../publish/use-publish'
 import { csrfToken } from '../saved-sessions'
@@ -31,6 +43,7 @@ import {
   DestinationSwitch,
   EXPORT_FIRST_NOTE,
   LINK,
+  SentFile,
   clipsBy,
   type Destination,
 } from '../upload-destination'
@@ -65,14 +78,11 @@ import {
   type UploadStage,
 } from './use-soundcloud'
 
-/** The cover's side in the panel: seven cells, less the hairline under it. */
-const COVER_VIEW = 139
+export const COVER_VIEW = 144
 const MEGABYTE = 1024 * 1024
 
 const SIGN_IN_LEAD = 'Sign in to upload to SoundCloud.'
 const PUBLIC_NOTE = 'A public track cannot be made private again from here.'
-
-const LABEL = 'flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-dim'
 
 /** What the cover and the text call where the piece goes, and what it is there. */
 const WORDS: Record<Destination, { where: string; piece: string }> = {
@@ -131,8 +141,7 @@ function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: D
       ref={canvasRef}
       role="img"
       aria-label="Cover"
-      className="block shrink-0 border-r border-al-border bg-al-sunken"
-      style={{ width: COVER_VIEW, height: COVER_VIEW, boxSizing: 'content-box' }}
+      className="al-cover__picture"
       data-testid="soundcloud-cover"
       {...infoProps(
         'Cover',
@@ -142,50 +151,43 @@ function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: D
   )
 }
 
-/**
- * One of the cover's two choices that stand under it, as a row of cells: the
- * name of the choice, then what can be chosen, the chosen one lit.
- */
+/** One of the cover's three choices: how it is painted, on what, and with what laid over it. */
 function CoverChoice<Value extends string>({
   name,
   values,
   words,
   chosen,
   onChoose,
+  look,
 }: {
-  name: 'Ground' | 'Texture'
+  name: 'Style' | 'Ground' | 'Texture'
   values: readonly Value[]
   words: Record<Value, { label: string; info: string }>
   chosen: Value
   onChoose: (value: Value) => void
+  look?: 'list'
 }) {
   return (
-    <div className="flex h-5 border-b border-al-border">
-      <span className={LABEL}>{name}</span>
-      <div className="al-bar flex min-w-0 flex-1" role="radiogroup" aria-label={`Cover ${name.toLowerCase()}`}>
-        {values.map((value) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={chosen === value}
-            onClick={() => onChoose(value)}
-            className={`al-cell flex-1 first:border-l last:border-r-0 ${chosen === value ? 'al-cell--on' : ''}`}
-            data-testid={`cover-${name.toLowerCase()}-${value}`}
-            {...infoProps(
-              `${name}: ${words[value].label}`,
-              `${words[value].info}${chosen === value ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
-            )}
-          >
-            {words[value].label}
-          </button>
-        ))}
-      </div>
-    </div>
+    <PanelChoice
+      aria-label={`Cover ${name.toLowerCase()}`}
+      look={look}
+      value={chosen}
+      onChoose={onChoose}
+      options={values.map((value) => ({
+        value,
+        label: words[value].label,
+        testId: `cover-${name.toLowerCase()}-${value}`,
+        neutral: value === 'none',
+        info: infoProps(
+          `${name}: ${words[value].label}`,
+          `${words[value].info}${chosen === value ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
+        ),
+      }))}
+    />
   )
 }
 
-/** The cover beside what can be done with it (another one, the file, its style), and its ground and texture under it. */
+/** The cover beside the styles it can be painted in, its ground and texture under it, and what can be done with it. */
 function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destination: Destination }) {
   const [error, setError] = useState<string | null>(null)
   const { look, setLook } = soundcloud
@@ -200,78 +202,67 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
   }
 
   return (
-    <>
-      <div className="flex h-[140px] border-b border-al-border">
+    <PanelGroup>
+      <div className="al-cover">
         <CoverCanvas scene={soundcloud.scene} destination={destination} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <button
-            type="button"
-            onClick={soundcloud.another}
-            className="al-tab"
-            data-testid="soundcloud-another"
-            {...infoProps(
-              'Another',
-              'Draws a different cover from the same piece, in the same style on the same ground. The title and the rest of the text stay as they are.',
-            )}
-          >
-            Another
-          </button>
-          <button
-            type="button"
-            onClick={() => void download()}
-            className="al-tab"
-            data-testid="soundcloud-download-cover"
-            {...infoProps(
-              'Download cover',
-              `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
-            )}
-          >
-            Download cover
-          </button>
-          <p className="al-heading flex h-5 shrink-0 items-center border-b border-al-border px-1.5 text-al-dim">Style</p>
-          <div className="grid grid-cols-2" role="radiogroup" aria-label="Cover style">
-            {COVER_STYLES.map((style, index) => (
-              <button
-                key={style}
-                type="button"
-                role="radio"
-                aria-checked={look.style === style}
-                onClick={() => setLook({ style })}
-                className={`al-tab ${index % 2 === 0 ? 'border-r border-al-border' : ''} ${
-                  look.style === style ? 'al-tab--on' : ''
-                }`}
-                data-testid={`cover-style-${style}`}
-                {...infoProps(
-                  `Style: ${COVER_STYLE_WORDS[style].label}`,
-                  `${COVER_STYLE_WORDS[style].info}${look.style === style ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
-                )}
-              >
-                {COVER_STYLE_WORDS[style].label}
-              </button>
-            ))}
-          </div>
+        <div className="al-cover__styles">
+          <PanelHeading>Style</PanelHeading>
+          <CoverChoice
+            name="Style"
+            look="list"
+            values={COVER_STYLES}
+            words={COVER_STYLE_WORDS}
+            chosen={look.style}
+            onChoose={(style) => setLook({ style })}
+          />
         </div>
       </div>
-      <CoverChoice
-        name="Ground"
-        values={COVER_GROUNDS}
-        words={COVER_GROUND_WORDS}
-        chosen={look.ground}
-        onChoose={(ground) => setLook({ ground })}
-      />
-      <CoverChoice
-        name="Texture"
-        values={COVER_TEXTURES}
-        words={COVER_TEXTURE_WORDS}
-        chosen={look.texture}
-        onChoose={(texture) => setLook({ texture })}
-      />
+      <PanelRow label="Ground">
+        <CoverChoice
+          name="Ground"
+          values={COVER_GROUNDS}
+          words={COVER_GROUND_WORDS}
+          chosen={look.ground}
+          onChoose={(ground) => setLook({ ground })}
+        />
+      </PanelRow>
+      <PanelRow label="Texture">
+        <CoverChoice
+          name="Texture"
+          values={COVER_TEXTURES}
+          words={COVER_TEXTURE_WORDS}
+          chosen={look.texture}
+          onChoose={(texture) => setLook({ texture })}
+        />
+      </PanelRow>
+      <PanelActionRow>
+        <PanelAction
+          onClick={soundcloud.another}
+          data-testid="soundcloud-another"
+          {...infoProps(
+            'Another cover',
+            'Draws a different cover from the same piece, in the same style on the same ground. The title and the rest of the text stay as they are.',
+          )}
+        >
+          Another cover
+        </PanelAction>
+        <PanelAction
+          onClick={() => void download()}
+          data-testid="soundcloud-download-cover"
+          {...infoProps(
+            'Download cover',
+            `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
+          )}
+        >
+          Download cover
+        </PanelAction>
+      </PanelActionRow>
       {error && (
-        <PanelNote tone="error" testId="soundcloud-cover-error">
+        <PanelStatus tone="error" data-testid="soundcloud-cover-error">
           {error}
-        </PanelNote>
+        </PanelStatus>
       )}
-    </>
+    </PanelGroup>
   )
 }
 
@@ -322,8 +313,7 @@ function TextFields({
   const { where, piece } = WORDS[destination]
   return (
     <>
-      <div className="flex h-5 border-b border-al-border">
-        <span className={LABEL}>Title</span>
+      <PanelRow label="Title" wide>
         <input
           type="text"
           aria-label="Title"
@@ -338,9 +328,8 @@ function TextFields({
             `The name of the ${piece} on ${where}, also set on the cover. It starts as the name of the session, or as the key and the day. Up to ${TITLE_LIMIT} characters.`,
           )}
         />
-      </div>
-      <div className="flex h-20 border-b border-al-border">
-        <span className={LABEL}>Description</span>
+      </PanelRow>
+      <PanelRow label="Description" wide className="al-panel__row--tall">
         <textarea
           aria-label="Description"
           maxLength={DESCRIPTION_LIMIT}
@@ -353,11 +342,10 @@ function TextFields({
             `The text under the ${piece} on ${where}. It starts as the facts of the piece: its key, chords, instrument, sounds, length and seed. Up to ${DESCRIPTION_LIMIT} characters.`,
           )}
         />
-      </div>
-      <div className="flex h-5 border-b border-al-border">
-        <span className={LABEL}>Tags</span>
+      </PanelRow>
+      <PanelRow label="Tags" wide>
         <TagsField tags={text.tags} onChange={(tags) => setText({ tags })} destination={destination} />
-      </div>
+      </PanelRow>
     </>
   )
 }
@@ -390,19 +378,12 @@ function TextActions({ soundcloud, destination }: { soundcloud: Soundcloud; dest
 
   return (
     <>
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <span
-          className="flex min-w-0 flex-1 items-center px-1.5 text-[10px] text-al-muted"
-          data-testid="soundcloud-author"
-        >
-          <span className="truncate">{authorOf(soundcloud)}</span>
-        </span>
+      <PanelStands>
+        <PanelStatus data-testid="soundcloud-author">{authorOf(soundcloud)}</PanelStatus>
         {soundcloud.available && soundcloud.signedIn && (
-          <button
-            type="button"
+          <PanelAction
             onClick={() => void soundcloud.draft()}
             disabled={drafting}
-            className="al-cell w-[60px] border-l border-r-0"
             data-testid="soundcloud-draft"
             {...infoProps(
               'Draft',
@@ -414,12 +395,10 @@ function TextActions({ soundcloud, destination }: { soundcloud: Soundcloud; dest
             )}
           >
             {drafting ? 'Drafting' : 'Draft'}
-          </button>
+          </PanelAction>
         )}
-        <button
-          type="button"
+        <PanelAction
           onClick={copy}
-          className="al-cell w-[60px] border-l border-r-0"
           data-testid="soundcloud-copy"
           {...infoProps(
             'Copy',
@@ -429,12 +408,12 @@ function TextActions({ soundcloud, destination }: { soundcloud: Soundcloud; dest
           )}
         >
           {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
+        </PanelAction>
+      </PanelStands>
       {soundcloud.draftError && (
-        <PanelNote tone="error" testId="soundcloud-draft-error">
+        <PanelStatus tone="error" data-testid="soundcloud-draft-error">
           {soundcloud.draftError}
-        </PanelNote>
+        </PanelStatus>
       )}
     </>
   )
@@ -450,10 +429,10 @@ function ConnectForm({ again }: { again: boolean }) {
     <form action={CONNECTION_PATH} method="post" target="_blank" data-testid="soundcloud-connect-form">
       {/* `hidden` as well as its type: it is nothing a person works. */}
       <input type="hidden" hidden name="authenticity_token" value={csrfToken()} />
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <button
+      <PanelFoot>
+        <PanelAction
           type="submit"
-          className="al-cell al-cell--on flex-1 border-r-0"
+          tone="main"
           data-testid="soundcloud-connect"
           {...infoProps(
             again ? 'Connect again' : 'Connect',
@@ -463,8 +442,8 @@ function ConnectForm({ again }: { again: boolean }) {
           )}
         >
           {again ? 'Connect again' : 'Connect'}
-        </button>
-      </div>
+        </PanelAction>
+      </PanelFoot>
     </form>
   )
 }
@@ -475,11 +454,8 @@ function ConnectForm({ again }: { again: boolean }) {
  */
 function SiteLink({ site, does }: { site: UploadSite; does: string }) {
   return (
-    <a
+    <PanelWay
       href={site.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={`al-tab truncate ${LINK}`}
       data-testid="soundcloud-site"
       {...infoProps(
         `Open ${site.name}`,
@@ -487,7 +463,7 @@ function SiteLink({ site, does }: { site: UploadSite; does: string }) {
       )}
     >
       Open {site.name}
-    </a>
+    </PanelWay>
   )
 }
 
@@ -508,15 +484,12 @@ function AccountRow({ soundcloud, connection }: { soundcloud: Soundcloud; connec
 
   return (
     <>
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <p
-          className="flex min-w-0 flex-1 items-center px-1.5 text-[10px] text-al-muted"
-          data-testid="soundcloud-account"
-        >
+      <PanelStands>
+        <PanelStatus data-testid="soundcloud-account">
           {username === null ? (
             'Connected to SoundCloud'
           ) : (
-            <span className="truncate">
+            <>
               Connected as{' '}
               {permalinkUrl === null ? (
                 username
@@ -532,14 +505,12 @@ function AccountRow({ soundcloud, connection }: { soundcloud: Soundcloud; connec
                   {username}
                 </a>
               )}
-            </span>
+            </>
           )}
-        </p>
-        <button
-          type="button"
+        </PanelStatus>
+        <PanelAction
           onClick={() => void disconnect()}
           disabled={running}
-          className="al-cell w-20 border-l border-r-0"
           data-testid="soundcloud-disconnect"
           {...infoProps(
             'Disconnect',
@@ -549,12 +520,12 @@ function AccountRow({ soundcloud, connection }: { soundcloud: Soundcloud; connec
           )}
         >
           Disconnect
-        </button>
-      </div>
+        </PanelAction>
+      </PanelStands>
       {error && (
-        <PanelNote tone="error" testId="soundcloud-disconnect-error">
+        <PanelStatus tone="error" data-testid="soundcloud-disconnect-error">
           {error}
-        </PanelNote>
+        </PanelStatus>
       )}
     </>
   )
@@ -616,52 +587,39 @@ function Source({
 }) {
   const { file } = soundcloud
   if (!file) return null
-  const facts = `${formatDuration(file.durationSec)} · ${formatFileSize(file.blob.size)}`
   const running = isRunning(soundcloud.stage)
   return (
-    <div className="al-bar flex h-5 border-b border-al-border">
-      <p
-        className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-muted"
-        title={`${file.name} · ${facts}`}
-        data-testid="soundcloud-file"
-        {...infoProps(
-          'File to upload',
-          'The exported file that goes up: exactly what was exported, measured and played back in this panel. To send the piece another way, export it again.',
-        )}
-      >
-        <span className="min-w-0 truncate text-al-text">{file.name}</span>
-        <span className="shrink-0 font-mono tabular-nums">{facts}</span>
-      </p>
-      {kinds.length > 1 && (
-        <div className="flex border-l border-al-border" role="radiogroup" aria-label="Which exported file goes up">
-          {kinds.map((kind) => {
-            const chosen = file.name.endsWith(`.${kind}`)
-            return (
-              <button
-                key={kind}
-                type="button"
-                role="radio"
-                aria-checked={chosen}
-                onClick={() => onKind(kind)}
-                disabled={running}
-                className={`al-cell w-10 last:border-r-0 ${chosen ? 'al-cell--on' : ''}`}
-                data-testid={`soundcloud-file-${kind}`}
-                {...infoProps(
-                  `Upload the ${KIND_LABEL[kind]}`,
-                  `${
-                    kind === 'wav'
-                      ? 'Sends the exported WAV: every sample of the render. SoundCloud makes its own smaller copies from it.'
-                      : 'Sends the exported MP3: a tenth of the size, for a slow line. It is the same sound.'
-                  }${chosen ? ' Chosen now.' : ''}${running ? ' It is held while an upload is on its way.' : ''}`,
-                )}
-              >
-                {KIND_LABEL[kind]}
-              </button>
-            )
-          })}
-        </div>
+    <SentFile
+      name={file.name}
+      facts={`${formatDuration(file.durationSec)} · ${formatFileSize(file.blob.size)}`}
+      testId="soundcloud-file"
+      info={infoProps(
+        'File to upload',
+        'The exported file that goes up: exactly what was exported, measured and played back in this panel. To send the piece another way, export it again.',
       )}
-    </div>
+    >
+      {kinds.length > 1 && (
+        <PanelChoice
+          aria-label="Which exported file goes up"
+          value={kinds.find((kind) => file.name.endsWith(`.${kind}`)) ?? null}
+          onChoose={onKind}
+          disabled={running}
+          options={kinds.map((kind) => ({
+            value: kind,
+            label: KIND_LABEL[kind],
+            testId: `soundcloud-file-${kind}`,
+            info: infoProps(
+              `Upload the ${KIND_LABEL[kind]}`,
+              `${
+                kind === 'wav'
+                  ? 'Sends the exported WAV: every sample of the render. SoundCloud makes its own smaller copies from it.'
+                  : 'Sends the exported MP3: a tenth of the size, for a slow line. It is the same sound.'
+              }${file.name.endsWith(`.${kind}`) ? ' Chosen now.' : ''}${running ? ' It is held while an upload is on its way.' : ''}`,
+            ),
+          }))}
+        />
+      )}
+    </SentFile>
   )
 }
 
@@ -689,30 +647,27 @@ function UploadControls({
 
   return (
     <>
-      <Source soundcloud={soundcloud} kinds={kinds} onKind={onKind} />
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Who can hear the track">
-        {SHARINGS.map((entry) => (
-          <button
-            key={entry.sharing}
-            type="button"
-            role="radio"
-            aria-checked={sharing === entry.sharing}
-            onClick={() => soundcloud.setSharing(entry.sharing)}
-            className={`al-cell flex-1 last:border-r-0 ${sharing === entry.sharing ? 'al-cell--on' : ''}`}
-            data-testid={`soundcloud-${entry.sharing}`}
-            {...infoProps(entry.label, `${entry.info}${sharing === entry.sharing ? ' Chosen now.' : ''}`)}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
-      {isPublic && <PanelNote testId="soundcloud-public-note">{PUBLIC_NOTE}</PanelNote>}
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <button
-          type="button"
+      <PanelGroup>
+        <Source soundcloud={soundcloud} kinds={kinds} onKind={onKind} />
+        <PanelRow label="Who can hear it" note={isPublic && <span data-testid="soundcloud-public-note">{PUBLIC_NOTE}</span>}>
+          <PanelChoice
+            aria-label="Who can hear the track"
+            value={sharing}
+            onChoose={soundcloud.setSharing}
+            options={SHARINGS.map((entry) => ({
+              value: entry.sharing,
+              label: entry.label,
+              testId: `soundcloud-${entry.sharing}`,
+              info: infoProps(entry.label, `${entry.info}${sharing === entry.sharing ? ' Chosen now.' : ''}`),
+            }))}
+          />
+        </PanelRow>
+      </PanelGroup>
+      <PanelFoot>
+        <PanelAction
+          tone="main"
           onClick={() => void soundcloud.upload()}
           disabled={held !== null}
-          className="al-cell al-cell--on flex-1 border-r-0"
           data-testid="soundcloud-upload"
           {...infoProps(
             isPublic ? 'Upload publicly' : 'Upload',
@@ -723,62 +678,43 @@ function UploadControls({
           )}
         >
           {isPublic ? 'Upload publicly' : 'Upload'}
-        </button>
-      </div>
-      {held && <PanelNote testId="soundcloud-upload-note">{held.note}</PanelNote>}
+        </PanelAction>
+        {held && <PanelStatus data-testid="soundcloud-upload-note">{held.note}</PanelStatus>}
+      </PanelFoot>
 
-      <div
-        className={`flex items-center gap-1.5 px-1.5 text-al-text ${
-          stage.kind === 'idle' ? '' : 'h-5 border-b border-al-border'
-        }`}
-      >
-        <span role="status" className="shrink-0" data-testid="soundcloud-stage">
-          {stageWords(stage)}
-        </span>
-        {stage.kind === 'sending' && (
-          <progress
-            aria-label="How much of the piece the server has"
-            value={stage.sentBytes}
-            max={stage.totalBytes}
-            className="al-sent min-w-0 flex-1"
-            data-testid="soundcloud-progress"
-          />
-        )}
-      </div>
-      {elsewhere && <PanelNote testId="soundcloud-elsewhere">{SENT_ELSEWHERE}</PanelNote>}
+      <span role="status" className="al-panel__stage" data-testid="soundcloud-stage">
+        {stageWords(stage)}
+      </span>
+      {stage.kind === 'sending' && (
+        <PanelBar aria-label="How much of the piece the server has" value={stage.sentBytes} max={stage.totalBytes} data-testid="soundcloud-progress" />
+      )}
+      {elsewhere && <PanelStatus data-testid="soundcloud-elsewhere">{SENT_ELSEWHERE}</PanelStatus>}
 
       {stage.kind === 'clipped' && (
-        <>
-          <PanelNote testId="soundcloud-clipped">
-            {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master
-            lower, or send it as it is.
-          </PanelNote>
-          <div className="al-bar flex h-5 border-b border-al-border">
-            <button
-              type="button"
-              onClick={() => void soundcloud.upload({ allowClipping: true })}
-              disabled={publishing}
-              className="al-cell flex-1 border-r-0"
-              data-testid="soundcloud-upload-anyway"
-              {...infoProps(
-                'Upload anyway',
-                publishing
-                  ? PUBLISHING.info
-                  : 'Sends the exported file as it is, clipping and all. To mend it instead, lower the master and export again.',
-              )}
-            >
-              Upload anyway
-            </button>
-          </div>
-        </>
+        <PanelStands>
+          <PanelStatus data-testid="soundcloud-clipped">
+            {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master lower, or
+            send it as it is.
+          </PanelStatus>
+          <PanelAction
+            onClick={() => void soundcloud.upload({ allowClipping: true })}
+            disabled={publishing}
+            data-testid="soundcloud-upload-anyway"
+            {...infoProps(
+              'Upload anyway',
+              publishing
+                ? PUBLISHING.info
+                : 'Sends the exported file as it is, clipping and all. To mend it instead, lower the master and export again.',
+            )}
+          >
+            Upload anyway
+          </PanelAction>
+        </PanelStands>
       )}
 
       {stage.kind === 'done' && latest?.permalinkUrl && (
-        <a
+        <PanelWay
           href={latest.permalinkUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`al-tab truncate ${LINK}`}
           title={latest.title}
           data-testid="soundcloud-track"
           {...infoProps(
@@ -787,23 +723,21 @@ function UploadControls({
           )}
         >
           Open “{latest.title}” on SoundCloud
-        </a>
+        </PanelWay>
       )}
       {stage.kind === 'done' && latest?.cover === 'skipped' && (
-        <PanelNote testId="soundcloud-cover-skipped">{COVER_SKIPPED}</PanelNote>
+        <PanelStatus data-testid="soundcloud-cover-skipped">{COVER_SKIPPED}</PanelStatus>
       )}
 
       {(stage.kind === 'failed' || stage.kind === 'interrupted') && (
-        <PanelNote tone="error" testId="soundcloud-error">
+        <PanelStatus tone="error" data-testid="soundcloud-error">
           {stage.error}
-        </PanelNote>
+        </PanelStatus>
       )}
       {soundcloud.canRetry && (
-        <div className="al-bar flex h-5 border-b border-al-border">
-          <button
-            type="button"
+        <PanelActionRow>
+          <PanelAction
             onClick={() => void soundcloud.retry()}
-            className="al-cell flex-1 border-r-0"
             data-testid="soundcloud-retry"
             {...infoProps(
               'Send again',
@@ -813,8 +747,8 @@ function UploadControls({
             )}
           >
             Send again
-          </button>
-        </div>
+          </PanelAction>
+        </PanelActionRow>
       )}
     </>
   )
@@ -843,7 +777,7 @@ function Service({
     const site = soundcloud.site
     return (
       <>
-        <PanelNote testId="soundcloud-unavailable">{soundcloud.unavailable}</PanelNote>
+        <PanelStatus data-testid="soundcloud-unavailable">{soundcloud.unavailable}</PanelStatus>
         {site && (
           <SiteLink site={site} does="uploading to SoundCloud is done once you are signed in to your account" />
         )}
@@ -866,19 +800,19 @@ function Service({
   if (!service) {
     // The server has not said what it has: it is still being asked, or it would not say.
     return soundcloud.serviceError === null ? null : (
-      <PanelNote tone="error" testId="soundcloud-service-error">
+      <PanelStatus tone="error" data-testid="soundcloud-service-error">
         {soundcloud.serviceError}
-      </PanelNote>
+      </PanelStatus>
     )
   }
   if (!service.configured) {
     return (
       <>
-        <PanelNote testId="soundcloud-setup">{service.setup}</PanelNote>
-        <PanelNote>Register this redirect address for the app on SoundCloud:</PanelNote>
-        <PanelNote testId="soundcloud-redirect">
+        <PanelStatus data-testid="soundcloud-setup">{service.setup}</PanelStatus>
+        <PanelStatus>Register this redirect address for the app on SoundCloud:</PanelStatus>
+        <PanelStatus data-testid="soundcloud-redirect">
           <span
-            className="font-mono break-all text-al-text select-all"
+            className="al-panel__address"
             {...infoProps(
               'Redirect address',
               'The address SoundCloud sends you back to after you approve the app. Register exactly this one for the app on SoundCloud. A click selects it, to copy.',
@@ -886,17 +820,17 @@ function Service({
           >
             {service.redirectUri}
           </span>
-        </PanelNote>
+        </PanelStatus>
       </>
     )
   }
   if (!connection) {
     return elsewhere ? (
       <>
-        <PanelNote testId="soundcloud-connect-elsewhere">
+        <PanelStatus data-testid="soundcloud-connect-elsewhere">
           No SoundCloud account is connected. Connect one on {elsewhere.name} in a browser: sign in there, open
           Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.
-        </PanelNote>
+        </PanelStatus>
         <SiteLink
           site={elsewhere}
           does="you connect your SoundCloud account, signed in: Export, Publish, SoundCloud, then Connect"
@@ -904,7 +838,7 @@ function Service({
       </>
     ) : (
       <>
-        <PanelNote>Connect opens SoundCloud in a new tab to approve the app. This page stays as it is.</PanelNote>
+        <PanelStatus>Connect opens SoundCloud in a new tab to approve the app. This page stays as it is.</PanelStatus>
         <ConnectForm again={false} />
       </>
     )
@@ -912,14 +846,14 @@ function Service({
   if (connection.needsReconnect) {
     return (
       <>
-        <PanelNote testId="soundcloud-account">
+        <PanelStatus data-testid="soundcloud-account">
           {connection.username === null
             ? 'SoundCloud no longer accepts the stored sign-in.'
             : `SoundCloud no longer accepts the sign-in for ${connection.username}.`}{' '}
           {elsewhere
             ? `Connect again on ${elsewhere.name} in a browser to go on uploading: Export, Publish, SoundCloud, then Connect again.`
             : 'Connect again to go on uploading.'}
-        </PanelNote>
+        </PanelStatus>
         {elsewhere ? (
           <SiteLink
             site={elsewhere}
@@ -975,28 +909,34 @@ export default function PublishPage({
   encodeProgress,
 }: PublishPageProps) {
   return (
-    <>
-      <DestinationSwitch destination={destination} onDestination={onDestination} />
+    <div className="al-publish">
+      <PanelGroup>
+        <DestinationSwitch destination={destination} onDestination={onDestination} />
+      </PanelGroup>
       <Cover soundcloud={soundcloud} destination={destination} />
-      {/* Where the page asks for a sign-in, the focus starts there; otherwise in the title, the first thing to look over. */}
-      <TextFields
-        soundcloud={soundcloud}
-        focusTitle={soundcloud.unavailable !== null || soundcloud.signedIn}
-        destination={destination}
-      />
-      <TextActions soundcloud={soundcloud} destination={destination} />
-      {destination === 'place' ? (
-        <PublishPanel publish={publish} soundcloud={soundcloud} sessions={sessions} encodeProgress={encodeProgress} />
-      ) : (
-        <Service
+      <PanelGroup>
+        {/* Where the page asks for a sign-in, the focus starts there; otherwise in the title, the first thing to look over. */}
+        <TextFields
           soundcloud={soundcloud}
-          sessions={sessions}
-          kinds={kinds}
-          onKind={onKind}
-          publishing={publish.running}
+          focusTitle={soundcloud.unavailable !== null || soundcloud.signedIn}
+          destination={destination}
         />
-      )}
-    </>
+        <TextActions soundcloud={soundcloud} destination={destination} />
+      </PanelGroup>
+      <PanelGroup>
+        {destination === 'place' ? (
+          <PublishPanel publish={publish} soundcloud={soundcloud} sessions={sessions} encodeProgress={encodeProgress} />
+        ) : (
+          <Service
+            soundcloud={soundcloud}
+            sessions={sessions}
+            kinds={kinds}
+            onKind={onKind}
+            publishing={publish.running}
+          />
+        )}
+      </PanelGroup>
+    </div>
   )
 }
 

@@ -92,8 +92,10 @@ describe('effectBrowserRows', () => {
     expect(rows).toHaveLength(1 + TAPE_ECHO_PRESETS.length)
     expect(rows[0]).toMatchObject({
       patch: { id: effectRowId('tape-echo'), name: TAPE_ECHO.name, effects: [{ deviceId: 'tape-echo' }] },
-      detail: `${TAPE_ECHO_PRESETS.length} presets`,
+      plate: { deviceId: 'tape-echo', shape: 'effect' },
     })
+    // How many presets it has is counted from the rows under it, beside the arrow that opens them.
+    expect(rows[0].detail).toBeUndefined()
     expect(rows[0].under).toBeUndefined()
     const first = TAPE_ECHO_PRESETS[0]
     expect(rows[1]).toMatchObject({
@@ -129,7 +131,7 @@ describe('the presets the person saved, in the Effects list', () => {
   it('lead the rows of their effect, by their knob values, and are counted with its presets', () => {
     const { rows, keys } = effectBrowserRows(effectRows([TAPE_ECHO], [SLOW_TAPE]), [SLOW_TAPE])
     expect(rows).toHaveLength(2 + TAPE_ECHO_PRESETS.length)
-    expect(rows[0].detail).toBe(`${TAPE_ECHO_PRESETS.length + 1} presets`)
+    expect(rows.filter((row) => row.under === rows[0].patch.id)).toHaveLength(TAPE_ECHO_PRESETS.length + 1)
     expect(rows[1]).toMatchObject({
       patch: { id: slowTape, name: 'Slow tape', effects: [{ deviceId: 'tape-echo', params: { mix: 0.3, time: 0.42 } }] },
       under: effectRowId('tape-echo'),
@@ -155,7 +157,8 @@ describe('the presets the person saved, in the Effects list', () => {
   it('are listed first under the opened effect, and Return adds the effect with every knob where it stood', () => {
     const { onAdd, container } = draw({}, withSlowTape())
     const row = rowOf(effectRowId('tape-echo'))!
-    expect(within(row).getByTestId('effect-pick').textContent).toContain(`${TAPE_ECHO_PRESETS.length + 1} presets`)
+    // How many it has stands beside the arrow that opens them.
+    expect(within(row).getByTestId('effect-fold').textContent).toBe(String(TAPE_ECHO_PRESETS.length + 1))
     fireEvent.click(within(row).getByTestId('effect-fold'))
     const at = names().findIndex((name) => name?.startsWith(TAPE_ECHO.name))
     expect(names()[at + 1]).toContain('Slow tape')
@@ -197,9 +200,7 @@ describe('the presets the person saved, in the Effects list', () => {
     fireEvent.click(cross)
     expect(made.snapshot.effects).toEqual([])
     expect(rowOf(slowTape)).toBeNull()
-    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick').textContent).toContain(
-      `${TAPE_ECHO_PRESETS.length} presets`,
-    )
+    expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-fold').textContent).toBe(`${TAPE_ECHO_PRESETS.length}presets`)
   })
 
   it('show as soon as one is saved, and are found by name while their effect is folded', () => {
@@ -225,7 +226,7 @@ describe('EffectBrowser', () => {
     expect(screen.getAllByTestId('effect-row')).toHaveLength(EFFECTS.length)
     const row = rowOf(effectRowId('tape-echo'))!
     expect(within(row).getByTestId('effect-pick').textContent).toContain(TAPE_ECHO.name)
-    expect(within(row).getByTestId('effect-pick').textContent).toContain(`${TAPE_ECHO_PRESETS.length} presets`)
+    expect(within(row).getByTestId('effect-fold').textContent).toBe(String(TAPE_ECHO_PRESETS.length))
     expect(rowOf(effectPresetPreviewId('tape-echo', TAPE_ECHO_PRESETS[0]))).toBeNull()
 
     const fold = within(row).getByTestId('effect-fold')
@@ -440,9 +441,10 @@ describe('EffectBrowser', () => {
   it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {
     const { onChannelChange } = draw({ channel: 'master', onChannel: ['tape-echo'] })
     expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Master')
-    // Beside the channel, the count of its presets gives way whole where both do not fit; a row that is on no channel has no such line.
-    expect(rowOf(effectRowId('tape-echo'))!.querySelector('.al-row__line--yields')).not.toBeNull()
-    expect(screen.getAllByTestId('effect-row').filter((row) => row.querySelector('.al-row__line--yields'))).toHaveLength(1)
+    // The channel stands after the name, before the arrow with the count of its presets; a row that is on no channel names none.
+    const line = rowOf(effectRowId('tape-echo'))!.querySelector('.al-row__line')!
+    expect([...line.children].map((part) => part.classList[0])).toEqual(['al-row__name', 'al-row__where'])
+    expect(screen.getAllByTestId('effect-row').filter((row) => row.querySelector('.al-row__where'))).toHaveLength(1)
     expect(screen.getByTestId('effect-target').getAttribute('data-channel')).toBe('master')
     fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))
     expect(screen.getByTestId('effect-load').textContent).toBe('Add to Master')

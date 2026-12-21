@@ -16,6 +16,7 @@ import { DEFAULT_SCHEME, SCHEMES } from '../pages/live/scheme-switch'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const browser = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
 const kitCss = readFileSync(
   join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/react/styles.css'),
   'utf8',
@@ -158,18 +159,18 @@ describe('kit themes behind the schemes', () => {
   })
 
   it('holds the name of what is loaded to what leaves its channel room, and no shorter', () => {
-    // "on Strokes" is 40px at its 9px and the line has two gaps of 4px between the name and it.
-    expect(/\n {2}\.al-row__line--yields > \.al-list__name \{([^}]*)\}/.exec(css)?.[1]).toMatch(
-      /max-inline-size: min\(70%, 100% - 48px\);/,
-    )
+    // Where it is loaded the line has room for where, which gives up nothing.
+    expect(browser).toMatch(/\.al-row__line:has\(> \.al-row__where\) > \.al-row__name \{\s*max-inline-size: calc\(100% - 72px\);/)
+    expect(/\.sg-grid \.al-row__where \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex: none;/)
   })
 
-  it('sets the names of the browser head as they are, each in a cell of its own width, where the shell is as narrow as a phone of 320', () => {
-    // Spaced, the four names are as wide as the drawer there (180px) and lay over each other and its edge.
-    const narrow = /@container \(max-width: 279px\) \{\n {2}\.al-browser > \.al-bar:first-child > \[role='tab'\] \{([^}]*)\}/.exec(css)?.[1]
-    expect(narrow).toMatch(/flex-basis: auto;/)
-    expect(narrow).toMatch(/padding-inline: 0;/)
-    expect(narrow).toMatch(/letter-spacing: 0;/)
+  it('has the five names of the browser head on two rows, each whole, where the shell is as narrow as a phone of 320', () => {
+    // The drawer is 200px wide there and the five names are 250px: the row wraps, and a name is never narrower than its word.
+    expect(/\.sg-grid \.al-browser > \.al-browser__tabs \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex-wrap: wrap;/)
+    expect(/\.sg-grid \.al-browser__tabs > \.al-cell \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex: 1 0 auto;/)
+    const narrow = /@container al-browser \(max-width: 215px\) \{\n {2}\.workstation-shell\.sg-grid \.al-browser__tabs > \.al-cell \{([^}]*)\}/.exec(browser)?.[1]
+    // Two rows of 32px take little more of the drawer than one of 40.
+    expect(narrow).toMatch(/block-size: 32px;/)
   })
 
   it('keeps a cell with a word, in the second row of the hand, no narrower than its word where the bar is as narrow as on a phone of 320', () => {

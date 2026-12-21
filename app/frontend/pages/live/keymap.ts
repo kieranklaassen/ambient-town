@@ -24,6 +24,8 @@
  * laid.
  */
 
+import { inHand } from '../../pro/inner'
+
 export type ShortcutAction =
   | 'transport.spaceStop'
   | 'transport.continue'
@@ -198,7 +200,7 @@ export interface KeyEventDescriptor {
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
-  /** True when the target is a knob, a fader or a dial: Delete is about it, and not about what is selected on the field. */
+  /** True when the target is a knob, a fader or a dial, or a pointer has just let go of one: Delete is about it, and not about what is selected on the field. */
   onSlider?: boolean
   /** A marker is selected in its lane: Rename is about it. */
   markerSelected?: boolean
@@ -319,22 +321,26 @@ export function shortcutLabel(action: ShortcutAction, isMac: boolean = isMacPlat
   return formatShortcutKeys(shortcutKeys(action), isMac)
 }
 
-/** Active bindings, grouped by what they are about, handled by resolveShortcutAction. */
+/**
+ * Active bindings, grouped by what they are about, handled by
+ * resolveShortcutAction. The sheet keeps a group whole in its column: in this
+ * order the two long ones head a column each, and the three are about as tall.
+ */
 export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Transport',
     entries: [
-      { keys: 'Space', description: 'Play from where the playhead was put / stop and return to it' },
+      { keys: 'Space', description: 'Play, or stop and go back: it starts where the playhead was put, and returns to it' },
       { keys: 'Shift+Space', description: 'Continue play / pause at current playhead' },
       {
         keys: 'Home',
         description:
-          'Put the playhead at the start of the piece (Fn+← on a Mac laptop). Playing, it carries on from there',
+          'Put the playhead at the start: Fn+← on a Mac laptop. Playing, it carries on from there',
       },
       { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
       {
         keys: 'Mod+Shift+C',
-        description: 'Keep what was just played as a stroke, with nothing armed',
+        description: 'Keep what was just played: as a stroke, with nothing armed',
       },
       { keys: '`', description: 'Keep, on one key: the key left of 1', own: true },
       {
@@ -353,10 +359,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     entries: [
       {
         keys: 'Shift+M',
-        description: 'Set a marker where the playhead is, or remove the one it stands on',
+        description: 'Set a marker, or remove it: the one where the playhead is',
         own: true,
       },
-      { keys: ', / .', description: 'Send the playhead to the marker before it, or the next one', own: true },
+      { keys: ', / .', description: 'Go to the marker before, or the next: the playhead is sent there', own: true },
       {
         keys: 'Click a marker',
         description: 'Put the playhead on it; a double click plays from it, a drag moves it',
@@ -369,19 +375,53 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     ],
   },
   {
+    title: 'Tools',
+    entries: [
+      { keys: 'B', description: 'Draw mode: the paint tool, or back to select' },
+      { keys: 'A', description: 'Automation mode: the automate tool, or back to select', keysOff: true },
+      { keys: '1 / 2 / 3 / 4 / 5', description: 'Select, paint, erase, automate or sketch', own: true },
+      {
+        keys: 'Mod+drag on the field',
+        description:
+          'With Paint, or with Select on the open field: sketch a sound to be made. From its start to its end, up for loud and down for soft; then say what it is',
+        own: true,
+      },
+    ],
+  },
+  {
+    title: 'Playing',
+    entries: [
+      {
+        keys: 'N',
+        description:
+          'Computer keyboard on or off: its letters play notes, or are shortcuts. It is usually on M, which is the mixer here',
+      },
+      { keys: 'A S D F G H J K L', description: 'White keys, from C' },
+      { keys: 'W E T Y U O P', description: 'Black keys' },
+      { keys: 'Z', description: 'Octave down' },
+      { keys: 'X', description: 'Octave up' },
+      {
+        keys: '[ / ]',
+        description: 'Move the chord that plays one step round the ring, to its nearest relative',
+        own: true,
+      },
+      { keys: 'Shift+1 … Shift+7', description: 'Swap the chord that plays for chord 1 to 7 of the key', own: true },
+    ],
+  },
+  {
     title: 'Editing',
     entries: [
-      { keys: '0', description: 'Mute or unmute the selected stroke, on the top row or the number pad; with a part selected, the part alone' },
+      { keys: '0', description: 'Mute or unmute the selected stroke: the 0 of the top row or of the number pad; with a part selected, the part alone' },
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again; with a part selected, the part alone' },
       {
         keys: 'V',
-        description: 'Again: another variant of its sound for the selected stroke, or with none selected for the strokes just laid',
+        description: 'Vary again: another variant of its sound for the selected stroke, or with none selected for the strokes just laid',
         own: true,
       },
       {
         keys: 'Mod+D',
         description:
-          'Duplicate the selected stroke, or the selected strokes together after the last of them; with a part selected, the part again right after itself; with none selected, the whole loop',
+          'Duplicate the selected strokes: together, after the last of them; with a part selected, the part again right after itself; with none selected, the whole loop',
       },
       {
         keys: 'Mod+Shift+D',
@@ -390,7 +430,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       },
       {
         keys: 'Drag the end of the brace on the ruler',
-        description: 'Make the piece longer or shorter, a step at a time; Length in the row above types it in seconds',
+        description: 'Make the piece longer or shorter: a step at a time; Length in the row above types it in seconds',
       },
       {
         keys: 'Drag from the open field',
@@ -400,14 +440,14 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'Shift+drag along a stroke', description: 'With Select: select a part of that stroke' },
       {
         keys: 'Shift+← / Shift+→',
-        description: 'With a part selected: move its end one step of the snap, shorter or longer. Shift+click moves its nearer end to the pointer',
+        description: 'With a part selected: move its end. One step of the snap, shorter or longer; Shift+click moves its nearer end to the pointer',
       },
       { keys: 'Mod+C', description: 'Copy the selected strokes, or the selected part' },
       { keys: 'Mod+X', description: 'Cut the selected strokes or the selected part: copy it and take it off the field. A part leaves a gap in its stroke' },
       {
         keys: 'Mod+V',
         description:
-          'Paste what was copied at the playhead, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it. A pasted part takes the place of what its sound had there',
+          'Paste at the playhead: what was copied, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it. A pasted part takes the place of what its sound had there',
       },
       {
         keys: 'Shift+click a stroke',
@@ -418,7 +458,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+J',
         description:
-          'Merge the selected strokes into one stroke of one new sound, rendered to audio; a right-click on one of them has Merge too',
+          'Merge the selected strokes: into one stroke of one new sound, rendered to audio; a right-click on one of them has Merge too',
       },
       {
         keys: 'Mod+E',
@@ -430,11 +470,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description:
           'With a part selected: Crop. The part stays and the rest of its strokes goes; a right-click on the part has Crop too',
       },
-      { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end; with several selected, each of them' },
+      { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize. The selected stroke is put on the grid, its start and its end; with several selected, each of them' },
       { keys: 'Delete', description: 'Remove the selected strokes or marker; with a part selected, the part, which leaves a gap' },
       {
         keys: '← / →',
-        description: 'Nudge the selected strokes, the selected part or the selected marker one step of the snap; with none selected, the playhead',
+        description: 'Nudge what is selected: strokes, a part or a marker, one step of the snap; with none selected, the playhead',
       },
       {
         keys: 'Mod+drag',
@@ -478,20 +518,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
     ],
   },
   {
-    title: 'Tools',
-    entries: [
-      { keys: 'B', description: 'Draw mode: the paint tool, or back to select' },
-      { keys: 'A', description: 'Automation mode: the automate tool, or back to select', keysOff: true },
-      { keys: '1 / 2 / 3 / 4 / 5', description: 'Select, paint, erase, automate or sketch', own: true },
-      {
-        keys: 'Mod+drag on the field',
-        description:
-          'With Paint, or with Select on the open field: sketch a sound to be made. From its start to its end, up for loud and down for soft; then say what it is',
-        own: true,
-      },
-    ],
-  },
-  {
     title: 'View',
     entries: [
       { keys: 'Mod+Shift+F', description: 'Follow: the timeline moves with the playhead, or stays put' },
@@ -502,7 +528,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         own: true,
       },
       { keys: 'F', description: 'Full screen and focus mode, as Shift+F', own: true, keysOff: true },
-      { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
+      { keys: '+ / -', description: 'Zoom the timeline in or out: Mod+wheel zooms where the pointer is' },
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
       { keys: 'Mod+1 / Mod+2', description: 'In a piece read by BPM: make the grid narrower or wider' },
       { keys: 'Mod+3', description: 'In a piece read by BPM: triplet grid, on or off' },
@@ -520,19 +546,19 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         own: true,
       },
       { keys: 'Mod+Alt+B', description: 'Show the browser, or put it away' },
-      { keys: 'Mod+Alt+L', description: 'Fold the bottom bar down to one row, or open it again' },
+      { keys: 'Mod+Alt+L', description: 'Fold the bottom bar, or open it: folded, it is one row' },
       { keys: 'Mod+F', description: 'Search in the browser' },
       {
         keys: '↑ / ↓',
         description:
-          'In a browser list: the row above or below, heard while Play on click is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
+          'In a browser list: the row above or below. It is heard while Play on click is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
         own: true,
       },
-      { keys: 'Shift+Enter', description: 'In a browser list: hear the picked row, or stop it, whether Play on click is on or off' },
+      { keys: 'Shift+Enter', description: 'In a browser list: hear the picked row, or stop it. Play on click may be on or off' },
       {
         keys: 'Page Up / Page Down / Home / End',
         description:
-          'In a browser list: a page of rows up or down, the first row or the last, picked as ↑ and ↓ pick. Home there leaves the playhead where it is',
+          'In a browser list: a page up or down, the first row or the last. They are picked as ↑ and ↓ pick. Home there leaves the playhead where it is',
       },
       { keys: 'Mod+,', description: 'Open the settings' },
       { keys: '?', description: 'Show or hide the info view: what the control under the pointer does' },
@@ -545,7 +571,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+Enter',
         description:
-          'In Find: hand what is typed to the agent, whatever row is lit. Enter does the same on Ask the agent, which is lit when no command has that name',
+          'In Find: hand the words to the agent. Whatever row is lit; Enter does the same on Ask the agent, which is lit when no command has that name',
         own: true,
       },
       { keys: 'Esc', description: 'Dismiss overlays / blur active control' },
@@ -576,26 +602,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description:
           'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut. It is usually without Shift, on the key that is Find here',
       },
-    ],
-  },
-  {
-    title: 'Playing',
-    entries: [
-      {
-        keys: 'N',
-        description:
-          'Computer keyboard on or off: its letters play notes, or are shortcuts. It is usually on M, which is the mixer here',
-      },
-      { keys: 'A S D F G H J K L', description: 'White keys, from C' },
-      { keys: 'W E T Y U O P', description: 'Black keys' },
-      { keys: 'Z', description: 'Octave down' },
-      { keys: 'X', description: 'Octave up' },
-      {
-        keys: '[ / ]',
-        description: 'Move the chord that plays one step round the ring, to its nearest relative',
-        own: true,
-      },
-      { keys: 'Shift+1 … Shift+7', description: 'Swap the chord that plays for chord 1 to 7 of the key', own: true },
     ],
   },
 ] as const
@@ -683,9 +689,10 @@ export function formatShortcutKeys(keys: string, isMac: boolean): string {
   return isMac ? withMod.split('Alt').join('⌥') : withMod
 }
 
-export function isTypingTarget(target: EventTarget | null): boolean {
+export function isTypingTarget(at: EventTarget | null): boolean {
   // Node/unit tests may lack DOM globals — treat as non-typing.
   if (typeof Element === 'undefined' || typeof HTMLElement === 'undefined') return false
+  const target = inHand(at)
   if (!(target instanceof Element)) return false
   if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) {
     const type = target.type
@@ -718,20 +725,23 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 /** A typing target that holds text of its own, with the browser's undo for it: every one but a list. */
 export function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!isTypingTarget(target)) return false
-  return !(typeof HTMLSelectElement !== 'undefined' && target instanceof HTMLSelectElement)
+  return !(typeof HTMLSelectElement !== 'undefined' && inHand(target) instanceof HTMLSelectElement)
 }
 
 /** Controls the arrow keys already move: a stroke is not nudged from inside one. */
 const ARROW_CONTROLS =
   'input, select, textarea, [role="slider"], [role="spinbutton"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="dialog"]'
 
-export function takesArrowKeys(target: EventTarget | null): boolean {
-  if (typeof Element === 'undefined' || !(target instanceof Element)) return false
-  return target.closest(ARROW_CONTROLS) !== null
+export function takesArrowKeys(at: EventTarget | null): boolean {
+  if (typeof Element === 'undefined' || !(at instanceof Element)) return false
+  const target = inHand(at)
+  // The part inside an element of the library that has the keys, and what the element itself stands in.
+  return (target instanceof Element && target.closest(ARROW_CONTROLS) !== null) || at.closest(ARROW_CONTROLS) !== null
 }
 
 /** The knob, fader or dial a key press is on, when it is on one. */
-export function sliderOf(target: EventTarget | null): HTMLElement | null {
+export function sliderOf(at: EventTarget | null): HTMLElement | null {
+  const target = inHand(at)
   if (typeof Element === 'undefined' || !(target instanceof Element)) return null
   return target.closest<HTMLElement>('[role="slider"]')
 }

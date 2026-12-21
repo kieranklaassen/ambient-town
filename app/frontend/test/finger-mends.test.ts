@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const bar = readFileSync(join(here, '../pro/look/bar.css'), 'utf8')
 const section = css.slice(css.indexOf('/* --- Small mends after the join (round three) --- */'))
 
 /** The declarations of the rule with this selector, in the section. */
@@ -15,12 +16,17 @@ function rule(selector: string): string {
 
 describe('what a finger presses, mended at the end of the stylesheet', () => {
   it("gives the Mic strip's switch a press a finger tall under a finger only, and moves nothing of the strip", () => {
-    const coarse = section.slice(section.indexOf('@media (pointer: coarse) {'), section.indexOf('Record under a finger'))
-    expect(coarse).toContain('.al-mix .al-strip > .al-strip__note:has(> .lm-tick) {\n    position: relative;')
-    // 20 px of the name over the row, the row's 19 and the line under it: 40 px.
-    expect(coarse).toMatch(/\.al-mix \.al-strip > \.al-strip__note > \.lm-tick::after \{[^}]*inset: -20px 0 -1px;/)
-    // The press is laid over the strip: no rule there gives the switch or its row a size.
-    expect(coarse).not.toMatch(/block-size|padding|margin/)
+    const press = '.workstation-shell.sg-grid .al-strip__head .lm-tick::after {'
+    const coarse = bar.slice(bar.indexOf('@media (pointer: coarse) {'), bar.indexOf('As narrow as a phone'))
+    // The bar's sheet has it once, under a finger.
+    expect(bar.split(press)).toHaveLength(2)
+    const at = coarse.indexOf(press)
+    expect(at).toBeGreaterThan(0)
+    // 8 px of the head over the switch, its own 20 and the head's 12 under it: 40 px.
+    expect(coarse.slice(at, coarse.indexOf('}', at))).toContain('inset: -8px -4px -12px;')
+    // The press is laid over the head: it is held to the switch, and no rule there gives the switch or its head a size.
+    expect(coarse).toMatch(/\.al-strip__head \.lm-tick,[^{]*\{\s*position: relative;\s*\}/)
+    expect(coarse).not.toMatch(/\.al-strip__head[^{]*\{[^}]*(?:block-size|padding|margin)/)
   })
 
   it("makes a row of Sing's with a fader a finger tall, and the fader's track pressed anywhere in it", () => {
@@ -52,23 +58,32 @@ describe('what a finger presses, mended at the end of the stylesheet', () => {
       /\.al-recway__body\.lm-finger \.al-way:has\(> \.al-way__pad\) > \.al-way__acts \{\s*position: static;/,
     )
   })
+
+  it('leaves every part of a way in Record whole somewhere in a bar as low as a small phone has it', () => {
+    const finger = '\\.workstation-shell\\.sg-grid (?:\\.al-bar-view )?\\.al-recway__body\\.lm-finger'
+    const says = (rest: string) => expect(bar).toMatch(new RegExp(rest.replaceAll('FINGER', finger)))
+    says('FINGER > \\.lm-block-head \\{\\s*block-size: 44px;')
+    // The action and Keep are 40 px and stay at the head: on one row, as the longest of them (Stop and make it, with Let it go) then fits, there is room under them.
+    says('FINGER \\.al-way__acts > \\.lm-main-action,\\s*FINGER \\.al-way__acts > \\.lm-plain-action \\{\\s*padding-inline: 6px;')
+    // Under 135 px (44 of the head, 51 of their row, 40 of a part) they scroll with the rest, and under 84 the head is low.
+    says('@container record \\(max-height: 134px\\) \\{\\s*FINGER \\.al-way > \\.al-way__acts \\{\\s*position: static;')
+    says('@container record \\(max-height: 83px\\) \\{\\s*FINGER > \\.lm-block-head,[^{]*\\.lm-block-head__back \\{\\s*block-size: 22px;')
+  })
 })
 
 describe("what a finger presses in the phone's opened menu, in the settings and in Sing", () => {
   const from = css.indexOf("/* --- Finger sizes for the phone's opened menu and Settings (round five) --- */")
   const next = css.indexOf('\n/* --- ', from + 1)
   const five = css.slice(from, next < 0 ? undefined : next)
-  const menu = five.slice(five.indexOf('@media (pointer: coarse) {'), five.indexOf('The settings under a finger'))
-  const settings = five.slice(five.indexOf('The settings under a finger'), five.indexOf('Sing in a narrow panel under a finger'))
+  const menu = five.slice(five.indexOf('@media (pointer: coarse) {'), five.indexOf('Sing in a narrow panel under a finger'))
   const sing = five.slice(five.indexOf('Sing in a narrow panel under a finger'), five.indexOf('The Play block of the Keys under a finger'))
   const play = five.slice(five.indexOf('The Play block of the Keys under a finger'), five.indexOf('The sheet of what plays the Keys under a finger'))
-  const sheet = five.slice(five.indexOf('The sheet of what plays the Keys under a finger'), five.indexOf('The line of kinds where the head is folded'))
-  const kinds = five.slice(five.indexOf('The line of kinds where the head is folded'))
+  const sheet = five.slice(five.indexOf('The sheet of what plays the Keys under a finger'))
 
-  it('sizes the menu and the settings for a finger alone', () => {
+  it('sizes the menu for a finger alone', () => {
     expect(from).toBeGreaterThan(0)
-    // Every rule of the menu, the settings, the Play block and its sheet is inside a query for a finger: a mouse has the rows of the module.
-    for (const part of [menu, settings, play, sheet]) {
+    // Every rule of the menu, the Play block and its sheet is inside a query for a finger: a mouse has the rows of the module.
+    for (const part of [menu, play, sheet]) {
       const outer = part.slice(part.indexOf('@media')).split('\n').filter((line) => /^\S/.test(line))
       expect(outer.filter((line) => !['/*', '*/', '}'].includes(line))).toEqual(['@media (pointer: coarse) {'])
     }
@@ -89,19 +104,31 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   })
 
   it('draws a part of a group 28 px tall in such a row, and lays its press over the 40', () => {
-    expect(menu).toMatch(/> :is\(\.lm-plain-action, \.lm-joined, \.lm-figure, \.al-transport__readout\):not\(\[data-lead\]\) \{\s*block-size: 28px;/)
+    expect(menu).toMatch(/> :is\(\.lm-plain-action, \.lm-joined, \.lm-figure\):not\(\[data-lead\]\) \{\s*block-size: 28px;/)
     // 26 px within the part's edges, and 7 over and under them.
     expect(menu).toMatch(/\.lm-bar-group > \.lm-plain-action:not\(\[data-lead\]\)::after \{\s*position: absolute;\s*inset: -7px 0;/)
     expect(menu).toMatch(/\.lm-joined > ::after \{\s*position: absolute;\s*inset: -7px 0;/)
     // A choice cannot have such an area: it is 40 px itself, drawn 6 px inside that.
     expect(menu).toMatch(/\.lm-dropdown \{\s*block-size: 40px;[^}]*border-width: 6px 0;\s*background-clip: padding-box;/)
+    // So is one that stands in a frame of its own there, as the three of the key do.
+    const top = readFileSync(join(here, '../pro/look/top.css'), 'utf8')
+    expect(top).toMatch(
+      /@media \(pointer: coarse\) \{(?:(?!\n\}).)*\[data-menu='open'\] \.al-topbar \.lm-bar-group \.lm-dropdown \{\s*block-size: var\(--al-menu-row\);[^}]*border-width: 6px 0;/s,
+    )
+    expect(top).toMatch(/\[data-menu='open'\] \{\s*--al-menu-row: 40px;/)
   })
 
-  it('makes a section, a cell, a field and Close of the settings 40 px tall, and no cell wider than its row lets it be', () => {
-    expect(settings).toMatch(/\[data-testid='settings-panel'\] :is\(\.al-tab, \.al-cell, \.al-field\) \{\s*block-size: 40px;\s*\}/)
-    expect(settings).toMatch(/> div:last-child > \.al-cell \{\s*inline-size: 40px;/)
-    // The window is taller where the screen is, and never taller than the screen.
-    expect(settings).toMatch(/\[data-testid='settings-panel'\] \{\s*min-block-size: min\(100%, 480px\);/)
+  it('makes what is pressed in a panel or the settings 40 px tall, and the settings no taller than the screen', () => {
+    const panels = readFileSync(join(here, '../pro/look/panels.css'), 'utf8')
+    const finger = panels.slice(panels.indexOf('@media (pointer: coarse) {'), panels.indexOf('@media (max-width: 640px) {'))
+    // A cell, a segment, a stepper and a list's press all take the height a part has.
+    expect(finger).toMatch(/ \.al-panel,\s+\S+ \.al-parts,\s+\S+ \.al-window__foot \{\s*--al-part: 40px;/)
+    expect(panels).toMatch(/\.al-panel__action \{[^}]*block-size: var\(--al-part\);/)
+    // A place of the settings and a line of a menu are rows of their own.
+    expect(finger).toMatch(/ \.al-panel__line,\s+\S+ \.al-settings__place,[^{]*\{\s*min-block-size: 40px;/)
+    expect(finger).toMatch(/\.al-field:not\(\.al-field--lines\) \{\s*block-size: 40px;/)
+    expect(finger).toMatch(/\.al-panel__close \{\s*inline-size: 40px;\s*block-size: 40px;/)
+    expect(panels).toMatch(/\.al-settings \{[^}]*max-block-size: min\(640px, calc\(100% - 16px\)\);/)
   })
 
   it('says what Sing listens for between Stop and Keep in a narrow panel, so that switching it on moves nothing', () => {
@@ -126,29 +153,21 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
 
   it("lays a press of 40 px over a tick of the Play block where the names of its groups show, and moves nothing", () => {
     const tall = play.slice(0, play.indexOf('@container play'))
-    // A tick is 18 px, 16 within its edges: 12 over and under them make the 40.
-    expect(tall).toMatch(/\.al-play \.lm-tick::after \{\s*position: absolute;\s*inset: -12px 0;/)
-    // Voice has Set up inputs 5 px under it: its press is over the lights above it.
-    expect(tall).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -19px 0 -5px;/)
+    // A tick is 24 px at the least: 8 over and under it make the 40.
+    expect(tall).toMatch(/\.al-play \.lm-tick::after \{\s*position: absolute;\s*inset: -8px 0;/)
     expect(tall).not.toMatch(/block-size|padding|margin|gap/)
   })
 
-  it('shares out a flat bar between the ticks of the Play block, and gives each its 40 px where the bar has 130', () => {
-    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (min-height: 130px)'))
-    const roomy = play.slice(play.indexOf('@container play (min-height: 130px) and (max-height: 170px) {'), play.indexOf('@container play (max-height: 110px) {'))
+  it('shares out a flat bar between the ticks of the Play block', () => {
+    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (max-height: 110px) {'))
     const least = play.slice(play.indexOf('@container play (max-height: 110px) {'))
-    // From the key's foot to Set up inputs: 4 + 18 + 13 for the ticks, then 13 + 18 + 5 for Voice.
-    expect(flat).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -5px 0 -14px;/)
-    expect(flat).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -14px 0 -6px;/)
+    // Between the two rows of ticks are only the lamps, which nobody presses: each row reaches 12 px over them, and 4 over what it has on its other side. 40 px each.
+    expect(flat).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -12px;/)
+    expect(flat).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -12px 0 -4px;/)
     expect(flat).not.toMatch(/margin|gap/)
-    // With the lights 9 px from the ticks over and under them: 4 + 18 + 18, then 18 + 18 + 4.
-    expect(roomy).toMatch(/\.al-play__from:has\(\.lm-tick\) \{\s*margin-block-start: 5px;/)
-    expect(roomy).toMatch(/\.al-play__from:has\(\.lm-tick\) > \.al-play__line--wrap \{\s*row-gap: 9px;/)
-    expect(roomy).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -5px 0 -19px;/)
-    expect(roomy).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -19px 0 -5px;/)
-    // Three rows of the module and the block's foot: 25 px each.
-    expect(least).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -5px 0 -4px;/)
-    expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -3px 0 -6px;/)
+    // With the lamps gone the two rows stand 4 px apart.
+    expect(least).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -2px;/)
+    expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -2px 0 -4px;/)
   })
 
   it('draws Close, a tick and an action of the sheet of what plays the Keys 28 px tall, pressed over 40', () => {
@@ -163,18 +182,17 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(sheet).toMatch(/\.al-inputs__list \{\s*max-block-size: none;/)
   })
 
-  it('fades the line of kinds at its leading edge once it is scrolled on, where the browser can tie that to the scroll', () => {
-    // The fade grows with the first 14 px scrolled: at the line's start there is none.
-    expect(kinds).toMatch(/@property --al-kinds-lead \{\s*syntax: '<length>';\s*inherits: false;\s*initial-value: 0px;/)
-    expect(kinds).toMatch(/@keyframes al-kinds-lead \{\s*to \{\s*--al-kinds-lead: 14px;/)
-    const tied = kinds.slice(kinds.indexOf('@supports (animation-timeline: scroll()) {'))
-    expect(tied).toMatch(/\.al-browser--folds \.al-head__kindline\[data-spills\] > \.al-head__kinds \{/)
-    expect(tied).toMatch(/black var\(--al-kinds-lead\),\s*black calc\(100% - 14px\),\s*transparent/)
-    expect(tied).toMatch(/animation: al-kinds-lead linear both;\s*animation-timeline: scroll\(self inline\);\s*animation-range: 0 14px;/)
-    // Outside that query the section says nothing of the line: the fade at its end is the earlier rule's.
-    expect(kinds.slice(0, kinds.indexOf('@supports'))).not.toContain('.al-head__kinds')
-    // A kind brought into sight stops short of the fade at either end.
-    const list = readFileSync(join(here, '../pages/live/browser-list.tsx'), 'utf8')
-    expect(list).toContain('if (start < row.scrollLeft + KIND_LINE_END) row.scrollLeft = Math.max(0, start - KIND_LINE_END)')
+  it('keeps every kind of the browser whole: what has no room is on a line under the first, brought up a line at a time', () => {
+    const look = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
+    const line = /\.sg-grid \.al-kinds__line \{([^}]*)\}/.exec(look)?.[1]
+    expect(line).toMatch(/flex-wrap: wrap;/)
+    // A line of chips is 22px high with 4px under it, and the box is as high as its lines.
+    expect(line).toMatch(/max-block-size: calc\(var\(--al-lines\) \* 26px - 4px\);/)
+    expect(line).toMatch(/overflow: hidden auto;/)
+    expect(line).toMatch(/scroll-snap-type: y mandatory;/)
+    expect(look).toMatch(/\.al-kinds \.lm-named-chip \{[^}]*scroll-snap-align: start;/)
+    // One line, and as many as they need only in a pane tall enough for a head that is not folded.
+    expect(look).toMatch(/\.sg-grid \.al-kinds \{\s*--al-lines: 1;/)
+    expect(look).toMatch(/\.al-browser:not\(\.al-browser--folds\) \.al-kinds \{\s*--al-lines: 3;/)
   })
 })

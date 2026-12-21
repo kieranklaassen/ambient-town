@@ -61,39 +61,41 @@ describe('the tempo, which has no cell in the bar', () => {
     }
   })
 
-  it('still makes the loop as long as the piece is at that tempo, in seconds', () => {
+  it('still makes the loop as long as the piece is at that tempo, in minutes and seconds', () => {
     renderBar({ bpm: 96 })
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of40s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:40')
     cleanup()
     renderBar()
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of32s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:32')
     cleanup()
     renderBar({ bpm: 98.5 })
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of38.98s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:38.98')
   })
 
   it('gives a long piece the figures its length is written with, so neither number runs out of the readout or moves the bar', () => {
     const tape = { speed: 1, held: false, locked: false, onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), answered: () => false }
-    // 256 bars at 98 bpm are 626.94 seconds: seven figures where a short piece has six at most.
+    const lengthRoom = () => (screen.getByTestId('playhead-readout').lastElementChild!.lastElementChild as HTMLElement).style.minWidth
+    // 256 bars at 98 bpm are ten minutes and 26.94 seconds: more figures than the drift has.
     renderBar({ bpm: 98, bars: 256, tape })
     const readout = screen.getByTestId('playhead-readout')
-    expect(readout.textContent).toBe('000.00of626.94s')
-    expect((readout.lastElementChild as HTMLElement).style.width).toBe('7ch')
+    expect(readout.textContent).toBe('0:00.00/ 10:26.94')
+    expect((readout.firstElementChild as HTMLElement).dataset.figures).toBe('00:00.00')
+    expect(lengthRoom()).toBe('8ch')
     cleanup()
     // A hand on the tape puts the drift where the length was, as wide.
     renderBar({ bpm: 98, bars: 256, tape: { ...tape, held: true } })
-    expect(screen.getByTestId('tape-speed').style.width).toBe('7ch')
+    expect(screen.getByTestId('tape-speed').style.minWidth).toBe('8ch')
     cleanup()
-    // A short piece keeps the six the drift needs, and its seconds their five.
+    // A short piece keeps the five the drift needs, and its time the seven of a piece under ten minutes.
     renderBar({ tape })
-    expect((screen.getByTestId('playhead-readout').lastElementChild as HTMLElement).style.width).toBe('6ch')
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of32s')
+    expect(lengthRoom()).toBe('5ch')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('0:00.00/ 0:32')
   })
 
-  it('says how long the loop is in seconds, and neither bars nor beats', () => {
+  it('says how long the loop is in minutes and seconds, and neither bars nor beats', () => {
     renderBar({ bpm: 96 })
     const loop = resolveInfo(screen.getByTestId('transport-loop'), document.body)
-    expect(loop?.text).toContain('reaches its end, 40 seconds in')
+    expect(loop?.text).toContain('reaches its end, at 0:40')
     expect(loop?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
   })
 
@@ -208,7 +210,7 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     )
   }
 
-  const rows = () => [...screen.getByTestId('transport-link-menu-panel').children].map((row) => row.textContent)
+  const rows = () => [...screen.getByTestId('transport-link-menu-panel').querySelectorAll('li')].map((row) => row.textContent)
 
   it('is a button of its own after the Link cell, lit with it while Link is on', () => {
     renderInShell({ ...ON, peers: 1 }, menu())
@@ -250,7 +252,10 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     fireEvent.click(screen.getByTestId('transport-link-menu'))
     const sync = screen.getByTestId('link-menu-start-stop')
     const audio = screen.getByTestId('link-menu-audio')
-    expect(sync.textContent).toBe('✓Link Start Stop Sync')
+    expect(sync.textContent).toBe('Link Start Stop Sync')
+    // Each row has the tick's place, so the words are in line whether it is on or not.
+    expect([sync, audio].map((row) => row.querySelector('.al-panel__tick') !== null)).toEqual([true, true])
+    expect([sync, audio].map((row) => row.querySelector('.al-panel__tick path') !== null)).toEqual([true, false])
     expect(sync.getAttribute('aria-pressed')).toBe('true')
     expect(audio.textContent).toBe('Link Audio')
     expect(audio.getAttribute('aria-pressed')).toBe('false')
@@ -269,7 +274,7 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
     renderInShell(ON, menu({ audio: 'waiting', audioError: 'No output device' }))
     fireEvent.click(screen.getByTestId('transport-link-menu'))
     const audio = screen.getByTestId('link-menu-audio')
-    expect(audio.textContent).toBe('✓Link AudioWaiting')
+    expect(audio.textContent).toBe('Link AudioWaiting')
     expect(audio.getAttribute('title')).toBe('No output device')
   })
 
@@ -423,7 +428,8 @@ describe('Link in the settings panel', () => {
   it('flips start and stop together, and stays open for the next switch', () => {
     const { onStartStopSyncChange } = renderSettings({})
     const row = screen.getByTestId('link-start-stop')
-    expect(row.textContent).toBe('Start and stop togetherOff')
+    expect(row.querySelector('.al-panel__label')?.textContent).toBe('Start and stop together')
+    expect(row.querySelector('.al-panel__says')?.textContent).toBe('Off')
     fireEvent.click(row)
     expect(onStartStopSyncChange).toHaveBeenCalledWith(true)
     expect(screen.getByTestId('settings-panel')).toBeTruthy()
@@ -432,7 +438,8 @@ describe('Link in the settings panel', () => {
   it('switches Link Audio on and off, and says whether it is sending', () => {
     const { onAudioChange } = renderSettings({ audio: 'open' })
     const row = screen.getByTestId('link-audio')
-    expect(row.textContent).toBe('Send audio to LinkSending')
+    expect(row.querySelector('.al-panel__label')?.textContent).toBe('Send audio to Link')
+    expect(row.querySelector('.al-panel__says')?.textContent).toBe('Sending')
     expect(row.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(row)
     expect(onAudioChange).toHaveBeenCalledWith(false)

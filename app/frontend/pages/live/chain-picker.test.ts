@@ -33,17 +33,17 @@ describe('chainPicks', () => {
 })
 
 describe('chainResults', () => {
-  it('puts the made ones first, then what suits the channel, then everything else', () => {
+  it('puts the made ones first, then the groups that suit the channel, then the others', () => {
     const { groups, shown, kinds } = chainResults({ rows, query: '', channel: 'sound', forChannel: true, context: 'all', kind: null, ...NONE })
-    expect(groups.map((group) => group.key)).toEqual([MADE_KIND, 'fits', 'rest'])
-    expect(groups.map((group) => group.label)).toEqual(['Made', 'Fits strokes', 'Everything else'])
+    expect(groups[0]).toMatchObject({ key: MADE_KIND, label: 'Made' })
     expect(ids(groups[0].rows)).toEqual([MADE.id])
+    // The groups that suit strokes come in the table's order and say so, and the others in the bank's.
     const lead = CHAIN_GROUPS_FOR.sound
-    expect(groups[1].rows.every((entry) => lead.includes(entry.row.kind))).toBe(true)
-    expect(groups[2].rows.some((entry) => lead.includes(entry.row.kind))).toBe(false)
-    // The groups that fit come in the table's order.
-    const order = groups[1].rows.map((entry) => lead.indexOf(entry.row.kind))
-    expect(order).toEqual([...order].sort((a, b) => a - b))
+    const present = new Set(CHAINS.map((chain) => chain.category))
+    const others = FACTORY_CHAIN_CATEGORIES.map(({ id }) => id).filter((id) => present.has(id) && !lead.includes(id))
+    expect(groups.slice(1).map((group) => group.key)).toEqual([...lead.filter((id) => present.has(id)), ...others].map((id) => `kind:${id}`))
+    expect(groups.filter((group) => group.fits).map((group) => group.key)).toEqual(lead.filter((id) => present.has(id)).map((id) => `kind:${id}`))
+    for (const group of groups.slice(1)) expect(group.rows.every((entry) => `kind:${entry.row.kind}` === group.key), group.key).toBe(true)
     // No chain is hidden, and each group is counted.
     expect(shown).toBe(rows.length)
     expect([...kinds.values()].reduce((sum, count) => sum + count, 0)).toBe(rows.length)

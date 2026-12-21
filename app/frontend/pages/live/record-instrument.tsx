@@ -124,11 +124,12 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
       <div className="al-way__acts">
         <MainAction
           icon={recording ? WAY_ICONS.stop : WAY_ICONS.record}
-          tone={recording ? 'line' : 'fill'}
+          tone={recording ? 'fill' : 'line'}
           aria-pressed={recording}
           disabled={!enabled || busy}
           title={recording ? 'Stop: make an instrument of the notes caught, and put it under the keys' : 'Record: play notes into the live input, one at a time'}
           onClick={recording ? onStop : onRecord}
+          className="al-way__rec"
           data-testid="instrument-record"
           {...infoProps(
             recording ? 'Stop' : 'Record',

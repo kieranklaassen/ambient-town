@@ -226,12 +226,12 @@ describe('the Edit sounds window', () => {
     expect(screen.getByTestId('instrument-editor-shape').getAttribute('d')).toBe('M10 100L15 0L60 0L80 100')
   })
 
-  it('has five figures in its foot, which share its first row where it is two rows', () => {
+  it('has five figures in its foot, in the order they shape the sound, before what plays and the cells', () => {
     show(tools())
-    // `.al-sounds__figure` is a fifth of the row in application.css between a phone and the window at its full width: a sixth figure changes that share with it.
-    const figures = [...screen.getByTestId('instrument-editor-foot').querySelectorAll('.al-sounds__figure')]
+    // A figure and its name stand together (`.al-window__set` in panels.css), so no row of the foot begins with a field that has lost its name.
+    const figures = [...screen.getByTestId('instrument-editor-foot').querySelectorAll('.al-window__set')]
     expect(figures.map((one) => one.querySelector('input')?.getAttribute('data-testid'))).toEqual(['instrument-editor-start', 'instrument-editor-end', 'instrument-editor-fade-in-field', 'instrument-editor-fade-out-field', 'instrument-editor-level'])
-    // They head the foot, in that order, so the row that follows them begins with what plays.
+    // They head the foot, in that order, and what plays follows them.
     expect([...screen.getByTestId('instrument-editor-foot').children].slice(0, 6)).toEqual([...figures, screen.getByTestId('instrument-editor-readout')])
   })
 

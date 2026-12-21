@@ -51,6 +51,7 @@ import { arrangementOps } from '@/pages/live/arrangement'
 import { NO_WAV, mp3OfExport, runExport, type ExportProgress } from '@/pages/live/export-job'
 import ExportPanel, {
   EXPORT_FIRST,
+  apartLine,
   fadeInLine,
   formatLine,
   lengthLine,
@@ -58,6 +59,7 @@ import ExportPanel, {
   resultLine,
   shapeLine,
 } from '@/pages/live/export-panel'
+import { exportOutline } from '@/pages/live/export-outline'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from '@/pages/live/keymap'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import {
@@ -144,6 +146,8 @@ function panel(props: Partial<PanelProps> = {}) {
 
 const text = (testId: string) => screen.getByTestId(testId).textContent
 const button = (testId: string) => screen.getByTestId(testId) as HTMLButtonElement
+/** What the file will be, in words: the name of its picture. */
+const outline = () => screen.getByTestId('export-outline').getAttribute('aria-label')
 
 /** What the page hands the panel to publish with: here a line that only says it is there. */
 const PUBLISH = <p data-testid="publish-here">Where the file goes.</p>
@@ -215,7 +219,7 @@ describe('ExportPanel', () => {
   it('offers a one shot or a loop, and says what each does with the ends', () => {
     const { onSettingsChange } = panel()
     expect(button('export-shape-one-shot').getAttribute('aria-checked')).toBe('true')
-    expect(text('export-shape-line')).toBe(shapeLine('one-shot'))
+    expect(outline()).toBe(shapeLine('one-shot'))
     expect(shapeLine('one-shot')).toContain('rings out')
     expect(shapeLine('loop')).toContain('repeats without a gap')
     fireEvent.click(button('export-shape-loop'))
@@ -237,8 +241,8 @@ describe('ExportPanel', () => {
       </div>,
     )
     expect(button('export-shape-fade-out').getAttribute('aria-checked')).toBe('true')
-    expect(text('export-shape-line')).toBe(shapeLine('fade-out', 5, undefined, BOUNCE_FADE_SEC))
-    expect(text('export-shape-line')).toContain('plays on and fades to silence over 20 seconds')
+    expect(outline()).toBe(shapeLine('fade-out', 5, undefined, BOUNCE_FADE_SEC))
+    expect(outline()).toContain('plays on and fades to silence over 20 seconds')
     // Five passes of 32 s, heard whole, and the fade after them.
     expect(text('export-length-line')).toBe('2:40 + 0:20 fade')
     expect(lengthLine({ shape: 'fade-out', passes: 1, fadeSec: 90 })).toBe('0:32 + 1:30 fade')
@@ -281,7 +285,7 @@ describe('ExportPanel', () => {
       </div>
     )
     view.rerender(shell(fading(1)))
-    expect(text('export-shape-line')).toContain('over 1 second,')
+    expect(outline()).toContain('over 1 second,')
     expect(button('export-fade-shorter').disabled).toBe(true)
     view.rerender(shell(fading(BOUNCE_FADE_MAX_SEC)))
     expect(button('export-fade-longer').disabled).toBe(true)
@@ -397,7 +401,9 @@ describe('ExportPanel', () => {
     )
     const loop = (passes: number): ExportSettings => ({ format: 'wav', shape: 'loop', passes })
     const { onSettingsChange, view, props } = panel({ settings: loop(3), comesRound: 19 })
-    expect(text('export-shape-line')).toBe(shapeLine('loop', 3, 19))
+    expect(outline()).toBe(shapeLine('loop', 3, 19))
+    // Where a file will not repeat as the piece does, the panel itself says so.
+    expect(text('export-apart')).toBe('The sounds are apart where the file ends. They meet after 19 passes.')
     expect(shapeLine('loop', 3, 19)).toContain('the sounds are apart at the end')
     expect(shapeLine('loop', 3, 19)).toContain('They meet after 19 passes.')
     expect(button('export-passes-round').textContent).toBe('Meets at 19')
@@ -407,23 +413,26 @@ describe('ExportPanel', () => {
 
     // There, and at twice round, the file comes round as the piece does.
     view.rerender(shell({ ...props, settings: loop(19) }))
-    expect(text('export-shape-line')).toContain('back together at the end')
+    expect(outline()).toContain('back together at the end')
+    expect(screen.queryByTestId('export-apart')).toBeNull()
     expect(screen.queryByTestId('export-passes-round')).toBeNull()
     expect(shapeLine('loop', 38, 19)).toBe(shapeLine('loop', 19, 19))
 
     // Lanes that do not meet within an export: nothing to offer.
     view.rerender(shell({ ...props, settings: loop(3), comesRound: null }))
-    expect(text('export-shape-line')).toContain('They do not meet within an export.')
+    expect(outline()).toContain('They do not meet within an export.')
+    expect(text('export-apart')).toContain('They do not meet within an export.')
     expect(screen.queryByTestId('export-passes-round')).toBeNull()
 
     // A one shot is the piece from its start either way; the length is still on offer.
-    view.rerender(shell({ ...props, settings: { ...loop(3), shape: 'one-shot' }, comesRound: 19 }))
-    expect(text('export-shape-line')).toBe(shapeLine('one-shot'))
+    view.rerender(shell({ ...props, settings: { ...DEFAULT_EXPORT_SETTINGS, passes: 3 }, comesRound: 19 }))
+    expect(outline()).toBe(shapeLine('one-shot'))
     expect(button('export-passes-round').disabled).toBe(false)
 
     // Every lane the field's length: a loop of any length comes round, and says only what it always did.
     view.rerender(shell({ ...props, settings: loop(3), comesRound: undefined }))
-    expect(text('export-shape-line')).toBe(shapeLine('loop'))
+    expect(outline()).toBe(shapeLine('loop'))
+    expect(screen.queryByTestId('export-apart')).toBeNull()
     expect(screen.queryByTestId('export-passes-round')).toBeNull()
 
     // Not while an export runs.
@@ -631,7 +640,8 @@ describe('ExportPanel', () => {
     for (const id of ['export-page-export', 'export-page-publish', 'export-publish', 'publish-export-first']) {
       expect(screen.queryByTestId(id), id).toBeNull()
     }
-    expect(screen.queryByText('Exported')).toBeNull()
+    // Its files stand under their heading once, as they do on the export's own page.
+    expect(screen.getAllByText('Exported')).toHaveLength(1)
     expect(button('export-format-wav').getAttribute('aria-checked')).toBe('true')
     expect(button('export-run').disabled).toBe(false)
     expect(screen.getAllByTestId('export-file')).toHaveLength(2)
@@ -692,9 +702,10 @@ describe('ExportPanel', () => {
   })
 
   it('on Publish, has no settings and no export, and says to export first while there is no file', () => {
-    panel({ publish: PUBLISH, page: 'publish' })
+    const onPageChange = vi.fn()
+    panel({ publish: PUBLISH, page: 'publish', onPageChange })
     expect(text('publish-export-first')).toBe(EXPORT_FIRST)
-    expect(EXPORT_FIRST).toContain('Export the piece first, under Export')
+    expect(EXPORT_FIRST).toContain('What is sent from here is the exported file.')
     for (const id of [
       'export-format-wav',
       'export-shape-loop',
@@ -710,6 +721,10 @@ describe('ExportPanel', () => {
     for (const heading of ['Format', 'Shape', 'Fade in', 'Length', 'Exported']) {
       expect(screen.queryByText(heading), heading).toBeNull()
     }
+    // One press goes to where a file is made.
+    expect(button('publish-go-export').textContent).toBe('Go to Export')
+    fireEvent.click(button('publish-go-export'))
+    expect(onPageChange).toHaveBeenLastCalledWith('export')
     // What it was handed to publish with stands under the note.
     expect(text('publish-here')).toBe('Where the file goes.')
     expect(under('publish-export-first', 'publish-here')).toBe(true)
@@ -886,8 +901,8 @@ describe('ExportPanel', () => {
     const field = screen.getByTestId('export-fade-in-sec') as HTMLInputElement
     expect(field.value).toBe(String(FADE_IN_SEC))
     expect(field.max).toBe(String(FADE_IN_MAX_SEC))
-    expect(text('export-fade-in-line')).toBe(
-      'The back of the field comes in first, then the front, then the middle, each on a slow fade. All of it is there after 30 seconds.',
+    expect(outline()).toBe(
+      `${shapeLine('one-shot')} The back of the field comes in first, then the front, then the middle, each on a slow fade. All of it is there after 30 seconds.`,
     )
     // Coming in adds nothing to the file's length.
     expect(text('export-length-line')).toBe('0:32 + tail')
@@ -918,13 +933,53 @@ describe('ExportPanel', () => {
     )
   })
 
+  it('draws the file: its passes, how it starts and how it ends', () => {
+    const settings = { ...DEFAULT_EXPORT_SETTINGS, passes: 3 }
+    const plain = exportOutline(settings)
+    // One shot: three passes with a line between each two, and a tail that has no length to draw.
+    expect(plain.body).toHaveLength(1)
+    expect(plain.joins).toHaveLength(2)
+    expect(plain.after).not.toBeNull()
+    // A fade-out is as long as it lasts: of 96 s and 32 s of fade, three quarters are the passes.
+    const fading = exportOutline({ ...settings, shape: 'fade-out', fadeSec: 32 })
+    expect(fading.after).toBeNull()
+    expect(fading.joins.map(Math.round)).toEqual([250, 500])
+    // By layer it comes in as three, and whole as one.
+    expect(exportOutline({ ...settings, fadeIn: 'layers' }).body).toHaveLength(3)
+    expect(exportOutline({ ...settings, fadeIn: 'whole' }).body).toHaveLength(1)
+    expect(exportOutline({ ...settings, fadeIn: 'whole' }).body).not.toEqual(plain.body)
+    // A loop has no fade in, whatever is chosen, and goes on past its end as it began.
+    const loop = exportOutline({ ...settings, shape: 'loop', fadeIn: 'layers' })
+    expect(loop.body).toEqual(plain.body)
+    expect(loop.after).not.toBeNull()
+
+    panel({ settings })
+    const picture = screen.getByTestId('export-outline')
+    expect(picture.getAttribute('data-lm-info')).toContain(shapeLine('one-shot'))
+    expect(picture.querySelectorAll('line')).toHaveLength(2)
+    expect(picture.textContent).toBe('')
+    cleanup()
+    // Its three bands are named, each before its own.
+    panel({ settings: { ...settings, fadeIn: 'layers' } })
+    expect([...screen.getByTestId('export-outline').querySelectorAll('.al-outline__layers > span')].map((name) => name.textContent)).toEqual(['Top', 'Middle', 'Bottom'])
+  })
+
+  it('says on the panel only what is wrong with a loop: sounds that are apart where it ends', () => {
+    expect(apartLine({ shape: 'loop', passes: 3 }, 19)).toContain('They meet after 19 passes.')
+    expect(apartLine({ shape: 'loop', passes: 19 }, 19)).toBeNull()
+    expect(apartLine({ shape: 'loop', passes: 3 })).toBeNull()
+    expect(apartLine({ shape: 'one-shot', passes: 3 }, 19)).toBeNull()
+  })
+
   it('has no fade in for a loop, and says why', () => {
     panel({ settings: { ...DEFAULT_EXPORT_SETTINGS, shape: 'loop', fadeIn: 'layers' } })
     // The choice is kept for the other shapes, and cannot be turned here.
     expect(button('export-fade-in-layers').getAttribute('aria-checked')).toBe('true')
     expect(['off', 'whole', 'layers'].every((value) => button(`export-fade-in-${value}`).disabled)).toBe(true)
     expect(screen.queryByTestId('export-fade-in-sec')).toBeNull()
-    expect(text('export-fade-in-line')).toBe('A loop has no fade in: its start follows its end.')
+    expect(text('export-fade-in-line')).toBe('Not in a loop')
+    // The picture is of the file as it will be, and that comes in at once.
+    expect(outline()).toBe(shapeLine('loop'))
     expect(button('export-fade-in-layers').getAttribute('data-lm-info')).toContain('A loop has no fade in')
     cleanup()
     // With the fade in off there is nothing to say about it.

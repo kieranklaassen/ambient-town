@@ -71,31 +71,31 @@ describe('the Push block', () => {
     const { connection, push } = await rig()
     render(<Panel connection={connection} />)
     await click('push-connect')
-    await waitFor(() => expect(screen.getByTestId('push-pads-notes').getAttribute('aria-pressed')).toBe('true'))
+    await waitFor(() => expect(screen.getByTestId('push-pads-notes').getAttribute('aria-checked')).toBe('true'))
 
     await click('push-pads-chords')
     expect(connection.status().settings).toMatchObject({ pads: 'chords', page: 'chords' })
-    expect(screen.getByTestId('push-pads-chords').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('push-pads-chords').getAttribute('aria-checked')).toBe('true')
 
     // Note on the Push itself goes back to notes, and the panel shows it.
     act(() => push.tap('note'))
-    expect(screen.getByTestId('push-pads-notes').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('push-pads-notes').getAttribute('aria-checked')).toBe('true')
 
     // The field on the pads, from the block and from Session on the device.
     await click('push-pads-field')
     expect(connection.status().settings.pads).toBe('field')
-    expect(screen.getByTestId('push-pads-field').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('push-pads-field').getAttribute('aria-checked')).toBe('true')
     await click('push-pads-notes')
     act(() => push.tap('session'))
-    expect(screen.getByTestId('push-pads-field').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('push-pads-field').getAttribute('aria-checked')).toBe('true')
 
     // The performance on the pads, from Session pressed again and from the block: the display turns to its page.
     act(() => push.tap('session'))
-    expect(screen.getByTestId('push-pads-perform').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('push-pads-perform').getAttribute('aria-checked')).toBe('true')
     await click('push-pads-field')
     await click('push-pads-perform')
     expect(connection.status().settings).toMatchObject({ pads: 'perform', page: 'perform' })
-    expect(screen.getByTestId('push-pads-perform').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('push-pads-perform').getAttribute('aria-checked')).toBe('true')
   })
 
   it('says why there is no Push to connect', async () => {

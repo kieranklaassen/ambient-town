@@ -8,7 +8,7 @@
 // a page, and `entrypoints/` files are Vite entries.
 
 import { Fader, Knob } from '@kieranklaassen/live-mix/react'
-import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ShortcutAction } from '@/pages/live/keymap'
@@ -18,6 +18,9 @@ import {
   useLiveShortcuts,
   type LiveShortcutHandlers,
 } from '@/pages/live/use-live-shortcuts'
+import { Fader as ProFader } from '@/pro'
+
+import { drawn, pulls, sliderPart } from './pro-hand'
 
 const realParent = Object.getOwnPropertyDescriptor(window, 'parent')!
 
@@ -345,6 +348,60 @@ describe('Delete with the keys on a knob', () => {
     ;(document.activeElement as HTMLElement).blur()
     expect(resetFocusedControl()).toBe(false)
     expect(heard).not.toHaveBeenCalled()
+  })
+
+  it.each(['Delete', 'Backspace'])('%s is still the control’s after a drag of it, when the keyboard is back on the page', async (key) => {
+    const heard: string[] = []
+    listen({
+      onAction: (action) => {
+        heard.push(action)
+        if (action === 'control.reset') resetFocusedControl()
+      },
+      strokeSelected: true,
+    })
+    render(
+      <ProFader
+        label="Level"
+        value={-12}
+        min={-60}
+        max={6}
+        step={0.1}
+        usual={0}
+        taper="db"
+        data-testid="level"
+        onGrab={() => heard.push('start')}
+        onMove={() => {}}
+        onDone={(value) => heard.push(`level ${value}`)}
+        onRelease={() => heard.push('end')}
+      />,
+    )
+    await drawn()
+    const fader = screen.getByTestId('level')
+    const drags = async () => {
+      pulls(fader, { y: -40 })
+      act(() => sliderPart(fader).focus())
+      fireEvent.pointerUp(sliderPart(fader), { pointerId: 1, pointerType: 'mouse', isPrimary: true })
+      await drawn()
+      expect(document.activeElement).toBe(document.body)
+      heard.length = 0
+    }
+    await drags()
+    await act(async () => void press(document.body, { key, code: key }))
+    expect(heard).toEqual(['control.reset', 'start', 'level 0', 'end'])
+
+    // Any other key says that the hand has gone on, and so does a press anywhere: Delete is the stroke's again.
+    await drags()
+    press(document.body, { key: ' ', code: 'Space' })
+    press(document.body, { key, code: key })
+    expect(heard).toEqual(['transport.spaceStop', 'stroke.delete'])
+    await drags()
+    fireEvent.pointerDown(document.body)
+    press(document.body, { key, code: key })
+    expect(heard).toEqual(['stroke.delete'])
+    // On something else that has the keys it is about that, whatever a pointer let go of before.
+    await drags()
+    press(add('button'), { key, code: key })
+    expect(heard).toEqual(['stroke.delete'])
   })
 
   // The kit's own knob and fader, which may take the key themselves before the page hears it.

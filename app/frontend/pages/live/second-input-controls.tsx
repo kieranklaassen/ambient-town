@@ -1,7 +1,11 @@
-import { Choice, DeviceFrame, Dropdown, Fader, Group, Hint, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
+import { useRef } from 'react'
+
+import { Choice, DeviceFrame, Dropdown, Group, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
+import { Slider } from '@/pro'
 import { INPUT_MODE_LABELS, InputMeter, METER_FLOOR_DB } from './live-input-controls'
+import { useListFade } from './list-fade'
 import { SECOND_INPUT_GAIN_MAX, secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
 import type { SecondCapture } from './use-second-input'
@@ -81,6 +85,8 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       ? (capture.deviceLabel ?? 'Input')
       : (capture.error ?? capture.notice ?? 'Off')
   const trouble = capture.error !== null
+  const groups = useRef<HTMLDivElement>(null)
+  useListFade(groups)
 
   return (
     <DeviceFrame
@@ -99,7 +105,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       data-testid="device-second-input"
     >
       <div className="al-input al-input--second">
-        <div className="al-input__groups">
+        <div ref={groups} className="al-input__groups">
           <Group name="Input" className="al-input__source">
             <Dropdown
               label="Second input device"
@@ -131,6 +137,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 disabled: !enabled || (oneChannel && mode !== 'stereo' && mode !== 'mono'),
                 props: {
                   title: INPUT_MODE_LABELS[mode].title,
+                  'data-neutral': mode === 'stereo' ? '' : undefined,
                   'data-testid': `second-input-mode-${mode}`,
                   ...infoProps(
                     `Second input: ${INPUT_MODE_LABELS[mode].label}`,
@@ -145,7 +152,6 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 },
               }))}
             />
-            <Hint>{INPUT_MODE_LABELS[second.mode].title}</Hint>
             <p
               className="al-input__alert"
               data-tone={trouble ? 'danger' : capture.enabled ? 'plain' : undefined}
@@ -166,32 +172,30 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
             >
               {status}
             </p>
-          </Group>
-          <Group name="Level coming in" className="al-input__level">
             <InputMeter active={playing} readLevel={second.readLevel} naming={METER} />
+          </Group>
+          <Group name="In the mix" className="al-input__mix">
             <Row name="Level">
-              <Fader
+              <Slider
                 label="Level"
-                orientation="horizontal"
-                hideLabel
+                bare
                 value={second.gain}
                 min={0}
                 max={SECOND_INPUT_GAIN_MAX}
                 step={0.01}
-                defaultValue={1}
-                unit="ratio"
+                usual={1}
+                data-usual={second.gain === 1 ? '' : undefined}
                 disabled={!enabled}
-                info={
+                onMove={second.onGainChange}
+                data-testid="second-input-gain"
+                {...infoProps(
+                  'Level',
                   second.voiceOver
                     ? 'How loud the voice over is over the music: 1 is as it comes in. Nothing else turns it up or down but the master’s limiter. It is kept in this browser, not in the piece.'
-                    : 'How loud the second device is against the first, before the two meet: 1 is as it comes in. The channel’s own Level, on the first panel, is over both. It is kept in this browser, not in the piece.'
-                }
-                onChange={second.onGainChange}
-                data-testid="second-input-gain"
+                    : 'How loud the second device is against the first, before the two meet: 1 is as it comes in. The channel’s own Level, on the first panel, is over both. It is kept in this browser, not in the piece.',
+                )}
               />
             </Row>
-          </Group>
-          <Group name="Where it goes" className="al-input__goes">
             <div className="al-input__line">
               <Tick
                 on={second.voiceOver}
@@ -201,7 +205,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 data-testid="second-input-voice-over"
                 {...infoProps(
                   'Voice over',
-                  'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Monitor is on or not, its Level here is how loud it is, and it is in no take of the input: Record and Keep hear the first device only. Sing still listens to it. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
+                  'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Hear myself is on or not, its Level here is how loud it is, and it is in no take of the input: Record and Keep hear the first device only. Sing still listens to it. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
                 )}
               >
                 Voice over
@@ -219,11 +223,6 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 {second.voiceOver ? ROUTE_PAST_EFFECTS : ROUTE_THROUGH_CHANNEL}
               </span>
             </div>
-            <Hint>
-              {second.voiceOver
-                ? 'Past the effects and the reverb, heard with Monitor off, and in no take'
-                : 'Joins the first device ahead of the effects, and is in every take'}
-            </Hint>
           </Group>
         </div>
       </div>

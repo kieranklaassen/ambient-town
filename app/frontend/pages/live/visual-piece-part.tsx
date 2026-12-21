@@ -3,7 +3,7 @@
 
 import { useMemo, useRef, type DragEvent } from 'react'
 
-import { Dropdown, Fader, Hint, infoProps, infoText, Knob } from '@kieranklaassen/live-mix/react'
+import { Dropdown, infoProps, infoText, Knob } from '@kieranklaassen/live-mix/react'
 import {
   DEFAULT_GRAIN,
   isVisualKind,
@@ -21,7 +21,9 @@ import {
   visualStyle,
 } from '@kieranklaassen/live-mix/visuals'
 
-import { LOADED_ROW, useListKeys } from './browser-list'
+import { Slider } from '@/pro'
+
+import { CrossMark, EmptyList, rowReach, useListKeys } from './browser-list'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { usePickPrefs } from './use-pick-prefs'
 import type { VisualLooks } from './use-visual-looks'
@@ -52,7 +54,7 @@ interface VariationSwitchProps {
 /** The two variations of a style, side by side: the one that is on is lit. */
 function VariationSwitch({ names, value, onChange, info }: VariationSwitchProps) {
   return (
-    <div className="al-bar flex h-5 shrink-0 border-b border-al-line" role="group" aria-label="Variation">
+    <div className="al-vparts" role="group" aria-label="Variation">
       {names.map((name, index) => {
         const on = value === index
         return (
@@ -62,7 +64,7 @@ function VariationSwitch({ names, value, onChange, info }: VariationSwitchProps)
             aria-pressed={on}
             onClick={() => onChange(index === 1 ? 1 : 0)}
             title={name}
-            className={`al-cell min-w-0 flex-1 ${on ? 'al-cell--on' : ''} ${index === 1 ? 'border-r-0' : ''}`}
+            className={`al-cell ${on ? 'al-cell--on' : ''}`}
             data-testid={index === 1 ? 'visual-variation-b' : 'visual-variation-a'}
             {...infoProps(name, info(name, on))}
           >
@@ -116,8 +118,8 @@ function KnobRow({ control, visual, spec }: KnobRowProps) {
         data-testid={`visual-knob-${spec.id}`}
       />
       <span className="al-vknob__name">
-        <span className="truncate text-al-text">{spec.name}</span>
-        <span className="font-mono text-[9px] text-al-muted">{`${Math.round(knob.value * 100)} %`}</span>
+        <span className="truncate">{spec.name}</span>
+        <span className="al-vknob__at">{`${Math.round(knob.value * 100)} %`}</span>
       </span>
       <span className="al-vknob__by">
         <Dropdown
@@ -175,7 +177,7 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
   const target = selectedStrokeId === null ? null : strokeName(selectedStrokeId)
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-al-rule bg-al-panel"
+      className="al-vpicked"
       data-testid="visual-knobs"
       {...infoProps(
         'Selected visual',
@@ -184,7 +186,7 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
     >
       {!known && (
         <p
-          className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted"
+          className="al-head__line"
           data-testid="visual-unknown"
           {...infoProps(
             'Not in this version',
@@ -194,7 +196,7 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
           This version of the app cannot draw it. It is kept in the piece as it is.
         </p>
       )}
-      <div className="al-bar flex h-5 shrink-0 border-b border-al-line">
+      <div className="al-list-foot__own">
         {known && (
           <button
             type="button"
@@ -202,7 +204,7 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
             onClick={() => {
               if (selectedStrokeId !== null) control.link(visual.id, selectedStrokeId)
             }}
-            className="al-cell min-w-0 flex-1"
+            className="al-cell"
             data-testid="visual-link"
             {...infoProps(
               'Link',
@@ -211,42 +213,42 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
                 : `Links this visual to the stroke selected on the field${target === null ? '' : `, ${target}`}: it then shows while that stroke sounds, and moves and goes with it.`,
             )}
           >
-            <span className="truncate">Link</span>
+            Link
           </button>
         )}
         {known && visual.stroke !== null && (
           <button
             type="button"
             onClick={() => control.place(visual.id, {})}
-            className="al-cell min-w-0 flex-1"
+            className="al-cell"
             data-testid="visual-unlink"
             {...infoProps(
               'Unlink',
               'Lets go of its stroke and puts the visual in the Visuals section of the timeline, where it is drawn for a stretch of its own or for the whole piece.',
             )}
           >
-            <span className="truncate">Unlink</span>
+            Unlink
           </button>
         )}
         {known && visual.stroke === null && visual.beats !== null && (
           <button
             type="button"
             onClick={() => control.place(visual.id, { beat: 0, beats: null })}
-            className="al-cell min-w-0 flex-1"
+            className="al-cell"
             data-testid="visual-whole"
             {...infoProps('Whole piece', 'Draws this visual for the whole piece, from its start to its end, in place of the stretch it has now.')}
           >
-            <span className="truncate">Whole piece</span>
+            Whole piece
           </button>
         )}
         <button
           type="button"
           onClick={() => control.remove(visual.id)}
-          className="al-cell min-w-0 flex-1 border-r-0 hover:text-al-danger"
+          className="al-cell al-takes-away"
           data-testid="visual-remove"
           {...infoProps('Remove', 'Takes this visual out of the piece. The others keep their places and their knobs, and undo brings it back.')}
         >
-          <span className="truncate">Remove</span>
+          Remove
         </button>
       </div>
       {style && (
@@ -300,7 +302,7 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
         <div className="al-vknobs" role="group" aria-label="Knobs" data-testid="visual-knob-rows">
           <p className="al-vknobs__head" {...infoProps('Knobs', 'Each knob of this visual, and beside it what in the music moves it. The bar under what moves it is that thing now, and the arc on the knob is how far it is moved.')}>
             <span>Knobs</span>
-            <span>moved by</span>
+            <span>Moved by</span>
           </p>
           {specs.map((spec) => (
             <KnobRow key={spec.id} control={control} visual={visual} spec={spec} />
@@ -312,6 +314,8 @@ function SelectedVisual({ control, looks, visual, strokeName, selectedStrokeId }
 }
 
 interface PiecePartProps {
+  /** Turns to Styles. */
+  onStyles: () => void
   control: VisualsControl
   looks: VisualLooks
   strokeName: (strokeId: string) => string | null
@@ -321,7 +325,7 @@ interface PiecePartProps {
 }
 
 /** The piece's own visuals: what lies over all of them, the list, and the selected one under it. */
-export default function PiecePart({ control, looks, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: PiecePartProps) {
+export default function PiecePart({ onStyles, control, looks, strokeName, selectedStrokeId, beatsPerBar, onDragChange }: PiecePartProps) {
   const { set } = control
   const list = useRef<HTMLDivElement>(null)
   const selected = visualById(set, control.selectedId)
@@ -344,13 +348,12 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
   return (
     <>
       <div className="al-vtone">
-        <label className="flex min-w-0 flex-1 items-center gap-1.5">
-          <Hint>Palette</Hint>
+        <label>
+          <span>Palette</span>
           <Dropdown
             label="Palette"
             value={set.palette}
             onChange={(event) => control.setPalette(event.target.value)}
-            className="min-w-0 flex-1"
             data-testid="visual-palette"
             {...infoProps(
               'Palette',
@@ -364,28 +367,21 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
             ))}
           </Dropdown>
         </label>
-        <span className="flex w-[42%] shrink-0 items-center gap-1.5">
-          <Hint>Grain</Hint>
-          <span className="min-w-0 flex-1">
-            <Fader
-              label="Grain"
-              value={percentOf(set.grain)}
-              defaultValue={percentOf(DEFAULT_GRAIN)}
-              min={0}
-              max={100}
-              unit="%"
-              orientation="horizontal"
-              wheel={false}
-              hideLabel
-              hideValue
-              info="Film grain over the whole picture, whatever the visuals draw: at nothing the picture is clean."
-              onChangeStart={() => control.beginGesture()}
-              onChange={(value) => control.setGrain(value / 100)}
-              onChangeEnd={() => control.endGesture()}
-              data-testid="visual-grain"
-            />
-          </span>
-        </span>
+        <Slider
+          label="Grain"
+          value={percentOf(set.grain)}
+          usual={percentOf(DEFAULT_GRAIN)}
+          min={0}
+          max={100}
+          step={1}
+          unit="%"
+          onGrab={() => control.beginGesture()}
+          onMove={(value) => control.setGrain(value / 100)}
+          onRelease={() => control.endGesture()}
+          data-usual={percentOf(set.grain) === percentOf(DEFAULT_GRAIN) ? '' : undefined}
+          data-testid="visual-grain"
+          {...infoProps('Grain', 'Film grain over the whole picture, whatever the visuals draw: at nothing the picture is clean.')}
+        />
       </div>
       <MusicNow set={set} live={control.live} labelOf={(id) => visualLabel(visualById(set, id)!)} />
       <div
@@ -393,7 +389,8 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
         {...listKeys.props}
         onKeyDown={keysButSpace(listKeys.props.onKeyDown)}
         aria-label="The visuals of the piece: up and down select"
-        className={`al-list relative min-h-10 overflow-y-auto bg-al-sunken ${selected ? 'max-h-[40%] shrink-0' : 'flex-1'}`}
+        className="al-list"
+        data-shares={selected ? '' : undefined}
         data-testid="visual-list"
         {...infoProps(
           'Visuals of the piece',
@@ -401,16 +398,13 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
         )}
       >
         {set.list.length === 0 ? (
-          <p
-            className="px-1.5 py-1 text-[10px] leading-4 text-al-muted"
-            data-testid="visual-none"
-            {...infoProps(
-              'No visuals',
-              'This piece has no visuals yet. Styles lists every style there is: pick one to see it alone, then add it, or drag its row onto the timeline.',
-            )}
-          >
-            No visuals yet. Press Styles, pick one and add it, or drag it onto the timeline.
-          </p>
+          <EmptyList
+            testId="visual-none"
+            says="No visuals yet. Pick a style and add it, or drag it onto the timeline."
+            way={{ does: 'Show the styles', info: 'Turns to Styles, which lists every style there is, each with a still of its picture.', act: onStyles }}
+            title="No visuals"
+            info="This piece has no visuals yet. Styles lists every style there is: pick one to see it alone, then add it, or drag its row onto the timeline."
+          />
         ) : (
           <ul role="list">
             {set.list.map((visual, index) => {
@@ -419,16 +413,17 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
               const where = visualWhere(visual, strokeName, beatsPerBar)
               const worn = wornBy(visual)
               return (
-                <li key={visual.id} aria-current={on ? 'true' : undefined} className="group al-layer">
+                <li key={visual.id} aria-current={on ? 'true' : undefined} className={`al-row al-layer ${on ? 'al-row--chosen' : ''}`}>
                   <button
                     type="button"
+                    tabIndex={-1}
                     draggable
                     onDragStart={(event) => drag(visual, event)}
                     onDragEnd={() => onDragChange?.(null)}
                     onClick={() => control.select(on ? null : visual.id)}
                     aria-pressed={on}
                     aria-label={`${index + 1} ${label}, ${where}`}
-                    className={`al-layer__press ${on ? LOADED_ROW : 'hover:bg-al-raised'}`}
+                    className="al-layer__press"
                     data-testid="visual-row"
                     data-row-key={visual.id}
                     {...infoProps(
@@ -445,25 +440,28 @@ export default function PiecePart({ control, looks, strokeName, selectedStrokeId
                       <VisualStill kind={visual.kind} variation={visual.variation} worn={worn.look} preset={worn.preset} />
                     </span>
                     <span className="al-layer__words">
-                      <span className="flex min-w-0 items-baseline gap-1">
-                        <span className="shrink-0 font-mono text-[9px] text-al-dim">{index + 1}</span>
-                        <span className="al-list__name truncate">{label}</span>
+                      <span className="al-row__line">
+                        <span className="al-layer__at">{index + 1}</span>
+                        <span className="al-row__name al-list__name">{label}</span>
                       </span>
-                      <span className={`truncate text-[9px] ${on ? 'text-al-muted' : 'text-al-dim'}`}>{where}</span>
+                      <span className="al-layer__at truncate">{where}</span>
                       <LiveBar read={() => control.live.shows(visual)} className="al-live--on" />
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => control.remove(visual.id)}
-                    aria-label={`Remove ${label}`}
-                    title="Take it out of the piece"
-                    className="al-cell al-on-hover w-5 shrink-0 border-l border-r-0 px-0 hover:text-al-danger"
-                    data-testid="visual-row-remove"
-                    {...infoProps('Remove', `Takes ${label} out of the piece. Undo brings it back.`)}
-                  >
-                    ×
-                  </button>
+                  <span className="al-row__cells">
+                    <button
+                      type="button"
+                      tabIndex={rowReach(on)}
+                      onClick={() => control.remove(visual.id)}
+                      aria-label={`Remove ${label}`}
+                      title="Take it out of the piece"
+                      className="al-cell al-row__takes-away"
+                      data-testid="visual-row-remove"
+                      {...infoProps('Remove', `Takes ${label} out of the piece. Undo brings it back.`)}
+                    >
+                      <CrossMark />
+                    </button>
+                  </span>
                 </li>
               )
             })}

@@ -25,7 +25,8 @@ import {
 import { createPortal } from 'react-dom'
 
 import type { Device, Score } from '@kieranklaassen/live-mix'
-import { Fader, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import type { ProSlider } from '@kieranklaassen/live-mix/pro-ui'
+import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import {
   KNOB_LFO_DEFAULT,
@@ -38,6 +39,7 @@ import {
   formatKnobLfoRate,
   knobLfoBlock,
   knobLfoOf,
+  readKnobLfoRate,
   removeKnobLfoOp,
   setKnobLfoOp,
   type KnobLfo,
@@ -45,10 +47,29 @@ import {
 } from '@/audio/knob-lfo'
 import type { LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
+import { Slider } from '@/pro'
 
 import ContextMenu, { MenuItem, MenuNote, type MenuAt } from './context-menu'
 import { keysLine } from './info-keys'
 import { Keycap, pickerPlace, tabStops, type PickerPlace } from './picker'
+import { resetFocusedControl } from './use-live-shortcuts'
+
+/**
+ * The rate's slider reads a typed figure as this page writes it: `8 s` is one cycle in eight seconds. A figure
+ * says less than the rate it stands for, so one that was opened and left as it stood is none: NaN changes nothing.
+ */
+function readsRates(slider: ProSlider | null) {
+  if (slider) slider.parse = (text) => (text.trim() === formatKnobLfoRate(slider.value) ? NaN : readKnobLfoRate(text, slider.value))
+}
+
+/** The depth's slider reads a typed figure with the sign it is written with too: `±65%` is 65. */
+function readsDepths(slider: ProSlider | null) {
+  if (!slider) return
+  const { parse } = Object.getPrototypeOf(slider) as ProSlider
+  slider.parse = (text) => parse.call(slider, text.replace('±', ''))
+}
+
+const depthText = (percent: number) => formatKnobLfoDepth(percent / 100)
 
 /** The names the panel's cells wear: a cell is narrow, and the info view says the rest. */
 const SHAPE_CELLS: Readonly<Record<KnobLfoShape, string>> = {
@@ -61,9 +82,8 @@ const SHAPE_CELLS: Readonly<Record<KnobLfoShape, string>> = {
   drift: 'Drift',
 }
 
-const PANEL_WIDTH = 260
-/** The head, the shapes, the rate, the depth and Remove, and the rule along the top. */
-const PANEL_HEIGHT = 5 * 20 + 1
+const PANEL_WIDTH = 300
+export const PANEL_HEIGHT = 36 + 32 + 3 * 28 + 8
 
 /** A knob of an effect of the chain, as a right-click found it. */
 export interface KnobSpot {
@@ -261,10 +281,11 @@ export function OtherKnobMenu() {
     const onContextMenu = (event: MouseEvent) => {
       // Answered already: a chain of effects opened its own menu, or an open menu took the press.
       if (event.defaultPrevented || !(event.target instanceof Element)) return
-      const knob = event.target.closest<HTMLElement>('.lm-knob')
+      // Pro UI's knob keeps its parts to itself: what is pressed in it is seen as a press on the whole.
+      const knob = event.target.closest<HTMLElement>('.lm-knob, pro-knob')
       if (!knob) return
       event.preventDefault()
-      const name = knob.querySelector('[role="slider"]')?.getAttribute('aria-label') || 'This knob'
+      const name = (knob.shadowRoot ?? knob).querySelector('[role="slider"]')?.getAttribute('aria-label') || 'This knob'
       setMenu({ ...menuAt(event, knob), name })
     }
     document.addEventListener('contextmenu', onContextMenu)
@@ -298,6 +319,8 @@ function KnobLfoPanel({
   const name = knobName(live, spot)
   /** Counts the drags of the two faders, so each is an undo step of its own. */
   const drags = useRef(0)
+  /** The depth a hand on its slider found. It may lie between two of the percents the slider shows. */
+  const found = useRef(lfo?.depth ?? 0)
 
   // The LFO went (undone, or its effect was taken out): there is nothing left to set.
   const gone = lfo === null
@@ -377,12 +400,21 @@ function KnobLfoPanel({
       return
     }
     if (event.key === 'Tab') {
-      // Tab goes round the panel and does not leave it.
+      // Tab goes round the panel and does not leave it: past either end it comes in at the other. Between them it is the
+      // browser's, which knows the stops inside a slider.
       const stops = tabStops(panel)
-      if (stops.length === 0) return
+      const [first, last] = [stops[0], stops[stops.length - 1]]
+      const [from, to] = event.shiftKey ? [first, last] : [last, first]
+      const active = document.activeElement
+      if (!to || (active !== from && !(event.shiftKey && active === panel))) return
       event.preventDefault()
-      const at = stops.indexOf(document.activeElement as HTMLElement)
-      stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus()
+      to.focus()
+      return
+    }
+    // A drag of a slider leaves the keys with the panel, and Delete is still about that slider.
+    if ((event.key === 'Delete' || event.key === 'Backspace') && event.target === panel) {
+      event.preventDefault()
+      resetFocusedControl()
       return
     }
     // Left and Right step through the shapes while one of them has the keys.
@@ -407,8 +439,10 @@ function KnobLfoPanel({
       live.arbiter.apply(op, { label: 'Change LFO', gesture: `knob-lfo:${id}:${spot.param}:${drag}#${drags.current}` })
     }
   }
+  const percent = Math.round(lfo.depth * 100)
   const dragStart = () => {
     drags.current += 1
+    found.current = lfo.depth
   }
   const dragEnd = () => live.arbiter.endGesture()
 
@@ -422,6 +456,14 @@ function KnobLfoPanel({
       style={{ left: place.left, top: place.top, width: place.width, height: place.height }}
       onKeyDown={handleKeyDown}
       onKeyUp={(event) => event.stopPropagation()}
+      onBlur={(event) => {
+        // A slider gives the keyboard up when a drag of it ends. Here it goes to the panel, whose keys are Escape and Tab.
+        const panel = event.currentTarget
+        if (event.relatedTarget !== null) return
+        setTimeout(() => {
+          if (panel.isConnected && document.activeElement === document.body) panel.focus()
+        })
+      }}
       data-testid="knob-lfo-panel"
       {...infoProps(
         'LFO',
@@ -463,51 +505,52 @@ function KnobLfoPanel({
         <span aria-hidden="true" className="al-lfo__name">
           Rate
         </span>
-        <Fader
+        <Slider
+          ref={readsRates}
           label="LFO rate"
-          orientation="horizontal"
-          hideLabel
-          hideValue
+          bare
           value={lfo.rateHz}
-          defaultValue={KNOB_LFO_DEFAULT.rateHz}
+          usual={KNOB_LFO_DEFAULT.rateHz}
           min={KNOB_LFO_RATE.min}
           max={KNOB_LFO_RATE.max}
+          step={0.001}
           taper="log"
           format={formatKnobLfoRate}
-          info="How fast the LFO goes round: from one cycle in 100 seconds to 20 a second. It runs on the clock, not on the tempo, so it drifts against the piece."
-          onChange={(rateHz) => change({ rateHz }, 'rate')}
-          onChangeStart={dragStart}
-          onChangeEnd={dragEnd}
+          onGrab={dragStart}
+          onMove={(rateHz) => change({ rateHz }, 'rate')}
+          onRelease={dragEnd}
           data-testid="knob-lfo-rate"
+          {...infoProps(
+            'LFO rate',
+            'How fast the LFO goes round: from one cycle in 100 seconds to 20 a second. It runs on the clock, not on the tempo, so it drifts against the piece. Drag it, or click the figure and type one: seconds for a cycle, or how many a second with Hz behind it.',
+          )}
         />
-        <span className="al-lfo__value" data-testid="knob-lfo-rate-value">
-          {formatKnobLfoRate(lfo.rateHz)}
-        </span>
       </div>
       <div className="al-lfo__row">
         <span aria-hidden="true" className="al-lfo__name">
           Depth
         </span>
-        <Fader
+        <Slider
+          ref={readsDepths}
           label="LFO depth"
-          orientation="horizontal"
-          hideLabel
-          hideValue
-          value={lfo.depth}
-          defaultValue={KNOB_LFO_DEFAULT.depth}
+          bare
+          value={percent}
+          usual={KNOB_LFO_DEFAULT.depth * 100}
           min={0}
-          max={1}
-          step={0.01}
-          format={formatKnobLfoDepth}
-          info="How far the value swings each way from where the knob is set, as a share of the knob's whole travel. It stops at the knob's ends."
-          onChange={(depth) => change({ depth }, 'depth')}
-          onChangeStart={dragStart}
-          onChangeEnd={dragEnd}
+          max={100}
+          step={1}
+          whole
+          format={depthText}
+          onGrab={dragStart}
+          // Back where the hand took it, it is the depth that was there.
+          onMove={(to) => change({ depth: to === Math.round(found.current * 100) ? found.current : to / 100 }, 'depth')}
+          onRelease={dragEnd}
           data-testid="knob-lfo-depth"
+          {...infoProps(
+            'LFO depth',
+            "How far the value swings each way from where the knob is set, as a share of the knob's whole travel. It stops at the knob's ends. Drag it, or click the figure and type one.",
+          )}
         />
-        <span className="al-lfo__value" data-testid="knob-lfo-depth-value">
-          {formatKnobLfoDepth(lfo.depth)}
-        </span>
       </div>
       <button
         type="button"

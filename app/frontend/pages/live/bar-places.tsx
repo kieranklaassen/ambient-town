@@ -1,61 +1,74 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, CSSProperties, ReactNode } from 'react'
 
-import { infoProps, type MeterSource, type PlaceItem, Places } from '@kieranklaassen/live-mix/react'
+import { infoProps, type MeterSource, SoundIcon } from '@kieranklaassen/live-mix/react'
 
-
+import { KeysIcon, MicIcon, SpeakerIcon } from './channel-signs'
 import { RECORD_MODES, type RecordModeId } from './record-modes'
 import { Level } from './signal-flow'
 
-/** The four places of the bottom bar: the Mix, and the three chains a person plays into. */
-export type BarPlace = 'mix' | 'sound' | 'instrument' | 'input'
+/**
+ * The tabs of the bottom bar: the Mix and the three chains a person plays into are always there; the
+ * Master's chain and the plug-ins have a tab only while they show.
+ */
+export type BarPlace = 'mix' | 'sound' | 'instrument' | 'input' | 'master' | 'plugins'
 
-const ICON = {
-  width: 14,
-  height: 14,
-  viewBox: '0 0 14 14',
-  fill: 'none',
-  stroke: 'currentColor',
-  strokeWidth: 1.2,
-  strokeLinecap: 'round',
-  strokeLinejoin: 'round',
-  'aria-hidden': true,
-} as const
-
-const ICONS: Record<BarPlace, ReactNode> = {
-  mix: <path d="M3 1.5V12.5M7 1.5V12.5M11 1.5V12.5M1.5 8H4.5V10H1.5ZM5.5 4H8.5V6H5.5ZM9.5 6.5H12.5V8.5H9.5Z" />,
-  sound: <path d="M1 7C2 3.5 3.2 3.5 4.2 7S6.4 10.5 7.4 7 9.6 3.5 10.6 7 12 9 13 8" />,
-  instrument: <path d="M1.5 3.5H12.5V10.5H1.5ZM5 3.5V10.5M9 3.5V10.5" />,
-  input: <path d="M5.5 1.5H8.5V7.5H5.5ZM3 6V7C3 8.7 4.3 10 6 10H8C9.7 10 11 8.7 11 7V6M7 10V12.5" />,
-}
-
-const PLACES: readonly { id: BarPlace; name: string; title: string }[] = [
+const PLACES: readonly {
+  id: BarPlace
+  name: string
+  title: string
+  hue?: string
+  /** It has a tab only while it shows. */
+  passing?: true
+}[] = [
   { id: 'mix', name: 'Mix', title: 'The Mix: every channel as a strip' },
   { id: 'sound', name: 'Sound', title: 'The chain of the sound in hand' },
-  { id: 'instrument', name: 'Keys', title: 'The chain of the Keys' },
-  { id: 'input', name: 'Mic', title: 'The chain of the live input' },
+  { id: 'instrument', name: 'Keys', title: 'The chain of the Keys', hue: 'var(--al-ch-keys)' },
+  { id: 'input', name: 'Mic', title: 'The chain of the live input', hue: 'var(--al-ch-mic)' },
+  { id: 'master', name: 'Master', title: 'The chain of the Master', hue: 'var(--al-ch-master)', passing: true },
+  { id: 'plugins', name: 'Plug-ins', title: 'The plug-ins the desktop app found', passing: true },
 ]
+
+/** The places that have a level of their own. */
+type Leveled = Exclude<BarPlace, 'mix' | 'plugins'>
+
+type SoundKind = ComponentProps<typeof SoundIcon>['kind']
+
+/** Whose tab it is, by the sign its strip has in the Mix. A painted sound has that of its kind. */
+const SIGNS: Record<Exclude<Leveled, 'sound'>, ReactNode> = {
+  instrument: <KeysIcon />,
+  input: <MicIcon />,
+  master: <SpeakerIcon />,
+}
 
 const INFO: Record<BarPlace, { title: string; text: string }> = {
   mix: {
     title: 'Mix',
-    text: 'One of the four places of the bottom bar, always here at its left edge: every channel as a mixer strip, with its level, pan, mute and solo. The place you are in is lit. The bar is as tall in the Mix as in a chain.',
+    text: 'The first tab of the bottom bar: every channel as a mixer strip, side by side, with its level, pan, mute and solo. Beside the word is how many painted sounds play through it. Sounds merged into one channel share a strip, so there can be fewer strips than sounds; the keys, the mic and the Master are always there and are not counted.',
   },
   sound: {
     title: 'Sound chain',
-    text: 'One of the four places of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it runs through the effects there. Its name is under the word, and the thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects there, after its own level. The sound is named beside the word. Before it are the sign and the colour of its strip in the Mix, with a thin meter that rises while it is heard.',
   },
   instrument: {
     title: 'Keys chain',
-    text: 'One of the four places of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named under the word, and the thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named beside the word. Before it are the sign and the colour of their strip in the Mix, with a thin meter that rises while they are heard.',
   },
   input: {
     title: 'Mic chain',
-    text: 'One of the four places of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Under the word is whether it is on, or which way of Record is at work, with a lamp at the corner: a moment held by a pedal is said here when Record is put away. The thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. Before it are the sign and the colour of its strip in the Mix, with a thin meter that rises while the input is heard.',
+  },
+  master: {
+    title: 'Master chain',
+    text: 'The chain of the Master: every channel added together, through the reverb, on the way to the speakers. It has a tab while it shows; the arrow of the Master\'s strip in the Mix opens it.',
+  },
+  plugins: {
+    title: 'Plug-ins',
+    text: 'The VST3 and Audio Unit plug-ins the desktop app found, which the instrument list and every Add effect list offer. They have a tab while they show; Plug-ins at the end of the Mix\'s row opens them.',
   },
 }
 
 /**
- * What stands under Mic: whether the input is on, unless a way of Record is at work, which is
+ * What stands beside Mic: whether the input is on, unless a way of Record is at work, which is
  * said in its place. A moment can be held by a pedal with the Record panel put away, and nothing
  * else on the page would say so.
  */
@@ -66,74 +79,84 @@ export function inputPlaceNote(on: boolean, atWork: readonly RecordModeId[]): st
   return `${RECORD_MODES.find((one) => one.id === atWork[0])?.label} at work`
 }
 
-/** The note of a way at work with its last words set apart, which a place too narrow for all of it leaves off: "Sing", "2 ways". */
+/** The note of a way at work with its last words set apart, which a row too narrow for all of it leaves off: "Sing", "2 ways". */
 function atWorkNote(note: string): ReactNode {
   const rest = ' at work'
   if (!note.endsWith(rest)) return note
   return (
     <>
       {note.slice(0, -rest.length)}
-      <span className="al-places__rest">{rest}</span>
+      <span className="al-bar-tab__rest">{rest}</span>
     </>
   )
 }
 
-/**
- * Where the bottom bar is, and the way to the other three places, at its left edge in every view:
- * a column of four where the bar has a side, a row of four across its first row where it is narrow.
- */
+/** Where the bottom bar is, and the way to its other places: a row of tabs over it in every view, and all that is left of it folded. */
 export default function BarPlaces({
   here,
+  folded = false,
   notes,
   levels,
   atWork = false,
-  sound,
+  sound = null,
   onShow,
-  across = false,
 }: {
-  /** The place that shows; null in the chain of the Master or among the plug-ins, which are neither. */
-  here: BarPlace | null
-  /** What stands under each word: how many sounds, which sound, which instrument, whether the input is on. */
-  notes: Record<BarPlace, string>
-  /** What each of the three chains sends on; the Mix has no level of its own. */
-  levels: Record<Exclude<BarPlace, 'mix'>, MeterSource | null>
-  /** A way of Record is at work: the note under Mic says which, and is lit. */
+  /** The place the bar is in. */
+  here: BarPlace
+  /** The bar is folded to this row: it opens at `here`, and no place shows, so no tab is underlined. */
+  folded?: boolean
+  /** What stands beside each word: how many sounds, which sound, which instrument, whether the input is on, how many plug-ins. */
+  notes: Record<Exclude<BarPlace, 'master'>, string>
+  /** What each channel sends on; the Mix has no level of its own. */
+  levels: Record<Leveled, MeterSource | null>
+  /** A way of Record is at work: the note beside Mic says which, and is lit. */
   atWork?: boolean
-  /** The sound in hand by its whole name, for the Sound place's title: the note under the word cuts a long one. */
-  sound?: string | null
+  /** The sound in hand by its whole name, for the title of its tab (the note cuts a long one), its colour and its kind. */
+  sound?: { name: string; hue: string | null; kind?: SoundKind | null } | null
   onShow: (place: BarPlace) => void
-  /** Across the bar's first row, where it is narrow: the words alone. */
-  across?: boolean
 }) {
-  const items: PlaceItem<BarPlace>[] = PLACES.map(({ id, name, title }) => ({
-    id,
-    name,
-    note: (
-      <span className="al-places__note" data-testid={`bar-place-${id}-note`} data-at-work={(id === 'input' && atWork) || undefined}>
-        {id === 'input' && atWork ? atWorkNote(notes[id]) : notes[id]}
-      </span>
-    ),
-    icon: <svg {...ICON}>{ICONS[id]}</svg>,
-    level: id === 'mix' ? undefined : <Level source={levels[id]} label={`${name} level`} />,
-    props: {
-      // Where the note is not shown only the lamp says a way of Record is at work: the title says which.
-      title: id === 'sound' && sound ? `${title}: ${sound}` : id === 'input' && atWork ? `${title}: ${notes.input}` : title,
-      // The Mix view is labelled by its place, and the place keeps the name its way back had: tests and tools press it by this.
-      id: id === 'mix' ? 'strip-view-mix' : undefined,
-      'data-testid': id === 'mix' ? 'strip-view-mix' : `bar-place-${id}`,
-      'data-at-work': (id === 'input' && atWork) || undefined,
-      ...infoProps(INFO[id].title, INFO[id].text),
-    },
-  }))
   return (
-    <Places
-      items={items}
-      value={here}
-      onChange={onShow}
-      label="Places of the bottom bar"
-      across={across}
-      className="al-places"
-      data-testid="bar-places"
-    />
+    <nav className="al-bar-tabs__places" aria-label="Places of the bottom bar" data-testid="bar-places">
+      {PLACES.filter(({ id, passing }) => !passing || id === here).map(({ id, name, title, passing, hue: own }) => {
+        const hue = id === 'sound' ? (sound?.hue ?? undefined) : own
+        const note = id === 'master' ? null : notes[id]
+        const working = id === 'input' && atWork
+        const on = here === id && !folded
+        return (
+          <button
+            key={id}
+            type="button"
+            id={id === 'mix' ? 'strip-view-mix' : undefined}
+            aria-pressed={on}
+            // Where the note is not shown only its colour says a way of Record is at work: the title says which.
+            title={id === 'sound' && sound ? `${title}: ${sound.name}` : working ? `${title}: ${notes.input}` : title}
+            onClick={() => onShow(id)}
+            className={`al-tab al-bar-tab ${on ? 'al-tab--on' : ''}`}
+            style={hue ? ({ '--al-tab-hue': hue } as CSSProperties) : undefined}
+            data-testid={id === 'mix' ? 'strip-view-mix' : `bar-place-${id}`}
+            data-at-work={working || undefined}
+            // The list of channels beside the tabs names such a place too: a row too narrow for both leaves this out.
+            data-passing={passing}
+            {...infoProps(INFO[id].title, INFO[id].text)}
+          >
+            {/* Before the word: between the word and its note a meter reads as a line that parts them. */}
+            {id !== 'mix' && id !== 'plugins' && (
+              <>
+                <Level source={levels[id]} label={`${name} level`} />
+                <span className="al-bar-tab__sign" aria-hidden="true">
+                  {id === 'sound' ? sound?.kind ? <SoundIcon kind={sound.kind} /> : <i /> : SIGNS[id]}
+                </span>
+              </>
+            )}
+            <span className="al-bar-tab__name">{name}</span>
+            {note && (
+              <span className="al-bar-tab__note" data-testid={`bar-place-${id}-note`} data-at-work={working || undefined}>
+                {working ? atWorkNote(note) : note}
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </nav>
   )
 }

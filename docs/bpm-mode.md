@@ -17,10 +17,13 @@ BPM based shows them and lets them be something other than four four.
   the piece is read. With BPM chosen the section also has the tempo, the
   signature, the grid (its step, **Triplets**, **Snap**), **Tap** and
   **Click**.
-- **The status bar**, in a BPM based piece only, has one group before undo
-  and redo: **Tap**, the tempo (`120 bpm`, typed or dragged), the signature
+- **The status bar**, in a BPM based piece only, has one group more, right
+  after the hint: **Tap**, the tempo (`120 bpm`, typed or dragged), the signature
   (`4/4`), **Grid** (`1/4`, a menu) and **Click**. A time based piece's
-  status bar is as it was.
+  status bar is as it was. The group takes the room of the computer
+  keyboard's switch, **Key Map**, **MIDI Map** and **CPU**, so in a window
+  under 960 px those four are in the top bar, behind its **More**, and
+  everything else of the status bar stays in view and under the pointer.
 - **A small screen** (a phone) has no status bar. There the same group is
   in the top bar's menu, after Link and the zoom and before Key: on a row
   of its own on a narrow phone, on Link's row where there is room. Undo,
@@ -43,8 +46,10 @@ BPM based shows them and lets them be something other than four four.
   has room (counts, bars, then bars in twos and fours). What strokes land on
   is still the step that was set.
 
-The tempo and the signature are not in the top bar because it is full: it
-already gives up its words to stay on one row. The status bar had the room.
+The tempo and the signature are not in the top bar because it is full: in a
+window under some 1,720 px part of it is already behind its **More**. The
+status bar has the room, in a narrow window once the mapping modes and the
+load have left it.
 
 ## The signature
 

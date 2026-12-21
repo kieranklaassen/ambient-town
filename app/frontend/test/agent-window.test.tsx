@@ -7,6 +7,10 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { findInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,6 +21,7 @@ import { AGENT_TOOLS, TOOL_AREAS } from '@/agent/tools'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import AgentWindow, {
   AGENT_WINDOW_PLACE_KEY,
+  failedWords,
   missingKeyWords,
   ownKeyWords,
   progressWords,
@@ -78,6 +83,13 @@ function ownKey(overrides: Partial<AccountKey> = {}) {
 
 const input = () => screen.getByTestId('agent-input') as HTMLTextAreaElement
 
+/** How an agent outside the page gets here, read with what it can do opened. */
+function waysIn(): string | null {
+  const what = screen.getAllByTestId('agent-group').find((group) => group.textContent?.startsWith('What it can do'))!
+  if (what.getAttribute('aria-expanded') !== 'true') fireEvent.click(what)
+  return screen.getByTestId('agent-outside-way').textContent
+}
+
 const type = (text: string) => fireEvent.change(input(), { target: { value: text } })
 
 function activity(overrides: Partial<ToolActivity> = {}): ToolActivity {
@@ -125,9 +137,10 @@ describe('AgentWindow', () => {
     expect(note.textContent).toContain('The chat needs the full app and a model key, and this build runs without them.')
     expect(note.textContent).toContain('An agent outside this page')
     expect(screen.getByTestId('agent-status').textContent).toBe('not available')
-    expect(note.textContent).toContain('WebMCP')
-    expect(note.textContent).toContain('window.ambientLive')
     expect(note.textContent).not.toContain('ANTHROPIC_API_KEY')
+    // The two ways in stand with what can be done through them, for whoever opens that.
+    expect(note.textContent).not.toContain('window.ambientLive')
+    expect(waysIn()).toBe('A browser’s own assistant reaches them through WebMCP, and a script through window.ambientLive.')
 
     expect(screen.queryByTestId('agent-model')).toBeNull()
     expect(screen.queryByTestId('agent-suggestions')).toBeNull()
@@ -144,7 +157,7 @@ describe('AgentWindow', () => {
     expect(note.textContent).toContain('The agent has no API key yet.')
     expect(note.textContent).toContain('ANTHROPIC_API_KEY')
     expect(note.textContent).toContain('(the model is claude-test)')
-    expect(note.textContent).toContain('window.ambientLive')
+    expect(waysIn()).toContain('window.ambientLive')
     expect(screen.getByTestId('agent-model').textContent).toBe('claude-test')
     expect(screen.queryByTestId('agent-suggestions')).toBeNull()
     expect(input().disabled).toBe(true)
@@ -165,7 +178,7 @@ describe('AgentWindow', () => {
     // The server's own way is still said, after the field, and so is what works from outside.
     expect(container.textContent).toContain('Whoever runs the server can give it a key instead: ANTHROPIC_API_KEY')
     expect(container.textContent).toContain('(the model is claude-test)')
-    expect(container.textContent).toContain('window.ambientLive')
+    expect(waysIn()).toContain('window.ambientLive')
     expect(screen.queryByTestId('agent-own-key-note')).toBeNull()
 
     const field = screen.getByTestId('agent-own-key') as HTMLInputElement
@@ -238,7 +251,7 @@ describe('AgentWindow', () => {
     expect(words.at(-1)).toContain('Being signed in to Claude Code does not count.')
     // There is no server here whose environment could be set.
     expect(note.textContent).not.toContain('restart')
-    expect(note.textContent).toContain('window.ambientLive')
+    expect(waysIn()).toContain('window.ambientLive')
     expect(note.getAttribute('data-lm-info')).toContain('Agent key in Settings')
     expect(input().disabled).toBe(true)
     fireEvent.submit(input().closest('form')!)
@@ -298,19 +311,21 @@ describe('AgentWindow', () => {
     show({ server: null })
     const [works, ...others] = screen.getAllByTestId('agent-group')
     expect(others).toHaveLength(0)
-    expect(works.textContent).toBe(`Works from outside${AGENT_TOOLS.length}`)
+    expect(works.textContent).toBe(`What it can do${AGENT_TOOLS.length}`)
 
+    // A list to look something up in: shut until its head is pressed.
+    expect(works.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByTestId('agent-outside-area')).toBeNull()
+    fireEvent.click(works)
     const areas = screen.getAllByTestId('agent-outside-area')
     expect(areas.map((row) => row.firstElementChild!.textContent)).toEqual(TOOL_AREAS.map((area) => area.label))
     expect(areas.reduce((count, row) => count + Number(row.lastElementChild!.textContent), 0)).toBe(AGENT_TOOLS.length)
     expect(areas[1].title).toContain('undo')
 
-    // The head folds its list away and brings it back.
+    // The head folds its list away again.
     fireEvent.click(works)
     expect(works.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByTestId('agent-outside-area')).toBeNull()
-    fireEvent.click(works)
-    expect(screen.getAllByTestId('agent-outside-area')).toHaveLength(TOOL_AREAS.length)
   })
 
   it('still shows what outside agents did when the window itself cannot talk', () => {
@@ -322,11 +337,60 @@ describe('AgentWindow', () => {
       ],
     })
     expect(screen.getByTestId('agent-unavailable')).toBeTruthy()
-    expect(screen.getAllByTestId('agent-group')[1].textContent).toBe('From outside2')
+    expect(screen.getAllByTestId('agent-group')[1].textContent).toBe('Done from outside2')
     const rows = screen.getAllByTestId('agent-tool-row')
     expect(rows).toHaveLength(2)
-    // With no conversation to sit under, a step starts at the pane's edge.
-    expect(rows[0].querySelector('button')!.className).toContain('pl-1.5')
+    // A step looks and opens as it does in a conversation.
+    fireEvent.click(rows[0].querySelector('button')!)
+    expect(rows[0].querySelector('pre')).toBeTruthy()
+  })
+
+  it('shows the last few of many steps that follow one another, and keeps the ones before them behind a line', () => {
+    const step = (id: number, ok = true): TranscriptEntry => ({
+      id,
+      kind: 'tool',
+      activity: activity({ id, outcome: ok ? { ok: true, result: {} } : { ok: false, error: 'No such sound.' } }),
+    })
+    const { container } = show({ entries: [step(1), step(2, false), step(3), step(4), step(5), step(6), step(7)] })
+    const shown = () => screen.getAllByTestId('agent-tool-row')
+    const earlier = screen.getByTestId('agent-earlier')
+    expect(shown()).toHaveLength(4)
+    // One that failed is told of while it is out of sight.
+    expect(earlier.textContent).toBe('3 earlier steps, 1 failed')
+    expect(earlier.getAttribute('aria-expanded')).toBe('false')
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(earlier)
+    expect(shown()).toHaveLength(7)
+    expect(shown().map((row) => row.dataset.ok)).toEqual(['true', 'false', 'true', 'true', 'true', 'true', 'true'])
+    expect(earlier.getAttribute('aria-expanded')).toBe('true')
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(earlier)
+    expect(shown()).toHaveLength(4)
+  })
+
+  it('folds no short stretch, and starts a new one where something was said', () => {
+    const step = (id: number): TranscriptEntry => ({ id, kind: 'tool', activity: activity({ id }) })
+    show({ entries: [step(1), step(2), step(3), step(4), step(5), { id: 6, kind: 'agent', text: 'And now the bells.' }, step(7), step(8), step(9)] })
+    expect(screen.queryByTestId('agent-earlier')).toBeNull()
+    expect(screen.getAllByTestId('agent-tool-row')).toHaveLength(8)
+  })
+
+  it('names who asked for steps once, over the first of them, and says where the window’s own go on', () => {
+    const { container } = show({
+      entries: [
+        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'window' }) },
+        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'script' }) },
+        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'script' }) },
+        { id: 4, kind: 'tool', activity: activity({ id: 4, caller: 'webmcp' }) },
+        { id: 5, kind: 'tool', activity: activity({ id: 5, caller: 'window' }) },
+      ],
+    })
+    const lines = [...container.querySelectorAll('.al-agent__by, [data-testid="agent-tool-row"]')].map((line) =>
+      line.classList.contains('al-agent__by') ? line.textContent : 'step',
+    )
+    // The window's own need no name while nobody else has asked for anything.
+    expect(lines).toEqual(['step', 'By a script', 'step', 'step', 'By an assistant in the browser', 'step', 'By the agent here', 'step'])
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it('offers things to ask for on an empty transcript, and sends the one that is clicked', () => {
@@ -373,7 +437,8 @@ describe('AgentWindow', () => {
     const { model } = show()
     const send = screen.getByTestId('agent-send') as HTMLButtonElement
     expect(send.disabled).toBe(false)
-    expect(send.className).toContain('al-cell--on')
+    // Filled is what a press does now: with nothing written there is nothing to send.
+    expect(send.className).not.toContain('al-agent__send--ready')
     input().blur()
     fireEvent.click(send)
     expect(model.send).not.toHaveBeenCalled()
@@ -381,12 +446,15 @@ describe('AgentWindow', () => {
     type('   ')
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(model.send).not.toHaveBeenCalled()
+    expect(send.className).not.toContain('al-agent__send--ready')
 
     type('Paint it across the first half')
+    expect(send.className).toContain('al-agent__send--ready')
     fireEvent.click(send)
     expect(model.send).toHaveBeenCalledTimes(1)
     expect(model.send).toHaveBeenCalledWith('Paint it across the first half')
     expect(input().value).toBe('')
+    expect(send.className).not.toContain('al-agent__send--ready')
   })
 
   it('shows Stop beside how far the agent is while it works, and keeps what is typed meanwhile', () => {
@@ -398,7 +466,7 @@ describe('AgentWindow', () => {
     })
     const send = screen.getByTestId('agent-send') as HTMLButtonElement
     expect(send.disabled).toBe(true)
-    expect(send.className).not.toContain('al-cell--on')
+    expect(send.className).not.toContain('al-agent__send--ready')
     expect(screen.getByTestId('agent-status').textContent).toBe('working')
     expect(input().placeholder).toBe('Add to this, or ask for a change')
     expect(screen.getByTestId('agent-busy').textContent).toBe('Thinking')
@@ -411,6 +479,8 @@ describe('AgentWindow', () => {
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(model.send).not.toHaveBeenCalled()
     expect(input().value).toBe('And then a bell')
+    // Written, and still not to be sent: Send stays unfilled until the agent has finished.
+    expect(send.className).not.toContain('al-agent__send--ready')
 
     fireEvent.click(screen.getByTestId('agent-stop'))
     expect(model.stop).toHaveBeenCalledTimes(1)
@@ -438,9 +508,9 @@ describe('AgentWindow', () => {
 
     const [plain, error] = screen.getAllByTestId('agent-note')
     expect(plain.getAttribute('role')).toBe('status')
-    expect(plain.className).not.toContain('text-al-danger')
+    expect(plain.className).not.toContain('al-agent__note--alarm')
     expect(error.getAttribute('role')).toBe('alert')
-    expect(error.className).toContain('text-al-danger')
+    expect(error.className).toContain('al-agent__note--alarm')
     expect(screen.getByRole('alert').textContent).toBe('The server could not be reached.')
   })
 
@@ -466,7 +536,7 @@ describe('AgentWindow', () => {
     expect(done.dataset.tool).toBe('set_theme')
     expect(done.dataset.ok).toBe('true')
     const summary = done.querySelector('button')!
-    expect(summary.textContent).toBe('Change the colour schemetheme: paper')
+    expect(summary.textContent).toBe('Change the colour schemepaper')
     // Shut until it is asked for.
     expect(summary.getAttribute('aria-expanded')).toBe('false')
     expect(done.querySelector('pre')).toBeNull()
@@ -479,7 +549,8 @@ describe('AgentWindow', () => {
 
     expect(failed.dataset.tool).toBe('add_strokes')
     expect(failed.dataset.ok).toBe('false')
-    expect(failed.querySelector('button')!.textContent).toBe('Paint strokessoundId: 2000000000 · strokes: 3')
+    // One that failed says why, in the place of what it was given. What to do about it is said to the agent.
+    expect(failed.querySelector('button')!.textContent).toBe('Paint strokesThere is no sound 2000000000.')
     fireEvent.click(failed.querySelector('button')!)
     expect(failed.querySelector('p')!.textContent).toBe(
       'There is no sound 2000000000. Call list_sounds for the ids there are.',
@@ -490,18 +561,25 @@ describe('AgentWindow', () => {
     )
   })
 
-  it('marks a call that came from outside the window with who made it', () => {
-    show({
+  it('goes by the name an outside agent gave, and says in words what each kind of caller is', () => {
+    const { container } = show({
       entries: [
-        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'window' }) },
-        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'webmcp' }) },
-        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'script' }) },
+        { id: 1, kind: 'tool', activity: activity({ id: 1, caller: 'bridge', agent: 'Harbour' }) },
+        { id: 2, kind: 'tool', activity: activity({ id: 2, caller: 'bridge' }) },
+        { id: 3, kind: 'tool', activity: activity({ id: 3, caller: 'station' }) },
       ],
     })
-    const badges = screen
-      .getAllByTestId('agent-tool-row')
-      .map((row) => row.querySelector('[title="Called by an agent outside this window"]')?.textContent ?? null)
-    expect(badges).toEqual([null, 'WebMCP', 'script'])
+    const callers = [...container.querySelectorAll('[title="Called by an agent outside this window"]')]
+    expect(callers.map((line) => line.textContent)).toEqual(['By Harbour', 'By an agent outside the app', 'By another station'])
+  })
+
+  it('says why a step failed in words of the page, and a tool there is not by its name in words', () => {
+    expect(failedWords('There is no stroke 7. Call list_strokes for the ids there are.')).toBe('There is no stroke 7.')
+    expect(failedWords('Those arguments do not fit add_strokes: soundId is missing')).toBe('It was asked for in a way that does not fit: soundId is missing')
+    expect(failedWords('set_theme needs a name.')).toBe('“Change the colour scheme” needs a name.')
+    expect(failedWords('There is no tool make_waves.')).toBe('There is no tool make_waves.')
+    show({ entries: [{ id: 1, kind: 'tool', activity: activity({ tool: 'make_waves', title: 'make_waves', arguments: {}, outcome: { ok: false, error: 'There is no tool make_waves.' } }) }] })
+    expect(screen.getByTestId('agent-tool-row').querySelector('.al-agent__did')!.textContent).toBe('Make waves')
   })
 
   it('shows the call that runs now as a step of its own, and counts the steps in words', () => {
@@ -512,7 +590,7 @@ describe('AgentWindow', () => {
     })
     const running = screen.getByTestId('agent-tool-running')
     expect(running.dataset.tool).toBe('create_sound')
-    expect(running.textContent).toBe('Make a soundname: Harbour bells')
+    expect(running.textContent).toBe('Make a soundHarbour bells')
     expect(screen.getByTestId('agent-busy').textContent).toBe('Step 5')
   })
 
@@ -522,15 +600,18 @@ describe('AgentWindow', () => {
       progress: { done: 1, running: { tool: 'create_sound', title: 'Make a sound', arguments: { name: 'Harbour bells' } } },
       entries: [{ id: 1, kind: 'tool', activity: activity({ caller: 'script' }) }],
     })
-    // The name, what it was given and who asked are in two sizes and two faces: centred, each sat at its own height.
+    // Centred, words of two sizes (who asked is a size down) sat at two heights. The mark is not a word: it keeps to the middle.
+    const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/over.css'), 'utf8')
+    const rule = (name: string) => new RegExp(`\\.sg-grid \\.${name} \\{([^}]*)\\}`).exec(sheet)?.[1]
+    expect(rule('al-agent__step')).toMatch(/align-items: baseline;/)
+    expect(rule('al-agent__mark')).toMatch(/align-self: center;/)
     const rows = [screen.getByTestId('agent-tool-row').querySelector('button')!, screen.getByTestId('agent-tool-running')]
     for (const row of rows) {
-      expect(row.className).toContain('items-baseline')
-      expect(row.className).toContain('leading-[19px]')
-      expect(row.className).not.toContain('items-center')
-      // The square is not a word: it keeps to the middle of the row.
-      expect(row.querySelector('[aria-hidden="true"]')!.className).toContain('self-center')
+      expect(row.classList).toContain('al-agent__step')
+      expect(row.querySelector('[aria-hidden="true"]')!.classList).toContain('al-agent__mark')
     }
+    // Each says by its mark how it went.
+    expect(rows.map((row) => row.querySelector<HTMLElement>('.al-agent__mark')!.dataset.state)).toEqual(['done', 'running'])
   })
 
   it('offers Undo on a step the history can still take back, and says how far it reaches', () => {
@@ -597,7 +678,7 @@ describe('AgentWindow', () => {
   it('shows what the conversation has cost once it has cost something', () => {
     show({ usage: { input: 12345, output: 678 } })
     expect(screen.getByTestId('agent-usage').textContent).toBe(
-      `${(12345).toLocaleString()} in · ${(678).toLocaleString()} out`,
+      `${(12345).toLocaleString()} tokens read, ${(678).toLocaleString()} written`,
     )
   })
 
@@ -729,13 +810,13 @@ describe('AgentWindow docked', () => {
 
   describe('keeps the newest row in view', () => {
     const steps = (count: number): TranscriptEntry[] =>
-      Array.from({ length: count }, (_, index) => ({
-        id: index + 1,
-        kind: 'tool',
-        activity: activity({ id: index + 1, caller: 'bridge' }),
-      }))
+      // With a word said after each: steps that follow one another are one stretch, which folds.
+      Array.from({ length: count }, (_, index): TranscriptEntry[] => [
+        { id: 2 * index + 1, kind: 'tool', activity: activity({ id: index + 1, caller: 'bridge' }) },
+        { id: 2 * index + 2, kind: 'agent', text: 'Done.' },
+      ]).flat()
     // One model for each length of the conversation: a draw with no new row hands the pane the rows it had.
-    const models = new Map([3, 40, 90].map((count) => [count, buildModel({ entries: steps(count) })]))
+    const models = new Map([0, 3, 40, 90].map((count) => [count, buildModel({ entries: steps(count) })]))
     const pane = (count: number, place: { docked?: boolean; away?: boolean } = {}) => (
       <AgentWindow
         model={models.get(count)!}
@@ -810,6 +891,21 @@ describe('AgentWindow docked', () => {
       fireEvent.scroll(list)
       view.rerender(pane(90))
       expect(underTheFold()).toBe(0)
+    })
+
+    it('and starts at the top while there is no row yet: what it says first is read first', () => {
+      const view = render(pane(3))
+      const list = screen.getByTestId('agent-transcript')
+      Object.defineProperties(list, {
+        scrollHeight: { configurable: true, value: 900 },
+        clientHeight: { configurable: true, value: 400 },
+      })
+      view.rerender(pane(40))
+      expect(list.scrollTop).toBe(900)
+      view.rerender(pane(0))
+      expect(list.scrollTop).toBe(0)
+      view.rerender(pane(0, { docked: false }))
+      expect(list.scrollTop).toBe(0)
     })
 
     it('when it is popped out as a window, which is shorter than the pane', () => {
@@ -901,7 +997,7 @@ describe('AgentWindow place', () => {
 
   it('opens in the top right corner under the header, on the grid', () => {
     show()
-    expect(place()).toEqual({ left: '620px', top: '40px', width: '380px' })
+    expect(place()).toEqual({ left: '620px', top: '60px', width: '380px' })
     // On a screen narrower than the window it is the screen's width, not cut off at its edge.
     expect(screen.getByTestId('agent-window').style.maxWidth).toBe('100vw')
   })
@@ -921,13 +1017,13 @@ describe('AgentWindow place', () => {
 
     storage.setItem(AGENT_WINDOW_PLACE_KEY, JSON.stringify({ left: -300, top: -300 }))
     const off = show({}, storage)
-    expect(place()).toMatchObject({ left: '0px', top: '20px' })
+    expect(place()).toMatchObject({ left: '0px', top: '40px' })
     off.unmount()
 
     for (const unreadable of ['not json', '{"left":"12"}', 'null']) {
       storage.setItem(AGENT_WINDOW_PLACE_KEY, unreadable)
       const view = show({}, storage)
-      expect(place(), unreadable).toMatchObject({ left: '620px', top: '40px' })
+      expect(place(), unreadable).toMatchObject({ left: '620px', top: '60px' })
       view.unmount()
     }
   })
@@ -940,18 +1036,18 @@ describe('AgentWindow place', () => {
     expect(capture).toHaveBeenCalledWith(1)
     // Another pointer does not move it.
     fireEvent.pointerMove(bar(), { pointerId: 2, clientX: 100, clientY: 100 })
-    expect(place()).toMatchObject({ left: '620px', top: '40px' })
+    expect(place()).toMatchObject({ left: '620px', top: '60px' })
 
     fireEvent.pointerMove(bar(), { pointerId: 1, clientX: 497, clientY: 212 })
-    expect(place()).toMatchObject({ left: '420px', top: '200px' })
+    expect(place()).toMatchObject({ left: '420px', top: '220px' })
     expect(storage.getItem(AGENT_WINDOW_PLACE_KEY)).toBeNull()
 
     fireEvent.pointerUp(bar(), { pointerId: 1, clientX: 497, clientY: 212 })
-    expect(JSON.parse(storage.getItem(AGENT_WINDOW_PLACE_KEY)!)).toEqual({ left: 420, top: 200 })
+    expect(JSON.parse(storage.getItem(AGENT_WINDOW_PLACE_KEY)!)).toEqual({ left: 420, top: 220 })
 
     // Let go: a pointer passing over the bar moves nothing.
     fireEvent.pointerMove(bar(), { pointerId: 1, clientX: 0, clientY: 0 })
-    expect(place()).toMatchObject({ left: '420px', top: '200px' })
+    expect(place()).toMatchObject({ left: '420px', top: '220px' })
   })
 
   it('does not start a move from a press on New or ×', () => {
@@ -959,40 +1055,44 @@ describe('AgentWindow place', () => {
     fireEvent.pointerDown(screen.getByTestId('agent-close'), { pointerId: 1, clientX: 990, clientY: 50 })
     fireEvent.pointerMove(bar(), { pointerId: 1, clientX: 400, clientY: 300 })
     expect(capture).not.toHaveBeenCalled()
-    expect(place()).toMatchObject({ left: '620px', top: '40px' })
+    expect(place()).toMatchObject({ left: '620px', top: '60px' })
   })
 
   it('stays on screen when the browser window gets smaller', () => {
     show()
     window.innerWidth = 800
     fireEvent(window, new Event('resize'))
-    expect(place()).toMatchObject({ left: '420px', top: '40px' })
+    expect(place()).toMatchObject({ left: '420px', top: '60px' })
   })
 })
 
 describe('summarizeArguments', () => {
-  it('reads plain values as name and value, joined by dots', () => {
-    expect(summarizeArguments({ theme: 'paper' })).toBe('theme: paper')
-    expect(summarizeArguments({ soundId: 7, loop: true, gainDb: -6.5 })).toBe(
-      'soundId: 7 · loop: true · gainDb: -6.5',
-    )
-    expect(summarizeArguments({ strokeId: null })).toBe('strokeId: null')
+  it('says one word alone, and of several each with its name in words, joined by dots', () => {
+    expect(summarizeArguments({ theme: 'paper' })).toBe('paper')
+    expect(summarizeArguments({ stripView: 'mix', theme: 'paper' })).toBe('strip view mix · theme paper')
+    expect(summarizeArguments({ strokeId: null })).toBe('no stroke')
+  })
+
+  it('says a number with its name and its unit, and a switch as on or off', () => {
+    expect(summarizeArguments({ soundId: 7, loop: true, gainDb: -6.5 })).toBe('sound 7 · loop on · gain -6.5 dB')
+    expect(summarizeArguments({ startSec: 8, snap: false })).toBe('start 8 s · snap off')
+    // A number by itself says nothing: it keeps its name.
+    expect(summarizeArguments({ limit: 40 })).toBe('limit 40')
   })
 
   it('counts a list and names an object without opening it', () => {
     expect(summarizeArguments({ strokes: [{ startSec: 0 }, { startSec: 8 }], name: 'Rain' })).toBe(
-      'strokes: 2 · name: Rain',
+      '2 strokes · name Rain',
     )
-    expect(summarizeArguments({ patch: { instrument: { deviceId: 'ember' } }, notes: [] })).toBe(
-      'patch · notes: 0',
-    )
+    expect(summarizeArguments({ strokes: [{ startSec: 0 }] })).toBe('1 stroke')
+    expect(summarizeArguments({ patch: { instrument: { deviceId: 'ember' } }, notes: [] })).toBe('patch · 0 notes')
   })
 
   it('cuts a long value short', () => {
     const exactly = 'x'.repeat(24)
-    expect(summarizeArguments({ name: exactly })).toBe(`name: ${exactly}`)
-    expect(summarizeArguments({ name: `${exactly}y` })).toBe(`name: ${'x'.repeat(23)}…`)
-    expect(summarizeArguments({ query: 'a slow glassy pad in D minor' })).toBe('query: a slow glassy pad in D …')
+    expect(summarizeArguments({ name: exactly })).toBe(exactly)
+    expect(summarizeArguments({ name: `${exactly}y` })).toBe(`${'x'.repeat(23)}…`)
+    expect(summarizeArguments({ query: 'a slow glassy pad in D minor', limit: 5 })).toBe('query a slow glassy pad in D … · limit 5')
   })
 
   it('has nothing to say for no arguments, or for something that is not an object', () => {

@@ -107,7 +107,7 @@ export function stationHints(host: AgentHost, remote: Remote | null): string[] {
       ]
     case 'offered':
       return [
-        `Another station already plays, ${main}, and this one is offered control mode: a note in the top bar asks the person. The answer is theirs, so set_station gives it only when they say which.`,
+        `Another station already plays, ${main}, and this one is offered control mode: a note at the foot of the field asks the person. The answer is theirs, so set_station gives it only when they say which.`,
       ]
     case 'alone':
       return [`This station plays its own piece beside ${main}. set_station with mode "control" makes it a remote of that one.`]

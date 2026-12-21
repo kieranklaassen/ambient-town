@@ -7,4 +7,6 @@
 
 import { setStartChance } from '@/audio/start-chance'
 
+import './pro-stand-in'
+
 setStartChance(null)

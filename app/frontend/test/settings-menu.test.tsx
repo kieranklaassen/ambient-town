@@ -333,7 +333,7 @@ describe('SettingsMenu', () => {
       DISPLAY_SIZES.map((size) => `${size}%`),
     )
     expect(screen.getByTestId('display-size-125').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('display-size-125').className).toContain('al-cell--on')
+    expect(screen.getByTestId('display-size-125').className).toContain('al-panel__option--on')
 
     fireEvent.click(screen.getByTestId('display-size-150'))
     expect(onSizeChange).toHaveBeenLastCalledWith(150)
@@ -532,7 +532,8 @@ describe('SettingsMenu', () => {
   it('offers Sign out only to someone signed in, and says who that is', () => {
     const signedIn = setup()
     fireEvent.click(signedIn.toggle)
-    expect(screen.getByTestId('sign-out').textContent).toBe('Sign outkieran@example.com')
+    expect(screen.getByTestId('sign-out').textContent).toBe('Sign out')
+    expect(screen.getByTestId('sign-out').closest('.al-panel__row')?.querySelector('.al-panel__name')?.textContent).toBe('kieran@example.comSigned in')
     cleanup()
 
     // Signed out, or the static build: there is no Account section to hold it.
@@ -549,6 +550,21 @@ describe('SettingsMenu', () => {
     expect(screen.queryByTestId('settings-panel')).not.toBeNull()
     fireEvent.pointerDown(screen.getByTestId('elsewhere'))
     expect(screen.queryByTestId('settings-panel')).toBeNull()
+  })
+
+  it('closes on a press on the field that lays nothing there', () => {
+    const { toggle } = setup()
+    const heard = vi.fn()
+    const field = document.createElement('div')
+    field.setAttribute('data-painted-on', '')
+    field.addEventListener('pointerdown', heard)
+    field.addEventListener('click', heard)
+    screen.getByTestId('shell').append(field)
+    fireEvent.click(toggle)
+    fireEvent.pointerDown(field)
+    fireEvent.click(field, { detail: 1 })
+    expect(screen.queryByTestId('settings-panel')).toBeNull()
+    expect(heard).not.toHaveBeenCalled()
   })
 
   it('closes when its own cell is pressed again', () => {
@@ -823,9 +839,10 @@ describe('SettingsMenu, the Mac app', () => {
     expect(link.getAttribute('href')).toBe('/download')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener')
-    // A row like the others, under Keyboard shortcuts and over the outside agent's.
-    expect(link.className).toContain('al-tab w-full')
-    expect(screen.getByTestId('settings-shortcuts').nextElementSibling).toBe(link)
+    // At the end of a row like the others, between Keyboard shortcuts and Clear field.
+    expect(link.className).toContain('al-panel__action')
+    const rowOf = (of: Element) => of.closest('.al-panel__row')
+    expect(rowOf(screen.getByTestId('settings-shortcuts'))!.nextElementSibling).toBe(rowOf(link))
     expect(link.compareDocumentPosition(screen.getByTestId('clear-field')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
@@ -907,7 +924,7 @@ describe('SettingsMenu, the watched folder', () => {
     expect(line.textContent).toBe('Watching Recordings · 2 audio files')
     expect(line.getAttribute('data-watching')).toBe('true')
     expect(line.getAttribute('title')).toBe('/Users/someone/Recordings')
-    expect(line.className).not.toContain('text-al-danger')
+    expect(line.className).not.toContain('al-panel__status--error')
     expect(screen.getByTestId('watched-folder-choose').textContent).toBe('Choose another folder…')
 
     fireEvent.click(screen.getByTestId('watched-folder-stop'))
@@ -920,7 +937,7 @@ describe('SettingsMenu, the watched folder', () => {
     setup({ initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } } })
     const line = screen.getByTestId('watched-folder-status')
     expect(line.textContent).toBe(SHUT_OUT)
-    expect(line.className).toContain('text-al-danger')
+    expect(line.className).toContain('al-panel__status--error')
     expect(line.getAttribute('data-lm-info')).toContain('The app keeps trying')
     expect((screen.getByTestId('watched-folder-choose') as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByTestId('watched-folder-stop') as HTMLButtonElement).disabled).toBe(false)
@@ -940,7 +957,7 @@ describe('SettingsMenu, the watched folder', () => {
     setup({ initiallyOpen: true, watchedFolder: { status: RECORDINGS, note: 'The app did not answer. Try again.' } })
     const line = screen.getByTestId('watched-folder-status')
     expect(line.textContent).toBe('The app did not answer. Try again.')
-    expect(line.className).toContain('text-al-danger')
+    expect(line.className).toContain('al-panel__status--error')
   })
 })
 
@@ -968,12 +985,16 @@ describe('SettingsMenu, what the Mac allows the app', () => {
   it('is one group at the foot of General, under its heading, after the update’s rows', () => {
     open({ status: NO_MICROPHONE }, { appUpdate: { status: NEWEST } })
     const pane = screen.getByTestId('settings-pane-general')
-    const heading = screen.getByTestId('app-update-automatic').nextElementSibling!
+    const group = screen.getByTestId('app-update-automatic').closest('.al-panel__group')!.nextElementSibling!
+    expect(pane.lastElementChild).toBe(group)
+    const heading = group.querySelector('.al-panel__heading')!
     expect(heading.textContent).toBe('Permissions')
-    expect(heading.className).toContain('al-heading')
     expect(heading.getAttribute('data-lm-info')).toContain('What this Mac lets the app use')
-    expect([...pane.children].slice(-4)).toEqual([heading, line('microphone'), deed('microphone'), reopen()])
-    expect(deed('microphone')!.className).toContain('al-tab w-full')
+    expect(group.firstElementChild).toBe(heading)
+    // How each stands, with its press beside it, and reopening after them.
+    expect([...group.querySelectorAll('[data-testid]')]).toEqual([line('microphone'), deed('microphone'), reopen()])
+    expect(line('microphone')!.parentElement).toBe(deed('microphone')!.parentElement)
+    expect(deed('microphone')!.className).toContain('al-panel__action')
     // General says that it holds them, after what it said before.
     const info = screen.getByTestId('settings-section-general').getAttribute('data-lm-info')!
     expect(info).toContain('which copy of the app this is')
@@ -994,7 +1015,7 @@ describe('SettingsMenu, what the Mac allows the app', () => {
     open({ status: ALL_ALLOWED })
     expect(line('microphone')!.textContent).toBe('Microphone: allowed.')
     expect(line('microphone')!.getAttribute('data-state')).toBe('allowed')
-    expect(line('microphone')!.className).toContain('text-al-muted')
+    expect(line('microphone')!.className).toBe('al-panel__status')
     expect(deed('microphone')).toBeNull()
     expect(line('files')).toBeNull()
     expect(deed('files')).toBeNull()
@@ -1005,7 +1026,7 @@ describe('SettingsMenu, what the Mac allows the app', () => {
   it('has the Mac ask for a microphone it has not asked for yet', () => {
     const { privacy } = open({ status: NOT_ASKED })
     expect(line('microphone')!.textContent).toBe('Microphone: the Mac has not asked yet.')
-    expect(line('microphone')!.className).toContain('text-al-muted')
+    expect(line('microphone')!.className).toBe('al-panel__status')
     expect(deed('microphone')!.textContent).toBe('Ask for the microphone')
     expect(deed('microphone')!.getAttribute('data-deed')).toBe('ask')
     expect(deed('microphone')!.getAttribute('data-lm-info')).toContain('in its own dialog')
@@ -1018,7 +1039,7 @@ describe('SettingsMenu, what the Mac allows the app', () => {
   it('opens System Settings for a microphone that was refused, and offers to reopen', () => {
     const { privacy } = open({ status: NO_MICROPHONE })
     expect(line('microphone')!.textContent).toBe('Microphone: not allowed.')
-    expect(line('microphone')!.className).toContain('text-al-danger')
+    expect(line('microphone')!.className).toContain('al-panel__status--error')
     expect(deed('microphone')!.textContent).toBe('Allow the microphone…')
     expect(deed('microphone')!.getAttribute('data-deed')).toBe('settings')
     fireEvent.click(deed('microphone')!)
@@ -1033,7 +1054,7 @@ describe('SettingsMenu, what the Mac allows the app', () => {
   it('says who keeps a microphone off when it is whoever manages the Mac, with nothing to press for it', () => {
     open({ status: MANAGED })
     expect(line('microphone')!.textContent).toBe('Microphone: kept off by whoever manages this Mac.')
-    expect(line('microphone')!.className).toContain('text-al-danger')
+    expect(line('microphone')!.className).toContain('al-panel__status--error')
     expect(line('microphone')!.getAttribute('data-lm-info')).toContain('only they can switch it on')
     // No switch of the person's changes it, so no press promises one.
     expect(deed('microphone')).toBeNull()
@@ -1043,15 +1064,17 @@ describe('SettingsMenu, what the Mac allows the app', () => {
   it('has a row for Full Disk Access once the Mac keeps the app out of a folder, and opens System Settings for it', () => {
     const { privacy } = open({ status: NO_FOLDERS })
     expect(line('files')!.textContent).toBe('Full Disk Access: not allowed.')
-    expect(line('files')!.className).toContain('text-al-danger')
+    expect(line('files')!.className).toContain('al-panel__status--error')
     expect(deed('files')!.textContent).toBe('Allow Full Disk Access…')
     expect(deed('files')!.getAttribute('data-lm-info')).toContain('Then reopen the app')
     fireEvent.click(deed('files')!)
     expect(privacy.ask.mock.calls).toEqual([['files']])
     expect(reopen()).not.toBeNull()
-    // The rows in the order they are read: each line with its press under it, then reopening.
-    const pane = screen.getByTestId('settings-pane-general')
-    expect([...pane.children].slice(-5)).toEqual([line('microphone'), line('files'), deed('files'), reopen()].flatMap((row, at) => (at === 0 ? [row!.previousElementSibling, row] : [row])))
+    // The rows in the order they are read: each line with its press beside it, then reopening.
+    const group = line('files')!.closest('.al-panel__group')!
+    expect(group).toBe(screen.getByTestId('settings-pane-general').lastElementChild)
+    expect([...group.querySelectorAll('[data-testid]')]).toEqual([line('microphone'), line('files'), deed('files'), reopen()])
+    expect(line('files')!.nextElementSibling).toBe(deed('files'))
   })
 
   it('says it once Full Disk Access is allowed', () => {
@@ -1064,7 +1087,7 @@ describe('SettingsMenu, what the Mac allows the app', () => {
   it('says why a press did nothing, in the words the app gives, and when the app did not answer', () => {
     open({ status: { ...NOTHING_ALLOWED, error: NOT_OPENED } })
     expect(trouble()!.textContent).toBe(NOT_OPENED)
-    expect(trouble()!.className).toContain('text-al-danger')
+    expect(trouble()!.className).toContain('al-panel__status--error')
     expect(trouble()!.getAttribute('data-lm-info')).toBe('Why the last press here did not do what it says. Nothing was changed.')
     cleanup()
     open({ status: NO_FOLDERS, note: 'The app did not answer. Try again.' })
@@ -1090,10 +1113,10 @@ describe('SettingsMenu, what the Mac allows the app', () => {
     it('has the press that opens System Settings and the one that reopens, under the folder’s own', () => {
       const { privacy } = setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: KEPT_OUT })
       const pane = screen.getByTestId('settings-pane-files')
-      expect([...pane.children].slice(-3)).toEqual([screen.getByTestId('watched-folder-stop'), allow(), again()])
+      expect([...pane.querySelectorAll('button')].slice(-3)).toEqual([screen.getByTestId('watched-folder-stop'), allow(), again()])
       expect(allow()!.textContent).toBe('Allow Full Disk Access…')
       expect(again()!.textContent).toBe('Reopen the app')
-      expect(allow()!.className).toContain('al-tab w-full')
+      expect(allow()!.className).toContain('al-panel__action')
       fireEvent.click(allow()!)
       expect(privacy.ask.mock.calls).toEqual([['files']])
       fireEvent.click(again()!)
@@ -1167,12 +1190,12 @@ describe('SettingsMenu, the app’s update', () => {
     const rows = [copy()!, line()!, deed(), automatic()]
     for (const row of rows) expect(pane.contains(row)).toBe(true)
     // Under Clear field, in the order they are read: the copy, how it stands, the press, the switch.
-    const heading = screen.getByTestId('clear-field').nextElementSibling!
-    expect(heading.textContent).toBe('Updates')
-    expect(heading.className).toContain('al-heading')
-    expect([...pane.children].slice(-4)).toEqual(rows)
-    expect(deed().className).toContain('al-tab w-full')
-    expect(automatic().className).toContain('al-tab w-full justify-between')
+    const group = screen.getByTestId('clear-field').closest('.al-panel__group')!.nextElementSibling!
+    expect(pane.lastElementChild).toBe(group)
+    expect(group.querySelector('.al-panel__heading')?.textContent).toBe('Updates')
+    expect([...group.querySelectorAll('[data-testid]')]).toEqual(rows)
+    expect(deed().className).toContain('al-panel__action')
+    expect(automatic().className).toContain('al-panel__switch')
     expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).toContain('which copy of the app this is')
     expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
   })
@@ -1223,7 +1246,7 @@ describe('SettingsMenu, the app’s update', () => {
   it('says this is the newest version, and looks again when asked', () => {
     const { update } = open({ status: NEWEST })
     expect(line()!.textContent).toBe('This is the newest version.')
-    expect(line()!.className).not.toContain('text-al-danger')
+    expect(line()!.className).not.toContain('al-panel__status--error')
     expect(deed().textContent).toBe('Check for updates')
     fireEvent.click(deed())
     expect(update.check).toHaveBeenCalledTimes(1)
@@ -1285,7 +1308,7 @@ describe('SettingsMenu, the app’s update', () => {
   it('gives the reason a look or a download did not go through on a line of its own, as the settings show a refusal', () => {
     open({ status: { ...NOT_LOOKED, error: UNREACHED } })
     expect(trouble()!.textContent).toBe(UNREACHED)
-    expect(trouble()!.className).toContain('text-al-danger')
+    expect(trouble()!.className).toContain('al-panel__status--error')
     expect(trouble()!.getAttribute('data-lm-info')).toContain('Check for updates asks again.')
     // The look left the update where it stood: before any, there is still nothing more to say of it.
     expect(line()).toBeNull()
@@ -1295,7 +1318,7 @@ describe('SettingsMenu, the app’s update', () => {
     // A download that broke off: the newer version is still said, and where to get it.
     open({ status: { ...TO_GET, canInstall: true, error: 'The download broke off.' } })
     expect(line()!.textContent).toBe('A newer version is on ambient.town.')
-    expect(line()!.className).not.toContain('text-al-danger')
+    expect(line()!.className).not.toContain('al-panel__status--error')
     expect(trouble()!.textContent).toBe('The download broke off.')
     expect(trouble()!.getAttribute('data-lm-info')).toContain('Get it opens the page')
     expect(deed().textContent).toBe('Get it')
@@ -1650,7 +1673,7 @@ describe('SettingsMenu, the key the account keeps', () => {
     fireEvent.click(toggle)
     const line = screen.getByTestId('account-key-status')
     expect(line.textContent).toBe(note)
-    expect(line.className).toContain('text-al-danger')
+    expect(line.className).toContain('al-panel__status--error')
     const field = screen.getByTestId('account-key') as HTMLInputElement
     fireEvent.change(field, { target: { value: 'not-a-key' } })
     // Until the server's answer is in and the page has drawn again: only then could the field have been emptied.
@@ -1873,7 +1896,7 @@ describe('SettingsMenu, your name', () => {
     fireEvent.submit(field().closest('form')!)
     const line = await screen.findByTestId('account-name-status')
     expect(line.textContent).toBe('A name has no @ in it.')
-    expect(line.className).toContain('text-al-danger')
+    expect(line.className).toContain('al-panel__status--error')
     expect(field().value).toBe('sam@home')
     expect(onSaved).not.toHaveBeenCalled()
     expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
@@ -1965,7 +1988,7 @@ describe('SettingsMenu, invitations', () => {
     fireEvent.submit(field().closest('form')!)
     const line = await screen.findByTestId('invitation-status')
     expect(line.textContent).toBe('That address has an account already, so it gets no invitation.')
-    expect(line.className).toContain('text-al-danger')
+    expect(line.className).toContain('al-panel__status--error')
     expect(shown().map((row) => row.email)).toEqual(['robin@example.com', 'kim@example.com', 'lee@example.com'])
     expect(field().value).toBe('kim@example.com')
     expect(screen.queryByTestId('invitation-note')).toBeNull()

@@ -7,6 +7,7 @@ import {
 } from '@/audio/plugin-host'
 
 import { LIST_FRAME } from './instrument-rack'
+import { PanelAction, PanelActionRow, PanelItem, PanelList, PanelSelect, PanelStatus } from './panel-parts'
 
 interface PluginsPanelProps {
   state: PluginHostState
@@ -91,15 +92,28 @@ function LeftOutRow({
   onRetry: (file: string) => void
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-1" data-testid="plugin-host-left-out">
-      <span className="min-w-0 flex-1 truncate" title={file}>
-        {name}
-      </span>
-      <button
-        type="button"
+    <PanelItem
+      name={name}
+      words={{ title: file }}
+      note={
+        reason && (
+          <span
+            data-testid="plugin-host-reason"
+            {...infoProps(
+              'Why not',
+              'What the scan found wrong with this plug-in file: no program in it, a program built for another kind of processor than this app runs on, or what the system said when it was asked to load it.',
+            )}
+          >
+            {reason}
+          </span>
+        )
+      }
+      data-testid="plugin-host-left-out"
+    >
+      <PanelAction
+        tone="bare"
         disabled={!usable}
         onClick={() => onRetry(file)}
-        className="lm-button lm-button--neutral h-4 shrink-0"
         aria-label={`Try ${name} again`}
         data-testid="plugin-host-retry"
         {...infoProps(
@@ -111,20 +125,8 @@ function LeftOutRow({
         )}
       >
         Try again
-      </button>
-      {reason && (
-        <span
-          className="w-full text-al-dim"
-          data-testid="plugin-host-reason"
-          {...infoProps(
-            'Why not',
-            'What the scan found wrong with this plug-in file: no program in it, a program built for another kind of processor than this app runs on, or what the system said when it was asked to load it.',
-          )}
-        >
-          {reason}
-        </span>
-      )}
-    </li>
+      </PanelAction>
+    </PanelItem>
   )
 }
 
@@ -154,12 +156,12 @@ export default function PluginsPanel({
     <>
       <DeviceFrame
         title="Plug-in host"
-        className="w-64 shrink-0"
+        className="al-plugins shrink-0"
         info="The program the desktop app runs beside the page to load VST3 and Audio Unit plug-ins: whether it is running, a scan of the plug-in folders, and the buffer between it and the page."
         data-testid="plugin-host"
       >
-        <div className="flex h-full flex-col gap-1 overflow-y-auto p-1.5 text-[10px] leading-4 text-al-muted">
-          <p>
+        <div className="al-parts al-plugins__host">
+          <PanelStatus>
             <span
               data-testid="plugin-host-status"
               data-status={status}
@@ -167,7 +169,7 @@ export default function PluginsPanel({
             >
               {status === 'scanning' && scanning ? `Scanning ${scanningName(scanning)}` : STATUS[status]}
               {usable && (
-                <span className="text-al-dim">
+                <span>
                   {' '}
                   · {effects} {effects === 1 ? 'effect' : 'effects'}, {instruments}{' '}
                   {instruments === 1 ? 'instrument' : 'instruments'}
@@ -176,18 +178,16 @@ export default function PluginsPanel({
             </span>
             {info && (
               <span
-                className="text-al-dim"
                 {...infoProps('Formats', 'The kinds of plug-in this host can load on this machine.')}
               >
                 {' '}
                 · <span data-testid="plugin-host-formats">{info.formats.join(' and ')}</span>
               </span>
             )}
-          </p>
+          </PanelStatus>
           {error && (
-            <p
-              className="text-al-danger"
-              role="alert"
+            <PanelStatus
+              tone="error"
               data-testid="plugin-host-error"
               {...infoProps(
                 'Host problem',
@@ -195,14 +195,12 @@ export default function PluginsPanel({
               )}
             >
               {error}
-            </p>
+            </PanelStatus>
           )}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
+          <PanelActionRow>
+            <PanelAction
               disabled={!usable}
               onClick={() => onScan(false)}
-              className="lm-button lm-button--neutral h-4"
               title="Look through the plug-in folders for new plug-ins"
               data-testid="plugin-host-scan"
               {...infoProps(
@@ -214,12 +212,10 @@ export default function PluginsPanel({
               )}
             >
               {status === 'scanning' ? 'Scanning…' : 'Scan'}
-            </button>
+            </PanelAction>
             {status === 'scanning' ? (
-              <button
-                type="button"
+              <PanelAction
                 onClick={onStop}
-                className="lm-button lm-button--neutral h-4"
                 title="End the scan and keep what it found"
                 data-testid="plugin-host-stop"
                 {...infoProps(
@@ -228,13 +224,11 @@ export default function PluginsPanel({
                 )}
               >
                 Stop
-              </button>
+              </PanelAction>
             ) : (
-              <button
-                type="button"
+              <PanelAction
                 disabled={!usable}
                 onClick={() => onScan(true)}
-                className="lm-button lm-button--neutral h-4"
                 title="Forget what was found, plug-ins that failed or were left out included, and look at every file again"
                 data-testid="plugin-host-rescan"
                 {...infoProps(
@@ -246,11 +240,11 @@ export default function PluginsPanel({
                 )}
               >
                 Rescan all
-              </button>
+              </PanelAction>
             )}
-            <label className="ml-auto flex items-center gap-1" {...BUFFER_INFO}>
-              <span className="shrink-0">Buffer</span>
-              <select
+            <label className="al-window__set" {...BUFFER_INFO}>
+              <span>Buffer</span>
+              <PanelSelect
                 value={String(buffer)}
                 onChange={(event) => {
                   const next = PLUGIN_BUFFER_CHOICES.find(
@@ -258,7 +252,6 @@ export default function PluginsPanel({
                   )
                   if (next !== undefined) onBufferChange(next)
                 }}
-                className="al-field al-field--boxed h-4 w-auto"
                 title="How many frames the trip to the plug-in host and back may take. Larger is safer against dropouts and adds delay. Applies to plug-ins added from now on."
                 data-testid="plugin-host-buffer"
                 {...BUFFER_INFO}
@@ -268,11 +261,11 @@ export default function PluginsPanel({
                     {bufferLabel(choice)}
                   </option>
                 ))}
-              </select>
+              </PanelSelect>
             </label>
-          </div>
+          </PanelActionRow>
           {stopped && usable && (
-            <p
+            <PanelStatus
               data-testid="plugin-host-stopped"
               {...infoProps(
                 'Scan stopped',
@@ -280,7 +273,7 @@ export default function PluginsPanel({
               )}
             >
               The scan was stopped. Scan carries on from there.
-            </p>
+            </PanelStatus>
           )}
           {failed.length > 0 && (
             <details
@@ -291,7 +284,7 @@ export default function PluginsPanel({
               )}
             >
               <summary
-                className="cursor-pointer select-none text-al-dim hover:text-al-text"
+                className="al-plugins__more"
                 {...infoProps(
                   'Not loaded',
                   'How many plug-in files a scan could load no plug-in from. Opens and closes the list of their names.',
@@ -299,7 +292,7 @@ export default function PluginsPanel({
               >
                 {failed.length} could not be loaded
               </summary>
-              <ul>
+              <PanelList>
                 {failed.map((file) => (
                   <LeftOutRow
                     key={file}
@@ -311,7 +304,7 @@ export default function PluginsPanel({
                     onRetry={onRetry}
                   />
                 ))}
-              </ul>
+              </PanelList>
             </details>
           )}
           {crashed.length > 0 && (
@@ -323,7 +316,7 @@ export default function PluginsPanel({
               )}
             >
               <summary
-                className="cursor-pointer select-none text-al-dim hover:text-al-text"
+                className="al-plugins__more"
                 {...infoProps(
                   'Left out',
                   'How many plug-ins are left out because they crashed or never answered while they were scanned. Opens and closes the list of their names.',
@@ -331,7 +324,7 @@ export default function PluginsPanel({
               >
                 {crashed.length} left out: crashed or never answered
               </summary>
-              <ul>
+              <PanelList>
                 {crashed.map((file) => (
                   <LeftOutRow
                     key={file}
@@ -342,12 +335,11 @@ export default function PluginsPanel({
                     onRetry={onRetry}
                   />
                 ))}
-              </ul>
+              </PanelList>
             </details>
           )}
           {usable && (
-            <p
-              className="text-al-dim"
+            <PanelStatus
               {...infoProps(
                 'Using plug-ins',
                 'Where the plug-ins that were found turn up. A plug-in is added like any other effect or instrument: it shows its first parameters as knobs, and Edit on its panel opens the window the plug-in draws for itself.',
@@ -355,19 +347,19 @@ export default function PluginsPanel({
             >
               Effects are under Plug-ins in every Add effect picker, instruments in the instrument
               picker. Edit on a plug-in opens its own window.
-            </p>
+            </PanelStatus>
           )}
         </div>
       </DeviceFrame>
       <DeviceFrame
         title="Plug-ins"
-        className={`w-72 shrink-0 ${LIST_FRAME}`}
+        className={`al-plugins shrink-0 ${LIST_FRAME}`}
         info="Every plug-in the host found, by name, with its maker, whether it is an effect or an instrument, and its format. The list is for reading: plug-ins are added from the Add effect… lists and the instrument list."
         data-testid="plugin-list"
       >
         {plugins.length === 0 ? (
-          <p
-            className="p-1.5 text-[10px] leading-4 text-al-dim"
+          <PanelStatus
+            className="al-plugins__none"
             {...infoProps(
               'No plug-ins',
               status === 'connecting'
@@ -387,13 +379,14 @@ export default function PluginsPanel({
                 : usable
                   ? 'No plug-ins found in the standard VST3 and Audio Unit folders.'
                   : 'Nothing is listed: the plug-in host is not running.'}
-          </p>
+          </PanelStatus>
         ) : (
-          <ul className="h-full overflow-y-auto bg-al-sunken" aria-label="Plug-ins">
+          <PanelList className="al-parts al-plugins__list" aria-label="Plug-ins">
             {plugins.map((plugin) => (
-              <li
+              <PanelItem
                 key={plugin.id}
-                className="flex h-5 items-center gap-1.5 border-b border-al-line px-1.5 text-[11px] text-al-text"
+                name={plugin.name}
+                figures={[plugin.vendor, `${plugin.isInstrument ? 'Instrument' : 'Effect'} · ${plugin.format === 'AudioUnit' ? 'AU' : plugin.format}`]}
                 title={plugin.file}
                 data-testid="plugin-row"
                 {...infoProps(
@@ -402,16 +395,9 @@ export default function PluginsPanel({
                     ? 'An instrument the host found. It is picked in the instrument list on the Keys channel; this row only lists it, with its maker and its format.'
                     : 'An effect the host found. It is added to a channel under Plug-ins in Add effect…; this row only lists it, with its maker and its format.',
                 )}
-              >
-                <span className="min-w-0 flex-1 truncate">{plugin.name}</span>
-                <span className="shrink-0 truncate text-[9px] text-al-dim">{plugin.vendor}</span>
-                <span className="shrink-0 text-[9px] text-al-dim">
-                  {plugin.isInstrument ? 'Instrument' : 'Effect'} ·{' '}
-                  {plugin.format === 'AudioUnit' ? 'AU' : plugin.format}
-                </span>
-              </li>
+              />
             ))}
-          </ul>
+          </PanelList>
         )}
       </DeviceFrame>
     </>

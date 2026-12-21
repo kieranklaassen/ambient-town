@@ -4,10 +4,11 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { CLEAN_FADE_MS, CLEAN_JOINS, CLEAN_JOIN_LABELS, type CleanJoin } from '@/audio/clean'
 import { grainWavePath } from '@/audio/grain-picture'
-import { keyLine } from './info-keys'
 import { NUMBER_DRAG_INFO } from './number-drag'
+import { PanelAction, PanelSelect, PanelStatus } from './panel-parts'
 import { secondsShort } from './time-text'
 import type { CleanPart, CleanSound } from './use-clean'
+import { WaveWindow, type WaveZoom } from './wave-window'
 
 /** Clean, as the page holds it and the window shows it. */
 export interface CleanTools {
@@ -38,8 +39,6 @@ export interface CleanTools {
 
 /** How far an arrow key moves an edge, in seconds. */
 export const CLEAN_EDGE_STEP_SEC = 0.01
-/** How much of the sound the wave shows across the window: 1 is all of it. */
-export const CLEAN_ZOOMS = [1, 4, 16] as const
 
 const JOIN_INFO: Record<CleanJoin, string> = {
   close: 'Close up: what comes after a cut is moved up to what came before it, so the copy is shorter by what was cut.',
@@ -149,7 +148,7 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
   const { sound, parts, join, fade, afterSec, hearing, keeping, note, onToggle, onEdges, onAdd, onJoinChange, onFadeChange, onHear, onKeep, onClose } = clean
   const wave = useMemo(() => (sound ? grainWavePath(sound.wave) : ''), [sound])
   const innerRef = useRef<HTMLDivElement>(null)
-  const [zoom, setZoom] = useState<(typeof CLEAN_ZOOMS)[number]>(1)
+  const [zoom, setZoom] = useState<WaveZoom>(1)
   const [draft, setDraft] = useState<string | null>(null)
   if (!sound) return null
 
@@ -161,104 +160,87 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
   const cut = parts.filter((part) => part.cut).length
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-al-chrome/70 sg-p-2"
-      role="presentation"
-      data-testid="clean-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-      {...infoProps('Dimmed page', infoText('The page is dimmed while Clean is open. A press here closes it; nothing is kept.', keyLine('overlay.dismiss')))}
+    <WaveWindow
+      name="clean"
+      title="Clean"
+      about={
+        <>
+          {sound.name} · {secondsShort(sound.durationSec)}
+        </>
+      }
+      zoom={zoom}
+      onZoom={setZoom}
+      zoomFor="to drag the edges of a short part"
+      closeSays=" without keeping anything. The sound is as it was."
+      shadeSays="nothing is kept."
+      onClose={onClose}
+      data-testid="clean-window"
+      {...infoProps(
+        'Clean',
+        'A sound with its sudden loud parts found: a slammed door, a cough, a knock. Each is ringed on the wave. Press the ones to take out, hear it before and after, and Keep makes a cleaned copy. The sound itself is never changed. It finds what is loud and sudden, nothing else: it cannot tell a voice from any other sound.',
+      )}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="clean-title"
-        className="flex w-full max-w-[960px] flex-col border border-al-border bg-al-panel text-[11px]"
-        data-testid="clean-window"
+      <div className="al-window__wave" data-testid="clean-display">
+        <div
+          ref={innerRef}
+          role="group"
+          aria-label="The sound and its loud parts"
+          className="relative h-full cursor-crosshair touch-none select-none"
+          style={{ width: `${zoom * 100}%` }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            onAdd(secAt(event.clientX))
+          }}
+          data-testid="clean-wave"
+          {...infoProps(
+            'The wave',
+            infoText(
+              'The sound from its start on the left to its end on the right. Each ring is a sudden loud part that was found; a filled ring is cut.',
+              'A press on a ring cuts it or puts it back. A press anywhere else marks a part there by hand, a quarter of a second long and cut, whose edges then drag.',
+            ),
+          )}
+        >
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden="true" fill="none">
+            <path d={wave} stroke="var(--lm-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" data-testid="clean-wave-path" />
+          </svg>
+          {parts.map((part, index) => (
+            <Part key={part.id} part={part} index={index} durationSec={sound.durationSec} secAt={secAt} onToggle={onToggle} onEdges={onEdges} />
+          ))}
+        </div>
+      </div>
+      <PanelStatus
+        role="status"
+        data-testid="clean-readout"
         {...infoProps(
-          'Clean',
-          'A sound with its sudden loud parts found: a slammed door, a cough, a knock. Each is ringed on the wave. Press the ones to take out, hear it before and after, and Keep makes a cleaned copy. The sound itself is never changed. It finds what is loud and sudden, nothing else: it cannot tell a voice from any other sound.',
+          'What was found',
+          infoText(
+            found === 0 ? 'No sudden loud part was found in this sound. A press on the wave marks one by hand.' : `${found} sudden loud ${found === 1 ? 'part was' : 'parts were'} found.`,
+            `${cut} ${cut === 1 ? 'is' : 'are'} cut. The copy would be ${secondsShort(afterSec)} long.`,
+          ),
         )}
       >
-        <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-raised">
-          <h2 id="clean-title" className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-text" data-testid="clean-title">
-            Clean · {sound.name} · {secondsShort(sound.durationSec)}
-          </h2>
-          {CLEAN_ZOOMS.map((times) => (
-            <button
-              key={times}
-              type="button"
-              aria-pressed={zoom === times}
-              onClick={() => setZoom(times)}
-              className={`al-cell w-10 border-l border-r-0 ${zoom === times ? 'al-cell--on' : ''}`}
-              data-testid={`clean-zoom-${times}`}
-              {...infoProps(
-                `Zoom ${times}×`,
-                times === 1 ? 'Shows the whole sound across the window.' : `Shows the wave ${times} times as wide, to drag the edges of a short part; the wave then scrolls sideways.`,
-              )}
-            >
-              {times}×
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={onClose}
-            className="al-cell w-[60px] border-l border-r-0"
-            data-testid="clean-close"
-            {...infoProps('Close', infoText('Closes Clean without keeping anything. The sound is as it was.', keyLine('overlay.dismiss')))}
+        {note ?? `${found} found · ${cut} cut · ${secondsShort(afterSec)} after`}
+      </PanelStatus>
+      <div className="al-window__foot">
+        <label className="al-window__set">
+          <span>Join</span>
+          <PanelSelect
+            value={join}
+            onChange={(event) => onJoinChange(event.target.value as CleanJoin)}
+            aria-label="Join"
+            data-testid="clean-join"
+            {...infoProps('Join', infoText('How what is left is joined where a part was cut.', JOIN_INFO[join], join === 'close' ? 'Fill keeps the length instead.' : 'Close up shortens it instead.'))}
           >
-            Close
-          </button>
-        </div>
-        <div className="relative h-[140px] shrink-0 overflow-x-auto overflow-y-hidden bg-al-sunken" data-testid="clean-display">
-          <div
-            ref={innerRef}
-            role="group"
-            aria-label="The sound and its loud parts"
-            className="relative h-full cursor-crosshair touch-none select-none"
-            style={{ width: `${zoom * 100}%` }}
-            onPointerDown={(event) => {
-              if (event.button !== 0) return
-              onAdd(secAt(event.clientX))
-            }}
-            data-testid="clean-wave"
-            {...infoProps(
-              'The wave',
-              infoText(
-                'The sound from its start on the left to its end on the right. Each ring is a sudden loud part that was found; a filled ring is cut.',
-                'A press on a ring cuts it or puts it back. A press anywhere else marks a part there by hand, a quarter of a second long and cut, whose edges then drag.',
-              ),
-            )}
-          >
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden="true" fill="none">
-              <path d={wave} stroke="var(--lm-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" data-testid="clean-wave-path" />
-            </svg>
-            {parts.map((part, index) => (
-              <Part key={part.id} part={part} index={index} durationSec={sound.durationSec} secAt={secAt} onToggle={onToggle} onEdges={onEdges} />
+            {CLEAN_JOINS.map((id) => (
+              <option key={id} value={id}>
+                {CLEAN_JOIN_LABELS[id]}
+              </option>
             ))}
-          </div>
-        </div>
-        <div className="al-bar flex h-5 shrink-0 items-stretch border-t border-al-border">
-          <label className="flex w-[140px] shrink-0 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted">
-            <span className="shrink-0 pr-1">Join</span>
-            <select
-              value={join}
-              onChange={(event) => onJoinChange(event.target.value as CleanJoin)}
-              className="al-field min-w-0 flex-1 text-[10px]"
-              aria-label="Join"
-              data-testid="clean-join"
-              {...infoProps('Join', infoText('How what is left is joined where a part was cut.', JOIN_INFO[join], join === 'close' ? 'Fill keeps the length instead.' : 'Close up shortens it instead.'))}
-            >
-              {CLEAN_JOINS.map((id) => (
-                <option key={id} value={id}>
-                  {CLEAN_JOIN_LABELS[id]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex w-[100px] shrink-0 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted">
-            <span className="shrink-0 pr-1">Fade</span>
+          </PanelSelect>
+        </label>
+        <label className="al-window__set">
+          <span>Fade</span>
+          <span className="al-panel__figure">
             <input
               type="number"
               min={CLEAN_FADE_MS.min}
@@ -272,7 +254,7 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
                 if (fits) onFadeChange(typed)
               }}
               onBlur={() => setDraft(null)}
-              className="al-field min-w-0 flex-1 [appearance:textfield] px-1 text-right font-mono text-[10px] tabular-nums [&::-webkit-inner-spin-button]:appearance-none"
+              className="al-field"
               aria-label="Fade"
               data-testid="clean-fade"
               {...infoProps(
@@ -284,13 +266,14 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
                 ),
               )}
             />
-          </label>
-          <button
-            type="button"
+            <span aria-hidden="true">ms</span>
+          </span>
+        </label>
+        <div className="al-window__answers">
+          <PanelAction
             disabled={!enabled}
             aria-pressed={hearing === 'before'}
             onClick={() => onHear('before')}
-            className={`al-cell w-[100px] ${hearing === 'before' ? 'al-cell--on' : ''}`}
             data-testid="clean-hear-before"
             {...infoProps(
               'Hear before',
@@ -300,13 +283,11 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
             )}
           >
             {hearing === 'before' ? 'Stop' : 'Hear before'}
-          </button>
-          <button
-            type="button"
+          </PanelAction>
+          <PanelAction
             disabled={!enabled}
             aria-pressed={hearing === 'after'}
             onClick={() => onHear('after')}
-            className={`al-cell w-[100px] ${hearing === 'after' ? 'al-cell--on' : ''}`}
             data-testid="clean-hear-after"
             {...infoProps(
               'Hear after',
@@ -316,26 +297,11 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
             )}
           >
             {hearing === 'after' ? 'Stop' : 'Hear after'}
-          </button>
-          <span
-            className="flex min-w-0 flex-1 items-center truncate border-r border-al-border px-1.5 font-mono text-[10px] text-al-muted"
-            role="status"
-            data-testid="clean-readout"
-            {...infoProps(
-              'What was found',
-              infoText(
-                found === 0 ? 'No sudden loud part was found in this sound. A press on the wave marks one by hand.' : `${found} sudden loud ${found === 1 ? 'part was' : 'parts were'} found.`,
-                `${cut} ${cut === 1 ? 'is' : 'are'} cut. The copy would be ${secondsShort(afterSec)} long.`,
-              ),
-            )}
-          >
-            {note ?? `${found} found · ${cut} cut · ${secondsShort(afterSec)} after`}
-          </span>
-          <button
-            type="button"
+          </PanelAction>
+          <PanelAction
             disabled={!enabled || keeping || cut === 0}
             onClick={onKeep}
-            className="al-cell w-20 border-r-0"
+            tone="main"
             data-testid="clean-keep"
             {...infoProps(
               'Keep the cleaned copy',
@@ -345,9 +311,9 @@ export default function CleanWindow({ enabled, clean }: { enabled: boolean; clea
             )}
           >
             {keeping ? 'Keeping' : 'Keep'}
-          </button>
+          </PanelAction>
         </div>
       </div>
-    </div>
+    </WaveWindow>
   )
 }

@@ -96,7 +96,7 @@ describe('Keep in the info view', () => {
 
   it('names the channel it listens to', () => {
     renderBar({ ...idle, source: 'input' })
-    expect(entryOf('transport-keep-source')?.text).toMatch(/^What Keep listens to, Input now\. The live input/)
+    expect(entryOf('transport-keep-source')?.text).toMatch(/^What Keep listens to, the mic now\. The live input/)
   })
 
   it('describes a section that was played, and its corner, with any tool', () => {

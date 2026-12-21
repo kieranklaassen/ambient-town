@@ -1476,8 +1476,8 @@ describe('a piece published as both', () => {
     const rows = screen.getAllByTestId('published-piece')
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('Low tide')
-    expect(rows[0].querySelector('p')!.textContent).toBe('Playable · 6:01 · 7 October 2026')
-    expect(rows[1].querySelector('p')!.textContent).toBe('4:10 · 1 October 2026')
+    expect(rows[0].querySelector('.al-panel__note')!.textContent).toBe('Playable · 6:01 · 7 October 2026')
+    expect(rows[1].querySelector('.al-panel__note')!.textContent).toBe('4:10 · 1 October 2026')
     const takeDown = screen.getAllByTestId('published-take-down')
     expect(takeDown[0].getAttribute('data-lm-info')).toBe(
       `Deletes “Low tide” from ${PLACE.name}, after asking: its page, its file, its audio and its covers are removed, and its address stops working. It cannot be undone.`,
@@ -1543,7 +1543,7 @@ describe('a piece published as both', () => {
     expect(words('publish-stage')).toBe('Published')
     expect(page.pack).toHaveBeenCalledTimes(1)
     expect(page.writeMp3).toHaveBeenCalledTimes(1)
-    expect(screen.getAllByTestId('published-piece')[0].querySelector('p')!.textContent).toBe('Playable · 6:01 · 7 October 2026')
+    expect(screen.getAllByTestId('published-piece')[0].querySelector('.al-panel__note')!.textContent).toBe('Playable · 6:01 · 7 October 2026')
   })
 
   it('stops on an exported file that clips once the piece is put together, and sends the two at Publish anyway', async () => {

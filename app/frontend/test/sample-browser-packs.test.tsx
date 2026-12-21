@@ -79,19 +79,19 @@ function show(overrides: Partial<Props> = {}) {
 }
 
 const rows = () => screen.queryAllByTestId('sample-row')
-const names = () => rows().map((row) => row.querySelector('.truncate')!.textContent)
+const names = () => rows().map((row) => row.querySelector('.al-row__name')!.textContent)
 const bar = () => screen.getByTestId('sound-pack') as HTMLSelectElement
 const choose = (pack: string) => fireEvent.change(bar(), { target: { value: pack } })
 const count = () => screen.getByTestId('sample-count').textContent
 
 describe('the Pack bar of the Factory tab', () => {
-  it('offers every pack, the bank alone and each pack that has sounds, with how many each holds', () => {
+  it('offers every pack, the bank alone and each pack that has sounds, by name', () => {
     const { container } = show()
     expect([...bar().options].map((option) => [option.value, option.textContent])).toEqual([
-      [ALL_SOUND_PACKS, `All packs · ${EVERY.length}`],
-      [BANK_ONLY, `Factory · ${BANK.length}`],
-      [HARBOUR.id, `${HARBOUR.name} · ${HARBOUR.sounds}`],
-      [ATTIC.id, `${ATTIC.name} · ${ATTIC.sounds}`],
+      [ALL_SOUND_PACKS, 'All packs'],
+      [BANK_ONLY, 'Factory'],
+      [HARBOUR.id, HARBOUR.name],
+      [ATTIC.id, ATTIC.name],
     ])
     expect(bar().value).toBe(ALL_SOUND_PACKS)
     expect(findInfo(bar(), document.body)?.entry.text).toContain(`${EVERY.length} in all`)
@@ -166,9 +166,7 @@ describe('the Pack bar of the Factory tab', () => {
     expect(screen.getByTestId('sound-packs-waiting').textContent).toBe('Fetching the packs…')
     // The bank is listed meanwhile; inside a pack there is nothing yet, and the list says so.
     expect(rows()).toHaveLength(BANK.length)
-    // The field counts what is here, as the search under it does: every pack's list is the bank alone, and a pack has no count yet.
-    const listed = () => [...bar().options].map((option) => option.textContent)
-    expect(listed()).toEqual([`All packs · ${BANK.length}`, `Factory · ${BANK.length}`, HARBOUR.name, ATTIC.name])
+    // The search counts what is here: every pack's list is the bank alone.
     expect((screen.getByTestId('sample-filter') as HTMLInputElement).placeholder).toBe(`Search ${BANK.length} samples`)
     expect(findInfo(bar(), document.body)?.entry.text).toContain(`They have not arrived yet, so the list holds the ${BANK.length} of the factory bank; with them it holds ${EVERY.length}.`)
     choose(ATTIC.id)
@@ -184,7 +182,6 @@ describe('the Pack bar of the Factory tab', () => {
     waiting.rerender(<SampleBrowser {...propsOf()} />)
     expect(screen.queryByTestId('sound-packs-waiting')).toBeNull()
     expect(rows()).toHaveLength(ATTIC.sounds)
-    expect(listed()).toEqual([`All packs · ${EVERY.length}`, `Factory · ${BANK.length}`, `${HARBOUR.name} · ${HARBOUR.sounds}`, `${ATTIC.name} · ${ATTIC.sounds}`])
     expect(findInfo(bar(), document.body)?.entry.text).toContain(`The list holds the ${ATTIC.sounds} sounds of ${ATTIC.name}: `)
     waiting.unmount()
 
@@ -192,8 +189,8 @@ describe('the Pack bar of the Factory tab', () => {
     const failed = show({ factorySamples: BANK, onFetchSoundPacks: fetch })
     const retry = await screen.findByTestId('sound-packs-retry')
     expect(retry.textContent).toBe('The packs did not arrive. Press to fetch them again.')
-    // After a fetch that failed the field still counts what is here: it read every pack's sounds over a search of the bank's.
-    expect(bar().options[0].textContent).toBe(`All packs · ${BANK.length}`)
+    // After a fetch that failed the field still says what is to come, and not that it is here.
+    expect(findInfo(bar(), document.body)?.entry.text).toContain(`The list will hold the ${ATTIC.sounds} sounds of ${ATTIC.name} once the packs have arrived`)
     // The words say what a press does, so they are not cut to one row: in a narrow pane they take a second.
     expect(retry.querySelector('.truncate')).toBeNull()
     expect(retry.className).toBe('al-head__retry')
@@ -224,6 +221,40 @@ describe('the Pack bar of the Factory tab', () => {
   it('does not ask for the packs again once their sounds are listed', () => {
     const { props } = show()
     expect(props.onFetchSoundPacks).not.toHaveBeenCalled()
+  })
+})
+
+describe('the foot of the list', () => {
+  it('says what a click does until there is a brush, or a sound that is heard', () => {
+    const hint = () => screen.queryByTestId('sample-footer-hint')?.textContent
+    const { props, rerender, container } = show({ previewMode: true })
+    expect(hint()).toBe('A click plays it. Then paint it on the field.')
+    expect(undescribedControls(container)).toEqual([])
+    rerender(<SampleBrowser {...props} previewMode={false} />)
+    expect(hint()).toBe('A click picks it. Then paint it on the field.')
+    rerender(<SampleBrowser {...props} playingSampleId={BANK[0].id} />)
+    expect(hint()).toBeUndefined()
+    rerender(<SampleBrowser {...props} brushSampleId={BANK[0].id} />)
+    expect(hint()).toBeUndefined()
+    expect(screen.getByTestId('sample-footer').textContent).toContain(BANK[0].name)
+    rerender(<SampleBrowser {...props} />)
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'no such sound' } })
+    expect(hint()).toBeUndefined()
+  })
+})
+
+describe('a sound that is on the field', () => {
+  it('has a short stroke in its colour before its name, and says what that is', () => {
+    const [painted, other] = BANK
+    show({ factorySamples: BANK, brushColours: new Map([[painted.id, 3], [other.id, 4]]), inPiece: new Set([painted.id]) })
+    const row = (item: FactorySampleItem) => rows().find((one) => one.textContent!.includes(item.name))!
+    const says = (item: FactorySampleItem) => row(item).getAttribute('data-lm-info')
+    expect(row(painted).hasAttribute('data-painted')).toBe(true)
+    expect(row(painted).querySelector('.al-row__dot')).not.toBeNull()
+    expect(says(painted)).toContain('the short stroke before its name is in the colour of its strokes there')
+    expect(row(other).hasAttribute('data-painted')).toBe(false)
+    expect(row(other).querySelector('.al-row__dot')).toBeNull()
+    expect(says(other)).not.toContain('short stroke')
   })
 })
 

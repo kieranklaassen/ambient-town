@@ -1,0 +1,1727 @@
+/*
+  Panels: Settings, Export, File, Save, Share, Publish, and the small ones a
+  cell opens. They are pages of one book, made of the parts in
+  `pages/live/panel-parts.tsx`: a title, groups of rows under quiet headings,
+  and a foot. A part's size and colour are here and in no component.
+
+  Air parts one group from the next, so there is no line between rows. A name
+  is at the left and what is set at the right, one edge down each side.
+*/
+
+/*
+  ---- The ground: lifted off the page, one hairline and one shadow round it (both in `--pro-shadow`) ----
+
+  What is made of the parts and stands on another ground (a block of a chain,
+  a pane) is `al-parts`: it has the type and the sizes, and no ground.
+*/
+
+.workstation-shell.sg-grid .al-panel,
+.workstation-shell.sg-grid .al-parts {
+  --al-part: 24px;
+
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  line-height: 18px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pro-off) transparent;
+}
+
+.workstation-shell.sg-grid .al-panel {
+  --al-panel-room: 16px;
+
+  box-sizing: border-box;
+  padding: var(--al-panel-room);
+  border-radius: var(--pro-panel-radius);
+  background: var(--pro-raised);
+  box-shadow: var(--pro-shadow);
+}
+
+/* ---- A title, a group and its heading ---- */
+
+.workstation-shell.sg-grid .al-panel__title {
+  margin-block-end: 12px;
+  font-size: var(--pro-title-size);
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.workstation-shell.sg-grid .al-panel__group:not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *),
+.workstation-shell.sg-grid .al-panel__foot:not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *),
+.workstation-shell.sg-grid .al-publish:not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *) {
+  margin-block-start: 16px;
+}
+
+.workstation-shell.sg-grid .al-panel__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 24px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-weight: 500;
+}
+
+/* ---- A row: its name, a quiet line under it, and its control ---- */
+
+.workstation-shell.sg-grid .al-panel__row,
+.workstation-shell.sg-grid .al-panel__switch {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding-block: 4px;
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-panel__name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__label {
+  align-self: flex-start;
+  max-inline-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-panel__note {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-panel__control {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__row--wide > .al-panel__control {
+  flex: 0 1 60%;
+}
+
+/* A field of several lines: its name stands beside the first of them. */
+.workstation-shell.sg-grid .al-panel__row--tall {
+  align-items: flex-start;
+}
+
+.workstation-shell.sg-grid .al-panel__row--tall > .al-panel__name {
+  padding-block-start: 4px;
+}
+
+/* ---- A switch: the row is pressed, and its state is a word and a small slide ---- */
+
+.workstation-shell.sg-grid .al-panel__switch {
+  border-radius: var(--pro-radius);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-panel__says {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-panel__says::after {
+  box-sizing: border-box;
+  inline-size: 28px;
+  block-size: 16px;
+  border: 1px solid var(--pro-edge);
+  border-radius: 8px;
+  background: radial-gradient(circle at 7px 50%, var(--pro-muted) 0 4.5px, transparent 5px) var(--pro-field);
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-panel__switch:is([aria-pressed='true'], [aria-checked='true']) > .al-panel__says {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-panel__switch:is([aria-pressed='true'], [aria-checked='true']) > .al-panel__says::after {
+  border-color: var(--al-accent-fill);
+  background: radial-gradient(circle at calc(100% - 7px) 50%, var(--pro-on-accent) 0 4.5px, transparent 5px) var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid .al-panel__switch:hover:not(:disabled) > .al-panel__says::after {
+  border-color: var(--pro-text);
+}
+
+/* ---- One of several ---- */
+
+/* A segment: one soft ground for all of it, and the chosen one is the only shape on it. */
+.workstation-shell.sg-grid .al-panel__choice--segment {
+  display: inline-flex;
+  flex: none;
+  max-inline-size: 100%;
+  overflow: hidden;
+  padding: 1px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option {
+  flex: 1 1 auto;
+  min-inline-size: 44px;
+  block-size: calc(var(--al-part) - 2px);
+  border-radius: 2px;
+  padding-inline: 10px;
+  color: var(--pro-text);
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option:hover:not(:disabled) {
+  background: color-mix(in srgb, transparent, var(--pro-text) 9%);
+}
+
+/* A panel has many of these, one under another, and one main button: what is chosen is in a part of the accent, found at
+   once and quieter than the button. */
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on,
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on:hover:not(:disabled) {
+  background: color-mix(in srgb, transparent, var(--al-accent-fill) 18%);
+  color: var(--pro-text);
+  font-weight: 500;
+}
+
+/* The one that stands for nothing done (Off) is lifted where it is chosen. The row under it is lifted already, so a
+   smaller part of the ink is enough, and the word on both still reads in a dark scheme. */
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral],
+.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral]:hover:not(:disabled) {
+  background: color-mix(in srgb, transparent, var(--pro-text) 12%);
+}
+
+/* Tabs over what they change: a line of the accent under the one that shows. */
+.workstation-shell.sg-grid .al-panel__choice--tabs {
+  display: flex;
+  gap: 16px;
+  margin-block-end: 12px;
+  box-shadow: inset 0 -1px 0 var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-panel__choice--tabs > .al-panel__option {
+  block-size: 32px;
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-panel__choice--tabs > .al-panel__option:hover:not(:disabled) {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-panel__choice--tabs > .al-panel__option--on {
+  box-shadow: inset 0 -2px 0 var(--pro-accent);
+  color: var(--pro-text);
+  font-weight: 500;
+}
+
+/* A list: a ring at the left of each, filled at the one that is on. */
+.workstation-shell.sg-grid .al-panel__choice--list {
+  display: flex;
+  flex-direction: column;
+}
+
+.workstation-shell.sg-grid .al-panel__choice--list > .al-panel__option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 28px;
+  text-align: start;
+}
+
+.workstation-shell.sg-grid .al-panel__choice--list > .al-panel__option::before {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 1px solid var(--pro-edge);
+  border-radius: 50%;
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-panel__choice--list > .al-panel__option--on::before {
+  border: 4px solid var(--al-accent-fill);
+}
+
+/* ---- What is pressed: a line of a menu, and an action ---- */
+
+/* The ground under the pointer reaches past the words, so the words keep the panel's one edge. */
+.workstation-shell.sg-grid .al-panel__line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: calc(100% + 16px);
+  min-block-size: 28px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--pro-radius);
+  color: var(--pro-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-panel__tick {
+  flex: none;
+  margin-inline-end: -4px;
+  color: var(--pro-accent);
+}
+
+/* A menu: its lines stand 8 px from the panel's edge, and air parts one group of them from the next. */
+.workstation-shell.sg-grid .al-panel__menu {
+  margin: -8px;
+}
+
+.workstation-shell.sg-grid .al-panel__menu .al-panel__line {
+  inline-size: 100%;
+  margin-inline: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__apart {
+  margin-block-start: 8px;
+}
+
+/* The other way to do it: one line across the whole panel, and it under that. */
+.workstation-shell.sg-grid .al-panel__instead {
+  margin: 16px calc(-1 * var(--al-panel-room)) -8px;
+  padding: 8px var(--al-panel-room) 0;
+  border-block-start: 1px solid var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-panel__line:hover:not(:disabled) {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-panel__words {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-panel__aside {
+  flex: none;
+  font-family: inherit;
+  margin-inline-start: auto;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-weight: 400;
+}
+
+.workstation-shell.sg-grid .al-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.workstation-shell.sg-grid .al-panel__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: var(--al-part);
+  padding-inline: 11px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+  color: var(--pro-text);
+  font-size: var(--pro-text-size);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* One that is on stays on under the pointer. */
+.workstation-shell.sg-grid .al-panel__action:hover:not(:disabled, [aria-pressed='true']) {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-panel__action--main,
+.workstation-shell.sg-grid .al-panel__action--main:hover:not(:disabled) {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-panel__action--danger {
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-panel__action--wide {
+  flex: 1 1 auto;
+}
+
+/* What is off is off in its words, whole and not faded, and has no ground. */
+.workstation-shell.sg-grid .al-panel__action:disabled,
+.workstation-shell.sg-grid .al-panel__line:disabled,
+.workstation-shell.sg-grid .al-panel__option:disabled,
+.workstation-shell.sg-grid .al-panel__switch:disabled {
+  color: var(--pro-off);
+  cursor: default;
+}
+
+.workstation-shell.sg-grid .al-panel__action:disabled {
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-panel__option--on:disabled {
+  background: var(--pro-quiet-over);
+}
+
+/* ---- The foot: the answers at the right, the one that does it last ---- */
+
+.workstation-shell.sg-grid .al-panel__foot {
+  display: flex;
+  flex-flow: row-reverse wrap;
+  gap: 8px;
+}
+
+.workstation-shell.sg-grid .al-panel__foot > .al-panel__action {
+  block-size: 28px;
+  min-inline-size: 72px;
+  padding-inline: 12px;
+}
+
+/* What the press will make stands beside it: how long it is, and under that what kind of file. */
+.workstation-shell.sg-grid .al-panel__makes {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The file an export writes, drawn: its start, its passes, its end ---- */
+
+.workstation-shell.sg-grid .al-outline {
+  display: flex;
+  gap: 8px;
+  margin-block: 16px 0;
+}
+
+.workstation-shell.sg-grid .al-outline > svg {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 24px;
+  overflow: hidden;
+  fill: color-mix(in srgb, var(--al-accent-fill) 55%, transparent);
+}
+
+/* By layer it is three bands, each as high as its name. */
+.workstation-shell.sg-grid .al-outline__layers {
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: 14px;
+}
+
+.workstation-shell.sg-grid .al-outline__layers > span {
+  display: block;
+}
+
+.workstation-shell.sg-grid .al-outline__layers + svg {
+  block-size: 42px;
+}
+
+.workstation-shell.sg-grid .al-outline .al-outline__after {
+  opacity: 0.4;
+}
+
+/* Between two passes the panel's ground shows through. */
+.workstation-shell.sg-grid .al-outline line {
+  stroke: var(--pro-raised);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* ---- What is typed in and chosen from ---- */
+
+.workstation-shell.sg-grid :is(.al-panel, .al-parts) .al-field {
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 28px;
+  padding-inline: 8px;
+  border: 1px solid var(--pro-edge);
+}
+
+/* Five whole lines: with no room under the last, a sixth does not begin to show. */
+.workstation-shell.sg-grid .al-panel .al-field--lines {
+  block-size: 96px;
+  padding-block: 4px 0;
+  line-height: 18px;
+}
+
+.workstation-shell.sg-grid .al-panel__control > .al-field:not(.al-field--lines) {
+  block-size: var(--al-part);
+}
+
+.workstation-shell.sg-grid .al-panel__control > .lm-dropdown {
+  inline-size: 100%;
+}
+
+/* ---- What is said ---- */
+
+.workstation-shell.sg-grid .al-panel__status {
+  padding-block: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+/* The line about a row stands close under it, and off the row that follows: it is read with its own and with no other. */
+.workstation-shell.sg-grid .al-panel__row + .al-panel__status {
+  margin-block-start: -2px;
+  padding-block-start: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__row + .al-panel__status:not(:last-child) {
+  margin-block-end: 8px;
+}
+
+/* A press between rows stands off the one before it as far as the line after it does. */
+.workstation-shell.sg-grid .al-panel__row + .al-panel__action,
+.workstation-shell.sg-grid .al-panel__action + .al-panel__status,
+.workstation-shell.sg-grid .al-panel__action + .al-panel__note {
+  margin-block-start: 4px;
+}
+
+.workstation-shell.sg-grid .al-panel__actions + .al-panel__status {
+  margin-block-start: 8px;
+}
+
+/* The sign stands before the first line, and every line of what went wrong keeps the one edge beside it. */
+.workstation-shell.sg-grid .al-panel__status--error {
+  position: relative;
+  padding-inline-start: 20px;
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-panel__status--error::before {
+  position: absolute;
+  inset: 5px auto auto 0;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 50%;
+  background: var(--pro-danger);
+  color: var(--pro-on-danger);
+  font-size: var(--pro-hint-size);
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  content: '!' / '';
+}
+
+/* An address, to be read, selected whole and copied. */
+.workstation-shell.sg-grid .al-panel__address {
+  color: var(--pro-text);
+  user-select: all;
+}
+
+/* Where a thing that takes a while has got to. It is there while it says nothing, so what it comes to say is read out. */
+.workstation-shell.sg-grid .al-panel__stage {
+  display: block;
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-panel__stage:not(:empty) {
+  padding-block: 8px 6px;
+}
+
+/* A link says so by its line. One that has a line of the panel to itself stands as a row does. */
+.workstation-shell.sg-grid .al-panel__link {
+  color: var(--pro-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.workstation-shell.sg-grid .al-panel__link:hover {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-panel__link--line {
+  display: block;
+  margin-block-start: 8px;
+  overflow: hidden;
+  padding-block: 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* How far a thing has come: its words, and a thin line under them. */
+.workstation-shell.sg-grid .al-panel__progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-block-start: 16px;
+}
+
+.workstation-shell.sg-grid .al-panel__bar {
+  appearance: none;
+  display: block;
+  flex: 0 0 100%;
+  inline-size: 100%;
+  block-size: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: var(--pro-field);
+}
+
+.workstation-shell.sg-grid .al-panel__bar > span {
+  display: block;
+  block-size: 100%;
+  background: var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid .al-panel__bar::-webkit-progress-bar {
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-panel__bar::-webkit-progress-value {
+  background: var(--al-accent-fill);
+}
+
+.workstation-shell.sg-grid .al-panel__bar::-moz-progress-bar {
+  background: var(--al-accent-fill);
+}
+
+/* A number and its two steps: one soft ground for the three, and the number is typed on what is sunken. */
+.workstation-shell.sg-grid .al-panel__stepper {
+  display: inline-flex;
+  overflow: hidden;
+  padding: 1px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-panel__step {
+  flex: none;
+  inline-size: 28px;
+  block-size: calc(var(--al-part) - 2px);
+  color: var(--pro-text);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-panel__step:hover:not(:disabled) {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-panel__stepper .al-field {
+  appearance: textfield;
+  display: block;
+  inline-size: 48px;
+  block-size: calc(var(--al-part) - 2px);
+  padding-inline: 4px;
+  border: 0;
+  border-radius: 0;
+  text-align: center;
+}
+
+.workstation-shell.sg-grid .al-panel__step:disabled,
+.workstation-shell.sg-grid .al-panel__stepper .al-field:disabled {
+  color: var(--pro-off);
+  cursor: default;
+}
+
+.workstation-shell.sg-grid .al-panel__stepper .al-field::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+/* What the number counts stands behind it, on the same sunken ground. */
+.workstation-shell.sg-grid .al-panel__stepper .al-panel__measured {
+  position: relative;
+}
+
+.workstation-shell.sg-grid .al-panel__measured > .al-field {
+  padding-inline-end: 18px;
+  text-align: end;
+}
+
+.workstation-shell.sg-grid .al-panel__measured > span {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 8px;
+  display: grid;
+  align-items: center;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  pointer-events: none;
+}
+
+/* Figures that are read, one under another. */
+.workstation-shell.sg-grid .al-panel__reading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 24px;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-panel__reading > .al-panel__words {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-panel__reading > :not(.al-panel__words) {
+  min-inline-size: 56px;
+  margin: 0;
+  text-align: end;
+}
+
+.workstation-shell.sg-grid .al-panel__reading + .al-panel__heading,
+.workstation-shell.sg-grid .al-panel__status + .al-panel__heading {
+  margin-block-start: 12px;
+}
+
+/* The load, over what is behind it: the one figure to read, with its bar. Where the computer says it in four steps the bar is cut in four. */
+.workstation-shell.sg-grid .al-load-lead {
+  margin-block-end: 8px;
+}
+
+.workstation-shell.sg-grid .al-load-lead > .al-panel__reading > .al-panel__words {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-load-lead > .al-panel__reading > :last-child {
+  font-size: var(--pro-title-size);
+}
+
+.workstation-shell.sg-grid .al-load-lead[data-tone='over'] > .al-panel__reading > :last-child {
+  color: var(--pro-danger);
+}
+
+.workstation-shell.sg-grid .al-load-lead__bar {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  block-size: 4px;
+  margin-block-start: 4px;
+  border-radius: 2px;
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-load-lead__bar > span {
+  display: block;
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-load-lead[data-steps] > .al-load-lead__bar::after {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px), var(--pro-raised) calc(25% - 1px) calc(25% + 1px));
+  background-position-x: 1px;
+  content: '';
+}
+
+/* ---- A list: files, pieces, people ---- */
+
+.workstation-shell.sg-grid .al-panel__list--long {
+  max-block-size: 232px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.workstation-shell.sg-grid .al-panel__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  min-block-size: 28px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--pro-radius);
+}
+
+.workstation-shell.sg-grid .al-panel__item:is(:hover, :focus-within) {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-panel__about {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  min-block-size: 28px;
+  text-align: start;
+}
+
+.workstation-shell.sg-grid button.al-panel__about {
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-panel__item > .al-panel__note {
+  flex: 0 0 100%;
+  margin-block-start: -4px;
+  padding-block-end: 6px;
+}
+
+/* Under a name with the room of a mark before it, the line stands under the name. */
+.workstation-shell.sg-grid .al-panel__mark-room {
+  padding-inline-start: 14px;
+}
+
+/* The one that is in use: a dot of the accent before its name. The others keep the room of it, so the names are in line. */
+.workstation-shell.sg-grid .al-panel__mark {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+}
+
+.workstation-shell.sg-grid .al-panel__mark--on {
+  background: var(--al-accent-fill);
+}
+
+/* What takes a row away is muted until the pointer or the keyboard is on the row. */
+.workstation-shell.sg-grid .al-panel__item:not(:hover, :focus-within) > .al-panel__action--sign:not([data-armed]) {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-panel__ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline: -8px;
+  padding: 6px 8px;
+  border-radius: var(--pro-radius);
+  background: var(--pro-quiet-over);
+}
+
+/* The answer that does it is the first in the document and the last in the row, as in a foot. */
+.workstation-shell.sg-grid .al-panel__ask > .al-panel__action:first-of-type {
+  order: 1;
+}
+
+.workstation-shell.sg-grid .al-panel__question {
+  flex: 1 1 160px;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__about > .al-panel__aside {
+  margin-inline-start: 0;
+}
+
+.workstation-shell.sg-grid .al-panel__kind {
+  flex: none;
+  min-inline-size: 28px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+}
+
+.workstation-shell.sg-grid .al-panel__action--bare {
+  padding-inline: 8px;
+  border-color: transparent;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-panel__action--bare:hover:not(:disabled) {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-panel__action[aria-pressed='true'] {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}
+
+/* What records says so in the colour recording has all over the page. */
+.workstation-shell.sg-grid .al-panel__action[data-phase='recording'],
+.workstation-shell.sg-grid .al-panel__action[data-phase='recording']:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--pro-record);
+  color: var(--pro-on-record);
+}
+
+.workstation-shell.sg-grid .al-panel__action--sign {
+  inline-size: 24px;
+  padding-inline: 0;
+}
+
+/* Pressed once, a press that takes something away waits for the second. */
+.workstation-shell.sg-grid .al-panel__action[data-armed],
+.workstation-shell.sg-grid .al-panel__action[data-armed]:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--pro-danger);
+  color: var(--pro-on-danger);
+}
+
+.workstation-shell.sg-grid .al-panel__stands {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 32px;
+}
+
+.workstation-shell.sg-grid .al-panel__stands > .al-panel__status {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin-inline-end: 8px;
+}
+
+.workstation-shell.sg-grid .al-panel__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 8px 4px;
+}
+
+/* What a panel is about, where it is read and not typed. */
+.workstation-shell.sg-grid .al-panel__said {
+  padding-block: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-panel__entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.workstation-shell.sg-grid .al-panel__entry > .al-panel__action {
+  block-size: 28px;
+}
+
+/* A figure and its unit in one field. */
+.workstation-shell.sg-grid .al-panel__figure {
+  position: relative;
+  display: inline-flex;
+  inline-size: 104px;
+}
+
+.workstation-shell.sg-grid .al-panel__figure > .al-field {
+  block-size: var(--al-part);
+  padding-inline-end: 36px;
+}
+
+.workstation-shell.sg-grid .al-panel__figure > span {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 8px;
+  color: var(--pro-muted);
+  font-size: var(--pro-hint-size);
+  line-height: var(--al-part);
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-panel__control > .al-panel__short {
+  inline-size: 104px;
+}
+
+.workstation-shell.sg-grid .al-panel__close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--pro-radius);
+  color: var(--pro-muted);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-panel__close:hover {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
+}
+
+/*
+  ---- Settings: its places down the left, and one of them at the right ----
+
+  The window is as tall as what the place holds. It hangs from one line, so
+  the places stand still while the foot moves, and the place that shows is
+  said once, by its row. What does not fit scrolls under the window's name.
+*/
+.workstation-shell.sg-grid .al-settings {
+  display: grid;
+  grid-template: 48px minmax(0, auto) / 132px minmax(0, 1fr);
+  inline-size: min(712px, calc(100% - 16px));
+  block-size: fit-content;
+  max-block-size: min(640px, calc(100% - max(8px, 12vh) - 8px));
+  margin-block: max(8px, 12vh) auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.workstation-shell.sg-grid .al-settings__places {
+  grid-area: 2 / 1;
+  padding: 4px 0 16px 8px;
+  overflow-y: auto;
+}
+
+.workstation-shell.sg-grid .al-settings__place {
+  display: block;
+  inline-size: 100%;
+  block-size: 28px;
+  padding-inline: 8px;
+  border-radius: var(--pro-radius);
+  color: var(--pro-muted);
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-settings__place:hover {
+  background: var(--pro-quiet-over);
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-settings__place[aria-selected='true'] {
+  background: var(--al-press);
+  color: var(--pro-text);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-settings__head {
+  grid-area: 1 / 1 / auto / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 16px;
+}
+
+.workstation-shell.sg-grid .al-settings__head > .al-panel__title {
+  margin: 0;
+}
+
+.workstation-shell.sg-grid .al-settings__page {
+  grid-area: 2 / 2;
+  padding: 2px 16px 20px 24px;
+  overflow-y: auto;
+}
+
+.workstation-shell.sg-grid .al-settings__page .al-panel__group + .al-panel__group {
+  margin-block-start: 20px;
+}
+
+/* What is pressed by itself under the rows stands where their controls do. */
+.workstation-shell.sg-grid .al-settings__page .al-panel__actions {
+  justify-content: flex-end;
+}
+
+/* ---- A scheme, as a small page ---- */
+
+.workstation-shell.sg-grid .al-schemes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 96px);
+  gap: 16px 12px;
+  justify-content: space-between;
+  padding-block: 8px 4px;
+}
+
+.workstation-shell.sg-grid .al-scheme {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-scheme__page {
+  display: block;
+  inline-size: 96px;
+  block-size: 60px;
+  margin-block-end: 8px;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--pro-line);
+}
+
+/* The keyboard's ring goes round the picture and its name, clear of the ring that says which is in use. */
+.workstation-shell.sg-grid .al-scheme:focus-visible {
+  border-radius: 4px;
+  outline-offset: 5px;
+}
+
+.workstation-shell.sg-grid .al-scheme:hover {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-scheme:hover > .al-scheme__page {
+  box-shadow: 0 0 0 1px var(--pro-edge);
+}
+
+/* The ring stands off the picture, so it is seen round a picture of any colour. */
+.workstation-shell.sg-grid .al-scheme[aria-checked='true'] {
+  color: var(--pro-text);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-scheme[aria-checked='true'] > .al-scheme__page {
+  box-shadow: 0 0 0 2px var(--pro-raised), 0 0 0 4px var(--al-accent-fill);
+}
+
+/*
+  ---- A window over the page, for one sound or one question ----
+
+  Clean, Pull instrument and Edit sounds: the head, the wave on a sunken
+  ground, and under it what is set and what is done, which goes on to more
+  rows where the window is narrow.
+*/
+.workstation-shell.sg-grid .al-window {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  max-inline-size: 960px;
+  max-block-size: 100%;
+  overflow-y: auto;
+  outline: none;
+}
+
+.workstation-shell.sg-grid .al-window--asks {
+  max-inline-size: 440px;
+}
+
+.workstation-shell.sg-grid .al-window__head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-block-end: 12px;
+}
+
+.workstation-shell.sg-grid .al-window__head > .al-panel__title {
+  flex: 1 1 240px;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-window__about {
+  color: var(--pro-muted);
+  font-size: var(--pro-text-size);
+}
+
+.workstation-shell.sg-grid .al-window__wave {
+  position: relative;
+  flex: none;
+  block-size: 180px;
+  overflow: auto hidden;
+  border-radius: var(--pro-radius);
+  outline: 1px solid var(--pro-line);
+  background: var(--pro-field);
+}
+
+.workstation-shell.sg-grid .al-window > .al-panel__status {
+  margin-block-start: 8px;
+}
+
+/* What is set, then what is done, in one row where there is room for both. */
+.workstation-shell.sg-grid .al-window__foot {
+  --al-part: 28px;
+
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-block-start: 12px;
+}
+
+.workstation-shell.sg-grid .al-window__set {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-window__set > span:first-child {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-window__set > .lm-dropdown {
+  inline-size: auto;
+}
+
+.workstation-shell.sg-grid .al-window__set .al-panel__figure {
+  inline-size: 84px;
+}
+
+.workstation-shell.sg-grid .al-window__set .al-field {
+  block-size: var(--al-part);
+}
+
+.workstation-shell.sg-grid .al-window__foot > .al-panel__status {
+  flex: 1 1 200px;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-window__answers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.workstation-shell.sg-grid .al-window__answers > .al-field {
+  inline-size: 180px;
+}
+
+/* A note or a hit on the wave: its name at the head of the stretch it lasts. */
+.workstation-shell.sg-grid .al-window__moment {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: flex-start;
+  min-inline-size: 5px;
+  overflow: hidden;
+  padding: 4px;
+  border: 1px solid var(--pro-accent);
+  color: var(--pro-text);
+  font-size: var(--pro-hint-size);
+  line-height: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-window__moment[data-key='hit'] {
+  border-style: dashed;
+}
+
+.workstation-shell.sg-grid .al-window__moment:is(:hover, [data-hearing]) {
+  background: color-mix(in srgb, var(--pro-accent) 18%, transparent);
+}
+
+.workstation-shell.sg-grid .al-window__moment[data-kept='true'] {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-window__moment[data-armed='true'] {
+  border-color: var(--pro-text);
+}
+
+/* Where an edit goes, and what saves it. */
+.workstation-shell.sg-grid .al-window__line {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 24px;
+  margin-block-end: 12px;
+}
+
+.workstation-shell.sg-grid .al-window__line > .al-panel__status,
+.workstation-shell.sg-grid .al-window__line > .al-field {
+  flex: 1 1 240px;
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+/* The sounds of an instrument beside the wave of the one in hand. */
+.workstation-shell.sg-grid .al-window__body {
+  display: grid;
+  flex: none;
+  grid-template: 180px / 180px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.workstation-shell.sg-grid .al-window__body > .al-window__wave {
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-window__list {
+  overflow-y: auto;
+}
+
+.workstation-shell.sg-grid .al-window__sound {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  block-size: 24px;
+  padding-inline: 8px;
+  border-radius: var(--pro-radius);
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-window__sound:hover {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-window__sound[aria-pressed='true'] {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-window__sound[aria-pressed='true'] > .al-panel__aside {
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .al-window__sound[aria-pressed='true'] > .al-panel__mark {
+  background: var(--pro-on-accent);
+}
+
+/* ---- Publish: the cover beside the styles it is painted in ---- */
+
+.workstation-shell.sg-grid .al-cover {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-block-end: 4px;
+}
+
+.workstation-shell.sg-grid .al-cover__picture {
+  display: block;
+  flex: none;
+  inline-size: 144px;
+  block-size: 144px;
+  border-radius: var(--pro-radius);
+  background: var(--pro-field);
+}
+
+.workstation-shell.sg-grid .al-cover__styles {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-cover__styles > .al-panel__choice--list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.workstation-shell.sg-grid .al-publish .al-panel__row--wide > .al-panel__control {
+  flex-basis: 72%;
+}
+
+/* ---- The two maps: a list in the browser's place ---- */
+
+.workstation-shell.sg-grid .al-map {
+  display: flex;
+  flex-direction: column;
+  border-inline-end: 1px solid var(--pro-line);
+  background: var(--pro-panel);
+}
+
+.workstation-shell.sg-grid .al-map__head,
+.workstation-shell.sg-grid .al-map__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  block-size: 40px;
+  padding-inline: 12px 8px;
+}
+
+.workstation-shell.sg-grid .al-map__head {
+  border-block-end: 1px solid var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-map__head > h2 {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-map__hint {
+  flex: none;
+  padding: 12px;
+}
+
+.workstation-shell.sg-grid .al-map__hint > span {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-map__list {
+  flex: 1 1 0;
+  min-block-size: 0;
+  padding: 0 4px 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.workstation-shell.sg-grid .al-map__list > .al-panel__heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-inline: 8px;
+  background: var(--pro-panel);
+}
+
+.workstation-shell.sg-grid .al-map__list > * + .al-panel__heading {
+  margin-block-start: 12px;
+}
+
+.workstation-shell.sg-grid .al-map__list > .al-panel__status {
+  padding-inline: 8px;
+}
+
+.workstation-shell.sg-grid .al-map__row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--pro-radius);
+}
+
+.workstation-shell.sg-grid .al-map__row:is(:hover, :focus-within) {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-map__row[data-selected] {
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+}
+
+.workstation-shell.sg-grid .al-map__pick {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  min-block-size: 24px;
+  padding-inline: 8px 4px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-map__source {
+  flex: none;
+  font-size: var(--pro-label-size);
+}
+
+/* What a row has is a key, and looks like the one at the control's corner. */
+.workstation-shell.sg-grid .al-map__source[data-stands='mapped'] {
+  padding-inline: 6px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press-over);
+  line-height: 18px;
+}
+
+/* The nine markers in two columns, so what has nothing yet takes half the room; the three lines after them are longer. */
+.workstation-shell.sg-grid .al-map__markers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.workstation-shell.sg-grid .al-map__markers > .al-map__row:nth-child(n + 10) {
+  grid-column: 1 / -1;
+}
+
+/* The dot of the legend is the one on the page. */
+.workstation-shell.sg-grid .al-map__dot {
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--pro-accent);
+  vertical-align: 1px;
+}
+
+.workstation-shell.sg-grid .al-map__row[data-selected] .al-map__source,
+.workstation-shell.sg-grid .al-map__row[data-selected] .al-panel__action--sign {
+  color: inherit;
+}
+
+/* The key of a row stands on a ground, and the sign that takes it off has one under the pointer only. */
+.workstation-shell.sg-grid .al-map__row > .al-panel__action--sign:not(:hover) {
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-map__row > .al-panel__action--sign:disabled {
+  visibility: hidden;
+}
+
+.workstation-shell.sg-grid .al-map__foot {
+  border-block-start: 1px solid var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-map__done {
+  margin-inline-start: auto;
+}
+
+/*
+  Every control that can be given a key or a controller has a dot at its
+  right-hand corner, and the page under it is read as ever. What a control has
+  stands where its dot was, with an edge round the control: 5 px of it lie in
+  the control, over the control's letters, and in the top bar a few more, where
+  it would stand out of the window. The layer is only drawn and takes no press.
+*/
+.workstation-shell.sg-grid .al-map-layer {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-map-box {
+  position: fixed;
+  box-sizing: border-box;
+  border-radius: var(--pro-radius);
+}
+
+/* On a plate the accent may be as light, or as dark, as what it lies on: a hair of the page's ground round it is seen there, and nowhere else. */
+.workstation-shell.sg-grid .al-map-box:not(.al-map-box--mapped, .al-map-box--selected)::after {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--pro-accent);
+  box-shadow: 0 0 0 1px var(--pro-ground);
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-map-box--mapped {
+  border: 1px solid var(--pro-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pro-ground) 40%, transparent);
+}
+
+/* The one in hand: what is pressed or moved next is its own. Its edge stands off it, so it is seen round a control that is filled as well. */
+.workstation-shell.sg-grid .al-map-box--selected {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--pro-ground),
+    0 0 0 4px var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-map-box__source {
+  position: absolute;
+  inset-block-start: max(-10px, 0px - var(--al-box-top));
+  inset-inline-end: -1px;
+  padding-inline: 4px;
+  border-radius: var(--pro-radius);
+  background: var(--al-accent-fill);
+  color: var(--pro-on-accent);
+  font-size: var(--pro-hint-size);
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px var(--pro-ground);
+}
+
+/* A strip's pan and its upright fader have no word in that corner. Over their edge it would lie on the number of the strip, or on the switch above them. */
+.workstation-shell.sg-grid .al-map-box[data-holds] > .al-map-box__source {
+  inset-block-start: -1px;
+}
+
+/* ---- Plug-ins, and Push: parts in a block of a chain and in a sheet ---- */
+
+.workstation-shell.sg-grid .al-plugins {
+  inline-size: 340px;
+}
+
+.workstation-shell.sg-grid .al-plugins__host {
+  block-size: 100%;
+  padding: 8px 12px;
+  overflow-y: auto;
+}
+
+.workstation-shell.sg-grid .al-plugins__host .al-window__set {
+  margin-inline-start: auto;
+}
+
+.workstation-shell.sg-grid .al-plugins__more {
+  padding-block: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-plugins__more:hover {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-plugins__none {
+  padding: 8px 12px;
+}
+
+.workstation-shell.sg-grid .al-plugins__list {
+  block-size: 100%;
+  padding: 4px 12px;
+  overflow-y: auto;
+}
+
+.workstation-shell.sg-grid .al-plugins__list > .al-panel__item {
+  min-block-size: 24px;
+}
+
+.workstation-shell.sg-grid .al-plugins__list .al-panel__about {
+  min-block-size: 24px;
+}
+
+.workstation-shell.sg-grid .al-push__screen {
+  display: block;
+  inline-size: 100%;
+  margin-block: 4px;
+  border-radius: var(--pro-radius);
+}
+
+/* ---- Under a finger, and on a screen no wider than a phone ---- */
+
+@media (pointer: coarse) {
+  .workstation-shell.sg-grid .al-panel,
+  .workstation-shell.sg-grid .al-parts,
+  .workstation-shell.sg-grid .al-window__foot {
+    --al-part: 40px;
+  }
+
+  .workstation-shell.sg-grid .al-panel__row,
+  .workstation-shell.sg-grid .al-panel__switch,
+  .workstation-shell.sg-grid .al-panel__stands {
+    min-block-size: 48px;
+  }
+
+  .workstation-shell.sg-grid .al-panel__line,
+  .workstation-shell.sg-grid .al-settings__place,
+  .workstation-shell.sg-grid .al-window__sound,
+  .workstation-shell.sg-grid .al-map__pick,
+  .workstation-shell.sg-grid .al-panel__choice--list > .al-panel__option,
+  .workstation-shell.sg-grid .al-panel__choice--tabs > .al-panel__option {
+    min-block-size: 40px;
+  }
+
+  .workstation-shell.sg-grid :is(.al-panel__foot, .al-panel__entry) > .al-panel__action,
+  .workstation-shell.sg-grid :is(.al-panel, .al-parts) .al-field:not(.al-field--lines) {
+    block-size: 40px;
+  }
+
+  .workstation-shell.sg-grid .al-panel__close {
+    inline-size: 40px;
+    block-size: 40px;
+    margin-inline-end: -8px;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The places go across, so a row of a place has the whole width of the window. */
+  .workstation-shell.sg-grid .al-settings {
+    grid-template: 48px auto minmax(0, auto) / minmax(0, 1fr);
+    max-block-size: min(640px, calc(100% - 16px));
+    margin-block: 8px auto;
+  }
+
+  .workstation-shell.sg-grid .al-settings__head {
+    grid-area: 1 / 1;
+    padding-inline: 16px 12px;
+  }
+
+  .workstation-shell.sg-grid .al-settings__places {
+    grid-area: 2 / 1;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 12px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .workstation-shell.sg-grid .al-settings__place {
+    flex: none;
+    inline-size: auto;
+    padding-inline: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-settings__place[aria-selected='true'] {
+    border-radius: 0;
+    background: none;
+    box-shadow: inset 0 -2px 0 var(--pro-accent);
+  }
+
+  .workstation-shell.sg-grid .al-settings__page {
+    grid-area: 3 / 1;
+    padding: 8px 16px 16px;
+  }
+
+  /* Nine schemes are three rows of three. */
+  .workstation-shell.sg-grid .al-schemes {
+    grid-template-columns: repeat(3, minmax(0, 96px));
+  }
+
+  .workstation-shell.sg-grid .al-scheme__page {
+    inline-size: 100%;
+    block-size: auto;
+    aspect-ratio: 8 / 5;
+  }
+
+  .workstation-shell.sg-grid .al-settings__page .al-panel__row,
+  .workstation-shell.sg-grid .al-settings__page .al-panel__stands {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .workstation-shell.sg-grid .al-panel__row--wide > .al-panel__control {
+    flex-basis: 100%;
+  }
+
+  /* The sounds lie over the wave, a few at a time. */
+  .workstation-shell.sg-grid .al-window__body {
+    grid-template: 84px 160px / minmax(0, 1fr);
+  }
+
+  .workstation-shell.sg-grid .al-cover {
+    gap: 12px;
+  }
+
+  .workstation-shell.sg-grid .al-cover__picture {
+    inline-size: 112px;
+    block-size: 112px;
+  }
+
+  .workstation-shell.sg-grid .al-publish .al-panel__row--wide > .al-panel__control {
+    flex: 0 0 72%;
+  }
+
+  /* The title and what closes the window share a line, over the zooms. */
+  .workstation-shell.sg-grid .al-window__head > .al-panel__title {
+    flex-basis: calc(100% - 64px);
+  }
+
+  .workstation-shell.sg-grid .al-window__head > .al-panel__choice {
+    order: 1;
+  }
+
+  /* Figures stand two to a row with their names in line, and the answers have a row to themselves. */
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set {
+    flex: 1 1 108px;
+  }
+
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set > span:first-child {
+    min-inline-size: 48px;
+  }
+
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set > .al-panel__figure,
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set > .lm-dropdown {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set > .lm-dropdown {
+    min-inline-size: 88px;
+  }
+
+  .workstation-shell.sg-grid .al-window__answers {
+    flex: 1 1 100%;
+  }
+
+  .workstation-shell.sg-grid .al-window__answers > .al-field {
+    flex: 1 1 120px;
+    inline-size: auto;
+    min-inline-size: 0;
+  }
+}

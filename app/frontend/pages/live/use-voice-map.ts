@@ -28,7 +28,7 @@ import type { MapTarget } from './map-targets'
 // keys' and the controllers'.
 //
 // While a source is being given a knob, every knob and fader that can take
-// one is boxed and a click on one picks it; buttons work as they always do.
+// one is marked and a click on one picks it; buttons work as they always do.
 
 /** Whether Esc is something else's first: an open menu closes on it, and a field that is typed in keeps it. */
 function escapeIsTaken(target: EventTarget | null): boolean {

@@ -204,7 +204,7 @@ Steps:
    interface run a loopback cable (output → input). Press **Measure round
    trip** and note the number. If the passes disagree the readout says "no
    loopback heard": turn the output up, or move closer.
-4. Speak or play with **Monitor** on and judge.
+4. Speak or play with **Hear myself** on and judge.
 
 Expected ballpark for Chrome on macOS (a guess until measured): built-in mic
 and speakers, 35–50 ms round trip (`baseLatency` 2.7 ms at 48 kHz,

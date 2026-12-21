@@ -121,7 +121,7 @@ the zip after it when there is one; `docs/desktop-download.md` has the rest.
    there. On a Mac a scan keeps the windows its plug-ins open off the screen: one that asks for its licence in
    a dialog waits unseen and is left out. Start the app with `LIVE_MIX_SCAN_WINDOWS=1` to see those dialogs,
    for a plug-in that can only be authorised from one.
-2. Audio starts with the app. Press **Chain** at the foot of a strip in the
+2. Audio starts with the app. Press the arrow at the foot of a strip in the
    Mix (the master, a sound, Keys or Mic) and open **Add effect** at the end
    of the chain: plug-ins are in its list, and a chip
    for each format found (**VST3**, say) shows them alone. Plug-in instruments are in the picker
@@ -194,7 +194,7 @@ The record modes that make an instrument work in the Mac app as in a browser
   is not one of these: Instrument samples what comes in at the live input,
   not what a plug-in plays, and no plug-in's own sample library is read.
   Plug-in effects on the input are in what Instrument catches only where
-  the Input tab says **Rec: with FX**; plug-in effects on the Keys chain
+  the Mic tab says **Rec: with FX**; plug-in effects on the Keys chain
   shape a made instrument as they shape any other.
 - **The library** is the app's own: instruments made in a browser are not
   in the Mac app until a piece that plays one is opened there.
@@ -432,13 +432,14 @@ get plug-ins back.
 
 ## CPU and memory
 
-The header's CPU and RAM cell shows more here than in a browser tab. The
-engine's load is measured (the app is cross-origin isolated), dropouts are
-counted, and the shell answers the page with what the system holds for the
-app's processes and for the plug-in host, and how much of a core each takes
-(`usage.mjs`; the host's process is read from `/proc` on Linux and with `ps`
-on macOS). A plug-in's own work is in the plug-in host's row, not in the
-engine's load. `docs/performance-meter.md` has the rest.
+The status bar's CPU cell, with the memory in its panel, shows more here
+than in a browser tab. The engine's load is measured (the app is
+cross-origin isolated), dropouts are counted, and the shell answers the page
+with what the system holds for the app's processes and for the plug-in host,
+and how much of a core each takes (`usage.mjs`; the host's process is read
+from `/proc` on Linux and with `ps` on macOS). A plug-in's own work is in
+the plug-in host's row, not in the engine's load.
+`docs/performance-meter.md` has the rest.
 
 ## What has been checked, and where
 

@@ -13,6 +13,7 @@ import {
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { linkEntryInfo } from './live-input-settings'
+import { PanelAction, PanelActionRow, PanelChoice, PanelGroup, PanelRow, PanelSelect, PanelStatus } from './panel-parts'
 import { secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
 import { useSwitchedOff } from './use-station-notes'
@@ -181,8 +182,6 @@ export function audioNotes(audio: AudioSettings): { key: string; text: string; i
 const SECOND_OFF = 'off'
 const SECOND_ANY = ''
 
-const LABEL_CELL = 'flex w-[50px] shrink-0 items-center border-r border-al-border px-1.5 text-al-dim'
-
 /**
  * The Audio section of the settings: where the sound goes out, where the input
  * comes in, the buffer the output is asked for, and what the output is
@@ -234,31 +233,23 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
     'Buffer',
     infoText(
       'How much sound is handed to the output device at a time. Smaller is a shorter wait between a key and its sound; larger is safer against crackles in a heavy piece.',
-      'The header\'s CPU cell counts the dropouts.',
+      'The CPU cell counts the dropouts.',
     ),
   )
 
   return (
-    <>
-      <p
-        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
-        {...infoProps(
-          'Audio',
-          'The rows below pick the device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for. They belong to this computer, not to the piece, and are kept in this browser.',
-        )}
-      >
-        Audio
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <span className={LABEL_CELL} {...outputInfo}>
-          Output
-        </span>
-        <select
+    <PanelGroup
+      {...infoProps(
+        'Audio',
+        'The rows below pick the device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for. They belong to this computer, not to the piece, and are kept in this browser.',
+      )}
+    >
+      <PanelRow wide label="Output" info={outputInfo}>
+        <PanelSelect
           aria-label="Output device"
           value={outputValue}
           disabled={!output.supported || off !== null}
           onChange={(event) => output.onDeviceChange(event.target.value === SYSTEM ? null : event.target.value)}
-          className="al-field min-w-0 flex-1"
           data-testid="audio-output-select"
           {...outputInfo}
         >
@@ -273,18 +264,14 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
               {device.label}
             </option>
           ))}
-        </select>
-      </div>
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <span className={LABEL_CELL} {...inputInfo}>
-          Input
-        </span>
-        <select
+        </PanelSelect>
+      </PanelRow>
+      <PanelRow wide label="Input" info={inputInfo}>
+        <PanelSelect
           aria-label="Input device"
           value={inputValue}
           disabled={off !== null}
           onChange={(event) => input.onDeviceChange(event.target.value === SYSTEM ? null : event.target.value)}
-          className="al-field min-w-0 flex-1"
           data-testid="audio-input-select"
           {...inputInfo}
         >
@@ -306,14 +293,11 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
               {device.label}
             </option>
           ))}
-        </select>
-      </div>
+        </PanelSelect>
+      </PanelRow>
       {second && (
-        <div className="al-bar flex h-5 border-b border-al-border">
-          <span className={LABEL_CELL} {...secondInfo}>
-            Input 2
-          </span>
-          <select
+        <PanelRow wide label="Input 2" info={secondInfo}>
+          <PanelSelect
             aria-label="Second input device"
             value={secondValue}
             disabled={off !== null}
@@ -321,45 +305,37 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
               const value = event.target.value
               second.onChange(value === SECOND_OFF ? { on: false } : { on: true, deviceId: value === SECOND_ANY ? null : value })
             }}
-            className="al-field min-w-0 flex-1"
             data-testid="audio-second-input-select"
             {...secondInfo}
           >
             <option value={SECOND_OFF}>Off</option>
             <option value={SECOND_ANY}>Any other device</option>
             {second.on && second.deviceId !== null && !secondOffered.some((device) => device.id === second.deviceId) && (
-              <option value={second.deviceId}>Chosen input</option>
-            )}
+                <option value={second.deviceId}>Chosen input</option>
+              )}
             {secondOffered.map((device) => (
               <option key={device.id} value={device.id}>
                 {device.label}
               </option>
             ))}
-          </select>
-        </div>
+          </PanelSelect>
+        </PanelRow>
       )}
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Buffer">
-        <span className={LABEL_CELL} {...bufferRowInfo}>
-          Buffer
-        </span>
-        {BUFFER_CHOICES.map((buffer) => (
-          <button
-            key={buffer}
-            type="button"
-            role="radio"
-            aria-checked={audio.buffer === buffer}
-            disabled={off !== null}
-            onClick={() => audio.onBufferChange(buffer)}
-            className={`al-cell flex-1 px-0 last:border-r-0 ${audio.buffer === buffer ? 'al-cell--on' : ''}`}
-            data-testid={`audio-buffer-${buffer}`}
-            {...infoProps(buffer === 'min' ? 'Smallest buffer' : `Buffer ${buffer}`, bufferInfo(buffer, audio))}
-          >
-            {bufferLabel(buffer)}
-          </button>
-        ))}
-      </div>
-      <p
-        className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] tabular-nums text-al-muted"
+      <PanelRow label="Buffer" info={bufferRowInfo}>
+        <PanelChoice
+          aria-label="Buffer"
+          value={audio.buffer}
+          onChoose={audio.onBufferChange}
+          disabled={off !== null}
+          options={BUFFER_CHOICES.map((buffer) => ({
+            value: buffer,
+            label: bufferLabel(buffer),
+            testId: `audio-buffer-${buffer}`,
+            info: infoProps(buffer === 'min' ? 'Smallest buffer' : `Buffer ${buffer}`, bufferInfo(buffer, audio)),
+          }))}
+        />
+      </PanelRow>
+      <PanelStatus
         role="status"
         data-testid="audio-status"
         {...infoProps(
@@ -370,46 +346,45 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
         )}
       >
         {off ? off.text : audioStatusLine(audio.latency)}
-      </p>
+      </PanelStatus>
       {notes.map((note) => (
-        <p
+        <PanelStatus
           key={note.key}
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
           role="status"
           data-testid={`audio-note-${note.key}`}
           {...infoProps('Audio', note.info)}
         >
           {note.text}
-        </p>
+        </PanelStatus>
       ))}
       {restartWaits && (
-        <button
-          type="button"
-          onClick={audio.onRestart}
-          className="al-tab w-full"
-          data-testid="audio-restart"
-          {...infoProps(
-            'Start again',
-            'Starts the app again, so that audio opens on the output and the buffer chosen here. What is painted is kept, and the sound starts again with the next press.',
-          )}
-        >
-          Start again
-        </button>
+        <PanelActionRow>
+          <PanelAction
+            onClick={audio.onRestart}
+            data-testid="audio-restart"
+            {...infoProps(
+              'Start again',
+              'Starts the app again, so that audio opens on the output and the buffer chosen here. What is painted is kept, and the sound starts again with the next press.',
+            )}
+          >
+            Start again
+          </PanelAction>
+        </PanelActionRow>
       )}
       {output.namesHidden && (
-        <button
-          type="button"
-          onClick={output.onShowNames}
-          className="al-tab w-full"
-          data-testid="audio-show-names"
-          {...infoProps(
-            'Show device names',
-            'A browser lists audio devices by name only once it has been allowed the microphone, so this asks for it and lets it go again at once. Nothing is recorded. Where the page may not use the microphone, only the system output is offered.',
-          )}
-        >
-          Show device names
-        </button>
+        <PanelRow label="Device names" note="The browser shows them once it may use the microphone.">
+          <PanelAction
+            onClick={output.onShowNames}
+            data-testid="audio-show-names"
+            {...infoProps(
+              'Show device names',
+              'A browser lists audio devices by name only once it has been allowed the microphone, so this asks for it and lets it go again at once. Nothing is recorded. Where the page may not use the microphone, only the system output is offered.',
+            )}
+          >
+            Show device names
+          </PanelAction>
+        </PanelRow>
       )}
-    </>
+    </PanelGroup>
   )
 }

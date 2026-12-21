@@ -15,14 +15,15 @@
 // and not in the piece (`stroke-variants.ts`); how often a stroke sounds is
 // the stroke's own and is saved with it (`audio/passes.ts`).
 
+import { useRef, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
+
 import type { VariationKind } from '@kieranklaassen/live-mix/dsp'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { VARY_KINDS, VARY_STEP, clampVaryAmount, type VaryAmounts } from '@/audio/factory-sounds'
-import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
+import { CHANCE_CHOICES, chanceChoice, chanceLabel } from '@/audio/passes'
 
-import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
-import { shortcutLabel } from './keymap'
+import ContextMenu, { MenuCell, MenuCells, MenuGroup, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
 import type { RandomizeWay } from './randomize-way'
 import { SoundRows, type SoundTools } from './sound-rows'
 import { useSwitchedOff } from './use-station-notes'
@@ -88,54 +89,104 @@ export function chanceInfo(chance: number, of: string): string {
     : `How often ${of} sounds: ${choice.label} passes of the loop now. Which passes is drawn from the piece's seed, so it is the same every time. On a pass it sits out it is drawn faint.`
 }
 
+/** What Again does, as the stroke's menu says it. */
+export const AGAIN_SAYS =
+  'Gives this stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. Its chords stay as they are set here, and so does the way it is played, counted anew on the new notes.'
+
 // The section of a right-click menu ----------------------------------------------------------------------------
 
-/** How often a stroke sounds, as a cell names it: a share of the passes, or every one. */
-const chanceCell = (choice: (typeof CHANCE_CHOICES)[number]): string => (choice.value === 1 ? 'Every' : choice.short)
+/** How often a stroke sounds, as a cell names it: a share of the passes, or always. */
+const chanceCell = (choice: (typeof CHANCE_CHOICES)[number]): string => (choice.value === 1 ? 'Always' : choice.short)
+
+/** A press that moves less than this is a press on the place it lies on, and not a drag. */
+const DRAG_FROM_PX = 3
+
+/**
+ * The scale of an amount. A press on one of its places jumps there; a drag
+ * along it sets the amount to where the pointer is, in the steps every amount
+ * is kept in. The keyboard has the places, and the steps beside the scale.
+ */
+function AmountScale({ amount, onSet, children }: { amount: number; onSet: (amount: number) => void; children: ReactNode }) {
+  const drag = useRef<{ fromX: number; pulled: boolean } | null>(null)
+  const justPulled = useRef(false)
+  const move = (event: PointerEvent<HTMLElement>) => {
+    const held = drag.current
+    if (!held) return
+    // Let go outside the scale before it was a drag: the scale heard nothing of it.
+    if (event.buttons === 0) {
+      drag.current = null
+      return
+    }
+    if (!held.pulled) {
+      if (Math.abs(event.clientX - held.fromX) < DRAG_FROM_PX) return
+      held.pulled = true
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    }
+    const { left, width } = event.currentTarget.getBoundingClientRect()
+    if (width === 0) return
+    const next = clampVaryAmount(((event.clientX - left) / width) * 100)
+    if (next !== amount) onSet(next)
+  }
+  const end = () => {
+    // The click a browser sends at the end of a drag is no press on a place. It comes at once or not at all.
+    if (drag.current?.pulled) {
+      justPulled.current = true
+      setTimeout(() => (justPulled.current = false))
+    }
+    drag.current = null
+  }
+  return (
+    <span
+      role="none"
+      className="al-menu__scale"
+      style={{ '--al-menu-amount': `${amount}%` } as CSSProperties}
+      onPointerDown={(event) => {
+        if (event.button === 0) drag.current = { fromX: event.clientX, pulled: false }
+      }}
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onClickCapture={(event) => {
+        if (justPulled.current) event.stopPropagation()
+      }}
+    >
+      {children}
+    </span>
+  )
+}
 
 interface RandomizeSectionProps {
   amounts: VaryAmounts
   onChange: (amounts: Partial<VaryAmounts>) => void
-  /** Why Vary and Again are held, where they are: the sound is one that does not vary. On a remote the amounts are held and say so themselves; Again is not, since it is the main station's to answer. */
+  /** Why Vary is held, where it is: the sound is one that does not vary. On a remote the amounts are held and say so themselves. */
   held?: string
-  /** Again, for the stroke the menu is of, under the test id its row has always had; left out, the menu is of a sample and has no stroke to vary. */
-  again?: { onPick: () => void; testId: string }
   /** How often the stroke sounds, and the way to set it; left out, the menu is of a sample and has no stroke. */
   chance?: { value: number; onChange: (chance: number) => void }
-  /** Again alone: a small screen has the amounts and how often the stroke sounds in its bar, and its menu is as short as it was. */
-  brief?: boolean
+  /** Its heading opens and shuts it (`MenuSection`). */
+  fold?: { id: string; info: { title: string; text: string } }
   testId: string
 }
 
-/** The word a row of cells starts with, as `MenuCells` draws its own: the row of Sounds keeps its word a line of its own under a finger. */
-const ROW_WORD = 'al-menu-word flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-muted'
-/** A place an amount jumps to. Under a finger the middle one is left out, so that a row is no wider than the menu (`application.css`). */
-const JUMP = 'min-w-0 flex-1'
-
 /**
- * Randomize, as a section of a right-click menu: Again, an amount for each
- * kind of Vary, and how often the stroke sounds. An amount has a step down
- * and up, its figure between them, and three places to jump to. The menu
- * stays open while they are set.
+ * Randomize, as a section of a right-click menu: an amount for each kind of
+ * Vary, and how often the stroke sounds. An amount is drawn on a scale from
+ * 0 to 100, which is dragged along and has three places to jump to, and after
+ * it are a step down and up with its figure between them. The menu stays open while they are set.
  */
-export function RandomizeSection({ amounts, onChange, held, again, chance, brief = false, testId }: RandomizeSectionProps) {
+export function RandomizeSection({ amounts, onChange, held, chance, fold, testId }: RandomizeSectionProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
   const off = useSwitchedOff('vary')
   const why = off ? off.text : held
   const picked = chance ? chanceChoice(chance.value) : null
   return (
-    <MenuSection title="Randomize" testId={testId}>
-      {again && (
-        <MenuItem
-          label="Again"
-          keys={shortcutLabel('stroke.vary')}
-          held={held}
-          info={{ title: 'Again', text: 'Gives this stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. Its chords stay as they are set here, and so does the way it is played, counted anew on the new notes.' }}
-          onPick={again.onPick}
-          testId={again.testId}
-        />
-      )}
-      {brief ? null : why ? (
+    <MenuSection
+      title="Randomize"
+      aside={chance ? `sounds ${chanceLabel(chance.value)}` : why ? undefined : 'how far new strokes vary'}
+      usual={chance === undefined || picked?.value === 1}
+      fold={fold}
+      testId={testId}
+    >
+      {why ? (
         <MenuNote testId={`${testId}-held`}>{why}</MenuNote>
       ) : (
         VARY_KINDS.map((kind) => {
@@ -144,17 +195,34 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, brief
           const set = (next: number) => onChange({ [kind]: clampVaryAmount(next) })
           return (
             <MenuCells key={kind} label={label} testId={`${testId}-${kind}`}>
+              <AmountScale amount={amount} onSet={set}>
+                {[0, 50, 100].map((place) => (
+                  <MenuCell
+                    key={place}
+                    label={String(place)}
+                    name={`${label} at ${place}`}
+                    width="al-menu__jump"
+                    on={amount === place}
+                    info={{
+                      title: `Vary: ${label}`,
+                      text: `${place === 0 ? `Sets it to 0: no new stroke varies in its ${label.toLowerCase()}. ${VARY_FOR_ALL}` : `Sets it to ${place} per cent. ${says}`} A drag along the scale sets what lies between.`,
+                    }}
+                    onPick={() => set(place)}
+                    testId={`${testId}-${kind}-${place}`}
+                  />
+                ))}
+              </AmountScale>
               <MenuCell
                 label="−"
                 name={`${label}, now ${amount}: ${VARY_STEP} less`}
-                width="w-5"
+                width="al-menu__sign al-menu__sign--less"
                 held={amount <= 0 ? `${label} is at 0: no stroke varies in it.` : undefined}
                 info={{ title: `Vary: ${label}`, text: `${VARY_STEP} less, in per cent. ${says}` }}
                 onPick={() => set(amount - VARY_STEP)}
                 testId={`${testId}-${kind}-less`}
               />
               <span
-                className="flex h-5 w-8 shrink-0 items-center justify-center border-r border-al-border font-mono text-[10px] text-al-text"
+                className="al-menu__figure"
                 data-testid={`${testId}-${kind}-amount`}
                 {...infoProps(`Vary: ${label}`, infoText(`In per cent. ${says}`, VARY_KEEPS, VARY_FOR_ALL))}
               >
@@ -163,40 +231,24 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, brief
               <MenuCell
                 label="+"
                 name={`${label}, now ${amount}: ${VARY_STEP} more`}
-                width="w-5"
+                width="al-menu__sign al-menu__sign--more"
                 held={amount >= 100 ? `${label} is at 100, as far as it goes.` : undefined}
                 info={{ title: `Vary: ${label}`, text: `${VARY_STEP} more, in per cent. ${says}` }}
                 onPick={() => set(amount + VARY_STEP)}
                 testId={`${testId}-${kind}-more`}
               />
-              {[0, 50, 100].map((place) => (
-                <MenuCell
-                  key={place}
-                  label={String(place)}
-                  name={`${label} at ${place}`}
-                  width={place === 50 ? `${JUMP} al-menu-jump--mid` : JUMP}
-                  on={amount === place}
-                  info={{
-                    title: `Vary: ${label}`,
-                    text: place === 0 ? `Sets it to 0: no new stroke varies in its ${label.toLowerCase()}. ${VARY_FOR_ALL}` : `Sets it to ${place} per cent. ${says}`,
-                  }}
-                  onPick={() => set(place)}
-                  testId={`${testId}-${kind}-${place}`}
-                />
-              ))}
             </MenuCells>
           )
         })
       )}
-      {!brief && chance && picked && (
-        <MenuCells testId={`${testId}-chance`}>
-          <span className={ROW_WORD}>Sounds</span>
+      {chance && picked && (
+        <MenuCells label="Sounds" testId={`${testId}-chance`}>
           {CHANCE_CHOICES.map((choice) => (
             <MenuCell
               key={choice.label}
               label={chanceCell(choice)}
               name={choice.value === 1 ? 'Sounds on every pass' : `Sounds ${choice.label} passes`}
-              width={choice.value === 1 ? 'w-10' : undefined}
+              width={choice.value === 1 ? 'shrink-0' : undefined}
               on={picked.value === choice.value}
               info={{
                 title: choice.value === 1 ? 'Sounds on every pass' : `Sounds ${choice.label} passes`,
@@ -236,25 +288,33 @@ interface SampleMenuProps {
 export function SampleMenu({ at, sample, amounts, onChange, onPaint, onOpenChain, sound, onClose }: SampleMenuProps) {
   return (
     <ContextMenu at={at} label={`Sample ${sample.name}`} onClose={onClose} testId="sample-menu">
-      <MenuItem
-        label="Paint with it"
-        info={{ title: 'Paint with it', text: 'Makes this sound the brush and switches to the Paint tool, as a click on its row does.' }}
-        onPick={onPaint}
-        testId="sample-menu-paint"
-      />
-      <MenuItem
-        label="Open its effects"
-        info={{ title: 'Open its effects', text: 'Opens the chain of this sound in the bottom bar, as a double-click on its row does: Randomize at its head, then its effects.' }}
-        onPick={onOpenChain}
-        testId="sample-menu-chain"
-      />
-      {sound && <SoundRows tools={sound} of="sample" testId="sample-menu" />}
-      <RandomizeSection
-        amounts={amounts}
-        onChange={onChange}
-        held={sample.varies ? undefined : `${sample.name} plays as it is: ${PLAYS_AS_IT_IS}`}
-        testId="sample-menu-randomize"
-      />
+      <MenuGroup>
+        <MenuItem
+          label="Paint with it"
+          info={{ title: 'Paint with it', text: 'Makes this sound the brush and switches to the Paint tool, as a click on its row does.' }}
+          onPick={onPaint}
+          testId="sample-menu-paint"
+        />
+        <MenuItem
+          label="Open its effects"
+          info={{ title: 'Open its effects', text: 'Opens the chain of this sound in the bottom bar, as a double-click on its row does: Randomize at its head, then its effects.' }}
+          onPick={onOpenChain}
+          testId="sample-menu-chain"
+        />
+      </MenuGroup>
+      {sound && (
+        <MenuGroup>
+          <SoundRows tools={sound} of="sample" testId="sample-menu" />
+        </MenuGroup>
+      )}
+      <MenuGroup ends>
+        <RandomizeSection
+          amounts={amounts}
+          onChange={onChange}
+          held={sample.varies ? undefined : `${sample.name} plays as it is: ${PLAYS_AS_IT_IS}`}
+          testId="sample-menu-randomize"
+        />
+      </MenuGroup>
     </ContextMenu>
   )
 }

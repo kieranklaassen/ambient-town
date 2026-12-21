@@ -1,14 +1,14 @@
 # Folders under Local
 
-**Local**, under From in the browser pane, lists folders of audio files from this computer as a tree. A folder is **added**, not opened: it joins the ones already there, and it is there again the next time wherever the app can keep it. The files are read where they are and are never uploaded, changed, moved or deleted.
+**Local**, among the sources of the browser's Samples, lists folders of audio files from this computer as a tree. A folder is **added**, not opened: it joins the ones already there, and it is there again the next time wherever the app can keep it. The files are read where they are and are never uploaded, changed, moved or deleted.
 
 ## What is listed
 
 - **Voice memos** is the first folder, in the desktop app only, and is always there: the folder the app watches for recordings (`docs/watched-folder.md`). Its head says which folder it is; while none is picked it has **Choose…**. Its recordings are listed the newest first, each under its whole name.
 - **Every folder added**, in the order they were added, each under a head with its name and how many audio files it holds. Under the head the folder is a tree: its own folders first, as rows that open on a press and show how many files are under them, then its files, each by its own name and a step in for every folder it is under. A folder inside a folder is shut until it is pressed; a head is open until it is pressed. Which are open is kept in the browser.
-- **A search, and the chips Recent, Starred and In this piece, are one list again**, best match first, each file under its whole name (`Drums/Kicks/Kick 1.wav`): a starred file is not to be looked for behind a shut folder.
+- **A search, and the chips Recent, Starred and In piece, are one list again**, best match first, each file under its whole name (`Drums/Kicks/Kick 1.wav`): a starred file is not to be looked for behind a shut folder.
 
-**Add folder** adds one. The **×** on a folder's head takes it off the list: the folder is only forgotten, nothing in it is touched and no file is deleted. On a touch screen the × asks for a second press. Strokes painted with its files stay on the field, silent, until the folder is added again.
+**Add folder**, the plus beside the search, adds one. The **×** on a folder's head takes it off the list: the folder is only forgotten, nothing in it is touched and no file is deleted. On a touch screen the × asks for a second press. Strokes painted with its files stay on the field, silent, until the folder is added again.
 
 ## Where a folder stays listed
 

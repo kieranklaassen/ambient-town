@@ -242,12 +242,12 @@ function inputAdvice(reason: string | null, place: MicrophonePlace, again = 'pre
     return 'Open the page in the phone\'s own browser, at an address that begins with https.'
   }
   if (reason === MICROPHONE_NOT_FOUND) {
-    return 'Plug an input in or switch it on, then pick it under Device on the Input tab.'
+    return 'Plug an input in or switch it on, then pick it under Device on the Mic tab.'
   }
   if (reason === MICROPHONE_NOT_STARTED) {
-    return 'Close what is holding it, or pick another under Device on the Input tab.'
+    return 'Close what is holding it, or pick another under Device on the Mic tab.'
   }
-  return 'The Input tab has the device to pick and says more.'
+  return 'The Mic tab has the device to pick and says more.'
 }
 
 /**

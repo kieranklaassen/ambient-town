@@ -58,6 +58,7 @@ import { laidPedals, type PedalDevice } from '@/pages/live/visual-pedals'
 import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
 
 import { undescribedControls } from './info-coverage'
+import { drawn, handSets, sliderPart } from './pro-hand'
 
 
 afterEach(cleanup)
@@ -471,7 +472,9 @@ describe('Styles', () => {
     expect(within(groups[VISUAL_GROUPS.length] as HTMLElement).getAllByTestId('visual-style-row').map((row) => row.textContent)).toEqual(
       VISUAL_BENDS.map((bend) => bend.name),
     )
-    expect(screen.getByTestId('visual-footer-hint').textContent).toBe('Press a style to see it alone. Double-click adds it.')
+    // Nothing is picked: the foot says what a click does.
+    expect(screen.queryByTestId('visual-footer')).toBeNull()
+    expect(screen.getByTestId('visual-footer-hint').textContent).toBe('A click shows it alone, a double-click adds it.')
     // Styles with nothing picked.
     expectDescribed(container)
   })
@@ -516,9 +519,12 @@ describe('Styles', () => {
 
     fireEvent.change(field, { target: { value: 'no such picture' } })
     expect(styleRows()).toHaveLength(0)
-    expect(screen.getByText('No match.')).toBeTruthy()
+    expect(screen.getByText('No “no such picture” in the styles.')).toBeTruthy()
+    expect(screen.queryByTestId('visual-footer-hint')).toBeNull()
 
-    fireEvent.click(screen.getByTestId('visual-filter-clear'))
+    // The one thing to do about it: the search is emptied.
+    fireEvent.click(screen.getByTestId('empty-list-way'))
+    expect((field as HTMLInputElement).value).toBe('')
     expect(styleRows()).toHaveLength(EVERY_KIND)
   })
 
@@ -531,7 +537,8 @@ describe('Styles', () => {
     expect(styleRow('dot-wall').getAttribute('aria-pressed')).toBe('true')
 
     const foot = screen.getByTestId('visual-footer')
-    expect(foot.querySelector('.al-foot-head__name')?.textContent).toBe('Dot wall')
+    expect(screen.queryByTestId('visual-footer-hint')).toBeNull()
+    expect(foot.querySelector('.al-list-foot__name')?.textContent).toBe('Dot wall')
     // What moves it is said: what it looks like is seen.
     expect(within(foot).getByText(style.follows)).toBeTruthy()
     expect(presetTile('drawn:0').getAttribute('aria-label')).toBe(style.variations[0])
@@ -1093,9 +1100,7 @@ describe('In piece', () => {
   it('says there are none yet in a piece that has none', () => {
     const { container } = draw()
     fireEvent.click(part('piece'))
-    expect(screen.getByTestId('visual-none').textContent).toBe(
-      'No visuals yet. Press Styles, pick one and add it, or drag it onto the timeline.',
-    )
+    expect(within(screen.getByTestId('visual-none')).getByText('No visuals yet. Pick a style and add it, or drag it onto the timeline.')).toBeTruthy()
     expect(pieceRows()).toHaveLength(0)
     expect(screen.queryByTestId('visual-knobs')).toBeNull()
     // Piece, empty.
@@ -1308,7 +1313,7 @@ describe('In piece', () => {
     expect(store.visuals.list).toHaveLength(0)
   })
 
-  it('sets the palette that lies over every visual, and the grain as one gesture', () => {
+  it('sets the palette that lies over every visual, and the grain as one gesture', async () => {
     const { store } = draw(pieceOf({ kind: 'dot-screen' }))
     const palette = screen.getByTestId('visual-palette') as HTMLSelectElement
     expect(optionsOf(palette)).toEqual(VISUAL_PALETTES.map((entry) => entry.name))
@@ -1321,12 +1326,15 @@ describe('In piece', () => {
     expect(palette.value).toBe('sea')
     expect(infoOf(palette)?.text).toContain('The piece is in Sea now.')
 
-    const grain = within(screen.getByTestId('visual-grain')).getByRole('slider')
-    expect(grain.getAttribute('aria-valuenow')).toBe('50')
-    fireEvent.keyDown(grain, { key: 'ArrowUp' })
-    expect(store.gestures[0]).toBe('begin')
-    expect(store.visuals.grain).toBeGreaterThan(0.5)
+    await drawn()
+    const grain = screen.getByTestId('visual-grain')
+    expect(sliderPart(grain).getAttribute('aria-valuenow')).toBe('50')
+    await handSets(grain, 62)
+    expect(store.gestures).toEqual(['begin', 'end'])
+    expect(store.visuals.grain).toBeCloseTo(0.62)
     expect(store.labels).toContain('Change grain')
+    await drawn()
+    expect(sliderPart(grain).getAttribute('aria-valuenow')).toBe('62')
   })
 
   it('carries a visual the piece has by its id when its row is dragged out', () => {
@@ -1344,16 +1352,19 @@ describe('In piece', () => {
 })
 
 describe('Behind the strokes', () => {
-  it('is on until it is switched off, and has its strength and Stay under it while it is on', () => {
+  it('is on until it is switched off, and has its strength and Stay under it while it is on', async () => {
     const { container, kept } = draw()
     const behind = screen.getByTestId('visual-behind')
     expect(behind.getAttribute('aria-pressed')).toBe('true')
     expect(infoOf(behind)?.text).toContain('for as long as this tab is open')
-    const strength = within(screen.getByTestId('visual-behind-strength')).getByRole('slider')
-    expect(strength.getAttribute('aria-valuenow')).toBe(String(BEHIND_FIRST * 100))
-    fireEvent.keyDown(strength, { key: 'ArrowDown' })
-    expect(kept.now.behind.strength).toBeLessThan(BEHIND_FIRST)
-    expect(screen.getByTestId('visual-behind-row').textContent).toContain(`${Math.round(kept.now.behind.strength * 100)} %`)
+    await drawn()
+    const strength = screen.getByTestId('visual-behind-strength')
+    expect(sliderPart(strength).getAttribute('aria-valuenow')).toBe(String(BEHIND_FIRST * 100))
+    await handSets(strength, 40)
+    expect(kept.now.behind.strength).toBeCloseTo(0.4)
+    await drawn()
+    expect(sliderPart(strength).getAttribute('aria-valuenow')).toBe('40')
+    expect(sliderPart(strength).getAttribute('aria-valuetext')).toMatch(/^40\s?%$/)
 
     fireEvent.click(screen.getByTestId('visual-behind-stays'))
     expect(kept.now.behind.stays).toBe(true)
@@ -1411,6 +1422,19 @@ describe('Tiles and rows', () => {
     expect(styleRows()).toHaveLength(1)
     act(() => void made.removeLook(look.id))
     expect(styleRows()).toHaveLength(EVERY_KIND)
+  })
+
+  it('is one stop of Tab: the list, a head, and the star of the picked style', () => {
+    draw()
+    const list = screen.getByTestId('visual-style-list')
+    const stops = () => [...list.querySelectorAll<HTMLElement>('button')].filter((cell) => cell.tabIndex >= 0).map((cell) => cell.dataset.testid)
+    expect(list.tabIndex).toBe(0)
+    expect(stops()).toEqual(['visual-group'])
+    fireEvent.click(styleRow('dot-wall'))
+    expect(stops()).toEqual(['visual-group', 'visual-row-star'])
+    // The same in rows.
+    fireEvent.click(screen.getByTestId('visual-tiles'))
+    expect(stops()).toEqual(['visual-group', 'visual-row-star'])
   })
 
   it('goes down and up by a tile where nothing is laid out, and takes a first press of an arrow to the first one', () => {

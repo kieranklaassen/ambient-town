@@ -1,9 +1,9 @@
-import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useRef, useSyncExternalStore, type ReactNode } from 'react'
 
 import { BlockHead, DeviceFrame, FINGER, infoProps, infoText, ListRow } from '@kieranklaassen/live-mix/react'
 
-
 import { LIST_FRAME } from './instrument-rack'
+import { useListFade } from './list-fade'
 import { RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
 import AnswerBody, { answerState, type AnswerTools } from './record-answer'
 import FreezeBody, { freezeState, type FreezeTools } from './record-freeze'
@@ -101,6 +101,41 @@ function bringWhole(body: HTMLElement): void {
   panel.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
+/** The seven ways, one row each. A bar too low for all of them scrolls the list, which says at which end there is more. */
+function WayList({ record }: { record: RecordTools }) {
+  const { running, onModeChange } = record
+  const list = useRef<HTMLDivElement>(null)
+  useListFade(list)
+  return (
+    <div ref={list} className="al-recway__list" role="group" aria-label="Way of recording" data-testid="record-modes">
+      {RECORD_MODES.map((one) => {
+        const state = RECORD_STATES[one.id](record)
+        return (
+          <ListRow
+            key={one.id}
+            icon={WAY_ICONS[one.id]}
+            name={one.label}
+            line={one.line}
+            mark={state.lit ? state.text : undefined}
+            title={one.title}
+            onClick={() => onModeChange(one.id)}
+            data-testid={`record-mode-${one.id}`}
+            data-running={running.includes(one.id) ? '' : undefined}
+            {...infoProps(
+              one.label,
+              infoText(
+                one.info,
+                'A press goes into it: its controls take the place of this list.',
+                running.includes(one.id) ? 'It is at work now, which the mark on its row says.' : state.lit && `${state.text}, which the mark on its row says.`,
+              ),
+            )}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 /**
  * Record, in the chain of the live input beside Input: ways of recording
  * that give something back. It opens as a list of them, one row each, with a
@@ -110,7 +145,7 @@ function bringWhole(body: HTMLElement): void {
  * goes on.
  */
 export default function RecordPanel({ enabled, instrument, narrow = false, tightUnder = RECORD_TIGHT_UNDER_PX, record }: RecordPanelProps) {
-  const { mode, inside, running, onModeChange, onList } = record
+  const { mode, inside, running, onList } = record
   // Where the page is tight the panel is narrower, and so is a narrow shell's.
   const query = tightQuery(tightUnder)
   const watchTight = useCallback(
@@ -135,7 +170,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
   return (
     <DeviceFrame
       title="Record"
-      actions={<span className="al-ways__says">Seven ways to catch what you play</span>}
+      actions={<span className="al-recway__says">Seven ways to catch what you play</span>}
       info={infoText(
         'Ways of recording that give something back, beside the input they listen to. Each row is one way; a press goes into it, and Record at the head of its controls comes back to the list.',
         'What a way makes is kept with its own Keep, as a take with its stroke on the field.',
@@ -197,32 +232,7 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
             {RECORD_BODIES[mode]({ enabled, instrument, record })}
           </>
         ) : (
-          <div className="al-ways" role="group" aria-label="Way of recording" data-testid="record-modes">
-            {RECORD_MODES.map((one) => {
-              const state = RECORD_STATES[one.id](record)
-              return (
-                <ListRow
-                  key={one.id}
-                  icon={WAY_ICONS[one.id]}
-                  name={one.label}
-                  line={one.line}
-                  mark={state.lit ? state.text : undefined}
-                  title={one.title}
-                  onClick={() => onModeChange(one.id)}
-                  data-testid={`record-mode-${one.id}`}
-                  data-running={running.includes(one.id) ? '' : undefined}
-                  {...infoProps(
-                    one.label,
-                    infoText(
-                      one.info,
-                      'A press goes into it: its controls take the place of this list.',
-                      running.includes(one.id) ? 'It is at work now, which the mark on its row says.' : state.lit && `${state.text}, which the mark on its row says.`,
-                    ),
-                  )}
-                />
-              )
-            })}
-          </div>
+          <WayList record={record} />
         )}
       </div>
     </DeviceFrame>

@@ -31,8 +31,8 @@ export default function MidiMapCell({ count, on, onToggle }: MidiMapLink) {
         'MIDI Map',
         infoText(
           on
-            ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad to give it that. Press again to leave.'
-            : `Turns MIDI Map on: every control that can be given a knob, fader or pad is boxed, and a click picks one to learn. ${count === 0 ? 'Nothing is mapped yet.' : `${count} mapped now.`}`,
+            ? 'MIDI Map is on: click a marked control or a marker, then move a knob or fader or hit a pad to give it that. Press again to leave.'
+            : `Turns MIDI Map on: every control that can be given a knob, fader or pad is marked, and a click picks one to learn. ${count === 0 ? 'Nothing is mapped yet.' : `${count} mapped now.`}`,
           keyLine('view.midiMap'),
         ),
       )}

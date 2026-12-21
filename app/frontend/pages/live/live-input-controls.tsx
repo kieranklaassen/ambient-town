@@ -1,14 +1,17 @@
 import { useEffect, useRef } from 'react'
 
-import { Choice, DeviceFrame, Dropdown, Fader, Group, heldPeak, Hint, infoProps, infoText, Row, State, STRIP_INFO, Tick } from '@kieranklaassen/live-mix/react'
+import { Choice, DeviceFrame, Dropdown, Group, heldPeak, Hint, infoProps, infoText, Row, State, STRIP_INFO, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
+import { Slider } from '@/pro'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
+import { useListFade } from './list-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
+import type { ControlHeld } from './mixer'
 import type { SecondInputSource } from './second-input-controls'
 import { readingText } from './signal-flow'
 import type { InputDevice } from './use-live-input'
@@ -73,6 +76,7 @@ export interface LiveInputControlsProps {
   onMonitorChange: (monitor: boolean) => void
   onLevelChange: (level: number) => void
   onPanChange: (pan: number) => void
+  onHeld?: ControlHeld
   onMeasure: () => void
   /** Left out, the panel shows the input as the browser gave it, with nothing to choose. */
   source?: LiveInputSource
@@ -85,8 +89,6 @@ export type LiveInputPanelProps = Omit<LiveInputControlsProps, 'enabled'>
 
 const LEVEL = liveControl('input.level')
 const PAN = liveControl('input.pan')
-/** The one mark of the pan's track: the middle. */
-const PAN_TICKS = [0.5] as const
 
 /** The channel modes as the panel names them: an interface's inputs are numbered from 1. */
 export const INPUT_MODE_LABELS: Record<InputMode, { label: string; title: string }> = {
@@ -159,7 +161,7 @@ interface InputMeterNaming {
 const FIRST_METER: InputMeterNaming = {
   label: 'Input level',
   title: 'What the device is sending, before the effects, the level and the monitor switch',
-  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Monitor off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
+  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Hear myself off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
   testId: 'live-input-meter',
 }
 
@@ -248,7 +250,6 @@ export function InputMeter({
         {readingText(-Infinity)} dB
       </output>
       <div className="al-input-level__scale" aria-hidden="true">
-        <span>dB</span>
         {METER_MARKS_DB.map((db) => (
           <span key={db} data-db={db} style={{ insetInlineStart: `${(1 - db / METER_FLOOR_DB) * 100}%` }}>
             {db === 0 ? '0' : `−${-db}`}
@@ -259,7 +260,7 @@ export function InputMeter({
   )
 }
 
-/** Mic/instrument input in named groups: its device and channels, the level coming in, its place in the mix, what a take keeps, monitoring, and along the foot the timing. */
+/** Mic/instrument input in named groups: what comes in (its device, its channels and its level), where it goes in the mix and whether the player hears it, what a take keeps, and along the foot the timing. */
 export default function LiveInputControls({
   enabled,
   input,
@@ -271,6 +272,7 @@ export default function LiveInputControls({
   onMonitorChange,
   onLevelChange,
   onPanChange,
+  onHeld,
   onMeasure,
   source,
   second,
@@ -350,6 +352,9 @@ export default function LiveInputControls({
     trip: link ? 'not used' : measuring ? 'measuring…' : roundTripText(measurement),
   }
   const measured = source?.compensation.source === 'measured'
+  // In a bar too low for all of them the groups scroll, and say at which end there is more.
+  const groups = useRef<HTMLDivElement>(null)
+  useListFade(groups)
 
   return (
     <DeviceFrame
@@ -412,7 +417,7 @@ export default function LiveInputControls({
       data-testid="device-live-input"
     >
       <div className="al-input">
-        <div className="al-input__groups">
+        <div ref={groups} className="al-input__groups">
           {source && (
             <Group name="Input" className="al-input__source">
               <div className="al-input__line">
@@ -483,8 +488,8 @@ export default function LiveInputControls({
                       ),
                     )}
                   >
-                    {/* Where the block is short or narrow the word gives way to "2nd". */}
-                    <span data-short="2nd">Second input</span>
+                    {/* In the lowest bar it is said in one word. */}
+                    <span data-short="Second">Second input</span>
                   </Tick>
                 )}
               </div>
@@ -498,6 +503,7 @@ export default function LiveInputControls({
                   disabled: !enabled || (oneChannel && mode !== 'stereo' && mode !== 'mono'),
                   props: {
                     title: INPUT_MODE_LABELS[mode].title,
+                    'data-neutral': mode === 'stereo' ? '' : undefined,
                     'data-testid': `live-input-mode-${mode}`,
                     ...infoProps(
                       INPUT_MODE_LABELS[mode].label,
@@ -512,53 +518,78 @@ export default function LiveInputControls({
                   },
                 }))}
               />
-              <Hint data-testid="live-input-mode-hint">{INPUT_MODE_LABELS[source.mode].title}</Hint>
-            </Group>
-          )}
-          {source && (
-            <Group name="Level coming in" className="al-input__level">
               <InputMeter active={active} readLevel={source.readLevel} />
             </Group>
           )}
           <Group name="In the mix" className="al-input__mix">
             <Row name="Level">
-              <Fader
+              <Slider
                 label={LEVEL.label}
-                orientation="horizontal"
-                hideLabel
+                bare
                 value={input.level}
                 min={LEVEL.min}
                 max={LEVEL.max}
                 step={0.01}
-                defaultValue={LEVEL.default}
-                unit="ratio"
+                usual={LEVEL.default}
+                data-usual={input.level === LEVEL.default ? '' : undefined}
                 disabled={!active}
-                info={infoText(
-                  'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
-                  !active && 'Locked while the input is off.',
-                )}
-                onChange={onLevelChange}
+                onGrab={() => onHeld?.('input.level', true)}
+                onMove={onLevelChange}
+                onRelease={() => onHeld?.('input.level', false)}
                 data-testid="live-input-level"
+                {...infoProps(
+                  LEVEL.label,
+                  infoText(
+                    'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
+                    !active && 'Locked while the input is off.',
+                  ),
+                )}
               />
             </Row>
             <Row name="Pan">
-              <Fader
+              <Slider
                 label={PAN.label}
-                orientation="horizontal"
-                hideLabel
+                bare
                 value={input.pan}
                 min={PAN.min}
                 max={PAN.max}
                 step={0.01}
-                defaultValue={PAN.default}
+                usual={PAN.default}
+                data-usual={input.pan === PAN.default ? '' : undefined}
                 unit="pan"
-                ticks={PAN_TICKS}
                 disabled={!active}
-                info={infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.')}
-                onChange={onPanChange}
+                onGrab={() => onHeld?.('input.pan', true)}
+                onMove={onPanChange}
+                onRelease={() => onHeld?.('input.pan', false)}
                 data-testid="live-input-pan"
+                {...infoProps(PAN.label, infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.'))}
               />
             </Row>
+            <div className="al-input__line">
+              <Tick
+                on={input.monitor}
+                onChange={onMonitorChange}
+                disabled={!active}
+                title="Hear the input through the mix while you play"
+                data-testid="live-input-monitor"
+                {...infoProps(
+                  link ? 'Hear the channel' : 'Hear myself',
+                  infoText(
+                    link
+                      ? 'The monitor: lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
+                      : 'The monitor: lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
+                    active
+                      ? 'Mute on the Mic strip of the mix is this switch turned round.'
+                      : waiting
+                        ? 'Works once the channel is playing in.'
+                        : 'Switch the input on first.',
+                  ),
+                )}
+              >
+                {link ? 'Hear the channel' : 'Hear myself'}
+              </Tick>
+              <Hint>{link ? 'Here or in its sender' : 'Use headphones'}</Hint>
+            </div>
           </Group>
           {source && (
             <Group name="A take keeps" className="al-input__keeps">
@@ -594,15 +625,10 @@ export default function LiveInputControls({
                   },
                 ]}
               />
-              <Hint>
-                {source.recordWet
-                  ? 'The channel as it sounds, with its effects and level'
-                  : 'The input as it comes in, so effects can be chosen after'}
-              </Hint>
             </Group>
           )}
           {source && (
-            <Group name="A new layer" className="al-input__layer">
+            <Group name="Earlier layers" note="dB a pass" className="al-input__layer">
               <Choice
                 label="Layers fade"
                 value={source.layerFadeDb}
@@ -614,6 +640,7 @@ export default function LiveInputControls({
                   label: db === 0 ? 'Keep' : `−${db}`,
                   props: {
                     'data-testid': `live-input-layer-fade-${db}`,
+                    'data-neutral': db === 0 ? '' : undefined,
                     ...infoProps(
                       db === 0 ? 'Keep layers' : `Layers −${db} dB`,
                       db === 0
@@ -627,42 +654,8 @@ export default function LiveInputControls({
                   'The tape loop: while a recording runs on round the loop, each new layer turns the earlier layers of that recording down by this many dB, so what was played first sinks further back. It can be changed while recording.',
                 )}
               />
-              <Hint>
-                {source.layerFadeDb === 0
-                  ? 'Leaves the earlier layers of a recording as loud as they were'
-                  : `Turns the earlier layers of a recording down by ${source.layerFadeDb} dB`}
-              </Hint>
             </Group>
           )}
-          <Group name="Monitor" className="al-input__monitor">
-            <Tick
-              on={input.monitor}
-              onChange={onMonitorChange}
-              disabled={!active}
-              title="Hear the input through the mix while you play"
-              data-testid="live-input-monitor"
-              {...infoProps(
-                'Monitor',
-                infoText(
-                  link
-                    ? 'Lets the Link channel be heard through the mix, with the effects of this channel. Recording works with it off. If its sender also plays this app’s audio from Link, the two feed each other: monitor in one of them only.'
-                    : 'Lets the input be heard through the mix, with the effects of this channel, while you play. Recording works with it off. A microphone near the speakers feeds back, so monitor on headphones.',
-                  active
-                    ? 'Mute on the Mic strip of the mix is this switch turned round.'
-                    : waiting
-                      ? 'Works once the channel is playing in.'
-                      : 'Switch the input on first.',
-                ),
-              )}
-            >
-              {link ? 'Hear the channel' : 'Hear myself'}
-            </Tick>
-            <Hint>
-              {link
-                ? 'Through the mix. Monitor here or in the sender, not in both'
-                : 'Through the mix. Use headphones, or the microphone feeds back'}
-            </Hint>
-          </Group>
         </div>
 
         <Row name="Timing" className="al-input__timing" data-alert={input.error || input.notice || measureError ? '' : undefined}>

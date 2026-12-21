@@ -14,7 +14,7 @@
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
@@ -42,6 +42,9 @@ import {
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
+import { openEveryStrokeMenuPart } from './stroke-menu-parts'
+
+beforeEach(openEveryStrokeMenuPart)
 
 const SEED = 7
 const SOUNDS: WaySounds = { seed: SEED }
@@ -133,7 +136,8 @@ const cell = (id: string) => screen.getByTestId(`stroke-menu-way-${id}`) as HTML
 const hasCell = (id: string) => screen.queryByTestId(`stroke-menu-way-${id}`) !== null
 const lit = (id: string) => cell(id).getAttribute('aria-checked') === 'true'
 const press = (id: string) => act(() => void fireEvent.click(cell(id)))
-const buttons = () => [...part().querySelectorAll('button')]
+/** The cells of the part: all that is in it but the row that opens it. */
+const buttons = () => [...part().querySelectorAll('button')].filter((each) => each.dataset.testid !== 'stroke-menu-way-fold')
 /** The cells of the part that are lit, by what they say. */
 const litCells = () => buttons().filter((each) => each.getAttribute('aria-checked') === 'true').map((each) => each.textContent)
 const aside = () => screen.queryByTestId('stroke-menu-way-aside')?.textContent ?? null
@@ -156,14 +160,14 @@ describe('StrokeMenu, the ways a stroke can be played', () => {
     // None stands first and is lit, with Another way beside it.
     expect(buttons().slice(0, 2).map((each) => each.textContent)).toEqual(['None', 'Another way'])
     expect(litCells()).toEqual(['None'])
-    expect(aside()).toBeNull()
+    expect(aside()).toBe('as written')
     // Each family that has a way is a line with its name, in the library's order, and under it its ways by their names.
     const families = [...part().querySelectorAll('[data-testid^="stroke-menu-way-family-"]')]
     expect(families.map((each) => each.querySelector('p')!.textContent)).toEqual(offered.families.map((family) => family.name))
     families.forEach((each, index) => {
       expect([...each.querySelectorAll('button')].map((way) => way.textContent)).toEqual(offered.families[index].ways.map((way) => way.name))
-      // A way is a row to itself: no other cell shares its line.
-      for (const way of each.querySelectorAll('button')) expect(way.parentElement!.querySelectorAll('button')).toHaveLength(1)
+      // A way is a row to itself: it stands in the list and not in a row of cells.
+      for (const way of each.querySelectorAll('button')) expect(way.parentElement).toBe(each)
     })
     // With no way on there is nothing to set further.
     expect(screen.queryByTestId('stroke-menu-way-far')).toBeNull()
@@ -484,7 +488,7 @@ describe('StrokeMenu, the passes of a stroke that is played a way', () => {
     expect(passButton('stay').getAttribute('aria-checked')).toBe('true')
     press('none')
     expect(passLabels()).toEqual(['every pass'])
-    expect(passesAside()).toBeNull()
+    expect(passesAside()).toBe('all the same')
     expect(passButton('stay').getAttribute('aria-checked')).toBe('false')
     expect(undescribedControls(screen.getByTestId('stroke-menu'))).toEqual([])
   })

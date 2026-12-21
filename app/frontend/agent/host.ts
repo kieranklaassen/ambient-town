@@ -915,7 +915,7 @@ export interface AgentHost {
    * `renderMade`.
    */
   renderTrial?(patch: Patch, feed?: { soundId: number; audio: PlanarAudio }): Promise<PlanarAudio> | null
-  /** What the header's CPU and memory meter reads, as it is now. */
+  /** What the status bar's CPU and memory meter reads, as it is now. */
   performance(): PerformanceReading
 
   // Session ---------------------------------------------------------------------

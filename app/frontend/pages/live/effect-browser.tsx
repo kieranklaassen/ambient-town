@@ -71,10 +71,9 @@ export function effectBrowserRows(
   for (const effect of effects) {
     const head = effectPatch(effect)
     keys.set(head.id, deviceKey(effect.id))
-    const count = effect.presets.length
     rows.push({
       patch: head,
-      detail: count === 0 ? undefined : `${count} ${count === 1 ? 'preset' : 'presets'}`,
+      plate: { deviceId: effect.id, shape: 'effect' },
       meta: `${effect.kind} · ${effect.plugin ? [effect.format ?? 'plug-in', effect.maker].filter(Boolean).join(' · ') : 'built in'}`,
     })
     effect.presets.forEach((preset, index) => {
@@ -83,6 +82,7 @@ export function effectBrowserRows(
       keys.set(patch.id, presetKey(effect.id, preset))
       rows.push({
         patch,
+        plate: { deviceId: effect.id, shape: 'effect' },
         under: head.id,
         detail: own ? `yours · ${effect.name}` : effect.name,
         meta: own ? `Your preset of ${effect.name}` : `Preset of ${effect.name}`,
@@ -134,7 +134,6 @@ export default function EffectBrowser({
   onCarry,
   onPreview,
   previewMode,
-  onPreviewModeChange,
 }: EffectBrowserProps) {
   const needsSound = channel === 'sound' && !sound
   // A scan in the desktop app changes what the registry lists.
@@ -162,6 +161,7 @@ export default function EffectBrowser({
     const lead = [...new Set(order.flatMap((category) => effects.filter((effect) => effect.category === category).map((effect) => effect.kind)))]
     return {
       label: `For ${target}`,
+      sign: 'channel',
       title: `Puts the kinds of effect that suit ${target} first: ${lead.join(', ')}`,
       has: (row) => lead.includes(row.patch.category),
       lead,
@@ -208,6 +208,7 @@ export default function EffectBrowser({
       }}
       onStopPreview={preview.stop}
       loadLabel={`Add to ${target}`}
+      loadWord="adds"
       loadHint={`Adds this to the end of the effects on ${onto}`}
       auditionInfo={
         channel === 'sound' && sound
@@ -218,8 +219,8 @@ export default function EffectBrowser({
       }
       loadInfo={`Adds the picked effect after the effects on ${onto}${channel === 'master' ? ', in front of the limiter while that is last' : ''}: as it starts, or on the preset whose row is picked. The bottom bar turns to ${target} and scrolls to it, and undo takes it out. To put it between two effects, drag its row onto the chain in the bottom bar.`}
       holdInfo={`Held until there is a sound: ${target} has none to put an effect on. Pick a sample as the brush, or select a stroke on the field.`}
-      detailInfo="The dim text at the right says how many presets an effect has, and on a preset which effect it is of, with “yours” in front of one you saved."
-      groupInfo="One kind of effect. Each effect of it is a row that adds it as it starts; the cell in front of its name opens its own presets under it."
+      detailInfo="At the right is how many presets it has, or, of a preset the search found, whose it is. The pedal before its name is in the colours of its plate."
+      groupInfo="One kind of effect. Each effect of it is a row that adds it as it starts; the figure at its end opens its own presets under it."
       onDragRow={(patch, dataTransfer) => {
         const { deviceId, preset, params } = patch.effects[0]
         setEffectDragData(dataTransfer, {
@@ -238,10 +239,9 @@ export default function EffectBrowser({
       }}
       deleteNoun="preset"
       deleteInfo="Deletes this preset of yours for good: undo does not bring it back. An effect that is on it stays as it is set, and a piece that used it keeps its knob values."
-      dragInfo="Drag it onto the chain in the bottom bar to put it at a place of your own: a line marks the gap it lands in, and the Add effect cell takes it at the end. With the bar folded or on the Mix, the chain comes up as the drag starts."
+      dragInfo="Drag it onto the chain in the bottom bar to place it yourself."
       error={error ?? preview.error ?? unheard}
       previewMode={previewMode}
-      onPreviewModeChange={onPreviewModeChange}
     >
       <OntoBar noun="effect" channel={channel} onChannelChange={onChannelChange} sound={sound} />
     </PatchBrowser>

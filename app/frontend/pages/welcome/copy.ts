@@ -453,7 +453,7 @@ export const COUNTS = {
   /** The packs that have sounds and effect chains beside their presets. */
   wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1912,
+  bankPresets: 1913,
   /** Effect chains in the bank. */
   bankChains: 385,
   /** The presets the effects have between them. */
@@ -749,7 +749,7 @@ export const SECTIONS: Section[] = [
         title: 'Keep',
         features: [
           { name: 'What was just played becomes paint', keys: '`', text: 'The app is always listening to what you just played, on the keys or into the input. Press Keep and the last section is a stroke on the field, in time with the loop.' },
-          { name: 'Keep from', text: 'Played, Keys, Input, Strokes or the whole Mix. A pedal on a MIDI keyboard can press it for you.' },
+          { name: 'Keep from', text: 'What I played, the keys, the mic, the strokes or the whole mix. A pedal on a MIDI keyboard can press it for you.' },
         ],
       },
       {

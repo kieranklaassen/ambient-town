@@ -1,14 +1,12 @@
 // Length, on the bar above the ruler ahead of Depth: how long the piece is,
 // in seconds, and Double to duplicate the loop. The same length is the brace
-// along the top of the ruler, whose end drags (`timeline.tsx`); this is where
-// it is typed.
+// on the ruler, whose end drags (`timeline.tsx`); this is where it is typed.
 //
 // The piece is whole bars at its tempo underneath (`audio/tempo.ts`), so a
 // length asked for in seconds takes the nearest one there is, and the field
 // then shows the length the piece really has. A piece read by tempo says its
 // bars instead: the field is called Bars, and takes and shows a count of them.
-// It has no unit after it: the name says what it counts, and the row has not a
-// pixel more for this field than it has in a piece read by time.
+// It has no unit after it: the name says what it counts.
 
 import { useState } from 'react'
 
@@ -19,14 +17,15 @@ import { DEFAULT_BPM, MIN_BARS, barsLabel, clampBars, maxBars } from '@/audio/te
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { barSecAt, barsForSeconds, lengthTyped, pieceSec, pieceSecRange, secondsFigure, secondsShort, secondsWords, typedSeconds } from './time-text'
+import { TOOL_RANKS } from './tool-ranks'
 import { LENGTH_SHIFT_STEP } from './use-length-drag'
 
 /** Pixels of a drag on the Length field for one step: slow enough to land on a length. */
 const LENGTH_DRAG_PX = 6
 /** The most figures a length is typed with: "1535.5", "25:36.5". */
 const LENGTH_TYPED_MOST = 7
-/** The most figures the field makes room for. Past it a typed one scrolls: the row it is on has no more to give. */
-const LENGTH_SHOWN_MOST = 5
+/** The figures the field has room for, "39.2" or "1535", whatever it shows: the row stands still as the length changes. A longer one scrolls while it is typed. */
+const LENGTH_CHARS = 4
 /** From here up the field says whole seconds: a tenth of one is nothing on a piece this long. */
 const LENGTH_WHOLE_FROM_SEC = 100
 
@@ -93,71 +92,74 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, byTempo = false, 
   }
 
   return (
-    <BarGroup ruled name={byTempo ? 'Bars' : 'Length'} className="al-piece__length">
-      <Figure
-        unit={byTempo ? undefined : 's'}
-        // As wide as what it says, from two figures to the most there is room for.
-        chars={Math.min(LENGTH_SHOWN_MOST, Math.max(2, shown.length))}
-        title={lengthTitle(bars, bpm, byTempo)}
-        {...infoProps(
-          'Length',
-          byTempo
-            ? infoText(
-                `How long the piece is: ${barsLabel(bars)} now, ${MIN_BARS} to ${most}. The loop, the ruler and an export all run to that end, and the brace along the top of the ruler shows it.`,
-                'Longer adds empty room to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
-                `Type a count of bars and press Return. The arrow keys step it by a bar (Shift for ${LENGTH_SHIFT_STEP}).`,
-                'Drag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.',
-              )
-            : infoText(
-                `How long the piece is: ${secondsWords(sec)} now, ${secondsFigure(range.min)} to ${secondsFigure(range.max)}. The loop, the ruler and an export all run to that end, and the brace along the top of the ruler shows it.`,
-                'Longer adds empty room to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
-                `Type a length in seconds (or as 1:30) and press Return: the piece takes the nearest length it can, in steps of ${secondsShort(step)}, and the field shows it. The arrow keys step it by ${secondsShort(step)} (Shift for ${secondsShort(step * LENGTH_SHIFT_STEP)}).`,
-                'Drag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.',
-              ),
-        )}
-      >
-        <input
-          type="text"
-          inputMode={byTempo ? 'numeric' : 'decimal'}
-          // Dragged as a number field is: the length is set where the drag ends, as a typed one is on Return.
-          data-number-drag=""
-          min={byTempo ? MIN_BARS : range.min}
-          max={byTempo ? most : range.max}
-          // A step of the piece's length is seldom a round number of seconds: the drag writes it as the field does.
-          data-drag-step={byTempo ? 1 : step}
-          data-drag-decimals={byTempo || sec >= LENGTH_WHOLE_FROM_SEC ? 0 : 1}
-          data-drag-px={LENGTH_DRAG_PX}
-          value={shown}
-          // A comma stays as it is typed: it is the decimal key of many keyboards, and is read as the point.
-          onChange={(event) => setDraft((byTempo ? event.target.value.replace(/\D/g, '') : lengthTyped(event.target.value)).slice(0, LENGTH_TYPED_MOST))}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.currentTarget.blur()
-            } else if (event.key === 'Escape') {
-              setDraft(null)
-              // Let go of the field without setting what was typed: the blur finds no draft.
-              const field = event.currentTarget
-              queueMicrotask(() => field.blur())
-            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-              event.preventDefault()
-              const steps = (event.shiftKey ? LENGTH_SHIFT_STEP : 1) * (event.key === 'ArrowUp' ? 1 : -1)
-              const next = clampBars(bars + steps)
-              setDraft(null)
-              if (next !== bars) onChange(next)
-            }
-          }}
-          aria-label={byTempo ? 'Length in bars' : 'Length in seconds'}
-          className="al-field"
-          data-testid="length-field"
-          data-bars={bars}
-        />
-      </Figure>
+    <>
+      <BarGroup name={byTempo ? 'Bars' : 'Length'} className="al-piece__length" data-rank={TOOL_RANKS.length}>
+        <Figure
+          unit={byTempo ? undefined : 's'}
+          chars={LENGTH_CHARS}
+          title={lengthTitle(bars, bpm, byTempo)}
+          {...infoProps(
+            'Length',
+            byTempo
+              ? infoText(
+                  `How long the piece is: ${barsLabel(bars)} now, ${MIN_BARS} to ${most}. The loop, the ruler and an export all run to that end, and the brace on the ruler shows it.`,
+                  'Longer adds empty room to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
+                  `Type a count of bars and press Return. The arrow keys step it by a bar (Shift for ${LENGTH_SHIFT_STEP}).`,
+                  'Drag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.',
+                )
+              : infoText(
+                  `How long the piece is: ${secondsWords(sec)} now, ${secondsFigure(range.min)} to ${secondsFigure(range.max)}. The loop, the ruler and an export all run to that end, and the brace on the ruler shows it.`,
+                  'Longer adds empty room to paint in. Shorter takes away the strokes and markers that start past the new end and cuts a stroke that runs over it; one undo brings them back.',
+                  `Type a length in seconds (or as 1:30) and press Return: the piece takes the nearest length it can, in steps of ${secondsShort(step)}, and the field shows it. The arrow keys step it by ${secondsShort(step)} (Shift for ${secondsShort(step * LENGTH_SHIFT_STEP)}).`,
+                  'Drag it up or down and the piece takes the length where you let go: Shift makes the drag finer, and Esc puts the number back.',
+                ),
+          )}
+        >
+          <input
+            type="text"
+            inputMode={byTempo ? 'numeric' : 'decimal'}
+            // Dragged as a number field is: the length is set where the drag ends, as a typed one is on Return.
+            data-number-drag=""
+            min={byTempo ? MIN_BARS : range.min}
+            max={byTempo ? most : range.max}
+            // A step of the piece's length is seldom a round number of seconds: the drag writes it as the field does.
+            data-drag-step={byTempo ? 1 : step}
+            data-drag-decimals={byTempo || sec >= LENGTH_WHOLE_FROM_SEC ? 0 : 1}
+            data-drag-px={LENGTH_DRAG_PX}
+            value={shown}
+            // A comma stays as it is typed: it is the decimal key of many keyboards, and is read as the point.
+            onChange={(event) => setDraft((byTempo ? event.target.value.replace(/\D/g, '') : lengthTyped(event.target.value)).slice(0, LENGTH_TYPED_MOST))}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.currentTarget.blur()
+              } else if (event.key === 'Escape') {
+                setDraft(null)
+                // Let go of the field without setting what was typed: the blur finds no draft.
+                const field = event.currentTarget
+                queueMicrotask(() => field.blur())
+              } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault()
+                const steps = (event.shiftKey ? LENGTH_SHIFT_STEP : 1) * (event.key === 'ArrowUp' ? 1 : -1)
+                const next = clampBars(bars + steps)
+                setDraft(null)
+                if (next !== bars) onChange(next)
+              }
+            }}
+            aria-label={byTempo ? 'Length in bars' : 'Length in seconds'}
+            className="al-field"
+            data-testid="length-field"
+            data-bars={bars}
+          />
+        </Figure>
+      </BarGroup>
+      {/* A cell of the row by itself, so it goes behind More without the length. There it says what it doubles. */}
       <PlainAction
         onClick={onDuplicate}
         disabled={full}
         aria-label="Duplicate the loop"
         title={doubleTitle(bars, bpm, byTempo)}
+        data-rank={TOOL_RANKS.double}
         data-testid="length-double"
         {...infoProps(
           'Duplicate the loop',
@@ -170,7 +172,8 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, byTempo = false, 
         )}
       >
         Double
+        <span className="al-more-word">the length</span>
       </PlainAction>
-    </BarGroup>
+    </>
   )
 }

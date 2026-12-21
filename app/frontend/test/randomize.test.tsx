@@ -32,6 +32,7 @@ import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 
 import { undescribedControls } from './info-coverage'
+import { drawn, sliderPart } from './pro-hand'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
@@ -84,23 +85,32 @@ const TAKE = { name: 'Rain on tin', varies: false }
 
 function block(tools: Partial<Pick<RandomizeTools, 'sound' | 'stroke'>> = {}, main?: string | null) {
   const spies: BlockSpies = { onChange: vi.fn(), onAgain: vi.fn(), onChance: vi.fn() }
-  const drawn = <Block tools={{ sound: FACTORY, stroke: null, ...tools }} spies={spies} />
-  render(main === undefined ? drawn : <SwitchedOffContext value={{ main }}>{drawn}</SwitchedOffContext>)
+  const page = <Block tools={{ sound: FACTORY, stroke: null, ...tools }} spies={spies} />
+  render(main === undefined ? page : <SwitchedOffContext value={{ main }}>{page}</SwitchedOffContext>)
   return spies
 }
 
-const knob = (label: string) => screen.getByRole('slider', { name: label })
+/** The knob of the kind with this name, as the page holds it: what the info view and a mapped key are told of. */
+const host = (label: string) => screen.getByTestId(`randomize-${VARY_KINDS[LABELS.indexOf(label)]}`)
+const knob = (label: string) => sliderPart(host(label))
+/** A key on it, and the knob drawn again after it. */
+async function keys(label: string, key: string, more: { shiftKey?: boolean } = {}): Promise<void> {
+  fireEvent.keyDown(knob(label), { key, ...more })
+  await drawn()
+}
 const amountOf = (label: string) => Number(knob(label).getAttribute('aria-valuenow'))
 const again = () => screen.getByTestId('randomize-again') as HTMLButtonElement
 const chance = () => screen.getByTestId('randomize-chance') as HTMLSelectElement
 const infoOf = (element: Element) => resolveInfo(element, document.body)
 
 describe('RandomizeBlock, the block at the head of a painted sound\'s chain', () => {
-  it('is a device named Randomize with a knob for each kind of Vary, at the amounts it is given', () => {
+  it('is a device named Randomize with a line to drag for each kind of Vary, at the amounts it is given', async () => {
     block()
+    await drawn()
     const frame = screen.getByTestId('device-randomize')
     expect(within(frame).getByRole('heading').textContent).toBe('Randomize')
-    expect(within(screen.getByTestId('randomize-vary')).getAllByRole('slider').map((each) => each.getAttribute('aria-label'))).toEqual(LABELS)
+    expect([...screen.getByTestId('randomize-vary').querySelectorAll<HTMLElement>('pro-slider')].map((each) => sliderPart(each).getAttribute('aria-label'))).toEqual(LABELS)
+    expect(LABELS.map((label) => knob(label).getAttribute('aria-valuetext'))).toEqual(VARY_KINDS.map((kind) => `${VARY[kind]}%`))
     expect(LABELS.map(amountOf)).toEqual(VARY_KINDS.map((kind) => VARY[kind]))
     for (const label of LABELS) {
       expect(knob(label).getAttribute('aria-valuemin'), label).toBe('0')
@@ -109,23 +119,25 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('moves one amount a step under a key on its knob, and leaves the others', () => {
+  it('moves one amount a step under a key on its knob, and leaves the others', async () => {
     const spies = block()
-    fireEvent.keyDown(knob('Speed'), { key: 'ArrowUp' })
+    await drawn()
+    await keys('Speed', 'ArrowUp')
     expect(spies.onChange).toHaveBeenLastCalledWith({ speed: VARY.speed + VARY_STEP })
     expect(amountOf('Speed')).toBe(VARY.speed + VARY_STEP)
-    fireEvent.keyDown(knob('Touch'), { key: 'ArrowDown' })
+    await keys('Touch', 'ArrowDown')
     expect(spies.onChange).toHaveBeenLastCalledWith({ touch: VARY.touch - VARY_STEP })
     expect(LABELS.map(amountOf)).toEqual([VARY.chords, VARY.speed + VARY_STEP, VARY.pattern, VARY.touch - VARY_STEP])
     // Each call names the one kind that changed: the page keeps the rest.
     for (const [changed] of spies.onChange.mock.calls) expect(Object.keys(changed)).toHaveLength(1)
   })
 
-  it('says of each knob what its kind does, and that the amounts are one setting for every sound', () => {
+  it('says of each knob what its kind does, and that the amounts are one setting for every sound', async () => {
     block()
+    await drawn()
     for (const kind of VARY_KINDS) {
       const { label, says } = VARY_FIELDS[kind]
-      const text = infoOf(knob(label))?.text ?? ''
+      const text = infoOf(host(label))?.text ?? ''
       expect(text, kind).toContain(says)
       expect(text, kind).toContain('One setting for every sound')
     }
@@ -136,7 +148,7 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
   it('has Again for the strokes just laid while no stroke is selected, and says to select one for how often it sounds', () => {
     const spies = block()
     expect(again().disabled).toBe(false)
-    expect(again().title).toBe(`Again: another variant of its sound for the strokes just laid (${shortcutLabel('stroke.vary')})`)
+    expect(again().title).toBe(`Vary again: another variant of its sound for the strokes just laid (${shortcutLabel('stroke.vary')})`)
     expect(infoOf(again())?.text).toContain('Gives the strokes just laid another variant of their sounds')
     fireEvent.click(again())
     expect(spies.onAgain).toHaveBeenCalledTimes(1)
@@ -159,13 +171,14 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('holds the knobs at a sound that does not vary and says why, and still sets how often its stroke sounds', () => {
+  it('holds the knobs at a sound that does not vary and says why, and still sets how often its stroke sounds', async () => {
     const spies = block({ sound: TAKE, stroke: { name: 'Rain on tin', varies: false, chance: 1 } })
+    await drawn()
     const why = `Rain on tin plays as it is: ${PLAYS_AS_IT_IS}`
     for (const label of LABELS) {
       expect(knob(label).getAttribute('aria-disabled'), label).toBe('true')
-      expect(infoOf(knob(label))?.text, label).toContain(why)
-      fireEvent.keyDown(knob(label), { key: 'ArrowUp' })
+      expect(infoOf(host(label))?.text, label).toContain(why)
+      await keys(label, 'ArrowUp')
     }
     expect(spies.onChange).not.toHaveBeenCalled()
     expect(again().disabled).toBe(true)
@@ -175,26 +188,29 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('leaves Again to the selected stroke, whatever the sound in hand is: a stroke that varies is varied where the knobs are held', () => {
+  it('leaves Again to the selected stroke, whatever the sound in hand is: a stroke that varies is varied where the knobs are held', async () => {
     const spies = block({ sound: TAKE, stroke: { name: 'Low drone', varies: true, chance: 1 } })
+    await drawn()
     for (const label of LABELS) expect(knob(label).getAttribute('aria-disabled'), label).toBe('true')
     expect(again().disabled).toBe(false)
     fireEvent.click(again())
     expect(spies.onAgain).toHaveBeenCalledTimes(1)
   })
 
-  it('moves an amount a whole step under a key with Shift too: a tenth of a step would be rounded away', () => {
+  it('moves an amount a whole step under a key with Shift too: a tenth of a step would be rounded away', async () => {
     const spies = block()
-    fireEvent.keyDown(knob('Chords'), { key: 'ArrowUp', shiftKey: true })
+    await drawn()
+    await keys('Chords', 'ArrowUp', { shiftKey: true })
     expect(spies.onChange).toHaveBeenLastCalledWith({ chords: VARY.chords + VARY_STEP })
     expect(amountOf('Chords')).toBe(VARY.chords + VARY_STEP)
   })
 
-  it('holds the knobs on a remote, where Vary is switched off, and leaves Again to be pressed: the main station answers it', () => {
+  it('holds the knobs on a remote, where Vary is switched off, and leaves Again to be pressed: the main station answers it', async () => {
     const spies = block({ stroke: { name: 'Low drone', varies: true, chance: 1 } }, 'Studio')
+    await drawn()
     for (const label of LABELS) {
       expect(knob(label).getAttribute('aria-disabled'), label).toBe('true')
-      expect(infoOf(knob(label))?.text, label).toContain(switchedOffNote('vary', 'Studio').info)
+      expect(infoOf(host(label))?.text, label).toContain(switchedOffNote('vary', 'Studio').info)
     }
     expect(again().disabled).toBe(false)
     fireEvent.click(again())
@@ -244,10 +260,10 @@ function Folding({ starts = true, square = false, onOpenChange = () => {} }: { s
 
 const frame = () => screen.getByTestId('device-randomize')
 
-describe('RandomizeBlock where the bar has the rows: its knobs two by two', () => {
-  it('is about half as wide and says so to the stylesheet, and keeps its four across where the strip does not ask', () => {
+describe('RandomizeBlock where the bar has the rows: its amounts in one column', () => {
+  it('is about half as wide and says so to the stylesheet, and keeps them two by two where the strip does not ask', () => {
     render(<Folding square />)
-    expect(frame().className).toContain('w-[114px]')
+    expect(frame().className).toContain('w-[132px]')
     expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(true)
     // Every control is there as it was.
     for (const id of ['randomize-vary', 'randomize-chords', 'randomize-speed', 'randomize-pattern', 'randomize-touch', 'randomize-again', 'randomize-chance']) {
@@ -255,12 +271,12 @@ describe('RandomizeBlock where the bar has the rows: its knobs two by two', () =
     }
     cleanup()
     render(<Folding />)
-    expect(frame().className).toContain('w-[212px]')
+    expect(frame().className).toContain('w-[240px]')
     expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(false)
   })
 
-  it('has a rule that stands the knobs in two columns, with Again over Sounds and the word over its choice', () => {
-    expect(rule('.al-randomize[data-square] .al-randomize__knobs')).toContain('grid-template-columns: 1fr 1fr;')
+  it('has a rule that stands the amounts in one column, with Vary again over How often and the word over its choice', () => {
+    expect(rule('.al-randomize[data-square] .al-randomize__amounts')).toContain('grid-template-columns: minmax(0, 1fr);')
     expect(rule('.al-randomize[data-square] .al-randomize__line')).toContain('flex-direction: column;')
     expect(rule('.al-randomize[data-square] .al-randomize__sounds')).toContain('flex-direction: column;')
     // The flat forms are the bar's own, measured by the block: the square one is not laid out by a height of its own.
@@ -549,11 +565,11 @@ describe('a right-click on a sample in the list', () => {
 
   it('says in the info view that the row has a menu and what is in it, only where it has one', () => {
     showBrowser({ onRowMenu: vi.fn() })
-    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click opens its menu: Clean audio, which cuts its sudden loud parts out of a copy, Pull instrument, which makes an instrument of the notes and hits in it, and Randomize')
+    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click: Clean audio, Pull instrument and Randomize.')
     cleanup()
     // On a remote the two windows are the main station's to work, and the menu has neither.
     showBrowser({ onRowMenu: vi.fn(), remote: { main: 'Studio', library: false } })
-    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click opens its menu: Randomize')
+    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click: Randomize.')
     cleanup()
     showBrowser()
     expect(resolveInfo(row('Shipped drone'), document.body)?.text).not.toContain('right-click')
@@ -566,8 +582,12 @@ describe('a right-click on a sample in the list', () => {
     expect(more.getAttribute('aria-label')).toBe('Menu of Shipped drone')
     expect(more.getAttribute('aria-haspopup')).toBe('menu')
     // Shown under a coarse pointer alone: a mouse has the right-click, and the row keeps its room.
-    expect(more.className).toContain('hidden')
-    expect(more.className).toContain('pointer-coarse:inline-flex')
+    expect(more.classList.contains('al-row__menu')).toBe(true)
+    const look = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
+    expect(look).toMatch(/\.al-row__cells > \.al-row__menu \{\s*display: none;/)
+    const finger = look.slice(look.indexOf('@media (hover: none), (pointer: coarse) {'))
+    expect(finger).toMatch(/\.al-row__cells > \.al-row__menu \{\s*display: inline-flex;/)
+    // What the cell does is said on it, and what is in the menu.
     expect(resolveInfo(more, document.body)).toMatchObject({ title: 'Menu', text: expect.stringContaining('Clean audio') })
     more.getBoundingClientRect = () => ({ left: 190, top: 300, right: 210, bottom: 320, width: 20, height: 20, x: 190, y: 300, toJSON: () => ({}) })
     fireEvent.click(more)

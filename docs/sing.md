@@ -25,8 +25,8 @@ measures both).
   live input if it is not on yet. Nothing else opens the microphone: Keep
   never does.
 - **Voice**, in the Play block of the Keys chain, is the same switch shown
-  where the Keys are played: the tick after Computer keys, MIDI and Push
-  under Played from. On, Sing listens for a voice with its notes playing,
+  where the Keys are played: the tick under Computer keys, MIDI and Push,
+  beside Set up inputs. On, Sing listens for a voice with its notes playing,
   whatever it was last set to hear; off stops the listening. The chain of
   the Keys stays up. If the microphone cannot be opened, the Mic chain comes
   up on this panel, where Sing says why. The sheet behind Set up inputs has
@@ -65,7 +65,7 @@ Feel:
 Moves:
 
 - **Vowel** and **Loud** each have a bar that shows where the voice stands
-  and **Pick a knob**: every knob and fader that has a position is boxed,
+  and **Pick a knob**: every knob and fader that has a position has a dot at its corner,
   and the one that is clicked is moved by that source from then on, from
   where it stands to the top of its travel. Two lists beside it set another
   range; × takes it off. **Add a filter** puts a low-pass on the Keys and
@@ -85,8 +85,8 @@ and sung back in.
 ## On a phone
 
 Sing is where it is everywhere, and a phone gets there by presses: the app
-opens in focus mode, so **Leave**, the bottom bar's **Mix** row, **Chain** on
-the Mic strip, then a swipe along the chain past Input to **Record**. On its
+opens in focus mode, so **Leave**, the bottom bar's **Mix** tab, the arrow at the
+foot of the Mic strip, then a swipe along the chain past Input to **Record**. On its
 side a phone shows Record without the swipe. A press anywhere in a Record
 panel that the edge of the bar cuts brings the whole panel into the bar.
 
@@ -106,7 +106,8 @@ What is different under a finger (`(pointer: coarse)`):
   the drawing of what is heard is whole above the foot of the panel. In a
   bar as low as that the rows run on in one line without their names, but
   a row with a fader stays a line of its own with its name, and under the
-  row of **Sing** and **Keep** there is room for one whole row of 40 px.
+  row of **Sing** and **Keep** there is room for one whole row of 40 px. In
+  a bar with less room than that the two scroll with the rest.
 - With the phone on its side Feel and Moves are four lines to scroll
   through, each a finger tall, and no drawing (it is the Notes side's):
   on Feel three lists on one line (the side, Time, and Follows, which is a
@@ -205,7 +206,7 @@ what is wanted on the field is what the instrument played, not the humming
 that played it. So for as long as Sing is on, hears a Voice, has Play notes
 on and Keep my voice too off, the microphone itself is in no take:
 
-- **Keep** in the top bar, set to Played, holds the notes the instrument
+- **Keep** in the top bar, set to what I played, holds the notes the instrument
   played and no longer the microphone beside them. No Input section is drawn
   on the field, and Keep makes `Keys N` takes alone. Pointed at Input, Keep
   was asked for the voice and still holds it.
@@ -222,12 +223,12 @@ on and Keep my voice too off, the microphone itself is in no take:
   (`LoopRecorder.retake`), so no layer holds some of each and each is placed
   by its own delay.
 
-Before this, with Sing on, Keep from Played held both the notes and the
+Before this, with Sing on, Keep from what I played held both the notes and the
 microphone, drew both on the field and kept both (`Keys N` and `Input N`),
 and Record recorded the microphone and none of the instrument. Only Keep in
 this panel left the voice out.
 
-What it does not change: **Hear myself** on the Input tab (the microphone is
+What it does not change: **Hear myself** on the Mic tab (the microphone is
 heard or not as that switch says), the other ways of recording that listen
 to the input (Tape from the input, Open window, Freeze, Instrument), Hits
 (the hits are the voice), and Play notes off (the voice only moves knobs, and
@@ -361,7 +362,7 @@ harmonics.
   Record panel and by an agent, and out on Hits; a press from Hits puts Sing
   on a voice with its notes. With no microphone the Mic chain comes up on
   Sing, which says why.
-- Keep, on Played, holds one section of the Keys with its three notes and
+- Keep, on what I played, holds one section of the Keys with its three notes and
   nothing of the input, draws no Input section and makes `Keys 1` alone.
   Pointed at Input it holds the voice.
 - Record's take plays 60, 64 and 67 as a sine and nothing at the pitches
@@ -393,11 +394,11 @@ harmonics.
   second. With Keep my voice too, and with Sing off, it is back as loud as
   it was, and a take holds both.
 - At a phone's size (Chromium with a phone's viewport and touch: not
-  Safari, and not a phone), upright and on its side: Played from is two
-  lines, Computer keys and MIDI then Push and Voice, with Set up inputs
-  under them; the tick is whole, under nothing and over nothing, and a tap
-  switches Sing on with the Keys' chain still up. It is 18 px tall to a
-  finger, as Latch and Keep to the scale beside it are.
+  Safari, and not a phone), upright and on its side: the tick is
+  whole, under nothing and over nothing, and a tap switches Sing on with
+  the Keys' chain still up. That was seen while Voice stood in the row of
+  Computer keys, MIDI and Push. Since then it has a row under them with
+  Set up inputs, and the tap has not been tried again there.
 
 Not checked: nobody has listened to it or sung into it. The thresholds were
 set against synthetic tones and noise, not a voice in a room. A made vowel

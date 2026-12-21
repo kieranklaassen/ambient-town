@@ -100,6 +100,17 @@ describe('what a marker is called', () => {
     expect(describeMarker(THREE[1], 2)).toBe('marker 2 (Bridge)')
   })
 
+  it('is its number in the lane where a name has no room, and nothing where a number has none', () => {
+    expect(markerLabel(THREE[1], 2, 60)).toBe('Bridge')
+    expect(markerLabel(THREE[1], 2, 36)).toBe('2')
+    // A short one is whole in the same room.
+    expect(markerLabel({ ...THREE[1], name: 'B2' }, 2, 36)).toBe('B2')
+    expect(markerLabel(THREE[1], 2, 10)).toBe('')
+    // Two figures need more room than one.
+    expect(markerLabel(THREE[0], 12, 24)).toBe('')
+    expect(markerLabel(THREE[0], 12, 26)).toBe('12')
+  })
+
   it('is found by its number from the left and by its place', () => {
     expect(markerByNumber(THREE, 3)?.id).toBe('c')
     expect(markerByNumber(THREE, 4)).toBeNull()

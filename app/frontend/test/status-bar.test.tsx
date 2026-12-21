@@ -13,8 +13,11 @@ import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { shortcutLabel } from '@/pages/live/keymap'
-import { TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
+import HintedStatusBar from '@/pages/live/hinted-status-bar'
+import { TOOL_HINTS, toolHint, type StrokeHover } from '@/pages/live/paint-tools'
+import type { Proposal } from '@/pages/live/proposals'
 import StatusBar from '@/pages/live/status-bar'
+import { createValueStore } from '@/pages/live/value-store'
 
 import { undescribedControls } from './info-coverage'
 
@@ -61,23 +64,20 @@ describe('StatusBar', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('puts what it is handed for the view before Perform and Mix, as one group with them', () => {
-    bar({ view: <button type="button" className="al-cell al-gap" data-testid="view-cell" /> })
-    const row = screen.getByTestId('status-bar').firstElementChild!
-    expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(-4)).toEqual([
-      'readouts',
-      'view-cell',
-      'perform-toggle',
-      'mixer-toggle',
-    ])
-    // The group's gap is the handed cell's: Perform and Mix start none of their own.
-    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(false)
-    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
-    cleanup()
-    bar()
-    // With nothing handed, Perform starts the group.
-    expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(true)
-    expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
+  it('puts what it is handed for the view before Perform and Mix, which are a group of their own', () => {
+    for (const view of [<button key="view" type="button" className="al-cell al-gap" data-testid="view-cell" />, undefined]) {
+      bar({ view })
+      const row = screen.getByTestId('status-bar').firstElementChild!
+      expect([...row.children].map((cell) => (cell as HTMLElement).dataset.testid).slice(view ? -4 : -3)).toEqual([
+        'readouts',
+        ...(view ? ['view-cell'] : []),
+        'perform-toggle',
+        'mixer-toggle',
+      ])
+      expect(screen.getByTestId('perform-toggle').classList.contains('al-gap')).toBe(true)
+      expect(screen.getByTestId('mixer-toggle').classList.contains('al-gap')).toBe(false)
+      cleanup()
+    }
   })
 
   it('shows and hides the info view', () => {
@@ -106,16 +106,54 @@ describe('StatusBar', () => {
     fireEvent.click(cell)
     expect(props.onFind).toHaveBeenCalledTimes(1)
   })
-
-  it('gives Find and Perform whole widths on the grid, so what stands beside them starts on a whole pixel', () => {
-    bar({ performing: true })
-    expect(screen.getByTestId('find-toggle').classList.contains('w-20')).toBe(true)
-    // With its dot or without it: the cells beside it do not move when something is performed.
-    expect(screen.getByTestId('perform-toggle').classList.contains('w-[60px]')).toBe(true)
-  })
 })
 
 describe('StatusBar hint', () => {
+  /** The bar with its line, as the page draws it. */
+  function hinted(overrides: Partial<ComponentProps<typeof HintedStatusBar>> = {}) {
+    render(
+      <HintedStatusBar
+        infoView
+        infoShown
+        says={null}
+        tool="select"
+        strokeHover={createValueStore<StrokeHover | null>(null)}
+        proposalHover={createValueStore<Proposal | null>(null)}
+        hasBrush={false}
+        pencil={false}
+        onInfoViewChange={vi.fn()}
+        onFind={vi.fn()}
+        mixShown={false}
+        onMixShownChange={vi.fn()}
+        performShown={false}
+        performing={false}
+        onPerformShownChange={vi.fn()}
+        {...overrides}
+      />,
+    )
+    return screen.getByTestId('tool-hint').firstElementChild
+  }
+
+  it('leaves what the tool does to the info view while that is on screen, and to nothing else', () => {
+    expect(hinted()?.className).toBe('sr-only')
+    cleanup()
+    // Switched on beside a folded bar it has no room to say anything.
+    expect(hinted({ infoShown: false })?.className).toContain('truncate')
+    cleanup()
+    // What was just done, and the part of a stroke under the pointer, are said here alone.
+    expect(hinted({ says: 'Undid the last stroke.' })?.className).toContain('truncate')
+    cleanup()
+    expect(hinted({ strokeHover: createValueStore<StrokeHover | null>('fade-in') })?.className).toContain('truncate')
+  })
+
+  it('still has the line read out where the info view shows it', () => {
+    bar({ hintIsSaid: true })
+    const hint = screen.getByTestId('tool-hint')
+    expect(hint.textContent).toBe(TOOL_HINTS.select)
+    expect(hint.getAttribute('aria-live')).toBe('polite')
+    expect(hint.firstElementChild?.className).toBe('sr-only')
+  })
+
   it('shows what the tool does and reads it out when it changes', () => {
     bar()
     const hint = screen.getByTestId('tool-hint')
@@ -150,6 +188,14 @@ describe('StatusBar with a line from the agent', () => {
       'mixer-toggle',
     ])
     expect(screen.queryByTestId('tool-hint')).toBeNull()
+  })
+})
+
+describe('StatusBar switches', () => {
+  it('are switches of the view, which say that they are on by their ink alone; Find is a press and no switch', () => {
+    bar()
+    for (const id of ['info-toggle', 'mixer-toggle', 'perform-toggle']) expect(screen.getByTestId(id).hasAttribute('data-view-switch'), id).toBe(true)
+    expect(screen.getByTestId('find-toggle').hasAttribute('data-view-switch')).toBe(false)
   })
 })
 

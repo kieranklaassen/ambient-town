@@ -6,11 +6,13 @@
 // (`./publish/publish-panel.tsx`) both read from here, and this reads from
 // neither. The little the two sides say and draw alike is at the end.
 
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import { infoProps, type InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { PLACE } from '@/lib/place'
+
+import { PanelChoice, PanelRow } from './panel-parts'
 
 /** Where the Publish page sends the piece: the person's SoundCloud account, or the site's public place. */
 export type Destination = 'soundcloud' | 'place'
@@ -80,22 +82,19 @@ export function DestinationSwitch({
   onDestination: (destination: Destination) => void
 }) {
   return (
-    <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Where the piece goes">
-      {DESTINATIONS.map((entry) => (
-        <button
-          key={entry.destination}
-          type="button"
-          role="radio"
-          aria-checked={destination === entry.destination}
-          onClick={() => onDestination(entry.destination)}
-          className={`al-cell flex-1 last:border-r-0 ${destination === entry.destination ? 'al-cell--on' : ''}`}
-          data-testid={`destination-${entry.destination}`}
-          {...infoProps(entry.title, `${entry.info}${destination === entry.destination ? ' Chosen now.' : ''}`)}
-        >
-          {entry.label}
-        </button>
-      ))}
-    </div>
+    <PanelRow label="Where it goes">
+      <PanelChoice
+        aria-label="Where the piece goes"
+        value={destination}
+        onChoose={onDestination}
+        options={DESTINATIONS.map((entry) => ({
+          value: entry.destination,
+          label: entry.label,
+          testId: `destination-${entry.destination}`,
+          info: infoProps(entry.title, `${entry.info}${destination === entry.destination ? ' Chosen now.' : ''}`),
+        }))}
+      />
+    </PanelRow>
   )
 }
 
@@ -108,7 +107,32 @@ export const EXPORT_FIRST_NOTE = 'Export the piece first.'
 export const COPIED_MS = 1500
 
 /** How a link in the panel is drawn. */
-export const LINK = 'text-al-text underline decoration-al-hairline underline-offset-2 hover:text-al-accent'
+export const LINK = 'al-panel__link'
 
 /** How far over full scale a file is, as Export says it. */
 export const clipsBy = (overDb: number): string => `${overDb.toFixed(1)} dB`
+
+/** The exported file that is sent, by its name and how long and large it is; beside it, where an export wrote two, which of them. */
+export function SentFile({
+  name,
+  facts,
+  testId,
+  info,
+  children,
+}: {
+  name: string
+  facts: string
+  testId: string
+  info: InfoProps
+  children?: ReactNode
+}) {
+  return (
+    <div className="al-panel__row">
+      <p className="al-panel__name" title={`${name} · ${facts}`} data-testid={testId} {...info}>
+        <span className="al-panel__label al-panel__words">{name}</span>
+        <span className="al-panel__note">{facts}</span>
+      </p>
+      {children}
+    </div>
+  )
+}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { askWords } from './find-ask'
@@ -8,6 +8,7 @@ import {
   ASK_KEYS,
   placeWords,
   searchPalette,
+  wordsTyped,
   type PaletteAsk,
   type PaletteCommand,
   type PalettePlace,
@@ -36,6 +37,38 @@ function rowKey(row: Row): string {
 
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
+
+/** A text in parts, each with how many of its first letters were typed. Find looks from the start of a word, so only a word has any. */
+function foundIn(text: string, query: string): { part: string; letters: number }[] {
+  const typed = wordsTyped(query)
+  // Split by its words, and the words kept: every second part is one.
+  return text.split(/([\p{L}\p{N}]+)/u).map((part, index) => {
+    const word = part.toLowerCase()
+    return { part, letters: index % 2 === 0 ? 0 : Math.max(0, ...typed.filter((start) => word.startsWith(start)).map((start) => start.length)) }
+  })
+}
+
+/** The letters a name was found by, a step heavier than the rest. */
+function Found({ text, query }: { text: string; query: string }) {
+  return foundIn(text, query).map(({ part, letters }, index) => (
+    <Fragment key={index}>
+      {letters > 0 && <mark className="al-match">{part.slice(0, letters)}</mark>}
+      {part.slice(letters)}
+    </Fragment>
+  ))
+}
+
+/**
+ * What a place was found by where neither its name nor its place holds a word that was typed: the clause of its note that
+ * does. What a note says in brackets is for the agent, and is left out.
+ */
+export function noteFound(place: PalettePlace, query: string): string | null {
+  const said = `${place.action} ${place.where}`
+  const missing = wordsTyped(query).filter((word) => !foundIn(said, word).some(({ letters }) => letters > 0))
+  if (missing.length === 0 || !place.note) return null
+  const clauses = place.note.replace(/ ?\([^)]*\)/g, '').split(/[.;:](?:\s+|$)/)
+  return clauses.find((clause) => foundIn(clause, missing.join(' ')).some(({ letters }) => letters > 0)) ?? null
+}
 
 /** The keys that walk the list while the typing stays in the field. */
 const WALKING_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'])
@@ -95,6 +128,8 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
   const at = Math.min(lit, rows.length - 1)
   const current: Row | undefined = rows[at]
   const askKeys = formatShortcutKeys(ASK_KEYS, isMac)
+  // With nothing typed the list is every command in its order, so each group has a head and its rows need not repeat it.
+  const grouped = query === ''
 
   // The typing starts here when it opens, and the focus goes back where it was when it closes.
   useEffect(() => {
@@ -129,7 +164,7 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
 
   // The lit row stays in view as the arrows move it.
   useLayoutEffect(() => {
-    listRef.current?.children[at]?.scrollIntoView?.({ block: 'nearest' })
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [at, rows])
 
   /** The words go to the agent and the list closes; its window stays as it is. */
@@ -225,24 +260,26 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
         : ask?.way
           ? `${ask.way.label}.`
           : 'The agent cannot be asked: its row says why.'
-  const foot =
+  // How much is shown, and what Enter does now: the one at the left of the foot, the other at its right.
+  const [shown, does] =
     found.length === 0
       ? askSays === null
-        ? 'Nothing by that name.'
-        : `No command by that name. ${askSays}`
-      : `${found.length} of ${total} shown. ${
+        ? ['Nothing by that name.', null]
+        : ['No command by that name.', askSays]
+      : [
+          `${found.length} of ${total} shown.`,
           current?.kind === 'ask'
             ? askSays
             : `${
                 current?.kind === 'place'
-                  ? 'The lit one is done where its row says.'
+                  ? 'Not done from here: its row says where.'
                   : current?.kind === 'command' && current.command.disabled
                     ? 'Enter leaves this one alone as things stand.'
                     : current?.kind === 'command' && current.command.fill !== undefined
                       ? 'Enter writes the lit one in the field, for its number.'
                       : 'Enter does the lit one.'
-              }${words !== null && held === null ? ` ${askKeys} asks the agent.` : ''}`
-        }`
+              }${words !== null && held === null ? ` ${askKeys} asks the agent.` : ''}`,
+        ]
 
   return (
     <div
@@ -268,13 +305,17 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
           'Find',
           infoText(
             ask
-              ? 'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done. With anything typed, Ask the agent hands the words to the agent.'
-              : 'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done.',
+              ? 'Everything the app does, by name. A command is done by Enter. Any other row says where in the app the thing is done. With anything typed, Ask the agent hands the words to the agent.'
+              : 'Everything the app does, by name. A command is done by Enter. Any other row says where in the app the thing is done.',
             keyLine('overlay.palette'),
           ),
         )}
       >
         <div className="al-palette__in">
+          <svg className="al-palette__glass" viewBox="0 0 10 10" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round">
+            <circle cx="4.2" cy="4.2" r="2.9" />
+            <path d="M6.4 6.4L9 9" />
+          </svg>
           <input
             ref={fieldRef}
             type="text"
@@ -304,9 +345,9 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
               ),
             )}
           />
-          <kbd className="al-palette__k">Esc</kbd>
+          <kbd className="al-keycap">Esc</kbd>
         </div>
-        <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label="Found" className="al-palette__list">
+        <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label="Found" data-grouped={grouped ? '' : undefined} className="al-palette__list">
           {rows.map((result, index) => {
             const on = index === at
             const row = {
@@ -353,6 +394,8 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
             }
             if (result.kind === 'place') {
               const { place } = result
+              const where = placeWords(place.where, isMac)
+              const note = noteFound(place, query)
               return (
                 <li
                   key={`place-${place.group}-${place.action}-${place.where}`}
@@ -363,13 +406,25 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                     'This is not done from the list. Its row says where in the app it is done: light the row to read that in full.',
                   )}
                 >
-                  <span className="al-palette__t">{place.action}</span>
-                  <span className="al-palette__w">{placeWords(place.where, isMac)}</span>
+                  <span className="al-palette__t">
+                    <Found text={place.action} query={query} />
+                  </span>
+                  {/* On one line, as long as that is, but for a place that holds what was typed: that one is read whole. */}
+                  <span className="al-palette__w al-palette__place" data-found={foundIn(where, query).some(({ letters }) => letters > 0) ? '' : undefined}>
+                    <Found text={where} query={query} />
+                  </span>
+                  {note && (
+                    <span className="al-palette__w al-palette__note" data-found="">
+                      <Found text={note} query={query} />
+                    </span>
+                  )}
                 </li>
               )
             }
             const { command } = result
-            return (
+            const before = rows[index - 1]
+            const heads = grouped && !(before?.kind === 'command' && before.command.group === command.group)
+            const line = (
               <li
                 key={`command-${command.id}`}
                 {...row}
@@ -387,15 +442,27 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                   ),
                 )}
               >
-                <span className="al-palette__t">{command.title}</span>
+                <span className="al-palette__t">
+                  <Found text={command.title} query={query} />
+                </span>
                 <span className="al-palette__w">{command.group}</span>
                 {command.keys && <kbd className="al-palette__k">{formatShortcutKeys(command.keys, isMac)}</kbd>}
               </li>
             )
+            if (!heads) return line
+            return (
+              <Fragment key={`command-${command.id}`}>
+                <li role="presentation" className="al-palette__head" data-testid="command-palette-head">
+                  {command.group}
+                </li>
+                {line}
+              </Fragment>
+            )
           })}
         </ul>
         <p className="al-palette__foot" role="status" data-testid="command-palette-foot">
-          {foot}
+          <span>{shown}</span>
+          {does !== null && <span>{` ${does}`}</span>}
         </p>
       </div>
     </div>

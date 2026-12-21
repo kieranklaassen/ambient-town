@@ -68,7 +68,8 @@ it deals.
 
 The **Passes** part is at the foot of the stroke's menu
 (`stroke-menu.tsx`), under Chords: a right-click on a stroke, a finger held
-on it, Chords on the selected stroke's row, or Find.
+on it, Chords on the selected stroke's row, or Find. It is one row there until
+a press opens it, and then it stays open for the next menu.
 
 - **A press on a cell** picks it and plays that pass once beside the piece:
   the audio of the pass alone, at the preview volume, from where the stroke
@@ -107,7 +108,7 @@ when it is let move.
   drawn faint; its Info text says so. A stroke that has pips has one pip
   while it stays and draws the wave of the kept pass, where it had a pip for
   each different pass (`docs/stroke-chords.md`, `stroke-pass-marks.ts`).
-- **Again** keeps Stay (the new variant is played on the kept chord), and so
+- **Vary again** keeps Stay (the new variant is played on the kept chord), and so
   do a move, a split, a copy and a duplicate. Other chords keep the stroke
   on the same turn of the new list, however long each chord now lasts (its
   last turn where the list is shorter). A stroke that
@@ -116,7 +117,7 @@ when it is let move.
   keep.
 - Under **a way**, another Order or another Holds keeps the same one of the
   different passes sounding, wherever the new list has it. Another way,
-  another How far, Again, and an order whose list does not name that pass
+  another How far, Vary again, and an order whose list does not name that pass
   leave the stroke on the same turn of the new list, or its last where the
   list is shorter (`withWay`). Another one chord under the way leaves the
   turn where it is.

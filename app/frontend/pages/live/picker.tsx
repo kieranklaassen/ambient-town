@@ -13,13 +13,11 @@ import { createPortal } from 'react-dom'
 import { infoProps, infoText, type InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
-import { matchRanges } from './pick-search'
 
 // What the bottom bar's two pickers share: the panel that opens upward from
 // a cell of the bar, its search row, the chips under it, the star that leads
-// a row, a name with the letters a search found drawn in the accent, and the
-// one action at the foot. The effect picker and the instrument and preset
-// picker fill it with their own rows.
+// a row, and the one action at the foot. The effect picker and the instrument
+// and preset picker fill it with their own rows.
 
 /** Where a panel sits in the window, in pixels. */
 export interface PickerPlace {
@@ -46,6 +44,9 @@ const CELL_GONE_MS = 300
 /** A window narrower than this is a phone's: a panel fills its width, and the panel's own columns give way under the same width. */
 export const PICKER_PHONE_WIDTH = 480
 
+/** What is left of the page between a panel and the window's edge, in px: its round corners stand clear of it. */
+export const PICKER_EDGE = 8
+
 /**
  * The panel's place above the bar: lined up with its cell and kept whole
  * inside the window. Where the bar leaves less room above it than the panel
@@ -53,12 +54,14 @@ export const PICKER_PHONE_WIDTH = 480
  */
 export function pickerPlace({ anchor, barTop, size, viewport, align }: PickerPlaceInput): PickerPlace {
   // On a phone every panel is as wide as the window, the narrow ones too: none hangs off its cell with a strip of the page beside it.
-  const width = viewport.width < PICKER_PHONE_WIDTH ? viewport.width : Math.min(size.width, viewport.width)
-  const height = Math.min(size.height, viewport.height)
+  const phone = viewport.width < PICKER_PHONE_WIDTH
+  const edge = phone ? 0 : PICKER_EDGE
+  const width = phone ? viewport.width : Math.min(size.width, viewport.width - 2 * edge)
+  const height = Math.min(size.height, viewport.height - 2 * edge)
   const wanted = align === 'end' ? anchor.right - width : anchor.left
   return {
-    left: Math.round(Math.max(0, Math.min(wanted, viewport.width - width))),
-    top: Math.round(Math.max(0, Math.min(barTop - height, viewport.height - height))),
+    left: Math.round(Math.max(edge, Math.min(wanted, viewport.width - edge - width))),
+    top: Math.round(Math.max(edge, Math.min(barTop - height, viewport.height - edge - height))),
     width,
     height,
   }
@@ -154,6 +157,8 @@ interface PickerPanelProps {
   open: boolean
   /** The cell that opened it: the panel hangs off it, and focus goes back to it. */
   anchorRef: RefObject<HTMLElement | null>
+  /** Cells side by side that open one list or another in the panel: it stands by them all, so that it stays where it is from the one to the other. */
+  besideRef?: RefObject<HTMLElement | null>
   onClose: () => void
   /** The dialog's name. */
   label: string
@@ -192,6 +197,7 @@ interface PickerPanelProps {
 export function PickerPanel({
   open,
   anchorRef,
+  besideRef,
   onClose,
   label,
   id,
@@ -253,7 +259,7 @@ export function PickerPanel({
       // Outside the shell (a test renders the strip alone) the page itself hosts the panel.
       const host = anchor.closest<HTMLElement>('[data-lm-theme]') ?? document.body
       const bar = (over === 'bar' ? anchor.closest<HTMLElement>('.workstation-region') : null) ?? anchor
-      const cell = anchor.getBoundingClientRect()
+      const cell = (besideRef?.current ?? anchor).getBoundingClientRect()
       const next = pickerPlace({
         anchor: { left: cell.left, right: cell.right },
         barTop: bar.getBoundingClientRect().top,
@@ -293,7 +299,7 @@ export function PickerPanel({
       order?.disconnect()
       if (gone !== null) window.clearTimeout(gone)
     }
-  }, [open, anchorRef, aimedAt, width, height, align, over])
+  }, [open, anchorRef, besideRef, aimedAt, width, height, align, over])
 
   const shown = place !== null
 
@@ -476,23 +482,19 @@ function Glyph({ size = 10, weight = 1.1, children }: { size?: number; weight?: 
   )
 }
 
-export const ChevronDown = () => (
-  <Glyph size={8} weight={1.3}>
-    <path d="M2.5 3.5L5 6.5L7.5 3.5" />
+// The page's small arrow: two arms, each 3 px across and 3 down, 1.2 px thick
+// with round ends. `.lm-dropdown` in `pro/look/base.css` draws the same one
+// for a list.
+const chevron = (d: string) => () => (
+  <Glyph size={8} weight={1.5}>
+    <path d={d} />
   </Glyph>
 )
 
-export const ChevronLeft = () => (
-  <Glyph size={8} weight={1.3}>
-    <path d="M6.5 2L3.5 5L6.5 8" />
-  </Glyph>
-)
-
-export const ChevronRight = () => (
-  <Glyph size={8} weight={1.3}>
-    <path d="M3.5 2L6.5 5L3.5 8" />
-  </Glyph>
-)
+export const ChevronDown = chevron('M1.25 3.1L5 6.9L8.75 3.1')
+export const ChevronUp = chevron('M1.25 6.9L5 3.1L8.75 6.9')
+export const ChevronLeft = chevron('M6.9 1.25L3.1 5L6.9 8.75')
+export const ChevronRight = chevron('M3.1 1.25L6.9 5L3.1 8.75')
 
 export const PlusGlyph = () => (
   <Glyph size={8} weight={1.3}>
@@ -552,12 +554,12 @@ export function PickerSearch({
   countInfo,
 }: PickerSearchProps) {
   const fieldInfo =
-    info ?? infoProps('Search', `Finds rows by what is typed and draws the letters it found in the accent colour. ${sentence(hint)}`)
+    info ?? infoProps('Search', `Finds rows by what is typed and draws the letters it found heavier. ${sentence(hint)}`)
   return (
-    <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken">
+    <div className="al-pick__search" data-typed={value ? '' : undefined}>
       <span
         aria-hidden="true"
-        className={`flex w-5 shrink-0 items-center justify-center ${value ? 'text-al-accent' : 'text-al-muted'}`}
+        className="al-pick__glass"
         {...fieldInfo}
       >
         <Glyph>
@@ -580,13 +582,13 @@ export function PickerSearch({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
-        className="al-field al-pick__field min-w-0 flex-1 pl-0"
+        className="al-field al-pick__field"
         data-testid={testId}
         {...fieldInfo}
       />
-      <span className="flex shrink-0 items-center gap-1.5 px-1.5">
+      <span className="al-pick__after">
         <span
-          className="font-mono text-[10px] text-al-muted"
+          className="al-pick__count"
           title={shown === total ? `${total} in all` : `${shown} shown of ${total}`}
           data-testid={`${testId}-count`}
           {...(countInfo ??
@@ -622,6 +624,10 @@ interface ChipProps {
   on: boolean
   /** Nothing to narrow to: dimmed and not clickable. */
   disabled?: boolean
+  /** It stands for nothing narrowed (All): on, it is lifted and not filled. */
+  neutral?: boolean
+  /** The row in hand is one of its rows, while no chip of its row is on: it is marked, and is not on. */
+  here?: boolean
   onClick: () => void
   title: string
   testId: string
@@ -631,7 +637,7 @@ interface ChipProps {
 }
 
 /** A chip of a chip row: a pressed button, with how many rows it stands for. */
-export function Chip({ label, count, on, disabled = false, onClick, title, testId, className = '', info }: ChipProps) {
+export function Chip({ label, count, on, disabled = false, neutral = false, here = false, onClick, title, testId, className = '', info }: ChipProps) {
   return (
     <button
       type="button"
@@ -640,6 +646,8 @@ export function Chip({ label, count, on, disabled = false, onClick, title, testI
       onClick={onClick}
       title={title}
       className={`al-pick-chip ${on ? 'al-pick-chip--on' : ''} ${className}`}
+      data-neutral={neutral ? '' : undefined}
+      data-here={here ? '' : undefined}
       data-testid={testId}
       {...(info ??
         infoProps(
@@ -658,18 +666,23 @@ export function Chip({ label, count, on, disabled = false, onClick, title, testI
   )
 }
 
-/** One row of chips; `end` is set against the right edge. `wrap` lets a row too full break into a second. */
+/**
+ * One row of chips; `end` is set against the right edge. `upright` stands them
+ * under each other at the side of the list, each name with its number at the
+ * far end, where the names are many and are read down; a panel as narrow as a
+ * phone lays them in a row again.
+ */
 export function ChipRow({
   children,
   end,
   label,
-  wrap = false,
+  upright = false,
   info,
 }: {
   children: ReactNode
   end?: ReactNode
   label: string
-  wrap?: boolean
+  upright?: boolean
   /** The row's entry in the info view, for the space its chips leave; left out, it says what chips are. */
   info?: InfoProps
 }) {
@@ -679,24 +692,24 @@ export function ChipRow({
       label,
       'Chips that choose what the panel lists. A lit chip is on, and a number on a chip counts the rows it stands for.',
     )
-  if (wrap) {
+  if (upright) {
     return (
-      <div role="group" aria-label={label} className="al-pick-chips--kinds" {...rowInfo}>
+      <div role="group" aria-label={label} className="al-pick__rail" {...rowInfo}>
         {children}
       </div>
     )
   }
   return (
-    <div role="group" aria-label={label} className="flex h-5 shrink-0 overflow-hidden border-b border-al-border" {...rowInfo}>
+    <div role="group" aria-label={label} className="al-pick__chips" {...rowInfo}>
       {children}
-      {end && <span className="ml-auto flex border-l border-al-border">{end}</span>}
+      {end && <span className="al-pick__chips-end">{end}</span>}
     </div>
   )
 }
 
 /**
- * A group's head in a list of results: its name and how many rows are under
- * it. It stays at the top of the list while its rows scroll under it, and
+ * A group's head in a list of results: its name, and how many rows are under
+ * it where nothing beside the list says so. It stays at the top of the list while its rows scroll under it, and
  * says so (`data-pinned-head`): a list that holds one brings a row into view
  * the head's height short of its top (`.al-pick__list` in the stylesheet), so
  * a row the cursor lands on going up shows below the head, not under it.
@@ -708,7 +721,7 @@ export function PickGroup({
   info,
 }: {
   label: string
-  count: number
+  count?: number
   testId?: string
   /** The head's entry in the info view; left out, it says what a head and its number are. */
   info?: InfoProps
@@ -716,14 +729,17 @@ export function PickGroup({
   return (
     <div
       role="presentation"
-      className="sticky top-0 z-10 flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-border bg-al-panel px-1.5 text-[10px] uppercase tracking-wide text-al-muted"
+      className="al-pick__head"
       data-pinned-head=""
       data-testid={testId}
       {...(info ??
-        infoProps(label, 'Heads a group of rows in the list. The number at its right counts the rows under it.'))}
+        infoProps(
+          label,
+          `Heads a group of rows in the list.${count === undefined ? '' : ' The number at its right counts the rows under it.'}`,
+        ))}
     >
       <span className="min-w-0 truncate">{label}</span>
-      <span className="shrink-0 font-mono text-[9px] text-al-dim">{count}</span>
+      {count !== undefined && <span className="al-pick__tally">{count}</span>}
     </div>
   )
 }
@@ -739,7 +755,7 @@ interface StarCellProps {
   info?: InfoProps
 }
 
-/** The star of a row: it keeps the row under Starred, and does not pick it. */
+/** The star at a row's end: it keeps the row under Starred, and does not pick it. */
 export function StarCell({ on, onToggle, name, testId, className = '', info }: StarCellProps) {
   return (
     <button
@@ -767,30 +783,11 @@ export function StarCell({ on, onToggle, name, testId, className = '', info }: S
           ),
         ))}
     >
-      <svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
+      <svg viewBox="0 0 10 10" width="12" height="12" aria-hidden="true" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round">
         <path d="M5 1L6.2 3.8L9.2 4L6.9 6L7.6 9L5 7.4L2.4 9L3.1 6L0.8 4L3.8 3.8Z" />
       </svg>
     </button>
   )
-}
-
-/** A name with the letters the search found in the accent colour. */
-export function Highlight({ text, query }: { text: string; query: string }) {
-  const ranges = matchRanges(text, query)
-  if (ranges.length === 0) return <>{text}</>
-  const parts: ReactNode[] = []
-  let at = 0
-  for (const [start, end] of ranges) {
-    if (start > at) parts.push(text.slice(at, start))
-    parts.push(
-      <mark key={start} className="al-match">
-        {text.slice(start, end)}
-      </mark>,
-    )
-    at = end
-  }
-  if (at < text.length) parts.push(text.slice(at))
-  return <>{parts}</>
 }
 
 interface ActionCellProps {

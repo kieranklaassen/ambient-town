@@ -27,9 +27,9 @@ export interface TimelineMarkers {
   selectedId: string | null
   /** The marker whose name is being typed in the lane. */
   renamingId: string | null
-  /** The marker the playhead stands on: Set removes it instead of setting another. */
+  /** The marker the playhead stands on: the flag at the left removes it instead of setting another. */
   atPlayhead: Marker | null
-  /** The Set cell: a marker where the playhead is, or the one there taken away. */
+  /** The flag at its left end: a marker where the playhead is, or the one there taken away. */
   onToggleAtPlayhead: () => void
   /** A double click on the open lane. */
   onAdd: (sec: number) => void
@@ -52,7 +52,7 @@ export function markerTitle(number: number, name: string, isMac: boolean = isMac
   return `${called}. Click to put the playhead here, double-click to play from here, drag to move it. Selected: Delete removes it, ${rename} names it`
 }
 
-/** What the Set cell says it does. */
+/** What the flag at the left end says it does. */
 export function setMarkerTitle(remove: boolean, isMac: boolean = isMacPlatform()): string {
   const keys = formatShortcutKeys(shortcutKeys('marker.set'), isMac)
   return remove
@@ -71,6 +71,7 @@ interface DragState {
 
 export function MarkerLane({
   list,
+  pxPerSec,
   selectedId,
   renamingId,
   onAdd,
@@ -81,7 +82,10 @@ export function MarkerLane({
   onMoveStart,
   onMoveEnd,
   onRename,
-}: TimelineMarkers) {
+}: TimelineMarkers & {
+  /** How far a second is drawn: how much of its name a marker has room for. Not known, all of it. */
+  pxPerSec?: number
+}) {
   const laneRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
 
@@ -153,7 +157,7 @@ export function MarkerLane({
     <div
       ref={laneRef}
       // A marker by the end of the loop is cut at the end: its name never makes the pane scroll past the loop.
-      className="relative h-5 shrink-0 overflow-x-clip border-b border-al-border bg-al-panel"
+      className="al-lane overflow-x-clip"
       onPointerDown={(event) => {
         // A press on the open lane lets go of the marker that was selected.
         if (event.target === event.currentTarget) onSelect(null)
@@ -168,20 +172,25 @@ export function MarkerLane({
       {...infoProps(
         'Markers',
         infoText(
-          'Places to send the playhead to. Double-click here to set one; Set, at the left, sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.',
+          'Places to send the playhead to. Double-click here to set one; the flag at the left sets one where the playhead is. A key or a pad can be given to each in Key Map and MIDI Map.',
           keyLine('marker.set'),
         ),
       )}
     >
       {list.length === 0 && (
-        <p className="pointer-events-none absolute inset-y-0 left-1 font-mono text-[9px] leading-5 text-al-dim">
-          Markers
-        </p>
+        <p className="al-lane__hint">Markers</p>
       )}
       {list.map((marker, index) => {
         const number = index + 1
         const selected = marker.id === selectedId
         const left = `${(marker.sec / LOOP_LENGTH_SEC) * 100}%`
+        // Its name ends where the next one stands, or where the loop does.
+        const next = list[index + 1] as Marker | undefined
+        const roomPx = pxPerSec ? ((next?.sec ?? LOOP_LENGTH_SEC) - marker.sec) * pxPerSec : undefined
+        const place = {
+          '--al-marker-at': left,
+          ...(next && { '--al-marker-next': `${(next.sec / LOOP_LENGTH_SEC) * 100}%` }),
+        } as CSSProperties
         if (marker.id === renamingId) {
           return (
             <MarkerNameField
@@ -200,7 +209,7 @@ export function MarkerLane({
             // A marker's own keys are the field's: it is selected, not focused.
             tabIndex={-1}
             className={`al-marker ${selected ? 'al-marker--selected' : ''}`}
-            style={{ left, '--al-marker-at': left } as CSSProperties}
+            style={{ left, ...place }}
             onPointerDown={(event) => press(event, marker)}
             onPointerMove={drag}
             onPointerUp={(event) => release(event, marker)}
@@ -232,10 +241,7 @@ export function MarkerLane({
               ),
             )}
           >
-            <svg viewBox="0 0 6 8" className="h-2 w-1.5 shrink-0" aria-hidden="true">
-              <path d="M0 0 L6 4 L0 8 Z" fill="currentColor" />
-            </svg>
-            <span className="truncate">{markerLabel(marker, number)}</span>
+            <span className="al-marker__flag">{markerLabel(marker, number, roomPx)}</span>
           </button>
         )
       })}
@@ -306,14 +312,14 @@ interface MarkerCornerProps {
   onToggleAtPlayhead: () => void
 }
 
-/** The cell at the left end of the lane: Set, or Del while the playhead stands on a marker. */
+/** The sign at the left end of the lane: a flag with a plus, or with a minus while the playhead stands on a marker. */
 export function MarkerCorner({ atPlayhead, onToggleAtPlayhead }: MarkerCornerProps) {
   const remove = atPlayhead !== null
   return (
     <button
       type="button"
       onClick={onToggleAtPlayhead}
-      className="al-cell h-5 w-full shrink-0 border-b border-r-0 border-al-border font-mono text-[9px]"
+      className="al-cell al-depth__set"
       aria-label={remove ? 'Remove the marker at the playhead' : 'Set a marker at the playhead'}
       title={setMarkerTitle(remove)}
       data-testid="marker-set"
@@ -329,7 +335,20 @@ export function MarkerCorner({ atPlayhead, onToggleAtPlayhead }: MarkerCornerPro
         ),
       )}
     >
-      {remove ? 'Del' : 'Set'}
+      <svg
+        viewBox="0 0 12 12"
+        width="12"
+        height="12"
+        aria-hidden="true"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M2 11V1.5h6L6.5 3.75 8 6H2" />
+        <path d={remove ? 'M7 9.5h4' : 'M7 9.5h4M9 7.5v4'} />
+      </svg>
     </button>
   )
 }

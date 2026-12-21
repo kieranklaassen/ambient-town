@@ -8,9 +8,9 @@ together and both are in whatever is recorded.
 
 ## Where it is
 
-- **Second input**, the tick at the right of the device picker on the
-  **Live input** panel (the Mic tab of the device strip), switches a second
-  device on and off. Its box is filled while one is on.
+- **Second input**, the tick over the device's list, at the end of the
+  **Input** line of the **Live input** panel (the Mic tab of the device
+  strip), switches a second device on and off. Its box is filled while one is on.
 - **Second input**, a panel that stands beside the first while a second
   device is on:
   - the **device**: *Any other device* takes the first one the browser
@@ -39,7 +39,7 @@ together and both are in whatever is recorded.
 |---|---|---|
 | Device, channels, meter | its own | its own |
 | Level against the other | (the measure: as it comes in) | **Level**, 0 to 2 |
-| Effects, Level, Pan, Monitor | the Mic channel's, over both | the same |
+| Effects, Level, Pan, Hear myself | the Mic channel's, over both | the same |
 | Record, Keep and the other recording modes | hear both | hear both |
 | Sing | not heard while a second device plays | heard alone |
 | Measure (the round trip) | this device alone | not measured |
@@ -89,7 +89,7 @@ So a voice stays out of the reverb while the instrument on the first
 device is in it. What follows from where it goes in:
 
 - Nothing of the Mic channel touches it: not its effects, Level or Pan,
-  and not **Monitor**. A voice over is heard whenever it is on; its own
+  and not **Hear myself**. A voice over is heard whenever it is on; its own
   power switch and Level are what turn it off and down.
 - Nothing on the master touches it but the limiter: not the master's
   fader, the reverb, a vibe's medium, the Tone dial of a performance, or

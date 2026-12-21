@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// The device panels render the live-mix React kit (Knob, Fader, DeviceFrame)
-// where the app's own `components/daw` primitives used to be. These pin the
+// The device panels stand in the live-mix kit's frame (`DeviceFrame`), and
+// their numbers are the sliders of Pro UI (`app/frontend/pro`). These pin the
 // behaviour the page relies on: the control targets' ranges and defaults reach
 // the controls, the readouts, keyboard and pointer semantics, and the
 // live-input gating. The master's reverb has no panel here: it is an effect of
@@ -27,13 +27,22 @@ import MasterControls, {
 } from '@/pages/live/master-controls'
 
 import { undescribedControls } from './info-coverage'
+import { doubleClicks, drawn, handSets, pulls, sliderPart } from './pro-hand'
 
 afterEach(cleanup)
 
-const slider = (testId: string): HTMLButtonElement =>
-  screen.getByTestId(testId).querySelector<HTMLButtonElement>('[role="slider"]')!
+const slider = (testId: string): HTMLElement => sliderPart(screen.getByTestId(testId))
 
 const valueOf = (testId: string): number => Number(slider(testId).getAttribute('aria-valuenow'))
+
+/** What is written beside the slider: its name where it draws one, and its value. */
+const reading = (testId: string): string => screen.getByTestId(testId).shadowRoot!.textContent!.trim()
+
+/** A key on the slider, and the element drawn again after it. */
+async function keys(testId: string, key: string, more: { shiftKey?: boolean } = {}): Promise<void> {
+  fireEvent.keyDown(slider(testId), { key, ...more })
+  await drawn()
+}
 
 /**
  * The page feeds every `onChange` back into the settings it renders (the
@@ -56,66 +65,58 @@ function Harness({
   return <MasterControls enabled={enabled} settings={settings} onChange={change} />
 }
 
-function drag(target: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }) {
-  fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: from.x, clientY: from.y })
-  fireEvent.pointerMove(target, { pointerId: 1, clientX: to.x, clientY: to.y })
-  fireEvent.pointerUp(target, { pointerId: 1, clientX: to.x, clientY: to.y })
-}
-
-describe('MasterControls (kit Fader)', () => {
-  it('is a horizontal fader over the master.gain target that steps and drags along its axis', () => {
+describe('MasterControls', () => {
+  it('is a slider over the master.gain target that goes by its step under a key, and back to its usual value', async () => {
     const onChange = vi.fn()
     render(<Harness onChange={onChange} />)
+    await drawn()
     const spec = liveControl('master.gain')
     const fader = slider('master-gain')
-    expect(fader.getAttribute('aria-orientation')).toBe('horizontal')
     expect(fader.getAttribute('aria-label')).toBe(spec.label)
+    expect(Number(fader.getAttribute('aria-valuemin'))).toBe(spec.min)
     expect(Number(fader.getAttribute('aria-valuemax'))).toBe(spec.max)
     expect(valueOf('master-gain')).toBe(spec.default)
-    expect(screen.getByTestId('master-gain').textContent).toBe('Gain0.80')
+    expect(reading('master-gain')).toBe('Gain0.80')
 
-    fireEvent.keyDown(fader, { key: 'ArrowRight' })
+    await keys('master-gain', 'ArrowRight')
     expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.81)
-    fireEvent.keyDown(fader, { key: 'ArrowDown' })
+    await keys('master-gain', 'ArrowDown')
     expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.8)
 
-    // 140 px of horizontal travel spans the range; a vertical move does nothing.
-    drag(fader, { x: 100, y: 10 }, { x: 135, y: 10 })
-    const dragged = valueOf('master-gain')
-    expect(dragged).toBeCloseTo(0.8 + spec.max * (35 / 140), 1)
-    expect(onChange).toHaveBeenLastCalledWith('masterGain', dragged)
-    drag(fader, { x: 100, y: 10 }, { x: 100, y: 60 })
-    expect(valueOf('master-gain')).toBe(dragged)
+    await handSets(screen.getByTestId('master-gain'), 1.2)
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', 1.2)
+    expect(reading('master-gain')).toBe('Gain1.20')
 
-    fireEvent.doubleClick(fader)
+    await doubleClicks(screen.getByTestId('master-gain'))
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.8)
     expect(valueOf('master-gain')).toBe(0.8)
   })
 
-  it('tenth-steps with Shift and jumps with Home, End and PageUp, and leaves Space and the letters to the page', () => {
+  it('tenth-steps with Shift and jumps with Home, End and PageUp, and leaves Space and the letters to the page', async () => {
     const onChange = vi.fn()
     const outer = vi.fn()
     render(<Harness onChange={onChange} />)
+    await drawn()
     const spec = liveControl('master.gain')
-    const fader = slider('master-gain')
 
-    fireEvent.keyDown(fader, { key: 'ArrowRight', shiftKey: true })
+    await keys('master-gain', 'ArrowRight', { shiftKey: true })
     expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.801)
-    fireEvent.keyDown(fader, { key: 'End' })
+    await keys('master-gain', 'End')
     expect(onChange).toHaveBeenLastCalledWith('masterGain', spec.max)
-    fireEvent.keyDown(fader, { key: 'Home' })
+    await keys('master-gain', 'Home')
     expect(onChange).toHaveBeenLastCalledWith('masterGain', spec.min)
     expect(valueOf('master-gain')).toBe(spec.min)
-    fireEvent.keyDown(fader, { key: 'PageUp' })
+    await keys('master-gain', 'PageUp')
     expect(valueOf('master-gain')).toBeGreaterThan(spec.min)
 
     // Space and letters belong to the page (transport, synth keys), and a stepping key does not reach its shortcuts.
     onChange.mockClear()
     document.addEventListener('keydown', outer)
     try {
-      fireEvent.keyDown(fader, { key: 'Home' })
+      await keys('master-gain', 'Home')
       expect(outer).not.toHaveBeenCalled()
-      fireEvent.keyDown(fader, { key: ' ' })
-      fireEvent.keyDown(fader, { key: 'a' })
+      await keys('master-gain', ' ')
+      await keys('master-gain', 'a')
       expect(outer).toHaveBeenCalledTimes(2)
     } finally {
       document.removeEventListener('keydown', outer)
@@ -124,31 +125,34 @@ describe('MasterControls (kit Fader)', () => {
     expect(onChange).toHaveBeenLastCalledWith('masterGain', spec.min)
   })
 
-  it('gives the piece its own level back when the browser takes a press that had moved the fader', () => {
+  it('gives the piece its own level back when the browser takes a press that had moved the slider', async () => {
     const onChange = vi.fn()
-    // Left between two of the fader's steps by another writer: a mapped controller, the agent, a piece opened.
+    // Left between two of the slider's steps by another writer: a mapped controller, the agent, a piece opened.
     render(<Harness initial={{ masterGain: 0.8333 }} onChange={onChange} />)
-    const fader = slider('master-gain')
-    expect(valueOf('master-gain')).toBe(0.83)
+    await drawn()
+    expect(reading('master-gain')).toBe('Gain0.8333')
 
-    fireEvent.pointerDown(fader, { pointerId: 1, button: 0, clientX: 100, clientY: 10 })
-    fireEvent.pointerMove(fader, { pointerId: 1, clientX: 107, clientY: 10 })
+    pulls(screen.getByTestId('master-gain'), { x: 20 })
+    await drawn()
     expect(onChange).toHaveBeenCalled()
     expect(onChange.mock.lastCall![1]).toBeGreaterThan(0.8333)
-    fireEvent.pointerCancel(fader, { pointerId: 1 })
-    // Nothing was meant for the fader: the piece holds what it held, not that rounded to a step.
+    fireEvent.pointerCancel(window, { pointerId: 1 })
+    await drawn()
+    // Nothing was meant for the slider: the piece holds what it held, not that rounded to a step.
     expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.8333)
-    expect(valueOf('master-gain')).toBe(0.83)
+    expect(reading('master-gain')).toBe('Gain0.8333')
   })
 
-  it('ignores every input while audio has not started', () => {
+  it('ignores every input while audio has not started', async () => {
     const onChange = vi.fn()
     render(<Harness enabled={false} onChange={onChange} />)
+    await drawn()
     const fader = slider('master-gain')
-    expect(fader.disabled).toBe(true)
-    fireEvent.keyDown(fader, { key: 'ArrowUp' })
-    drag(fader, { x: 100, y: 10 }, { x: 135, y: 10 })
-    fireEvent.doubleClick(fader)
+    expect(fader.getAttribute('aria-disabled')).toBe('true')
+    await keys('master-gain', 'ArrowUp')
+    pulls(screen.getByTestId('master-gain'), { x: 20 })
+    fireEvent.pointerUp(window, { pointerId: 1 })
+    await doubleClicks(screen.getByTestId('master-gain'))
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -162,7 +166,7 @@ describe('MasterControls (kit Fader)', () => {
   })
 })
 
-describe('LiveInputControls (kit Knob + DeviceFrame)', () => {
+describe('LiveInputControls', () => {
   const idle: LiveInputState = {
     enabled: false,
     busy: false,
@@ -192,30 +196,41 @@ describe('LiveInputControls (kit Knob + DeviceFrame)', () => {
     )
   }
 
-  it('keeps level and pan locked until the input is on, and the power switch enables it', () => {
+  it('keeps level and pan locked until the input is on, and the power switch enables it', async () => {
     const onInputEnabledChange = vi.fn()
     renderInput({}, { onInputEnabledChange })
-    expect(slider('live-input-level').disabled).toBe(true)
-    expect(slider('live-input-pan').disabled).toBe(true)
+    await drawn()
+    expect(slider('live-input-level').getAttribute('aria-disabled')).toBe('true')
+    expect(slider('live-input-pan').getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByTestId('device-live-input').getAttribute('data-powered')).toBe('false')
     fireEvent.click(screen.getByTestId('device-live-input-power'))
     expect(onInputEnabledChange).toHaveBeenCalledWith(true)
   })
 
-  it('exposes level and pan with the control targets and a centred bipolar pan readout', () => {
+  it('exposes level and pan with the control targets and a centred bipolar pan readout', async () => {
     const onLevelChange = vi.fn()
     const onPanChange = vi.fn()
-    renderInput({ enabled: true, deviceLabel: 'USB Interface' }, { onLevelChange, onPanChange })
+    renderInput({ enabled: true, deviceLabel: 'USB Interface', level: 1 }, { onLevelChange, onPanChange })
+    await drawn()
     const level = liveControl('input.level')
     const pan = liveControl('input.pan')
     expect(Number(slider('live-input-level').getAttribute('aria-valuemax'))).toBe(level.max)
     expect(Number(slider('live-input-pan').getAttribute('aria-valuemin'))).toBe(pan.min)
-    expect(screen.getByTestId('live-input-level').textContent).toBe('1.00')
-    expect(screen.getByTestId('live-input-pan').textContent).toBe('C')
-    fireEvent.keyDown(slider('live-input-level'), { key: 'ArrowDown' })
+    // Their names stand beside them in the row, so neither draws its own.
+    expect(slider('live-input-level').getAttribute('aria-label')).toBe('Level')
+    expect(slider('live-input-pan').getAttribute('aria-label')).toBe('Pan')
+    expect(slider('live-input-level').getAttribute('aria-valuetext')).toBe('1.00')
+    expect(slider('live-input-pan').getAttribute('aria-valuetext')).toBe('C')
+    await keys('live-input-level', 'ArrowDown')
     expect(onLevelChange).toHaveBeenLastCalledWith(0.99)
-    fireEvent.keyDown(slider('live-input-pan'), { key: 'ArrowUp' })
+    await keys('live-input-pan', 'ArrowUp')
     expect(onPanChange).toHaveBeenLastCalledWith(0.01)
+  })
+
+  it('writes a pan as so far to the left or the right of fifty', async () => {
+    renderInput({ enabled: true, deviceLabel: 'USB Interface', pan: -0.36 })
+    await drawn()
+    expect(slider('live-input-pan').getAttribute('aria-valuetext')).toBe('L18')
   })
 
   it('says in the info view what every control does, with the input off and on', () => {

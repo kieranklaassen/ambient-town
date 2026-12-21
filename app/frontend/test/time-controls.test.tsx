@@ -528,13 +528,11 @@ describe('The Time rows of the settings', () => {
       ['Time', 'true'],
       ['BPM', 'false'],
     ])
-    expect(screen.getByTestId('time-base-time').className).toContain('al-cell--on')
-    expect(screen.getByTestId('time-base-bpm').className).not.toContain('al-cell--on')
+    expect(screen.getByTestId('time-base-time').className).toContain('al-panel__option--on')
+    expect(screen.getByTestId('time-base-bpm').className).not.toContain('al-panel__option--on')
     for (const id of BY_TEMPO_ROWS) expect(screen.queryByTestId(id), id).toBeNull()
     const note = screen.getByTestId('time-note').textContent
-    expect(note).toContain('The page says seconds and draws no grid.')
-    expect(note).toContain('The tempo underneath is 98.5 bpm')
-    expect(note).toContain('typed as "tempo 96"')
+    expect(note).toBe('No grid. The tempo underneath is 98.5 bpm: Find sets it, typed as "tempo 96".')
   })
 
   it('read by BPM: BPM picked, and the tempo, the signature and the grid each on a row', () => {
@@ -560,7 +558,7 @@ describe('The Time rows of the settings', () => {
     // A screen with a status bar: the group is at its foot.
     rows({ by: 'bpm', cellsAt: 'foot' })
     expect(screen.getByTestId('time-note').textContent).toBe(
-      'The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. Length is typed in bars.',
+      'The tempo, the signature, the grid and the click are at the foot of the page too. Length is typed in bars.',
     )
     expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are at the foot of the page,')
     cleanup()

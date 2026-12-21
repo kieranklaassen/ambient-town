@@ -1,0 +1,165 @@
+@import '@kieranklaassen/live-mix/pro-ui/pro-ui.css';
+
+/* The library says dark for the whole document. Only the shell says which it is; any page of the app that says it for itself still does. */
+:where(:root) {
+  color-scheme: normal;
+}
+
+.workstation-shell.sg-grid[data-pro-scheme] {
+  /* ---- Colours, from the scheme ---- */
+  --pro-ground: var(--lm-bar);
+  --pro-panel: var(--al-pane-ground, var(--lm-pane));
+  --pro-raised: var(--al-pro-raised, var(--lm-raised));
+  --pro-sunken: var(--lm-sunken);
+  --pro-field: var(--lm-sunken);
+  --pro-line: color-mix(in srgb, var(--lm-pane), var(--lm-text) 13%);
+  --pro-edge: color-mix(in srgb, var(--lm-dim), var(--lm-text) 10%);
+  --pro-text: var(--lm-text);
+  --pro-off: var(--lm-dim);
+  --pro-on-off: var(--lm-bg);
+  --pro-muted: color-mix(in srgb, var(--lm-muted), var(--lm-text) var(--al-read-muted));
+  --pro-accent: color-mix(in srgb, var(--lm-accent), var(--lm-text) var(--al-read-accent));
+  --pro-on-accent: var(--lm-bg);
+  /* The accent as a fill is the scheme's own, whole; as a word (`--pro-accent`) it is brought to where it reads. */
+  --al-accent-fill: var(--lm-accent);
+  --pro-accent-soft: var(--lm-accent-soft);
+  /* The words of a switch that is on, on the accent's soft ground. */
+  --al-on-soft: color-mix(in srgb, var(--lm-accent), var(--lm-text) var(--al-read-on));
+  --pro-good: var(--pro-accent);
+  --pro-danger: color-mix(in srgb, var(--lm-danger), var(--lm-text) var(--al-read-danger));
+  --pro-on-danger: var(--lm-bg);
+  --pro-record: #d7364b;
+  --pro-on-record: #ffffff;
+  /* The ring on Record at rest, which is seen on the panel by itself: the fill's red, lighter where that is short of 3 to 1. */
+  --al-record-ring: color-mix(in srgb, var(--pro-record), var(--lm-text) var(--al-read-record));
+  --pro-warn: color-mix(in srgb, var(--lm-meter-warm), var(--lm-text) var(--al-read-warn));
+  --pro-on-warn: var(--lm-bg);
+  /*
+    One colour, one meaning: orange is mute, yellow is solo, red is record.
+    The three fills are the page's own in every scheme, so they are as far
+    from each other and from the accent as they need to be told apart.
+  */
+  --pro-mute: color-mix(in srgb, var(--pro-mute-fill), var(--lm-text) var(--al-read-mute));
+  --pro-mute-fill: #f0740f;
+  --pro-on-mute: #1f1003;
+  --pro-solo: color-mix(in srgb, var(--lm-solo), var(--lm-text) var(--al-read-solo));
+  --pro-on-solo: var(--lm-bg);
+  --pro-solo-fill: #f0cf3c;
+  --pro-on-solo-fill: #1f1603;
+  --pro-automation: color-mix(in srgb, var(--lm-automation), var(--lm-text) var(--al-read-auto));
+  --pro-on-automation: var(--lm-bg);
+  --pro-note: color-mix(in srgb, var(--lm-note), var(--lm-text) var(--al-read-note));
+  --pro-guide: var(--pro-note);
+  /* The Keys' own colour on their tab and their strip: the scheme's amber would stand beside Mute's orange. */
+  --al-ch-keys: var(--lm-note);
+  --pro-playhead: var(--lm-playhead);
+  --pro-clip-1: var(--lm-brush-1);
+  --pro-clip-2: var(--lm-brush-2);
+  --pro-clip-3: var(--lm-brush-3);
+  --pro-clip-4: var(--lm-brush-4);
+  --pro-clip-5: var(--lm-brush-5);
+  --pro-clip-6: var(--lm-brush-6);
+  --pro-clip-7: var(--lm-brush-7);
+  --pro-clip-8: var(--lm-brush-8);
+  /*
+    The ground of what is pressed and of a list that opens: a little of the
+    ink, seen on a pane and on a panel alike, with no edge round it. Under the
+    pointer there is more of it, and most on the value of a row that is chosen
+    and stands for nothing done. What is typed in keeps the sunken ground and
+    its edge, so the two are told apart by their form.
+  */
+  --al-press: color-mix(in srgb, transparent, var(--pro-text) var(--al-press-part));
+  --al-press-over: color-mix(in srgb, transparent, var(--pro-text) 15%);
+  --al-press-chosen: color-mix(in srgb, transparent, var(--pro-text) 20%);
+  /* A second word on that ground (a count, a numeral), which has less room for muted than a pane has. */
+  --al-press-muted: color-mix(in srgb, var(--lm-muted), var(--lm-text) 45%);
+  --pro-shadow: 0 0 0 1px color-mix(in srgb, var(--lm-text) 14%, transparent), 0 10px 32px rgb(0 0 0 / 0.38);
+
+  /* ---- Type: the app's face for words and for figures, figures of one width ---- */
+  --pro-font: var(--font-ui);
+  --pro-figures: var(--font-ui);
+  --pro-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --pro-text-size: 13px; /* What is read and what is pressed. */
+  --pro-label-size: 12px; /* A name beside a control. */
+  --pro-number-size: 12px;
+  --pro-hint-size: 11px; /* A unit, a count, a key, a hint. Nothing is smaller. */
+  --pro-title-size: 18px; /* The title of a panel, light. */
+  --pro-time-size: 22px; /* The time beside Play. */
+
+  /* ---- Sizes the page adds to the library's own ---- */
+  --pro-panel-radius: 6px;
+}
+
+.workstation-shell[data-lm-theme='graphite'] { --al-press-part: 8%; --al-read-muted: 1%; --al-read-accent: 0%; --al-read-danger: 28%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 30%; --al-read-on: 41%; --al-read-record: 6%; }
+.workstation-shell[data-lm-theme='paper'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 5%; --al-read-danger: 11%; --al-read-solo: 57%; --al-read-auto: 10%; --al-read-note: 0%; --al-read-warn: 47%; --al-read-mute: 45%; --al-read-on: 11%; --al-read-record: 0%; }
+.workstation-shell[data-lm-theme='water'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 4%; --al-read-danger: 24%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 22%; --al-read-on: 68%; --al-read-record: 0%; }
+.workstation-shell[data-lm-theme='dusk'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 5%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 19%; --al-read-on: 22%; --al-read-record: 0%; }
+.workstation-shell[data-lm-theme='night'] { --al-press-part: 10%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 25%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 0%; --al-read-on: 56%; --al-read-record: 0%; --al-pro-raised: color-mix(in srgb, var(--lm-pane), var(--lm-text) 6%); }
+.workstation-shell[data-lm-theme='sand'] { --al-press-part: 8%; --al-read-muted: 6%; --al-read-accent: 21%; --al-read-danger: 5%; --al-read-solo: 66%; --al-read-auto: 0%; --al-read-note: 19%; --al-read-warn: 57%; --al-read-mute: 59%; --al-read-on: 27%; --al-read-record: 7%; }
+.workstation-shell[data-lm-theme='groovebox'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 31%; --al-read-danger: 29%; --al-read-solo: 64%; --al-read-auto: 21%; --al-read-note: 26%; --al-read-warn: 56%; --al-read-mute: 57%; --al-read-on: 31%; --al-read-record: 16%; }
+.workstation-shell[data-lm-theme='chalk'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 0%; --al-read-solo: 43%; --al-read-auto: 1%; --al-read-note: 0%; --al-read-warn: 30%; --al-read-mute: 31%; --al-read-on: 1%; --al-read-record: 0%; --al-pro-raised: #ffffff; }
+.workstation-shell[data-lm-theme='mist'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 16%; --al-read-danger: 4%; --al-read-solo: 63%; --al-read-auto: 11%; --al-read-note: 0%; --al-read-warn: 50%; --al-read-mute: 49%; --al-read-on: 29%; --al-read-record: 0%; }
+
+.workstation-shell[data-pro-scheme='own-light'] {
+  --pro-on-clip: #141414;
+}
+
+.workstation-shell:is([data-lm-theme='graphite'], [data-lm-theme='water']) {
+  --pro-on-clip: #101413;
+  --pro-on-clip-7: #fff;
+  --pro-on-clip-8: #fff;
+}
+
+/* On a control of a number the accent is a fill: how far it is turned up. */
+.workstation-shell pro-slider,
+.workstation-shell pro-knob,
+.workstation-shell pro-fader {
+  --pro-accent: var(--al-accent-fill);
+}
+
+/*
+  The kit's own parts read two sizes and a face for figures from tokens. In
+  the chrome they are Pro UI's; on a plate, on the perform deck and on the
+  hand, which are drawn as things of their own, they stay as they were.
+  Figures are of one width wherever they stand.
+*/
+.workstation-shell.sg-grid {
+  --lm-font-size: 12px;
+  --lm-label-size: 11px;
+  --lm-font-mono: var(--font-ui);
+  --font-mono: var(--font-ui);
+  /* The chrome is flat: no line of light over a block and no shade in its foot. */
+  --lm-light: transparent;
+  --lm-shade-in: transparent;
+
+  font-variant-numeric: tabular-nums;
+}
+
+.workstation-shell .lm-plate,
+.workstation-shell .al-deck,
+.workstation-shell .al-stage,
+.workstation-shell .al-hand {
+  --lm-font-size: 11px;
+  --lm-label-size: 9px;
+  --lm-font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}
+
+/* What is drawn with depth keeps its light: a plate, the deck, the hand, and the field, which is sunken. */
+.workstation-shell .lm-plate,
+.workstation-shell .al-deck,
+.workstation-shell .al-stage,
+.workstation-shell .al-hand,
+.workstation-shell .al-surface {
+  --lm-light: rgb(255 255 255 / 0.7);
+  --lm-shade-in: rgb(0 0 0 / 0.1);
+}
+
+.workstation-shell[data-pro-scheme='own'] .lm-plate,
+.workstation-shell[data-pro-scheme='own'] .al-deck,
+.workstation-shell[data-pro-scheme='own'] .al-stage,
+.workstation-shell[data-pro-scheme='own'] .al-hand,
+.workstation-shell[data-pro-scheme='own'] .al-surface {
+  --lm-light: color-mix(in srgb, var(--lm-text) 11%, transparent);
+  --lm-shade-in: rgb(0 0 0 / 0.4);
+}

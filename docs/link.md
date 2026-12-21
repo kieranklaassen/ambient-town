@@ -48,9 +48,9 @@ as another after it. A tempo that comes from a Link session is not a step
 (below). Arrangements saved
 before there was a tempo open at 120, exactly as they were.
 
-In the top bar **Link** sits after the pass count. Where the window is too
-narrow for the bar's cells in one row, the right half of the bar goes onto a
-second row; nothing gives up its place.
+In the top bar **Link** sits after the pass count. Where the window has no
+room for it, it is behind **More** at the bar's right end, and a dot on More
+says when it is on.
 
 For the agent: `set_tempo`, and every state says `bpm`, `loopLengthSec` and
 `snapSec` as they are now.
@@ -212,7 +212,7 @@ a second before the delay has settled is placed by the master's chain alone,
 and a delay that grows while a recording runs (the receiver makes more room
 when the network needs it) is not followed until the next recording.
 
-**Hearing it.** Monitor works as for a microphone. If the sender is also
+**Hearing it.** Hear myself works as for a microphone. If the sender is also
 listening to this app's **Main**, monitoring in both feeds each into the
 other: monitor in one of them only.
 
@@ -259,8 +259,8 @@ loopback driver has been tried.
   window and the real host, on Linux): Link (under In time with) joins a session, a tempo
   typed in the field becomes the session's, and it leaves again; without the
   host the cell is off. Under `xvfb-run` give it a screen the app's 1440 by
-  900 window fits on (`-s "-screen 0 1920x1080x24"`): on xvfb's default 1280
-  the header has no room for the CPU meter another of its tests clicks.
+  900 window fits on (`-s "-screen 0 1920x1080x24"`): xvfb's default is 1280
+  wide, narrower than that window.
 - The rest is unit tests on a stand-in session: the tempo arithmetic, undo
   of a tempo set here and undo across one the session made, a sounding stroke
   playing on through one, the slide and the jump back into step, the tape.
@@ -276,7 +276,7 @@ Link Audio in:
 - The built page (`npm run standalone`) in headless Chromium with the real
   host, and a second peer on the same machine (Ableton's library) sending a
   44.1 kHz stereo channel with a click on every beat:
-  - Joining Link puts `Other app: Drums is on Link` in the top bar; **Use as
+  - Joining Link puts `Other app: Drums is on Link` among the top bar's notes; **Use as
     input** makes it the input, and it plays (`link.state: "playing"`) with a
     delay that settled between 24 and 35 ms from run to run.
   - Monitored, the clicks go out on the master and back to the peer on this

@@ -1,5 +1,6 @@
 import { infoProps } from '@kieranklaassen/live-mix/react'
 import { createContext, useContext } from 'react'
+import { PanelInstead, PanelLine } from './panel-parts'
 import { csrfToken } from './saved-sessions'
 
 /** Where the press goes: the server sends the browser on to Every's own sign-in. */
@@ -23,10 +24,9 @@ export function EverySignInCell() {
       {/* `hidden` as well as its type: they are nothing a person works. */}
       <input type="hidden" hidden name="authenticity_token" value={csrfToken()} />
       <input type="hidden" hidden name="back" value={backHere()} />
-      <div className="al-bar flex h-5 border-t border-al-border">
-        <button
+      <PanelInstead>
+        <PanelLine
           type="submit"
-          className="al-cell flex-1 border-r-0"
           data-testid="every-sign-in"
           {...infoProps(
             'Sign in with Every',
@@ -34,8 +34,8 @@ export function EverySignInCell() {
           )}
         >
           Sign in with Every
-        </button>
-      </div>
+        </PanelLine>
+      </PanelInstead>
     </form>
   )
 }

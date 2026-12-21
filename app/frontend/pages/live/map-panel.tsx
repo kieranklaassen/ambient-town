@@ -6,6 +6,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from './keymap'
 import { MAP_SKIP, markerMapTargets, shortSourceLabel, type MapKind, type MapTarget } from './map-targets'
+import { PanelAction, PanelCross, PanelHeading, PanelStatus } from './panel-parts'
 import type { MappingModel } from './use-mapping'
 
 // The list that takes the browser's place while a map mode is on: what the
@@ -14,16 +15,16 @@ import type { MappingModel } from './use-mapping'
 
 const TITLES: Record<MapKind, string> = { key: 'Key Map', midi: 'MIDI Map' }
 
-/** What to do next, by the mode and whether a control is picked. */
-export function mapHint(kind: MapKind, picked: string | null, waiting: boolean): string {
+/** What to do next, by the mode, whether a control is picked and whether that one has something to be taken away. */
+export function mapHint(kind: MapKind, picked: string | null, waiting: boolean, mapped = true): string {
   if (picked === null) {
     return kind === 'key'
       ? 'Click a control, then press the key it should have.'
       : 'Click a control, then move a knob or fader or hit a pad on your controller.'
   }
-  if (kind === 'key') return `${picked}: press a key. Delete takes its key away.`
+  if (kind === 'key') return `${picked}: press a key.${mapped ? ' Delete takes its key away.' : ''}`
   return waiting
-    ? `${picked}: move a knob or fader, or hit a pad. Delete takes its controller away.`
+    ? `${picked}: move a knob or fader, or hit a pad.${mapped ? ' Delete takes its controller away.' : ''}`
     : `${picked}: mapped. Click it again to give it another control; Delete takes it away.`
 }
 
@@ -59,7 +60,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
     return (
       <li
         key={key}
-        className={`flex h-5 items-stretch border-b border-al-line text-[10px] ${selected ? 'bg-al-accent-soft' : ''}`}
+        className="al-map__row"
         data-testid="map-row"
         data-map-key={key}
         data-selected={selected || undefined}
@@ -69,9 +70,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
           onClick={() => model.select({ target, label })}
           aria-pressed={selected}
           title={`Pick ${label}: the next ${kind === 'key' ? 'key pressed' : 'thing moved on the controller'} is given to it`}
-          className={`flex min-w-0 flex-1 items-center justify-between gap-1.5 pl-1.5 pr-1 text-left hover:bg-al-raised ${
-            selected ? 'text-al-text' : 'text-al-muted hover:text-al-text'
-          }`}
+          className="al-map__pick"
           data-testid="map-row-pick"
           {...infoProps(
             label,
@@ -83,22 +82,20 @@ export default function MapPanel({ model, kind, className = '', style, children 
             ),
           )}
         >
-          <span className="min-w-0 truncate">{label}</span>
-          {/* The mark of the row that waits for its key is read: it has the row's ink, not the dim of a row with nothing. */}
+          <span className="al-panel__words">{label}</span>
           <span
-            className={`shrink-0 font-mono text-[9px] ${mapping ? 'text-al-accent' : selected ? '' : 'text-al-dim'}`}
+            className="al-map__source"
+            data-stands={mapping ? 'mapped' : selected ? 'waiting' : 'none'}
             data-testid="map-row-source"
           >
-            {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : '—'}
+            {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : ''}
           </span>
         </button>
-        <button
-          type="button"
+        <PanelCross
           onClick={() => model.unmap(kind, target)}
           disabled={!mapping}
           aria-label={`Take the ${kind === 'key' ? 'key' : 'controller'} off ${label}`}
           title="Remove this mapping"
-          className="al-cell w-5 border-l border-r-0 border-al-line px-0 disabled:opacity-30"
           data-testid="map-row-unmap"
           {...infoProps(
             'Remove mapping',
@@ -106,16 +103,14 @@ export default function MapPanel({ model, kind, className = '', style, children 
               ? `Takes ${shortSourceLabel(mapping.source)} off ${label}.${kind === 'key' ? ' The key is its shortcut and its note again.' : ''}`
               : `${label} has no ${kind === 'key' ? 'key' : 'controller'} to take off.`,
           )}
-        >
-          ×
-        </button>
+        />
       </li>
     )
   }
 
   return (
     <aside
-      className={`workstation-region lm-pane flex flex-col border-r border-al-border bg-al-panel ${className}`}
+      className={`workstation-region lm-pane al-parts al-map ${className}`}
       style={style}
       aria-label={TITLES[kind]}
       data-testid="map-panel"
@@ -124,72 +119,44 @@ export default function MapPanel({ model, kind, className = '', style, children 
       {...infoProps(
         TITLES[kind],
         kind === 'key'
-          ? 'Every key that was given to a control, and the markers, which can be given a key before one is set. Click a boxed control on the page or a row here, then press its key.'
-          : 'Every knob, fader and pad that was given to a control, and the markers. Click a boxed control on the page or a row here, then move the controller.',
+          ? 'Every key that was given to a control, and the markers, which can be given a key before one is set. Click a marked control on the page or a row here, then press its key.'
+          : 'Every knob, fader and pad that was given to a control, and the markers. Click a marked control on the page or a row here, then move the controller.',
       )}
     >
-      <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-rule text-[10px]">
-        <h2 className="flex min-w-0 flex-1 items-center truncate pl-1.5 font-normal text-al-text">
-          {TITLES[kind]}
-        </h2>
-        <button
-          type="button"
-          onClick={model.leave}
-          className="al-cell border-l border-r-0 border-al-border"
-          title={`Leave ${TITLES[kind]} (${modeKeys}, or Esc)`}
-          data-testid="map-done"
-          {...infoProps(
-            'Done',
-            infoText(
-              `Leaves ${TITLES[kind]}: the boxes go, the browser comes back, and what was mapped does what it was given.`,
-              keyLine(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
-              'Esc leaves too.',
-            ),
-          )}
-        >
-          Done
-        </button>
+      <div className="al-map__head">
+        <h2>{TITLES[kind]}</h2>
       </div>
       <p
-        className="shrink-0 border-b border-al-border bg-al-sunken px-1.5 py-1 text-[10px] leading-[14px] text-al-muted"
+        className="al-map__hint"
         role="status"
         data-testid="map-hint"
       >
-        {mapHint(kind, model.selected?.label ?? null, model.waiting)}
-        <span className="block text-al-dim">Shift and a click works a control as usual.</span>
+        {mapHint(kind, model.selected?.label ?? null, model.waiting, model.selected !== null && mapped.has(model.selected.key))}
+        <span>
+          <i className="al-map__dot" aria-hidden="true" />A dot marks what can be given {kind === 'key' ? 'a key' : 'a controller'}. Shift and a click works a control as usual.
+        </span>
         {kind === 'midi' && (
-          <span className="block text-al-dim">
+          <span>
             The controller has to be connected: Connect MIDI, in the sheet What plays the Keys. Set up inputs, in the Play block of the Keys, opens it.
           </span>
         )}
       </p>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <h3 className="sticky top-0 z-10 flex h-5 items-center border-b border-al-border bg-al-panel pl-1.5 text-[10px] font-normal uppercase tracking-wide text-al-muted">
-          Markers
-        </h3>
-        <ul data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
-        <h3 className="sticky top-0 z-10 flex h-5 items-center justify-between border-b border-al-border bg-al-panel px-1.5 text-[10px] font-normal uppercase tracking-wide text-al-muted">
-          <span>Mapped</span>
-          <span className="font-mono text-[9px] text-al-dim" data-testid="map-count">
-            {table.length}
-          </span>
-        </h3>
+      <div className="al-map__list">
+        <PanelHeading aside={<span data-testid="map-count">{table.length}</span>}>Mapped</PanelHeading>
         {others.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-[14px] text-al-dim" data-testid="map-empty">
-            Nothing else is mapped yet. Every boxed control on the page can be.
-          </p>
+          <PanelStatus data-testid="map-empty">Nothing yet.</PanelStatus>
         ) : (
           <ul data-testid="map-mapped">
             {others.map((mapping) => row(mapping.target, model.labelFor(mapping.target)))}
           </ul>
         )}
+        <PanelHeading>Markers</PanelHeading>
+        <ul className="al-map__markers" data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
       </div>
-      <div className="al-bar flex h-5 shrink-0 items-stretch border-t border-al-rule text-[10px]">
+      <div className="al-map__foot">
         {kind === 'key' && (
-          <button
-            type="button"
+          <PanelAction
             onClick={model.mapDigitsToMarkers}
-            className="al-cell min-w-0 flex-1"
             title="Give the keys 1 to 9 to markers 1 to 9: each then sends the playhead to its marker, and is no longer a tool key"
             data-testid="map-digits-to-markers"
             {...infoProps(
@@ -197,14 +164,12 @@ export default function MapPanel({ model, kind, className = '', style, children 
               'Gives the keys 1 to 9 to markers 1 to 9, counted from the left: each then sends the playhead to its marker. 1 to 5 stop being the tool keys; the tools keep their buttons.',
             )}
           >
-            <span className="truncate">1–9 to markers</span>
-          </button>
+            1–9 to markers
+          </PanelAction>
         )}
-        <button
-          type="button"
+        <PanelAction
           onClick={() => model.clear(kind)}
           disabled={table.length === 0}
-          className={`al-cell border-r-0 ${kind === 'key' ? '' : 'flex-1'}`}
           title={`Remove every ${kind === 'key' ? 'key' : 'MIDI'} mapping`}
           data-testid="map-clear"
           {...infoProps(
@@ -217,7 +182,24 @@ export default function MapPanel({ model, kind, className = '', style, children 
           )}
         >
           Clear all
-        </button>
+        </PanelAction>
+        {/* At the foot, since the line that More of the top bar opens lies over the head. */}
+        <PanelAction
+          className="al-map__done"
+          onClick={model.leave}
+          title={`Leave ${TITLES[kind]} (${modeKeys}, or Esc)`}
+          data-testid="map-done"
+          {...infoProps(
+            'Done',
+            infoText(
+              `Leaves ${TITLES[kind]}: the marks go, the browser comes back, and what was mapped does what it was given.`,
+              keyLine(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
+              'Esc leaves too.',
+            ),
+          )}
+        >
+          Done
+        </PanelAction>
       </div>
       {children}
     </aside>

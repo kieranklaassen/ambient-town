@@ -134,7 +134,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'stroke.mute': { title: 'Mute or unmute the selected stroke', group: EDITING },
   'stroke.reverse': { title: 'Reverse the selected stroke', group: EDITING, words: 'backwards' },
   'stroke.quantize': { title: 'Quantize the selected stroke to the grid', group: EDITING, words: 'snap beat bar line tighten in time' },
-  'stroke.vary': { title: 'Again: vary the stroke once more', group: EDITING, words: 'another variant refresh reroll different take randomize random new' },
+  'stroke.vary': { title: 'Vary again: another variant of the stroke', group: EDITING, words: 'once more refresh reroll different take randomize random new' },
   'stroke.duplicate': { title: 'Duplicate the selected stroke, or the loop with none', group: EDITING },
   'loop.duplicate': { title: 'Duplicate the loop', group: EDITING, words: 'double twice longer length' },
   'stroke.copy': { title: 'Copy the selected strokes, or the selected part', group: EDITING },
@@ -275,10 +275,16 @@ interface Typed {
   stem: string | null
 }
 
-/** The words typed, in whatever script: a word in one no name here is written in is a word all the same, and finds nothing. */
+/**
+ * The words of what was typed, in small letters: what Find looks for, and what it marks. In whatever script: a word in
+ * one no name here is written in is a word all the same, and finds nothing.
+ */
+export function wordsTyped(query: string): string[] {
+  return query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
 function typedWords(query: string): Typed[] {
-  const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  return words.map((typed) => ({ typed, stem: searchWords(typed)[0] ?? null }))
+  return wordsTyped(query).map((typed) => ({ typed, stem: searchWords(typed)[0] ?? null }))
 }
 
 interface Match {

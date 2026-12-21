@@ -183,7 +183,8 @@ describe('the Clean window', () => {
     expect(screen.getByTestId('clean-wave').style.width).toBe('100%')
     fireEvent.click(screen.getByTestId('clean-zoom-4'))
     expect(screen.getByTestId('clean-wave').style.width).toBe('400%')
-    expect(screen.getByTestId('clean-zoom-4').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('clean-zoom-4').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('clean-zoom-1').getAttribute('aria-checked')).toBe('false')
   })
 
   it('shows why nothing was heard or kept where the readout is', () => {

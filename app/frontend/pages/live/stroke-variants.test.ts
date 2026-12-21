@@ -420,22 +420,22 @@ describe('Again: another variant for a stroke that is on the field', () => {
   it('says in a line what the stroke plays now, or why nothing was varied', () => {
     const held = { name: 'Handpan round Dm', sampleId: phrase.id }
     const take = { name: 'Take 3', sampleId: 42 }
-    expect(againLine([], [])).toBe('Again has no stroke to vary: select one, or draw one first.')
+    expect(againLine([], [])).toBe('Vary again has no stroke to vary: select one, or draw one first.')
     expect(againLine([take], [])).toBe('"Take 3" plays as it is: only factory sounds vary.')
     expect(againLine([take, take], [])).toBe('These strokes play as they are: only factory sounds vary.')
-    expect(againLine([held], [])).toBe('Again found no other variant: the piece holds as many as it may.')
+    expect(againLine([held], [])).toBe('Vary again found no other variant: the piece holds as many as it may.')
     const touched = variantSampleId(phrase.sound, 3, AT(50))
     expect(variantWords(touched)).toEqual([])
-    expect(againLine([held], [{ id: 'a', was: undefined, variant: touched }])).toBe('Again: "Handpan round Dm" with another touch.')
+    expect(againLine([held], [{ id: 'a', was: undefined, variant: touched }])).toBe('Vary again: "Handpan round Dm" with another touch.')
     // One that plays something else says what: a chord, a speed, notes resting.
     const told = Array.from({ length: 40 }, (_, seed) => variantWords(variantSampleId(phrase.sound, seed + 1, ALL))).flat()
     expect(told.some((words) => /^on a chord a (third|fourth|step) (up|down)$/.test(words))).toBe(true)
     expect(told.some((words) => /^\d+ notes? resting$/.test(words))).toBe(true)
     const some = variantSampleId(phrase.sound, 3, ALL)
-    expect(againLine([held], [{ id: 'a', was: undefined, variant: some }])).toBe(`Again: "Handpan round Dm" ${variantWords(some).join(', ')}.`)
+    expect(againLine([held], [{ id: 'a', was: undefined, variant: some }])).toBe(`Vary again: "Handpan round Dm" ${variantWords(some).join(', ')}.`)
     const two = [{ id: 'a', was: undefined, variant: some }, { id: 'b', was: undefined, variant: touched }]
-    expect(againLine([held, held], two)).toBe('Again: 2 strokes varied.')
-    expect(againLine([held, held, take], two)).toBe('Again: 2 strokes varied, 1 plays as it is.')
-    expect(againLine([held, take, take], [two[0]])).toBe('Again: 1 stroke varied, 2 play as they are.')
+    expect(againLine([held, held], two)).toBe('Vary again: 2 strokes varied.')
+    expect(againLine([held, held, take], two)).toBe('Vary again: 2 strokes varied, 1 plays as it is.')
+    expect(againLine([held, take, take], [two[0]])).toBe('Vary again: 1 stroke varied, 2 play as they are.')
   })
 })

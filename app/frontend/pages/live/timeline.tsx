@@ -53,6 +53,7 @@ import {
 } from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
+import { type Scheme } from './scheme-switch'
 import { movedAcross } from './moved-across'
 import { carriesVisual, readVisualDragData } from './visual-drag'
 import VisualLane, { VISUAL_ROW_PX, visualLaneRows } from './visual-lane'
@@ -130,6 +131,7 @@ import {
   type StrokeRange,
 } from './stroke-range'
 import type { StrokeMenuPlace } from './stroke-split'
+import Grit from './grit'
 import { LOOP_WHOLE_HOW } from './loop-selection'
 import TimelineClip, { strokeSize } from './timeline-clip'
 import {
@@ -201,7 +203,10 @@ import {
 export type { TransportState } from './transport'
 
 /** How tall the ruler's shorter marks are, between its labels, in px. */
-const RULER_TICK_PX = 5
+const RULER_TICK_PX = 4
+/** How wide a figure of a bar's number is on the ruler, and how far it stands from its line, in px: a number that has not that room is left out. */
+const RULER_FIGURE_PX = 7
+const RULER_LABEL_INSET_PX = 6
 /** How wide the loop is taken to be before its pane is measured, to pick the ruler's marks by. */
 const UNMEASURED_LOOP_PX = 1000
 /** A wheel that reports lines, not pixels, moves about this much a line. */
@@ -836,7 +841,7 @@ export interface TimelineProps {
   sketchHeld?: string | null
   /** What a sketch left without words gets, where it is not a new sound: in focus mode, the hand's. */
   sketchBlank?: SketchBlank | null
-  /** How many bars the piece is: the ruler, the grid and the brace along the top of the ruler run to its end. */
+  /** How many bars the piece is: the ruler, the grid and the brace on the ruler run to its end. */
   bars?: number
   /**
    * How the piece is read and the signature of its bars. Read by `bpm` the
@@ -883,6 +888,8 @@ export interface TimelineProps {
   markers?: TimelineMarkers
   /** The visuals: their section under the ruler while it is shown, and the tag on a stroke that carries one. Left out, the timeline has neither. */
   visuals?: TimelineVisuals
+  /** The scheme whose paper the field is painted on (`grit.tsx`). Left out, the field is bare. */
+  scheme?: Scheme
   className?: string
   style?: CSSProperties
 }
@@ -992,6 +999,7 @@ export default function Timeline({
   emptyNote,
   markers,
   visuals,
+  scheme,
   className = '',
   style,
 }: TimelineProps) {
@@ -3182,6 +3190,11 @@ export default function Timeline({
   const overEntry = ghostEntry ?? heardEntry
   const fieldEntry = overEntry ?? fieldInfo(tool, { hasBrush: brush !== null, depth, pencil: handSelects })
 
+  // Where the field begins in its pane: under the ruler, the markers' row and the pictures' rows.
+  const fieldTopPx = focus
+    ? 0
+    : LANE_PX + (markers ? LANE_PX : 0) + (visuals?.control.sectionShown ? visualLaneRows(visuals.control.set) * VISUAL_ROW_PX : 0)
+
   return (
     <section
       className={`workstation-region lm-pane al-field-pane flex flex-col border-l border-al-border bg-al-chrome ${className}`}
@@ -3216,7 +3229,7 @@ export default function Timeline({
                 {visuals?.control.sectionShown && (
                   <div
                     // As high as the section beside it, so the marks under it stay level with the field's rows.
-                    className="shrink-0 overflow-hidden border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+                    className="al-depth__head"
                     style={{ height: visualLaneRows(visuals.control.set) * VISUAL_ROW_PX }}
                     aria-hidden="true"
                     data-testid="visual-corner"
@@ -3234,14 +3247,13 @@ export default function Timeline({
         )}
         <div className={`relative flex min-w-0 flex-1 flex-col${visuals?.behind ? ' al-behind-room' : ''}`} data-testid="timeline-pane">
           {/* Under the strokes, and behind the pane as it is zoomed and scrolled: a screen stands still while the piece goes by before it. */}
-          {visuals?.behind?.(
-            focus ? 0 : LANE_PX + (markers ? LANE_PX : 0) + (visuals.control.sectionShown ? visualLaneRows(visuals.control.set) * VISUAL_ROW_PX : 0),
-          )}
+          {visuals?.behind?.(fieldTopPx)}
           <div
             ref={viewRef}
             className="al-timeline-view flex min-h-0 flex-1 flex-col"
             onScroll={handleViewScroll}
             data-testid="timeline-view"
+            data-painted-on=""
             data-zoom={zoom}
           >
             <div
@@ -3258,7 +3270,7 @@ export default function Timeline({
             >
               <div
                 // Put away in focus mode, and still there: what the field measures itself against does not move.
-                className={`relative h-5 shrink-0 cursor-pointer border-b border-al-border bg-al-panel${focus ? ' hidden' : ''}`}
+                className={`al-ruler${focus ? ' hidden' : ''}`}
                 onClick={(event) => {
                   const bounds = event.currentTarget.getBoundingClientRect()
                   if (bounds.width <= 0) return
@@ -3272,12 +3284,11 @@ export default function Timeline({
                     byTempo
                       ? `The bars along the loop, ${barsLabel(bars)} of ${signatureLabel(time.signature)}: a bar's number stands at its line, and zoomed in the beats are counted after it, as 3.2. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`
                       : `The time along the loop, from 0:00 to its end at ${clockText(pieceLengthSec)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
-                    'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
+                    'The brace on it is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
                     `${shortcutLabel('loop.toggle')} with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.`,
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
-                    'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
-                    'Two fingers tapped on the field undo, and three redo.',
-                    startMarked && 'The triangle left behind marks where the playhead was last put.',
+                    'On a touch screen two fingers pinch to zoom, and moved together they carry the loop along.',
+                    startMarked && 'The ring left behind marks where the playhead was last put.',
                   ),
                 )}
               >
@@ -3288,7 +3299,7 @@ export default function Timeline({
                 )}
                 {startMarked && (
                   <div
-                    className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-muted"
+                    className="al-ruler__start"
                     style={{ left: startPx }}
                     data-testid="start-marker"
                     {...START_MARKER_INFO}
@@ -3297,9 +3308,7 @@ export default function Timeline({
                 <RulerPlayheads playhead={playhead} lanePlayheads={lanePlayheads} pxPerSec={pxPerSec} />
                 <div
                   // The loop brace: the whole piece, lit while the loop is on and comes round on all of it.
-                  className={`pointer-events-none absolute inset-x-0 top-0 h-1.5 border-x-2 border-t-2 ${
-                    loopEnabled && !brace ? 'border-al-accent' : 'border-al-muted/40'
-                  }`}
+                  className="al-loop"
                   data-testid="loop-brace"
                   data-lit={loopEnabled && !brace}
                   data-bars={bars}
@@ -3307,9 +3316,7 @@ export default function Timeline({
                 {brace && pxPerSec > 0 && (
                   <div
                     // The brace around a part of the piece: the stretch the loop comes round on, lit while the loop is on.
-                    className={`absolute top-0 h-2 border-x-2 border-t-2 ${
-                      loopEnabled ? 'border-al-accent bg-al-accent/30' : 'border-al-muted/60 bg-al-muted/10'
-                    }`}
+                    className="al-loop al-loop--part"
                     style={{ left: brace.startSec * pxPerSec, width: (brace.endSec - brace.startSec) * pxPerSec }}
                     onDoubleClick={onLoopWhole}
                     data-testid="loop-brace-part"
@@ -3343,9 +3350,9 @@ export default function Timeline({
                   aria-valuenow={bars}
                   aria-valuetext={lengthWords}
                   // The post at the end of the brace: always drawn, so there is something to take hold of.
-                  className={`absolute top-0 right-0 z-10 h-5 w-2.5 cursor-ew-resize touch-none border-r-4 ${
-                    loopEnabled ? 'border-al-accent' : 'border-al-muted/60'
-                  } ${lengthDragging ? 'bg-al-accent/40' : 'hover:bg-al-accent/30 focus-visible:bg-al-accent/30'}`}
+                  className="al-loop-end touch-none"
+                  data-lit={loopEnabled && !brace}
+                  data-held={lengthDragging || undefined}
                   title={`The piece is ${lengthWords} long: drag to make it longer or shorter`}
                   data-testid="loop-brace-end"
                   {...lengthDrag.handleProps}
@@ -3353,9 +3360,9 @@ export default function Timeline({
                     'Loop brace',
                     infoText(
                       brace
-                        ? `The grey brace along the top of the ruler is the whole piece, ${lengthWords}, and the lit one inside it is the part the loop comes round on (${shortcutLabel('loop.toggle')} with something selected puts it there, and a double-click on it loops the whole piece again).`
-                        : `The brace along the top of the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}). With a stroke or a part selected, ${shortcutLabel('loop.toggle')} puts a brace around that alone.`,
-                      `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
+                        ? `The grey ends of the ruler are the whole piece, ${lengthWords}, and the brace between them is the part the loop comes round on (${shortcutLabel('loop.toggle')} with something selected puts it there, and a double-click on it loops the whole piece again).`
+                        : `The brace on the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}). With a stroke or a part selected, ${shortcutLabel('loop.toggle')} puts a brace around that alone.`,
+                      `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. A shorter piece loses what lies past its new end, and one undo brings it back.`,
                       byTempo
                         ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Bars above the ruler types the count, and Double there duplicates the loop.`
                         : `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and Double there duplicates the loop.`,
@@ -3363,7 +3370,7 @@ export default function Timeline({
                   )}
                 />
               )}
-              {markers && !focus && <MarkerLane {...markers} />}
+              {markers && !focus && <MarkerLane {...markers} pxPerSec={pxPerSec} />}
               {visuals?.control.sectionShown && !focus && <VisualLane control={visuals.control} snapBeat={visuals.snapBeat} />}
               <div
                 ref={roomRef}
@@ -3430,7 +3437,7 @@ export default function Timeline({
                       widthPx={Math.min(loopPx, size.width / zoom)}
                       note={emptyNote}
                     >
-                      <span className="al-invite bg-al-sunken px-2">
+                      <span className="al-invite">
                         {tool === 'sketch' && onSketchDraw
                           ? 'Drag across the field where a sound should be, then say what it is'
                           : (emptyLine ??
@@ -3760,6 +3767,7 @@ export default function Timeline({
               <ViewWindow scroll={scroll} contentPx={size.width} zoom={zoom} />
             </div>
           )}
+          {scheme && <Grit scheme={scheme} topPx={fieldTopPx} />}
         </div>
       </div>
       {footer}
@@ -3852,7 +3860,7 @@ function EmptyFieldHint({
   return (
     <p
       // Over the part of the loop that is in the pane, however far in it is zoomed.
-      className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim"
+      className="al-empty pointer-events-none absolute inset-y-0 flex items-center justify-center text-center text-[11px] text-al-dim"
       style={{ left: scrollPx, width: widthPx }}
       data-testid="timeline-empty"
     >
@@ -3961,12 +3969,12 @@ function RulerMarks(props: TimeMarksProps) {
         return (
           <span
             key={sec}
-            className="absolute inset-y-0 overflow-hidden border-l border-al-rule pl-1 font-mono text-[9px] leading-5 tabular-nums text-al-dim"
+            className="al-ruler__mark"
             style={{
               left: `${(sec / loopSec) * 100}%`,
               width: `${(room / loopSec) * 100}%`,
               // The shorter marks, along the foot: drawn by each label for its own stretch, so they stay under it.
-              backgroundImage: 'linear-gradient(to right, var(--color-al-rule) 1px, transparent 1px)',
+              backgroundImage: 'linear-gradient(to right, var(--al-tick) 1px, transparent 1px)',
               backgroundSize: `${(scale.minorSec / scale.stepSec) * stepPx}px ${RULER_TICK_PX}px`,
               backgroundPosition: '-1px 100%',
               backgroundRepeat: 'repeat-x',
@@ -4042,21 +4050,20 @@ function BarRulerMarks(props: BeatMarksProps & { scale: BarRulerScale }) {
         return (
           <span
             key={beat}
-            className={`absolute inset-y-0 overflow-hidden border-l pl-1 font-mono text-[9px] leading-5 tabular-nums ${
-              onBarLine(beat, signature) ? 'border-al-muted text-al-muted' : 'border-al-rule text-al-dim'
-            }`}
+            className="al-ruler__mark"
+            data-bar={onBarLine(beat, signature) ? '' : undefined}
             style={{
               left: `${(beat / fieldBeats) * 100}%`,
               width: `${(room / fieldBeats) * 100}%`,
               // The shorter marks, along the foot: drawn by each label for its own stretch, so they stay under it.
-              backgroundImage: 'linear-gradient(to right, var(--color-al-rule) 1px, transparent 1px)',
+              backgroundImage: 'linear-gradient(to right, var(--al-tick) 1px, transparent 1px)',
               backgroundSize: `${(scale.minorBeats / scale.stepBeats) * stepPx}px ${RULER_TICK_PX}px`,
               backgroundPosition: '-1px 100%',
               backgroundRepeat: 'repeat-x',
             }}
             data-beat={beat}
           >
-            {room * pxPerBeat >= label.length * 6 + 4 && label}
+            {room * pxPerBeat >= label.length * RULER_FIGURE_PX + RULER_LABEL_INSET_PX && label}
           </span>
         )
       })}
@@ -4161,10 +4168,10 @@ function RulerPlayheads(props: PlayheadsProps) {
       {heads.map((head) => (
         <div
           key={head.sampleId}
-          className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-[3px] border-t-[5px] border-x-transparent"
+          className="al-ruler__head al-ruler__head--sound"
           style={{
             left: Math.round(head.positionSec * pxPerSec),
-            borderTopColor: `var(--lm-brush-${head.colour})`,
+            background: `var(--lm-brush-${head.colour})`,
           }}
         />
       ))}
@@ -4172,7 +4179,7 @@ function RulerPlayheads(props: PlayheadsProps) {
       <div className="pointer-events-none absolute inset-0 overflow-clip">
         <div
           ref={markRef}
-          className="al-playhead pointer-events-none absolute bottom-0 left-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-playhead"
+          className="al-playhead al-ruler__head"
           {...PLAYHEAD_INFO}
         />
       </div>
@@ -4204,7 +4211,7 @@ function FieldPlayheads(props: PlayheadsProps) {
       <div
         ref={markRef}
         aria-hidden="true"
-        className="al-playhead pointer-events-none absolute inset-y-0 left-0 z-10 w-px bg-al-playhead"
+        className="al-playhead al-playhead--line"
         data-testid="playhead"
         {...PLAYHEAD_INFO}
       />

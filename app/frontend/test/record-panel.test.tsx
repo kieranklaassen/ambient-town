@@ -358,12 +358,12 @@ describe('the list of the ways', () => {
     expect(undescribedControls(container)).toEqual([])
   })
 
-  it('says what each way does in one line of plain words', () => {
+  it('says what each way does in a few plain words, which a row has room for on its one line', () => {
     for (const mode of RECORD_MODES) {
       expect(mode.line.length).toBeGreaterThan(20)
-      expect(mode.line.length).toBeLessThanOrEqual(64)
+      expect(mode.line.length).toBeLessThanOrEqual(30)
       expect(mode.line).not.toContain('—')
-      expect(mode.line.endsWith('.')).toBe(true)
+      expect(mode.line.endsWith('.')).toBe(false)
     }
   })
 
@@ -475,6 +475,16 @@ describe('the Record panel on a tight page', () => {
     page(true)
     expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
     expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(true)
+  })
+
+  it('says each way in the same words there', () => {
+    window.matchMedia = ((query: string) => ({
+      matches: query === `(max-width: ${RECORD_TIGHT_UNDER_PX - 1}px)`,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools(), { inside: false })} />)
+    for (const mode of RECORD_MODES) expect(screen.getByTestId(`record-mode-${mode.id}`).textContent).toBe(`${mode.label}${mode.line}`)
   })
 
   it('gives way under the width its chain asks for, where the strip names one', () => {

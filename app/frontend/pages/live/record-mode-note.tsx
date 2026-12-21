@@ -20,14 +20,14 @@ export default function RecordNote({
 }) {
   if (!note) return null
   return (
-    <div className="absolute inset-0 z-10 flex flex-col bg-al-panel" aria-live="polite" data-testid={testId}>
-      <p className="min-h-0 flex-1 overflow-y-auto px-1.5 py-0.5 text-[10px] leading-[15px] text-al-danger" data-testid={`${testId}-text`}>
+    <div className="al-note-over" aria-live="polite" data-testid={testId}>
+      <p className="al-note-over__text" data-testid={`${testId}-text`}>
         {note}
       </p>
       <button
         type="button"
         onClick={onDismiss}
-        className="al-cell h-5 shrink-0 border-r-0 border-t border-al-border"
+        className="al-note-panel__press"
         data-testid={`${testId}-close`}
         {...infoProps('Close', closes)}
       >

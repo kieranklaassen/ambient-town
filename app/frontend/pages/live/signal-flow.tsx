@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, type ReactNode } from 'react'
 
 import type { ChannelStrip } from '@kieranklaassen/live-mix'
 import {
+  Chevron,
   DeviceFrame,
   Meter,
   dbToMeterPosition,
@@ -65,11 +66,11 @@ export function readingText(db: number): string {
 }
 
 /**
- * The marks beside the meter in Out, top to bottom: how far under full scale each is, in dB. They are
- * the marks beside the meter of the channel's strip (the kit's `MeterScale`), so the one level is read
- * against the one scale at both ends of a chain.
+ * The marks beside the meter in Out, top to bottom, in dB. They are of the marks beside the meter of
+ * the channel's strip, written as those are, so the one level is read against the one scale at both
+ * ends of a chain, from the top of the meter to its foot.
  */
-const OUT_SCALE_DOWN_DB = [0, 12, 24, 36, 48, 60] as const
+const OUT_SCALE_DB = [0, -12, -24, -36, -48, -60] as const
 /** How long the number under Out's meter keeps the highest peak, in ms: as long as a strip's in the Mix. */
 const OUT_PEAK_HOLD_MS = 2000
 /** From this peak up a channel's peak number takes the meter's hot colour: the channel is close to clipping. */
@@ -140,9 +141,6 @@ function PeakNumber({ db, testId, master }: OutPeakProps & { db: number }) {
   )
 }
 
-const LINE = 'flex h-5 w-full shrink-0 items-center border-b border-al-line px-1.5 text-left text-[11px]'
-const LINK = `${LINE} text-al-text hover:bg-al-raised`
-
 /**
  * Where a channel's audio goes: into the Master, which a click shows, or for
  * the Master itself out to the speakers. Under it, the level that leaves.
@@ -170,7 +168,7 @@ export function OutBlock({
           ? 'The end of the chain. What leaves here is added to the other channels in the Master.'
           : 'The end of the Master chain and of the whole signal path. What leaves here is what you hear.'
       }
-      className="al-out w-20 shrink-0"
+      className="al-out w-[76px] shrink-0"
       data-testid="device-out"
     >
       {onShowMaster ? (
@@ -178,7 +176,7 @@ export function OutBlock({
           type="button"
           title="Show the Master channel"
           onClick={onShowMaster}
-          className={LINK}
+          className="al-flow"
           data-testid="flow-to-master"
           {...infoProps(
             'To Master',
@@ -189,7 +187,7 @@ export function OutBlock({
         </button>
       ) : (
         <p
-          className={`${LINE} text-al-muted`}
+          className="al-flow"
           data-testid="flow-to-speakers"
           {...infoProps(
             'Speakers',
@@ -206,12 +204,12 @@ export function OutBlock({
           aria-hidden="true"
           {...infoProps(
             'dB scale',
-            'The marks the meter is read against, as beside the meter of the strip: dB under full scale, from 0 at the top, as loud as a signal can be before it clips, down to 60 at the foot.',
+            'The marks the meter is read against, as beside the meter of the strip: 0 at the top is as loud as a signal can be before it clips, and the foot of the meter is −60 dB.',
           )}
         >
-          {OUT_SCALE_DOWN_DB.map((down) => (
-            <span key={down} data-fine={down === 12 || down === 36 || undefined} style={{ bottom: `${dbToMeterPosition(-down) * 100}%` }}>
-              {down}
+          {OUT_SCALE_DB.map((db) => (
+            <span key={db} data-fine={db === -12 || db === -36 || undefined} style={{ bottom: `${dbToMeterPosition(db) * 100}%` }}>
+              {String(db).replace('-', '−')}
             </span>
           ))}
         </div>
@@ -243,7 +241,7 @@ export function InBlock<Id extends string>({
     <DeviceFrame
       title="In"
       info="The start of the Master chain: the audio of every other channel arrives here and is added together."
-      className="w-[100px] shrink-0"
+      className="shrink-0"
       data-testid="device-in"
     >
       {sources.map(({ id, label }) => (
@@ -252,7 +250,7 @@ export function InBlock<Id extends string>({
           type="button"
           title={`Show the ${label} channel`}
           onClick={() => onShow(id)}
-          className={LINK}
+          className="al-flow"
           data-testid={`flow-in-${id}`}
           {...infoProps(
             `${label} channel`,
@@ -260,6 +258,7 @@ export function InBlock<Id extends string>({
           )}
         >
           {label}
+          <Chevron />
         </button>
       ))}
     </DeviceFrame>
@@ -278,7 +277,7 @@ export function Hint({
 }) {
   return (
     <p
-      className="w-60 shrink-0 p-1.5 text-[10px] leading-4 text-al-dim"
+      className="al-chain-hint"
       {...(info ? infoProps(infoTitle ?? null, info) : {})}
     >
       {children}

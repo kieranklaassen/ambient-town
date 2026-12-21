@@ -21,7 +21,6 @@ import {
 
 import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
 
-import { LOADED_ROW } from './browser-list'
 import { carriesVisual, readVisualDragData } from './visual-drag'
 import { withWorn } from './visual-presets'
 import type { VisualsControl } from './visuals-control'
@@ -45,6 +44,8 @@ export const VISUAL_ROW_PX = 20
 const ROW_PX = VISUAL_ROW_PX
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_SLOP_PX = 3
+/** The block that is picked: an accent bar on its left edge over the soft accent. */
+const PICKED_BLOCK = 'bg-al-accent-soft shadow-[inset_2px_0_0_var(--color-al-accent)]'
 
 export interface VisualLaneProps {
   control: VisualsControl
@@ -360,7 +361,7 @@ export default function VisualLane({ control, snapBeat, className = '' }: Visual
     <div
       ref={laneRef}
       // What is stacked inside the lane (the picked block, the drop line) stays inside it.
-      className={`relative isolate shrink-0 border-b border-al-border bg-al-panel ${className}`}
+      className={`al-lane isolate ${className}`}
       style={{ height: rows * ROW_PX }}
       onClick={(event) => {
         // A click on the open lane lets go of the visual that was picked.
@@ -389,7 +390,7 @@ export default function VisualLane({ control, snapBeat, className = '' }: Visual
       ))}
       {blocks.length === 0 && (
         <p
-          className="pointer-events-none absolute top-0 left-1 truncate font-mono text-[9px] leading-5 text-al-dim"
+          className="al-lane__hint"
           data-testid="visual-lane-hint"
         >
           Drag a visual here from the Visuals tab
@@ -404,10 +405,10 @@ export default function VisualLane({ control, snapBeat, className = '' }: Visual
             key={visual.id}
             type="button"
             // No padding of its own: a block is exactly as wide as its stretch, however short.
-            className={`absolute flex cursor-pointer touch-none items-center overflow-hidden border text-left text-[10px] leading-none text-al-text select-none ${
+            className={`absolute flex cursor-pointer touch-none items-center overflow-hidden border text-left text-[11px] leading-none text-al-text select-none ${
               // A bend paints nothing of its own: its edge is dashed, so it reads as another kind of thing.
               paints(visual.kind) ? '' : 'border-dashed'
-            } ${selected ? `z-10 border-al-accent ${LOADED_ROW}` : 'border-al-border bg-al-raised'}`}
+            } ${selected ? `z-10 border-al-accent ${PICKED_BLOCK}` : 'border-al-border bg-al-raised'}`}
             style={{ left: `${stretch.left}%`, width: `${stretch.width}%`, top: visual.lane * ROW_PX, height: ROW_PX }}
             onPointerDown={(event) => press(event, visual)}
             onPointerMove={drag}

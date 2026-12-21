@@ -370,7 +370,7 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
       <Step number={1} name="Record" hint={fast ? 'Fast is on: the reel records at double speed.' : 'Press Rec, play or sing, then press it again.'}>
         <MainAction
           small
-          tone="line"
+          tone={recording ? 'fill' : 'line'}
           icon={recording ? WAY_ICONS.stop : WAY_ICONS.record}
           aria-pressed={recording}
           disabled={!enabled || (busy && !recording)}
@@ -444,7 +444,7 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
       <Step number={2} name="Play" hint="Drag the strip below to move the speed by hand. Wobble makes it sway.">
         <MainAction
           small
-          tone="line"
+          tone={playing ? 'fill' : 'line'}
           icon={playing ? WAY_ICONS.stop : WAY_ICONS.start}
           aria-pressed={playing}
           disabled={!enabled || reel === null}

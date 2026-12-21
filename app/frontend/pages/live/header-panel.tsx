@@ -12,7 +12,9 @@ import type { InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { PlainAction } from '@kieranklaassen/live-mix/react'
 
-import { panelBlock, panelLift } from './settings-menu'
+import { useShutByPressOutside } from '@/pro/only-shuts'
+
+import { PANEL_EDGE, panelBlock, panelHook, panelLift } from './settings-menu'
 
 interface HeaderPanelProps {
   open: boolean
@@ -33,7 +35,7 @@ interface HeaderPanelProps {
   onCellPress?: () => void
   /** The panel's name for a screen reader. */
   name: string
-  /** Its width in px: a whole number of 20px cells. */
+  /** Its width in px, where the screen has the room. */
   width: number
   /** Which edge of the cell the panel lines up with. */
   align?: 'left' | 'right'
@@ -54,7 +56,7 @@ interface Anchor {
   lift: number | null
 }
 
-/** The panel's left edge under a cell, kept on screen. */
+/** The panel's left edge under a cell, kept on screen with a little of the page beside it. */
 export function panelLeft(
   cell: { left: number; right: number },
   width: number,
@@ -62,7 +64,7 @@ export function panelLeft(
   align: 'left' | 'right',
 ): number {
   const wanted = align === 'left' ? cell.left : cell.right - width
-  return Math.max(0, Math.min(wanted, viewportWidth - width))
+  return Math.max(PANEL_EDGE, Math.min(wanted, viewportWidth - PANEL_EDGE - width))
 }
 
 /**
@@ -105,13 +107,13 @@ export default function HeaderPanel({
       const button = buttonRef.current
       const host = button?.closest<HTMLElement>('[data-lm-theme]')
       if (!button || !host) return
-      // The bar's rule is below its cells: the panel starts under it, on the next row.
+      // The panel hangs under the whole bar and not under the cell, so two panels of a bar hang from one line.
       const bar = button.closest<HTMLElement>('.al-bar') ?? button
       setAnchor({
         host,
         top: Math.max(0, bar.getBoundingClientRect().bottom),
         left: panelLeft(
-          button.getBoundingClientRect(),
+          panelHook(button, bar).getBoundingClientRect(),
           width,
           document.documentElement.clientWidth,
           align,
@@ -135,7 +137,8 @@ export default function HeaderPanel({
     const first =
       panel?.querySelector<HTMLElement>('[data-autofocus]') ??
       panel?.querySelector<HTMLElement>('input, button:not(:disabled)')
-    first?.focus()
+    // What takes the focus may be the panel's last button (Export): the panel is read from its top all the same.
+    first?.focus({ preventScroll: true })
     return () => {
       // A press elsewhere keeps the focus it took.
       const active = document.activeElement
@@ -143,16 +146,7 @@ export default function HeaderPanel({
     }
   }, [shown, showing])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      onOpenChange(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, onOpenChange])
+  useShutByPressOutside(open, panelRef, buttonRef, onOpenChange)
 
   // A control of the panel that is held while it works (the open window's switch, while the input is asked
   // for) loses the focus it had: the browser hands it to the page's body, and a key pressed then never passes
@@ -221,7 +215,7 @@ export default function HeaderPanel({
             ref={panelRef}
             role="dialog"
             aria-label={name}
-            className="fixed z-40 bg-al-panel text-[11px] outline outline-al-rule"
+            className="al-panel fixed z-40"
             // No taller than the screen under the bar (or over it), no wider than the screen: what does not fit scrolls inside it.
             style={{ left: anchor.left, width, ...panelBlock(anchor) }}
             onKeyDown={handleKeyDown}
@@ -232,28 +226,5 @@ export default function HeaderPanel({
           anchor.host,
         )}
     </>
-  )
-}
-
-/** A line of a panel that says something. It wraps a grid row at a time: its rule is drawn inside its last row. */
-export function PanelNote({
-  children,
-  tone = 'plain',
-  testId,
-}: {
-  children: ReactNode
-  tone?: 'plain' | 'error'
-  testId?: string
-}) {
-  return (
-    <p
-      className={`px-1.5 text-[10px] leading-5 shadow-[inset_0_-1px_0_var(--color-al-border)] ${
-        tone === 'error' ? 'text-al-danger' : 'text-al-muted'
-      }`}
-      role={tone === 'error' ? 'alert' : undefined}
-      data-testid={testId}
-    >
-      {children}
-    </p>
   )
 }

@@ -1,6 +1,8 @@
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { infoProps, type PlateLook } from '@kieranklaassen/live-mix/react'
 
+import { PanelChoice, PanelRow, PanelStatus } from './panel-parts'
+
 /**
  * The two ways an effect and an instrument are drawn (the kit's plate looks): Studio, a box photographed from
  * above, and Flat, the plate in its three colours.
@@ -58,38 +60,38 @@ interface PlateLookSwitchProps {
    * draw it (no WebGL). The row then lights Flat, switches Studio off and says why. Left out, it is `look`.
    */
   drawn?: PlateLook
-  className?: string
 }
 
-/** The two looks as one row of two cells; it sits in the Look section of the settings, under the colour schemes. */
-export default function PlateLookSwitch({ look, onLookChange, drawn = look, className = '' }: PlateLookSwitchProps) {
+/** The two looks as a row of the Look section of the settings, under the colour schemes. */
+export default function PlateLookSwitch({ look, onLookChange, drawn = look }: PlateLookSwitchProps) {
   // Studio is picked and cannot be drawn here: what is in use is Flat, and Studio has nothing to switch.
   const notDrawn = look === 'studio' && drawn === 'flat'
   return (
     <>
-      <div
-        className={`flex h-5 border-b border-al-border ${className}`}
-        role="radiogroup"
-        aria-label="Effects and instruments"
-        {...infoProps(
+      <PanelRow
+        label="Effects and instruments"
+        info={infoProps(
           'Effects and instruments',
-          'Two ways to draw the effects and the instruments. The lit one is in use.',
+          'How the effects and the instruments are drawn: as boxes photographed from above, or flat. Nothing on them changes but the look. The choice is kept in this browser.',
         )}
       >
-        {PLATE_LOOKS.map((entry) => {
-          const inUse = drawn === entry.look
-          const off = notDrawn && entry.look === 'studio'
-          return (
-            <button
-              key={entry.look}
-              type="button"
-              role="radio"
-              aria-checked={inUse}
-              disabled={off}
-              onClick={() => onLookChange(entry.look)}
-              className={`al-cell flex-1 last:border-r-0 ${inUse ? 'al-cell--on' : ''}`}
-              data-testid={`plate-look-${entry.look}`}
-              {...infoProps(
+        <PanelChoice
+          aria-label="Effects and instruments"
+          {...infoProps(
+            'Effects and instruments',
+            'Two ways to draw the effects and the instruments. The lit one is in use.',
+          )}
+          value={drawn}
+          onChoose={onLookChange}
+          options={PLATE_LOOKS.map((entry) => {
+            const inUse = drawn === entry.look
+            const off = notDrawn && entry.look === 'studio'
+            return {
+              value: entry.look,
+              label: entry.label,
+              disabled: off,
+              testId: `plate-look-${entry.look}`,
+              info: infoProps(
                 entry.label,
                 `${PLATE_LOOK_INFO[entry.look]}${
                   off
@@ -100,16 +102,13 @@ export default function PlateLookSwitch({ look, onLookChange, drawn = look, clas
                         : ' In use now.'
                       : ''
                 }`,
-              )}
-            >
-              {entry.label}
-            </button>
-          )
-        })}
-      </div>
+              ),
+            }
+          })}
+        />
+      </PanelRow>
       {notDrawn && (
-        <p
-          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+        <PanelStatus
           role="status"
           data-testid="plate-look-note"
           {...infoProps(
@@ -118,7 +117,7 @@ export default function PlateLookSwitch({ look, onLookChange, drawn = look, clas
           )}
         >
           {STUDIO_NOT_DRAWN_NOTE}
-        </p>
+        </PanelStatus>
       )}
     </>
   )

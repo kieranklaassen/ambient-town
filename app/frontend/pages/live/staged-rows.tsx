@@ -82,9 +82,11 @@ export function RestRow({ waiting, plural, onDrawMore, testId, ref }: RestRowPro
     <button
       ref={ref}
       type="button"
+      // Scrolled to, it draws more rows and stands under them: Tab would come to it again and again. The arrows and End draw them too.
+      tabIndex={-1}
       onClick={onDrawMore}
       title="Draws the next rows; scrolling toward here does the same"
-      className="flex h-5 w-full items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
+      className="al-row-more"
       data-testid={testId}
       {...infoProps(
         'More rows',
@@ -92,7 +94,7 @@ export function RestRow({ waiting, plural, onDrawMore, testId, ref }: RestRowPro
       )}
     >
       <span className="min-w-0 truncate">{waiting} more below</span>
-      <span className="al-list__aside shrink-0 text-al-muted">show more</span>
+      <span className="al-row-more__does">show more</span>
     </button>
   )
 }

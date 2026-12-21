@@ -8,7 +8,7 @@ import { deviceWords } from '@/audio/device-words'
 import { INSTRUMENT_FAMILIES, familyAnswers, instrumentFamily, type InstrumentFamily } from '@/audio/families'
 import type { PresetPatch } from '@/audio/factory'
 import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
-import { LOADED_ROW, PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
 import type { InstrumentChoice } from './instrument-rack'
 import {
@@ -28,7 +28,6 @@ import {
   ChevronRight,
   Chip,
   ChipRow,
-  Highlight,
   PickGroup,
   PickerPanel,
   PickerSearch,
@@ -47,7 +46,7 @@ import { warmTarget } from './warm-intent'
 // instruments and all their presets together, and one return loads an
 // instrument and a preset of it in one go.
 
-const PANEL = { width: 640, height: 360 } as const
+const PANEL = { width: 680, height: 440 } as const
 
 /** Hearing a preset before it is loaded: the page's preview, as the browser's lists use it. */
 export interface PresetPreview {
@@ -436,19 +435,20 @@ function BlockView({
   } as const
   return (
     <section
-      className="lm-device al-inst w-[160px] shrink-0"
+      className="lm-device al-inst shrink-0"
       aria-label="Instrument"
       data-open={open || undefined}
       data-testid="device-instrument"
       {...infoProps(
         'Instrument block',
         infoText(
-          `What ${channelLabel} plays: the instrument, and under it the preset it is on. Either name opens the picker for every instrument and preset; the two cells step through the presets.`,
+          `What ${channelLabel} plays: the instrument, and under it the preset it is on. Either name opens the picker for every instrument and preset; the two arrows step through the presets.`,
           offInfo,
         ),
       )}
     >
-      <div className="al-inst__head">
+      <h3 className="al-inst__head">Instrument</h3>
+      <div className="al-inst__names">
         <button
           type="button"
           {...popup}
@@ -468,15 +468,13 @@ function BlockView({
           <span className="min-w-0 truncate">{name}</span>
           <ChevronDown />
         </button>
-        <h3 className="shrink-0 pr-1.5 text-[9px] font-normal text-al-dim">Instrument</h3>
-      </div>
-      <div className="flex h-5 shrink-0 border-b border-al-line">
         <button
           type="button"
           {...popup}
           onClick={(event) => onOpen?.(event, 'right')}
           title={`The preset ${name} is on. Click to search every instrument and preset and pick another.`}
           className="al-inst__name"
+          data-usual={canStep || notHere ? undefined : ''}
           data-testid="instrument-preset"
           {...infoProps(
             'Preset',
@@ -494,13 +492,16 @@ function BlockView({
           <span className={`min-w-0 truncate${notHere ? ' text-al-dim' : ''}`}>{preset}</span>
           <ChevronDown />
         </button>
+      </div>
+      {/* Where there is no preset to step to, and nothing else to say, the list over it says so by itself. */}
+      <div className="al-inst__steps" data-none={position === '' || position === 'none' ? '' : undefined}>
         <button
           type="button"
           disabled={disabled || !canStep}
           onClick={() => onStep?.(-1)}
           aria-label="Previous preset"
           title={`Step to the preset before this one, without opening the list`}
-          className="al-cell w-5 border-r-0 border-l border-al-line px-0"
+          className="al-inst__arrow"
           data-testid="preset-previous"
           {...infoProps(
             'Previous preset',
@@ -511,13 +512,27 @@ function BlockView({
         >
           <ChevronLeft />
         </button>
+        <span
+          {...infoProps(
+            'Preset position',
+            offInfo ??
+              (notHere
+                ? keptInfo
+                : canStep
+                  ? `Which of the presets of ${name} is on, counted in the order the two arrows step through, out of how many it has. A dash stands for none of them.`
+                  : `${name} has no presets of its own, so there is nothing to count.`),
+          )}
+          data-testid="preset-position"
+        >
+          {position}
+        </span>
         <button
           type="button"
           disabled={disabled || !canStep}
           onClick={() => onStep?.(1)}
           aria-label="Next preset"
           title={`Step to the next preset, without opening the list`}
-          className="al-cell w-5 border-r-0 border-l border-al-line px-0"
+          className="al-inst__arrow"
           data-testid="preset-next"
           {...infoProps(
             'Next preset',
@@ -529,23 +544,6 @@ function BlockView({
           <ChevronRight />
         </button>
       </div>
-      <p
-        className="flex h-5 shrink-0 items-center justify-between gap-1.5 border-b border-al-line px-1.5 text-[10px] text-al-muted"
-        {...infoProps(
-          'Preset position',
-          offInfo ??
-            (notHere
-              ? keptInfo
-              : canStep
-                ? `Which of the presets of ${name} is on, counted in the order the two cells step through, out of how many it has. A dash stands for none of them.`
-                : `${name} has no presets of its own, so there is nothing to count.`),
-        )}
-      >
-        <span className="shrink-0">Preset</span>
-        <span className="min-w-0 truncate font-mono" data-testid="preset-position">
-          {position}
-        </span>
-      </p>
     </section>
   )
 }
@@ -890,7 +888,7 @@ function LoadedBlock({
         onDoubleClick={(event) => {
           if (!(event.target as HTMLElement).closest('button')) loadPreset(row, false)
         }}
-        className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? LOADED_ROW : ''}`}
+        className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? 'al-pick__row--loaded' : ''}`}
         data-testid={`preset-row-${slug}`}
         data-warm={preview ? warmTarget('device-preset', `${instrument.id}:${preset}`) : undefined}
         {...infoProps(
@@ -932,11 +930,11 @@ function LoadedBlock({
             }
           />
         )}
-        <span className={`min-w-0 flex-1 truncate px-1.5 ${row.match ? 'text-al-text' : 'text-al-muted'}`}>
-          <Highlight text={preset} query={query} />
+        <span className={`al-pick__name ${row.match ? '' : 'al-pick__name--off'}`}>
+          <Matched text={preset} query={query} />
         </span>
-        <span className="flex shrink-0 items-center gap-1.5 pr-1.5 text-[9px] text-al-dim">
-          {loaded && <span className="text-al-accent">on {channelLabel}</span>}
+        <span className="al-pick__beside">
+          {loaded && <span className="al-pick__on">on {channelLabel}</span>}
           {instrument.name}
         </span>
         <StarCell
@@ -944,7 +942,6 @@ function LoadedBlock({
           onToggle={() => prefs.toggleStar(key)}
           name={`${instrument.name} · ${preset}`}
           testId={`preset-star-${slug}`}
-          className="border-r-0 border-l"
         />
       </div>
     )
@@ -1057,6 +1054,7 @@ function LoadedBlock({
                 : `Click to keep what ${channelLabel} plays now at the top of the presets.`
             }
             testId="sound-on-channel"
+            className="al-pick-chip--switch"
             info={infoProps(
               `On ${channelLabel}`,
               onKeys
@@ -1069,12 +1067,12 @@ function LoadedBlock({
           {filterChip('recent', 'Recent', 'Only what was loaded lately', keptCount(recent) || undefined)}
           {filterChip('starred', 'Starred', 'Only what you starred', keptCount(starred) || undefined)}
         </ChipRow>
-        <div className="flex min-h-0 flex-1">
+        <div className="al-pick__body al-pick__body--two">
           <div
             id={`${panelId}-instruments`}
             role="listbox"
             aria-label="Instrument"
-            className="al-pick__list w-[220px] shrink-0 border-r border-al-border @max-[479px]:w-[150px]"
+            className="al-pick__list al-pick__list--first"
             data-testid="instrument-list"
             ref={instrumentList}
             // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
@@ -1160,23 +1158,23 @@ function LoadedBlock({
                         data-warm={warmTarget('device', instrument.id)}
                         {...infoProps('Instrument', infoText(does, aboutInstrument(instrument, 299 - does.length)))}
                       >
+                        <span className={`al-pick__name ${match ? '' : 'al-pick__name--off'}`}>
+                          <Matched text={instrument.name} query={filter === 'presets' ? '' : query} />
+                        </span>
+                        {playing && <span className="al-pick__on">on {channelLabel}</span>}
+                        {instrument.id === loadingId && <span className="al-pick__beside">…</span>}
+                        <span className="al-pick__beside">
+                          {searching && !row.byName && instrument.presets.length > 0
+                            ? `${row.found} of ${instrument.presets.length}`
+                            : instrument.presets.length}
+                          {isShown && <ChevronRight />}
+                        </span>
                         <StarCell
                           on={starred.has(deviceKey(instrument.id))}
                           onToggle={() => prefs.toggleStar(deviceKey(instrument.id))}
                           name={instrument.name}
                           testId={`instrument-star-${instrument.id}`}
                         />
-                        <span className={`min-w-0 truncate pl-1.5 ${match ? 'text-al-text' : 'text-al-dim'}`}>
-                          <Highlight text={instrument.name} query={filter === 'presets' ? '' : query} />
-                        </span>
-                        {playing && <span className="shrink-0 pl-1.5 text-[9px] text-al-accent">on {channelLabel}</span>}
-                        {instrument.id === loadingId && <span className="shrink-0 pl-1.5 text-[9px] text-al-dim">…</span>}
-                        <span className="ml-auto flex shrink-0 items-center gap-1 pl-1.5 pr-1.5 font-mono text-[9px] text-al-dim">
-                          {searching && !row.byName && instrument.presets.length > 0
-                            ? `${row.found} of ${instrument.presets.length}`
-                            : instrument.presets.length}
-                          {isShown && <ChevronRight />}
-                        </span>
                       </div>
                     )
                   })}
@@ -1185,7 +1183,7 @@ function LoadedBlock({
             })}
             {left.length === 0 && (
               <p
-                className="p-1.5 text-[10px] leading-4 text-al-dim"
+                className="al-pick__line"
                 data-testid="sound-empty"
                 {...(filter === 'starred'
                   ? infoProps(
@@ -1211,7 +1209,7 @@ function LoadedBlock({
             id={`${panelId}-presets`}
             role="listbox"
             aria-label="Preset"
-            className="al-pick__list min-w-0 flex-1"
+            className="al-pick__list al-pick__list--second"
             data-testid="preset-list"
             // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
             tabIndex={-1}
@@ -1224,7 +1222,7 @@ function LoadedBlock({
             {onKeys && (
               <div
                 role="presentation"
-                className={`al-pick__row cursor-default ${LOADED_ROW}`}
+                className="al-pick__row al-pick__row--loaded al-pick__row--still"
                 title={`What ${channelLabel} plays now`}
                 data-testid="sound-on-row"
                 {...infoProps(
@@ -1232,28 +1230,31 @@ function LoadedBlock({
                   `What ${channelLabel} plays now, kept at the top of the presets while the On ${channelLabel} chip is lit. It is there to read: a press on it does nothing.`,
                 )}
               >
-                <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">{on?.name ?? name}</span>
-                <span className="flex shrink-0 items-center gap-1.5 pr-1.5 text-[9px] text-al-dim">
-                  <span className="text-al-accent">on {channelLabel}</span>
+                <span className="al-pick__name">{on?.name ?? name}</span>
+                <span className="al-pick__beside">
+                  <span className="al-pick__on">on {channelLabel}</span>
                   {on ? `${name} · playing now` : presetLabel.toLowerCase()}
                 </span>
               </div>
             )}
             {shown && (
               <div role="group" aria-label={shown.name}>
-                <PickGroup
-                  label={shown.name}
-                  count={own.length}
-                  testId="preset-group-own"
-                  info={infoProps(
-                    'Shown instrument',
-                    `Heads the presets of ${shown.name}, the instrument shown at the left. The number counts the presets listed under it.`,
-                  )}
-                />
+                {/* The line over the list names the instrument already: its presets have a head only where others stand under them. */}
+                {others.length > 0 && (
+                  <PickGroup
+                    label={shown.name}
+                    count={own.length}
+                    testId="preset-group-own"
+                    info={infoProps(
+                      'Shown instrument',
+                      `Heads the presets of ${shown.name}, the instrument shown at the left. The number counts the presets listed under it.`,
+                    )}
+                  />
+                )}
                 {own.map((row, index) => presetRow(row, index))}
                 {own.length === 0 && (
                   <p
-                    className="border-b border-al-line p-1.5 text-[10px] leading-4 text-al-dim"
+                    className="al-pick__line"
                     {...(shown.presets.length === 0
                       ? infoProps(
                           'No presets',
@@ -1289,9 +1290,9 @@ function LoadedBlock({
             )}
           </div>
         </div>
-        <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
+        <div className="al-pick__foot">
           <p
-            className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
+            className="al-pick__hint"
             {...infoProps(
               'Keys of the picker',
               'Up and Down move the cursor, Left and Right change column. Return loads what the cursor is on and closes the panel; with Shift held the panel stays open. A letter typed anywhere in the panel goes to the search, Tab goes round its controls, and Escape closes it.',
@@ -1314,7 +1315,6 @@ function LoadedBlock({
                   : 'Pick another instrument or a preset to load'
             }
             testId="sound-action"
-            className="max-w-[60%] shrink-0"
             info={infoProps(
               'Load',
               infoText(

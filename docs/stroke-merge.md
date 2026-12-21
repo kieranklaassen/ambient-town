@@ -24,7 +24,7 @@ any height.
   by hand yet. The agent's `select_stroke` takes `add`.
 
 Every stroke selected is drawn selected. One of them is the stroke picked
-last (`stroke-selection.ts`): the handles are on it, and Again and the
+last (`stroke-selection.ts`): the handles are on it, and Vary again and the
 toolbar's row are still about that one stroke. If it leaves the field (an
 undo, the eraser) while others are still selected, the one picked before it
 takes its place. What is about all of them:

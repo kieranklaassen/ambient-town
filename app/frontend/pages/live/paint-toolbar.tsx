@@ -30,17 +30,20 @@ import { CHANCE_CHOICES, chanceChoice } from "@/audio/passes";
 import type { Realign } from "@/audio/realign";
 import {
   CLEAN_VIBE,
+  DEFAULT_VIBE_AMOUNT,
   VIBES,
   vibeOf,
   type Vibe,
   type VibeSetting,
 } from "@/audio/vibes";
+import { Slider } from "@/pro";
+import { MoreCell, useBarFold } from "@/pro/bar-row";
 import { familyHueClass, soundKindLabel } from "./family-hue";
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
 import { NUMBER_DRAG_INFO } from "./number-drag";
-import { DEPTH_LEVEL_DB } from "./paint-depth";
+import { DEFAULT_DEPTH_AMOUNT, DEPTH_LEVEL_DB } from "./paint-depth";
 import {
   PAINT_TOOLS,
   TOOL_HINTS,
@@ -56,6 +59,8 @@ import { VARY_FIELDS } from "./randomize";
 import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
+import { ToolGlyph } from "./tool-glyph";
+import { TOOLS_SHOW_FROM, TOOL_RANKS } from "./tool-ranks";
 import {
   MAX_STROKE_ROWS,
   STROKE_GAIN_MAX_DB,
@@ -76,8 +81,12 @@ interface PaintToolbarProps {
   brushRows: number;
   onBrushRowsChange: (rows: number) => void;
   selected: SampleRegion | null;
+  /** How the selected stroke looks on the field: the number of its brush colour, and what kind of sound it is; left out, the name stands alone. */
+  selectedLook?: { colour: number | null; kind: SoundKind | null } | null;
   /** How many strokes are selected, `selected` (the one picked last) among them; left out, that one alone. */
   selectedCount?: number;
+  /** The strokes selected are not all of one size: Size shows none. */
+  selectedMixed?: boolean;
   onMuteSelected: () => void;
   onReverseSelected: () => void;
   onDuplicateSelected: () => void;
@@ -111,6 +120,13 @@ interface PaintToolbarProps {
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number;
   onDepthChange: (depth: number) => void;
+  /**
+   * What undo is told of a hand on the slider of Depth or of the vibe's
+   * amount: `begin` when it takes it, `end` when it lets go, not kept when it
+   * had moved it and put it back, as Escape does. The strokes wait to age for
+   * as long.
+   */
+  turning?: TypedStep;
   /**
    * How far each new stroke of a factory sound is from the sound as listed,
    * kind by kind in whole percent; left out, the bar has no Vary. Only a
@@ -205,20 +221,14 @@ const PENCIL_ON_INFO =
 const PENCIL_OFF_INFO =
   "The pencil and a finger both use the tool that is picked. Turned on, the pencil paints whatever tool is picked, a finger moves, trims and fades strokes, and a resting palm is ignored.";
 
-/**
- * How wide a tool's cell is: as wide as its name needs, so that the five of
- * them take no more of the row than four of one width did.
- */
-export function toolCellWidth(tool: PaintTool, compact: boolean): string {
-  if (tool !== "automate") return "w-10";
-  return compact ? "w-[52px]" : "w-[60px]";
-}
-
 const SIZES = Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1);
 /** What one press of a fade field's arrows adds, in seconds. */
 const FADE_STEP_SEC = 0.5;
 /** What one step of a drag on a fade field adds, in seconds. */
 const FADE_DRAG_STEP_SEC = 0.1;
+/** The figures there is room for in a fade, "12.5", and in a level, "-12.5": the boxes are as wide whatever they show, so the row stands still while one is dragged. */
+const FADE_CHARS = 4;
+const LEVEL_CHARS = 5;
 
 /**
  * What is being typed in a number field, kept until the field is left, so a
@@ -289,6 +299,8 @@ function useTypedStep(typing: TypedStep | undefined) {
 
 interface FadeFieldProps {
   label: string;
+  /** What is drawn before the box, where what stands before it says the rest. */
+  shown?: string;
   valueSec: number;
   maxSec: number;
   onChange: (sec: number) => void;
@@ -298,9 +310,10 @@ interface FadeFieldProps {
   info: string;
 }
 
-/** A fade length in seconds: a label and a number that share one cell. */
+/** A fade length in seconds: its name, and the number in its box. */
 function FadeField({
   label,
+  shown,
   valueSec,
   maxSec,
   onChange,
@@ -315,7 +328,9 @@ function FadeField({
   const typed = useTypedStep(typing);
   return (
     <label
-      className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
+      className={`al-named ${shown ? "al-named--and" : ""}`}
+      data-rank={TOOL_RANKS.fades}
+      data-usual={valueSec === 0 || undefined}
       title={`${label} length of the selected stroke, in seconds`}
       {...infoProps(
         label,
@@ -327,36 +342,38 @@ function FadeField({
         ),
       )}
     >
-      <span className="pr-1 whitespace-nowrap">{label}</span>
-      <input
-        type="number"
-        min={0}
-        max={fadeFieldValue(maxSec)}
-        step={FADE_STEP_SEC}
-        data-drag-step={FADE_DRAG_STEP_SEC}
-        value={draft ?? fadeFieldValue(valueSec)}
-        onChange={(event) => {
-          const sec = event.target.valueAsNumber;
-          const kept = Number.isFinite(sec)
-            ? Math.min(Math.max(sec, 0), maxSec)
-            : sec;
-          // A value past the room the stroke has is shown as what the stroke took.
-          setDraft(
-            kept === sec || !Number.isFinite(sec) ? event.target.value : null,
-          );
-          if (!Number.isFinite(kept)) return;
-          typed.key(event.target);
-          onChange(kept);
-        }}
-        onBlur={() => {
-          setDraft(null);
-          typed.onBlur();
-        }}
-        onKeyDown={typed.onKeyDown}
-        // No spinner: it would take half the cell. The arrow keys still step.
-        className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
-        data-testid={testId}
-      />
+      <span className="al-named__name">{shown ?? label}</span>
+      <Figure unit="s" chars={FADE_CHARS}>
+        <input
+          type="number"
+          aria-label={label}
+          min={0}
+          max={fadeFieldValue(maxSec)}
+          step={FADE_STEP_SEC}
+          data-drag-step={FADE_DRAG_STEP_SEC}
+          value={draft ?? fadeFieldValue(valueSec)}
+          onChange={(event) => {
+            const sec = event.target.valueAsNumber;
+            const kept = Number.isFinite(sec)
+              ? Math.min(Math.max(sec, 0), maxSec)
+              : sec;
+            // A value past the room the stroke has is shown as what the stroke took.
+            setDraft(
+              kept === sec || !Number.isFinite(sec) ? event.target.value : null,
+            );
+            if (!Number.isFinite(kept)) return;
+            typed.key(event.target);
+            onChange(kept);
+          }}
+          onBlur={() => {
+            setDraft(null);
+            typed.onBlur();
+          }}
+          onKeyDown={typed.onKeyDown}
+          className="al-field"
+          data-testid={testId}
+        />
+      </Figure>
     </label>
   );
 }
@@ -381,7 +398,9 @@ function LevelField({ gainDb, onChange, typing }: LevelFieldProps) {
   const typed = useTypedStep(typing);
   return (
     <label
-      className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
+      className="al-named"
+      data-rank={TOOL_RANKS.level}
+      data-usual={gainDb === 0 || undefined}
       title={`Level of the selected stroke, in dB, ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. The mixer sets the level of the whole sound.`}
       {...infoProps(
         "Level",
@@ -393,41 +412,41 @@ function LevelField({ gainDb, onChange, typing }: LevelFieldProps) {
         ),
       )}
     >
-      <span className="pr-1 whitespace-nowrap">Level</span>
-      <input
-        type="number"
-        min={STROKE_GAIN_MIN_DB}
-        max={STROKE_GAIN_MAX_DB}
-        step={LEVEL_STEP_DB}
-        data-drag-step={LEVEL_DRAG_STEP_DB}
-        value={draft ?? levelFieldValue(gainDb)}
-        onChange={(event) => {
-          const db = event.target.valueAsNumber;
-          const kept = Number.isFinite(db)
-            ? Math.min(Math.max(db, STROKE_GAIN_MIN_DB), STROKE_GAIN_MAX_DB)
-            : db;
-          // A value past the range is shown as what the stroke took.
-          setDraft(
-            kept === db || !Number.isFinite(db) ? event.target.value : null,
-          );
-          if (!Number.isFinite(kept)) return;
-          typed.key(event.target);
-          onChange(kept);
-        }}
-        onBlur={() => {
-          setDraft(null);
-          typed.onBlur();
-        }}
-        onKeyDown={typed.onKeyDown}
-        className="al-field w-10 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
-        data-testid="level-field"
-      />
+      <span className="al-named__name">Level</span>
+      <Figure unit="dB" chars={LEVEL_CHARS}>
+        <input
+          type="number"
+          aria-label="Level"
+          min={STROKE_GAIN_MIN_DB}
+          max={STROKE_GAIN_MAX_DB}
+          step={LEVEL_STEP_DB}
+          data-drag-step={LEVEL_DRAG_STEP_DB}
+          value={draft ?? levelFieldValue(gainDb)}
+          onChange={(event) => {
+            const db = event.target.valueAsNumber;
+            const kept = Number.isFinite(db)
+              ? Math.min(Math.max(db, STROKE_GAIN_MIN_DB), STROKE_GAIN_MAX_DB)
+              : db;
+            // A value past the range is shown as what the stroke took.
+            setDraft(
+              kept === db || !Number.isFinite(db) ? event.target.value : null,
+            );
+            if (!Number.isFinite(kept)) return;
+            typed.key(event.target);
+            onChange(kept);
+          }}
+          onBlur={() => {
+            setDraft(null);
+            typed.onBlur();
+          }}
+          onKeyDown={typed.onKeyDown}
+          className="al-field"
+          data-testid="level-field"
+        />
+      </Figure>
     </label>
   );
 }
-
-/** What one press of the depth field's arrows adds, in percent. */
-const DEPTH_STEP = 10;
 
 interface ChanceFieldProps {
   chance: number;
@@ -439,15 +458,14 @@ function ChanceField({ chance, onChange }: ChanceFieldProps) {
   const choice = chanceChoice(chance);
   return (
     <label
-      className="flex shrink-0 items-center border-r border-al-border pl-1 text-al-muted"
+      className="al-named"
       title="How often the selected stroke sounds: on every pass of the loop, or on a share of them. Which passes is drawn from the piece's seed, so it is the same every time; a stroke is drawn faint on a pass it sits out."
     >
-      <span className="pr-1 whitespace-nowrap">Sounds</span>
-      <select
+      <span className="al-named__name">Sounds</span>
+      <Dropdown
         value={String(choice.value)}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="al-field"
-        aria-label="How often the selected stroke sounds"
+        label="How often the selected stroke sounds"
         data-testid="stroke-chance"
         {...infoProps(
           "Sounds",
@@ -461,64 +479,106 @@ function ChanceField({ chance, onChange }: ChanceFieldProps) {
             {label}
           </option>
         ))}
-      </select>
+      </Dropdown>
     </label>
+  );
+}
+
+/** What a slider of the row says of how it is worked, for the info view. */
+const SLIDER_INFO =
+  "Drag it, or press the line where it should go. Shift is finer, a double-click puts it back, and a click on the number types one. The arrow keys step by one. One drag is one undo step.";
+
+interface AmountSliderProps {
+  /** What it is called where its name is not drawn beside it. */
+  label: string;
+  /** 0 to 1. */
+  amount: number;
+  /** Where a double click puts it, 0 to 1. */
+  usual: number;
+  onChange: (amount: number) => void;
+  /** What undo is told of the hand on it. */
+  turning?: TypedStep;
+  disabled?: boolean;
+  testId: string;
+  /** What it does, for the info view, where the group it is in has another control beside it. */
+  info?: ReturnType<typeof infoProps>;
+}
+
+/** How much there is of something, in whole percent along a line. */
+function AmountSlider({
+  label,
+  amount,
+  usual,
+  onChange,
+  turning,
+  disabled,
+  testId,
+  info,
+}: AmountSliderProps) {
+  // What the hand on it found, which may lie between two of its percents, and whether it has set anything since.
+  const hand = useRef({ found: amount, moved: false });
+  const percentOf = (part: number) => Math.round(part * 100);
+  return (
+    <span className="al-amount">
+      <Slider
+        bare
+        label={label}
+        value={percentOf(amount)}
+        min={0}
+        max={100}
+        step={1}
+        whole
+        unit="%"
+        usual={usual * 100}
+        disabled={disabled}
+        onGrab={() => {
+          hand.current = { found: amount, moved: false };
+          turning?.begin();
+        }}
+        onMove={(percent) => {
+          hand.current.moved = true;
+          const { found } = hand.current;
+          // Back where the hand took it, it is the amount that was there.
+          onChange(percent === percentOf(found) ? found : percent / 100);
+        }}
+        // A hand that set nothing has nothing to give up.
+        onRelease={(changed) => turning?.end(changed || !hand.current.moved)}
+        data-testid={testId}
+        {...info}
+      />
+    </span>
   );
 }
 
 interface DepthFieldProps {
   depth: number;
   onChange: (depth: number) => void;
+  turning?: TypedStep;
 }
 
 /** How much the field's depth does, in percent: 100 is all of it, 0 a flat field. */
-function DepthField({ depth, onChange }: DepthFieldProps) {
-  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
-  // rewritten under the caret.
-  const [draft, setDraft] = useTypedDraft(
-    depth,
-    (percent) => Math.min(Math.max(percent, 0), 100) / 100,
-  );
+function DepthField({ depth, onChange, turning }: DepthFieldProps) {
   return (
     <BarGroup
-      ruled
       name="Depth"
+      data-rank={TOOL_RANKS.depth}
       title="How much a stroke's height on the field does to its sound, in percent. Lower strokes play quieter, duller, off to a side and further into the room. 0 makes every row sound the same."
       {...infoProps(
         "Depth",
         infoText(
           `How much a stroke's height on the field does to its sound, in percent. At 100 a stroke low on the field plays up to ${-DEPTH_LEVEL_DB} dB quieter, duller, off to a side and further into the room. At 0 every row sounds the same.`,
-          `The arrow keys step by ${DEPTH_STEP}.`,
-          NUMBER_DRAG_INFO,
+          SLIDER_INFO,
         ),
       )}
     >
-      <Figure unit="%">
-        <input
-          type="number"
-          min={0}
-          max={100}
-          step={DEPTH_STEP}
-          data-drag-step={1}
-          value={draft ?? String(Math.round(depth * 100))}
-          onChange={(event) => {
-            const percent = event.target.valueAsNumber;
-            const kept = Number.isFinite(percent)
-              ? Math.min(Math.max(percent, 0), 100)
-              : percent;
-            setDraft(
-              kept === percent || !Number.isFinite(percent)
-                ? event.target.value
-                : null,
-            );
-            if (Number.isFinite(kept)) onChange(kept / 100);
-          }}
-          onBlur={() => setDraft(null)}
-          className="al-field"
-          aria-label="Depth, in percent"
-          data-testid="depth-field"
-        />
-      </Figure>
+      <AmountSlider
+        label="Depth"
+        amount={depth}
+        usual={DEFAULT_DEPTH_AMOUNT}
+        onChange={onChange}
+        turning={turning}
+        testId="depth-field"
+      />
     </BarGroup>
   );
 }
@@ -539,13 +599,14 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
   // Shown only while it is what gives the amount: one set from elsewhere meanwhile (an agent's) is shown at once.
   const typed = draft === null || draft.trim() === "" ? NaN : Number(draft);
   const shown =
-    draft !== null && (!Number.isFinite(typed) || clampVaryAmount(typed) === amount)
+    draft !== null &&
+    (!Number.isFinite(typed) || clampVaryAmount(typed) === amount)
       ? draft
       : String(amount);
   const { label, says } = VARY_FIELDS[kind];
   return (
     <label
-      className="flex shrink-0 items-center pl-1 text-al-muted"
+      className="al-named"
       title={
         off
           ? off.text
@@ -564,31 +625,33 @@ function VaryField({ kind, amount, onChange }: VaryFieldProps) {
             ),
       )}
     >
-      <span className="pr-1 whitespace-nowrap">{label}</span>
-      <input
-        type="number"
-        min={0}
-        max={100}
-        step={VARY_STEP}
-        data-drag-step={VARY_STEP}
-        value={shown}
-        disabled={off !== null}
-        onChange={(event) => {
-          const percent = event.target.valueAsNumber;
-          // A figure within range stays as it is typed: 25 is a 2 first, and the amount is the nearest step
-          // meanwhile. The field shows the amount again when it is left. Only a figure out of range is rewritten.
-          setDraft(
-            !Number.isFinite(percent) || (percent >= 0 && percent <= 100)
-              ? event.target.value
-              : null,
-          );
-          if (Number.isFinite(percent)) onChange(clampVaryAmount(percent));
-        }}
-        onBlur={() => setDraft(null)}
-        className="al-field w-8 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
-        aria-label={`How far each new stroke varies from its sound in its ${label.toLowerCase()}, in percent`}
-        data-testid={`vary-${kind}`}
-      />
+      <span className="al-named__name">{label}</span>
+      <Figure unit="%" chars={3}>
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={VARY_STEP}
+          data-drag-step={VARY_STEP}
+          value={shown}
+          disabled={off !== null}
+          onChange={(event) => {
+            const percent = event.target.valueAsNumber;
+            // A figure within range stays as it is typed: 25 is a 2 first, and the amount is the nearest step
+            // meanwhile. The field shows the amount again when it is left. Only a figure out of range is rewritten.
+            setDraft(
+              !Number.isFinite(percent) || (percent >= 0 && percent <= 100)
+                ? event.target.value
+                : null,
+            );
+            if (Number.isFinite(percent)) onChange(clampVaryAmount(percent));
+          }}
+          onBlur={() => setDraft(null)}
+          className="al-field"
+          aria-label={`How far each new stroke varies from its sound in its ${label.toLowerCase()}, in percent`}
+          data-testid={`vary-${kind}`}
+        />
+      </Figure>
     </label>
   );
 }
@@ -617,7 +680,7 @@ function AgainCell({ of, held, onPress, testId }: AgainCellProps) {
         held ??
         `Again: another variant of its sound for ${of === "selected" ? "the selected stroke" : "the strokes just laid"} (${shortcutLabel("stroke.vary")})`
       }
-      className="al-cell w-10"
+      className="al-cell"
       data-testid={testId}
       {...infoProps(
         "Again",
@@ -653,14 +716,14 @@ function VaryFields({ amounts, onChange, onAgain }: VaryFieldsProps) {
     <div
       role="group"
       aria-label="Vary: how far each new stroke is from its sound"
-      // Cells of the bar that belong together: each is a cell high, as the bar's own fields are, and in a bar narrower than the four (a phone at 320) they go onto the next row one by one.
-      className="al-wrapbar__group border-l border-al-border pl-1 text-al-muted"
+      // In a row narrower than the four of them (a phone held upright) they go onto the next one by one.
+      className="al-vary"
       title={off?.text}
       data-testid="vary-field"
       data-off={off ? "" : undefined}
     >
       <span
-        className="flex items-center whitespace-nowrap text-al-dim"
+        className="al-named__name"
         data-testid="vary-label"
         {...infoProps(
           "Vary",
@@ -688,23 +751,68 @@ function VaryFields({ amounts, onChange, onAgain }: VaryFieldsProps) {
   );
 }
 
+interface SoundNameProps {
+  name: string;
+  /** By which a factory bass, drum loop or glitch loop wears its family's colour. */
+  sampleId: number | null;
+  /** The number of its brush colour; null shows no dot. */
+  colour: number | null;
+  kind: SoundKind | null;
+}
+
+/** A sound as it is known on the field: a small stroke in the colour of its strokes with the glyph of its kind in it, and its name. */
+function SoundName({ name, sampleId, colour, kind }: SoundNameProps) {
+  const glyph = kind && (
+    <SoundIcon
+      kind={kind}
+      label={soundKindLabel(kind, sampleId)}
+      className={familyHueClass(sampleId)}
+    />
+  );
+  return (
+    <>
+      {colour === null ? (
+        glyph
+      ) : (
+        <span
+          aria-hidden="true"
+          className="al-in-hand__stroke"
+          style={{
+            background: `var(--lm-brush-${colour})`,
+            color: `var(--pro-on-clip-${colour})`,
+          }}
+        >
+          {glyph}
+        </span>
+      )}
+      <span className="al-in-hand__name">{name}</span>
+    </>
+  );
+}
+
 /** What a brush size does, for the info view: how tall it paints and how loud a stroke that tall plays. */
-function brushSizeInfo(rows: number, resizes: boolean): string {
+function brushSizeInfo(
+  rows: number,
+  resizes: boolean,
+  mixed: boolean,
+): string {
   const gain = gainTag(rows);
   return `Sets the brush ${rows} ${rows === 1 ? "row" : "rows"} tall. Height is loudness: a stroke this tall plays ${
     gain
       ? `at ${gain} against the sample's own level`
       : "the sample at its own level"
-  }.${resizes ? " The selected stroke takes this size too." : ""}`;
+  }.${resizes ? " The selected stroke takes this size too, and the one that is lit is its own." : ""}${
+    resizes && mixed
+      ? " The strokes selected are not all of one size, so none is lit."
+      : ""
+  }`;
 }
 
 const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Never leaves every stroke where it was put.`;
-/** What one press of the vibe amount's arrows adds, in percent. */
-const VIBE_STEP = 10;
-
 interface VibeFieldProps {
   vibe: VibeSetting;
   onChange: (change: Partial<VibeSetting>) => void;
+  turning?: TypedStep;
 }
 
 /** What the Vibe picker says in the info view: what a vibe is, then the one that is picked. */
@@ -712,23 +820,32 @@ export function vibeInfo(vibe: Vibe): string {
   return `The sound of the whole piece: the room behind the strokes, and what the mix is put on after the reverb. ${vibe.name}: ${vibe.text}`;
 }
 
+/** Why the amount is off while the piece is on Clean. */
+const CLEAN_HAS_NONE =
+  "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first.";
+
 /** The vibe of the piece: which one, and how much of it in percent. */
-function VibeField({ vibe, onChange }: VibeFieldProps) {
-  // What is being typed, so neither clearing the field to type a new number nor a figure between two steps is
-  // rewritten under the caret.
-  const [draft, setDraft] = useTypedDraft(
-    vibe.amount,
-    (percent) => Math.min(Math.max(percent, 0), 100) / 100,
-  );
+function VibeField({ vibe, onChange, turning }: VibeFieldProps) {
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;
   return (
-    <BarGroup ruled name="Vibe" data-testid="vibe-field" data-vibe={picked.id}>
+    <BarGroup
+      name="Vibe"
+      data-rank={TOOL_RANKS.vibe}
+      data-testid="vibe-field"
+      data-vibe={picked.id}
+      title={
+        clean
+          ? CLEAN_HAS_NONE
+          : `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise.`
+      }
+    >
       <Dropdown
         label="Vibe"
         value={picked.id}
         onChange={(event) => onChange({ id: event.target.value })}
         className="al-piece__vibe"
+        data-usual={clean || undefined}
         title={`The vibe of the whole piece: the room strokes further back are sent into, and what the mix is put on after the reverb. ${picked.name}: ${picked.text}`}
         data-testid="vibe-select"
         {...infoProps("Vibe", vibeInfo(picked))}
@@ -739,50 +856,24 @@ function VibeField({ vibe, onChange }: VibeFieldProps) {
           </option>
         ))}
       </Dropdown>
-      <Figure
-        unit="%"
-        title={
-          clean
-            ? "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first."
-            : `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise.`
-        }
-        {...infoProps(
+      <AmountSlider
+        label="Vibe amount"
+        amount={vibe.amount}
+        usual={DEFAULT_VIBE_AMOUNT}
+        disabled={clean}
+        onChange={(amount) => onChange({ amount })}
+        turning={turning}
+        testId="vibe-amount"
+        info={infoProps(
           "Vibe amount",
           clean
-            ? "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first."
+            ? CLEAN_HAS_NONE
             : infoText(
-                `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise. It fades in from nothing, and is one undo step however far it is stepped.`,
-                `The arrow keys step by ${VIBE_STEP}.`,
-                NUMBER_DRAG_INFO,
+                `How much of ${picked.name} there is, in percent. 0 is the clean piece; 100 is all of its room, wear and noise. It fades in from nothing.`,
+                SLIDER_INFO,
               ),
         )}
-      >
-        <input
-          type="number"
-          min={0}
-          max={100}
-          step={VIBE_STEP}
-          data-drag-step={1}
-          disabled={clean}
-          aria-label="Vibe amount"
-          value={draft ?? String(Math.round(vibe.amount * 100))}
-          onChange={(event) => {
-            const percent = event.target.valueAsNumber;
-            const kept = Number.isFinite(percent)
-              ? Math.min(Math.max(percent, 0), 100)
-              : percent;
-            setDraft(
-              kept === percent || !Number.isFinite(percent)
-                ? event.target.value
-                : null,
-            );
-            if (Number.isFinite(kept)) onChange({ amount: kept / 100 });
-          }}
-          onBlur={() => setDraft(null)}
-          className="al-field"
-          data-testid="vibe-amount"
-        />
-      </Figure>
+      />
     </BarGroup>
   );
 }
@@ -796,8 +887,8 @@ interface AgeFieldProps {
 function AgeField({ age, onChange }: AgeFieldProps) {
   return (
     <BarGroup
-      ruled
       name="Age"
+      data-rank={TOOL_RANKS.age}
       title={`Strokes age: each time the loop comes round, a stroke that was not painted or changed since sinks this many rows back through the room, and at the back wall it fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Never leaves every stroke where it was put.`}
       data-testid="age-field"
       data-age={age}
@@ -816,29 +907,24 @@ function AgeField({ age, onChange }: AgeFieldProps) {
                 ? "Never"
                 : `${rows} ${rows === 1 ? "row" : "rows"} a pass`,
             "data-testid": `age-${rows}`,
+            "data-neutral": rows === 0 ? "" : undefined,
             ...infoProps(
               rows === 0 ? "Never" : `Age ${rows}`,
               infoText(
                 rows === 0
                   ? "Strokes do not age: every stroke stays where it was put, however often the loop comes round."
                   : `Each time the loop comes round, a stroke not painted or changed since sinks ${rows} ${rows === 1 ? "row" : "rows"} back through the room: quieter, duller and further off. At the back wall it fades by ${AGE_FADE_DB_PER_ROW} dB a row until it is gone.`,
-                rows > 0 && "The aging is part of the piece and is no undo step.",
+                rows > 0 &&
+                  "The aging is part of the piece and is no undo step.",
               ),
             ),
           },
         }))}
       />
-      <Hint className="al-piece__per">rows a pass</Hint>
+      <Hint data-rank={TOOL_RANKS.hints}>rows a pass</Hint>
     </BarGroup>
   );
 }
-
-/**
- * Where the row over the field turns onto its second row, in a window where
- * it has two: what is in hand starts the first, and the rest of its settings
- * the second. In a row of one it is not there.
- */
-const ROW_TURN = <span className="al-toolbar__turn" aria-hidden="true" />;
 
 /** What the row over the field shows the settings of. */
 export type InHand = "piece" | "brush" | "stroke";
@@ -867,12 +953,12 @@ const IN_HAND_INFO: Record<InHand, string> = {
 };
 
 /**
- * Above the ruler, one row: the tools, then the settings of what is in hand
- * (the piece, the brush, or the picked stroke), and at its end what of the
- * piece is in view. Over a field too narrow for the picked stroke's settings
- * in one row it is two rows tall whatever is in hand (`ROW_TURN`), so the
- * field does not move when a stroke is picked. On a small screen the piece
- * folds behind Piece and the picked stroke has a row of its own.
+ * Above the ruler, one row at every width: the tools, then the settings of
+ * what is in hand (the piece, the brush, or the picked stroke), and at its
+ * end what of the piece is in view. What has no room is behind More, in the
+ * order of `tool-ranks.ts`, so the field stands where it stood whatever is in
+ * hand. On a small screen the piece folds behind Piece and the picked stroke
+ * has a row of its own.
  */
 export default function PaintToolbar({
   tool,
@@ -884,7 +970,9 @@ export default function PaintToolbar({
   brushRows,
   onBrushRowsChange,
   selected,
+  selectedLook = null,
   selectedCount = 1,
+  selectedMixed = false,
   onMuteSelected,
   onReverseSelected,
   onDuplicateSelected,
@@ -901,6 +989,7 @@ export default function PaintToolbar({
   selectedChords = null,
   depth,
   onDepthChange,
+  turning,
   vary,
   age,
   onAgeChange,
@@ -982,44 +1071,80 @@ export default function PaintToolbar({
     onToolChange(held.before);
   }
 
+  const rowRef = useRef<HTMLDivElement>(null);
+  const fold = useBarFold(rowRef, !compact, TOOLS_SHOW_FROM);
+  // What is on or set though its cell may be behind More: More then has a dot.
+  const lit =
+    (inHand === "stroke"
+      ? [
+          selected?.muted && TOOL_RANKS.mute,
+          selected?.reversed && TOOL_RANKS.reverse,
+          selectedChords && TOOL_RANKS.chords,
+        ]
+      : inHand === "piece"
+        ? [
+            realign !== undefined &&
+              realign.value !== "off" &&
+              TOOL_RANKS.repeats,
+            age > 0 && TOOL_RANKS.age,
+            vibe.id !== CLEAN_VIBE && TOOL_RANKS.vibe,
+          ]
+        : []
+    )
+      .filter(Boolean)
+      .join(" ") || undefined;
+
   const toolCells = (
-    <div className="flex" role="radiogroup" aria-label="Tool">
-      {PAINT_TOOLS.map((entry) => (
-        <button
-          key={entry.tool}
-          type="button"
-          role="radio"
-          aria-checked={tool === entry.tool}
-          title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
-          onPointerDown={(event) => holdTool(event, entry.tool)}
-          onPointerUp={letGoOfTool}
-          onPointerCancel={letGoOfTool}
-          onClick={() => {
-            // The lift that gave a held tool back is followed by its click.
-            if (performance.now() - givenBackAtRef.current < GIVEN_BACK_MS)
-              return;
-            onToolChange(entry.tool);
-          }}
-          className={`al-cell ${toolCellWidth(entry.tool, compact)} ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
-          data-testid={`tool-${entry.tool}`}
-          {...infoProps(
-            entry.label,
-            infoText(
-              TOOL_HINTS[entry.tool],
-              entry.tool === "paint" &&
-                !brushName &&
-                toolHint("paint", null, { hasBrush: false }),
-              handSelects && HELD_TOOL_INFO,
-              keysLine(
-                entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key,
+    <>
+      <div className="al-joined al-tools" role="radiogroup" aria-label="Tool">
+        {PAINT_TOOLS.map((entry) => (
+          <button
+            key={entry.tool}
+            type="button"
+            role="radio"
+            aria-checked={tool === entry.tool}
+            title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
+            onPointerDown={(event) => holdTool(event, entry.tool)}
+            onPointerUp={letGoOfTool}
+            onPointerCancel={letGoOfTool}
+            onClick={() => {
+              // The lift that gave a held tool back is followed by its click.
+              if (performance.now() - givenBackAtRef.current < GIVEN_BACK_MS)
+                return;
+              onToolChange(entry.tool);
+            }}
+            className={`al-cell al-tool ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
+            aria-label={entry.label}
+            data-testid={`tool-${entry.tool}`}
+            {...infoProps(
+              entry.label,
+              infoText(
+                TOOL_HINTS[entry.tool],
+                entry.tool === "paint" &&
+                  !brushName &&
+                  toolHint("paint", null, { hasBrush: false }),
+                handSelects && HELD_TOOL_INFO,
+                keysLine(
+                  entry.usualKey
+                    ? `${entry.key}, or ${entry.usualKey}`
+                    : entry.key,
+                ),
               ),
-            ),
-          )}
-        >
-          {entry.label}
-        </button>
-      ))}
-    </div>
+            )}
+          >
+            <ToolGlyph tool={entry.tool} />
+            <span className="al-tool__name">{entry.label}</span>
+            <kbd className="al-tool__key" aria-hidden="true">
+              {entry.key}
+            </kbd>
+          </button>
+        ))}
+      </div>
+      {/* Drawn where the five are signs alone, on a screen that is touched: the word of the one in hand. */}
+      <span className="al-tools__said" aria-hidden="true" data-testid="tool-said">
+        {PAINT_TOOLS.find((entry) => entry.tool === tool)?.label}
+      </span>
+    </>
   );
 
   // Only once a pen has touched the screen: nobody else has a use for it.
@@ -1033,7 +1158,7 @@ export default function PaintToolbar({
           : "Have the pencil paint whatever tool is picked, and a finger select"
       }
       onClick={() => pencil.onChange(!pencil.on)}
-      className={`al-cell w-[52px] ${pencil.on ? "al-cell--on" : ""}`}
+      className={`al-cell ${pencil.on ? "al-cell--on" : ""}`}
       data-testid="pencil-toggle"
       {...infoProps("Pencil", pencil.on ? PENCIL_ON_INFO : PENCIL_OFF_INFO)}
     >
@@ -1043,59 +1168,65 @@ export default function PaintToolbar({
 
   const brushReadout = (
     <div
-      // It gives room up before a cell goes onto the next row: down to a few letters of the name, or on a small screen to the dot, which is enough to know the brush by.
-      className={`flex min-w-0 max-w-max ${compact ? "flex-[1000_1_24px]" : "flex-[1000_1_96px]"} items-center gap-1.5 overflow-hidden border-r border-al-border px-1.5 al-gap`}
+      className="al-in-hand"
+      data-rank={TOOL_RANKS.inHand}
       data-testid="brush-readout"
       {...infoProps(
         "Brush",
         brushName
-          ? "The sample the Paint tool lays down. The dot is the colour its strokes have on the field. Picking another sample in the browser changes the brush."
+          ? "The sample the Paint tool lays down. The small stroke before its name has the colour its strokes have on the field. Picking another sample in the browser changes the brush."
           : "No sample is picked as the brush, so the Paint tool has nothing to lay down. Picking a sample in the browser makes it the brush and switches to the Paint tool.",
       )}
     >
       {brushName ? (
-        <>
-          <span
-            aria-hidden="true"
-            className="size-2 shrink-0 rounded-full"
-            style={{ background: `var(--lm-brush-${brushColour ?? 1})` }}
-          />
-          {brushKind && (
-            <SoundIcon
-              kind={brushKind}
-              label={soundKindLabel(brushKind, brushSampleId)}
-              className={familyHueClass(brushSampleId)}
-            />
-          )}
-          <span className="truncate text-al-text">{brushName}</span>
-        </>
+        <SoundName
+          name={brushName}
+          sampleId={brushSampleId}
+          colour={brushColour ?? 1}
+          kind={brushKind}
+        />
       ) : (
-        <span className="truncate text-al-dim">No brush. Pick a sample.</span>
+        <span className="al-in-hand__none">No brush. Pick a sample.</span>
       )}
     </div>
   );
 
+  // With Select in hand on a picked stroke a press here sizes that stroke, so its size is what is shown;
+  // of several that differ, none.
+  const sizesStroke = selected !== null && tool === "select";
+  const shownRows = !sizesStroke
+    ? brushRows
+    : selectedMixed
+      ? null
+      : selected.rows;
   const sizeCells = (
-    <div className="flex" role="radiogroup" aria-label="Brush size">
-      {SIZES.map((rows) => (
-        <button
-          key={rows}
-          type="button"
-          role="radio"
-          aria-checked={brushRows === rows}
-          title={`Brush ${rows} ${rows === 1 ? "row" : "rows"} tall`}
-          onClick={() => onBrushRowsChange(rows)}
-          className={`al-cell w-5 font-mono text-[10px] ${brushRows === rows ? "al-cell--on" : ""}`}
-          data-testid={`brush-size-${rows}`}
-          {...infoProps(
-            "Brush size",
-            brushSizeInfo(rows, selected !== null && tool === "select"),
-          )}
-        >
-          {rows}
-        </button>
-      ))}
-    </div>
+    <BarGroup name="Size" data-rank={TOOL_RANKS.size}>
+      <div
+        className="al-joined al-sizes"
+        role="radiogroup"
+        aria-label={sizesStroke ? "Stroke size" : "Brush size"}
+        data-mixed={(sizesStroke && selectedMixed) || undefined}
+      >
+        {SIZES.map((rows) => (
+          <button
+            key={rows}
+            type="button"
+            role="radio"
+            aria-checked={shownRows === rows}
+            title={`${sizesStroke ? "Stroke" : "Brush"} ${rows} ${rows === 1 ? "row" : "rows"} tall`}
+            onClick={() => onBrushRowsChange(rows)}
+            className={`al-cell ${shownRows === rows ? "al-cell--on al-cell--here" : ""}`}
+            data-testid={`brush-size-${rows}`}
+            {...infoProps(
+              "Brush size",
+              brushSizeInfo(rows, sizesStroke, selectedMixed),
+            )}
+          >
+            {rows}
+          </button>
+        ))}
+      </div>
+    </BarGroup>
   );
 
   // What the brush lays next: on a small screen it folds out under Piece with
@@ -1133,81 +1264,77 @@ export default function PaintToolbar({
     ),
   );
   const proposalCells = proposed > 0 && (
-    <>
-      <div className="flex shrink-0" data-testid="proposals-bar">
-        <span
-          className="flex items-center border-r border-al-border px-1.5 whitespace-nowrap text-al-accent"
-          title={proposedTitle}
-          role="status"
-          data-testid="proposals-count"
-          data-past-end={proposedPastEnd}
-          {...proposedInfo}
-        >
-          {proposedLabel(proposed)}
-          {/* The cell is as wide as the count alone; how many wait past the end is said beside the row's cells where there is room, and read out here either way. */}
-          {proposedPastEnd > 0 && (
-            <span className="sr-only">
-              {proposedLabel(proposed, proposedPastEnd).slice(
-                proposedLabel(proposed).length,
-              )}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          onClick={onKeepProposed}
-          disabled={keepHeld !== undefined}
-          title={
+    <div className="al-proposals" data-testid="proposals-bar">
+      <span
+        className="al-proposals__count"
+        data-rank={TOOL_RANKS.inHand}
+        title={proposedTitle}
+        role="status"
+        data-testid="proposals-count"
+        data-past-end={proposedPastEnd}
+        {...proposedInfo}
+      >
+        {proposedLabel(proposed)}
+        {/* How many wait past the end is drawn after the buttons where there is room, and read out here either way. */}
+        {proposedPastEnd > 0 && (
+          <span className="sr-only">
+            {proposedLabel(proposed, proposedPastEnd).slice(
+              proposedLabel(proposed).length,
+            )}
+          </span>
+        )}
+      </span>
+      <button
+        type="button"
+        onClick={onKeepProposed}
+        disabled={keepHeld !== undefined}
+        title={
+          keepHeld ??
+          (proposedPastEnd > 0
+            ? "Keep every proposed stroke on the field: they become strokes, in one undo step"
+            : "Keep every proposed stroke: they become strokes, in one undo step")
+        }
+        className="al-cell"
+        data-testid="proposals-keep"
+        {...infoProps(
+          "Keep all",
+          infoText(
+            "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
             keepHeld ??
-            (proposedPastEnd > 0
-              ? "Keep every proposed stroke on the field: they become strokes, in one undo step"
-              : "Keep every proposed stroke: they become strokes, in one undo step")
-          }
-          className="al-cell w-[52px]"
-          data-testid="proposals-keep"
-          {...infoProps(
-            "Keep all",
-            infoText(
-              "Keeps every proposed stroke: each ghost becomes a stroke like any other, and from then on it sounds and is saved. All of them are one undo step.",
-              keepHeld ??
-                (proposedPastEnd > 0
-                  ? "One that starts past the end of the piece is not kept: it goes on waiting."
-                  : undefined),
-            ),
-          )}
-        >
-          Keep all
-        </button>
-        <button
-          type="button"
-          onClick={onDropProposed}
-          title="Drop every proposed stroke"
-          className="al-cell w-[52px]"
-          data-testid="proposals-drop"
-          {...infoProps(
-            "Drop all",
-            "Drops every proposed stroke: the ghosts leave the field. Nothing was painted, so there is nothing to undo, and the agent can read that they were dropped.",
-          )}
-        >
-          Drop all
-        </button>
-      </div>
-      {/* Whole where the row has the room for it, and not there where it has not: it never costs the bar a row. */}
+              (proposedPastEnd > 0
+                ? "One that starts past the end of the piece is not kept: it goes on waiting."
+                : undefined),
+          ),
+        )}
+      >
+        Keep all
+      </button>
+      <button
+        type="button"
+        onClick={onDropProposed}
+        title="Drop every proposed stroke"
+        className="al-cell"
+        data-testid="proposals-drop"
+        {...infoProps(
+          "Drop all",
+          "Drops every proposed stroke: the ghosts leave the field. Nothing was painted, so there is nothing to undo, and the agent can read that they were dropped.",
+        )}
+      >
+        Drop all
+      </button>
       {proposedPastEnd > 0 && (
         <span
-          className="al-wrapbar__spare text-al-accent"
+          className="al-proposals__past"
+          data-rank={TOOL_RANKS.hints}
           title={proposedTitle}
-          aria-hidden
+          aria-hidden="true"
           data-testid="proposals-past-end"
           {...proposedInfo}
         >
-          <span />
-          <span className="flex items-center px-1.5 whitespace-nowrap">
-            {proposedPastEnd} past the end
-          </span>
+          {proposedPastEnd} past the end
         </span>
       )}
-    </>
+    </div>
   );
 
   const pieceCells = (
@@ -1221,7 +1348,7 @@ export default function PaintToolbar({
           onDuplicate={length.onDuplicate}
         />
       )}
-      {/* Where the piece has a row to itself its cells follow as they did; in the one row, how long it is and when it comes round stand together. */}
+      {/* How long it is and when it comes round stand together in the one row; on a small screen's rows the short groups stand first. */}
       {!compact && realign && (
         <RealignField
           realign={realign.value}
@@ -1233,9 +1360,12 @@ export default function PaintToolbar({
           lanes={realign.lanes}
         />
       )}
-      <VibeField vibe={vibe} onChange={onVibeChange} />
-      {!compact && ROW_TURN}
-      <DepthField depth={depth} onChange={onDepthChange} />
+      <VibeField vibe={vibe} onChange={onVibeChange} turning={turning} />
+      <DepthField
+        depth={depth}
+        onChange={onDepthChange}
+        turning={turning}
+      />
       <AgeField age={age} onChange={onAgeChange} />
       {compact && realign && (
         <RealignField
@@ -1252,16 +1382,32 @@ export default function PaintToolbar({
     </>
   );
 
+  // Apart from the rest: at the one row's end, where nothing else that is pressed often stands beside it.
+  const deleteCell = selected && (
+    <button
+      type="button"
+      onClick={onDeleteSelected}
+      title="Remove the selected stroke (Delete)"
+      className="al-cell al-delete"
+      {...infoProps(
+        "Delete",
+        infoText(
+          "Removes the selected stroke from the field. Undo brings it back.",
+          keyLine("stroke.delete"),
+        ),
+      )}
+    >
+      Delete
+    </button>
+  );
+
   // The strokes selected with the one this row is about: the row says how many.
   const alsoSelected = selected ? Math.max(0, selectedCount - 1) : 0;
   const strokeCells = selected && (
     <>
       <span
-        className={`flex items-center truncate border-r border-al-border px-1.5 text-al-text ${
-          compact
-            ? "w-[120px] shrink-0"
-            : "al-gap max-w-[120px] min-w-0 flex-[1000_1_40px]"
-        }`}
+        className="al-in-hand"
+        data-rank={TOOL_RANKS.inHand}
         title={
           alsoSelected > 0
             ? `${selected.name}, picked last, and ${alsoSelected} more: ${alsoSelected + 1} strokes are selected`
@@ -1278,27 +1424,26 @@ export default function PaintToolbar({
             : "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
         )}
       >
-        <span className="truncate">{selected.name}</span>
-        {/* Inside the name's cell, which is no wider for it: the name gives way, the count is whole. */}
+        <SoundName
+          name={selected.name}
+          sampleId={selected.sampleId}
+          colour={selectedLook?.colour ?? null}
+          kind={selectedLook?.kind ?? null}
+        />
+        {/* Where the name gives way the count is still whole. */}
         {alsoSelected > 0 && (
-          <span
-            className="shrink-0 pl-1 font-mono text-[10px] text-al-accent"
-            data-testid="stroke-count"
-          >
+          <span className="al-in-hand__count" data-testid="stroke-count">
             <span aria-hidden="true">+{alsoSelected}</span>
             <span className="sr-only"> and {alsoSelected} more</span>
           </span>
         )}
       </span>
+      {/* A small screen's row runs on past its edge: there Delete stands after the name, and stays in sight. */}
+      {compact && deleteCell}
       {/* With Select in hand the sizes set how tall the picked stroke is. */}
       {!compact && tool === "select" && sizeCells}
-      <div
-        // Over the field its cells are cells of the row itself (`al-toolbar__stroke` lays out none of its own); a row of its own scrolls.
-        className={
-          compact ? "flex shrink-0" : "al-wrapbar__group al-toolbar__stroke"
-        }
-        data-testid="selection-actions"
-      >
+      {/* What is grouped for a reader is still the row's own cells, each of which goes behind More by itself. */}
+      <div className="contents" data-testid="selection-actions">
         <FadeField
           key={`in-${selected.id}`}
           label="Fade in"
@@ -1312,6 +1457,7 @@ export default function PaintToolbar({
         <FadeField
           key={`out-${selected.id}`}
           label="Fade out"
+          shown="out"
           valueSec={selected.fadeOutSec}
           maxSec={selected.durationSec - selected.fadeInSec}
           onChange={onFadeOutSelected}
@@ -1329,8 +1475,6 @@ export default function PaintToolbar({
         {compact && (
           <ChanceField chance={selected.chance} onChange={onChanceSelected} />
         )}
-        {/* Two rows tall, the row has what the stroke is set to on its first and what is done to it on its second. */}
-        {!compact && ROW_TURN}
         {/* In the one row the Automate tool is a few cells to the left: only a row of its own repeats it. */}
         {compact && (
           <button
@@ -1338,7 +1482,7 @@ export default function PaintToolbar({
             aria-pressed={tool === "automate"}
             onClick={onAutomateSelected}
             title="Draw the selected stroke's level with the automate tool (4)"
-            className={`al-cell w-[60px] ${tool === "automate" ? "al-cell--on" : ""}`}
+            className={`al-cell ${tool === "automate" ? "al-cell--on" : ""}`}
             data-testid="automate-stroke"
             {...infoProps(
               "Automate",
@@ -1358,7 +1502,8 @@ export default function PaintToolbar({
           aria-pressed={selected.muted}
           onClick={onMuteSelected}
           title={`Mute the selected stroke (${shortcutLabel("stroke.mute")})`}
-          className={`al-cell w-10 ${selected.muted ? "al-cell--on" : ""}`}
+          className={`al-cell al-mute ${selected.muted ? "al-cell--on" : ""}`}
+          data-rank={TOOL_RANKS.mute}
           {...infoProps(
             "Mute",
             infoText(
@@ -1373,10 +1518,27 @@ export default function PaintToolbar({
         </button>
         <button
           type="button"
+          onClick={onDuplicateSelected}
+          title={`Duplicate the selected stroke (${shortcutLabel("stroke.duplicate")})`}
+          className="al-cell"
+          data-rank={TOOL_RANKS.duplicate}
+          {...infoProps(
+            "Duplicate",
+            infoText(
+              "Puts a copy of the selected stroke right after it on the same rows, or at the start of the loop when there is no room after it. The copy becomes the selected stroke.",
+              keyLine("stroke.duplicate"),
+            ),
+          )}
+        >
+          Duplicate
+        </button>
+        <button
+          type="button"
           aria-pressed={selected.reversed}
           onClick={onReverseSelected}
           title="Play the selected stroke backwards (R)"
-          className={`al-cell w-12 ${selected.reversed ? "al-cell--on" : ""}`}
+          className={`al-cell ${selected.reversed ? "al-cell--on" : ""}`}
+          data-rank={TOOL_RANKS.reverse}
           data-testid="reverse-stroke"
           {...infoProps(
             "Reverse",
@@ -1408,7 +1570,8 @@ export default function PaintToolbar({
                 : "Set the chords the selected stroke plays"
             }
             aria-haspopup="menu"
-            className={`al-cell w-12 ${selectedChords ? "al-cell--on" : ""}`}
+            className={`al-cell ${selectedChords ? "al-cell--on" : ""}`}
+            data-rank={TOOL_RANKS.chords}
             data-testid="stroke-chords"
             {...infoProps(
               "Chords",
@@ -1424,27 +1587,13 @@ export default function PaintToolbar({
             Chords
           </button>
         )}
-        <button
-          type="button"
-          onClick={onDuplicateSelected}
-          title={`Duplicate the selected stroke (${shortcutLabel("stroke.duplicate")})`}
-          className="al-cell w-14"
-          {...infoProps(
-            "Duplicate",
-            infoText(
-              "Puts a copy of the selected stroke right after it on the same rows, or at the start of the loop when there is no room after it. The copy becomes the selected stroke.",
-              keyLine("stroke.duplicate"),
-            ),
-          )}
-        >
-          Duplicate
-        </button>
         {onCleanSelected && (
           <button
             type="button"
             onClick={onCleanSelected}
             title="Clean: find the sudden loud parts of this stroke's sound and cut them out of a copy"
-            className="al-cell w-10"
+            className="al-cell"
+            data-rank={TOOL_RANKS.clean}
             data-testid="clean-stroke"
             {...infoProps(
               "Clean",
@@ -1459,7 +1608,8 @@ export default function PaintToolbar({
             type="button"
             onClick={onClearAutomation}
             title="Remove the selected stroke's automation"
-            className="al-cell w-[60px]"
+            className="al-cell"
+            data-rank={TOOL_RANKS.clearAuto}
             {...infoProps(
               "Clear automation",
               "Removes every level point from the selected stroke, so it plays at one level again. Shown only while the stroke has points.",
@@ -1468,21 +1618,6 @@ export default function PaintToolbar({
             Clear auto
           </button>
         )}
-        <button
-          type="button"
-          onClick={onDeleteSelected}
-          title="Remove the selected stroke (Delete)"
-          className="al-cell w-10"
-          {...infoProps(
-            "Delete",
-            infoText(
-              "Removes the selected stroke from the field. Undo brings it back.",
-              keyLine("stroke.delete"),
-            ),
-          )}
-        >
-          Delete
-        </button>
       </div>
     </>
   );
@@ -1496,7 +1631,7 @@ export default function PaintToolbar({
           : `The piece's settings are in this row. A press gives the row back to the ${underPiece === "brush" ? "brush" : "picked stroke"}.`;
     return (
       <div
-        className="al-toolroom shrink-0 text-[11px]"
+        className="al-fold-room"
         data-testid="paint-toolbar"
         {...infoProps(
           "In hand",
@@ -1506,11 +1641,12 @@ export default function PaintToolbar({
           ),
         )}
       >
-        {/* Where the field is too narrow for the row its cells go onto the next, so nothing is pushed off the end. */}
         <div
-          className="al-bar al-wrapbar al-toolbar bg-al-panel"
+          ref={rowRef}
+          className="al-toolbar al-fold"
           data-testid="tool-bar"
           data-in-hand={inHand}
+          data-lit={lit}
         >
           {toolCells}
           {pencilCell}
@@ -1519,7 +1655,9 @@ export default function PaintToolbar({
             aria-pressed={inHand === "piece"}
             onClick={() =>
               setPiecePin(
-                piecePinned || underPiece === "piece" ? null : { tool, strokeId },
+                piecePinned || underPiece === "piece"
+                  ? null
+                  : { tool, strokeId },
               )
             }
             title={
@@ -1527,7 +1665,8 @@ export default function PaintToolbar({
                 ? "The piece's settings are in this row"
                 : "Show the piece's settings in this row: length, repeats, vibe, depth, age and seed"
             }
-            className={`al-cell al-gap w-10 ${inHand === "piece" ? "al-cell--on border-r-0" : ""}`}
+            className={`al-cell al-gap ${inHand === "piece" ? "al-cell--on" : ""}`}
+            data-rank={TOOL_RANKS.piece}
             data-testid="piece-toggle"
             {...infoProps("Piece", pieceInfo)}
           >
@@ -1538,14 +1677,15 @@ export default function PaintToolbar({
             <>
               {brushReadout}
               {sizeCells}
-              {ROW_TURN}
             </>
           )}
           {inHand === "stroke" && strokeCells}
           {proposalCells}
-          {/* What room is left stands between what is in hand and the view. */}
+          {/* What room is left stands between what is in hand and the row's end. */}
           <span className="al-toolbar__space" aria-hidden="true" />
-          {view}
+          {inHand === "stroke" && deleteCell}
+          <div className="al-toolbar__view">{view}</div>
+          <MoreCell fold={fold} of="tools" testId="tools-more" />
         </div>
       </div>
     );
@@ -1553,23 +1693,21 @@ export default function PaintToolbar({
 
   return (
     <div
-      className="al-toolroom shrink-0 text-[11px]"
+      className="al-toolroom"
       data-testid="paint-toolbar"
       {...infoProps(
         "Paint toolbar",
         "The tools for the field, the brush and its size, and Piece, which opens the piece's settings under them. A picked stroke has a row of its own below.",
       )}
     >
-      {/* The tools, then the picked stroke. Where the field is too narrow for the first in one row its cells go onto the next, so nothing is pushed off the end. */}
+      {/* The tools and Piece, then the brush. Where the field is too narrow for them in one row the brush goes onto the next, so nothing is pushed off the end. */}
       <div
-        className="al-bar al-wrapbar al-toolbar bg-al-panel"
+        ref={rowRef}
+        className="al-toolbar al-toolrows"
         data-testid="tool-bar"
       >
         {toolCells}
         {pencilCell}
-        {brushReadout}
-        {sizeCells}
-        {proposalCells}
         <button
           type="button"
           aria-expanded={pieceOpen}
@@ -1579,7 +1717,7 @@ export default function PaintToolbar({
               ? "Fold the piece's settings away"
               : "The piece's settings: length, vibe, depth, age and repeats"
           }
-          className={`al-cell w-10 border-r-0 ${pieceOpen ? "al-cell--on" : ""}`}
+          className={`al-cell ${pieceOpen ? "al-cell--on" : ""}`}
           data-testid="piece-toggle"
           {...infoProps(
             "Piece",
@@ -1590,12 +1728,15 @@ export default function PaintToolbar({
         >
           Piece
         </button>
+        {brushReadout}
+        {sizeCells}
+        {proposalCells}
         <span className="al-toolbar__space" aria-hidden="true" />
-        {view}
+        <div className="al-toolbar__view">{view}</div>
         {pieceOpen && (
           <>
             {/* Folded out under the tools, the piece's settings start a row of their own. */}
-            <span className="al-wrapbar__break" aria-hidden="true" />
+            <span className="al-toolrows__break" aria-hidden="true" />
             {pieceCells}
             {varyCell}
           </>
@@ -1603,7 +1744,7 @@ export default function PaintToolbar({
       </div>
       {selected && (
         <div
-          className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto"
+          className="al-scrollbar al-strokebar"
           data-testid="stroke-bar"
           {...infoProps(
             "Selected stroke",

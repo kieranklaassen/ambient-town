@@ -249,10 +249,10 @@ describe('recordRefusal', () => {
 
   it('says what Record needs, what the browser said, and what to do about it', () => {
     expect(recordRefusal(NOT_FOUND, 'browser')).toBe(
-      'Record needs the live input. No microphone was found. Plug an input in or switch it on, then pick it under Device on the Input tab.',
+      'Record needs the live input. No microphone was found. Plug an input in or switch it on, then pick it under Device on the Mic tab.',
     )
     expect(recordRefusal(IN_USE, 'browser')).toBe(
-      'Record needs the live input. The microphone is in use elsewhere or could not be started. Close what is holding it, or pick another under Device on the Input tab.',
+      'Record needs the live input. The microphone is in use elsewhere or could not be started. Close what is holding it, or pick another under Device on the Mic tab.',
     )
   })
 
@@ -265,12 +265,12 @@ describe('recordRefusal', () => {
     }
   })
 
-  it('points at the Input tab when the input gave no reason, or one of its own', () => {
+  it('points at the Mic tab when the input gave no reason, or one of its own', () => {
     expect(recordRefusal(null, 'browser')).toBe(
-      'Record needs the live input. It could not be opened. The Input tab has the device to pick and says more.',
+      'Record needs the live input. It could not be opened. The Mic tab has the device to pick and says more.',
     )
     expect(recordRefusal('No audio input in this browser.', 'browser')).toBe(
-      'Record needs the live input. No audio input in this browser. The Input tab has the device to pick and says more.',
+      'Record needs the live input. No audio input in this browser. The Mic tab has the device to pick and says more.',
     )
   })
 })

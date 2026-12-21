@@ -187,7 +187,6 @@ describe('HistoryControls in a one-row top bar', () => {
     for (const id of ['undo', 'redo']) {
       const cell = screen.getByTestId(id)
       expect(cell.getAttribute('data-lead')).toBe('')
-      expect(cell.className).toContain('w-10')
       expect(cell.className).toContain('in-data-menu:w-[30px]')
     }
   })

@@ -278,8 +278,8 @@ and draws a row again only when what it shows has changed.
 Twenty-five instruments have a pack of their own: five hundred presets in ten
 directions of fifty (`FactoryPack.instrument` and `directions`, and
 `FactoryPreset.direction`). They stand in the Presets list's Pack bar on the
-shelf of the instruments, and inside one of them the groups and the kinds under
-Show only are its directions in place of the bank's categories. They are
+shelf of the instruments, and inside one of them the groups and the kinds over
+the list are its directions in place of the bank's categories. They are
 fetched with the packs' presets, in one chunk of 3.8 MB (about 0.95 MB
 gzipped) that the script the page starts with does not carry.
 
@@ -326,9 +326,9 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
-- **Again gives a stroke that is there another one.** The V key, Again under
-  Randomize (the stroke's right-click menu and the first block of its
-  sound's chain; on a small screen the cell beside Vary and on the selected
+- **Vary again gives a stroke that is there another one.** The V key, Vary again in
+  the stroke's right-click menu and under Randomize (the first block
+  of its sound's chain; on a small screen the cell beside Vary and on the selected
   stroke's row), and `vary_strokes`: the
   selected stroke, or with none selected the strokes the last gesture laid,
   take the next variant of their sound after the one they play

@@ -11,18 +11,19 @@ playhead to a place.
 
 A marker is a place on the timeline to send the playhead to. Markers stand in
 a lane of their own between the ruler and the field (`marker-lane.tsx`), each
-a small flag with its number or its name, and a faint line down the field.
+a small flag with its number or its name, and a faint line down the field. A
+name with no room before the next marker gives way to the number.
 
 | To | Do |
 |---|---|
-| Set one where the playhead is | **Set** at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
+| Set one where the playhead is | The flag with a plus at the left end of the lane, or **Shift+M**. While it plays the marker lands on the nearest step of the snap, since a press never lands on the moment that was meant; stopped, it lands exactly where the playhead stands |
 | Set one anywhere | Double-click the open lane |
 | Go to one | Click it. Playing, the timeline carries on from there at once |
 | Play from one | Double-click it |
 | Go to the one before the playhead, or the next | The two cells left of the playhead readout, or **,** and **.** Before the first marker, "previous" goes to the start; after the last, "next" stays put. While it plays, "previous" within three quarters of a second of a marker goes to the one before it, as the back button of a tape deck does |
 | Move one | Drag it; it snaps as a stroke does (Alt, or Cmd on a Mac, lets go of the snap), or the left and right arrows with it selected |
 | Name one | **Mod+R** with it selected; Enter keeps the name, Esc leaves it. Up to 24 characters |
-| Remove one | **Delete** with it selected, or **Set** (which reads **Del**) while the stopped playhead stands on it |
+| Remove one | **Delete** with it selected, or that flag (which then has a minus) while the stopped playhead stands on it |
 
 **Markers are numbered by where they stand**, from the left from 1, not by
 when they were set. Marker 3 is the third from the start. Set one before it
@@ -43,9 +44,10 @@ the other.
 
 Both are modes of the whole page.
 
-1. Turn the mode on: **Key** or **MIDI** in the top bar, **Mod+Shift+K** or
-   **Mod+M**. Every control that can be mapped gets a box, and the browser
-   pane shows the list of mappings.
+1. Turn the mode on: **Key Map** or **MIDI Map** in the status bar (in a
+   narrow window of a piece read by BPM, behind More of the top bar),
+   **Mod+Shift+K** or **Mod+M**. Every control that can be mapped gets a dot at its corner, one that is
+   mapped has an edge and its key, and the browser pane shows the list of mappings.
 2. Click a control (or its row in the list). It is picked: the click does not
    work it. Shift and a click works a control as usual, to switch a tab or
    open a view without leaving the mode. On a touch screen a tap picks as a
@@ -128,7 +130,7 @@ the mixer's and devices' values work from anywhere.
   `takeKey`, which every key press goes through before it is a shortcut or a
   note (`use-live-shortcuts.ts` listens in the capture phase and stops the
   press when it was the mapping's).
-- **`map-overlay.tsx`** draws the boxes and keeps presses from the controls
+- **`map-overlay.tsx`** draws the marks and keeps presses from the controls
   under them; **`map-panel.tsx`** is the list.
 - **`map-holds.ts`** is for the buttons that are held. The surface fires an
   action on a press and says nothing of the release, so `followHeldActions`
@@ -143,7 +145,7 @@ the mixer's and devices' values work from anywhere.
   `use-voice-map.ts`, kept at `ambient-live:voice-map`): the vowel a voice
   shapes and how loud it is are two sources, each the position of a fader,
   that Sing feeds while it listens (`docs/sing.md`). It has no mode of its
-  own: Pick a knob in Sing lays the same boxes over the page, on the knobs
+  own: Pick a knob in Sing lays the same marks over the page, on the knobs
   and faders only (`MapOverlay` with `only`), and the knob that is clicked
   is the source's. A table of it is held to "the position sets the knob"
   (`withVoiceSemantics`, the `semantics` of `createLiveControlSurface`), and

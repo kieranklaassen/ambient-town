@@ -7,8 +7,9 @@ they pass.
 
 ## Where it is
 
-**Long listen**, in the Record group of the header, right after **Keep** and
-its picker; its sign alone where the header is narrow.
+**Long listen**, in the header right after **Keep** and its picker; behind
+**More** at the header's right end where the window has no room for it, with a
+dot on More while it listens.
 A press shows its panel; it listens to nothing until its switch is pressed.
 
 - **Open the window** (the switch at the top) starts listening to the live

@@ -237,13 +237,22 @@ export function findMapSpots(root: ParentNode, live: LiveEngine | null): MapSpot
   return [...spots.values()]
 }
 
+/**
+ * Where a button stands now that a key or a pad kept in the browser names as it was called before. The folded
+ * bar was opened by a button of its own, `bar-open`; the fold at the end of the bar's tabs does it now. It folds an
+ * open bar too, which the old button never did, so it is found while the bar is folded alone.
+ */
+const STANDS_NOW: Readonly<Record<string, string>> = {
+  'bar-open': '[data-testid="bar-fold"][aria-expanded="false"]',
+}
+
 /** What a `ui:` action does: a click on the button with that test id, while it is there to be clicked. */
 export function uiAction(id: string, root: ParentNode = document): (() => void) | undefined {
   if (!id.startsWith(UI_ACTION)) return undefined
   const testId = id.slice(UI_ACTION.length)
-  const element = [...root.querySelectorAll<HTMLElement>('[data-testid]')].find(
-    (candidate) => candidate.dataset.testid === testId,
-  )
+  const element = STANDS_NOW[testId]
+    ? root.querySelector<HTMLElement>(STANDS_NOW[testId])
+    : [...root.querySelectorAll<HTMLElement>('[data-testid]')].find((candidate) => candidate.dataset.testid === testId)
   if (!element || (element as HTMLButtonElement).disabled) return undefined
   // One of two choices that is the picked one already: the press goes to the other, so a pad flips between them.
   const other = element.getAttribute('aria-pressed') === 'true' ? otherOfTwo(element) : null

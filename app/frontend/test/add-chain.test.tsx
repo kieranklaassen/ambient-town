@@ -10,7 +10,7 @@
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_CHAIN_CATEGORIES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
@@ -23,6 +23,7 @@ import { CHAINS } from '@/audio/factory'
 import { PACK_CHAIN_COUNT, loadPackChains, packChains } from '@/audio/factory-packs'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
+import { CHAIN_GROUPS_FOR } from '@/pages/live/chain-rows'
 import EffectChain from '@/pages/live/effect-picker'
 import type { EffectPreview } from '@/pages/live/effect-presets'
 import { MadeLibrary } from '@/pages/live/made-library'
@@ -160,17 +161,19 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(document.activeElement).toBe(search())
     // Every chain is counted and searched; the list draws its first rows and the rest as they are neared.
     expect(screen.getByTestId('pick-chain-search-count').textContent).toBe(String(everything))
-    expect(screen.getByTestId('instrument-chain-add-chain-context-all').textContent).toBe(`All${everything}`)
+    expect(screen.getByTestId('instrument-chain-add-chain-context-all').textContent).toBe('All')
     expect(rows()).toHaveLength(120)
-    expect(screen.getByTestId('pick-chain-rest').textContent).toBe(`${everything - 120} more belowshow more`)
+    expect(screen.getByTestId('pick-chain-rest').textContent).toBe(`${everything - 120} more belowShow more`)
     fireEvent.click(screen.getByTestId('pick-chain-rest'))
     expect(rows()).toHaveLength(240)
     // The results are a listbox the search field drives.
     const list = screen.getByRole('listbox', { name: 'Chains' })
     expect(search().getAttribute('aria-controls')).toBe(list.id)
     expect(search().getAttribute('aria-activedescendant')).toBe(list.querySelector('[aria-selected="true"]')!.id)
-    // What suits the channel leads.
-    expect(list.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Fits keys')
+    // The groups that suit the channel lead, and the chips beside the list have the list's own order.
+    const lead = FACTORY_CHAIN_CATEGORIES.find((category) => category.id === CHAIN_GROUPS_FOR.instrument[0])!
+    expect(list.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(lead.label)
+    expect(within(screen.getByRole('group', { name: 'Group of chains' })).getAllByRole('button')[0].getAttribute('data-testid')).toBe(`instrument-chain-add-chain-kind-${lead.id}`)
   })
 
   it('adds the chain under the cursor after the effects there on Return, as one step undo takes back', async () => {
@@ -185,8 +188,8 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(cursorRow()).toBe('tape-echo-wash')
     expect(screen.getByTestId('pick-chain-detail-head').textContent).toContain('Tape echo wash')
     expect(screen.getByTestId('pick-chain-steps').textContent).toBe('Tape EchoTides FDN Reverb')
-    expect(screen.getByTestId('pick-chain-says').textContent).toBe('Adds its 2 effects after the ones here. Nothing comes off.')
-    expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add to Keys, after Plate Reverb')
+    expect(screen.getByTestId('pick-chain-says').textContent).toBe('Adds 2 effects after the ones here.')
+    expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add after Plate Reverb')
     await press(search(), 'Enter')
     expect(screen.queryByTestId('instrument-chain-add-chain-panel')).toBeNull()
     expect(document.activeElement).toBe(cell)
@@ -224,7 +227,7 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.getByTestId('input-chain-add-chain-panel')).toBeTruthy()
     await waitFor(() => expect(saved(live, 'input')).toEqual(['plate-reverb', 'tape-echo', 'fdn-reverb']))
     // The action names the effect the next one lands after.
-    expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add to Mic, after Tides FDN Reverb')
+    expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add after Tides FDN Reverb')
     type(search(), 'long plate')
     await act(async () => {
       fireEvent.click(screen.getByTestId('pick-chain-action'))
@@ -314,11 +317,11 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.getByTestId('pick-chain-says').textContent).toBe(
       'Adds 2 effects before Ambient Limiter; the Master keeps its own limiter.',
     )
-    expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add to Master, before Ambient Limiter')
+    expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add before Ambient Limiter')
     // A chain with no limiter of its own goes in whole, and the line says on which side of the limiter.
     type(search(), 'long plate')
     expect(cursorRow()).toBe('long-plate')
-    expect(screen.getByTestId('pick-chain-says').textContent).toBe('Adds its 1 effect before Ambient Limiter. Nothing comes off.')
+    expect(screen.getByTestId('pick-chain-says').textContent).toBe('Adds 1 effect before Ambient Limiter.')
     type(search(), 'twin rate ensemble')
     await press(search(), 'Enter')
     await waitFor(() => expect(saved(live, 'master')).toEqual([MASTER_REVERB_DEVICE, 'chorus', 'chorus', MASTER_LIMITER]))
@@ -376,17 +379,22 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.getByTestId('pick-chain-empty').textContent).toContain('Nothing starred yet')
   })
 
-  it('narrows to a group with its chip, and lists by group once For is off', async () => {
+  it('narrows to a group with its chip, and lists the groups in the bank\'s order once For is off', async () => {
     const { live } = await buildEngine()
     render(<Chain live={live} channel="instrument" />)
     fireEvent.click(screen.getByTestId('instrument-chain-add-chain'))
     const heads = () =>
       [...screen.getByTestId('pick-chain-list').querySelectorAll('[role="group"]')].map((group) => group.getAttribute('aria-label'))
-    expect(heads()[0]).toBe('Fits keys')
-    fireEvent.click(screen.getByTestId('instrument-chain-add-chain-for'))
-    expect(heads()).not.toContain('Fits keys')
-    // Under their groups, in the bank's order: the first of them fills the rows drawn at first.
     const [first, , third] = FACTORY_CHAIN_CATEGORIES
+    // On, the groups that suit the channel lead, in the chips beside the list as in the list; off, both have the bank's order.
+    const chips = () => within(screen.getByRole('group', { name: 'Group of chains' })).getAllByRole('button').map((each) => each.getAttribute('data-testid')!.replace('instrument-chain-add-chain-kind-', ''))
+    const bank = FACTORY_CHAIN_CATEGORIES.map((category) => category.id).filter((id) => chips().includes(id))
+    const lead = CHAIN_GROUPS_FOR.instrument
+    expect(chips()).toEqual([...lead, ...bank.filter((id) => !lead.includes(id))])
+    expect(heads()[0]).toBe(FACTORY_CHAIN_CATEGORIES.find((category) => category.id === lead[0])!.label)
+    fireEvent.click(screen.getByTestId('instrument-chain-add-chain-for'))
+    expect(chips()).toEqual(bank)
+    expect(chips()).not.toEqual([...lead, ...bank.filter((id) => !lead.includes(id))])
     expect(heads()).toEqual([first.label])
     const chip = screen.getByTestId(`instrument-chain-add-chain-kind-${third.id}`)
     const ofThird = [...CHAINS, ...packChains()].filter((chain) => chain.category === third.id).length

@@ -15,10 +15,24 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import { PLACE } from '@/lib/place'
 import { formatDuration } from '../export-file'
-import { PanelNote } from '../header-panel'
+import {
+  PanelAction,
+  PanelAsk,
+  PanelBar,
+  PanelChoice,
+  PanelFoot,
+  PanelGroup,
+  PanelHeading,
+  PanelItem,
+  PanelList,
+  PanelRow,
+  PanelStands,
+  PanelStatus,
+  PanelWay,
+} from '../panel-parts'
 import { SignInForm, messageOf } from '../session-controls'
 import { isRunning, type Soundcloud } from '../soundcloud/use-soundcloud'
-import { COPIED_MS, EXPORT_FIRST_NOTE, LINK, clipsBy } from '../upload-destination'
+import { COPIED_MS, EXPORT_FIRST_NOTE, SentFile, clipsBy } from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
 import type { PublishedPiece } from './server'
@@ -80,6 +94,17 @@ const hasAudioBeside = (piece: PublishedPiece): boolean => piece.kind === 'playa
 const filesOf = (piece: PublishedPiece): string =>
   piece.kind !== 'playable' ? 'audio' : hasAudioBeside(piece) ? 'file, its audio' : 'file'
 
+/**
+ * How long a published piece is and the day it was published. A playable one
+ * goes on for as long as it is listened to: it has a kind where a recording
+ * has a length, and both where it has a recording beside it.
+ */
+function factsOf(piece: PublishedPiece): string {
+  const long = formatDuration(piece.durationSec)
+  const is = piece.kind !== 'playable' ? long : hasAudioBeside(piece) ? `Playable · ${long}` : 'Playable'
+  return piece.publishedOn === null ? is : `${is} · ${piece.publishedOn}`
+}
+
 const KINDS: readonly { kind: PublishKind; label: string; title: string; info: string }[] = [
   {
     kind: 'audio',
@@ -108,29 +133,23 @@ const KINDS: readonly { kind: PublishKind; label: string; title: string; info: s
  */
 function KindSwitch({ publish }: { publish: Publish }) {
   return (
-    <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="What is published">
-      {KINDS.map((entry) => {
-        const chosen = publish.kind === entry.kind
-        return (
-          <button
-            key={entry.kind}
-            type="button"
-            role="radio"
-            aria-checked={chosen}
-            onClick={() => publish.setKind(entry.kind)}
-            disabled={publish.running}
-            className={`al-cell flex-1 last:border-r-0 ${chosen ? 'al-cell--on' : ''}`}
-            data-testid={`publish-kind-${entry.kind}`}
-            {...infoProps(
-              entry.title,
-              `${entry.info}${chosen ? ' Chosen now.' : ''}${publish.running ? ' A publish is running, and goes on as it was pressed: this waits until it has ended.' : ''}`,
-            )}
-          >
-            {entry.label}
-          </button>
-        )
-      })}
-    </div>
+    <PanelRow label="What is published">
+      <PanelChoice
+        aria-label="What is published"
+        value={publish.kind}
+        onChoose={publish.setKind}
+        disabled={publish.running}
+        options={KINDS.map((entry) => ({
+          value: entry.kind,
+          label: entry.label,
+          testId: `publish-kind-${entry.kind}`,
+          info: infoProps(
+            entry.title,
+            `${entry.info}${publish.kind === entry.kind ? ' Chosen now.' : ''}${publish.running ? ' A publish is running, and goes on as it was pressed: this waits until it has ended.' : ''}`,
+          ),
+        }))}
+      />
+    </PanelRow>
   )
 }
 
@@ -144,19 +163,19 @@ function KindSwitch({ publish }: { publish: Publish }) {
 function Source({ publish }: { publish: Publish }) {
   if (publish.kind === 'playable') {
     return (
-      <PanelNote testId="publish-source">
+      <PanelStatus data-testid="publish-source">
         The piece as it stands is published, not a recording: its strokes, sounds and scenes, with its recordings
         and audio files. Whoever opens it plays it live. Nothing is exported for it.
-      </PanelNote>
+      </PanelStatus>
     )
   }
   return (
     <>
       {publish.kind === 'both' && (
-        <PanelNote testId="publish-both">
+        <PanelStatus data-testid="publish-both">
           One piece is published that is both: the piece as it stands, with its recordings and audio files, for
           whoever opens it to play live, and the exported file beside it to listen to.
-        </PanelNote>
+        </PanelStatus>
       )}
       <ExportedFile publish={publish} />
     </>
@@ -168,26 +187,22 @@ function ExportedFile({ publish }: { publish: Publish }) {
   const { file } = publish
   if (!file) {
     return publish.willEncode ? (
-      <PanelNote testId="publish-source">
+      <PanelStatus data-testid="publish-source">
         The export is a WAV, and a published piece is an MP3. Publish writes the MP3 from it first: the same sound,
         its peaks kept a decibel under full scale as an exported MP3’s are.
-      </PanelNote>
+      </PanelStatus>
     ) : null
   }
-  const facts = `${formatDuration(file.durationSec)} · ${megabytes(file.blob.size)}`
   return (
-    <p
-      className="flex h-5 min-w-0 items-center gap-1.5 border-b border-al-border px-1.5 text-[10px] text-al-muted"
-      title={`${file.name} · ${facts}`}
-      data-testid="publish-file"
-      {...infoProps(
+    <SentFile
+      name={file.name}
+      facts={`${formatDuration(file.durationSec)} · ${megabytes(file.blob.size)}`}
+      testId="publish-file"
+      info={infoProps(
         'File to publish',
         'The exported MP3 that is published: exactly what was exported, measured and played back in this panel. To publish the piece another way, export it again.',
       )}
-    >
-      <span className="min-w-0 truncate text-al-text">{file.name}</span>
-      <span className="shrink-0 font-mono tabular-nums">{facts}</span>
-    </p>
+    />
   )
 }
 
@@ -209,10 +224,10 @@ function Address({ piece, publish }: { piece: PublishedPiece; publish: Pick<Publ
   }
 
   return (
-    <>
-      <PanelNote testId="publish-address">
+    <PanelStands>
+      <PanelStatus data-testid="publish-address">
         <span
-          className="font-mono break-all text-al-text select-all"
+          className="al-panel__address"
           {...infoProps(
             'Address',
             `The page of “${piece.title}” on ${PLACE.name}, for anyone who has the address. It stays the same for as long as the piece is published. A click selects it, to copy.`,
@@ -220,29 +235,18 @@ function Address({ piece, publish }: { piece: PublishedPiece; publish: Pick<Publ
         >
           {piece.address}
         </span>
-      </PanelNote>
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <a
-          href={piece.address}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="al-cell flex-1"
-          data-testid="publish-open"
-          {...infoProps('Open', opensPage(piece.title, publish))}
-        >
-          Open
-        </a>
-        <button
-          type="button"
-          onClick={copy}
-          className="al-cell flex-1 border-r-0"
-          data-testid="publish-copy"
-          {...infoProps('Copy', 'Copies the address of the piece, to send to someone or to post. Anyone who has it can listen.')}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
-      </div>
-    </>
+      </PanelStatus>
+      <PanelWay look="action" href={piece.address} data-testid="publish-open" {...infoProps('Open', opensPage(piece.title, publish))}>
+        Open
+      </PanelWay>
+      <PanelAction
+        onClick={copy}
+        data-testid="publish-copy"
+        {...infoProps('Copy', 'Copies the address of the piece, to send to someone or to post. Anyone who has it can listen.')}
+      >
+        {copied ? 'Copied' : 'Copy'}
+      </PanelAction>
+    </PanelStands>
   )
 }
 
@@ -269,25 +273,27 @@ function Published({ publish }: { publish: Publish }) {
 
   if (publish.pieces.length === 0) return null
   return (
-    <>
-      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Your published pieces</p>
+    <PanelGroup>
+      <PanelHeading>Your published pieces</PanelHeading>
       {error && (
-        <PanelNote tone="error" testId="published-error">
+        <PanelStatus tone="error" data-testid="published-error">
           {error}
-        </PanelNote>
+        </PanelStatus>
       )}
-      <ul aria-label="Your published pieces" data-testid="published-list">
+      <PanelList long aria-label="Your published pieces" data-testid="published-list">
         {publish.pieces.map((piece) =>
           asking === piece.uid ? (
             <li key={piece.uid} data-testid="published-ask">
-              <PanelNote>
-                “{piece.title}” comes off {PLACE.name}, and its address stops working. Delete it?
-              </PanelNote>
-              <div className="al-bar flex h-5 border-b border-al-border">
-                <button
-                  type="button"
+              <PanelAsk
+                question={
+                  <>
+                    “{piece.title}” comes off {PLACE.name}, and its address stops working. Delete it?
+                  </>
+                }
+              >
+                <PanelAction
+                  tone="danger"
                   onClick={() => void takeDown(piece)}
-                  className="al-cell al-cell--on flex-1"
                   autoFocus
                   data-testid="published-yes"
                   {...infoProps(
@@ -296,63 +302,44 @@ function Published({ publish }: { publish: Publish }) {
                   )}
                 >
                   Delete
-                </button>
-                <button
-                  type="button"
+                </PanelAction>
+                <PanelAction
                   onClick={() => setAsking(null)}
-                  className="al-cell w-[60px] border-r-0"
                   data-testid="published-cancel"
                   {...infoProps('Cancel', `Leaves the piece on ${PLACE.name}, at the address it has.`)}
                 >
                   Cancel
-                </button>
-              </div>
+                </PanelAction>
+              </PanelAsk>
             </li>
           ) : (
-            <li key={piece.uid} data-testid="published-piece">
-              <div className="al-bar flex h-5">
-                <span className="flex min-w-0 flex-1 items-center px-1.5 text-al-text" title={piece.title}>
-                  <span className="truncate">{piece.title}</span>
-                </span>
-                <a
-                  href={piece.address}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="al-cell w-10 border-l"
-                  aria-label={`Open ${piece.title}`}
-                  data-testid="published-open"
-                  {...infoProps('Open', opensPage(piece.title, publish))}
-                >
-                  Open
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setAsking(piece.uid)}
-                  aria-label={`Delete ${piece.title}`}
-                  className="al-cell w-[60px] border-r-0 hover:text-al-danger"
-                  data-testid="published-take-down"
-                  {...infoProps(
-                    'Delete',
-                    `Deletes “${piece.title}” from ${PLACE.name}, after asking: its page, its ${filesOf(piece)} and its covers are removed, and its address stops working. It cannot be undone.`,
-                  )}
-                >
-                  Delete
-                </button>
-              </div>
-              <p className="flex h-5 items-center border-b border-al-border px-1.5 font-mono text-[9px] text-al-dim tabular-nums">
-                {/* A playable piece goes on for as long as it is listened to: it has a kind where a recording has a length, and both where it has a recording beside it. */}
-                {piece.kind !== 'playable'
-                  ? formatDuration(piece.durationSec)
-                  : hasAudioBeside(piece)
-                    ? `Playable · ${formatDuration(piece.durationSec)}`
-                    : 'Playable'}
-                {piece.publishedOn === null ? '' : ` · ${piece.publishedOn}`}
-              </p>
-            </li>
+            <PanelItem key={piece.uid} name={piece.title} words={{ title: piece.title }} note={factsOf(piece)} data-testid="published-piece">
+              <PanelWay
+                look="bare"
+                href={piece.address}
+                aria-label={`Open ${piece.title}`}
+                data-testid="published-open"
+                {...infoProps('Open', opensPage(piece.title, publish))}
+              >
+                Open
+              </PanelWay>
+              <PanelAction
+                tone="bare"
+                onClick={() => setAsking(piece.uid)}
+                aria-label={`Delete ${piece.title}`}
+                data-testid="published-take-down"
+                {...infoProps(
+                  'Delete',
+                  `Deletes “${piece.title}” from ${PLACE.name}, after asking: its page, its ${filesOf(piece)} and its covers are removed, and its address stops working. It cannot be undone.`,
+                )}
+              >
+                Delete
+              </PanelAction>
+            </PanelItem>
           ),
         )}
-      </ul>
-    </>
+      </PanelList>
+    </PanelGroup>
   )
 }
 
@@ -417,13 +404,10 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
     const site = publish.site
     return (
       <>
-        <PanelNote testId="publish-unavailable">{publish.unavailable}</PanelNote>
+        <PanelStatus data-testid="publish-unavailable">{publish.unavailable}</PanelStatus>
         {site && (
-          <a
+          <PanelWay
             href={publish.place}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`al-tab truncate ${LINK}`}
             data-testid="publish-site"
             {...infoProps(
               `Open ${PLACE.name}`,
@@ -431,7 +415,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
             )}
           >
             Open {PLACE.name} on {site.name}
-          </a>
+          </PanelWay>
         )}
       </>
     )
@@ -468,101 +452,78 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
 
   return (
     <>
-      {limits && used && (
-        <PanelNote testId="publish-room">
-          {used.pieces} of {limits.pieces} pieces · {megabytes(used.bytes)} of {megabytes(limits.bytes)}
-        </PanelNote>
-      )}
-      {publish.listError && (
-        <PanelNote tone="error" testId="publish-list-error">
-          {publish.listError}
-        </PanelNote>
-      )}
-      <KindSwitch publish={publish} />
-      <Source publish={publish} />
-      <PanelNote testId="publish-as">
-        {nameless ? NO_NAME : publish.name === null ? anyone : `${anyone} It is shown as by ${publish.name}.`}
-      </PanelNote>
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <button
-          type="button"
+      <PanelGroup>
+        <KindSwitch publish={publish} />
+        <Source publish={publish} />
+        <PanelStatus data-testid="publish-as">
+          {nameless ? NO_NAME : publish.name === null ? anyone : `${anyone} It is shown as by ${publish.name}.`}
+        </PanelStatus>
+        {limits && used && (
+          <PanelStatus data-testid="publish-room">
+            {used.pieces} of {limits.pieces} pieces · {megabytes(used.bytes)} of {megabytes(limits.bytes)}
+          </PanelStatus>
+        )}
+        {publish.listError && (
+          <PanelStatus tone="error" data-testid="publish-list-error">
+            {publish.listError}
+          </PanelStatus>
+        )}
+      </PanelGroup>
+      <PanelFoot>
+        <PanelAction
+          tone="main"
           onClick={() => void publish.publish()}
           disabled={held !== null}
-          className="al-cell al-cell--on flex-1 border-r-0"
           data-testid="publish-piece"
           {...infoProps('Publish', held?.info ?? presses[publish.kind])}
         >
           Publish
-        </button>
-      </div>
-      {held?.note && <PanelNote testId="publish-piece-note">{held.note}</PanelNote>}
+        </PanelAction>
+        {held?.note && <PanelStatus data-testid="publish-piece-note">{held.note}</PanelStatus>}
+      </PanelFoot>
 
-      <div
-        className={`flex items-center gap-1.5 px-1.5 text-al-text ${
-          stage.kind === 'idle' ? '' : 'h-5 border-b border-al-border'
-        }`}
-      >
-        <span role="status" className="shrink-0" data-testid="publish-stage">
-          {stageWords(stage)}
-        </span>
-        {stage.kind === 'encoding' && encodeProgress !== null && (
-          <progress
-            aria-label="How much of the MP3 is written"
-            value={encodeProgress}
-            max={1}
-            className="al-sent min-w-0 flex-1"
-            data-testid="publish-encoded"
-          />
-        )}
-        {stage.kind === 'sending' && (
-          <progress
-            aria-label="How much of the piece the server has"
-            value={stage.sentBytes}
-            max={stage.totalBytes}
-            className="al-sent min-w-0 flex-1"
-            data-testid="publish-progress"
-          />
-        )}
-      </div>
+      <span role="status" className="al-panel__stage" data-testid="publish-stage">
+        {stageWords(stage)}
+      </span>
+      {stage.kind === 'encoding' && encodeProgress !== null && (
+        <PanelBar aria-label="How much of the MP3 is written" value={encodeProgress} max={1} data-testid="publish-encoded" />
+      )}
+      {stage.kind === 'sending' && (
+        <PanelBar aria-label="How much of the piece the server has" value={stage.sentBytes} max={stage.totalBytes} data-testid="publish-progress" />
+      )}
 
       {stage.kind === 'clipped' && (
-        <>
-          <PanelNote testId="publish-clipped">
-            {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master
-            lower, or publish it as it is.
-          </PanelNote>
-          <div className="al-bar flex h-5 border-b border-al-border">
-            <button
-              type="button"
-              onClick={() => void publish.publish({ allowClipping: true })}
-              disabled={uploading}
-              className="al-cell flex-1 border-r-0"
-              data-testid="publish-anyway"
-              {...infoProps(
-                'Publish anyway',
-                uploading
-                  ? WAITS_FOR_UPLOAD
-                  : `Publishes the exported file as it is, clipping and all: anyone can then listen to it on ${PLACE.name} and save it. To mend it instead, lower the master and export again.`,
-              )}
-            >
-              Publish anyway
-            </button>
-          </div>
-        </>
+        <PanelStands>
+          <PanelStatus data-testid="publish-clipped">
+            {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master lower, or
+            publish it as it is.
+          </PanelStatus>
+          <PanelAction
+            onClick={() => void publish.publish({ allowClipping: true })}
+            disabled={uploading}
+            data-testid="publish-anyway"
+            {...infoProps(
+              'Publish anyway',
+              uploading
+                ? WAITS_FOR_UPLOAD
+                : `Publishes the exported file as it is, clipping and all: anyone can then listen to it on ${PLACE.name} and save it. To mend it instead, lower the master and export again.`,
+            )}
+          >
+            Publish anyway
+          </PanelAction>
+        </PanelStands>
       )}
 
       {stage.kind === 'done' && <Address piece={stage.piece} publish={publish} />}
       {stage.kind === 'failed' && (
-        <PanelNote tone="error" testId="publish-error">
+        <PanelStatus tone="error" data-testid="publish-error">
           {stage.error}
-        </PanelNote>
+        </PanelStatus>
       )}
 
-      <a
+      <Published publish={publish} />
+      <PanelWay
         href={publish.place}
-        target="_blank"
-        rel="noopener noreferrer"
-        className={`al-tab truncate ${LINK}`}
         data-testid="publish-place"
         {...infoProps(
           `Open ${PLACE.name}`,
@@ -570,8 +531,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
         )}
       >
         Open {PLACE.name}
-      </a>
-      <Published publish={publish} />
+      </PanelWay>
     </>
   )
 }

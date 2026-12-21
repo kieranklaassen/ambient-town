@@ -7,13 +7,10 @@ import { useEffect, useRef, useState } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { formatDuration, formatFileSize } from '../export-file'
-import { PanelNote } from '../header-panel'
+import { PanelAction, PanelActionRow, PanelCross, PanelGroup, PanelHeading, PanelItem, PanelList, PanelStatus, PanelSwitch } from '../panel-parts'
 import { useTwoPresses } from '../use-two-presses'
 import type { KeptExport } from './server'
 import { KEEP_SIGNED_OUT, type KeepingFile, type KeptExports } from './use-kept-exports'
-
-const HEADING = 'al-heading flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
-const HEADING_LINE = 'min-w-0 truncate font-mono text-[10px]'
 
 /** What the line of one file says. */
 export function keepingLine(file: KeepingFile): string {
@@ -27,30 +24,60 @@ export function keepingLine(file: KeepingFile): string {
 
 /**
  * Under the exported files: the switch that says whether exports go to the
- * account, a line for each file of the last export, and Keep, which sends
- * what did not go. Nothing where the page has no account to keep them in.
+ * account (while nobody is signed in it is off, with a line under it that
+ * says to sign in), a line for each file of the last export, and Keep, which
+ * sends what did not go. Nothing where the page has no account to keep them in.
  */
 export function KeepingLines({ kept }: { kept: KeptExports }) {
   if (kept.state === 'no-server') return null
   const signedOut = kept.state === 'signed-out'
+  const said = infoProps(
+    'Kept in your account',
+    'Says whether an export is also kept in your account. A kept export is listed under Kept, at the top of this panel, on the website and in the desktop app alike, whichever one made it.',
+  )
   return (
     <div data-testid="export-keeping">
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <span
-          className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted"
-          data-testid="export-keeping-line"
-          {...infoProps(
-            'Kept in your account',
-            'Says whether an export is also kept in your account. A kept export is listed under Kept, at the top of this panel, on the website and in the desktop app alike, whichever one made it.',
-          )}
-        >
-          {signedOut ? KEEP_SIGNED_OUT : kept.keeping ? 'Exports are kept in your account' : 'Exports stay on this computer'}
-        </span>
-        {kept.canKeepLast && (
-          <button
-            type="button"
+      <PanelSwitch
+        label={
+          signedOut ? (
+            'Keep exports'
+          ) : (
+            <span data-testid="export-keeping-line" {...said}>
+              {kept.keeping ? 'Exports are kept in your account' : 'Exports stay on this computer'}
+            </span>
+          )
+        }
+        on={kept.keeping && !signedOut}
+        role="switch"
+        aria-checked={kept.keeping && !signedOut}
+        aria-label="Keep exports in your account"
+        disabled={signedOut}
+        onClick={() => kept.setKeeping(!kept.keeping)}
+        data-testid="export-keep-switch"
+        {...infoProps(
+          'Keep exports',
+          signedOut
+            ? 'Nobody is signed in, so an export goes to the downloads of this computer only. Signed in, it is also kept in your account.'
+            : kept.keeping
+              ? 'On: an export is saved to your downloads and also sent to your account, so it is there on every machine you sign in on. Press to keep exports on this computer only.'
+              : 'Off: an export is saved to your downloads only. Press to have each export also sent to your account; Keep sends the one that is here.',
+        )}
+      />
+      {/* What to do is under the switch and no part of it: the switch cannot be pressed now, and its words are in the ink of that. */}
+      {signedOut && (
+        <PanelStatus data-testid="export-keeping-line" {...said}>
+          {KEEP_SIGNED_OUT}
+        </PanelStatus>
+      )}
+      {kept.files.map((file) => (
+        <PanelStatus key={file.uid} tone={file.state.kind === 'failed' ? 'error' : 'plain'} data-testid={`export-keeping-${file.format}`}>
+          <span className="al-panel__kind">{file.format.toUpperCase()}</span> {keepingLine(file)}
+        </PanelStatus>
+      ))}
+      {kept.canKeepLast && (
+        <PanelActionRow>
+          <PanelAction
             onClick={() => void kept.keepLast().catch(() => {})}
-            className="al-cell w-10 border-l"
             data-testid="export-keep-now"
             {...infoProps(
               'Keep',
@@ -58,35 +85,9 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
             )}
           >
             Keep
-          </button>
-        )}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={kept.keeping}
-          aria-label="Keep exports in your account"
-          disabled={signedOut}
-          onClick={() => kept.setKeeping(!kept.keeping)}
-          className={`al-cell w-10 border-l border-r-0 ${kept.keeping && !signedOut ? 'al-cell--on' : ''}`}
-          data-testid="export-keep-switch"
-          {...infoProps(
-            'Keep exports',
-            signedOut
-              ? 'Nobody is signed in, so an export goes to the downloads of this computer only. Signed in, it is also kept in your account.'
-              : kept.keeping
-                ? 'On: an export is saved to your downloads and also sent to your account, so it is there on every machine you sign in on. Press to keep exports on this computer only.'
-                : 'Off: an export is saved to your downloads only. Press to have each export also sent to your account; Keep sends the one that is here.',
-          )}
-        >
-          {kept.keeping && !signedOut ? 'On' : 'Off'}
-        </button>
-      </div>
-      {kept.files.map((file) => (
-        <PanelNote key={file.uid} tone={file.state.kind === 'failed' ? 'error' : 'plain'} testId={`export-keeping-${file.format}`}>
-          <span className="mr-1.5 font-mono text-[9px] text-al-dim">{file.format.toUpperCase()}</span>
-          {keepingLine(file)}
-        </PanelNote>
-      ))}
+          </PanelAction>
+        </PanelActionRow>
+      )}
     </div>
   )
 }
@@ -177,63 +178,65 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
   const [deleting, setDeleting] = useState<string | null>(null)
   const { list } = kept
 
-  if (kept.state === 'signed-out') return <PanelNote testId="kept-signed-out">{KEEP_SIGNED_OUT}</PanelNote>
+  if (kept.state === 'signed-out') return <PanelStatus data-testid="kept-signed-out">{KEEP_SIGNED_OUT}</PanelStatus>
 
   return (
-    <>
-      <p className={HEADING}>
-        <span>In your account</span>
-        <span className={HEADING_LINE} data-testid="kept-room">
-          {list
-            ? `${list.used.files} of ${list.limits.files} files, ${roomSize(list.used.bytes)} of ${roomSize(list.limits.bytes)}`
-            : ''}
-        </span>
-      </p>
+    <PanelGroup>
+      <PanelHeading
+        aside={
+          <span data-testid="kept-room">
+            {list
+              ? `${list.used.files} of ${list.limits.files} files, ${roomSize(list.used.bytes)} of ${roomSize(list.limits.bytes)}`
+              : ''}
+          </span>
+        }
+      >
+        In your account
+      </PanelHeading>
       {kept.error && (
-        <PanelNote tone="error" testId="kept-error">
+        <PanelStatus tone="error" data-testid="kept-error">
           {kept.error}
-        </PanelNote>
+        </PanelStatus>
       )}
       {list === null ? (
-        kept.error === null && <PanelNote testId="kept-reading">Reading what your account keeps.</PanelNote>
+        kept.error === null && <PanelStatus data-testid="kept-reading">Reading what your account keeps.</PanelStatus>
       ) : list.exports.length === 0 ? (
-        <PanelNote testId="kept-none">
+        <PanelStatus data-testid="kept-none">
           Nothing is kept yet. An export made while you are signed in is kept here, from the website and from the desktop app.
-        </PanelNote>
+        </PanelStatus>
       ) : (
-        <ul data-testid="kept-exports">
+        <PanelList data-testid="kept-exports">
           {list.exports.map((each) => {
             const saving = kept.saving?.uid === each.uid ? kept.saving : null
             const armed = twoPresses.armed === each.uid
             return (
-              <li key={each.uid} className="al-bar flex h-5 border-b border-al-border" data-testid="kept-export" data-uid={each.uid}>
-                <span
-                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-text"
-                  title={`${each.name}. ${keptWords(each)}.`}
-                  {...infoProps('Kept export', `${keptWords(each)}: ${formatDuration(each.durationSec)} long${each.lufs === null ? '' : `, ${each.lufs.toFixed(1)} LUFS`}. It is in your account, so it is listed here on every machine you sign in on.`)}
-                >
-                  <span className="w-6 shrink-0 font-mono text-[9px] text-al-dim">{each.format.toUpperCase()}</span>
-                  <span className="min-w-0 flex-1 truncate">{each.name}</span>
-                  <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatDuration(each.durationSec)}</span>
-                  <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatFileSize(each.byteSize)}</span>
-                </span>
-                <button
-                  type="button"
+              <PanelItem
+                key={each.uid}
+                kind={each.format.toUpperCase()}
+                name={each.name}
+                figures={[formatDuration(each.durationSec), formatFileSize(each.byteSize)]}
+                words={{
+                  title: `${each.name}. ${keptWords(each)}.`,
+                  ...infoProps('Kept export', `${keptWords(each)}: ${formatDuration(each.durationSec)} long${each.lufs === null ? '' : `, ${each.lufs.toFixed(1)} LUFS`}. It is in your account, so it is listed here on every machine you sign in on.`),
+                }}
+                data-testid="kept-export"
+                data-uid={each.uid}
+              >
+                <PanelAction
+                  tone="bare"
                   onClick={() => player.toggle(each)}
                   aria-pressed={player.playing === each.uid}
-                  className={`al-cell w-10 border-l ${player.playing === each.uid ? 'al-cell--on' : ''}`}
                   data-testid="kept-play"
                   {...(player.playing === each.uid
                     ? infoProps('Stop the file', 'Stops the kept file that is playing. It also stops when the panel closes or turns to another page.')
                     : infoProps('Play the file', 'Plays this kept export from your account, as it arrives. Press again to stop. It plays beside whatever the timeline is doing.'))}
                 >
                   {player.playing === each.uid ? 'Stop' : 'Play'}
-                </button>
-                <button
-                  type="button"
+                </PanelAction>
+                <PanelAction
+                  tone="bare"
                   disabled={kept.saving !== null}
                   onClick={() => void kept.save(each.uid).catch(() => {})}
-                  className="al-cell w-10"
                   data-testid="kept-save"
                   {...infoProps(
                     'Save here',
@@ -243,9 +246,8 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
                   )}
                 >
                   {saving ? `${Math.floor(saving.fraction * 100)}%` : 'Save'}
-                </button>
-                <button
-                  type="button"
+                </PanelAction>
+                <PanelCross
                   disabled={deleting !== null}
                   onClick={() =>
                     twoPresses.press(each.uid, () => {
@@ -257,7 +259,7 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
                     })
                   }
                   aria-label={armed ? `Delete ${each.name}: press again` : `Delete ${each.name}`}
-                  className={`al-cell w-5 border-r-0 hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+                  data-armed={armed ? '' : undefined}
                   data-testid="kept-delete"
                   {...infoProps(
                     'Delete export',
@@ -266,25 +268,21 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
                       'It asks for a second press, so one press takes nothing away.',
                     ),
                   )}
-                >
-                  ×
-                </button>
-              </li>
+                />
+              </PanelItem>
             )
           })}
-        </ul>
+        </PanelList>
       )}
-      <div className="al-bar flex h-5 border-b border-al-border">
-        <button
-          type="button"
+      <PanelActionRow>
+        <PanelAction
           onClick={() => void kept.refresh().catch(() => {})}
-          className="al-cell flex-1 border-r-0"
           data-testid="kept-refresh"
           {...infoProps('Look again', 'Reads the list from your account again: an export made on another machine since this page was opened is then listed.')}
         >
           Look again
-        </button>
-      </div>
-    </>
+        </PanelAction>
+      </PanelActionRow>
+    </PanelGroup>
   )
 }

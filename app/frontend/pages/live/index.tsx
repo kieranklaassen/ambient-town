@@ -246,6 +246,9 @@ import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
 import { historyLine } from './history-line'
 import { keyLine } from './info-keys'
+import { MoreCell, useBarFold } from '@/pro/bar-row'
+import { onlyShuts } from '@/pro/only-shuts'
+
 import HintedStatusBar from './hinted-status-bar'
 import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
@@ -287,9 +290,8 @@ import { usePeaksOfPiece } from './peak-holds'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
-import Grit from './grit'
 import { plateLookDrawn, readStoredPlateLook, storePlateLook } from './plate-look'
-import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
+import { isLightScheme, readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
   clampZoom,
@@ -333,7 +335,7 @@ import {
   steppedSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { FollowCell, ZoomCells, useTransportRoom, type LinkMenu, type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { railsAccountNameServer, useAccountName } from './use-account-name'
@@ -353,6 +355,8 @@ import { useAudioStart, type AudioStatus } from './use-audio-start'
 import { SeedControl } from './seed-control'
 import { StartNote } from './start-note'
 import StationCell, { StationMark } from './station-cell'
+import TownMark from './town-mark'
+import { LIT_RANKS, TOP_BAR_RANKS } from './top-bar-ranks'
 import StationOffer, { StationNoteLine, SwitchedOffLine } from './station-offer'
 import { remoteDot } from './station-words'
 import { useChords } from './use-chords'
@@ -524,7 +528,8 @@ import { useWatchedFolder } from './use-watched-folder'
 import { EverySignIn } from './every-sign-in'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, browserIsLow, FOLDED_HEAD_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import '../../pro/look/index.css'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -607,11 +612,28 @@ function OutputMeter({ live }: { live: boolean }) {
     'data-testid': 'output-meter',
   } as const
   return (
-    <div className="al-topbar__meter w-20 px-1.5" title={off?.text} {...infoProps('Output level', info)}>
+    <div className="al-gap al-topbar__meter" data-rank={TOP_BAR_RANKS.meter} title={off?.text} {...infoProps('Output level', info)}>
+      {/* A line alone could be a slider: a loudspeaker says it is what comes out. */}
+      <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M0.5 3.5H2.5L5.5 1V9L2.5 6.5H0.5ZM7.5 3.5V6.5M9.5 2V8" />
+      </svg>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
 }
+
+/**
+ * From this many cells of 20 px across (960 px) the status bar has room for the computer keyboard's switch, the mapping
+ * modes and the load beside the tempo and the grid of a piece read by BPM: with the longest grid, and the agent's line
+ * with its Undo where the hint stands, it needs 940 px.
+ */
+const MAPS_BESIDE_TIME_COLS = 48
+
+/** From this many (1200 px) it has the way to the Mac app beside the agent's line, and room to read the line. In a narrower window the link waits until the line goes. */
+const APP_BESIDE_LINE_COLS = 60
+
+/** Up to this many cells of 20 px across (1280 px) New, Open and Save are lines under File, beside an account too. */
+const ONE_FILE_CELL_COLS = 64
 
 /** What the top bar's Info text ends on in a piece read by time, which has the tempo on the page nowhere. */
 const NO_TEMPO_CELL = ' The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
@@ -1399,8 +1421,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     moveAgentDrag,
     endDrag,
   } = useWorkstationPanes(browserStorage(), agent.window.open, focus.on)
-  // The names of the transport's groups and the words on its buttons go before the top bar would take a row more.
-  const transportWords = useTransportRoom(barRef, layout.menuBar, !layout.menuBar && !layout.focus)
+  // One row at every width: what has no room is behind More. A small screen's bar has its Menu for that.
+  const topFold = useBarFold(barRef, !layout.menuBar)
 
   const fadesDrawnRef = useRef<ReadonlyMap<string, ClipFades>>(NO_FADES)
   const clipFades = useMemo(() => fadesCarriedOver(fadesDrawnRef.current, effectiveFades(regions)), [regions])
@@ -1432,7 +1454,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
 
   // The channel the device strip shows; the browser's chains load onto it. `showChain` brings one
-  // up in the bottom bar from anywhere else on the page, and `showInput` the Input tab.
+  // up in the bottom bar from anywhere else on the page, and `showInput` the Mic tab.
   const {
     channel: deviceChannel,
     setChannel: setDeviceChannel,
@@ -2546,7 +2568,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       chordsHeldRef.current = true
       chords.tools.onPlayingChange(false)
     }
-    // The live input is the engine's: its device is let go, and the Input tab says it is off.
+    // The live input is the engine's: its device is let go, and the Mic tab says it is off.
     if (input.captureRef.current.enabled || input.captureRef.current.busy) input.disable()
     // Link Audio sends this engine's master and plays into its context: both go with it.
     linkRef.current?.engineStopped()
@@ -2807,7 +2829,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onTake: keepTake,
   })
 
-  // The input is on after all (picked on the Input tab, allowed in the browser): the refusal is old news.
+  // The input is on after all (picked on the Mic tab, allowed in the browser): the refusal is old news.
   const clearInputFault = recording.clearInputFault
   const inputOn = input.capture.enabled
   useEffect(() => {
@@ -3566,7 +3588,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     return used
   }, [sounds, madeLibrary.sounds])
 
-  /** The samples with a stroke on the field: the browser's "In this piece". */
+  /** The samples with a stroke on the field: the browser's "In piece". */
   const samplesInPiece = useMemo(() => {
     const used = new Set<number>()
     for (const sound of sounds) if (sound.strokes > 0) used.add(sound.sampleId)
@@ -5253,6 +5275,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }),
     [arrangement, takeBackTyped],
   )
+  // A hand on Depth or on the vibe's amount is one undo step too, and none when it is called off, on a remote as well.
+  const turning = useMemo(
+    () => ({
+      begin: () => arrangement.beginTurn(),
+      end: (kept: boolean) => {
+        const before = arrangement.endTurn(kept)
+        if (before) void takeBackTyped(before)
+      },
+    }),
+    [arrangement, takeBackTyped],
+  )
 
   // Every number field is dragged up and down, and a drag is one undo step.
   useEffect(
@@ -5905,6 +5938,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('[data-menu], [role="dialog"], [data-of-cell]')) return
+      onlyShuts(event)
       setMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -6469,7 +6503,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     previewVolumeDb: previewVolume,
     computerKeys,
     // The rows of the bar's view: across a narrow shell the bar's side is a row of its own over them.
-    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barSideRows },
+    panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barTabsRows },
     stripView,
     mixer: mixerShown,
     agentPane,
@@ -7282,14 +7316,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
   agent.pageRef.current = page
 
-  // The stations' offer stands among the top bar's notes. Under a one-row bar those lie over the tool row,
-  // and a press meant for a tool is not to answer a question the browser remembers the answer to: there the
-  // offer stands on the field's foot, as it does in focus mode.
-  const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
-  const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
-  // What the piece holds that this build lacks is said for as long as it holds it. Under a one-row bar the
-  // notes lie over the tool row, where a line that stays would hide the tools for good: there it stands on
-  // the field's foot, with the offer.
+  // The top bar's notes hang under it and go when they are done. Two of them stay until they are answered: the
+  // stations' offer, whose answer the browser remembers, so no press meant for something else is to give it, and
+  // what the piece holds that this build lacks. Those stand on the field's foot, where they lie over nothing.
+  const stationOffer = <StationOffer station={stationNotes} />
+  const offerOnField = !layout.focus && stationNotes.role === 'offered'
   const unknownNoteLine = unknownNote && (
     <p
       className="truncate px-1.5 text-[10px] text-al-muted"
@@ -7301,7 +7332,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       {unknownNote.short}
     </p>
   )
-  const noteOnField = layout.menuBar && !layout.focus && unknownNote !== null
+  const noteOnField = !layout.focus && unknownNote !== null
 
   // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
   // and a channel that has appeared on Link.
@@ -7421,21 +7452,35 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           Click anywhere to turn sound on
         </p>
       )}
-      {startError && (
-        <p
-          className="truncate px-1.5 text-[10px] text-al-danger"
-          title={startError}
-          role="alert"
-          data-testid="audio-error"
-          {...infoProps(
-            'Audio error',
-            layout.menuBar
-              ? 'Why the audio engine did not start. Retry, in the Menu, tries again.'
-              : 'Why the audio engine did not start. Retry, to the right of this note, tries again.',
+      {(startError || audioStatus === 'failed') && (
+        <div className="al-note-cells text-[10px]">
+          {startError && (
+            <p
+              className="min-w-0 truncate px-1.5 text-[10px] text-al-danger"
+              title={startError}
+              role="alert"
+              data-testid="audio-error"
+              {...infoProps('Audio error', 'Why the audio engine did not start. Retry, beside it, tries again.')}
+            >
+              Audio did not start: {startError}
+            </p>
           )}
-        >
-          Audio did not start: {startError}
-        </p>
+          {audioStatus === 'failed' && (
+            <button
+              type="button"
+              onClick={() => void retryAudio()}
+              className="al-cell"
+              data-testid="audio-retry"
+              title="Try starting the audio engine again"
+              {...infoProps(
+                'Retry',
+                'Tries to start the audio engine again after it failed. The note beside it says what went wrong.',
+              )}
+            >
+              Retry
+            </button>
+          )}
+        </div>
       )}
       {/* Said once: with no recording running the note under the record button has it, and this line does not repeat it. */}
       {recording.error && recording.state !== 'idle' && (
@@ -7580,9 +7625,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
     />
   )
-  // The right end of the top bar, in this order: the computer
-  // keyboard's switch, Key and MIDI map, then the load. On a small screen they wait in the menu.
-  const perfCell = (
+  // The computer keyboard's switch, Key Map and MIDI Map, then the load: in the status bar, after the hint.
+  // On a small screen, which has no status bar, they wait in the top bar's menu. In a narrow window of a piece read
+  // by BPM the status bar has no room for them beside the tempo and the grid, and they are the first behind More: what
+  // is at its end, Perform and Mix, would be cut off.
+  const mapsInTopBar = layout.statusRows === 0 || (byTempo && layout.colCount < MAPS_BESIDE_TIME_COLS)
+  const loadCell = (
     <PerformanceMeter
       monitor={performanceMonitor}
       open={performanceOpen}
@@ -7591,9 +7639,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       bare={!layout.menuBar}
     />
   )
+  // In the menu it stands in the row itself, which it gives way to.
+  const perfCell = layout.menuBar ? loadCell : <span className="al-topbar__maps flex" data-rank={TOP_BAR_RANKS.maps}>{loadCell}</span>
   const mapCells = (
-    // The rule that starts the group is the first cell's own, so the group is four cells wide to the pixel.
-    <div className="flex items-stretch" role="group" aria-label="Computer keyboard and mapping">
+    <div className="al-topbar__maps flex items-stretch" role="group" aria-label="Computer keyboard and mapping" data-rank={TOP_BAR_RANKS.maps}>
       <button
         type="button"
         onClick={() => changeComputerKeys(!computerKeys)}
@@ -7604,8 +7653,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             ? `The computer keyboard plays notes: A to L and the row above, Z and X for the octave (${shortcutLabel('keyboard.toggle')}). Off, those letters are shortcuts.`
             : `The computer keyboard is off: A is the automate tool, S solos the picked sound, W shows the whole loop (${shortcutLabel('keyboard.toggle')}). On, the letters play notes.`
         }
-        className={`al-cell al-gap w-5 border-l px-0 pl-1 in-data-menu:w-[30px] in-data-menu:pl-0 ${computerKeys ? 'al-cell--on' : ''}`}
+        className={`al-cell al-gap in-data-menu:w-[30px] in-data-menu:px-0 ${computerKeys ? 'al-cell--on' : ''}`}
         data-testid="computer-keys-toggle"
+        data-view-switch=""
         {...infoProps(
           'Computer keys',
           infoText(
@@ -7621,6 +7671,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           <path d="M0.5 0.5 H12.5 V9.5 H0.5 Z M4.5 5.5 V9.5 M8.5 5.5 V9.5" />
           <path d="M3 1 H6 V5.5 H3 Z M7 1 H10 V5.5 H7 Z" fill="currentColor" stroke="none" />
         </svg>
+        <span className="al-statusbar__word in-data-menu:hidden">Computer keys</span>
       </button>
       <div className="flex items-stretch" role="group" aria-label="Mapping" {...{ [MAP_SKIP]: '' }}>
       <button
@@ -7628,46 +7679,45 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         onClick={() => mapping.toggle('key')}
         aria-pressed={mapping.mode === 'key'}
         title={`Key Map: give a control or a marker a key of the computer keyboard (${shortcutLabel('view.keyMap')})`}
-        className={`al-cell w-[30px] px-0 ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
+        className={`al-cell ${mapping.mode === 'key' ? 'al-cell--on' : ''}`}
         data-testid="key-map-toggle"
         data-mappings={mapping.keyTable.length}
         {...infoProps(
           'Key Map',
           infoText(
             mapping.mode === 'key'
-              ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
-              : 'Gives keys of the computer keyboard to buttons, markers and knobs: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+              ? 'Key Map is on: click a marked control or a marker, then press the key it should have. Press again, or Esc, to leave.'
+              : 'Gives keys of the computer keyboard to buttons, markers and knobs: every control that can take one is marked, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
             keyLine('view.keyMap'),
           ),
         )}
       >
-        Key
+        Key Map
       </button>
       <button
         type="button"
         onClick={() => mapping.toggle('midi')}
         aria-pressed={mapping.mode === 'midi'}
         title={`MIDI Map: give a control or a marker a knob, fader or pad of a controller (${shortcutLabel('view.midiMap')})`}
-        className={`al-cell w-[30px] border-r-0 px-0 ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
+        className={`al-cell ${mapping.mode === 'midi' ? 'al-cell--on' : ''}`}
         data-testid="midi-map-toggle"
         data-mappings={mapping.midiTable.length}
         {...infoProps(
           'MIDI Map',
           infoText(
             mapping.mode === 'midi'
-              ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
+              ? 'MIDI Map is on: click a marked control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs: a click picks a marked control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
             keyLine('view.midiMap'),
           ),
         )}
       >
-        MIDI
+        MIDI Map
       </button>
       </div>
     </div>
   )
-  // Undo and redo: in the status bar at the foot, where the top bar's right end
-  // took their room; on a small screen, which has no status bar, in the top bar and its menu.
+  // Undo and redo: in the status bar at the foot; on a small screen, which has none, in the top bar.
   const historyCells = (
     <HistoryControls
       canUndo={canUndo}
@@ -7694,8 +7744,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       type="button"
       onClick={() => setInfoView(!infoView)}
       aria-pressed={infoView}
-      className={`al-cell al-gap w-10 border-l border-r-0 ${infoView ? 'al-cell--on' : ''}`}
+      className={`al-cell al-gap ${infoView ? 'al-cell--on' : ''}`}
       data-testid="info-toggle"
+      data-view-switch=""
       {...infoProps(
         'Info',
         infoText(
@@ -7718,8 +7769,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         setMenuOpen(false)
       }}
       aria-pressed={stripView === 'perform'}
-      className={`al-cell gap-1.5 px-2 border-l border-r-0 ${stripView === 'perform' ? 'al-cell--on' : ''}`}
+      className={`al-cell gap-1.5 ${stripView === 'perform' ? 'al-cell--on' : ''}`}
       data-testid="perform-toggle"
+      data-view-switch=""
       data-performing={perform.performing ? '' : undefined}
       {...infoProps(
         'Perform',
@@ -7754,17 +7806,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     cellsAt: layout.focus ? undefined : layout.statusRows > 0 ? 'foot' : 'menu',
   }
   // The way to the Mac app in plain sight, beside the settings, which have it as a row: in the status
-  // bar, where the hint gives it the room, since the top bar would take a row more for it in a window
-  // 1366 to 1512 wide; on a small screen in the top bar's menu, after the settings.
+  // bar, where the hint gives it the room; on a small screen in the top bar's menu, after the settings.
   const macAppCell = macApp && (
     <MacAppLink
       url={macApp.url}
-      className="al-cell min-w-0 shrink border-l border-r-0 px-2"
+      className="al-cell al-gap min-w-0 shrink"
       title="Download Ambient Town for the Mac (opens in a new tab)"
       onClick={() => setMenuOpen(false)}
       testId="mac-app-cell"
     />
   )
+  // Stop and Undo of the agent's line give way to nothing: with no room for them they would lie under the cell after them.
+  const appInStatusBar = macApp !== null && (!findAsk.line || layout.colCount >= APP_BESIDE_LINE_COLS)
   const settingsCell = (
     <SettingsMenu
       open={settingsOpen}
@@ -7873,6 +7926,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
         style={{ '--al-row-count': layout.rowCount, '--al-shell-spare': `${footSparePx}px` } as CSSProperties}
         data-lm-theme={scheme}
+        data-pro-scheme={isLightScheme(scheme) ? 'own-light' : 'own'}
+        // The keys written on a control are read there. The page's own table is what presses them (`keymap.ts`).
+        data-pro-keys="shown"
+        // Under a finger the page has sizes of its own (docs/small-screens.md).
+        data-pro-size="mouse"
         data-bottom-bar={bottomBarShows ? '' : undefined}
       >
         <Head title="Ambient Town" />
@@ -8010,61 +8068,72 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         </AgentWindow>
         <header
           // In focus mode it is put away, not taken down: every cell keeps what it holds.
-          className={`workstation-region lm-pane al-top sg-col-1 sg-span-edge sg-row-1 sg-rows-1 bg-al-panel text-[11px]${layout.focus ? ' hidden' : ''}`}
+          className={`workstation-region lm-pane al-top sg-col-1 sg-span-edge sg-row-1 sg-rows-1 text-[11px]${layout.menuBar ? '' : ' al-fold-room'}${layout.focus ? ' hidden' : ''}`}
           style={paneVars({ row: 1, rows: Math.max(1, layout.headerRows) })}
           data-rows={layout.headerRows}
           data-menu={layout.menuBar ? (menuOpen ? 'open' : 'closed') : undefined}
+          data-open={topFold.open ? '' : undefined}
           data-testid="top-bar"
           {...infoProps(
             'Top bar',
             layout.menuBar
               ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent${macApp ? ', the settings and the way to the Mac app' : ' and the settings'}. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
-              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
+              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Keep, the markers, the pass, Link and the key. On the right: the output level, ${mapsInTopBar ? 'the computer keyboard, the Key Map and MIDI Map modes and the load of the audio engine, ' : ''}the agent and Export, which publishes too. What has no room in a window this wide is behind More, at the right end. Notes about the audio, exports and uploads show under the bar.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page.' : NO_TEMPO_CELL}`,
           )}
         >
-         {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
-         {layout.menuBar && !layout.focus && <div className="al-toasts">{topBarNotes}</div>}
-         {/* The cells wrap where the window is too narrow for one row; the bar takes the rows they need. */}
-         <div ref={barRef} id="top-bar-cells" className="al-bar al-topbar">
+         {/* The notes hang under the bar, over the field's edge: they are read and gone. Beside a docked agent, clear of its head. */}
+         {!layout.focus && (
+           <div className="al-toasts" style={{ '--al-agent-cols': layout.agentCols } as CSSProperties}>
+             {topBarNotes}
+           </div>
+         )}
+         <div
+           ref={barRef}
+           id="top-bar-cells"
+           className={`al-bar al-topbar${layout.menuBar ? '' : ' al-fold'}`}
+           // Which of the cells that can stand behind More are on: a dot on it says so.
+           data-lit={[openWindow.listening && LIT_RANKS.longListen, linkState.status === 'on' && LIT_RANKS.link].filter(Boolean).join(' ') || undefined}
+         >
           {layout.menuBar && <MenuCell open={menuOpen} onOpenChange={setMenuOpen} />}
-          <BrowserCell place={layout.browser} narrow={layout.narrow} onShownChange={setBrowserShown} />
+          {/* Beside the browser it is as wide as that, so Play stands in line with the tools under it (`look/top.css`). */}
           <div
-            className={`al-topbar__name flex shrink-0 items-center gap-1.5 border-r border-al-border px-1 ${layout.menuBar ? 'w-5 justify-center' : 'w-[90px]'}`}
-            data-lead="first"
-            {...infoProps('Audio', audioDot.info)}
+            className="al-topbar__lead"
+            data-beside={layout.browser === 'pane' ? '' : undefined}
+            style={{ '--al-browser-cols': layout.browserCols } as CSSProperties}
           >
-            <span
-              className={`size-1.5 shrink-0 ${audioStatus === 'live' ? 'bg-al-accent' : 'bg-al-dim'}`}
-              data-testid={audioStatus === 'live' ? 'audio-started' : undefined}
-              data-audio-status={audioStatus}
-              title={audioDot.label}
+            <BrowserCell place={layout.browser} narrow={layout.narrow} onShownChange={setBrowserShown} />
+            <div className="al-topbar__name" data-lead="first" {...infoProps('Audio', audioDot.info)}>
+              <TownMark status={audioStatus} title={audioDot.label} />
+              <h1
+                className={layout.menuBar ? 'sr-only' : ''}
+                data-rank={TOP_BAR_RANKS.name}
+                {...infoProps(
+                  'Ambient Town',
+                  'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
+                )}
+              >
+                Ambient Town
+              </h1>
+            </div>
+            <SessionControls
+              sessions={saved}
+              saveState={saveState}
+              panel={sessionPanel}
+              onPanelChange={setSessionPanel}
+              onSave={saveSession}
+              onSaveFile={() => saveSessionFile(true)}
+              onOpen={openSession}
+              onPickFile={pickSessionFile}
+              onOpenFile={openSessionFile}
+              fileAsk={fileAsk}
+              // Beside an account the three have a cell each, as far as a window has the room for them.
+              menu={!hosted || (!layout.menuBar && layout.colCount <= ONE_FILE_CELL_COLS)}
+              hosted={hosted}
+              serverName={desktopAccount.serverName}
+              onSaveToAccount={saveSessionToAccount}
+              remote={stationNotes.session}
             />
-            <h1
-              className={layout.menuBar ? 'sr-only' : 'truncate text-[11px] font-normal text-al-text'}
-              {...infoProps(
-                'Ambient Town',
-                'An instrument in the browser: paint sounds onto a looping field, play keys and chords through instruments and effects, mix, and record a live input.',
-              )}
-            >
-              Ambient Town
-            </h1>
           </div>
-          <SessionControls
-            sessions={saved}
-            saveState={saveState}
-            panel={sessionPanel}
-            onPanelChange={setSessionPanel}
-            onSave={saveSession}
-            onSaveFile={() => saveSessionFile(true)}
-            onOpen={openSession}
-            onPickFile={pickSessionFile}
-            onOpenFile={openSessionFile}
-            fileAsk={fileAsk}
-            menu={!hosted}
-            serverName={desktopAccount.serverName}
-            onSaveToAccount={saveSessionToAccount}
-            remote={stationNotes.session}
-          />
           {layout.statusRows === 0 && historyCells}
           <Transport
             transport={transport}
@@ -8124,7 +8193,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
             linkMenu={linkMenu}
-            room={transportWords}
+            menu={layout.menuBar}
           />
           {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. Not in focus mode, which puts this bar away: a menu the group had open would be left over the field. */}
           {layout.statusRows === 0 && !layout.focus && byTempo && <TimeCells time={timeControls} />}
@@ -8134,28 +8203,34 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             tuning={tuning}
             onTuningChange={(next) => arrangement.setTuning(next)}
           />
-          {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
-          {audioStatus === 'failed' && (
-            <button
-              type="button"
-              onClick={() => void retryAudio()}
-              className="al-cell w-10 border-l border-r-0"
-              data-testid="audio-retry"
-              title="Try starting the audio engine again"
-              {...infoProps(
-                'Retry',
-                'Tries to start the audio engine again after it failed. The note beside it says what went wrong.',
-              )}
-            >
-              Retry
-            </button>
-          )}
-          {/* The right half stays together: it goes onto the next row as one. */}
+          <span className="al-topbar__room" aria-hidden="true" />
           <div className="al-topbar__end">
           {layout.menuBar && seedCell}
-          <div className="flex items-center border-l border-al-border">
-            <OutputMeter live={started} />
-          </div>
+          <OutputMeter live={started} />
+          {mapsInTopBar && mapCells}
+          {mapsInTopBar && perfCell}
+          {layout.menuBar && infoCell}
+          {layout.menuBar && performCell}
+          <button
+            type="button"
+            onClick={toggleAgent}
+            aria-pressed={agent.window.open}
+            title="The agent: ask for sounds and changes in words"
+            className={`al-cell al-gap ${agent.window.open ? 'al-cell--on' : ''}`}
+            data-testid="agent-toggle"
+            {...infoProps(
+              'Agent',
+              agent.window.open
+                ? 'Hides the agent. Its conversation is kept, and work in hand carries on.'
+                : 'Opens the agent: ask in words for sounds and changes, and it makes them with the same controls you use.',
+            )}
+          >
+            Agent
+          </button>
+          {/* There when more than one station is open or this one does not play: what this station is, and the list. */}
+          <StationCell station={stationNotes} walk={walk} />
+          {/* The Rails app's own cell: the desktop app signs in under File. */}
+          {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           <ExportPanel
             open={exportOpen}
             onOpenChange={showExport}
@@ -8181,37 +8256,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             sending={sending}
             writingMp3={writingMp3}
           />
-          {layout.menuBar && perfCell}
-          {layout.menuBar && mapCells}
-          {layout.menuBar && infoCell}
-          {layout.menuBar && performCell}
-          <button
-            type="button"
-            onClick={toggleAgent}
-            aria-pressed={agent.window.open}
-            title="The agent: ask for sounds and changes in words"
-            className={`al-cell w-[60px] border-l border-r-0 ${agent.window.open ? 'al-cell--on' : ''}`}
-            data-testid="agent-toggle"
-            {...infoProps(
-              'Agent',
-              agent.window.open
-                ? 'Hides the agent. Its conversation is kept, and work in hand carries on.'
-                : 'Opens the agent: ask in words for sounds and changes, and it makes them with the same controls you use.',
-            )}
-          >
-            Agent
-          </button>
-          {/* There when more than one station is open or this one does not play: what this station is, and the list. */}
-          <StationCell station={stationNotes} walk={walk} />
-          {/* The Rails app's own cell: the desktop app signs in under File, since its top bar has no room for one. */}
-          {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
           {layout.statusRows === 0 && settingsCell}
           {layout.statusRows === 0 && macAppCell}
-          {/* At the right end: the computer keyboard, Key, MIDI, then the load. */}
-          {!layout.menuBar && mapCells}
-          {!layout.menuBar && perfCell}
           </div>
+          {!layout.menuBar && <MoreCell fold={topFold} of="top bar" testId="top-bar-more" />}
          </div>
         </header>
 
@@ -8232,7 +8281,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag || visualDrag ? 'al-drawer--away' : ''}` : ''
           }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
-            layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
+            browserIsLow(layout) ? ' al-browser--low' : ''
           }`}
           style={paneVars({
             col: 1,
@@ -8314,7 +8363,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 )
               }
               previewMode={previewMode}
-              onPreviewModeChange={changePreviewMode}
             />
           }
           chains={
@@ -8334,7 +8382,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               reveal={madeInWords?.kind === 'effect' ? String(madeInWords.id) : null}
               make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
               previewMode={previewMode}
-              onPreviewModeChange={changePreviewMode}
             />
           }
           effects={
@@ -8357,7 +8404,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               }}
               onPreview={factory.previewChain}
               previewMode={previewMode}
-              onPreviewModeChange={changePreviewMode}
             />
           }
           visuals={
@@ -8466,7 +8512,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         )}
         {mapping.mode === null && voiceMap.picking !== null && (
           <>
-            {/* The voice is being given a knob: every knob and fader it could move is boxed, and the next one clicked is its. */}
+            {/* The voice is being given a knob: every knob and fader it could move is marked, and the next one clicked is its. */}
             <MapOverlay
               kind="voice"
               only={voiceCanMove}
@@ -8654,6 +8700,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             />
           }
           visuals={timelineVisuals}
+          scheme={scheme}
           markers={{
             list: markers,
             selectedId: selectedMarker?.id ?? null,
@@ -8705,7 +8752,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
+              selectedLook={
+                selected && {
+                  colour: brushColours.get(selected.sampleId) ?? null,
+                  kind: shownInfo.get(selected.sampleId)?.analysis?.kind ?? null,
+                }
+              }
               selectedCount={chosen.length}
+              selectedMixed={chosen.some((stroke) => stroke.rows !== chosen[0].rows)}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}
@@ -8722,6 +8776,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              turning={turning}
               onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
               selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, keyShift)}`}` : null}
               vary={{
@@ -8754,7 +8809,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 layout.menuBar ? (
                   <FocusCell on={focus.on} onChange={setFocusMode} className="border-l border-r-0" />
                 ) : (
-                  // What of the piece is in view is one group: where the row wraps it goes onto the next as one.
+                  // What of the piece is in view closes the row: each of these is a cell of it, and goes behind More by a rank of its own.
                   <div className="flex shrink-0 items-stretch">
                     {/* The row is full at 1280 px: the way into focus mode is in the status bar, and here only where there is none. */}
                     {layout.statusRows === 0 && <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
@@ -8850,7 +8905,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             row: layout.deviceStart,
             rows: layout.deviceRows,
           })}
-          rows={layout.deviceRows}
+          // The rows of what the bar shows: the row of its tabs is over them.
+          rows={layout.deviceRows - layout.barTabsRows}
           fillsFoot={layout.statusRows === 0}
           open={barOpen}
           // In focus mode there is no folded row to leave: the bar goes away whole.
@@ -8893,6 +8949,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               : null
           }
           sound={activeSound}
+          soundKind={activeSound ? kindOfSound(activeSound.sampleId) : null}
           channel={deviceChannel}
           onChannelChange={setDeviceChannel}
           chainAsked={chainAsked}
@@ -8932,6 +8989,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onPanChange: (value) => changeControl('synth.pan', value),
             },
             maxLevel: STRIP_LEVEL_MAX,
+            onHeld: (id, held) => (held ? arrangement.takeControl(id) : arrangement.letGoOfControl(id)),
           }}
           // In focus mode there is no browser to show.
           samples={
@@ -9207,6 +9265,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onInfoViewChange={setInfoView}
             onFind={() => setPaletteOpen(true)}
             says={againSays}
+            infoShown={layout.infoCols > 0}
             tool={tool}
             strokeHover={strokeHover}
             proposalHover={proposalHover}
@@ -9218,13 +9277,21 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             performShown={stripView === 'perform'}
             performing={perform.performing}
             onPerformShownChange={togglePerform}
-            view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
-            macApp={macApp !== null}
+            view={
+              <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap">
+                Focus
+              </FocusCell>
+            }
+            macApp={appInStatusBar}
+            maps={!mapsInTopBar}
           >
+            {/* What is done to the piece, then what plays it, then the app itself. */}
             {byTempo && <TimeCells time={timeControls} />}
             {historyCells}
-            {macAppCell}
+            {!mapsInTopBar && mapCells}
+            {!mapsInTopBar && perfCell}
             {settingsCell}
+            {appInStatusBar && macAppCell}
           </HintedStatusBar>
         )}
         {strokeMenu && menuStroke && menuWay && (
@@ -9311,7 +9378,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onClose={() => setSampleMenu(null)}
           />
         )}
-        <Grit scheme={scheme} />
       </main>
       </EverySignIn>
       </SwitchedOffContext>
