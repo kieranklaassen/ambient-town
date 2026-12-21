@@ -979,7 +979,11 @@
   background: var(--pro-raised);
 }
 
-/* The load is a short scale with its figure: quiet while there is room, and in the colour of an alarm when there is none. */
+/* The load is a short scale with its figure: quiet while there is room, and in the colour of an alarm when there is none. Its parts stand as far apart in the menu of the top bar as they do here. */
+.workstation-shell.sg-grid .al-load {
+  gap: 6px;
+}
+
 .workstation-shell.sg-grid .al-load__figure {
   min-inline-size: 24px;
   text-align: start;

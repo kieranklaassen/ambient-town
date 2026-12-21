@@ -192,10 +192,9 @@
   color: var(--pro-on-mute);
 }
 
-/* A value nobody has touched is a step quieter than one that was set, and is read as easily. */
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-dropdown[data-usual]:not(:hover, :focus-visible),
+/* A number nobody has touched is a step quieter than one that was set, as a list and a line are everywhere. */
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-named[data-usual] .al-field:not(:hover, :focus) {
-  color: color-mix(in srgb, var(--pro-muted), var(--pro-text) 50%);
+  color: var(--al-press-muted);
 }
 
 /* ---- The tools ---- */
@@ -424,6 +423,11 @@
 
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='7'] > .al-in-hand {
   min-inline-size: 84px;
+}
+
+/* Before a name is cut the boxes of the numbers let go of the room beside the figure. From Duplicate on: in a row that still has it, that room would only bring the next thing back out of More. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='9'] .lm-figure {
+  padding-inline: 4px;
 }
 
 /* A cell that opens a menu, lit because something is set in it, is on as a switch is. */

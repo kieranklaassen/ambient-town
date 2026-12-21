@@ -1749,11 +1749,6 @@
   justify-self: stretch;
 }
 
-/* A line of the pane that stands where it usually does is quiet; moved, it has the colour of a number that was turned. */
-.workstation-shell.sg-grid .al-browser pro-slider[data-usual] {
-  --pro-accent: var(--pro-muted);
-}
-
 /* The headphones stand in the play cell's column. On, a click on a row is heard. */
 .workstation-shell.sg-grid .al-preview-volume > .al-cell {
   inline-size: 24px;

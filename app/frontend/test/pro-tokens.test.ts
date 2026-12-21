@@ -43,8 +43,12 @@ function given(sheet: string, selector: string, property: string): string {
   }
   throw new Error(`${sheet} gives ${selector} no ${property}`)
 }
+/** An option of a choice, as base.css writes it: with what it leaves alone. */
+const OPTION = ':where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *))'
 /** A value that lies on a row with the ground of what is pressed: the two lie on each other. */
 const ON_A_PRESSED_ROW = [
+  ['base.css', `.lm-choice__option[data-neutral]${OPTION}:is([aria-pressed='true'], [aria-checked='true']):not(:disabled)`],
+  ['base.css', `.lm-choice__option${OPTION}:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true'])`],
   ['panels.css', '.al-panel__choice--segment > .al-panel__option--on[data-neutral]'],
   ['panels.css', '.al-panel__choice--segment > .al-panel__option:hover:not(:disabled)'],
   ['panels.css', '.al-panel__choice--segment > .al-panel__option--on'],

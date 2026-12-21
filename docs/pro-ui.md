@@ -30,6 +30,10 @@ What a thing is, its form says before its words are read:
   Off, Never) has the most of the ink (`--al-press-chosen`) and no accent.
 
 A row of values is one ground, and the chosen value is the only shape on it.
+That shape lies on a ground of the ink already, so it takes less of it: 12 %
+where the value stands for nothing done (`--al-press-row-chosen`, for the 19 %
+of `--al-press-chosen` anywhere else) and 9 % under the pointer
+(`--al-press-row-over`, for 15 %).
 What stands in a bar as a word (File, Agent, Settings) has no ground until the
 pointer is on it.
 
@@ -67,8 +71,8 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment in the bottom bar, a value in a menu, the row in hand, the name of the strip in hand (with a line of 1 px in the same colour round its column), Play while the piece plays |
 | Chosen, where many are chosen at once or something beside it is filled | a part of the accent (18 % of `--al-accent-fill` over the segment's own ground), words in `--pro-text` | a value of a segment in a panel (Settings, Export, Publish), the size of a stroke |
 | Chosen, and it is a place | the accent's soft ground, words in `--al-on-soft` | where a list of the browser looks (Factory, Made), where a pick goes (Onto Keys), the three parts of the Visuals tab |
-| Chosen, and it stands for nothing done | lifted (`--al-press-chosen`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off and None in a row of values |
-| Set to its usual value | words in `--pro-muted` in a menu, and in a bar half-way from there to `--pro-text`, where it is read all day; what was changed is in `--pro-text`. By `data-usual` | the tuning, the level at 0 dB, what a menu's row is set to |
+| Chosen, and it stands for nothing done | lifted (`--al-press-row-chosen` on a row of values, `--al-press-chosen` elsewhere), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off and None in a row of values |
+| Set to its usual value | words in `--pro-muted` in a menu, and on the ground of what is pressed half-way from there to `--pro-text`; a slider's fill and its figure in `--pro-muted`, still read at 4.5 to 1. What was changed is in full ink, and a slider that was moved in the accent. By `data-usual` on the control, and for a list and a slider by one rule in `base.css`, wherever they stand. The four lines of Randomize keep their sound's colour, fainter until they are moved | the tuning, the level at 0 dB, Depth at 100 %, the lists and the sliders of the browser and of a block of the chain, what a menu's row is set to |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Focus, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar |
@@ -78,15 +82,15 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
 | Under the pointer | `--al-press-over` on what has a ground, `--pro-quiet-over` on what has none | everything pressed |
 | The keyboard is on it | a ring of 2 px inside its edge, in the accent; on what is filled or on, in the ink of its words and a pixel further in | everything pressed |
-| At the value it starts from | its value and its slider muted, still read at 4.5 to 1; what a hand has changed is in full ink. By `data-usual` on the control | the lists and the sliders of a block of the chain |
 | Off | words in `--pro-off`, whole and not faded; a sentence to be read is never in it | everything pressed |
-| On, and out of use now | the box and its tick muted, never in the accent | the ticks of a block of the chain |
+| On, and out of use now | the box lifted (`--al-press-chosen`), its tick and its word in `--pro-off`, never in the accent | every tick, such as Hear myself while the input is off |
 | It can be given a key or a controller | a dot of the accent at its right-hand corner; once it has one, an edge in the accent and its key; the one in hand, a ring of 2 px that stands off it, so what is on is drawn as ever | everything pressed, in a map mode |
 | Something is on behind More | a dot of the accent on More | the two bars |
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
 
 The accent fills nothing else. A sound's own colour is on its glyph, its
-stroke, its tab, the top of its strip and the wave of its preview. In the list
+stroke, its tab, the top of its strip, the lines of its Randomize and the wave
+of its preview. In the list
 of samples a sound that is on the field has a short stroke of that colour in
 its glyph's place, with a thin ring in a darker shade, so a pale one is seen on
 paper.
@@ -168,6 +172,14 @@ The tools stand still whatever is picked. Their names and their keys go by the
 width of the row alone (`TOOLS_SHOW_FROM` in `tool-ranks.ts`, written on the row
 as `data-shows`), and the one that is chosen is no heavier than the rest. Where
 they have no names, a screen that is touched has the chosen one's beside them.
+
+The name of the stroke in hand is what gives way in the tools' row. Before it is
+cut, the boxes of the numbers let go of the room beside their figures: in a row
+that has put Duplicate behind More, the edge of a number stands 4 px from it.
+
+The tabs of the bottom bar are whole on the smallest phone too. Under 460 px
+the meters leave them while the bar is open, since what they show is in it, and
+the list of the channels takes what the tabs leave.
 
 Size in the tools' row is the size of the stroke in hand with Select, which it
 shows and changes, and the brush's with Paint.

@@ -267,15 +267,23 @@
   }
 }
 
+/*
+  A phone held upright. The four places are whole and the list beside them
+  has what is left, so it is told by its word and not taken for the fold that
+  stands after it. Every channel's meter is in the Mix and at the end of its
+  chain: in the tabs it stands while the bar is folded and nothing else says
+  what sounds.
+*/
 @container al-bar-tabs (max-width: 459px) {
   /* The list beside the tabs names the place that has a tab only while it shows. */
-  .workstation-shell.sg-grid .al-bar-tabs:not([data-folded]) .al-bar-tab[data-passing] {
+  .workstation-shell.sg-grid .al-bar-tabs:not([data-folded]) .al-bar-tab[data-passing],
+  .workstation-shell.sg-grid .al-bar-tabs:not([data-folded]) .al-bar-tab .lm-meter {
     display: none;
   }
 
   .workstation-shell.sg-grid .al-bar-tab {
     gap: 5px;
-    padding-inline: 6px;
+    padding-inline: 5px;
   }
 
   .workstation-shell.sg-grid .al-bar-tab .lm-meter,
@@ -288,7 +296,10 @@
   }
 
   .workstation-shell.sg-grid .al-bar-tabs__channel > select {
-    inline-size: 84px;
+    --al-arrow-in: 6px;
+
+    inline-size: clamp(72px, 100cqi - 240px, 136px);
+    padding: 0 18px 0 6px;
   }
 }
 
@@ -1899,17 +1910,6 @@
   color: var(--pro-danger);
 }
 
-/* What stands where it stands by itself is quiet, and lights up once a hand has moved it. */
-.workstation-shell.sg-grid .al-chain pro-slider[data-usual] {
-  --pro-accent: var(--pro-muted);
-  --pro-text: var(--pro-muted);
-}
-
-/* A list that stands at its usual value is a step quieter: a look over a chain finds what somebody set. */
-.workstation-shell.sg-grid .al-chain .lm-dropdown[data-usual]:not(:hover, :disabled) {
-  color: var(--al-press-muted);
-}
-
 /* The half of Answer's round that sounds now is read first. */
 .workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half[data-now] {
   color: var(--pro-text);
@@ -2030,7 +2030,6 @@
 }
 
 .workstation-shell.sg-grid .al-randomize__amounts > [data-usual] {
-  --pro-text: var(--pro-muted);
   --pro-accent: color-mix(in srgb, var(--pro-panel), var(--al-sound-hue, var(--pro-muted)) 72%);
 }
 
@@ -2381,14 +2380,6 @@
 
 .workstation-shell.sg-grid .al-chain .al-way__rec:not([data-tone='line']) > svg {
   color: inherit;
-}
-
-/* A tick that is on and cannot be used now says that it is on, and does not shine. */
-.workstation-shell.sg-grid .al-chain .lm-tick:disabled[aria-pressed='true'] > i {
-  --pro-accent: var(--al-press-chosen);
-  --pro-on-accent: var(--pro-off);
-
-  border-color: transparent;
 }
 
 /* ---- A list in a block that is lower than the list is long ---- */

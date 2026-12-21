@@ -1291,6 +1291,16 @@ describe('PaintToolbar depth', () => {
     expect(told).toEqual(['begin', 'depth 0', 'end true'])
   })
 
+  it('is quiet at the whole depth, where a piece starts, and not once it is moved', async () => {
+    toolbar({ depth: 1 })
+    await drawn()
+    expect(numberHost(screen.getByTestId('depth-field')).hasAttribute('data-usual')).toBe(true)
+    cleanup()
+    toolbar({ depth: 0.99 })
+    await drawn()
+    expect(numberHost(screen.getByTestId('depth-field')).hasAttribute('data-usual')).toBe(false)
+  })
+
   it('says in the info view what the depth does to a stroke low on the field', () => {
     toolbar({ depth: 0.5 })
     expect(undescribedControls(document.body)).toEqual([])

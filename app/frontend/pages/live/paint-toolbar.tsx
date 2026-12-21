@@ -531,6 +531,7 @@ function AmountSlider({
         unit="%"
         usual={usual * 100}
         disabled={disabled}
+        data-usual={percentOf(amount) === percentOf(usual) ? "" : undefined}
         onGrab={() => {
           hand.current = { found: amount, moved: false };
           turning?.begin();
