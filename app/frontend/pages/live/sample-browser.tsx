@@ -106,11 +106,11 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
     pane: 'Instrument presets, by category. Pick a row to read what it is, hear it first, then load it onto Keys.',
   },
   chains: {
-    tab: 'Shows the effect chains. A chain replaces the effects of one channel: Keys, Strokes, Mic or Master.',
+    tab: 'Shows the effect chains. A chain replaces the effects of one channel: Keys, a sound, Mic or Master.',
     pane: 'Effect chains, by category. Pick a row to read what it is, hear it first, then load it onto the channel lit in Onto.',
   },
   effects: {
-    tab: 'Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, Strokes, Mic or Master.',
+    tab: 'Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, a sound, Mic or Master.',
     pane: 'Effects, by kind, each with its presets under it. Pick a row to read what it is, hear it first, then add it to the channel lit in Onto, or drag it onto the chain in the bottom bar.',
   },
   visuals: {

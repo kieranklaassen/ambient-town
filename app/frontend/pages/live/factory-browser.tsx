@@ -519,13 +519,13 @@ interface OntoBarProps {
   noun: 'chain' | 'effect'
   channel: DeviceChannel
   onChannelChange: (channel: DeviceChannel) => void
-  /** The sound the Strokes channel edits, if there is one. */
+  /** The sound the Sound channel shows, if there is one. */
   sound: ActiveSound | null
 }
 
 /**
  * The Onto bar of a list of chains or of effects: the channel what is picked
- * goes on, which is the channel the bottom bar shows. On Strokes it names the
+ * goes on, which is the channel the bottom bar shows. On Sound it names the
  * sound, or says that there is none to go onto yet.
  */
 export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps) {
@@ -584,7 +584,7 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
           data-testid={`${noun}-needs-sound`}
           {...infoProps(
             'No sound yet',
-            `Strokes has no sound to put ${one} on. Pick a sample as the brush, or select a stroke on the field, and ${one} can ${chain ? 'load onto' : 'go onto'} it.`,
+            `No sound is in hand to put ${one} on. Pick a sample as the brush, or select a stroke on the field, and ${one} can ${chain ? 'load onto' : 'go onto'} it.`,
           )}
         >
           Pick a sound first, then {chain ? 'load a chain onto' : 'add an effect to'} it.
@@ -700,7 +700,7 @@ export function ChainBrowser({
           ? `Eight seconds of the chain at work on ${sound.name}, the sound it would go onto.`
           : needsSound
             ? 'Eight seconds of the chain at work on a dry electric piano, as there is no sound to hear it on.'
-            : 'Eight seconds of the chain at work on a dry electric piano. With Onto on Strokes, it is heard on the painted sound instead.'
+            : 'Eight seconds of the chain at work on a dry electric piano. With Onto on Sound, it is heard on the painted sound instead.'
       }
       loadInfo={`Replaces the effects on ${onto} with the effects of this chain. Undo takes it back.`}
       holdInfo={`Held until there is a sound: ${target} has none to put a chain on. Pick a sample as the brush, or select a stroke on the field.`}

@@ -1178,7 +1178,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [perform.silent],
   )
   // What is selected on the field: one stroke, or with Shift several (`stroke-selection.ts`). The one picked last
-  // is the stroke the toolbar, the handles and the Strokes channel are about.
+  // is the stroke the toolbar, the handles and the Sound channel are about.
   const [selection, setSelection] = useState<StrokeSelection>(NO_SELECTION)
   // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute, Reverse and Quantize work on.
   const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
@@ -8594,7 +8594,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onClipChange={changeClip}
           onClipRemove={removeClip}
           onClipCopy={copyClip}
-          // The stroke is selected by then, so the Strokes channel is its sound's.
+          // The stroke is selected by then, so the Sound channel is its sound's.
           onOpenChain={showSettings}
           onPaintTakeBack={takeBackPaint}
           onFingerTap={fingerTap}

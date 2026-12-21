@@ -12,7 +12,7 @@ A preset here is a patch: devices the app already has, with their settings.
 - An **instrument preset** is one instrument, its parameters, and up to
   twelve effects after it. It loads onto Keys.
 - An **effect preset** is a chain: one to twelve effects with their
-  parameters. It loads onto Keys, Strokes, Mic or Master. The lists and the
+  parameters. It loads onto Keys, a sound, Mic or Master. The lists and the
   tools call it a chain; the agent is told a person may say "effect preset".
 - A **sample** is a made sound: a patch, the notes that drive it, and a
   length (`docs/generated-sounds.md`, `audio/made-sounds.ts`).

@@ -104,6 +104,12 @@ hand. A chain's row names its first effect and how many more there are, and
 all of them in a browser dragged to 440 px; they are in its tooltip and in the
 info view too, and at the foot once the row is picked.
 
+One place has one name. The tab, the list of chains, the pickers, the browser's
+Onto and the Push say Sound for the chain of the sound in hand, beside Keys,
+Mic and Master; where every painted sound is meant together, as in the column
+of what arrives at the Master, the word is Sounds. A stroke is what is on the
+field, and Strokes names nothing else.
+
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
 under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, two of the
 four fills that are too near each other to be told apart, and a ground of what

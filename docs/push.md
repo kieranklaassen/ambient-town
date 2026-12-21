@@ -140,8 +140,8 @@ What a press came to is written across the title line for a moment.
 
 | Page | Button | Above | Encoders | Below |
 | ---- | ------ | ----- | -------- | ----- |
-| Device | **Device**; again, the next channel | The devices of the shown channel: the instrument, each effect, Out. With **Delete** held, an effect is taken out | Eight parameters of the picked device | Keys, Strokes, Mic, Master; the preset before and after; the eighth turns the effect on and off |
-| Mix | **Mix**; again Pans, then Channels | Levels, Pans, Channels | One painted sound each; or keys, mic, strokes, reverb and master | The painted sounds: a press picks one. In Channels, the channel's devices |
+| Device | **Device**; again, the next channel | The devices of the shown channel: the instrument, each effect, Out. With **Delete** held, an effect is taken out | Eight parameters of the picked device | Keys, Sound, Mic, Master; the preset before and after; the eighth turns the effect on and off |
+| Mix | **Mix**; again Pans, then Channels | Levels, Pans, Channels | One painted sound each; or keys, mic, all sounds, reverb and master | The painted sounds: a press picks one. In Channels, the channel's devices |
 | Stroke | **Clip**; again, the next stroke | Mute, Reverse, To playhead, Clear auto, the stroke before and after | Start, Length, Row, Height, Level, Fade in, Fade out, how often it sounds | Its sound as the brush, Its effects, Deselect |
 | Chords | **Note** twice | Play, Hold, Drift, New, Another | Feel, Rhythm, Length, Octave, Colour, the picked chord | The four chords by name; the chord before and after on the ring |
 | Scale | **Scale** | In key, and six roots | Scale, Root, Pad octave | Lock keys, and the other six roots |

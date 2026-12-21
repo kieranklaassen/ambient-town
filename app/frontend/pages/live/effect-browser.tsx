@@ -107,7 +107,7 @@ interface EffectBrowserProps extends PreviewModeProps {
   /** The channel shown in the device strip: where an effect goes. */
   channel: DeviceChannel
   onChannelChange: (channel: DeviceChannel) => void
-  /** The sound the Strokes channel edits, if there is one. */
+  /** The sound the Sound channel shows, if there is one. */
   sound: ActiveSound | null
   /** The effects on that channel now, by registry id: their rows say so. */
   onChannel: readonly string[]
@@ -215,7 +215,7 @@ export default function EffectBrowser({
           ? `Eight seconds through the effect on ${sound.name}, the sound it would go onto.`
           : needsSound
             ? 'Eight seconds through the effect on a dry electric piano, as there is no sound to hear it on.'
-            : 'Eight seconds through the effect on a dry electric piano. With Onto on Strokes, it is heard on the painted sound instead.'
+            : 'Eight seconds through the effect on a dry electric piano. With Onto on Sound, it is heard on the painted sound instead.'
       }
       loadInfo={`Adds the picked effect after the effects on ${onto}${channel === 'master' ? ', in front of the limiter while that is last' : ''}: as it starts, or on the preset whose row is picked. The bottom bar turns to ${target} and scrolls to it, and undo takes it out. To put it between two effects, drag its row onto the chain in the bottom bar.`}
       holdInfo={`Held until there is a sound: ${target} has none to put an effect on. Pick a sample as the brush, or select a stroke on the field.`}

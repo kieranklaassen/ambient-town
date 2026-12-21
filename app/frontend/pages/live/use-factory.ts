@@ -47,7 +47,7 @@ export interface Factory {
   presetLoadingId: string | null
   /** The chain last loaded onto the channel shown, while its effects are still the ones there. */
   chainId: string | null
-  /** The chain on each channel now (on Strokes, the sound's), where one was loaded and is still there. */
+  /** The chain on each channel now (on Sound, that of the sound in hand), where one was loaded and is still there. */
   chainsOn: Readonly<Partial<Record<DeviceChannel, string>>>
   chainLoadingId: string | null
   error: string | null
@@ -64,7 +64,7 @@ export interface Factory {
    * the master it goes in front of the limiter. True once it is there.
    */
   addEffect: (effect: PatchDevice, target?: ChainTarget) => Promise<boolean>
-  /** The effects on each channel now (on Strokes, the sound's), by registry id in signal order. */
+  /** The effects on each channel now (on Sound, that of the sound in hand), by registry id in signal order. */
   effectsOn: Readonly<Record<DeviceChannel, readonly string[]>>
   previewPreset: (preset: PresetPatch) => void
   previewChain: (chain: ChainPatch) => void

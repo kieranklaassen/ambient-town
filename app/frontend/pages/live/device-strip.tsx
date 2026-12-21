@@ -51,7 +51,7 @@ export type { LiveInputPanelProps }
  */
 export const DEVICE_CHANNELS = [
   { id: 'instrument', label: 'Keys' },
-  { id: 'sound', label: 'Strokes' },
+  { id: 'sound', label: 'Sound' },
   { id: 'input', label: 'Mic' },
   { id: 'master', label: 'Master' },
 ] as const
@@ -61,8 +61,21 @@ const CHANNEL_LABELS = Object.fromEntries(
   DEVICE_CHANNELS.map((channel) => [channel.id, channel.label]),
 ) as Record<(typeof DEVICE_CHANNELS)[number]['id'], string>
 
-/** What arrives at the Master: every channel in front of it. */
-const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master')
+/**
+ * What arrives at the Master: every channel in front of it. All the painted
+ * sounds arrive there together, so their row says Sounds, while the channel it
+ * shows is that of the one in hand.
+ */
+const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master').map((channel) =>
+  channel.id === 'sound'
+    ? {
+        ...channel,
+        label: 'Sounds',
+        title: 'Show the chain of the sound in hand',
+        info: 'Every painted sound, each through a chain of its own, plays into the Master here. A press shows the chain of the sound in hand; with none in hand it lists the sounds to pick from.',
+      }
+    : channel,
+)
 
 /** The two views of the bar, as the switch above the channel list names them. */
 /** The desktop app's extra tab: what its plug-in host found. Not a channel, so it sits last. */
@@ -277,7 +290,7 @@ const LOW_VIEW_ROWS = 12
 const SOUND_KEY = 'sound:'
 const soundKey = (sampleId: number): string => `${SOUND_KEY}${sampleId}`
 /** The painted sounds' channel in the picker while no sound is in hand: its chain asks for one. */
-const STROKES_LABEL = DEVICE_CHANNELS.find((channel) => channel.id === 'sound')?.label ?? 'Strokes'
+const SOUND_LABEL = CHANNEL_LABELS.sound
 
 /** A knob cell is three rows of the module; the title bar and the strip's top rule come off first. */
 export function knobRows(stripRows: number): number {
@@ -664,7 +677,7 @@ export default function DeviceStrip({
                   {sound && !mix.channels.some((entry) => entry.sampleId === sound.sampleId) && (
                     <option value={soundKey(sound.sampleId)}>{sound.name}</option>
                   )}
-                  {!sound && <option value="sound">{STROKES_LABEL}</option>}
+                  {!sound && <option value="sound">{SOUND_LABEL}</option>}
                   {tabs
                     .filter((tab) => tab.id !== 'sound')
                     .map((tab) => (
@@ -787,7 +800,7 @@ export default function DeviceStrip({
                   onSoundNeeded={onSoundNeeded}
                   randomize={randomize}
                   squareRandomize={squareRandomize}
-                  channelLabel={CHANNEL_LABELS.sound}
+                  channelLabel={sound.name}
                   preview={effectPreview}
                   out={out('sound')}
                 />
@@ -805,7 +818,7 @@ export default function DeviceStrip({
               ) : (
                 <Hint
                   infoTitle="No sound picked"
-                  info="The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
+                  info="The Sound channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
                 >
                   Pick a sound to give it its own effects.
                 </Hint>
