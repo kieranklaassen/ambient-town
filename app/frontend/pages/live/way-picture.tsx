@@ -8,7 +8,7 @@
 // to be quiet. It is a picture and takes no pointer: the control it stands in
 // says what it shows.
 
-import type { PassMark, PassPicture } from './way-pictures'
+import { noneNew, type PassMark, type PassPicture } from './way-pictures'
 
 /** A dot in a picture `height` px high: its radius. A list's small picture has the smallest that is still read. */
 const dotOf = (height: number): number => Math.max(1.3, height / 13)
@@ -45,9 +45,8 @@ function Mark({ mark, width, height }: { mark: PassMark; width: number; height: 
 
 /** The passes of a way, each a small roll of its notes; the one that sounds is lit. */
 export default function WayPicture({ passes, lit = null, width = LISTED_WIDE, height = LISTED_HIGH, className = '', testId }: WayPictureProps) {
-  const noneNew = !passes.some((pass) => pass.marks.some((mark) => mark.kind === 'new'))
   return (
-    <span className={`al-way-picture ${className}`} aria-hidden="true" data-testid={testId} data-none-new={noneNew ? '' : undefined}>
+    <span className={`al-way-picture ${className}`} aria-hidden="true" data-testid={testId} data-none-new={noneNew(passes) ? '' : undefined}>
       {passes.map((pass, index) => (
         <svg
           key={index}

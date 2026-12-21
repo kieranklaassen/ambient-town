@@ -1959,8 +1959,14 @@
 .workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half,
 .workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__ends,
 .workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__keeps-name,
-.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .lm-block-well__caption {
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .lm-block-well__caption,
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__state:not([data-on]),
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__foot {
   color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__foot {
+  font-size: var(--pro-hint-size);
 }
 
 /* The pad that freezes while it is held is a word in the accent, so it has the accent that reads as one. */

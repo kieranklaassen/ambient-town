@@ -152,7 +152,7 @@ describe.each(SCHEMES.map(({ scheme }) => scheme))('the tokens in %s', (scheme) 
 
   it('has a sign of what records that shows on what is pressed, and on it under the pointer', () => {
     const press = over(colour('--al-press'), colour('--pro-panel'))
-    for (const ground of [colour('--pro-panel'), press]) expect(contrast(colour('--al-record-ring'), ground)).toBeGreaterThanOrEqual(3)
+    for (const ground of [colour('--pro-ground'), colour('--pro-panel'), press]) expect(contrast(colour('--al-record-ring'), ground)).toBeGreaterThanOrEqual(3)
     for (const ground of [over(colour('--al-press-over'), colour('--pro-panel')), over(more(), press)]) {
       expect(contrast(colour('--al-record-ring-over'), ground)).toBeGreaterThanOrEqual(3)
     }

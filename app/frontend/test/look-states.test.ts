@@ -166,6 +166,14 @@ describe('one quiet ink for one ground', () => {
     expect(given('<button class="al-cell al-cell--on" disabled data-it></button>', '--pro-off')).toBe('var(--al-off-raised)')
   })
 
+  it('has the quiet words of what plays the Keys in the ink that reads there, and in the accent what is on', () => {
+    const sheet = (part: string) => look(`<div class="lm-kept-sheet al-inputs">${part}</div>`)
+    expect(sheet('<span class="lm-sheet-part__state" data-it>Off</span>').color).toBe('var(--pro-muted)')
+    expect(sheet('<span class="lm-sheet-part__state" data-on data-it>Playing the Keys</span>').color).not.toBe('var(--pro-muted)')
+    const foot = sheet('<div class="lm-kept-sheet__foot" data-it></div>')
+    expect([foot.color, foot.fontSize]).toEqual(['var(--pro-muted)', 'var(--pro-hint-size)'])
+  })
+
   it('has one ground at the fold of a row under the pointer: the row\'s', () => {
     expect(look('<div class="al-row" data-over><button class="al-row__fold" data-it></button></div>').background).toMatch(NO_GROUND)
   })

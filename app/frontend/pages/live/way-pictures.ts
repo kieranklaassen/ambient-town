@@ -80,6 +80,11 @@ export function passPictures(written: VariedPlaying, passes: readonly VariedPlay
   })
 }
 
+/** Whether no pass has a note of the way's own: the way only leaves notes out, and what sounds is as written. */
+export function noneNew(passes: readonly PassPicture[]): boolean {
+  return !passes.some((pass) => pass.marks.some((mark) => mark.kind === 'new'))
+}
+
 /**
  * The notes as written, drawn: any pass of a way has them among its marks,
  * the ones it plays as they are and the ones it leaves out.
