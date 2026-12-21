@@ -29,6 +29,9 @@ import {
 /** How often the boxes are put where their controls are now. */
 const SCAN_MS = 250
 
+/** Higher than this is no cell of a bar: a pan, a fader, a knob of a plate. */
+const TALL_PX = 40
+
 interface Box {
   key: string
   label: string
@@ -197,6 +200,8 @@ export default function MapOverlay({ kind, only, table, selectedKey, waiting, li
             data-map-label={box.label}
             data-mapped={source ? shortSourceLabel(source) : undefined}
             data-selected={selected || undefined}
+            // Over a cell of a bar the mark stands on the edge, clear of the letters; what is taller than any cell has room for it inside.
+            data-tall={box.height > TALL_PX || undefined}
           >
             {(source || (selected && waiting)) && (
               <span className="al-map-box__source">{source ? shortSourceLabel(source) : '…'}</span>

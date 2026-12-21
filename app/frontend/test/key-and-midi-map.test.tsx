@@ -187,6 +187,20 @@ describe('what can be mapped', () => {
     expect(uiAction('ui:transport-loop')).toBeUndefined()
   })
 
+  it('opens the folded bar for a key kept from when a button of its own did it, and folds none by it', () => {
+    const onFold = vi.fn()
+    const Fold = ({ open }: { open: boolean }) => <button type="button" data-testid="bar-fold" aria-expanded={open} onClick={onFold} />
+    const { rerender } = render(<Fold open={false} />)
+    uiAction('ui:bar-open')?.()
+    expect(onFold).toHaveBeenCalledTimes(1)
+    // The old button was there while the bar was folded alone.
+    rerender(<Fold open />)
+    expect(uiAction('ui:bar-open')).toBeUndefined()
+    // By the name it has now the fold goes both ways.
+    uiAction('ui:bar-fold')?.()
+    expect(onFold).toHaveBeenCalledTimes(2)
+  })
+
   it('is a pad that is held by the name it carries, and keeps its name while it reads what it is doing', () => {
     render(
       <button type="button" data-testid="freeze-hold" data-map-target={FREEZE_HOLD_ACTION}>
@@ -769,6 +783,26 @@ describe('the boxes over the page', () => {
       const box = container.querySelector<HTMLElement>('[data-map-label="Loop"]')
       expect(box?.style.top).toBe('7px')
       expect(box?.style.getPropertyValue('--al-box-top')).toBe('7px')
+    } finally {
+      rect.mockRestore()
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
+
+  it('says which boxes have the height to hold their key inside: a fader, and no cell of a bar', () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.matches('[data-testid$="-fader"]') ? new DOMRect(300, 640, 66, 157) : new DOMRect(300, 610, 36, 24)
+    })
+    document.elementFromPoint = (_x, y) => screen.getByTestId(y > 640 ? 'mixer-strip-7-fader' : 'mixer-strip-7-mute')
+    try {
+      const { container } = render(
+        <>
+          <Page onLoop={vi.fn()} />
+          <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={vi.fn()} />
+        </>,
+      )
+      expect(container.querySelector('[data-map-label="Rain level"]')?.getAttribute('data-tall')).toBe('true')
+      expect(container.querySelector('[data-map-label="Rain mute"]')?.getAttribute('data-tall')).toBeNull()
     } finally {
       rect.mockRestore()
       Reflect.deleteProperty(document, 'elementFromPoint')
