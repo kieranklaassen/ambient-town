@@ -1201,15 +1201,6 @@
   text-transform: uppercase;
 }
 
-/*
-  A ring a pixel outside its cell is cut wherever the cell fills its row, and
-  in the bottom bar nearly every cell does. Here the ring is drawn on the cell's own edge, whole. The
-  perform deck, the plates and their preset cells draw their own.
-*/
-.al-bottom:not(.al-deck) :focus-visible:not(.lm-plate *, .al-fxp__name, .al-fxp__step) {
-  outline-offset: -1px;
-}
-
 /* A key's ring is the ink of its letter, and on the key's own edge that ink is lost against what is beside the key (a dark ring round a light key on a dark panel). It stands further in, with the key on both its sides. */
 .al-bottom:not(.al-deck) .al-key:focus-visible {
   outline-offset: -3px;
@@ -5175,12 +5166,6 @@ html.al-number-dragging * {
   text-overflow: ellipsis;
 }
 
-/* Picking a knob, and learning the vowels, are lit while they wait. */
-.al-sing .lm-plain-action[aria-pressed='true'] {
-  border-color: var(--lm-accent);
-  color: var(--lm-accent);
-}
-
 /* The two ends of the range a knob is moved over: a number each, "43.4%" with room before the arrow. */
 .lm-dropdown.al-way__range {
   flex: none;
@@ -5316,7 +5301,6 @@ html.al-number-dragging * {
 
 .al-way__half[data-now] {
   background: color-mix(in srgb, var(--lm-accent) 10%, transparent);
-  color: var(--lm-text);
 }
 
 /* Play this: the stave, and under it the prompt's own line of words. */
@@ -5883,10 +5867,6 @@ html.al-number-dragging * {
   between one part and the next; the options of one choice and the rows of the list stand against each other,
   each of them that size. What does not fit the bar scrolls under the way's action and Keep, which stay in view.
 */
-.al-recway__body.lm-finger > .lm-block-head {
-  block-size: 44px;
-}
-
 .al-recway__body.lm-finger
   :is(.lm-block-head__back, .lm-main-action, .lm-plain-action, .lm-choice__option, .lm-tick, .lm-dropdown, .al-field) {
   block-size: 40px;

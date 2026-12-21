@@ -1318,6 +1318,11 @@
   color: var(--pro-danger);
 }
 
+/* The half of Answer's round that sounds now is read first. */
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half[data-now] {
+  color: var(--pro-text);
+}
+
 /* ---- Play ---- */
 
 .workstation-shell.sg-grid .al-play,
@@ -1850,6 +1855,25 @@
 
 .workstation-shell.sg-grid .lm-block-head__back:hover {
   background: var(--pro-quiet-over);
+}
+
+/* Under a finger every part of a way is as tall as one, its head and the way back among them, in a low bar too. */
+.workstation-shell.sg-grid .al-recway__body.lm-finger {
+  --al-part: 40px;
+}
+
+.workstation-shell.sg-grid .al-bar-view .al-recway__body.lm-finger > .lm-block-head {
+  block-size: 44px;
+}
+
+.workstation-shell.sg-grid .al-recway__body.lm-finger .lm-block-head__back {
+  block-size: 40px;
+}
+
+/* Picking a knob, and learning the vowels, are lit while they wait. */
+.workstation-shell.sg-grid .al-sing .lm-plain-action[aria-pressed='true'] {
+  border-color: var(--pro-accent);
+  color: var(--pro-accent);
 }
 
 /*

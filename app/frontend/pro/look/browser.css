@@ -329,8 +329,9 @@
   }
 
   .workstation-shell.sg-grid .al-head__field > .lm-dropdown {
+    --al-arrow-in: 3px;
+
     padding-inline: 5px 15px;
-    background-position: calc(100% - 8px) 50%, calc(100% - 3px) 50%;
     font-size: var(--pro-label-size);
   }
 }

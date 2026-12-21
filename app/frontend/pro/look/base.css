@@ -357,6 +357,11 @@
   font-size: var(--pro-text-size);
 }
 
+/* While it is dragged the number is the accent's, as a control being turned is. */
+.workstation-shell.sg-grid .al-field[data-dragging]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-accent);
+}
+
 .workstation-shell.sg-grid .al-field::placeholder {
   color: var(--pro-muted);
   opacity: 1;
