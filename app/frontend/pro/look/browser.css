@@ -1683,48 +1683,102 @@
   ---- The info view ----
 
   What the pointer is on, in the corner under the browser: its name, and what
-  it does. It keeps its height whatever it says, so nothing beside it moves
-  while the pointer crosses the page. A text that goes on fades out at the
-  pane's foot (`data-more`), and scrolls.
+  it does. The first sentence says what the thing is and has the full ink; the
+  rest is quieter, to be read on. The pane keeps its height whatever it says,
+  so nothing beside it moves while the pointer crosses the page. Name and
+  text stand on lines of one height, and as many whole ones show as the pane
+  has room for: a text that goes on (`data-more`) is not cut through a line,
+  has a small arrow at the pane's foot, and scrolls.
 */
 .workstation-shell.sg-grid > .al-info-pane.workstation-region {
+  --al-info-line: 18px;
+
   border: 0;
+  container: al-info / size;
 }
 
 .workstation-shell.sg-grid .al-info-pane > .lm-info {
   position: absolute;
   inset: 0;
   box-sizing: border-box;
+  padding-block-start: 9px;
+  /* What is left under the last whole line is room at the foot. */
+  padding-block-end: calc(100cqb - 9px - round(down, 100cqb - 15px, var(--al-info-line)));
   border-inline-end: 1px solid var(--pro-line);
   background: var(--pro-panel);
   box-shadow: inset 0 1px 0 var(--pro-line);
   font-family: inherit;
+  line-height: var(--al-info-line);
+}
+
+/* There is more under the last line, whose place the arrow has. */
+.workstation-shell.sg-grid .al-info-pane[data-more] > .lm-info {
+  padding-block-end: calc(100cqb - 9px - round(down, 100cqb - 15px, var(--al-info-line)) + var(--al-info-line));
+}
+
+.workstation-shell.sg-grid .al-info-pane[data-more] > .lm-info::after {
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-end: 14px;
+  inline-size: 6px;
+  block-size: 6px;
+  border: solid var(--pro-text);
+  border-width: 0 1.5px 1.5px 0;
+  content: '';
+  transform: rotate(45deg);
 }
 
 .workstation-shell.sg-grid .al-info-pane .lm-info__header {
   align-items: start;
+  gap: 8px;
   block-size: auto;
   min-block-size: 0;
-  padding: 8px 6px 0 12px;
+  padding: 0 6px 0 12px;
   border: 0;
   background: none;
 }
 
 .workstation-shell.sg-grid .al-info-pane .lm-info__title {
+  flex: 0 1 auto;
   overflow: visible;
   color: var(--pro-text);
   font-size: var(--pro-text-size);
   font-weight: 500;
   letter-spacing: normal;
-  line-height: 20px;
+  line-height: inherit;
   text-transform: none;
   white-space: normal;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__actions {
+  flex: 1 0 auto;
+  align-items: start;
+  align-self: start;
+  justify-content: space-between;
+  block-size: var(--al-info-line);
+}
+
+/* The key that does the same, as a key: beside the name, where the eye is. */
+.workstation-shell.sg-grid .al-info-key {
+  padding-inline: 5px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+  color: var(--al-press-muted);
+  font-family: inherit;
+  font-size: var(--pro-hint-size);
+  line-height: var(--al-info-line);
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p[data-key] {
+  display: none;
 }
 
 .workstation-shell.sg-grid .al-info-pane .lm-info__actions > .al-cell {
   inline-size: 24px;
   block-size: 24px;
-  margin-block: -2px;
+  margin-block: -3px;
+  margin-inline-start: auto;
   padding: 0;
   color: var(--pro-muted);
 }
@@ -1734,10 +1788,10 @@
 }
 
 .workstation-shell.sg-grid .al-info-pane .lm-info__text {
-  padding: 0 12px 8px;
+  padding: 0 12px;
   color: var(--pro-text);
   font-size: var(--pro-text-size);
-  line-height: 18px;
+  line-height: inherit;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
@@ -1747,15 +1801,15 @@
   max-inline-size: 480px;
 }
 
-.workstation-shell.sg-grid .al-info-pane[data-more] .lm-info__text {
-  mask-image: linear-gradient(to top, transparent, black 32px);
+/* What follows the first sentence, in its paragraph (`info-pane.tsx` says where) and in those under it. */
+.workstation-shell.sg-grid .al-info-pane .lm-info__text > p::highlight(al-info-rest) {
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-info-pane .lm-info__text > p + p {
-  margin-block-start: 4px;
+  margin: 0;
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
-  line-height: 16px;
 }
 
 /*
