@@ -1,9 +1,9 @@
-import { useCallback, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 
 import { BlockHead, DeviceFrame, FINGER, infoProps, infoText, ListRow } from '@kieranklaassen/live-mix/react'
 
 import { LIST_FRAME } from './instrument-rack'
-import { useListFade } from './list-fade'
+import { followCut, useListFade } from './list-fade'
 import { RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
 import AnswerBody, { answerState, type AnswerTools } from './record-answer'
 import FreezeBody, { freezeState, type FreezeTools } from './record-freeze'
@@ -79,13 +79,15 @@ const RECORD_STATES: Record<RecordModeId, (record: RecordTools) => WayState> = {
 
 /** How wide the panel is: nineteen cells of the grid. */
 export const RECORD_PANEL_PX = 380
-/** How wide it is where the page is tight: eleven cells of the grid, with less said on each row. */
+/** How wide its list is where the page is tight: eleven cells of the grid, with less said on each row. */
 export const RECORD_PANEL_TIGHT_PX = 220
 /**
  * A page narrower than this is tight: the chain of the live input (the
  * places and the strip at the bar's left, Input, Record, the effects, Out)
  * does not fit beside the browser with the panel at its full width, so the
- * panel gives way. The bar says so where Input is wider (`tightUnder`).
+ * list of the ways gives way. The bar says so where Input is wider
+ * (`tightUnder`). A way that is gone into is what is in hand, and has the
+ * full width on every page but a phone's.
  */
 export const RECORD_TIGHT_UNDER_PX = 1480
 const tightQuery = (under: number): string => `(max-width: ${under - 1}px)`
@@ -146,7 +148,7 @@ function WayList({ record }: { record: RecordTools }) {
  */
 export default function RecordPanel({ enabled, instrument, narrow = false, tightUnder = RECORD_TIGHT_UNDER_PX, record }: RecordPanelProps) {
   const { mode, inside, running, onList } = record
-  // Where the page is tight the panel is narrower, and so is a narrow shell's.
+  // Where the page is tight the list of the ways is narrower, and so is all of a narrow shell's.
   const query = tightQuery(tightUnder)
   const watchTight = useCallback(
     (changed: () => void): (() => void) => {
@@ -162,6 +164,21 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
     () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false),
     () => false,
   )
+  const slim = tight && (narrow || !inside)
+  const body = useRef<HTMLDivElement>(null)
+  // A way that a low bar cuts says at which end there is more of it, as the list does.
+  useLayoutEffect(() => {
+    const way = inside && body.current?.querySelector<HTMLElement>('.al-way')
+    return way ? followCut(way) : undefined
+  }, [inside, mode])
+  // Gone into, the panel may be wider than its list was, and Input beside it is wider in a low bar (`tightUnder`): what
+  // the bar's edge then cuts of the way in hand comes into view. As the channel is opened the bar stays at Input.
+  const stood = useRef({ inside, tightUnder })
+  useLayoutEffect(() => {
+    const moved = stood.current.inside !== inside || stood.current.tightUnder !== tightUnder
+    stood.current = { inside, tightUnder }
+    if (moved && inside && body.current) bringWhole(body.current)
+  }, [inside, tightUnder])
   const shown = recordMode(mode)
   const now = RECORD_STATES[mode](record)
   // The ways at work beside the one shown: named in the head, since their marks are on the list.
@@ -176,16 +193,17 @@ export default function RecordPanel({ enabled, instrument, narrow = false, tight
         'What a way makes is kept with its own Keep, as a take with its stroke on the field.',
       )}
       className={`al-recway shrink-0 ${inside ? 'al-recway--inside' : ''} ${LIST_FRAME}`}
-      style={{ width: tight ? RECORD_PANEL_TIGHT_PX : RECORD_PANEL_PX }}
+      style={{ width: slim ? RECORD_PANEL_TIGHT_PX : RECORD_PANEL_PX }}
       data-testid="device-record"
     >
       <div
+        ref={body}
         // On a phone the way's controls are a finger's size (the kit's `FINGER`).
         className={`al-recway__body ${narrow ? FINGER : ''}`}
         data-testid="record-body"
         data-mode={mode}
         data-view={inside ? 'way' : 'list'}
-        data-tight={tight ? '' : undefined}
+        data-tight={slim ? '' : undefined}
         data-narrow={narrow ? '' : undefined}
         // A panel the bar's edge cuts (a phone, where the chain is wider than the screen) comes whole into the bar on the first press in it.
         onClick={(event) => bringWhole(event.currentTarget)}

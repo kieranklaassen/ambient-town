@@ -232,6 +232,8 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
   }
   const pitchName = keyboardNoteLabel(pitch)
   const away = pitch - GRAIN_HOME_NOTE
+  /** Between the action and Keep: what is open, or what the action would open. */
+  const open = sound ? `${sound.name} · ${secondsShort(sound.durationSec)}` : openable ? `It would open ${openable}` : 'Pick a sound or select a stroke first'
 
   return (
     <div className="al-way">
@@ -258,6 +260,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
         </MainAction>
         <span
           className="al-way__now"
+          title={open}
           data-testid="grains-sound"
           {...infoProps(
             'The open sound',
@@ -266,7 +269,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
               : 'No sound is open yet. Open takes the selected stroke\'s sound, or the one in hand in the browser.',
           )}
         >
-          {sound ? `${sound.name} · ${secondsShort(sound.durationSec)}` : openable ? `It would open ${openable}` : 'Pick a sound or select a stroke first'}
+          <span className="min-w-0 truncate">{open}</span>
         </span>
         <KeepAction
           keeping={keeping}

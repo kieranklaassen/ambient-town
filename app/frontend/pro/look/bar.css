@@ -1861,6 +1861,7 @@
 .workstation-shell.sg-grid .lm-list-row__line,
 .workstation-shell.sg-grid .lm-list-row__mark,
 .workstation-shell.sg-grid .lm-block-head__state,
+.workstation-shell.sg-grid .lm-block-row__hint,
 .workstation-shell.sg-grid .lm-block-well__caption,
 .workstation-shell.sg-grid .lm-group__note {
   font-size: var(--pro-hint-size);
@@ -2396,27 +2397,50 @@
 
 /* ---- A list in a block that is lower than the list is long ---- */
 
-/* It scrolls with no bar drawn, and fades at the end that has more (`useListFade`): by a quarter of its height at the most, so what a low bar shows of it is read. */
+/* It scrolls with no bar drawn, and fades at the end that has more (`list-fade.ts`): by a quarter of its height at the most, so what a low bar shows of it is read. The controls of a way of Record do so too. */
+.workstation-shell.sg-grid .al-way {
+  scrollbar-width: none;
+}
+
 .workstation-shell.sg-grid .al-input__groups[data-cut],
-.workstation-shell.sg-grid .al-recway__list[data-cut] {
+.workstation-shell.sg-grid .al-recway__list[data-cut],
+.workstation-shell.sg-grid .al-way[data-cut] {
   --al-fade: min(20px, 25%);
 
   scroll-padding-block: var(--al-fade);
 }
 
 .workstation-shell.sg-grid .al-input__groups[data-cut='end'],
-.workstation-shell.sg-grid .al-recway__list[data-cut='end'] {
-  mask-image: linear-gradient(to bottom, black calc(100% - var(--al-fade)), transparent);
+.workstation-shell.sg-grid .al-recway__list[data-cut='end'],
+.workstation-shell.sg-grid .al-way[data-cut='end'] {
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--al-fade-foot, var(--al-fade))), transparent);
 }
 
 .workstation-shell.sg-grid .al-input__groups[data-cut='start'],
-.workstation-shell.sg-grid .al-recway__list[data-cut='start'] {
-  mask-image: linear-gradient(to bottom, transparent, black var(--al-fade));
+.workstation-shell.sg-grid .al-recway__list[data-cut='start'],
+.workstation-shell.sg-grid .al-way[data-cut='start'] {
+  mask-image: linear-gradient(to bottom, transparent, black var(--al-fade-head, var(--al-fade)));
 }
 
 .workstation-shell.sg-grid .al-input__groups[data-cut='both'],
-.workstation-shell.sg-grid .al-recway__list[data-cut='both'] {
-  mask-image: linear-gradient(to bottom, transparent, black var(--al-fade), black calc(100% - var(--al-fade)), transparent);
+.workstation-shell.sg-grid .al-recway__list[data-cut='both'],
+.workstation-shell.sg-grid .al-way[data-cut='both'] {
+  mask-image: linear-gradient(to bottom, transparent, black var(--al-fade-head, var(--al-fade)), black calc(100% - var(--al-fade-foot, var(--al-fade))), transparent);
+}
+
+/* Under a finger a way's action and its Keep stay in sight while the rest goes by under them: at the head, at the foot of Freeze, and at the foot of Tape in a bar with the height for it. No fade is laid on what stays. */
+.workstation-shell.sg-grid .lm-finger > .al-way:not(.al-way--steps):not(.al-way--foot) {
+  --al-fade-head: 0px;
+}
+
+.workstation-shell.sg-grid .lm-finger > .al-way--foot {
+  --al-fade-foot: 0px;
+}
+
+@container record (min-height: 190px) {
+  .workstation-shell.sg-grid .lm-finger > .al-way--steps {
+    --al-fade-foot: 0px;
+  }
 }
 
 /* ---- Live input and Second input ---- */
@@ -2832,6 +2856,11 @@
 
 .workstation-shell.sg-grid .lm-list-row__go {
   color: var(--pro-muted);
+}
+
+/* What a choice does is said at its row's end, in one line: the name and the choices stand a little closer, so the line is whole. */
+.workstation-shell.sg-grid .al-recway__body:not(.lm-finger) .al-way .lm-block-row {
+  gap: 6px;
 }
 
 /* The rows of a way hold choices as high as themselves, which touch where the rows do. */

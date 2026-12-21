@@ -5418,19 +5418,20 @@ html.al-number-dragging * {
   white-space: nowrap;
 }
 
-/* The strip the speed is dragged on, with Wobble beside it. */
+/* The strip the speed is dragged on, with Wobble beside it: never lower than what stands in it, which would lie over the row under it. */
 .al-way__reel {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 0 auto;
   align-items: center;
   gap: 8px;
   min-block-size: 22px;
   margin: 2px 10px 6px;
 }
 
+/* Its scale and the line under it are laid over it, each on a height of its own. */
 .al-way__reel > .al-way__well {
   align-self: stretch;
-  min-block-size: 0;
+  min-block-size: 38px;
   margin: 0;
 }
 
@@ -5592,6 +5593,10 @@ html.al-number-dragging * {
 
   .al-way__keys:has(> .lm-block-well__caption) > svg {
     block-size: 100%;
+  }
+
+  .al-way__reel > .al-way__well {
+    min-block-size: 22px;
   }
 
   .al-way__step {
