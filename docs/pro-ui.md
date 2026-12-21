@@ -179,11 +179,33 @@ stand on the field's foot.
 
 ## What was checked, and where
 
-See the end of this page's plan,
-[2026-12-20-2150](plans/2026-12-20-2150-feat-pro-ui-in-the-app-plan.md), for what
-was measured before. What was checked of the finished page is written here
-with the change that proves it.
+Everything below was seen or measured in headless Chromium on Linux, with a
+software WebGL, on 20 and 21 December 2026.
 
+- **The states of the page**: the start, a piece of eight strokes, each tool,
+  each tab of the browser and of the bottom bar, every panel, menu and picker,
+  the Perform deck and focus mode, at 1280, 1440, 1600, 1680 and 1920 px, at
+  widths between 768 and 1180 px, and on a phone (360, 375 and 390 px upright,
+  844 by 390 on its side). Words were scanned for a size under 11 px, for a
+  letter that is cut off, and for two that lie over each other.
+- **The nine schemes**: the colours are worked out in a test for each
+  (`pro-tokens.test.ts`), and the page was looked at in each.
+- **How long a frame takes**: with eight strokes playing, by
+  `script/perf/bench.mjs`, three times each on a machine that did nothing
+  else, the work of a frame was 4.6 to 4.8 ms before and after, 8.4 to 9.3 ms
+  for the slowest of twenty, and the main thread was busy for 27 to 29 % of the
+  time, at 60 frames a second. That was before the last fifty rounds over the
+  look. The page with those was timed once beside the page from before it all,
+  on a machine that was busy with other work, and was not the slower of the two
+  while it played.
+- **What the page weighs**: the script it asks for as it opens went from
+  8,137 to 8,340 kB (2,522 to 2,600 with gzip) and its style from 432 to
+  624 kB (73 to 95 with gzip).
+- **The tests**: `npm run check`, the 13,939 tests of `npm test` in 570 files, the
+  standalone build, and the desktop shell's tests: 557 of the plain ones, with
+  one skipped that asks for a user who may not write everywhere, and 123 of
+  the launch file, whose groups that need the plug-in host were skipped, as it
+  was not built there.
 - **Both bars in a narrow window**, in Chromium on a standalone build handed an
   account, an agent that answers from a script and the way to the Mac app, by
   time and by BPM with the longest grid (`1/16T`), from 1280 down to 720 px,
@@ -192,3 +214,19 @@ with the change that proves it.
   press. By BPM at 900 px Key Map was turned on and off from behind More with
   the pointer and with the keyboard alone, and the panel of CPU, open while the
   window was drawn from 1000 to 720 px, hung from More.
+
+What was not tried: Safari and any other browser than Chromium, the window of
+the Mac app on a Mac, a real finger or a pen (a touch was sent by the browser's
+own emulation), a screen reader, a computer with a graphics card, and the page
+as Rails serves it to somebody signed in.
+
+What is known and left:
+
+- A press on the field that shuts a channel's panel, a picker or a context menu
+  still does there what it would have done; one that shuts More or a panel of
+  a bar does nothing else.
+- At 1280 px a drag of Depth reaches 67 of its 101 values by whole pixels. The
+  arrows and a typed number reach each one.
+- With 844 by 390 px and the bottom bar open the field is 59 px high.
+- Ctrl or Cmd with F does nothing in the Visuals tab.
+- A hand's bar in focus mode and the Perform deck keep the look they had.

@@ -13,9 +13,9 @@ execution: code
 
 - **Objective:** A person who opens Ambient Town reads every word and figure of it at once, finds the few things they need without searching a wall of small cells, and still sees a painting: the strokes, the grain, the colours of the sounds, the pedals and the visuals are the picture, and everything else is a calm frame around it.
 - **Means:** The chrome and controls take Pro UI (`@kieranklaassen/live-mix/pro-ui`): its sizes, type and colour meanings everywhere, and its elements for a slider, a knob and a fader (KTD1, KTD2). The rest keeps the app's own light-DOM buttons, drawn to the same measures (KTD3).
-- **Authority hierarchy:** Kieran's words in this thread ("can you apply pro ui to ambien tlive? ... keep the drawing and fun parts but make the ui more pro", "make thigns super clear an clean to read yet ARTsy", "commit only no pusing to main"), then their own sketch of the view (`pro-ui/demo/index.html`, `<main id="ambient">`, in the live-mix repository), then `AGENTS.md`, then this plan.
+- **Authority hierarchy:** The owner's words (apply Pro UI, keep the drawing and the fun parts, make it clear and clean to read and still a painting), then their own sketch of the view (`pro-ui/demo/index.html`, `<main id="ambient">`, in the live-mix repository), then `AGENTS.md`, then this plan.
 - **Stop conditions:** Stop if a saved piece opens differently, if a control loses its agent tool, its key or MIDI mapping or its info entry with no way to give it back, or if the page no longer plays while it is drawn.
-- **Execution profile:** One branch, `claude/project-thread-gl9vwe`. Commits on the branch only. No pull request and nothing on `main`: the live site follows `main`, and a merge waits for Kieran's word.
+- **Execution profile:** One branch, `claude/project-thread-gl9vwe`, with commits on the branch only while the look was worked on. The owner asked for the merge into `main` on 21 December 2026, after fifty more rounds over every part of it.
 
 ## Product Contract
 
@@ -33,7 +33,7 @@ On the start page 68 % of the texts are under 11 px and 39 % under 10 px, 116 of
 
 - **The drawing and the fun parts stay.** `session-settled: user-directed`. Chosen over replacing the field by `pro-timeline` or the plates by `pro-device`: "keep the drawing and fun parts". Governs R12, R13.
 - **Super clear to read, yet artsy.** `session-settled: user-directed`. Chosen over the present dense 9 to 11 px type. Governs R1 to R6, R14 to R16.
-- **Commit only, nothing on main.** `session-settled: user-directed`. Chosen over the repository's usual merge when done. Governs the Execution profile.
+- **Commit only, nothing on main, until the owner says so.** `session-settled: user-directed`. They said so on 21 December 2026. Governs the Execution profile.
 
 ### Requirements
 
@@ -234,7 +234,7 @@ Who owns what, so two units do not write one file: U1 has `workstation-layout.ts
 - Every check of the Verification Contract passed, or its failure is on `main` too and is named.
 - Rules, classes and components nothing uses any more are gone from the diff and from `application.css`.
 - `docs/pro-ui.md` says what the look is, which controls are elements and which are not and why, what was checked and what was not (Safari, a real Mac window, a finger).
-- The work is committed on the branch, nothing is on `main`, and before and after pictures are shown.
+- The work is committed on the branch, before and after pictures are shown, and it goes to `main` when the owner asks for it.
 
 ## Appendix
 
@@ -246,4 +246,3 @@ What was measured before planning, on 20 December 2026, in headless Chromium and
 - `pro-transport`, `pro-tabs`, `pro-segment`, `pro-strip` and `pro-list` each keep several of the app's controls in one shadow root. `pro-list` also has no wrapped rows or sticky heads when it draws only what is in view.
 - `pro-bar` takes left, right and Home after a mouse press. Written text inside it costs about 600 ms over 240 frames where the app's own ticking figure costs 22.
 - Jost has figures of one width. It lacks ∞, ♭, ♯, arrows and ⌘ ⌥ ⇧, which come from the system's face as they do today.
-- Pack records used, from the Every team's pack `kieran-pro-ui`: controls of the library before drawing one by hand, sizes once at the root held by a test, figures in the words' letters, one large time beside Play, words beside the main tools with their keys, one solid fill, one meaning for each colour (pack: kieran-pro-ui).
