@@ -428,7 +428,8 @@ describe('The LFO panel', () => {
     const { live, id } = await opened()
     await drawn()
     const host = screen.getByTestId('knob-lfo-rate')
-    for (const [typed, rateHz] of [['8 s', 0.125], ['2 Hz', 2]] as const) {
+    // A bare figure is of the kind that stands there.
+    for (const [typed, rateHz] of [['8 s', 0.125], ['5', 0.2], ['2 Hz', 2], ['5', 5]] as const) {
       act(() => sliderPart(host).focus())
       fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
       await drawn()
