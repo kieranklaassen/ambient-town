@@ -1481,6 +1481,16 @@ describe('Playing tools on the keyboard', () => {
     expect(ground.hidden).toBe(true)
   })
 
+  it('makes Play a little wider in the two lowest bars, where the key, the scale and the tuning stand on one row', () => {
+    const { rerender } = render(<Strip enabled rows={8} />)
+    const wide = () => /w-\[(\d+)px\]/.exec(screen.getByTestId('device-play').className)?.[1]
+    expect(wide()).toBe('240')
+    rerender(<Strip enabled rows={7} />)
+    expect(wide()).toBe('260')
+    rerender(<Strip enabled rows={MIN_DEVICE_ROWS} />)
+    expect(wide()).toBe('260')
+  })
+
   it('picks the tuning beside the key and scale, from the nine in their order, and says what the one picked suits', () => {
     const onTuningChange = vi.fn()
     const { container } = render(<Strip enabled onTuningChange={onTuningChange} />)

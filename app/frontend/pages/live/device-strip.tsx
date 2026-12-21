@@ -288,6 +288,9 @@ export const SQUARE_RANDOMIZE_ROWS = 14
 /** Under this many rows of view the head of a block is a lower one: what is under it needs the height more. */
 const LOW_VIEW_ROWS = 12
 
+/** Under this many rows of view the key, the scale and the tuning stand on one row, and Play is a little wider for it. */
+const PLAY_ONE_ROW_ROWS = 8
+
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
 const soundKey = (sampleId: number): string => `${SOUND_KEY}${sampleId}`
@@ -762,7 +765,7 @@ export default function DeviceStrip({
                 <DeviceFrame
                   title="Play"
                   info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
-                  className="w-[240px] shrink-0"
+                  className={`${rows < PLAY_ONE_ROW_ROWS ? 'w-[260px]' : 'w-[240px]'} shrink-0`}
                   data-testid="device-play"
                 >
                   <PlayToolsBar

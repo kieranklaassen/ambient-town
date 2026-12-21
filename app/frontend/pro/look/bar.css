@@ -2079,11 +2079,24 @@
   }
 }
 
-/* With all three lists on one row the tuning is as wide as a short word, and the scale, whose names are longer, has the rest. */
+/* With all three lists on one row each is as wide as the word it shows. The scale is whole whatever stands beside it: next to its longest names it is the longest tunings that give way. */
 @container play (max-height: 130px) {
-  .workstation-shell.sg-grid .al-play__rows > .lm-block-row:last-child {
-    flex: none;
-    inline-size: 62px;
+  .workstation-shell.sg-grid .al-play__rows .lm-dropdown {
+    --al-arrow-in: 5px;
+
+    padding-inline: 6px 17px;
+    field-sizing: content;
+  }
+
+  .workstation-shell.sg-grid .al-play__rows > .lm-block-row,
+  .workstation-shell.sg-grid .al-play__rows .al-play__scale {
+    flex: 1 0 auto;
+  }
+
+  .workstation-shell.sg-grid .al-play__rows > .lm-block-row:last-child,
+  .workstation-shell.sg-grid .al-play__rows .al-play__tuning {
+    flex: 0 1 auto;
+    min-inline-size: 0;
   }
 }
 
@@ -2840,30 +2853,35 @@
 
 /*
   The seven chords are picked by their names, so in a narrow block a name is
-  whole before anything else is said in the row. In a low bar the dots of a
-  chord stand under it and not beside it. Where even that is not enough the
-  words before the row go: the info view says what a dot counts.
+  whole before anything else is said in the row: the words before it go, and
+  the info view says what a dot counts. The two rows round it close up in the
+  same way, so the last button of the one and the lists of the other are whole.
 */
-@container lm-room (min-width: 521px) and (max-width: 700px) and (max-height: 140px) {
-  .workstation-shell.sg-grid .al-chord {
-    flex-direction: column;
-    gap: 2px;
+@container lm-room (min-width: 521px) and (max-width: 620px) {
+  .workstation-shell.sg-grid .al-chords__sheet {
+    padding-inline: 8px;
   }
-}
 
-@container lm-room (min-width: 521px) and (max-width: 660px) and (max-height: 140px) {
+  .workstation-shell.sg-grid .al-chords__says,
   .workstation-shell.sg-grid .al-chords__for {
     display: none;
   }
-}
 
-@container lm-room (min-width: 521px) and (max-width: 600px) {
-  .workstation-shell.sg-grid .al-chords__for {
-    display: none;
+  .workstation-shell.sg-grid .al-chords__one > .lm-dropdown,
+  .workstation-shell.sg-grid .al-chords__settings .lm-dropdown {
+    --al-arrow-in: 5px;
+
+    min-inline-size: 0;
+    padding-inline: 6px 17px;
+  }
+
+  .workstation-shell.sg-grid .al-chords__one > .lm-dropdown,
+  .workstation-shell.sg-grid .al-chords__all > .lm-dropdown {
+    inline-size: 60px;
   }
 
   .workstation-shell.sg-grid .al-chords__swaps {
-    gap: 6px;
+    gap: 4px;
   }
 
   .workstation-shell.sg-grid .al-chords__swaps > .al-chords__ring > .lm-choice__option {
@@ -2874,15 +2892,9 @@
     padding-inline: 6px;
   }
 
-  /* The row under it closes up in the same way, so what its lists say is read whole too. */
-  .workstation-shell.sg-grid .al-chords__settings {
-    gap: 5px;
-  }
-
-  .workstation-shell.sg-grid .al-chords__settings .lm-dropdown {
-    --al-arrow-in: 6px;
-
-    padding-inline-end: 19px;
+  .workstation-shell.sg-grid .al-chords__settings,
+  .workstation-shell.sg-grid .al-chords__settings > .lm-group {
+    gap: 4px;
   }
 }
 

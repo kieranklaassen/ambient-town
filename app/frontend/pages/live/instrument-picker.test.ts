@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { instrumentFamily, instrumentFamilyById } from '@/audio/families'
 
-import { PLUGIN_FAMILY, instrumentSections, pickFamilies, pickInstruments, soundResults, type PickInstrument, type SoundFilter } from './instrument-picker'
+import { PLUGIN_FAMILY, firstWords, instrumentSections, pickFamilies, pickInstruments, soundResults, type PickInstrument, type SoundFilter } from './instrument-picker'
 import { instrumentChoices } from './instrument-rack'
 import { deviceKey, presetKey } from './pick-prefs'
 
@@ -36,6 +36,26 @@ const find = (query: string, over: { filter?: SoundFilter; family?: string | nul
 const names = (rows: readonly { instrument: PickInstrument }[]) => rows.map((row) => row.instrument.name)
 const presets = (rows: readonly { instrument: PickInstrument; preset: string }[]) =>
   rows.map((row) => `${row.instrument.name} · ${row.preset}`)
+
+describe('firstWords', () => {
+  it('is the first clause of what an instrument says of itself, whole', () => {
+    expect(firstWords('Pure tones: the built-in sine voices.')).toBe('Pure tones')
+    expect(firstWords('Breath shapes any sound. This makes its own swell.')).toBe('Breath shapes any sound')
+    // A mark inside a figure ends nothing.
+    expect(firstWords('A filter at 1.5 kHz that opens: slowly.')).toBe('A filter at 1.5 kHz that opens')
+  })
+
+  it('is nothing where the clause does not stand whole on two lines, or there is none', () => {
+    expect(firstWords(`${'long '.repeat(20)}clause: the rest.`)).toBeNull()
+    expect(firstWords('')).toBeNull()
+  })
+
+  it('has a few words for most of the instruments there are', () => {
+    const all = instrumentChoices()
+    const said = all.filter(({ description }) => firstWords(description) !== null)
+    expect(said.length).toBeGreaterThan(all.length * 0.75)
+  })
+})
 
 describe('soundResults', () => {
   it('with nothing typed lists every instrument in order and counts instruments and presets together', () => {

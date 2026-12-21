@@ -773,10 +773,6 @@
   color: var(--pro-on-accent);
 }
 
-.workstation-shell.sg-grid .al-pick__row--still {
-  cursor: default;
-}
-
 .workstation-shell.sg-grid .al-pick__name {
   flex: 1;
   min-inline-size: 0;
@@ -808,6 +804,27 @@
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
   font-variant-numeric: tabular-nums;
+}
+
+/* A preset found in another instrument is told by its own name: it is whole, and the instrument's beside it gives way. */
+.workstation-shell.sg-grid .al-pick__row[data-elsewhere] > .al-pick__name {
+  flex: 1 0 auto;
+  max-inline-size: 75%;
+}
+
+.workstation-shell.sg-grid .al-pick__row[data-elsewhere] > .al-pick__beside {
+  display: block;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+
+/* On the lifted ground of a row that is pointed at or shown the small words have the ink of a second word there. */
+.workstation-shell.sg-grid .al-pick__row:hover:not(.al-pick__row--cursor) > .al-pick__beside,
+.workstation-shell.sg-grid .al-pick__row--shown > .al-pick__beside {
+  color: var(--al-press-muted);
 }
 
 /* What sounds now says so, in the accent's ink. */
@@ -979,6 +996,14 @@
   color: var(--pro-text);
   font-size: var(--pro-text-size);
   line-height: 19px;
+}
+
+/* Over a list of presets it is a line or two of small type, whole, and the height is the list's. */
+.workstation-shell.sg-grid .al-pick__body--two .al-pick__says {
+  margin-block-start: 8px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 17px;
 }
 
 .workstation-shell.sg-grid .al-pick__controls {
@@ -1248,6 +1273,11 @@
     display: none;
   }
 
+  /* The action of a preset leaves out the instrument, which the head of the pane names. */
+  .workstation-shell.sg-grid .al-pick__action .al-pick__of {
+    display: none;
+  }
+
   /* The instruments keep their presets beside them, under the row of families: a preset is picked there and nowhere else. */
   .workstation-shell.sg-grid .al-pick__body--two {
     display: grid;
@@ -1279,7 +1309,53 @@
     display: flex;
   }
 
-  /* A row of chips goes on sideways and does not break, and the kinds are such a row: the height is the list's. */
+  /* A finger's play cell has room round its sign, so a preset's name begins close after it and has the width. */
+  .workstation-shell.sg-grid .al-pick__list--in .al-pick__row {
+    gap: 0 2px;
+  }
+
+  /* A preset of another instrument says whose it is on a line under its name: beside it there is no room for the two. */
+  .workstation-shell.sg-grid .al-pick__row[data-elsewhere] {
+    display: grid;
+    grid-template:
+      'play name star' auto
+      'play whose star' auto
+      / auto minmax(0, 1fr) auto;
+    align-content: center;
+    block-size: 36px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__row[data-elsewhere] > [data-row-play] {
+    grid-area: play;
+  }
+
+  .workstation-shell.sg-grid .al-pick__row[data-elsewhere] > .al-pick__name {
+    grid-area: name;
+    max-inline-size: none;
+    align-self: end;
+    line-height: 16px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__row[data-elsewhere] > .al-pick__beside {
+    grid-area: whose;
+    align-self: start;
+    font-size: var(--pro-hint-size);
+    line-height: 13px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__row[data-elsewhere] > .al-pick-star {
+    grid-area: star;
+  }
+
+  /* The kinds go on sideways and do not break: the height is the list's. What the list is of is short, and its tick stands on a line under it where the two do not fit on one, so it is seen as the panel opens. */
+  .workstation-shell.sg-grid .al-pick__chips {
+    row-gap: 0;
+  }
+
+  .workstation-shell.sg-grid .al-pick__chips-end {
+    margin-inline-start: 3px;
+  }
+
   .workstation-shell.sg-grid .al-pick__rail {
     flex: none;
     flex-direction: row;
@@ -1296,7 +1372,6 @@
     background: var(--pro-accent-soft);
   }
 
-  .workstation-shell.sg-grid .al-pick__chips,
   .workstation-shell.sg-grid .al-pick__rail {
     flex-wrap: nowrap;
     padding-inline-end: 32px;
@@ -1327,6 +1402,10 @@
   .workstation-shell.sg-grid .al-tag {
     block-size: 30px;
     border-radius: 15px;
+  }
+
+  .workstation-shell.sg-grid .al-pick .al-pick-tick {
+    block-size: 30px;
   }
 
   .workstation-shell.sg-grid .al-pick__action {
