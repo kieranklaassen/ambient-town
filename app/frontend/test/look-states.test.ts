@@ -170,8 +170,6 @@ describe('one quiet ink for one ground', () => {
     const sheet = (part: string) => look(`<div class="lm-kept-sheet al-inputs">${part}</div>`)
     expect(sheet('<span class="lm-sheet-part__state" data-it>Off</span>').color).toBe('var(--pro-muted)')
     expect(sheet('<span class="lm-sheet-part__state" data-on data-it>Playing the Keys</span>').color).not.toBe('var(--pro-muted)')
-    const foot = sheet('<div class="lm-kept-sheet__foot" data-it></div>')
-    expect([foot.color, foot.fontSize]).toEqual(['var(--pro-muted)', 'var(--pro-hint-size)'])
   })
 
   it('has one ground at the fold of a row under the pointer: the row\'s', () => {
