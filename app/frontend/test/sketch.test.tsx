@@ -331,8 +331,8 @@ describe('Sketch: drawing one', () => {
       [200, 450],
     ])
     expect(question().dataset.placed).toBe('over')
-    // Two rows of question (the line that says there is no model) over a box that starts on row 22.
-    expect(question().style.top).toBe('400px')
+    // Its words, 28 px, and the line that says there is no model, 22 px, over a box that starts on row 22.
+    expect(question().style.top).toBe(`${22 * ROW_PX - 28 - 22}px`)
   })
 
   it('keeps the question inside the loop at its right end', () => {

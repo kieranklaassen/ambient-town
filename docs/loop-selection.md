@@ -38,11 +38,12 @@ Each of these is one undo step too.
 
 ## What is on the screen
 
-The grey brace along the top of the ruler is the whole piece, as before, and
-its end still drags to make the piece longer or shorter. With a brace around
-a part, a second brace is drawn inside it over that part: lit while the loop
-is on, unlit while it is off. While the loop is on, the field outside the
-brace is shaded. A line at the foot of the page says how long
+The brace on the ruler is a soft band with a thin line at each end. Around
+the whole piece it is as long as the ruler, and its end drags to make the
+piece longer or shorter. With a brace around a part, the band is over that
+part: lit while the loop is on, unlit while it is off. The whole piece keeps
+its two ends, grey, and the last of them still drags. While the loop is on,
+the field outside the brace is shaded. A line at the foot of the page says how long
 the loop now is, what it is around, and the way back, and goes after a
 moment.
 

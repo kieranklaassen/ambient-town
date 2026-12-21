@@ -23,6 +23,7 @@ import {
   type KeepSource,
   type KeepState,
 } from './use-keep'
+import { TOOL_RANKS } from './tool-ranks'
 import { useValue, type ReadableValue } from './value-store'
 import type { RecordFault, RecordingState } from './use-live-recording'
 import type { TapeHold } from './use-tape'
@@ -917,6 +918,7 @@ export function FollowCell({
       aria-pressed={follow !== 'off'}
       aria-label="Follow"
       data-testid="transport-follow"
+      data-rank={TOOL_RANKS.follow}
       data-follow={follow}
       title={followTitle(follow)}
       {...infoProps('Follow', infoText(FOLLOW_INFO[follow], keyLine('view.follow')))}
@@ -925,6 +927,8 @@ export function FollowCell({
         <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
         <path d="M10 1 V9" />
       </svg>
+      {/* Behind More of the row over the field the sign has its word beside it. */}
+      <span className="al-more-word">Follow</span>
     </button>
   )
 }
@@ -946,8 +950,8 @@ export function ZoomCells({
   // How far in the zoom goes: a sixteenth of the piece, and in a long one on to a single bar.
   const mostZoom = zoomMax(bars)
   return (
-    // The three are one control: where a bar wraps they go onto the next row together.
-    <div className="flex shrink-0 items-stretch">
+    // The three are one control, in one edge: they go behind More together.
+    <div className="al-joined flex shrink-0 items-stretch" data-rank={TOOL_RANKS.zoom}>
       <button
         type="button"
         onClick={() => onZoomChange(stepZoom(zoom, -1, mostZoom))}

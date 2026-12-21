@@ -12,9 +12,9 @@ import { ROW_PX } from './timeline-model'
 
 /** Width of the ruler: two cells of the grid. */
 export const DEPTH_RULER_PX = 40
-/** Where the middle of the stereo field is drawn across the ruler, and how far a hard pan reaches from it. */
-const PAN_CENTRE_PX = 29
-const PAN_REACH_PX = 10
+/** Where the middle of the stereo field is drawn across the ruler, and how far a hard pan reaches from it: clear of the levels at its left. */
+const PAN_CENTRE_PX = 31
+const PAN_REACH_PX = 7
 /** The level is marked every this many rows: a quarter of the depth, 3 dB with all of it. */
 const MARK_ROWS = DEPTH_ROWS / 4
 /** How finely the pan line is drawn. */
@@ -108,7 +108,7 @@ export default function DepthRuler({
   const markedPlace = markedRow === null ? null : placeAt(markedRow, amount)
   return (
     <div
-      className="flex shrink-0 flex-col border-r border-al-border bg-al-panel"
+      className="al-depth"
       style={{ width: DEPTH_RULER_PX }}
       title="Depth: a stroke lower on the field plays quieter, duller, off to a side and further into the room. The numbers are dB, the line is left to right."
       data-testid="depth-ruler"
@@ -116,7 +116,7 @@ export default function DepthRuler({
       {...infoProps('Depth ruler', depthRulerInfo(amount, markedPlace))}
     >
       <div
-        className="h-5 shrink-0 border-b border-al-border pl-1 font-mono text-[9px] leading-5 text-al-dim"
+        className="al-depth__head"
         aria-hidden="true"
         {...infoProps(
           'Depth',
@@ -130,7 +130,7 @@ export default function DepthRuler({
         {depthMarks(heightPx, amount, rowPx).map((mark) => (
           <span
             key={mark.y}
-            className="absolute left-0 w-4 border-t border-al-rule pl-1 font-mono text-[9px] leading-[11px] text-al-dim tabular-nums"
+            className="al-depth__mark"
             style={{ top: mark.y }}
             data-testid="depth-mark"
             {...infoProps(
@@ -138,7 +138,8 @@ export default function DepthRuler({
               `A stroke with its middle at this height plays at ${mark.label} dB against one at the top of the field.`,
             )}
           >
-            {mark.label}
+            {/* A minus as wide as a figure: a hyphen is lost beside one. */}
+            {mark.label.replace('-', '\u2212')}
           </span>
         ))}
         {heightPx > 0 && (

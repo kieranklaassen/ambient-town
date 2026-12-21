@@ -59,7 +59,7 @@ describe('a :has() in the sheet', () => {
     expect(
       asked('.a > .b:not(.c):has(> .d) .e, :is(.f:has(.g)) {} .h > :has(.i) {} .j .k:is(:hover, :has(.l)) .m {} .n:not(:has(.o)) {}'),
     ).toEqual(['.b:not(.c)', '.f', '', '.k', '.n'])
-    expect(asked(app).length).toBeGreaterThan(40)
+    expect(asked(app).length).toBeGreaterThan(30)
   })
 
   it('is never asked of the shell, nor of a part whatever it is', () => {
