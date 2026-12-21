@@ -1696,7 +1696,7 @@ describe('DeviceStrip with audio', () => {
     expect(screen.getByTestId('pick-empty').textContent).toContain('No effect answers')
     fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'repeat' } })
     expect(pickRows()[0]).toBe('repeat')
-    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Keys, after Sine')
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add after Sine')
     await press('pick-search', 'Enter')
     expect(screen.queryByTestId('instrument-chain-add-panel')).toBeNull()
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))

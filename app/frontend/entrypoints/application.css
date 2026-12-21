@@ -3218,7 +3218,7 @@ html.al-number-dragging * {
 
 /* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
 
-[data-pinned-head] > span:last-child {
+[data-pinned-head] > :where(:first-child) ~ span:last-child {
   color: var(--al-ink-quiet);
   font-family: var(--font-mono);
   font-size: 9px;

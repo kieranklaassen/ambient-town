@@ -150,7 +150,7 @@ describe('the stylesheet, for a phone', () => {
   })
 
   it('breaks a chip row too full into a second, so none of a picker\u2019s chips is cut by a panel as narrow as a phone', () => {
-    const chips = /\.al-pick__chips,\n[^\n]*\.al-pick-chips--kinds \{([^}]*)\}/.exec(over)?.[1]
+    const chips = /\n\.workstation-shell\.sg-grid \.al-pick__chips \{([^}]*)\}/.exec(over)?.[1]
     expect(chips).toMatch(/flex-wrap:\s*wrap/)
     // The rows of chips are as high as what is in them: a second one adds to the panel's head.
     expect(chips).toMatch(/flex:\s*none/)

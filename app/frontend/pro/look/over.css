@@ -386,10 +386,24 @@
   box-shadow: var(--pro-shadow);
 }
 
-.workstation-shell.sg-grid .al-pick__modes {
+/* What the panel adds, one effect or a whole chain, and the search in it stand in one line. */
+.workstation-shell.sg-grid .al-pick__top {
   display: flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
   padding: var(--al-pick-side) var(--al-pick-side) 0;
+}
+
+.workstation-shell.sg-grid .al-pick__modes {
+  display: flex;
+  flex: 0 0 148px;
+}
+
+/* Which of the two lists it is, is where one stands and not what is in hand: it is lifted, and the fill is left to the row and to the action. Its ground is laid on the panel's and not on the pair's, or its word would stand on both. */
+.workstation-shell.sg-grid .al-pick__modes .lm-choice__option:is([aria-pressed='true'], [aria-checked='true']) {
+  background: linear-gradient(var(--al-press-chosen), var(--al-press-chosen)), var(--pro-raised);
+  color: var(--pro-text);
 }
 
 /* The search is one field: the glass, what is typed, how many rows it leaves and the key that closes the panel. */
@@ -401,6 +415,12 @@
   border-radius: var(--pro-radius);
   background: var(--pro-field);
   box-shadow: inset 0 0 0 1px var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-pick__top > .al-pick__search {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  margin: 0;
 }
 
 .workstation-shell.sg-grid .al-pick__search:focus-within {
@@ -474,17 +494,12 @@
 }
 
 /* What the list is of: one is chosen, and a switch before them sets the order. */
-.workstation-shell.sg-grid .al-pick__chips,
-.workstation-shell.sg-grid .al-pick-chips--kinds {
+.workstation-shell.sg-grid .al-pick__chips {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   gap: 4px;
   padding: 8px var(--al-pick-side) 0;
-}
-
-.workstation-shell.sg-grid .al-pick-chips--kinds {
-  padding-block-start: 6px;
 }
 
 .workstation-shell.sg-grid .al-pick__chips-end {
@@ -531,10 +546,6 @@
   color: inherit;
 }
 
-.workstation-shell.sg-grid .al-pick-chip--kind {
-  background: var(--al-press);
-}
-
 .workstation-shell.sg-grid .al-pick-chip--switch {
   margin-inline-end: 6px;
   background: var(--al-press);
@@ -573,6 +584,36 @@
   border-block-start: 1px solid var(--pro-line);
 }
 
+/* The kinds stand under each other beside the list, in the list's own order, each with how many it has: they are read down, and one narrows the list to itself. */
+.workstation-shell.sg-grid .al-pick__rail {
+  display: flex;
+  flex: 0 0 118px;
+  flex-direction: column;
+  gap: 1px;
+  box-sizing: border-box;
+  overflow: hidden auto;
+  padding: 1px var(--al-over-inset) var(--al-over-inset);
+  border-inline-end: 1px solid var(--pro-line);
+  scrollbar-width: none;
+}
+
+.workstation-shell.sg-grid .al-pick__rail > .al-pick-chip {
+  justify-content: space-between;
+  block-size: 24px;
+  border-radius: calc(var(--al-over-radius) - 4px);
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-pick__rail > .al-pick-chip:hover:not(:disabled) {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-pick__rail > .al-pick-chip--on,
+.workstation-shell.sg-grid .al-pick__rail > .al-pick-chip--on:hover:not(:disabled) {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}
+
 /* ---- Its rows ---- */
 
 .workstation-shell.sg-grid .al-pick__list {
@@ -587,10 +628,6 @@
 
 .workstation-shell.sg-grid .al-pick__list:focus {
   outline: 0;
-}
-
-.workstation-shell.sg-grid .al-pick__list--beside {
-  flex: 0 0 340px;
 }
 
 .workstation-shell.sg-grid .al-pick__list--first {
@@ -798,7 +835,8 @@
 
 .workstation-shell.sg-grid .al-pick__detail {
   display: flex;
-  flex: 1;
+  flex: 0 0 270px;
+  box-sizing: border-box;
   min-inline-size: 0;
   flex-direction: column;
   overflow: hidden;
@@ -937,14 +975,13 @@
   padding-inline: 9px;
   border: 0;
   border-radius: 11px;
-  background: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
   font: inherit;
   font-size: var(--pro-label-size);
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
-  box-shadow: inset 0 0 0 1px var(--pro-line);
 }
 
 /* A chain's effects in the order the sound passes them. */
@@ -952,9 +989,12 @@
   gap: 4px 0;
 }
 
+/* It is read and not pressed, so it has an edge and no ground. */
 .workstation-shell.sg-grid .al-step {
   border-radius: var(--pro-radius);
   padding-inline: 7px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pro-line);
 }
 
 .workstation-shell.sg-grid .al-step[data-left-out] {
@@ -973,7 +1013,7 @@
 }
 
 .workstation-shell.sg-grid button.al-tag:hover {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 /* A preset you saved leads the ones the effect came with, and is ringed. */
@@ -1081,10 +1121,6 @@
     flex-direction: column;
   }
 
-  .workstation-shell.sg-grid .al-pick__list--beside {
-    flex: 1;
-  }
-
   .workstation-shell.sg-grid .al-pick__list--first {
     flex-basis: 42%;
   }
@@ -1100,9 +1136,25 @@
     display: none;
   }
 
-  /* A row of chips goes on sideways and does not break: the height is the list's. */
+  /* A row of chips goes on sideways and does not break, and the kinds are such a row: the height is the list's. */
+  .workstation-shell.sg-grid .al-pick__rail {
+    flex: none;
+    flex-direction: row;
+    gap: 4px;
+    padding-block: 6px;
+    border-inline-end: 0;
+  }
+
+  .workstation-shell.sg-grid .al-pick__rail > .al-pick-chip {
+    background: var(--al-press);
+  }
+
+  .workstation-shell.sg-grid .al-pick__rail > .al-pick-chip--on {
+    background: var(--pro-accent-soft);
+  }
+
   .workstation-shell.sg-grid .al-pick__chips,
-  .workstation-shell.sg-grid .al-pick-chips--kinds {
+  .workstation-shell.sg-grid .al-pick__rail {
     flex-wrap: nowrap;
     padding-inline-end: 32px;
     overflow: auto hidden;

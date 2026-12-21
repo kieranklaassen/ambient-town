@@ -2112,42 +2112,97 @@
 }
 
 /*
-  ---- The empty place at the end of a chain ----
+  ---- The place at the end of a chain ----
 
-  A large plus with its words under it inside one hairline, and a lower place for
-  a whole chain below. It takes the room the chain leaves in front of Out, which
-  so stands at the bar's far end as the Master does in the Mix. It gives way
-  before the chain scrolls and before a plate is drawn smaller, down to its
-  plus and its chain sign alone, which their titles and the info view name.
+  The sound's path runs through it at half its height, from the last effect to
+  Out, and the two ways to add stand on it: an effect, and a whole chain. It
+  has no box of its own. Over the path one line says what the place is, under
+  it stand the effects at hand. It takes the room the chain leaves in front of
+  Out, which so stands at the bar's far end as the Master does in the Mix. It
+  gives way before the chain scrolls and before a plate is drawn smaller, down
+  to its plus and its chain sign alone, which their titles and the info view
+  name.
 */
 .workstation-shell.sg-grid .al-chain .al-add {
   position: relative;
-  display: flex;
+  display: grid;
   flex: 1 1 140px;
-  flex-direction: column;
-  gap: 8px;
+  grid-template: 'says' minmax(0, 1fr) 'acts' auto 'quick' minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 12px;
   box-sizing: border-box;
-  min-inline-size: 100px;
-  padding: 12px;
+  min-inline-size: 60px;
+  padding: 8px 0;
   container: add / inline-size;
 }
 
-.workstation-shell.sg-grid .al-chain[data-upright] .al-add {
-  min-inline-size: 60px;
+.workstation-shell.sg-grid .al-add::before {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline: 0;
+  block-size: 1px;
+  background: var(--pro-edge);
+  content: '';
+}
+
+/* Dashes say "let go here", over the whole of the place and only while something is held over it. */
+.workstation-shell.sg-grid .al-add[data-receiving]::after {
+  position: absolute;
+  inset: 8px;
+  border: 1px dashed var(--pro-accent);
+  border-radius: var(--pro-panel-radius);
+  background: var(--pro-accent-soft);
+  content: '';
+  pointer-events: none;
+}
+
+.workstation-shell.sg-grid .al-add__says {
+  position: relative;
+  z-index: 1;
+  grid-area: says;
+  align-self: end;
+  margin: 0;
+  padding-inline: 12px;
+  color: var(--pro-muted);
+  font-size: var(--pro-text-size);
+  line-height: 18px;
+  text-align: center;
+}
+
+.workstation-shell.sg-grid .al-add[data-receiving] > .al-add__says {
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-add__says[data-tone='danger'] {
+  max-block-size: 100%;
+  overflow: auto;
+  color: var(--pro-danger);
+}
+
+/* The two on the path, which the pane's own ground parts it from. */
+.workstation-shell.sg-grid .al-add__acts {
+  position: relative;
+  display: flex;
+  grid-area: acts;
+  justify-self: center;
+  gap: 6px;
+  padding-inline: 8px;
+  background: var(--pro-panel);
 }
 
 .workstation-shell.sg-grid .al-chain .al-add__cell,
 .workstation-shell.sg-grid .al-chain .al-add__chain {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  gap: 7px;
   box-sizing: border-box;
-  min-inline-size: 0;
-  padding: 0 6px;
-  border: 1px solid var(--pro-line);
-  border-radius: var(--pro-panel-radius);
-  background: transparent;
-  color: var(--pro-muted);
+  block-size: 28px;
+  padding: 0 12px 0 9px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+  color: var(--pro-text);
   font: inherit;
   font-size: var(--pro-text-size);
   line-height: 1;
@@ -2156,47 +2211,16 @@
   user-select: none;
 }
 
-.workstation-shell.sg-grid .al-chain .al-add__cell {
-  flex: 1 1 auto;
-  flex-direction: column-reverse;
-  gap: 12px;
-  text-align: start;
-}
-
-.workstation-shell.sg-grid .al-chain .al-add__cell > svg {
-  inline-size: 28px;
-  block-size: 28px;
-  stroke-width: 0.5;
-}
-
-.workstation-shell.sg-grid .al-chain .al-add__chain {
-  flex: 0 0 24px;
-  gap: 6px;
-}
-
-.workstation-shell.sg-grid .al-chain[data-upright] .al-add__chain {
-  flex-basis: 40px;
-}
-
 .workstation-shell.sg-grid .al-chain .al-add__cell:hover:not(:disabled),
 .workstation-shell.sg-grid .al-chain .al-add__chain:hover:not(:disabled) {
-  border-color: var(--pro-edge);
-  background: var(--pro-quiet-over);
-  color: var(--pro-text);
+  background: var(--al-press-over);
 }
 
-/* Lit while its list is open, and while an effect dragged from the browser is over it: too large to be filled with the accent, so its frame is drawn in it, over a tint. */
-.workstation-shell.sg-grid .al-chain .al-add[data-open] .al-add__cell,
-.workstation-shell.sg-grid .al-chain .al-add[data-receiving] .al-add__cell,
+/* Lit while its list is open. */
+.workstation-shell.sg-grid .al-chain .al-add__cell[aria-expanded='true'],
 .workstation-shell.sg-grid .al-chain .al-add__chain[aria-expanded='true'] {
-  border-color: var(--pro-accent);
   background: var(--pro-accent-soft);
   color: var(--al-on-soft);
-}
-
-/* Dashes say "let go here", and only while something is held over the place. */
-.workstation-shell.sg-grid .al-chain .al-add[data-receiving] .al-add__cell {
-  border-style: dashed;
 }
 
 .workstation-shell.sg-grid .al-chain .al-add__cell:disabled,
@@ -2205,39 +2229,46 @@
   cursor: default;
 }
 
-/* In a low bar the plus is a small one, so that its words stand whole under it. */
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-add {
-  gap: 6px;
-  padding-block: 8px;
-}
+/* Not wide enough for the two side by side: the effect stays on the path and the chain goes under it. */
+@container add (max-width: 239px) {
+  .workstation-shell.sg-grid .al-add__acts {
+    flex-direction: column;
+    align-items: stretch;
+    margin-block-start: 34px;
+    background: none;
+  }
 
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-add__cell {
-  gap: 4px;
-}
+  .workstation-shell.sg-grid .al-chain .al-add__cell {
+    background: linear-gradient(var(--al-press), var(--al-press)), var(--pro-panel);
+  }
 
-.workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-add__cell > svg {
-  inline-size: 16px;
-  block-size: 16px;
-  stroke-width: 1;
-}
+  .workstation-shell.sg-grid .al-chain .al-add__cell:hover:not(:disabled) {
+    background: linear-gradient(var(--al-press-over), var(--al-press-over)), var(--pro-panel);
+  }
 
-@container add (max-width: 78px) {
-  .workstation-shell.sg-grid .al-chain[data-upright] .al-add :is(.al-add__cell, .al-add__chain) > span {
-    display: none;
+  .workstation-shell.sg-grid .al-chain .al-add__cell[aria-expanded='true'] {
+    background: linear-gradient(var(--pro-accent-soft), var(--pro-accent-soft)), var(--pro-panel);
   }
 }
 
-/* Too narrow for the sign beside its words, it keeps the words. */
-@container add (min-width: 79px) and (max-width: 116px) {
-  .workstation-shell.sg-grid .al-chain .al-add__chain > svg {
+/* As narrow as a full chain leaves it: the two signs. */
+@container add (max-width: 119px) {
+  .workstation-shell.sg-grid .al-add__says:not([data-tone='danger']),
+  .workstation-shell.sg-grid .al-add__acts span {
     display: none;
+  }
+
+  .workstation-shell.sg-grid .al-chain .al-add__cell,
+  .workstation-shell.sg-grid .al-chain .al-add__chain {
+    inline-size: 28px;
+    padding: 0;
   }
 }
 
 /*
-  The effects added lately, a press each, along the foot of the empty place
-  where it is wide enough to name them: the starred ones, then the recent ones,
-  each a row of its own, cut at the place's edge. Elsewhere the list has them.
+  The effects added lately, a press each, under the path where the place is wide
+  enough to name them: the starred ones, then the recent ones, each a row of its
+  own, cut at the place's edge. Elsewhere the list has them.
 */
 .workstation-shell.sg-grid .al-add__quick {
   display: none;
@@ -2245,19 +2276,13 @@
 
 @container add (min-width: 280px) {
   .workstation-shell.sg-grid .al-chain[data-upright] .al-add__quick {
-    position: absolute;
-    inset-inline: 24px;
-    /* Under the plus and its words, which stand in the middle of the place. */
-    inset-block-start: calc(50% + 40px);
     display: flex;
+    grid-area: quick;
     flex-direction: column;
     align-items: center;
     gap: 4px;
-  }
-
-  /* The large place is lower by the chain's cell under it, and what it names stands as much higher. */
-  .workstation-shell.sg-grid .al-chain[data-upright] .al-add[data-chains] .al-add__quick {
-    inset-block-start: calc(50% + 12px);
+    min-inline-size: 0;
+    padding-inline: 12px;
   }
 }
 
@@ -2269,6 +2294,17 @@
   max-inline-size: 100%;
   block-size: 24px;
   overflow: hidden;
+}
+
+/* Each is pressed, and stands on the ground of what is pressed, as the two buttons over it do. */
+.workstation-shell.sg-grid .al-add__row > .lm-named-chip {
+  border-color: transparent;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-add__row > .lm-named-chip:hover:not(:disabled) {
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-add__from {

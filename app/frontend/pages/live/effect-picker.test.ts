@@ -129,17 +129,31 @@ describe('findEffects', () => {
 })
 
 describe('effectResults', () => {
-  it('puts what suits the channel first and everything else under it, hiding nothing', () => {
+  it('puts the kinds that suit the channel first and the others under them, hiding nothing', () => {
     const { groups, shown } = results({ channel: 'master' })
-    expect(groups.map((group) => group.label)).toEqual(['Fits a master', 'Everything else'])
     const fits = new Set<string>(CHANNEL_FITS.master)
-    expect(groups[0].rows.every(({ row }) => fits.has(row.category))).toBe(true)
-    expect(groups[1].rows.some(({ row }) => fits.has(row.category))).toBe(false)
+    // Each kind under its own name: the ones that suit a master lead, in the order of the table, and say so.
+    const leads = groups.filter((group) => group.fits)
+    expect(groups.slice(0, leads.length)).toEqual(leads)
+    expect(leads.map((group) => group.rows[0].row.category)).toEqual(CHANNEL_FITS.master.filter((category) => ROWS.some((row) => row.category === category)))
+    for (const group of groups) {
+      expect(new Set(group.rows.map(({ row }) => row.kind)), group.label).toEqual(new Set([group.label]))
+      expect(fits.has(group.rows[0].row.category), group.label).toBe(group.fits)
+    }
+    expect(new Set(groups.map((group) => group.label)).size).toBe(groups.length)
     expect(shown).toBe(ROWS.length)
-    // Another channel, another first group.
-    expect(results({ channel: 'instrument' }).groups[0].label).toBe('Fits keys')
-    expect(ids(results({ channel: 'instrument' }).groups[0].rows.map((entry) => entry.row))).toContain('chorus')
-    expect(ids(results({ channel: 'master' }).groups[0].rows.map((entry) => entry.row))).not.toContain('chorus')
+    expect(groups.reduce((sum, group) => sum + group.rows.length, 0)).toBe(ROWS.length)
+    // Another channel, another first kind.
+    expect(results({ channel: 'instrument' }).groups[0].rows[0].row.category).toBe(CHANNEL_FITS.instrument[0])
+  })
+
+  it('keeps what suits the channel in one group while a word is typed or only a few are listed: best match first, whatever its kind', () => {
+    const searched = results({ channel: 'master', query: 'comp' }).groups
+    expect(searched[0]).toMatchObject({ key: 'fits', label: 'Fits a master' })
+    const other = ROWS.find((row) => !CHANNEL_FITS.instrument.includes(row.category))!
+    const few = results({ channel: 'instrument', context: 'piece', inPiece: new Set(['chorus', other.id]) }).groups
+    expect(few.map((group) => group.label)).toEqual(['Fits keys', 'Everything else'])
+    expect(few.map((group) => ids(group.rows.map((entry) => entry.row)))).toEqual([['chorus'], [other.id]])
   })
 
   it('lists the effects under their kinds once "For" is off', () => {
