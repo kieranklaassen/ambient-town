@@ -41,6 +41,11 @@ describe('the sheet of the top bar and the status bar', () => {
     // It grows from nothing and gives way to its cells: never a reason to put one behind More.
     expect(sets('.al-topbar__lead[data-beside]', 'flex')).toEqual(['999 1 0'])
     expect(sets('.al-topbar__lead[data-beside]', 'min-inline-size')).toEqual(['min-content'])
+    // No higher than its cells: as high as the bar it would push the row down by the bar's own padding.
+    expect(sets('.al-topbar__lead[data-beside]', 'block-size')).toEqual(['auto'])
+    // It keeps the pixel that is let go as More opens, and the room between the two ends has none then: Play stands still.
+    expect(sets('.al-topbar__lead[data-beside]', 'padding-inline-end')).toEqual(['1px', '0'])
+    expect(sets('.al-topbar__lead[data-beside] ~ .al-topbar__room', 'min-inline-size')).toEqual(['0'])
   })
 
   it('has one filled thing in the transport while it plays, and Loop is not it', () => {
@@ -51,7 +56,7 @@ describe('the sheet of the top bar and the status bar', () => {
   it('means by the rank of each rule what the bar means by it', () => {
     // The sheet can only write ranks as figures: each rule that asks for one, by what it is about.
     const about: Record<string, number[]> = {
-      '.al-topbar__lead': [TOP_BAR_RANKS.session],
+      '.al-topbar__lead': [TOP_BAR_RANKS.session, TOP_BAR_RANKS.session],
       '.al-says-itself > .lm-bar-group__name': [TOP_BAR_RANKS.markers, TOP_BAR_RANKS.link, TOP_BAR_RANKS.tuning],
       '.al-fold [words]': [TOP_BAR_RANKS.words],
       '.al-topbar__name': [TOP_BAR_RANKS.name],

@@ -69,15 +69,22 @@
   the 8 px before it and the 16 after, so Play begins 8 px past the
   browser's edge, over the tools. It is made up from what room is left, and
   is never a reason to put a cell behind More. With the session behind More
-  its cells are the row's own again.
+  its cells are the row's own again. It keeps the row's pixel (see the room
+  between the two ends, below), or Play would move by it as More opens.
 */
 .workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='13']) > .al-topbar__lead[data-beside] {
   display: flex;
   flex: 999 1 0;
   align-items: center;
   gap: 8px;
+  block-size: auto;
   min-inline-size: min-content;
   max-inline-size: calc(var(--al-browser-cols) * 20px - 16px);
+  padding-inline-end: 1px;
+}
+
+.workstation-shell.sg-grid .al-topbar.al-fold[data-open] > .al-topbar__lead[data-beside] {
+  padding-inline-end: 0;
 }
 
 /* The room between the two ends. A pixel of it is kept while the row is shut and let go as it opens, so a sum of widths a hair over never sends More onto the second line. */
@@ -87,6 +94,7 @@
   block-size: 0;
 }
 
+.workstation-shell.sg-grid .al-topbar.al-fold:not([data-away~='13']) > .al-topbar__lead[data-beside] ~ .al-topbar__room,
 .workstation-shell.sg-grid .al-topbar.al-fold[data-open] > .al-topbar__room {
   flex-basis: 0;
   min-inline-size: 0;
@@ -335,6 +343,11 @@
   padding-inline: 6px 17px;
 }
 
+/* A list as wide as its longest name has its arrow behind the name that shows: at its far side, with no edge round it, the arrow would be read with the next list. */
+.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group :is(.al-key-control__scale, .al-key-control__tuning) {
+  --al-arrow-in: max(6px, var(--al-list) - var(--al-letters) * 1ch - 21px);
+}
+
 .workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:not([data-on]) {
   background: transparent;
   color: var(--pro-text);
@@ -371,11 +384,15 @@
 }
 
 .workstation-shell.sg-grid .al-topbar .al-key-control__scale {
-  inline-size: 120px;
+  --al-list: 120px;
+
+  inline-size: var(--al-list);
 }
 
 .workstation-shell.sg-grid .al-topbar .al-key-control__tuning {
-  inline-size: 95px;
+  --al-list: 95px;
+
+  inline-size: var(--al-list);
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__root {
@@ -481,7 +498,7 @@
 /* ---- The right end ---- */
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__meter {
-  inline-size: 58px;
+  inline-size: 51px;
   padding: 0;
 }
 

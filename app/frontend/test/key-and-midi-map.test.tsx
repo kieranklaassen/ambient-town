@@ -755,6 +755,26 @@ describe('the boxes over the page', () => {
     expect(onSelect.mock.calls[0][0]).toMatchObject({ target: { kind: 'strip', track: 'brush-7', control: 'level' }, label: 'Rain level' })
   })
 
+  it('tells the key on the corner of a box how far from the top of the window it is, so it never stands out of it', () => {
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 7, 66, 26))
+    // jsdom lays nothing out, so it is told what lies there: Loop, which is then in sight.
+    document.elementFromPoint = () => screen.getByTestId('transport-loop')
+    try {
+      const { container } = render(
+        <>
+          <Page onLoop={vi.fn()} />
+          <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={vi.fn()} />
+        </>,
+      )
+      const box = container.querySelector<HTMLElement>('[data-map-label="Loop"]')
+      expect(box?.style.top).toBe('7px')
+      expect(box?.style.getPropertyValue('--al-box-top')).toBe('7px')
+    } finally {
+      rect.mockRestore()
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
+
   it('writes Vowel or Loudness in the box of a knob the voice moves', () => {
     expect(shortSourceLabel({ kind: 'osc', address: '/voice/vowel', arg: 0 })).toBe('Vowel')
     expect(shortSourceLabel({ kind: 'osc', address: '/voice/loudness', arg: 0 })).toBe('Loudness')

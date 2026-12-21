@@ -1329,7 +1329,8 @@
   Over every control that can be given a key or a controller, an edge and no
   ground, so a switch that is on is read as ever. The layer is only drawn and
   takes no press. What a control has stands on its edge at the right-hand
-  corner: 5 px of it lie in the control, over the control's letters.
+  corner: 5 px of it lie in the control, over the control's letters, and in
+  the top bar a few more, where it would stand out of the window.
 */
 .workstation-shell.sg-grid .al-map-layer {
   position: fixed;
@@ -1358,7 +1359,7 @@
 
 .workstation-shell.sg-grid .al-map-box__source {
   position: absolute;
-  inset-block-end: calc(100% - 4px);
+  inset-block-start: max(-10px, 0px - var(--al-box-top));
   inset-inline-end: -1px;
   padding-inline: 4px;
   border-radius: var(--pro-radius);

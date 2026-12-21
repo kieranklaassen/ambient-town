@@ -198,7 +198,8 @@
   ink. A switch of the view (`data-view-switch`: what shows, what follows) is
   on nearly always, and says so by its ink alone. A tab has a line of the
   accent under it. A cell whose panel is open is lifted, since what is chosen
-  is in the panel, and is no heavier for it, so nothing beside it moves.
+  is in the panel. No switch is heavier for being on, nor a cell for being
+  open, so nothing beside it moves.
 */
 .workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
 .workstation-shell.sg-grid .al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
@@ -213,7 +214,7 @@
 .workstation-shell.sg-grid [aria-pressed='true'].al-cell--on:not(.al-cell--here, [data-view-switch]):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):is(:hover, :active):not(:disabled) {
   background: var(--pro-accent-soft);
   color: var(--al-on-soft);
-  font-weight: 500;
+  font-weight: inherit;
 }
 
 .workstation-shell.sg-grid [data-view-switch].al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):not(:hover, :disabled) {
@@ -289,7 +290,7 @@
     [aria-pressed='true'],
     [aria-checked='true'],
     [data-on],
-    .al-cell--on,
+    .al-cell--on:where(:not([aria-expanded='true'])),
     .al-cell--armed,
     .al-menu__cell--on,
     .al-export-cell,

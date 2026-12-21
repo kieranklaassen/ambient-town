@@ -106,6 +106,15 @@ describe('KeyControl', () => {
     expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
     expect(undescribedControls(container)).toEqual([])
   })
+
+  it('tells the sheet how long the name that shows is, so the arrow of a list stands behind it and not beside the next', () => {
+    const props = { onScaleChange: vi.fn(), onTuningChange: vi.fn() }
+    const letters = (testId: string) => select(testId).style.getPropertyValue('--al-letters')
+    const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning="equal" />)
+    expect([letters('master-key-scale'), letters('master-key-tuning')]).toEqual(['5', '5'])
+    rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning="pythagorean" />)
+    expect([letters('master-key-scale'), letters('master-key-tuning')]).toEqual(['16', '11'])
+  })
 })
 
 describe('the factory sounds in the key of the piece', () => {

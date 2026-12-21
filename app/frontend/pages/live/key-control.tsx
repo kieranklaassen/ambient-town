@@ -1,10 +1,14 @@
 import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { BarGroup, Dropdown, infoProps } from '@kieranklaassen/live-mix/react'
+import type { CSSProperties } from 'react'
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
 import { TOP_BAR_RANKS } from './top-bar-ranks'
 import { tuningInfo } from './tuning-info'
+
+/** How long the name that shows in a list is, for the arrow that stands behind it (`look/top.css`). */
+const letters = (name: string) => ({ '--al-letters': name.length }) as CSSProperties
 
 interface KeyControlProps {
   scale: ScaleLock
@@ -46,6 +50,7 @@ export default function KeyControl({ scale, onScaleChange, tuning, onTuningChang
           value={scale.scale}
           onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
           className="al-key-control__scale"
+          style={letters(SCALES.find(({ id }) => id === scale.scale)?.label ?? '')}
           data-testid="master-key-scale"
           {...infoProps('Scale', `The scale of the key. ${REACH}`)}
         >
@@ -62,6 +67,7 @@ export default function KeyControl({ scale, onScaleChange, tuning, onTuningChang
           value={tuning}
           onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
           className="al-key-control__tuning"
+          style={letters(KEY_TUNING_LABELS[tuning])}
           data-testid="master-key-tuning"
           {...infoProps('Tuning', tuningInfo(tuning))}
         >

@@ -24,7 +24,7 @@ colours come from the scheme that is picked.
 | A control in a bar or a panel | 24 px high, radius 3; quiet until the pointer is on it, or an edge of 1 px where it holds a value |
 | The one main button (Export, a dialog's answer) | 28 px high, filled |
 | A joined group (the transport, the tools, a segment) | one edge round all of it, hairlines between, the chosen one filled |
-| What is seldom used in the top bar (Keep and what it keeps, Pass, the key's three lists) | no edge and no ground until the pointer or the keyboard is on it (`al-quiet-group`) |
+| What is seldom used in the top bar (Keep and what it keeps, Pass, the key's three lists) | no edge and no ground until the pointer or the keyboard is on it (`al-quiet-group`); the arrow of a list stands behind the name that shows |
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |

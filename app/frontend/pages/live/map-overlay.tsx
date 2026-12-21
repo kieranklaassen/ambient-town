@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 
 import { controlTargetKey, type ControlTarget, type MappingTable } from '@kieranklaassen/live-mix'
 
@@ -191,7 +191,8 @@ export default function MapOverlay({ kind, only, table, selectedKey, waiting, li
           <div
             key={box.key}
             className={`al-map-box ${source ? 'al-map-box--mapped' : ''} ${selected ? 'al-map-box--selected' : ''}`}
-            style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+            // Its place is told to what stands on its corner too, which stops at the window's edge.
+            style={{ left: box.left, top: box.top, width: box.width, height: box.height, '--al-box-top': `${box.top}px` } as CSSProperties}
             data-map-key={box.key}
             data-map-label={box.label}
             data-mapped={source ? shortSourceLabel(source) : undefined}
