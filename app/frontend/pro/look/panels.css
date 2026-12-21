@@ -1321,6 +1321,10 @@
   border-block-start: 1px solid var(--pro-line);
 }
 
+.workstation-shell.sg-grid .al-map__done {
+  margin-inline-start: auto;
+}
+
 /*
   Over every control that can be given a key or a controller, an edge and no
   ground, so a switch that is on is read as ever. The layer is only drawn and
