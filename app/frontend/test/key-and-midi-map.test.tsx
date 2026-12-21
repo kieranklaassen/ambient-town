@@ -187,6 +187,20 @@ describe('what can be mapped', () => {
     expect(uiAction('ui:transport-loop')).toBeUndefined()
   })
 
+  it('opens the folded bar for a key kept from when a button of its own did it, and folds none by it', () => {
+    const onFold = vi.fn()
+    const Fold = ({ open }: { open: boolean }) => <button type="button" data-testid="bar-fold" aria-expanded={open} onClick={onFold} />
+    const { rerender } = render(<Fold open={false} />)
+    uiAction('ui:bar-open')?.()
+    expect(onFold).toHaveBeenCalledTimes(1)
+    // The old button was there while the bar was folded alone.
+    rerender(<Fold open />)
+    expect(uiAction('ui:bar-open')).toBeUndefined()
+    // By the name it has now the fold goes both ways.
+    uiAction('ui:bar-fold')?.()
+    expect(onFold).toHaveBeenCalledTimes(2)
+  })
+
   it('is a pad that is held by the name it carries, and keeps its name while it reads what it is doing', () => {
     render(
       <button type="button" data-testid="freeze-hold" data-map-target={FREEZE_HOLD_ACTION}>
@@ -769,6 +783,37 @@ describe('the boxes over the page', () => {
       const box = container.querySelector<HTMLElement>('[data-map-label="Loop"]')
       expect(box?.style.top).toBe('7px')
       expect(box?.style.getPropertyValue('--al-box-top')).toBe('7px')
+    } finally {
+      rect.mockRestore()
+      Reflect.deleteProperty(document, 'elementFromPoint')
+    }
+  })
+
+  it('holds the key inside the corner of a strip’s pan and its upright fader, and of nothing that has words there', () => {
+    // As the page draws them: how high each of them is.
+    const high = { 'mixer-strip-7-pan': 28, 'mixer-strip-7-mute': 24, 'mixer-strip-7-fader': 157, 'mixer-strip-mic-fader': 24, energy: 66, 'chord-1': 132 }
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return new DOMRect(300, 100, 66, high[this.getAttribute('data-testid') as keyof typeof high] ?? 0)
+    })
+    document.elementFromPoint = () => document.body
+    try {
+      const { container } = render(
+        <div className="workstation-shell">
+          <div data-testid="mixer-strip-7-pan" />
+          <button type="button" data-testid="mixer-strip-7-mute" />
+          <div data-testid="mixer-strip-7-fader" />
+          {/* One that lies flat has its figure in that corner. */}
+          <div data-testid="mixer-strip-mic-fader" />
+          {/* A dial of the perform deck has its name over it, and a chord's card its length: both are taller than any cell. */}
+          <div data-testid="energy" data-map-macro="perform.energy" />
+          <button type="button" data-testid="chord-1" />
+          <MapOverlay kind="key" table={[]} selectedKey={null} waiting={false} live={null} onSelect={vi.fn()} />
+        </div>,
+      )
+      const boxes = [...container.querySelectorAll<HTMLElement>('.al-map-box')]
+      expect(boxes).toHaveLength(Object.keys(high).length)
+      const holding = boxes.filter((box) => box.hasAttribute('data-holds')).map((box) => box.style.height)
+      expect(holding).toEqual(['28px', '157px'])
     } finally {
       rect.mockRestore()
       Reflect.deleteProperty(document, 'elementFromPoint')

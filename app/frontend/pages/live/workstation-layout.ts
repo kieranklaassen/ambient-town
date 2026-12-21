@@ -30,6 +30,8 @@ export const LOW_VIEW_LEAST_ROWS = 3
  */
 export const FLAT_UNDER_ROWS = 9
 export const FLAT_UNDER_ROWS_BESIDE = 8
+/** Under this many rows of view a strip's pan has no room for its figure, and stands in one line with mute and solo as a smaller dial. */
+export const LOW_UNDER_ROWS = 11
 /**
  * In focus mode the field's pane holds the bar on its foot as well (the hand
  * or the perform bar, up to two rows of two cells): the mixer brought up

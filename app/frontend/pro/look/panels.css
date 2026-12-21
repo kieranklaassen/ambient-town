@@ -337,7 +337,8 @@
   cursor: pointer;
 }
 
-.workstation-shell.sg-grid .al-panel__action:hover:not(:disabled) {
+/* One that is on stays on under the pointer. */
+.workstation-shell.sg-grid .al-panel__action:hover:not(:disabled, [aria-pressed='true']) {
   background: var(--al-press-over);
 }
 
@@ -1359,6 +1360,11 @@
   line-height: 14px;
   white-space: nowrap;
   box-shadow: 0 0 0 1px var(--pro-ground);
+}
+
+/* A strip's pan and its upright fader have no word in that corner. Over their edge it would lie on the number of the strip, or on the switch above them. */
+.workstation-shell.sg-grid .al-map-box[data-holds] > .al-map-box__source {
+  inset-block-start: -1px;
 }
 
 /* ---- Plug-ins, and Push: parts in a block of a chain and in a sheet ---- */

@@ -883,6 +883,11 @@
   font-size: var(--pro-hint-size);
 }
 
+/* The pointer's ground is lighter than any a muted word is measured on: under it the key is in the ink of the word it belongs to. */
+.workstation-shell.sg-grid .al-statusbar .al-cell:hover:not(:disabled) > .al-statusbar__key {
+  color: var(--pro-text);
+}
+
 .workstation-shell.sg-grid .al-statusbar > p {
   padding-inline: 8px;
   color: var(--pro-muted);
@@ -900,6 +905,11 @@
   justify-content: space-between;
   min-inline-size: 72px;
   box-shadow: inset 0 -2px 0 var(--pro-line);
+}
+
+/* Lifted under the pointer, as while its panel is open: what it says when it is full is in the ink of what is wrong, which reads on that ground and not on the pointer's own. */
+.workstation-shell.sg-grid .al-statusbar .al-load:hover:not(:disabled) {
+  background: var(--pro-raised);
 }
 
 .workstation-shell.sg-grid .al-load__name {

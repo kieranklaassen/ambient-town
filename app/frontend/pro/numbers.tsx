@@ -21,6 +21,7 @@
 import '@kieranklaassen/live-mix/pro-ui/numbers'
 import type {} from '@kieranklaassen/live-mix/pro-ui/react'
 import type { ProFader, ProKnob, ProSlider } from '@kieranklaassen/live-mix/pro-ui'
+import { formatControlValue } from '@kieranklaassen/live-mix/react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, Ref } from 'react'
 
 import { inHand, wasLetGo } from './inner'
@@ -37,9 +38,8 @@ interface NumberProps {
   whole?: boolean
   /** Where a double click puts it. */
   usual: number
+  /** A `pan` goes from -1 to 1. It is written, and typed, as everywhere else on the page: L50, C, R50. */
   unit?: string
-  /** With the unit `pan`, the value at its far right: 1 for a pan from -1 to 1. It is written L 20, C, R 20 all the same. */
-  panRange?: number
   /** How the value is written, where the unit and the step do not say it. */
   format?: (value: number) => string
   disabled?: boolean
@@ -133,6 +133,9 @@ function said(props: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined))
 }
 
+/** The library counts 100 to what `panRange` is, in what it writes and in what is typed. With 2 there a pan of 1 is the 50 it is on a plate and on a controller's own screen. */
+const PAN = { panRange: 2, format: (value: number) => formatControlValue(value, 'pan') }
+
 /** What the props of a number come to on the element: what is not named here is written on it as it is. */
 function numberProps(props: NumberProps & DataProps): Record<string, unknown> {
   const { label, value, min, max, step, usual, unit, format, disabled, className, style, onGrab, onMove, onDone, onRelease, ...handed } = props
@@ -145,6 +148,7 @@ function numberProps(props: NumberProps & DataProps): Record<string, unknown> {
     onClick: byPress,
     onKeyDownCapture: heardOnTheWayDown,
     onBlur: (event: { currentTarget: HTMLElement }) => openedByPress.delete(event.currentTarget),
+    ...(unit === 'pan' && PAN),
     ...told({ onGrab, onMove, onDone, onRelease }),
   })
   return { ...own, ...handed }
@@ -168,14 +172,35 @@ export interface KnobProps extends NumberProps, DataProps {
   ref?: Ref<ProKnob>
   /** How wide the dial is, from 28. */
   size?: number
-  /** `pan` writes L 20, C, R 20; a frequency is `log`, a level `db`. */
+  /** A frequency is `log`, a level `db`. */
   taper?: 'linear' | 'log' | 'db'
   hideLabel?: boolean
+  /** Its figure is not under it: while it is turned it is written beside the hand. */
   hideValue?: boolean
 }
 
+/**
+ * The library writes the figure beside the hand from the value the dial has as soon as a move is told, which is before
+ * the page has answered: it would say where the dial was a move ago. So the dial goes where the hand has it at once,
+ * and as the hand lets go it stands where the page has it.
+ */
+function besideTheHand({ value, onMove, onRelease }: KnobProps): Record<string, unknown> {
+  return {
+    onInput: (event: { currentTarget: ProKnob; nativeEvent: Event }) => {
+      const to = (event.nativeEvent as CustomEvent<{ value: number }>).detail.value
+      onMove?.(to)
+      event.currentTarget.value = to
+    },
+    onrelease: (event: CustomEvent<{ changed: boolean }>) => {
+      const dial = event.currentTarget as ProKnob
+      dial.value = value
+      onRelease?.(event.detail.changed)
+    },
+  }
+}
+
 export function Knob({ ref, size, taper, hideLabel, hideValue, ...props }: KnobProps) {
-  return <pro-knob ref={ref} {...numberProps(props)} {...said({ size, taper, hideLabel, hideValue })} />
+  return <pro-knob ref={ref} {...numberProps(props)} {...said({ size, taper, hideLabel, hideValue })} {...(hideValue && besideTheHand(props))} />
 }
 
 export interface FaderProps extends NumberProps, DataProps {

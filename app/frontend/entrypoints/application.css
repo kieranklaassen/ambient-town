@@ -4271,7 +4271,7 @@ html.al-number-dragging * {
   }
 }
 
-@container input (max-width: 439px) and (min-height: 330px) {
+@container input (max-width: 439px) and (min-height: 270px) {
   .al-input__timing {
     flex-wrap: wrap;
     align-content: center;
@@ -4642,11 +4642,6 @@ html.al-number-dragging * {
 
 .al-chord__numeral {
   color: var(--lm-muted);
-}
-
-[aria-pressed='true'] > .al-chord .al-chord__numeral {
-  color: inherit;
-  opacity: 0.8;
 }
 
 .al-chord .al-pip {

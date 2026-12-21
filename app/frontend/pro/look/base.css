@@ -267,6 +267,16 @@
   box-shadow: none;
 }
 
+/* On, and not to be used now: lifted, as a value that is chosen all the same is, and off in its words. A switch of the view has no ground for it. */
+.workstation-shell.sg-grid .al-cell.al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
+  background: var(--pro-raised);
+  color: var(--pro-off);
+}
+
+.workstation-shell.sg-grid [data-view-switch].al-cell.al-cell--on:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
+  background: transparent;
+}
+
 .workstation-shell.sg-grid [role='tab'].al-cell,
 .workstation-shell.sg-grid .al-tab {
   border-radius: 0;
@@ -559,6 +569,11 @@
     linear-gradient(45deg, transparent 36%, var(--pro-on-accent) 36% 50%, transparent 50%) 1px 3px / 6px 6px no-repeat,
     linear-gradient(-45deg, transparent 42%, var(--pro-on-accent) 42% 58%, transparent 58%) 3px 2px / 8px 8px no-repeat,
     var(--pro-accent);
+}
+
+/* On, and not to be used now: its sign is off as its word is. */
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled > i {
+  --pro-accent: var(--pro-off);
 }
 
 .workstation-shell.sg-grid .lm-figure:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {

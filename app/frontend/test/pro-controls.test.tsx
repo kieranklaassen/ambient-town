@@ -2,7 +2,8 @@
 //
 // The controls of a number from Pro UI as the page draws them (`app/frontend/pro`).
 
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import type { ProKnob } from '@kieranklaassen/live-mix/pro-ui'
+import { formatControlValue, infoProps } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -259,7 +260,7 @@ describe('a control of a number', () => {
     render(
       <>
         <Slider {...depth} value={40} data-testid="slider" onMove={() => {}} />
-        <Knob label="Pan" min={-1} max={1} step={0.01} usual={0} value={0.4} unit="pan" panRange={1} data-testid="knob" onMove={() => {}} />
+        <Knob label="Pan" min={-1} max={1} step={0.01} usual={0} value={0.4} unit="pan" data-testid="knob" onMove={() => {}} />
         <Fader label="Level" min={-60} max={6} step={0.1} usual={0} value={-12} taper="db" data-testid="fader" onMove={() => {}} />
       </>,
     )
@@ -328,19 +329,71 @@ describe('a control of a number', () => {
     expect(await drawnOf(true)).toEqual({ name: 'Keys level', over: '' })
   })
 
-  it('reads a pan by its side and how far, whatever number is its far right', async () => {
-    const reads = async (value: number, range: number | undefined) => {
-      const { unmount } = render(
-        <Knob label="Pan" value={value} min={-(range ?? 50)} max={range ?? 50} usual={0} unit="pan" panRange={range} taper="linear" data-testid="pan" />,
-      )
+  it('reads a pan as a plate and a controller\'s own screen do: a side, and how far out of fifty', async () => {
+    const reads = async (Part: typeof Knob | typeof Slider, value: number) => {
+      const { unmount } = render(<Part label="Pan" value={value} min={-1} max={1} step={0.01} usual={0} unit="pan" data-testid="pan" />)
       await drawn()
       const text = sliderPart(screen.getByTestId('pan')).getAttribute('aria-valuetext')
       unmount()
       return text
     }
-    expect([await reads(-0.36, 1), await reads(0, 1), await reads(1, 1)]).toEqual(['L 36', 'C', 'R 100'])
-    // As the library has it where nothing is said of its range.
-    expect(await reads(20, undefined)).toBe('R 20')
+    for (const Part of [Knob, Slider]) {
+      for (const value of [-1, -0.36, 0, 0.5, 1]) expect(await reads(Part, value)).toBe(formatControlValue(value, 'pan'))
+    }
+    expect([await reads(Knob, -0.36), await reads(Knob, 0), await reads(Knob, 1)]).toEqual(['L18', 'C', 'R50'])
+  })
+
+  it('takes a pan typed as it is written', async () => {
+    const done = vi.fn()
+    render(<Knob label="Pan" value={0} min={-1} max={1} step={0.01} usual={0} unit="pan" data-testid="pan" onDone={done} onMove={() => {}} />)
+    await drawn()
+    const host = screen.getByTestId('pan')
+    for (const typed of ['R25', 'L50', '10']) {
+      act(() => sliderPart(host).focus())
+      fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
+      await drawn()
+      const box = inHand(host) as HTMLInputElement
+      fireEvent.input(box, { target: { value: typed } })
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await drawn()
+    }
+    expect(done.mock.calls.map(([value]) => value)).toEqual([0.5, -1, 0.2])
+  })
+
+  it('says beside the hand where it is now, and not where it was a move ago, when its figure is not under it', async () => {
+    // The figure is a popover, so that it lies over everything. jsdom has none.
+    const popover = HTMLElement.prototype as Partial<Pick<HTMLElement, 'showPopover' | 'hidePopover'>>
+    popover.showPopover = popover.hidePopover = () => {}
+    const moved = vi.fn()
+    const released = vi.fn()
+    const pan = (value: number) => (
+      <Knob label="Pan" value={value} min={-1} max={1} step={0.01} usual={0} unit="pan" size={28} hideValue data-testid="pan" onMove={moved} onRelease={released} />
+    )
+    try {
+      const { rerender } = render(pan(0))
+      await drawn()
+      const host = screen.getByTestId('pan') as ProKnob
+      const beside = () => [...document.querySelectorAll('body > *')].flatMap((element) => (element.shadowRoot ?? element).textContent!.match(/\b[LR]\d+\b/g) ?? [])
+      // The page answers a move later than it is told, as the mix does.
+      pulls(host, { y: -60 })
+      const to = moved.mock.lastCall![0]
+      expect(to).toBeGreaterThan(0)
+      expect(beside()).toEqual([formatControlValue(to, 'pan')])
+      rerender(pan(to))
+      await act(async () => void fireEvent.pointerUp(window, { pointerId: 1 }))
+      expect(released.mock.calls).toEqual([[true]])
+      expect(host.value).toBe(to)
+
+      // One the page does not take is where it was once the hand lets go.
+      pulls(host, { y: 60 })
+      expect(moved.mock.lastCall![0]).toBeLessThan(to)
+      await act(async () => void fireEvent.pointerUp(window, { pointerId: 1 }))
+      expect(host.value).toBe(to)
+    } finally {
+      cleanup()
+      delete popover.showPopover
+      delete popover.hidePopover
+    }
   })
 
   it('stands at whole steps alone where it is told to', async () => {

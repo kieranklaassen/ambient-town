@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { FLAT_UNDER_ROWS, LOW_VIEW_LEAST_ROWS } from '@/pages/live/workstation-layout'
+import { FLAT_UNDER_ROWS, LOW_UNDER_ROWS, LOW_VIEW_LEAST_ROWS } from '@/pages/live/workstation-layout'
 
 /*
   A strip of the Mix is laid out by the stylesheet: where the meter stands beside the fader, and
@@ -53,19 +53,38 @@ describe('the stylesheet of a mixer strip', () => {
   it('leaves one thing out at a time as the view gets lower, tallest step first', () => {
     // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
     expect(STEPS).toEqual([202, 139, 119, 79, 59])
-    expect(step(202)).toMatch(/\.al-strip__pan,[^{]*\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
-    // Mute and solo then stand side by side.
+    expect(step(202)).toMatch(/\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
+    // Mute and solo then stand side by side, after the pan.
     expect(step(202)).toMatch(/\.al-strip__switches \{\s*grid-template-columns: 1fr 1fr;/)
     expect(step(139)).toMatch(/\.al-strip__head \{\s*display: none;/)
     // The count of effects goes with EQ and Comp: beside the level it would read as one figure with it.
     expect(step(119)).toMatch(/\.al-strip__count,[^{]*\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
-    expect(step(119)).toContain("grid-template: 'switches chain' auto 'fader fader' auto 'name name' auto")
+    expect(step(119)).toContain("grid-template: 'pan switches chain' auto 'fader fader fader' auto 'name name name' auto")
     expect(step(59)).toMatch(/\.al-strip__fader,[^{]*\.al-strip__chain \{\s*display: none;/)
+  })
+
+  it('keeps the pan of every strip down to three rows, as a dial in the line of mute and solo', () => {
+    // The rows the page draws the smaller dial for are those of the step that gives it a column of that width.
+    expect(viewOf(LOW_UNDER_ROWS - 1)).toBeLessThanOrEqual(202)
+    expect(viewOf(LOW_UNDER_ROWS)).toBeGreaterThan(202)
+    expect(block(`${SHELL}.al-strip__balance {`, step(202))).toContain('grid-template-columns: 28px 1fr;')
+    expect(block(`${SHELL}.al-strip__pan {`, step(119))).toContain('grid-area: pan;')
+    // Beside a chain a strip has no name and no way into the chain, and the pan is there all the same.
+    expect(block(`${SHELL}.al-strip--side {`, step(119))).toContain("grid-template: 'pan switches' auto 'fader fader' auto")
+    for (const height of STEPS.filter((height) => height >= viewOf(LOW_VIEW_LEAST_ROWS))) {
+      expect(step(height)).not.toMatch(/\.al-strip__pan\b[^{}]*\{\s*display: none;/)
+    }
+  })
+
+  it('leaves the edge of mute and solo to them, where the pan\'s box reaches over it', () => {
+    const switches = block(`${SHELL}.al-strip__switches {`)
+    expect(switches).toContain('position: relative;')
+    expect(switches).toContain('z-index: 1;')
   })
 
   it('lays the lowest view out in one line: its rule weighs as much as the one for two lines before it', () => {
     const laid = `${SHELL}.al-strip[data-flat]:not(.al-strip--side) {`
-    expect(block(laid, step(79))).toContain("grid-template: 'name switches switches' 1fr 'fader fader chain' 1fr")
+    expect(block(laid, step(79))).toContain("grid-template: 'name pan switches switches' 1fr 'fader fader fader chain' 1fr")
     expect(block(laid, step(59))).toContain("grid-template: 'name switches' 1fr /")
   })
 
@@ -84,7 +103,7 @@ describe('the stylesheet of a mixer strip', () => {
     const foot = px('.al-strip__foot', 'block-size') + px('.al-strip__foot', 'margin-block-start')
     const name = px('.al-strip__name', 'block-size') + /margin: (\d+)px 0 0/.exec(block(`${SHELL}.al-strip__name {`))!.map(Number)[1]
     const edge = /padding: (\d+)px 0 0/.exec(block(`${SHELL}.al-strip {`))!.map(Number)[1] + px('.al-strip__fader', 'margin-block-start')
-    /** What a view of this height leaves the fader: pan stands beside mute and solo, two switches high, until it goes. */
+    /** What a view of this height leaves the fader: mute stands over solo, two switches high, until they stand in one line. */
     const fader = (view: number) => view - edge - head - foot - name - (view > 202 ? 2 * row + 4 : row)
     expect(fader(203)).toBeGreaterThanOrEqual(59)
     expect(fader(viewOf(FLAT_UNDER_ROWS))).toBeGreaterThanOrEqual(59)
