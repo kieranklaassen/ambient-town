@@ -167,13 +167,15 @@
 
 /* What the fold puts away is under it and no panel of its own, so an open bar does not lift it. */
 .workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold,
-.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset {
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset,
+.workstation-shell.sg-grid .al-bar-tabs__soloed > .al-cell {
   background: var(--al-press);
   color: var(--al-press-muted);
 }
 
 .workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold:hover,
-.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset:hover {
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset:hover,
+.workstation-shell.sg-grid .al-bar-tabs__soloed > .al-cell:hover {
   background: var(--al-press-over);
   color: var(--pro-text);
 }
@@ -210,9 +212,9 @@
 
 .workstation-shell.sg-grid .al-bar-tabs__soloed > .al-cell {
   block-size: var(--pro-row);
+  margin-inline-start: 2px;
   padding-inline: 8px;
   border: 0;
-  color: var(--pro-accent);
   font-size: var(--pro-label-size);
 }
 
@@ -1051,6 +1053,8 @@
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
+  /* The space between its two parts: there on one line, and no part of either on two. */
+  column-gap: 0.28em;
   margin: 0;
   padding: 3px var(--al-strip-pad) 2px calc(var(--al-strip-pad) + 19px);
   border: 0;
@@ -1205,9 +1209,24 @@
     display: block;
   }
 
+  /* Beside two words that are whole on their grounds there is room for the arrow alone. */
   @container al-strip (max-width: 106px) {
     .workstation-shell.sg-grid .al-strip__count {
       display: none;
+    }
+
+    .workstation-shell.sg-grid .al-strip__foot {
+      gap: 3px;
+    }
+
+    .workstation-shell.sg-grid :is(.al-strip__foot, .al-strip__tools) > .al-cell {
+      padding-inline: 2px;
+    }
+
+    .workstation-shell.sg-grid .al-strip__foot > .al-strip__chain {
+      flex: none;
+      inline-size: 16px;
+      padding-inline: 0;
     }
   }
 }
@@ -1390,7 +1409,8 @@
 /* Two lines: the name with the pan and its switches, and the level with the way into the chain. */
 @container al-strips (max-height: 79px) {
   .workstation-shell.sg-grid .al-strip[data-flat]:not(.al-strip--side) {
-    --al-strip-least: 190px;
+    /* The name is all that tells one strip from the next here: a note or a number at its end, and the words before it. */
+    --al-strip-least: 214px;
     --al-strip-most: 214px;
 
     grid-template: 'name pan switches switches' 1fr 'fader fader fader chain' 1fr / minmax(0, 1fr) auto 30px 30px;
@@ -1442,9 +1462,10 @@
   }
 }
 
-/* A strip that shares the row with many: its name a size smaller. */
+/* A strip that shares the row with many: its name a size smaller, and as far as the line after it. */
 @container al-strip (max-width: 113px) {
   .workstation-shell.sg-grid .al-strip__name {
+    padding-inline-end: 3px;
     font-size: var(--pro-label-size);
   }
 }
@@ -1684,6 +1705,7 @@
   flex-direction: column;
   inline-size: 148px;
   block-size: 100%;
+  container: al-master-in / size;
 }
 
 .workstation-shell.sg-grid .al-master-in > [data-testid='device-in'] {
@@ -1702,6 +1724,37 @@
 .workstation-shell.sg-grid .al-bar-view[data-low] .al-master-in > [data-testid] {
   flex: 1 1 0;
   min-inline-size: 0;
+}
+
+/* Under six rows the three channels have not the height to stand under their head: it stands beside them, and they share what there is. */
+@container al-master-in (max-height: 105px) {
+  .workstation-shell.sg-grid .al-master-in > [data-testid='device-in'] {
+    flex-direction: row;
+  }
+
+  .workstation-shell.sg-grid .al-chain .al-master-in > [data-testid='device-in'] > .lm-device__header {
+    flex: none;
+    align-self: flex-start;
+    padding-inline-end: 0;
+  }
+
+  .workstation-shell.sg-grid .al-master-in > [data-testid='device-in'] > .lm-device__body {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 2px;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    block-size: 100%;
+    padding: 2px 12px 2px 8px;
+  }
+
+  .workstation-shell.sg-grid .al-master-in > [data-testid='device-in'] button.al-flow {
+    flex: 0 1 var(--pro-row);
+    inline-size: 100%;
+    min-block-size: 0;
+    margin: 0;
+  }
 }
 
 .workstation-shell.sg-grid button.al-flow {
@@ -2526,14 +2579,15 @@
   }
 
   .workstation-shell.sg-grid .al-input__timing {
-    block-size: 48px;
+    block-size: 50px;
+    padding-block-end: 4px;
   }
 }
 
 /* Fifteen to seventeen rows: every control whole, and the figures of the timing on a line of their own. Where the input comes from is said by its lists alone. */
 @container input (min-height: 270px) and (max-height: 329px) {
   .workstation-shell.sg-grid .al-input__groups {
-    gap: 12px 0;
+    gap: 10px 0;
     padding-block: 3px;
   }
 
@@ -2541,8 +2595,10 @@
     display: none;
   }
 
+  /* Its last line stands clear of the foot of the bar. */
   .workstation-shell.sg-grid .al-input__timing {
-    block-size: 40px;
+    block-size: 48px;
+    padding-block-end: 5px;
   }
 }
 
@@ -2562,14 +2618,19 @@
   }
 }
 
-@container input (max-height: 139px) {
+/* Seven rows and under. A device and a level say by themselves what they are; With effects and Keep do not, so those two keep their names for as long as both choices stand under them. */
+@container input (max-height: 129px) {
   .workstation-shell.sg-grid .al-input__groups {
     gap: 4px 0;
     padding-block: 0 3px;
   }
 
-  .workstation-shell.sg-grid .al-input .lm-group__name,
-  .workstation-shell.sg-grid .al-input .lm-group__head {
+  .workstation-shell.sg-grid .al-input .lm-group {
+    row-gap: 2px;
+  }
+
+  .workstation-shell.sg-grid .al-input__source > .lm-group__name,
+  .workstation-shell.sg-grid .al-input__mix > .lm-group__name {
     display: none;
   }
 
@@ -2583,6 +2644,13 @@
 
   .workstation-shell.sg-grid .al-input__timing > .lm-button {
     block-size: 20px;
+  }
+}
+
+/* Six rows and under, and a phone on its side: the first choice stands at the head whole, and the numbers under it are said to be of the earlier layers. */
+@container input (max-height: 109px) {
+  .workstation-shell.sg-grid .al-input__keeps > .lm-group__name {
+    display: none;
   }
 }
 

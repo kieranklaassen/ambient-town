@@ -364,7 +364,8 @@ export function nameEnd(name: string): string {
 
 /**
  * A name in two parts that are near as long as each other, so that it is whole on two lines where one is
- * too short for it: "Felt piano" and "phrase Am". A name of one word is one part.
+ * too short for it: "Felt piano" and "phrase Am". A name of one word is one part. The space between them is
+ * neither's: at the end of a line it would take room from the words.
  */
 export function nameLines(name: string): [string, string] {
   const words = name.trim().split(/\s+/)
@@ -375,7 +376,7 @@ export function nameLines(name: string): [string, string] {
     if (longer < least) [best, least] = [at, longer]
   }
   if (best === 0) return [name, '']
-  return [words.slice(0, best).join(' ') + ' ', words.slice(best).join(' ')]
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')]
 }
 
 /**
@@ -391,10 +392,14 @@ function Name({ name }: { name: string }) {
     <>
       <span className="al-strip__name-part">{first}</span>
       {rest && (
-        <span className="al-strip__name-part al-strip__name-part--last" data-begin={(first + middle).trim()}>
-          {middle && <span className="truncate">{middle}</span>}
-          {end && <span className="al-strip__name-end">{end}</span>}
-        </span>
+        <>
+          {/* Read out and copied; drawn as the gap between the two. */}
+          {' '}
+          <span className="al-strip__name-part al-strip__name-part--last" data-begin={`${first} ${middle}`.trim()}>
+            {middle && <span className="truncate">{middle}</span>}
+            {end && <span className="al-strip__name-end">{end}</span>}
+          </span>
+        </>
       )}
     </>
   )

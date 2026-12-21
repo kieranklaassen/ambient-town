@@ -39,3 +39,18 @@ describe('the line of the timing under Live input', () => {
       for (const { sets } of steps(css, '.al-input__readings').filter(({ to }) => to >= FIFTEEN_ROWS)) expect(sets).not.toContain('display: none')
   })
 })
+
+describe('the names of the groups under Live input', () => {
+  /** From how low a bar down each name is out of sight. */
+  const hides = (group: string) =>
+    [page, bar].flatMap((css) => steps(css, `.al-input__${group} > .lm-group__name`)).filter(({ sets }) => sets.includes('display: none')).map(({ to }) => to)
+
+  it('go one after another as the bar gets lower, and the numbers of the earlier layers keep theirs', () => {
+    // Eight rows have room for all of them, which is 138 px of the input.
+    expect(hides('source')).toEqual([129])
+    expect(hides('mix')).toEqual([129])
+    expect(hides('keeps')).toEqual([109])
+    expect(hides('layer')).toEqual([])
+    for (const css of [page, bar]) for (const name of ['.lm-group__name', '.lm-group__head']) expect(steps(css, `.al-input ${name}`)).toEqual([])
+  })
+})
