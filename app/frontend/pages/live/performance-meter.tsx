@@ -68,6 +68,16 @@ const NONE = '—'
 
 const sameName = (deviceId: string) => deviceId
 
+/** What helps, where the sound is short of time: the engine too busy, or the output run dry with time to spare. Null while all is well. */
+export function performanceAdvice(reading: PerformanceReading): string | null {
+  const { tone } = cpuCell(reading)
+  if (reading.audio.load !== null && tone !== 'calm') {
+    return 'The devices below are what it goes to. Switch one off, or take one away.'
+  }
+  if (reading.audio.dropouts) return 'A larger Buffer helps, under Audio in Settings.'
+  return null
+}
+
 function PerformancePanel({
   reading,
   deviceName,
@@ -79,18 +89,36 @@ function PerformancePanel({
   const measured = audio.load !== null
   const listed = audio.devices.slice(0, DEVICE_ROWS)
   const rest = audio.devices.slice(DEVICE_ROWS)
+  const cpu = cpuCell(reading)
+  // Where the figures come from: what the first says of the load is the lead's entry in the info view, and the second the memory's.
+  const [ofLoad, ofMemory] = performanceNotes(reading)
+  const known = measured || pressure !== null
+  const advice = performanceAdvice(reading)
   return (
     <>
-      <PanelHeading>Audio engine</PanelHeading>
-      <PanelReading
-        label="Load"
-        value={measured && audio.load !== null ? formatShare(audio.load) : NONE}
-        testId="performance-load"
-      />
-      <PanelReading
-        label="Peak, last 10 s"
-        value={measured && audio.peak !== null ? formatShare(audio.peak) : NONE}
-      />
+      <div
+        className="al-load-lead"
+        data-tone={cpu.tone}
+        data-steps={measured ? undefined : ''}
+        {...infoProps(measured ? 'Load' : 'Computer', ofLoad)}
+      >
+        <PanelReading
+          label={known && !measured ? 'Computer' : 'Load'}
+          value={measured && audio.load !== null ? formatShare(audio.load) : pressure ? PRESSURE_WORDS[pressure] : NONE}
+          detail={!measured && pressure ? `${CPU_PRESSURES.indexOf(pressure) + 1} of 4` : undefined}
+          testId={known && !measured ? 'performance-pressure' : 'performance-load'}
+        />
+        {known && (
+          <span aria-hidden="true" className="al-load-lead__bar">
+            <span className={TONE_BAR[cpu.tone]} style={{ inlineSize: `${cpu.level * 100}%` }} />
+          </span>
+        )}
+      </div>
+      {/* With nothing to read, why not is the one thing there is to say. */}
+      {!known && <PanelStatus>{ofLoad}</PanelStatus>}
+      {measured && (
+        <PanelReading label="Peak, last 10 s" value={audio.peak !== null ? formatShare(audio.peak) : NONE} />
+      )}
       <PanelReading
         label="Dropouts"
         value={audio.dropouts === null ? 'not counted' : audio.dropouts}
@@ -110,14 +138,7 @@ function PerformancePanel({
           }
         />
       )}
-      {!measured && (
-        <PanelReading
-          label="Computer"
-          value={pressure ? `${CPU_PRESSURES.indexOf(pressure) + 1} of 4` : NONE}
-          detail={pressure ? PRESSURE_WORDS[pressure] : undefined}
-          testId="performance-pressure"
-        />
-      )}
+      {advice && <PanelStatus data-testid="performance-advice">{advice}</PanelStatus>}
 
       {listed.length > 0 && <PanelHeading>Devices</PanelHeading>}
       {listed.map((device) => (
@@ -143,7 +164,9 @@ function PerformancePanel({
         />
       )}
 
-      <PanelHeading>Memory</PanelHeading>
+      <PanelHeading aside={formatBytes(shownMemoryBytes(reading))} data-testid="performance-memory" {...infoProps('Memory', ofMemory)}>
+        Memory
+      </PanelHeading>
       <PanelReading
         label={`Sounds (${memory.sampleCount})`}
         value={formatBytes(memory.samplesBytes)}
@@ -184,9 +207,6 @@ function PerformancePanel({
           />
         </>
       )}
-      {performanceNotes(reading).map((note) => (
-        <PanelStatus key={note}>{note}</PanelStatus>
-      ))}
     </>
   )
 }

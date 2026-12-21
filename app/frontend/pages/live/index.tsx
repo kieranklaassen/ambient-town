@@ -7655,8 +7655,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           'Key Map',
           infoText(
             mapping.mode === 'key'
-              ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
-              : 'Gives keys of the computer keyboard to buttons, markers and knobs: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+              ? 'Key Map is on: click a marked control or a marker, then press the key it should have. Press again, or Esc, to leave.'
+              : 'Gives keys of the computer keyboard to buttons, markers and knobs: every control that can take one is marked, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
             keyLine('view.keyMap'),
           ),
         )}
@@ -7675,8 +7675,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           'MIDI Map',
           infoText(
             mapping.mode === 'midi'
-              ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
+              ? 'MIDI Map is on: click a marked control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs: a click picks a marked control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
             keyLine('view.midiMap'),
           ),
         )}
@@ -8482,7 +8482,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         )}
         {mapping.mode === null && voiceMap.picking !== null && (
           <>
-            {/* The voice is being given a knob: every knob and fader it could move is boxed, and the next one clicked is its. */}
+            {/* The voice is being given a knob: every knob and fader it could move is marked, and the next one clicked is its. */}
             <MapOverlay
               kind="voice"
               only={voiceCanMove}

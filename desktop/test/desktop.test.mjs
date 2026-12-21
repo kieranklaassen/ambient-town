@@ -564,7 +564,8 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
       .waitFor({ timeout: 10000 })
     const text = await panel.textContent()
     assert.match(text, /Plug-in host, of one core/)
-    assert.match(text, /Load is measured/)
+    // Where the figure comes from is what the info view says of it.
+    assert.equal(await panel.locator('[data-lm-info*="Load is measured"]').count(), 1)
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'detached' })
   })

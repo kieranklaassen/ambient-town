@@ -65,7 +65,7 @@ Feel:
 Moves:
 
 - **Vowel** and **Loud** each have a bar that shows where the voice stands
-  and **Pick a knob**: every knob and fader that has a position is boxed,
+  and **Pick a knob**: every knob and fader that has a position has a dot at its corner,
   and the one that is clicked is moved by that source from then on, from
   where it stands to the top of its travel. Two lists beside it set another
   range; × takes it off. **Add a filter** puts a low-pass on the Keys and

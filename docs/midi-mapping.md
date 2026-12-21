@@ -137,7 +137,7 @@ formats are dropped entry by entry, never thrown.
 The MIDI block's table of its own (a row and a **Learn** button per control)
 is gone. Mapping is a mode of the whole page: **MIDI Map**
 in the status bar, **Mod+M**, or **Map** in the MIDI block turn it on, every control
-that can be mapped is boxed, a click picks one, and the next knob, fader or
+that can be mapped has a dot at its corner, a click picks one, and the next knob, fader or
 pad moved on the controller is given to it. The same mode with the computer
 keyboard as the source is **Key Map** (**Mod+Shift+K**). Both, what is mappable and
 how a control names itself to the surface are in

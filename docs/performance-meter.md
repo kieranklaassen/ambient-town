@@ -1,6 +1,6 @@
 # CPU and memory
 
-The status bar has a **CPU** cell, right of the **Key Map** and **MIDI Map** switches: the load as a figure, with a line under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
+The status bar has a **CPU** cell, right of the **Key Map** and **MIDI Map** switches: the load as a figure, with a line under it. A click opens a panel: the load with its bar, what helps while the sound is short of time, what each device takes, and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
 
 ## What "CPU" means here
 
@@ -26,13 +26,14 @@ A hosted plug-in's own work happens in the plug-in host's process, not on the en
 Why:
 
 - **Engine load** needs shared memory, which a page has only when it is cross-origin isolated. The desktop app and the Rails app send those headers (`desktop/main.mjs`, `config/initializers/cross_origin_isolation.rb`); a static host such as GitHub Pages cannot.
-- **Pressure** is the browser's Compute Pressure reading of the whole computer's processor: `low`, `fair`, `high` or `full`. It is not the engine's load, and the cell's tooltip and the panel say so. A page in a frame on another site may not ask for it, so the try-it page shows `n/a`. Chromium only.
+- **Pressure** is the browser's Compute Pressure reading of the whole computer's processor: `low`, `fair`, `high` or `full`. It is not the engine's load, and the cell's tooltip and the panel's entry in the info view say so. A page in a frame on another site may not ask for it, so the try-it page shows `n/a`. Chromium only.
 - **Dropouts** are the browser's own count of the moments the output ran dry (`AudioContext.playbackStats`). The desktop app's Chromium (152) has it, and so does a Chrome or Edge of that age; Chromium 141 did not, and Firefox and Safari do not. Where it is missing the panel says `not counted`. The cell turns red for three seconds when one happens.
 - **Memory**: a tab cannot see its own size. It counts what it holds: decoded sounds, the devices' memory (each WASM device has a fixed block, 4 to 32 MB), and the script heap where the browser tells (Chromium). Chromium's heap figure takes in the decoded sounds as well, so they are taken out of it and a sound is counted once. What it cannot count: the browser's own share, decoded audio the page no longer references, the picture. The desktop app asks the system for the real size of every process of the app, and of the plug-in host.
 
 ## Reading it
 
-- The cell's bar is the load; it turns amber from 50 % and red from 80 %. Removing or bypassing the devices at the top of the panel's list is what brings it down.
+- The cell's bar is the load; it turns amber from 50 % and red from 80 %. Removing or bypassing the devices at the top of the panel's list is what brings it down, and the panel says so while the bar is amber or red. Where the output ran dry with time to spare it names the larger Buffer instead.
+- Where a page can only be told how busy the computer is, the bar is cut in four, one part for each step the browser knows.
 - Load counts devices that run, whether or not they are heard. A removed effect stops costing time once it is gone.
 - In the status bar it is as wide whatever it says, and does not give way. In the menu of a small screen, where it shows CPU and RAM, the RAM half goes first where the row is too narrow, then the cell.
 

@@ -74,7 +74,7 @@ interface MapOverlayProps {
   /** The map that is being made: the keys', the controllers', or the voice's (`use-voice-map.ts`). */
   kind: MapKind | 'voice'
   /**
-   * With this, only the controls it says yes to are boxed and picked: the
+   * With this, only the controls it says yes to are marked and picked: the
    * rest of the page works as it always does.
    */
   only?: (target: ControlTarget) => boolean
