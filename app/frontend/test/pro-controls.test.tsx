@@ -93,6 +93,46 @@ describe('a control of a number', () => {
     expect(document.activeElement).toBe(host)
   })
 
+  it('gives the keys back with Enter and with Escape after a press opened its number', async () => {
+    render(
+      <>
+        <Slider {...depth} value={40} data-testid="slider" onMove={() => {}} />
+        <Knob label="Pan" min={-1} max={1} step={0.01} usual={0} value={0.4} unit="pan" panRange={1} data-testid="knob" onMove={() => {}} />
+        <Fader label="Level" min={-60} max={6} step={0.1} usual={0} value={-12} taper="db" data-testid="fader" onMove={() => {}} />
+      </>,
+    )
+    await drawn()
+    for (const id of ['slider', 'knob', 'fader']) {
+      const host = screen.getByTestId(id)
+      for (const key of ['Enter', 'Escape']) {
+        act(() => sliderPart(host).focus())
+        // The library opens the number to be typed by Enter; that a press opened it is what the pointer going up says.
+        fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
+        await drawn()
+        const box = inHand(host)
+        expect(box, `${id} ${key}`).toBeInstanceOf(HTMLInputElement)
+        fireEvent.pointerUp(host)
+        await drawn()
+        expect(inHand(host), `${id} ${key}`).toBe(box)
+        fireEvent.keyDown(box as HTMLElement, { key })
+        await drawn()
+        expect(document.activeElement, `${id} ${key}`).toBe(document.body)
+      }
+    }
+  })
+
+  it('keeps the keys after a typed number when it was the keyboard that opened it', async () => {
+    render(<Slider {...depth} value={40} data-testid="depth" onMove={() => {}} />)
+    await drawn()
+    const host = screen.getByTestId('depth')
+    act(() => sliderPart(host).focus())
+    fireEvent.keyDown(sliderPart(host), { key: 'Enter' })
+    await drawn()
+    fireEvent.keyDown(inHand(host) as HTMLElement, { key: 'Enter' })
+    await drawn()
+    expect(document.activeElement).toBe(host)
+  })
+
   it('goes back to its usual value by the key that resets what is in hand', async () => {
     const done = vi.fn()
     render(<Fader label="Level" value={-12} min={-60} max={6} step={0.1} usual={0} taper="db" data-testid="level" onDone={done} onMove={() => {}} />)
