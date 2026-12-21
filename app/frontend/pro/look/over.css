@@ -297,7 +297,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The scale is filled as far as the amount goes. The three places to jump to stand on it where they are. */
+/* The scale has a line along its foot as far as the amount goes. The three places to jump to stand over it where
+   they are, clear of the line, so their words are on one ground whatever the amount is. */
 .workstation-shell.sg-grid .al-menu__scale {
   position: relative;
   display: flex;
@@ -310,10 +311,11 @@
 
 .workstation-shell.sg-grid .al-menu__scale::before {
   position: absolute;
-  inset-block: 0;
+  inset-block-end: 0;
   inset-inline-start: 0;
   inline-size: var(--al-menu-amount);
-  background: var(--pro-accent-soft);
+  block-size: 3px;
+  background: var(--al-accent-fill);
   content: '';
 }
 
@@ -334,7 +336,11 @@
   text-align: end;
 }
 
-/* The fill and the figure say what an amount is; the place it stands at says so too, in ink alone. */
+/* The line and the figure say what an amount is; the place it stands at says so too, in ink alone. */
+.workstation-shell.sg-grid .al-menu__jump:hover:not(:disabled) {
+  color: var(--pro-text);
+}
+
 .workstation-shell.sg-grid .al-menu__jump.al-menu__cell--on,
 .workstation-shell.sg-grid .al-menu__jump.al-menu__cell--on:is(:hover, :active):not(:disabled) {
   background: transparent;

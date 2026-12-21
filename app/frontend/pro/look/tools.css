@@ -172,10 +172,11 @@
   padding-inline: 8px;
 }
 
-/* The tool in hand is the one filled thing of the row: how tall the stroke is stands lifted. */
+/* The tool in hand is the one filled thing of the row: how tall the stroke is stands lifted, on a segment that is
+   lifted already. */
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on,
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on:is(:hover, :active):not(:disabled) {
-  background: var(--al-press-chosen);
+  background: color-mix(in srgb, transparent, var(--pro-text) 12%);
   color: var(--pro-text);
 }
 

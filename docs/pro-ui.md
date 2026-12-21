@@ -30,7 +30,7 @@ colours come from the scheme that is picked.
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
 | Find | a field of 40 px, rows of 28; a place begins with an arrow, stands at the right or, where it does not fit, under the name, and what was typed is never cut off. Its foot says how many are shown at the left and what Enter does at the right |
-| A right-click menu | what is done at once, by groups, then what is set, each with what it is set to at the right. A row that opens shows its values as a scale with the amount filled in, and its figure with less and more beside it |
+| A right-click menu | what is done at once, by groups, then what is set, each with what it is set to at the right. A row that opens shows its values as a scale with a line along its foot as far as the amount goes, and its figure with less and more beside it |
 | The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
 | The time | minutes and seconds, as on the ruler: 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |

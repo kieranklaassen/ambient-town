@@ -179,7 +179,7 @@
 }
 
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option:hover:not(:disabled) {
-  background: var(--al-press-over);
+  background: color-mix(in srgb, transparent, var(--pro-text) 9%);
 }
 
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on,
@@ -189,10 +189,11 @@
   font-weight: 500;
 }
 
-/* The one that stands for nothing done (Off) is lifted where it is chosen. */
+/* The one that stands for nothing done (Off) is lifted where it is chosen. The row under it is lifted already, so a
+   smaller part of the ink is enough, and the word on both still reads in a dark scheme. */
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral],
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral]:hover:not(:disabled) {
-  background: var(--al-press-chosen);
+  background: color-mix(in srgb, transparent, var(--pro-text) 12%);
   color: var(--pro-text);
 }
 
