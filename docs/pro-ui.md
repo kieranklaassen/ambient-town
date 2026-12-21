@@ -16,15 +16,32 @@ colours come from the scheme that is picked.
   slider, knob and fader (`numbers.tsx`).
 - **A bar of one row**: `app/frontend/pro/bar-row.tsx`, with More at its end.
 
+## Three forms
+
+What a thing is, its form says before its words are read:
+
+- **Pressed**: a button, a list that opens, a row of values, a joined group, a
+  chip. A soft ground of a little of the ink (`--al-press`) and no edge; more
+  of it under the pointer (`--al-press-over`). A second word on it is in
+  `--al-press-muted`.
+- **Typed in**: a field, a number to be written. A sunken ground with an edge
+  of 1 px.
+- **In hand**: filled with the accent. One that stands for nothing done (All,
+  Off, Never) has the most of the ink (`--al-press-chosen`) and no accent.
+
+A row of values is one ground, and the chosen value is the only shape on it.
+What stands in a bar as a word (File, Agent, Settings) has no ground until the
+pointer is on it.
+
 ## The measures
 
 | Thing | Measure |
 | --- | --- |
 | A bar (top, tools, the browser's tabs, the bottom bar's tabs) | 40 px, one hairline under it, 8 px at its ends, 16 px between groups, 8 px inside one |
-| A control in a bar or a panel | 24 px high, radius 3; quiet until the pointer is on it, or an edge of 1 px where it holds a value |
+| A control in a bar or a panel | 24 px high, radius 3; a word in a bar has no ground until the pointer is on it, and everything else stands on the soft ground of what is pressed |
 | The one main button (Export, a dialog's answer) | 28 px high, filled |
-| A button that starts what goes on by itself (Play the loop, Start listening, Rec) | an edge while it is off, filled while it runs |
-| A joined group (the transport, the tools, a segment) | one edge round all of it, hairlines between, the chosen one filled; the tools, with the edge round them, 28 px high, and everything else in their row 24 on the same middle line |
+| A button that starts what goes on by itself (Play the loop, Start listening, Rec) | the soft ground while it is off, its sign in the accent; filled while it runs |
+| A joined group (the transport, the tools, a segment) | one soft ground for all of it and nothing between, the chosen one filled, with a radius of 2; the tools 28 px high, and everything else in their row 24 on the same middle line |
 | What is seldom used in the top bar (Keep and what it keeps, Pass, the key's three lists) | no edge and no ground until the pointer or the keyboard is on it (`al-quiet-group`); the arrow of a list stands behind the name that shows |
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
@@ -44,13 +61,13 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | State | Look | Where |
 | --- | --- | --- |
 | Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the strip in hand, Play while the piece plays |
-| Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
+| Chosen, and it stands for nothing done | lifted (`--al-press-chosen`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar, Settings |
 | Its panel is open | lifted (`--pro-raised`) | File, Export, a list's button |
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |
-| Under the pointer | `--pro-quiet-over`, or a lighter edge where there is one | everything pressed |
+| Under the pointer | `--al-press-over` on what has a ground, `--pro-quiet-over` on what has none | everything pressed |
 | The keyboard is on it | a ring of 2 px inside its edge, in the accent; on what is filled or on, in the ink of its words and a pixel further in | everything pressed |
 | Off | words in `--pro-off`, whole and not faded; a sentence to be read is never in it | everything pressed |
 | It can be given a key or a controller | an edge in the accent and no ground, its key at the corner of the edge | everything pressed, in a map mode |
@@ -62,8 +79,10 @@ stroke, its tab, the top of its strip and the wave of its preview. A dot of it
 in a list has a thin ring in a darker shade, so a pale one is seen on paper.
 
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
-under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, and two of
-the four fills that are too near each other to be told apart.
+under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, two of the
+four fills that are too near each other to be told apart, and a ground of what
+is pressed under 1.14 to 1 on what it lies on. That ground is a help to the
+eye and not what a control is known by: its word or its sign is, at 4.5 to 1.
 
 ## What is an element of Pro UI, and what is not
 
