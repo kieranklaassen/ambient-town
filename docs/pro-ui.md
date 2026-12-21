@@ -95,6 +95,15 @@ of samples a sound that is on the field has a short stroke of that colour in
 its glyph's place, with a thin ring in a darker shade, so a pale one is seen on
 paper.
 
+A round chip narrows the list, and a square button makes something. So the five
+kinds of sound that the plus of Samples opens are buttons in the colour of what
+they make, called what the chips under them are called: three to a line and two
+under them, each line in equal parts, and all five on one line in a browser
+dragged to 380 px. The search line of a list says how much it searches and of
+what (Search 26913 presets), or in Effects, which looks through both, Search
+effects and presets. An empty answer says what was looked for and in what (No
+"zzzz" in the presets.).
+
 A preset and an effect have their plate in the browser's lists as small as a
 letter (`plate-mark.tsx`), in the colours the plate has at the bottom of the
 page, and a chain has the pedals of its effects there, one behind the other.
@@ -204,3 +213,13 @@ with the change that proves it.
   press. By BPM at 900 px Key Map was turned on and off from behind More with
   the pointer and with the keyboard alone, and the panel of CPU, open while the
   window was drawn from 1000 to 720 px, hung from More.
+- **The tabs of the bottom bar on a phone**, in Chromium on the standalone page
+  at 390, 360 and 320 px with each place open: Mix, Sound, Keys and Mic are
+  whole beside the list, and the middle of each takes a press. No phone was held.
+- **MIDI Map with nothing connected**, there too, with a stand-in for the
+  browser's MIDI: before it is asked, while it asks, refused, granted with no
+  controller, and with one. The panel says one thing in each and offers Connect
+  MIDI where a press can do something. No real controller was plugged in.
+- **The buttons of Make**, there too, in a browser from 219 to 559 px wide:
+  three and two to a line, and five on one from 380 px, each word whole. One was
+  pressed with the keyboard alone and the sound it made was in Made.

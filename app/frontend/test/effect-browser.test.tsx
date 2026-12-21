@@ -430,12 +430,23 @@ describe('EffectBrowser', () => {
     expect(screen.queryByTestId('patch-error')).toBeNull()
   })
 
-  it('says what it searches in words short enough for the field beside Play on click', () => {
+  it('says that it searches both the effects and their presets, and no number that would be of neither', () => {
     draw()
     const search = screen.getByTestId('patch-filter') as HTMLInputElement
-    expect(search.placeholder).toMatch(/^Search \d+ effects$/)
-    // The whole of it is still said where there is room: the field's name and its tooltip.
+    expect(search.placeholder).toBe('Search effects and presets')
     expect(search.getAttribute('aria-label')).toBe('Search effects and presets')
+  })
+
+  it('counts the effects of a kind, not the presets under them', () => {
+    draw()
+    const all = effectRows(EFFECTS)
+    const counted = [...screen.getByTestId('effect-jump').querySelectorAll('[data-testid^="effect-jump-"]')]
+      .map((chip) => Number(/\d+$/.exec(chip.textContent ?? '')?.[0]))
+      .filter((count) => !Number.isNaN(count))
+    expect(counted.length).toBeGreaterThan(3)
+    // Every effect is of one kind. With its presets one kind alone held more than there are effects.
+    expect(Math.max(...counted)).toBeLessThan(all.length)
+    expect(counted.reduce((sum, count) => sum + count, 0)).toBe(all.length)
   })
 
   it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {

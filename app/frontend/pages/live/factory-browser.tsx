@@ -441,7 +441,6 @@ export function PresetBrowser({
   return (
     <PatchBrowser
       noun="preset"
-      thing="sound"
       pickKey={soundKey}
       context={context}
       rows={rows}

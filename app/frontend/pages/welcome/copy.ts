@@ -586,7 +586,7 @@ export const SECTIONS: Section[] = [
       { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs: drones, pads, textures, one-shots, phrases, drum loops, bass lines.` },
       { icon: 'recipe', name: 'Recipes, not files', text: 'Your browser renders a sound the first time you reach for it. Nothing to download.' },
       { icon: 'note', name: 'They follow the key', text: 'Change the key of the piece and every factory sound moves to it, name and all.' },
-      { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase for a new sound from a fresh seed.' },
+      { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, One-shot or Melodic for a new sound from a fresh seed.' },
       { icon: 'words', name: 'Make it in words', marks: ['account', 'key'], text: 'Write "rain on a tin roof, far off" and the agent builds that sound.' },
       { icon: 'folder', name: 'Your own folder', text: 'Paint with any audio file in a folder on your computer. Nothing is uploaded.' },
     ],
@@ -604,7 +604,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'New sounds',
         features: [
-          { name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase and a new sound is made from a fresh seed, in the key of the piece, on the chord you choose. Another makes another in its place.' },
+          { name: 'Generate', text: 'Press Drone, Pad, Texture, One-shot or Melodic and a new sound is made from a fresh seed, in the key of the piece, on the chord you choose. Another makes another in its place.' },
           { name: 'Make it in words', marks: ['account', 'key'], text: 'Write "rain on a tin roof, far off" and the agent builds that sound, preset or effect chain from the instruments and effects the app has, measures it, and keeps it.' },
           { name: 'Sketch without a model', text: 'With no model in reach, the words of a sketch pick one of the five kinds of generated sound, in the key of the piece.' },
         ],

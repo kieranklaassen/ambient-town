@@ -95,7 +95,7 @@ describe('the Presets list when the packs did not arrive', () => {
       'Factory',
       ...PACKS.map((pack) => pack.name),
     ])
-    expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${PRESETS.length} sounds`)
+    expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${PRESETS.length} presets`)
     expect(findInfo(field)?.entry.text).toContain(
       `They have not arrived yet, so the list holds the ${PRESETS.length} factory presets; with them it holds ${PRESETS.length + PACK_PRESET_COUNT}.`,
     )
