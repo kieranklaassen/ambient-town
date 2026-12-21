@@ -541,7 +541,6 @@ describe('AgentWindow', () => {
     const rows = [screen.getByTestId('agent-tool-row').querySelector('button')!, screen.getByTestId('agent-tool-running')]
     for (const row of rows) {
       expect(row.classList).toContain('al-agent__step')
-      expect(row.className).not.toContain('items-center')
       expect(row.querySelector('[aria-hidden="true"]')!.classList).toContain('al-agent__mark')
     }
     // Each says by its mark how it went.

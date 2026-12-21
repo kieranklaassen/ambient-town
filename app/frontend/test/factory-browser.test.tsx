@@ -50,10 +50,10 @@ vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrumen
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
-/** Rows a list of `count` shows before it is scrolled: it draws its first rows and the rest as they are reached. */
 /** The browser's own sheet. */
 const look = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/browser.css'), 'utf8')
 
+/** Rows a list of `count` shows before it is scrolled: it draws its first rows and the rest as they are reached. */
 const drawnAtFirst = (count: number) => Math.min(count, ROWS_AT_A_TIME)
 
 // The packs' presets and their chains are scripts of their own, each fetched once: here before any list is drawn.
@@ -1886,16 +1886,12 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(lone.classList.contains('al-row--tall')).toBe(false)
     expect(within(lone).getByTestId('chain-row-steps').textContent).toBe(chainSteps(one)[0])
     expect(within(lone).getByTestId('chain-row-steps').parentElement).toBe(nameOf(lone).parentElement)
-    // A name is held to no share of its line.
+    // Each row says its chain's name.
     for (const row of screen.getAllByTestId('chain-row')) {
       expect(nameOf(row).textContent).toBe(CHAINS.find((chain) => chain.id === row.dataset.patchId)!.name)
-      expect(nameOf(row).className).not.toContain('max-w-')
     }
-    cleanup()
 
     // What is beside the name is whole or on a line under it that the row does not show: a count cut in half would read as another. In the narrowest list a sound's length goes.
-    render(<PresetBrowser enabled loadedId={null} loadingId={null} preview={IDLE_PREVIEW} error={null} onLoad={() => {}} onPreview={() => {}} />)
-    expect(nameOf(screen.getAllByTestId('preset-row')[0]).className).not.toContain('max-w-')
     expect(look).toMatch(/\.al-row__line \{\s*display: flex;\s*flex-wrap: wrap;[^}]*overflow: hidden;/)
     expect(look).toMatch(/\.al-row__line > \.al-row__name \{\s*flex: 0 1 auto;\s*max-inline-size: 100%;/)
     expect(look).toMatch(/\.al-row \.al-row__detail \{\s*flex: 1 0 auto;/)

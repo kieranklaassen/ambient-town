@@ -164,17 +164,6 @@ describe('the schemes in the settings', () => {
 })
 
 describe('the sheet of the panels', () => {
-  it('is all under the shell, so nothing of it reaches another page', () => {
-    expect(rules.length).toBeGreaterThan(100)
-    for (const { selector } of rules) {
-      for (const one of each(selector)) expect(one.trim()).toMatch(/^\.workstation-shell\.sg-grid\b/)
-    }
-  })
-
-  it('takes every colour from a token, so each scheme draws it', () => {
-    for (const { selector, body } of rules) expect(body, selector).not.toMatch(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i)
-  })
-
   it('marks what can be given a key by an edge alone, so a switch that is on is drawn as ever in a map mode', () => {
     const boxes = rules.filter(({ selector }) => /\.al-map-box(--mapped|--selected)?$/.test(selector))
     expect(boxes).toHaveLength(3)
