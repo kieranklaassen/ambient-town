@@ -3163,8 +3163,8 @@
 /* ---- end of the perform deck ---- */
 
 /*
-  While it is dragged the number is the accent's, as a control being turned is.
-  Outside the layers, so a field that names its own ink (the tempo, Bars) lights as the others do.
+  While it is dragged the number is the accent's, as a control being turned is: here on the perform deck, and
+  everywhere else in `pro/look/base.css`. Outside the layers, so a field that names its own ink lights as the others do.
 */
 .al-field[data-dragging] {
   color: var(--lm-accent);

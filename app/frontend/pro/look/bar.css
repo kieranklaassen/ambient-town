@@ -1870,6 +1870,27 @@
   block-size: 40px;
 }
 
+/* The longest action and what stands beside it are one row: on two they lie over all the rest of the way in the bar of a small phone. */
+.workstation-shell.sg-grid .al-recway__body.lm-finger .al-way__acts > .lm-main-action,
+.workstation-shell.sg-grid .al-recway__body.lm-finger .al-way__acts > .lm-plain-action {
+  padding-inline: 6px;
+}
+
+/* Where a way has not the height for that row and one part whole under it, the row scrolls with the rest. */
+@container record (max-height: 134px) {
+  .workstation-shell.sg-grid .al-recway__body.lm-finger .al-way > .al-way__acts {
+    position: static;
+  }
+}
+
+/* On a phone on its side the head is as low as with a mouse, or no part under it would be whole. */
+@container record (max-height: 83px) {
+  .workstation-shell.sg-grid .al-bar-view .al-recway__body.lm-finger > .lm-block-head,
+  .workstation-shell.sg-grid .al-recway__body.lm-finger > .lm-block-head > .lm-block-head__back {
+    block-size: 22px;
+  }
+}
+
 /* Picking a knob, and learning the vowels, are lit while they wait. */
 .workstation-shell.sg-grid .al-sing .lm-plain-action[aria-pressed='true'] {
   border-color: var(--pro-accent);
