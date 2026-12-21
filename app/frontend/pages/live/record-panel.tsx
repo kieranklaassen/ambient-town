@@ -87,7 +87,8 @@ export const RECORD_PANEL_TIGHT_PX = 220
  * does not fit beside the browser with the panel at its full width, so the
  * list of the ways gives way. The bar says so where Input is wider
  * (`tightUnder`). A way that is gone into is what is in hand, and has the
- * full width on every page but a phone's.
+ * full width on every page but a phone's, in a bar that has that width itself:
+ * under it the sheet holds the way at the narrow one (`.al-recway--inside`).
  */
 export const RECORD_TIGHT_UNDER_PX = 1480
 const tightQuery = (under: number): string => `(max-width: ${under - 1}px)`

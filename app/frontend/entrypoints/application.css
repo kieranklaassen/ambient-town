@@ -4958,6 +4958,11 @@ html.al-number-dragging * {
   display: none;
 }
 
+/* A bar with no room for the whole of a way (a tablet upright with the info view open) has it as narrow as its list: 220 px under 380 px of bar, else no limit. */
+.al-recway--inside {
+  max-inline-size: max(220px, (100% - 379px) * 999);
+}
+
 .al-recway > .lm-device__header > .lm-device__actions {
   min-inline-size: 0;
 }

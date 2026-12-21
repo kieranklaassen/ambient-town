@@ -7,6 +7,10 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -483,6 +487,8 @@ describe('the Record panel on a tight page', () => {
     // jsdom lays nothing out, so this does: a bar, Input at the chain's start, the panel after it and what comes after that.
     const INPUT_PX = { tall: 380, low: 572 }
     const AFTER_PX = 160
+    /** What `.al-recway--inside` lets a way be wide in a bar of so many pixels: `max(220px, (100% - 379px) * 999)`. */
+    const wayPx = (bar: number) => Math.max(RECORD_PANEL_TIGHT_PX, (bar - (RECORD_PANEL_PX - 1)) * 999)
     let room = 888
     let input = INPUT_PX.low
     let sized: (() => void)[] = []
@@ -506,7 +512,11 @@ describe('the Record panel on a tight page', () => {
         },
       )
       const isBar = (element: Element) => (element as HTMLElement).dataset.testid === 'device-chain'
-      const panelPx = () => parseFloat(screen.queryByTestId('device-record')?.style.width ?? '0')
+      // The sheet holds a way at the width of the list in a bar under its own width.
+      const panelPx = () => {
+        const set = parseFloat(screen.queryByTestId('device-record')?.style.width ?? '0')
+        return screen.queryByTestId('device-record')?.classList.contains('al-recway--inside') ? Math.min(set, wayPx(room)) : set
+      }
       const needs = () => Math.max(room, input + panelPx() + AFTER_PX)
       const at = new WeakMap<Element, number>()
       const scrolled = (element: Element) => Math.min(at.get(element) ?? 0, needs() - room)
@@ -620,6 +630,32 @@ describe('the Record panel on a tight page', () => {
       bar().scrollLeft = 0
       tellSize()
       expect(bar().scrollLeft).toBe(WHOLE)
+    })
+
+    it('is held by the sheet to the width of the list in a bar that is under its own, and is whole there as it is gone into', () => {
+      const sheet = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+      expect(sheet).toMatch(/\.al-recway--inside \{\s*max-inline-size: max\(220px, \(100% - 379px\) \* 999\);\s*\}/)
+      expect([RECORD_PANEL_TIGHT_PX, RECORD_PANEL_PX - 1]).toEqual([220, 379])
+      expect([351, 379, 380, 888].map((width) => Math.min(RECORD_PANEL_PX, wayPx(width)))).toEqual([220, 220, 380, 380])
+      room = 351
+      input = INPUT_PX.tall
+      const { rerender } = render(chain(false))
+      // A press on a row of the list has brought the list whole into the bar.
+      bar().scrollLeft = INPUT_PX.tall + RECORD_PANEL_TIGHT_PX - room
+      rerender(chain(true))
+      expect(bar().scrollLeft).toBe(249)
+      expect(screen.getByTestId('device-record').getBoundingClientRect().right).toBeLessThanOrEqual(room)
+    })
+
+    it('stays whole where the bar gets narrower than its width, as the info view opens beside it', () => {
+      room = 655
+      input = INPUT_PX.tall
+      const { rerender } = render(chain(false))
+      rerender(chain(true))
+      expect(bar().scrollLeft).toBe(INPUT_PX.tall + RECORD_PANEL_PX - 655)
+      room = 375
+      tellSize()
+      expect(bar().scrollLeft).toBe(INPUT_PX.tall + RECORD_PANEL_TIGHT_PX - 375)
     })
   })
 

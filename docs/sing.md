@@ -17,8 +17,8 @@ listening, with a mark on its row. A way joins the block by an entry in
 
 Where the page is too narrow for the whole Mic chain the list of the ways gives
 way: it is 220 px wide in place of 380. Sing's controls have the 380 once Sing
-is gone into, and the bar moves along until all of them are in it; on a phone
-they keep to 220. In a bar too low for them they scroll, and fade at the end
+is gone into, and the bar moves along until all of them are in it; on a phone,
+and in a bar that is itself under 380 px wide, they keep to 220. In a bar too low for them they scroll, and fade at the end
 that has more. A note that says why a way did nothing stands over all of that
 way's controls until its Close cell shuts it, so it is read whole
 (`record-mode-note.tsx`; `layout-check.mjs` with the project's files

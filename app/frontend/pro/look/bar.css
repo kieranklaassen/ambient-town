@@ -2518,13 +2518,17 @@
   mask-image: linear-gradient(to bottom, transparent, black var(--al-fade-head, var(--al-fade)), black calc(100% - var(--al-fade-foot, var(--al-fade))), transparent);
 }
 
-/* Under a finger a way's action and its Keep stay in sight while the rest goes by under them: at the head, at the foot of Freeze, and at the foot of Tape in a bar with the height for it. No fade is laid on what stays. */
-.workstation-shell.sg-grid .lm-finger > .al-way:not(.al-way--steps):not(.al-way--foot) {
-  --al-fade-head: 0px;
+/* Under a finger a way's action and its Keep stay in sight while the rest goes by under them, in a bar with the height for it: at the head from 135 px, at the foot of Freeze from 150 and at the foot of Tape from 190. No fade is laid on what stays. Lower, they go by with the rest, and the edge fades. */
+@container record (min-height: 135px) {
+  .workstation-shell.sg-grid .lm-finger > .al-way:not(.al-way--steps):not(.al-way--foot) {
+    --al-fade-head: 0px;
+  }
 }
 
-.workstation-shell.sg-grid .lm-finger > .al-way--foot {
-  --al-fade-foot: 0px;
+@container record (min-height: 150px) {
+  .workstation-shell.sg-grid .lm-finger > .al-way--foot {
+    --al-fade-foot: 0px;
+  }
 }
 
 @container record (min-height: 190px) {
