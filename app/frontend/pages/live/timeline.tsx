@@ -3286,8 +3286,7 @@ export default function Timeline({
                     'The brace on it is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
                     `${shortcutLabel('loop.toggle')} with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.`,
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
-                    'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
-                    'Two fingers tapped on the field undo, and three redo.',
+                    'On a touch screen two fingers pinch to zoom, and moved together they carry the loop along.',
                     startMarked && 'The ring left behind marks where the playhead was last put.',
                   ),
                 )}
@@ -3362,7 +3361,7 @@ export default function Timeline({
                       brace
                         ? `The grey ends of the ruler are the whole piece, ${lengthWords}, and the brace between them is the part the loop comes round on (${shortcutLabel('loop.toggle')} with something selected puts it there, and a double-click on it loops the whole piece again).`
                         : `The brace on the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}). With a stroke or a part selected, ${shortcutLabel('loop.toggle')} puts a brace around that alone.`,
-                      `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
+                      `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. A shorter piece loses what lies past its new end, and one undo brings it back.`,
                       byTempo
                         ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Bars above the ruler types the count, and Double there duplicates the loop.`
                         : `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and Double there duplicates the loop.`,

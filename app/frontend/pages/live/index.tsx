@@ -1439,7 +1439,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
 
   // The channel the device strip shows; the browser's chains load onto it. `showChain` brings one
-  // up in the bottom bar from anywhere else on the page, and `showInput` the Input tab.
+  // up in the bottom bar from anywhere else on the page, and `showInput` the Mic tab.
   const {
     channel: deviceChannel,
     setChannel: setDeviceChannel,
@@ -2553,7 +2553,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       chordsHeldRef.current = true
       chords.tools.onPlayingChange(false)
     }
-    // The live input is the engine's: its device is let go, and the Input tab says it is off.
+    // The live input is the engine's: its device is let go, and the Mic tab says it is off.
     if (input.captureRef.current.enabled || input.captureRef.current.busy) input.disable()
     // Link Audio sends this engine's master and plays into its context: both go with it.
     linkRef.current?.engineStopped()
@@ -2814,7 +2814,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onTake: keepTake,
   })
 
-  // The input is on after all (picked on the Input tab, allowed in the browser): the refusal is old news.
+  // The input is on after all (picked on the Mic tab, allowed in the browser): the refusal is old news.
   const clearInputFault = recording.clearInputFault
   const inputOn = input.capture.enabled
   useEffect(() => {
@@ -7598,7 +7598,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
     />
   )
-  // The computer keyboard's switch, Key map and MIDI map, then the load: in the status bar, after the hint.
+  // The computer keyboard's switch, Key Map and MIDI Map, then the load: in the status bar, after the hint.
   // On a small screen, which has no status bar, they wait in the top bar's menu.
   const perfCell = (
     <PerformanceMeter
@@ -7658,7 +7658,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           ),
         )}
       >
-        Key map
+        Key Map
       </button>
       <button
         type="button"
@@ -7678,7 +7678,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           ),
         )}
       >
-        MIDI map
+        MIDI Map
       </button>
       </div>
     </div>

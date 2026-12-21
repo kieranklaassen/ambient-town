@@ -692,7 +692,7 @@ describe('recording and keeping', () => {
     push.tap('record')
     await settle()
     expect(host.page.recording.state).toBe('idle')
-    expect(said(made)).toBe('The live input could not be opened. The Input tab says why.')
+    expect(said(made)).toBe('The live input could not be opened. The Mic tab says why.')
   })
 
   it('says why even where the page only shows a refusal once it has drawn again', async () => {
@@ -728,7 +728,7 @@ describe('recording and keeping', () => {
     push.tap('record')
     await settle()
     expect(host.page.recording.state).toBe('idle')
-    expect(said(made)).toBe('The live input could not be opened. The Input tab says why.')
+    expect(said(made)).toBe('The live input could not be opened. The Mic tab says why.')
   })
 
   it('records under a foot with the second pedal', async () => {

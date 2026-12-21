@@ -88,8 +88,10 @@ drawn once, so its test id and its mapping are the same wherever it stands.
 
 What never goes: in the top bar the browser's switch, the mark, File, Play,
 Stop, Loop, Record, the time, Agent and Export; in the tools' row the tools,
-the name of what is in hand with its Size and Level, and Delete. The order the
-rest of the top bar goes in is in `app/frontend/pages/live/top-bar-ranks.ts`.
+the name of what is in hand with its Size and Level, and Delete, the piece's
+Length, Vibe and Depth while Piece is open, and Keep all and Drop all while an
+agent's strokes wait. The order the rest goes in is in
+`app/frontend/pages/live/top-bar-ranks.ts` and `tool-ranks.ts`.
 
 What the page has to say hangs under the bar as notes, at its right, and goes
 when it is done (`.al-toasts`). Two notes stay until they are answered: the

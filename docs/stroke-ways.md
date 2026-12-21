@@ -91,7 +91,8 @@ list.
 ## Setting it
 
 - **The Way part of a stroke's menu** (`stroke-menu.tsx`; a right-click on
-  the stroke, or a finger resting on it), after Chords. **None** stands
+  the stroke, or a finger resting on it), after Chords. Its row says the way
+  that is on, and a press opens it. **None** stands
   first: the stroke plays as written, and it is lit when no way is on.
   **Another way** beside it sets the next of the listed ways, in an order
   drawn from the piece's seed and never the way that is on, so pressing it

@@ -44,16 +44,16 @@ next is a layer of its own (`docs/sing.md`).
 **When there is no input to record from.** The press does not sit silent: the
 dot is ringed and a note hangs under it that says what Record needs, what the
 browser said of the microphone, and what to do about it. No device found:
-plug one in and pick it under Device on the Input tab. Not allowed: allow it
+plug one in and pick it under Device on the Mic tab. Not allowed: allow it
 beside the address in a browser, under System Settings, Privacy & Security,
 Microphone for the desktop app; and a page shown inside another page (a
 preview in a frame) is told to open the app in a tab of its own. **Show
-Input** on the note brings the Input tab forward, in front of the mix. A Link
+Input** on the note brings the Mic tab forward, in front of the mix. A Link
 channel picked as the input says in the same note why it cannot be recorded
 (`docs/link.md`): a browser tab has no way in from Link, the host needs
 building again, or the channel is still waited for. The
 note takes no focus. It is said once: the top bar's own red line does not
-repeat it. Shutting the note (Close, Escape from inside it, Show Input, a
+repeat it. Shutting the note (Close, Escape from inside it, Show Mic, a
 press anywhere else) lets the reason go, ring and all, since it has been
 read; the next press on Record that cannot start says it again, and the
 input coming on clears a refusal that was the input's. The loop is not
@@ -61,7 +61,7 @@ started for a recording that did not start, and one that is playing plays
 on.
 
 A press that got no take going for some other reason (the loop never ran,
-audio has not started) gets the same note without **Show Input**: the Input
+audio has not started) gets the same note without **Show Mic**: the Input
 tab has nothing to do with it. A take that did start and was then cut short
 (one that could not be laid on the field, or a capture that ended of itself)
 is headed **Recording was cut short** instead, so the note never claims a

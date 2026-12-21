@@ -974,7 +974,7 @@ describe('set_recording', () => {
     // The test host has no microphone: the input stays off, and so does recording.
     const host = createTestHost({ engine })
     const error = await refusal(host, 'set_recording', { recording: true })
-    expect(error).toBe('Recording did not start: The live input could not be opened. The Input tab says why.')
+    expect(error).toBe('Recording did not start: The live input could not be opened. The Mic tab says why.')
     expect(host.page.transport).toBe('stopped')
   })
 

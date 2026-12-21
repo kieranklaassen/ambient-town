@@ -75,7 +75,7 @@ The keys are the familiar ones of music software wherever there is a usual key f
 
 The letters do one of two jobs, and **N** switches between them (the usual key for it is M, which is the mixer here):
 
-- **On** (the keyboard cell in the status bar, left of **Key map**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
+- **On** (the keyboard cell in the status bar, left of **Key Map**, is lit): the home row and the row above play the instrument, and Z and X shift the octave.
 - **Off**: those letters are shortcuts. That is where **A** (automate), **S** (solo) and **W** (whole loop) are, since each of them is a note while the keyboard is on.
 
 **B**, **M**, **N**, **Q** and **R** are no note keys, so they work either way. So does **Shift+F**, full screen and focus mode: a bare **F** is a note while the keyboard is on (F3) and the same key as Shift+F while it is off. The switch is on when the app is first opened, because the keys have played the instrument since the app began; it is kept in the browser like the colour scheme.
@@ -96,7 +96,7 @@ There is no usual key for these, and the usual keys leave them free, bar Mod+K a
 | Shift+P | Perform in the bottom bar: scenes, the sounds that are in, three dials and cues (docs/perform.md). Again, and the bar shows what it showed before: the mix or a chain. In focus mode it swaps the hand for the perform bar and back. A bare P is a note while the computer keyboard is on, so the key is shifted either way |
 | [ and ] | Move the chord that plays one step round the ring |
 | Shift+1 to Shift+7 | Swap the chord that plays for chord 1 to 7 of the key |
-| Mod+/ | The shortcut sheet |
+| Mod+/ | The shortcut sheet. **Details** in its head shows the rest of what each key does |
 | Mod+K | Find: a list of everything the app does opens over the field. A few letters narrow it, the arrow keys move the lit row, Enter does it, and Esc or Mod+K again closes the list. A row that cannot be done with one press says where in the app it is done. Mod+K is the first usual key with another job here: it is usually Key Map mode, which is on Mod+Shift+K |
 | Enter on Ask the agent, in Find; Mod+Enter from any row | Hands what is typed to the agent. With anything typed the list has a row **Ask the agent**: the first, and lit, when no command has that name (rows that only say where a thing is done follow it), and the last when one has. The list closes and the agent's window stays as it is: the status bar says the step the agent is on, with Stop, and then what it did, with Undo (docs/agent-native.md, "Asking from Find"). Where the agent has no model the row says why instead |
 | A sound's name in the mixer, dragged onto another's; **Merge A into B** in Find | Merges two channels of the mix: the first goes into the second, and its strokes play through that strip from then on, at that strip's level and pan and not at its own. With a finger the name is held a moment first, Esc lets go of it. Where only one of the two has effects that chain is kept; where both have, a small panel asks which, each row naming the effects of its chain, with the channel that stays as the row Return takes. The other chain is taken off, and undo brings it back. The strokes are not changed: each sound keeps its own timing and its strokes their level curves. The merged strip says **2 sounds**: that line lists them, each with **Split** to give it a strip of its own again at the channel's level, pan, mute and solo, without its effects, and Find has **Split A off B**. The app has no key for this: the pointer, Find and the agent (`merge_channels`, `split_channel`) do it |
@@ -106,7 +106,7 @@ There is no usual key for these, and the usual keys leave them free, bar Mod+K a
 
 ## Keys you map yourself
 
-In Key Map mode (**Mod+Shift+K**, or **Key map** in the status bar) any button, marker, or mixer or device knob can be given a key: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 5 from the tools.
+In Key Map mode (**Mod+Shift+K**, or **Key Map** in the status bar) any button, marker, or mixer or device knob can be given a key: click the control, press the key. From then on that key does that and nothing else. It is no longer its shortcut and no longer a note, whether the computer keyboard is on or off, until the mapping is removed. **1–9 to markers** in the Key Map list gives the digits to markers 1 to 9 in one go, which takes 1 to 5 from the tools.
 
 Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a shortcut, and Esc, Enter, Tab and Delete stay the app's. See `docs/markers-and-mapping.md`.
 

@@ -281,11 +281,11 @@ export default function SoundPick({
           number={3}
           name="Or record one"
           line="Record, in the top bar, lays what comes into the live input on the field as a stroke."
-          foot="The input is set in the Mic place"
+          foot="The input is set in the Mic tab"
           data-testid="sound-step-3"
           {...infoProps(
             'Record one',
-            'The other way to a first sound: Record, in the top bar, records the live input onto the field as a stroke of a new sound. The input is switched on and set up in the Mic place.',
+            'The other way to a first sound: Record, in the top bar, records the live input onto the field as a stroke of a new sound. The input is switched on and set up in the Mic tab.',
           )}
         />
       </div>

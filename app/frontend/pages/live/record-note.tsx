@@ -2,7 +2,7 @@
 // short, said under the button the press was on: no input to record from, the
 // microphone refused, a capture that failed.
 // The top bar's own note is a long way from the button and cut to one line;
-// this one is where the eyes are, wraps, and has the way to the Input tab.
+// this one is where the eyes are, wraps, and has the way to the Mic tab.
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -22,7 +22,7 @@ interface RecordNoteProps {
   heading: string
   /** What went wrong, and what to do about it. */
   text: string
-  /** Shows the Input tab, where the device is picked; left out, the note has no such button. */
+  /** Shows the Mic tab, where the device is picked; left out, the note has no such button. */
   onShowInput?: () => void
   onDismiss: () => void
 }
@@ -111,11 +111,11 @@ export default function RecordNote({ buttonRef, heading, text, onShowInput, onDi
             className="al-note-panel__press al-note-panel__press--on"
             data-testid="record-note-input"
             {...infoProps(
-              'Show Input',
-              'Brings the Input tab forward in the bottom bar: the device the live input listens to, its channels and its level are there, and what the browser said when it was asked for the microphone.',
+              'Show Mic',
+              'Brings the Mic tab forward in the bottom bar: the device the live input listens to, its channels and its level are there, and what the browser said when it was asked for the microphone.',
             )}
           >
-            Show Input
+            Show Mic
           </button>
         )}
         <button

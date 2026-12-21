@@ -306,13 +306,11 @@
 */
 @layer components {
   /*
-    A bar whose cells wrap: the bars inside a pane, and a small screen's menu.
-    Its rows are of one height (`--al-bar-h`: two cells of the module, one
-    where the bar is a small screen's menu). The wide top bar is one row
+    A small screen's menu, whose cells wrap. Its rows are of one height
+    (`--al-bar-h`: one cell of the module). The wide top bar is one row
     (`pro/look/top.css`).
   */
-  .al-topbar,
-  .al-wrapbar {
+  .al-topbar {
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -322,16 +320,9 @@
 
   .al-topbar > *,
   .al-topbar__cells > *,
-  .al-topbar__end > *,
-  .al-wrapbar > * {
+  .al-topbar__end > * {
     box-sizing: border-box;
     block-size: var(--al-bar-h, 20px);
-  }
-
-  /* What follows starts a new row. */
-  .al-wrapbar > .al-wrapbar__break {
-    flex-basis: 100%;
-    block-size: 0;
   }
 
   /*
@@ -978,16 +969,6 @@
   }
 }
 
-/*
-  The browser's lists (r9): the letters a search found, the star that ends a
-  row and the chips a chain's row names its effects with. As a drawer the pane
-  can be as narrow as six cells (beside the field its least is eleven), so a
-  row gives up everything but its name. The head of a list, with the search
-  row, the chips and the kinds, is laid out at the end of this file (`al-head`).
-*/
-
-/* Unlayered, so it holds over a `flex` utility on the same element. */
-
 /* ---- Pickers: the Add effect picker and the instrument and preset picker ---- */
 
 /*
@@ -1211,30 +1192,6 @@
 }
 
 /*
-  A plate in hand keeps its foot as it is at rest: its move and remove cells
-  stand in a row of their own above the foot (the kit's), so the plate's name
-  stays whole and the preset cell keeps the room the name leaves it.
-*/
-
-/*
-  A phone's panel is as wide as the window, and at 320 that is less than the
-  five chips of the instrument list take: Starred was cut by the panel's
-  edge. In a panel that narrow a chip row too full breaks into a second, as
-  the kinds do. Each row of it is a cell high, and the line between two is
-  drawn on the row's own ground, where a row of one line has its border, so
-  a row that fits is as it was. Unlayered: the row is written with utilities
-  that would decide over these.
-*/
-
-/*
-  A plate in hand keeps its foot as it is at rest: its move and remove cells
-  stand in a row of their own above the foot (the kit's), so the plate's name
-  stays whole and the preset cell keeps the room the name leaves it.
-*/
-
-/* ---- end of the pickers' cells ---- */
-
-/*
   Hierarchy (design round 13). Three grounds: the bar is the lowest, panes
   stand on it, and the field is the only sunken one. Unlike things stand a gap
   apart on the bar's ground; a line is only for like things inside one group,
@@ -1370,14 +1327,6 @@
 .workstation-shell button.font-mono {
   font-family: var(--font-mono);
 }
-
-/*
-  On a phone 320 wide the drawer is 180, and the four names of the head with
-  their letters spaced are 180 by themselves: in four equal cells Samples lay
-  over the drawer's edge and the names ran together. There the letters stand
-  as they are set and each cell is as wide as its name and its share of what
-  is left, so every name is whole with the same room each side.
-*/
 
 /*
   A ring a pixel outside its cell is cut wherever the cell fills its row, and
@@ -3649,8 +3598,6 @@ html.al-number-dragging * {
 .al-filetag[data-colour='purple'], [data-testid='local-tag-purple'] { --al-filetag: var(--al-filetag-purple); }
 .al-filetag[data-colour='gray'], [data-testid='local-tag-gray'] { --al-filetag: var(--al-filetag-gray); }
 
-/* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
-
 /* Onto: each channel's option has its colour, which it wears as a dot before its name (`al-head__onto`, in `pro/look/browser.css`). */
 [data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
 [data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
@@ -3727,15 +3674,6 @@ html.al-number-dragging * {
 .lm-meter__clip[data-on]:not(.lm-plate *) {
   box-shadow: 0 0 5px var(--lm-meter-hot);
 }
-
-/*
-  Under a finger a row and a cell are two cells of the module tall, as the
-  hand's own are, and a cell in a row of cells is no narrower than that: a
-  row of more cells than fit goes on to a second line. A row that has words
-  beside its cells (Every, passes) keeps them on its one line: its cells are
-  a little narrower, and the words stay in the middle of the row. Headings
-  and notes are read, not pressed, and keep their height.
-*/
 
 /*
   Out, at the end of a chain: the level that leaves as a meter as tall as the
@@ -4139,9 +4077,6 @@ html.al-number-dragging * {
     display: none;
   }
 }
-
-/* Under a finger a cell of a menu is 32 wide at the least (the context menu's own rule): an amount of Randomize
-   jumps to its ends only, and Sounds has its word on a line of its own, so that no row is wider than the menu. */
 
 /* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
 .al-inputs__keys {
@@ -5991,18 +5926,6 @@ html.al-number-dragging * {
     display: -webkit-box;
   }
 }
-
-/* Low, nine rows: the cards are their words, with no picture. */
-
-/* Lowest, seven rows. */
-
-/* Narrow, a phone: the card says for itself what its edge is. */
-
-/* Narrow: the three steps one under the other, all in view at once. */
-
-/* Narrow and low: each step is its name. */
-
-/* A field too narrow for what is typed and how many it found keeps what is typed: the choice under it counts what was found too. */
 
 /* The list Repeats opens: its head, the choices, and a line at its foot. */
 .al-repeats > .lm-block-head {

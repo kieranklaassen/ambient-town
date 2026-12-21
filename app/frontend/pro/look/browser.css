@@ -48,11 +48,6 @@
   box-shadow: none;
 }
 
-/* The keyboard's place has one ring, the page's own: what is typed in and what is chosen from draw no second one inside it. */
-.workstation-shell.sg-grid .al-browser :is(input, select, textarea):focus {
-  box-shadow: none;
-}
-
 /* ---- The five lists, as tabs ---- */
 
 .workstation-shell.sg-grid .al-browser > .al-browser__tabs {
@@ -334,11 +329,6 @@
     block-size: auto;
     clip-path: none;
   }
-}
-
-/* A choice that is on stays filled under the pointer. */
-.workstation-shell.sg-grid .al-browser .lm-choice__option[aria-pressed='true']:hover:not(:disabled) {
-  background: var(--al-accent-fill);
 }
 
 /* A choice that is on is in the accent's own ink, its count with it. */

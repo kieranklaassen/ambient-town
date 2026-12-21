@@ -251,12 +251,17 @@
 }
 
 /* In a bar a cell is one control high, in the middle of its row. */
-.workstation-shell.sg-grid :is(.al-topbar, .al-topbar__cells, .al-topbar__end, .al-toolbar, .al-wrapbar__group, .al-wrapbar__spare, .al-toolbar__stroke) > .al-cell {
+.workstation-shell.sg-grid :is(.al-topbar, .al-topbar__cells, .al-topbar__end, .al-toolbar) > .al-cell {
   block-size: min(var(--pro-row), var(--al-bar-h));
   margin-block: calc((var(--al-bar-h) - min(var(--pro-row), var(--al-bar-h))) / 2);
 }
 
 /* ---- A field: what is typed in, and a list to choose from ---- */
+
+/* The keyboard's place has one ring, the page's own: what is typed in and what is chosen from draw no second one inside it. */
+.workstation-shell.sg-grid :is(input, select, textarea):focus:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  box-shadow: none;
+}
 
 .workstation-shell.sg-grid .al-field:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   border-radius: var(--pro-radius);
@@ -272,7 +277,7 @@
 
 /* ---- A heading over rows: written as a sentence is, a step quieter than what it stands over ---- */
 
-.workstation-shell.sg-grid :is(.al-heading, [data-pinned-head], [data-pinned-head] button, .al-browser h3) {
+.workstation-shell.sg-grid :is([data-pinned-head], [data-pinned-head] button, .al-browser h3) {
   background: var(--pro-panel);
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
@@ -316,7 +321,8 @@
   font-size: var(--pro-text-size);
 }
 
-.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
+/* A choice that is on stays filled under the pointer. */
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
   background: var(--pro-raised);
 }
 

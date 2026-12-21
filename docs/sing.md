@@ -85,8 +85,8 @@ and sung back in.
 ## On a phone
 
 Sing is where it is everywhere, and a phone gets there by presses: the app
-opens in focus mode, so **Leave**, the bottom bar's **Mix** row, **Chain** on
-the Mic strip, then a swipe along the chain past Input to **Record**. On its
+opens in focus mode, so **Leave**, the bottom bar's **Mix** tab, the arrow at the
+foot of the Mic strip, then a swipe along the chain past Input to **Record**. On its
 side a phone shows Record without the swipe. A press anywhere in a Record
 panel that the edge of the bar cuts brings the whole panel into the bar.
 
@@ -227,7 +227,7 @@ microphone, drew both on the field and kept both (`Keys N` and `Input N`),
 and Record recorded the microphone and none of the instrument. Only Keep in
 this panel left the voice out.
 
-What it does not change: **Hear myself** on the Input tab (the microphone is
+What it does not change: **Hear myself** on the Mic tab (the microphone is
 heard or not as that switch says), the other ways of recording that listen
 to the input (Tape from the input, Open window, Freeze, Instrument), Hits
 (the hits are the voice), and Play notes off (the voice only moves knobs, and

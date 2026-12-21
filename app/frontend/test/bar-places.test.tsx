@@ -10,7 +10,7 @@ afterEach(cleanup)
 const NOTES = { mix: '2', sound: 'Choir pad', instrument: 'Sine', plugins: '4' }
 const LEVELS = { sound: null, instrument: null, input: null, master: null }
 
-describe('the Mic place and the ways of Record', () => {
+describe('the Mic tab and the ways of Record', () => {
   it('says whether the input is on while no way is at work', () => {
     expect(inputPlaceNote(false, [])).toBe('Off')
     expect(inputPlaceNote(true, [])).toBe('On')
@@ -22,7 +22,7 @@ describe('the Mic place and the ways of Record', () => {
     expect(inputPlaceNote(true, ['freeze', 'grains'])).toBe('2 ways at work')
   })
 
-  it('lights the note and a lamp on the Mic place alone while a way is at work', () => {
+  it('lights the note and a lamp on the Mic tab alone while a way is at work', () => {
     const { rerender } = render(
       <BarPlaces here="mix" notes={{ ...NOTES, input: inputPlaceNote(false, ['freeze']) }} levels={LEVELS} atWork onShow={() => {}} />,
     )

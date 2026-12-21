@@ -98,7 +98,9 @@ stroke that stays reads the chord and "stays".
   stroke's whole sound; `sound-rows.tsx`), Randomize (Again, Vary and how
   often the stroke sounds; `randomize.tsx`), Chords, Way
   (`docs/stroke-ways.md`), and Passes
-  (`docs/stroke-passes.md`). On a touch screen a
+  (`docs/stroke-passes.md`). Randomize, Chords, Way and Passes are a row each
+  that says its state: a press opens one, and what was open stays open for the
+  next menu. On a touch screen a
   finger that rests on the stroke for half a second opens it too, wherever a
   finger takes hold of strokes: with the Select tool, or with any tool once a
   pen has been seen and Pencil is lit (`docs/pencil.md`). The row of turns

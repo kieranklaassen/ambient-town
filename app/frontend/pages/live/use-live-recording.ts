@@ -27,7 +27,7 @@ export type RecordingState = 'idle' | 'arming' | 'recording' | 'finishing'
 
 /**
  * What a press on Record ran into: `input` is no live input to record from,
- * the one thing the Input tab can do something about; `start` is a take that
+ * the one thing the Mic tab can do something about; `start` is a take that
  * never got going; `take` is one that started and was cut short.
  */
 export type RecordFault = 'input' | 'start' | 'take'
@@ -92,7 +92,7 @@ interface UseLiveRecordingOptions {
   arrangement: Arrangement
   /** Makes sure there is a live input to record; false when there is none to be had. */
   ensureInput: () => Promise<boolean>
-  /** What to say when there is none: why, and what to do about it. Left out, the Input tab is pointed at. */
+  /** What to say when there is none: why, and what to do about it. Left out, the Mic tab is pointed at. */
   inputRefusal?: () => string
   /** How far takes are moved earlier, read when a recording starts. */
   latencySec: () => number
@@ -395,13 +395,13 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
     move('arming')
     clearError()
     // Until the input is open, whatever goes wrong is the input's, and the
-    // Input tab is where to go about it; after that it is a take that did
+    // Mic tab is where to go about it; after that it is a take that did
     // not get going.
     let from: RecordFault = 'input'
     try {
       if (!(await ensureInput())) {
         fail(
-          optionsRef.current.inputRefusal?.() ?? 'The live input could not be opened. The Input tab says why.',
+          optionsRef.current.inputRefusal?.() ?? 'The live input could not be opened. The Mic tab says why.',
           'input',
         )
         move('idle')

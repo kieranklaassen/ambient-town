@@ -141,7 +141,7 @@
   background: none;
 }
 
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option:hover:not(:disabled) {
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
   background: var(--pro-quiet-over);
 }
 

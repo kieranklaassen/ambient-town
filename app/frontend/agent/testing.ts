@@ -476,7 +476,7 @@ export interface TestHostOptions {
   fromDesktop?: boolean
   engine?: LiveEngine | null
   storage?: StorageLike | null
-  /** What the header's meter reads; nothing measured unless a test says. */
+  /** What the CPU and memory meter reads; nothing measured unless a test says. */
   performance?: PerformanceReading
   /** The desktop app's plug-in host; none, as in a browser tab, unless a test brings one. */
   plugins?: PluginHost | null
@@ -2539,7 +2539,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     startRecording: async () => {
       log.push('record')
       if (!page.input.enabled) {
-        page.recording = { state: 'idle', error: 'The live input could not be opened. The Input tab says why.' }
+        page.recording = { state: 'idle', error: 'The live input could not be opened. The Mic tab says why.' }
         return
       }
       page.transport = 'playing'

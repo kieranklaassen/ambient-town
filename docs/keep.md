@@ -36,7 +36,7 @@ step. The cell lights when there is something to keep.
 |---|---|---|
 | Played | Everything played by hand: the Keys row and, while the live input is on, the Input row, each in a buffer of its own. The default | Strokes on the field, where they were played, a take for each section of either |
 | Keys | The instrument after its effects and level: keys, MIDI, Push, the chords, an agent's notes | Strokes on the field, where they were played |
-| Input | The live input, as takes are recorded (with or without its effects, as the Input tab says) | Strokes on the field, where they were played |
+| Input | The live input, as takes are recorded (with or without its effects, as the Mic tab says) | Strokes on the field, where they were played |
 | Strokes | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
 | Mix | Everything, as it leaves the master | One take, made the brush |
 
@@ -94,7 +94,7 @@ and the last pass of the loop is there to keep.
   as a recorded take is (`docs/live-input-latency.md`), so it lands where it
   was heard against the loop and not where it reached the app.
 - **With or without effects.** As takes are: `With effects` or `Dry` under
-  A take keeps, on the Input tab.
+  A take keeps, on the Mic tab.
 - **A voice that plays the Keys** (Sing, hearing a Voice with its notes on:
   Voice in the Play block of the Keys) is not held beside the notes it
   played while Keep is set to Played: the notes are what was played, and the

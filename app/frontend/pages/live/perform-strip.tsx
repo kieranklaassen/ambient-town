@@ -178,11 +178,11 @@ export default function PerformStrip({
           {holding && (
             <span
               className="al-deck__held"
-              title="Freeze holds a moment: its pad is in Record, in the Mic place of the bottom bar"
+              title="Freeze holds a moment: its pad is in Record, beside the Mic tab of the bottom bar"
               data-testid="perform-strip-holding"
               {...infoProps(
                 'Holding',
-                'A moment is held by Freeze and goes on sounding under the performance. It is let go where it was held: on the pad in Record, in the Mic place of the bottom bar outside focus mode, or with the pedal or the key that holds it. This only says so.',
+                'A moment is held by Freeze and goes on sounding under the performance. It is let go where it was held: on the pad in Record, beside the Mic tab of the bottom bar outside focus mode, or with the pedal or the key that holds it. This only says so.',
               )}
             >
               <i aria-hidden="true" />

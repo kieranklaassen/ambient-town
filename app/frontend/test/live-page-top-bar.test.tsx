@@ -92,8 +92,8 @@ describe('the bars of the live page', () => {
     ]
     expect(inOrder(one('status-bar')!, ids)).toEqual(ids)
     expect(inOrder(one('top-bar')!, ids)).toEqual([])
-    expect(one('key-map-toggle')!.textContent).toBe('Key map')
-    expect(one('midi-map-toggle')!.textContent).toBe('MIDI map')
+    expect(one('key-map-toggle')!.textContent).toBe('Key Map')
+    expect(one('midi-map-toggle')!.textContent).toBe('MIDI Map')
     expect(undescribedControls(one('status-bar')!)).toEqual([])
   }, 60_000)
 

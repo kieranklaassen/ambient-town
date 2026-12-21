@@ -68,7 +68,8 @@ it deals.
 
 The **Passes** part is at the foot of the stroke's menu
 (`stroke-menu.tsx`), under Chords: a right-click on a stroke, a finger held
-on it, Chords on the selected stroke's row, or Find.
+on it, Chords on the selected stroke's row, or Find. It is one row there until
+a press opens it, and then it stays open for the next menu.
 
 - **A press on a cell** picks it and plays that pass once beside the piece:
   the audio of the pass alone, at the preview volume, from where the stroke

@@ -87,9 +87,9 @@ interface TransportProps {
   recordError?: string | null
   /** The note under the button was shut: the reason has been read, and is let go. */
   onRecordErrorDismiss?: () => void
-  /** What that press ran into: it names the note under the button, and only an input the Input tab can help with is sent there. */
+  /** What that press ran into: it names the note under the button, and only an input the Mic tab can help with is sent there. */
   recordFault?: RecordFault | null
-  /** Shows the Input tab, from the note under the button. */
+  /** Shows the Mic tab, from the note under the button. */
   onShowInput?: () => void
   /** Keeping what was just played; left out, the bar has no keep button. */
   keep?: KeepShown
@@ -522,7 +522,7 @@ export default function Transport({
           {...infoProps(
             'Loop',
             infoText(
-              `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
+              `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace on the ruler is lit while it is on. Off, the piece plays once and stops there.`,
               'With the loop brace around a part of the piece, the loop comes round on that part alone, and off, the piece plays through whole.',
               keyLine('loop.toggle'),
               'With a stroke or a part of one selected, the key puts the brace around it and switches the loop on.',

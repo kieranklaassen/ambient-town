@@ -2,8 +2,8 @@
 //
 // The channel the device strip shows, as the page wires it over the shell's
 // panes: a chain asked for from anywhere else on the page comes up in the
-// bottom bar, which opens if it was folded, and so does the Input tab that
-// the record note's Show Input asks for. A double-click on a stroke or on a
+// bottom bar, which opens if it was folded, and so does the Mic tab that
+// the record note's Show Mic asks for. A double-click on a stroke or on a
 // sample asks for the sound's chain with Randomize open at its head.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
@@ -89,7 +89,7 @@ describe('the channel the device strip shows', () => {
     expect(shell.shown.asked).toBe(1)
   })
 
-  it('brings the Input tab forward in a bar that was folded, as Show Input says it does', () => {
+  it('brings the Mic tab forward in a bar that was folded, as Show Mic says it does', () => {
     const shell = mount({ [STRIP_VIEW_STORAGE_KEY]: 'mix', [BAR_STORAGE_KEY]: 'off' })
     act(() => shell.shown.showInput())
     expect(shell.shown.channel).toBe('input')
@@ -97,7 +97,7 @@ describe('the channel the device strip shows', () => {
     expect(shell.panes.barOpen).toBe(true)
   })
 
-  it('counts Show Input as the page asking, so the strip’s Plug-ins tab gives way to the Input tab', () => {
+  it('counts Show Mic as the page asking, so the strip’s Plug-ins tab gives way to the Mic tab', () => {
     const shell = mount({ [STRIP_VIEW_STORAGE_KEY]: 'chain' })
     act(() => shell.shown.showInput())
     expect(shell.shown.asked).toBe(1)
