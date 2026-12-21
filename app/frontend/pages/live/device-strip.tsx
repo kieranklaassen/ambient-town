@@ -20,7 +20,7 @@ import InstrumentRack, { CHAIN_PANEL, instrumentChoices } from './instrument-rac
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import SecondInputControls from './second-input-controls'
-import MidiControls from './midi-controls'
+import MidiControls, { type MidiLink } from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixActs, soundsOf, soundsText, type MixChannel, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
@@ -141,6 +141,8 @@ interface DeviceStripProps {
   onMidiSustain?: (down: boolean) => void
   /** The middle or the left pedal of a MIDI keyboard was pressed: Keep. */
   onMidiKeep?: () => void
+  /** How MIDI stands, and the press that connects it: MIDI Map offers it where nothing is connected. */
+  onMidiLinkChange?: (link: MidiLink) => void
   /** Where the MIDI block keeps its choice, so a keyboard is back on the next visit. */
   storage?: StorageLike | null
   /** Latch and scale lock: the Play block, between the keys and MIDI and the chords. */
@@ -388,6 +390,7 @@ export default function DeviceStrip({
   onMidiNoteOff,
   onMidiSustain,
   onMidiKeep,
+  onMidiLinkChange,
   storage = null,
   play,
   chords,
@@ -942,6 +945,7 @@ export default function DeviceStrip({
                 storage={storage}
                 hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
                 onInputsChange={setMidiInputs}
+                onLinkChange={onMidiLinkChange}
               >
                 {/* Map mode is worked on the page itself: the sheet gets out of its way. */}
                 {midiMap && (

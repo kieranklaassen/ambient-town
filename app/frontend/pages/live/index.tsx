@@ -192,6 +192,7 @@ import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import { followHeldActions, type HeldAction } from './map-holds'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
+import type { MidiLink } from './midi-controls'
 import {
   FREEZE_HOLD_ACTION,
   MAP_SKIP,
@@ -5402,6 +5403,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     blocked: overlayOpen,
   })
+  // How MIDI stands, as its part of the Keys' sheet tells it: MIDI Map offers to connect it.
+  const [midiLink, setMidiLink] = useState<MidiLink | null>(null)
   const addingFilter = useRef(false)
   // The knobs the voice moves: picked as a control is in a map mode, one knob at a time.
   const voiceMap = useVoiceMap({ surface: voiceSurface, labelFor: mapping.labelFor, remember: mapping.remember })
@@ -8489,6 +8492,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               <MapPanel
                 model={mapping}
                 kind={mapping.mode}
+                midi={midiLink}
                 className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : 'z-20'}`}
                 style={paneVars({
                   col: 1,
@@ -9011,6 +9015,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onMidiNoteOff={midiNoteOff}
           onMidiSustain={midiSustain}
           onMidiKeep={midiKeep}
+          onMidiLinkChange={setMidiLink}
           storage={browserStorage()}
           play={{
             latch,

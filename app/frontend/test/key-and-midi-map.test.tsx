@@ -26,6 +26,7 @@ import EffectChain from '@/pages/live/effect-picker'
 import { followHeldActions } from '@/pages/live/map-holds'
 import MapOverlay from '@/pages/live/map-overlay'
 import MapPanel, { mapHint } from '@/pages/live/map-panel'
+import type { MidiLink } from '@/pages/live/midi-controls'
 import {
   FREEZE_HOLD_ACTION,
   MAP_LABELS_STORAGE_KEY,
@@ -630,9 +631,9 @@ describe('the list of mappings', () => {
     }
   }
   let current = surfaces()
-  /** The list over the two maps of `current`. */
-  function Panel({ kind }: { kind: 'key' | 'midi' }) {
-    return <MapPanel model={useMapping({ ...current, blocked: false })} kind={kind} />
+  /** The list over the two maps of `current`, with how MIDI stands. */
+  function Panel({ kind, midi }: { kind: 'key' | 'midi'; midi?: MidiLink }) {
+    return <MapPanel model={useMapping({ ...current, blocked: false })} kind={kind} midi={midi} />
   }
 
   it('says what to do next', () => {
@@ -704,6 +705,55 @@ describe('the list of mappings', () => {
     fireEvent.click(screen.getByTestId('map-clear'))
     expect(current.keys.table).toEqual([])
     expect((screen.getByTestId('map-clear') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it.each([
+    ['off', 'No controller connected.', 'Connect MIDI'],
+    ['refused', 'The browser refused MIDI.Allow it for this page in the settings of the browser, then connect again.', 'Connect MIDI'],
+    ['unheard', 'No controller is listened to.', 'Listen to all'],
+  ] as const)('says one thing while no controller can be moved, and has the one button that mends it (%s)', (state, says, does) => {
+    current = surfaces()
+    const connect = vi.fn()
+    render(<Panel kind="midi" midi={{ state, connect }} />)
+    expect(screen.getByTestId('map-hint').textContent).toBe(says)
+    const button = screen.getByTestId('map-connect') as HTMLButtonElement
+    expect(button.textContent).toBe(does)
+    fireEvent.click(button)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it.each([
+    ['held', 'No controller connected.', 'Connect MIDI'],
+    ['asking', 'No controller connected.', 'Connecting…'],
+  ] as const)('holds the button while it can do nothing (%s)', (state, says, does) => {
+    current = surfaces()
+    render(<Panel kind="midi" midi={{ state, connect: vi.fn() }} />)
+    expect(screen.getByTestId('map-hint').textContent).toBe(says)
+    const button = screen.getByTestId('map-connect') as HTMLButtonElement
+    expect([button.textContent, button.disabled]).toEqual([does, true])
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it.each([
+    ['none', 'No MIDI in this browser.The desktop app has it. What is mapped stays.'],
+    ['empty', 'No controller found.One is ready as soon as it is plugged in.'],
+  ] as const)('has no button where a press mends nothing (%s)', (state, says) => {
+    current = surfaces()
+    render(<Panel kind="midi" midi={{ state, connect: vi.fn() }} />)
+    expect(screen.getByTestId('map-hint').textContent).toBe(says)
+    expect(screen.queryByTestId('map-connect')).toBeNull()
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('says what to do with the controller once one is listened to, and nothing of MIDI in Key Map', () => {
+    current = surfaces()
+    const { rerender } = render(<Panel kind="midi" midi={{ state: 'on', connect: vi.fn() }} />)
+    expect(screen.getByTestId('map-hint').textContent).toContain(mapHint('midi', null, false))
+    expect(screen.queryByTestId('map-connect')).toBeNull()
+    rerender(<Panel kind="key" midi={{ state: 'off', connect: vi.fn() }} />)
+    expect(screen.getByTestId('map-hint').textContent).toContain(mapHint('key', null, false))
+    expect(screen.queryByTestId('map-connect')).toBeNull()
   })
 
   it('has no digits cell in MIDI Map, and shows the controllers', () => {

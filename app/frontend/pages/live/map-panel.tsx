@@ -7,6 +7,7 @@ import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from './keymap'
 import { MAP_SKIP, markerMapTargets, shortSourceLabel, type MapKind, type MapTarget } from './map-targets'
 import { PanelAction, PanelCross, PanelHeading, PanelStatus } from './panel-parts'
+import { connectInfo, type MidiLink, type MidiState } from './midi-controls'
 import type { MappingModel } from './use-mapping'
 
 // The list that takes the browser's place while a map mode is on: what the
@@ -28,6 +29,17 @@ export function mapHint(kind: MapKind, picked: string | null, waiting: boolean, 
     : `${picked}: mapped. Click it again to give it another control; Delete takes it away.`
 }
 
+/** What MIDI Map says while there is no controller to move, and the one press that mends it, where one does. */
+const NO_CONTROLLER: Record<Exclude<MidiState, 'on'>, { says: string; more?: string; does?: string }> = {
+  none: { says: 'No MIDI in this browser.', more: 'The desktop app has it. What is mapped stays.' },
+  held: { says: 'No controller connected.', does: 'Connect MIDI' },
+  off: { says: 'No controller connected.', does: 'Connect MIDI' },
+  refused: { says: 'The browser refused MIDI.', more: 'Allow it for this page in the settings of the browser, then connect again.', does: 'Connect MIDI' },
+  asking: { says: 'No controller connected.', does: 'Connecting…' },
+  empty: { says: 'No controller found.', more: 'One is ready as soon as it is plugged in.' },
+  unheard: { says: 'No controller is listened to.', does: 'Listen to all' },
+}
+
 const MARKER_TARGETS = markerMapTargets()
 const MARKER_KEYS: ReadonlySet<string> = new Set(
   MARKER_TARGETS.map((item) => controlTargetKey(item.target)),
@@ -36,17 +48,20 @@ const MARKER_KEYS: ReadonlySet<string> = new Set(
 interface MapPanelProps {
   model: MappingModel
   kind: MapKind
+  /** How MIDI stands, for MIDI Map: until a controller is listened to, the panel offers to connect one. */
+  midi?: MidiLink | null
   className?: string
   style?: CSSProperties
   children?: ReactNode
 }
 
-export default function MapPanel({ model, kind, className = '', style, children }: MapPanelProps) {
+export default function MapPanel({ model, kind, midi = null, className = '', style, children }: MapPanelProps) {
   const table = model.table(kind)
   const mapped = new Map<string, Mapping>(
     table.map((mapping) => [controlTargetKey(mapping.target), mapping]),
   )
   const others = table.filter((mapping) => !MARKER_KEYS.has(controlTargetKey(mapping.target)))
+  const missing = kind === 'midi' && midi && midi.state !== 'on' ? NO_CONTROLLER[midi.state] : null
   const isMac = isMacPlatform()
   const modeKeys = formatShortcutKeys(
     shortcutKeys(kind === 'key' ? 'view.keyMap' : 'view.midiMap'),
@@ -126,21 +141,35 @@ export default function MapPanel({ model, kind, className = '', style, children 
       <div className="al-map__head">
         <h2>{TITLES[kind]}</h2>
       </div>
-      <p
-        className="al-map__hint"
-        role="status"
-        data-testid="map-hint"
-      >
-        {mapHint(kind, model.selected?.label ?? null, model.waiting, model.selected !== null && mapped.has(model.selected.key))}
-        <span>
-          <i className="al-map__dot" aria-hidden="true" />A dot marks what can be given {kind === 'key' ? 'a key' : 'a controller'}. Shift and a click works a control as usual.
-        </span>
-        {kind === 'midi' && (
-          <span>
-            The controller has to be connected: Connect MIDI, in the sheet What plays the Keys. Set up inputs, in the Play block of the Keys, opens it.
-          </span>
+      <div className="al-map__hint">
+        <p role="status" data-testid="map-hint">
+          {missing ? missing.says : mapHint(kind, model.selected?.label ?? null, model.waiting, model.selected !== null && mapped.has(model.selected.key))}
+          {/* With no controller there is one thing to do, and nothing else is said. */}
+          {missing ? (
+            missing.more && <span>{missing.more}</span>
+          ) : (
+            <span>
+              <i className="al-map__dot" aria-hidden="true" />A dot marks what can be given {kind === 'key' ? 'a key' : 'a controller'}. Shift and a click works a control as usual.
+            </span>
+          )}
+        </p>
+        {missing?.does && midi && (
+          <PanelAction
+            tone="main"
+            onClick={midi.connect}
+            disabled={midi.state === 'held' || midi.state === 'asking'}
+            data-testid="map-connect"
+            {...infoProps(
+              midi.state === 'unheard' ? 'Listen to all' : 'Connect MIDI',
+              midi.state === 'unheard'
+                ? 'A controller is plugged in, and the MIDI input of the Keys stands at None. This listens to whatever is plugged in, now or later.'
+                : connectInfo(midi.state),
+            )}
+          >
+            {missing.does}
+          </PanelAction>
         )}
-      </p>
+      </div>
       <div className="al-map__list">
         <PanelHeading aside={<span data-testid="map-count">{table.length}</span>}>Mapped</PanelHeading>
         {others.length === 0 ? (

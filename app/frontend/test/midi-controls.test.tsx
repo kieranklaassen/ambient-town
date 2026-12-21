@@ -11,7 +11,7 @@ import { parsePushPortName, type ControlSurface, type StorageLike } from '@kiera
 
 import { memoryStorage } from '@/agent/testing'
 import { createLiveControlSurface } from '@/audio/live-controls'
-import MidiControls, { ALL_INPUTS, MIDI_STORAGE_KEY } from '@/pages/live/midi-controls'
+import MidiControls, { ALL_INPUTS, MIDI_STORAGE_KEY, type MidiLink } from '@/pages/live/midi-controls'
 
 import { undescribedControls } from './info-coverage'
 
@@ -88,6 +88,7 @@ function block(
     enabled?: boolean
     surface?: ControlSurface
     onInputsChange?: (count: number) => void
+    onLinkChange?: (link: MidiLink) => void
   } = {},
 ) {
   const surface = options.surface ?? createLiveControlSurface(() => null, { storage: null })
@@ -102,6 +103,7 @@ function block(
       storage={options.storage}
       hidePort={options.hidePort}
       onInputsChange={options.onInputsChange}
+      onLinkChange={options.onLinkChange}
     />
   )
 }
@@ -327,6 +329,51 @@ describe('a MIDI keyboard', () => {
     expect(counts.at(-1)).toBe(1)
     await pick('')
     expect(counts.at(-1)).toBe(0)
+  })
+
+  it('tells the page how MIDI stands and hands it the press that mends it, so MIDI Map can connect a controller', async () => {
+    const pads = port('2', 'Pads')
+    const { access, plug, unplug } = midi([])
+    const told: MidiLink[] = []
+    const say = (link: MidiLink) => told.push(link)
+    const { rerender } = render(block({ enabled: false, onLinkChange: say }))
+    await settle()
+    expect(told.at(-1)!.state).toBe('held')
+    rerender(block({ onLinkChange: say }))
+    await settle()
+    expect(told.at(-1)!.state).toBe('off')
+    // The browser may put its question to the person first: the page is told that it waits.
+    let answer!: () => void
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: () => new Promise((resolve) => { answer = () => resolve(access) }), configurable: true })
+    await act(async () => told.at(-1)!.connect())
+    expect(told.at(-1)!.state).toBe('asking')
+    await act(async () => answer())
+    expect(told.at(-1)!.state).toBe('empty')
+    await plug(pads)
+    expect(told.at(-1)!.state).toBe('on')
+    // With None picked nothing on the controller reaches the page: the press listens to all of them again.
+    await pick('')
+    expect(told.at(-1)!.state).toBe('unheard')
+    await act(async () => told.at(-1)!.connect())
+    expect(picker().value).toBe(ALL_INPUTS)
+    expect(told.at(-1)!.state).toBe('on')
+    await unplug(access.inputs.get('2')!)
+    expect(told.at(-1)!.state).toBe('empty')
+  })
+
+  it('tells the page of a browser that refuses, and of one with no MIDI', async () => {
+    const told: string[] = []
+    const say = (link: MidiLink) => told.push(link.state)
+    midi([])
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: () => Promise.reject(new DOMException('no', 'NotAllowedError')), configurable: true })
+    render(block({ onLinkChange: say }))
+    await connect()
+    expect(told.at(-1)).toBe('refused')
+    cleanup()
+    delete (navigator as { requestMIDIAccess?: unknown }).requestMIDIAccess
+    render(block({ onLinkChange: say }))
+    await settle()
+    expect(told.at(-1)).toBe('none')
   })
 
   it('says in the info view what every control does, before and after MIDI is connected', async () => {

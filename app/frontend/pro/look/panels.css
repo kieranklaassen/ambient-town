@@ -1338,7 +1338,11 @@
   padding: 12px;
 }
 
-.workstation-shell.sg-grid .al-map__hint > span {
+.workstation-shell.sg-grid .al-map__hint > .al-panel__action {
+  margin-block-start: 12px;
+}
+
+.workstation-shell.sg-grid .al-map__hint span {
   display: block;
   margin-block-start: 4px;
   color: var(--pro-muted);
