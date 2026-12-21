@@ -52,14 +52,14 @@ describe('the stylesheet of a mixer strip', () => {
 
   it('leaves one thing out at a time as the view gets lower, tallest step first', () => {
     // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
-    expect(STEPS).toEqual([202, 139, 119, 79, 59])
+    expect(STEPS).toEqual([202, 119, 79, 59])
     expect(step(202)).toMatch(/\.al-strip__pan,[^{]*\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
     // Mute and solo then stand side by side.
     expect(step(202)).toMatch(/\.al-strip__switches \{\s*grid-template-columns: 1fr 1fr;/)
-    expect(step(139)).toMatch(/\.al-strip__head \{\s*display: none;/)
-    // The count of effects goes with EQ and Comp: beside the level it would read as one figure with it.
-    expect(step(119)).toMatch(/\.al-strip__count,[^{]*\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
-    expect(step(119)).toContain("grid-template: 'switches chain' auto 'fader fader' auto 'name name' auto")
+    // The head is one line, and what stood on its second goes with EQ and Comp. So does the count of effects:
+    // beside the level it would read as one figure with it.
+    expect(step(119)).toMatch(/\.al-strip__place,[^{]*\.al-strip__count,[^{]*\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
+    expect(step(119)).toContain("grid-template: 'name name' auto 'switches chain' auto 'fader fader' auto")
     expect(step(59)).toMatch(/\.al-strip__fader,[^{]*\.al-strip__chain \{\s*display: none;/)
   })
 
@@ -81,18 +81,22 @@ describe('the stylesheet of a mixer strip', () => {
   it('keeps near 60 px of fader down to the height it lies flat at', () => {
     const row = Number(/--al-strip-row: (\d+)px/.exec(block(`${SHELL}.al-strip {`))![1])
     const head = px('.al-strip__head', 'block-size')
-    const foot = px('.al-strip__foot', 'block-size') + px('.al-strip__foot', 'margin-block-start')
-    const name = px('.al-strip__name', 'block-size') + /margin: (\d+)px 0 0/.exec(block(`${SHELL}.al-strip__name {`))!.map(Number)[1]
-    const edge = /padding: (\d+)px 0 0/.exec(block(`${SHELL}.al-strip {`))!.map(Number)[1] + px('.al-strip__fader', 'margin-block-start')
-    /** What a view of this height leaves the fader: pan stands beside mute and solo, two switches high, until it goes. */
-    const fader = (view: number) => view - edge - head - foot - name - (view > 202 ? 2 * row + 4 : row)
-    expect(fader(203)).toBeGreaterThanOrEqual(59)
-    expect(fader(viewOf(FLAT_UNDER_ROWS))).toBeGreaterThanOrEqual(59)
+    const cell = Number(/block-size: (\d+)px/.exec(block(`${SHELL}:is(.al-strip__foot, .al-strip__tools) > .al-cell {`))![1])
+    const [, over, under] = /padding: (\d+)px 0 (\d+)px/.exec(block(`${SHELL}.al-strip {`))!.map(Number)
+    const edge = over + under + px('.al-strip__fade', 'margin-block-start') + px('.al-strip__foot', 'margin-block-start')
+    /**
+     * What a view of this height leaves the fader: pan stands beside mute and solo, two switches high, until it goes,
+     * and the way into the chain has a line of its own until it closes up. Beside its chain a strip has no such way.
+     */
+    const fader = (view: number, beside = false) =>
+      view - edge - head - cell * (view > 259 && !beside ? 2 : 1) - (view > 202 ? 2 * row + 4 : row)
+    for (const least of [260, 203, viewOf(FLAT_UNDER_ROWS)]) expect(fader(least)).toBeGreaterThanOrEqual(59)
     // A bar of its usual rows takes no step: it has every control of a strip, and the fader has more than half of its height.
     const clear = px('.al-bar-view:not([data-low]) > .al-chain-side', 'padding-block-start')
     for (const rows of [15, 16, 18]) {
-      expect(viewOf(rows) - clear).toBeGreaterThan(202)
-      expect(fader(viewOf(rows) - clear)).toBeGreaterThan((viewOf(rows) - clear) / 2)
+      expect(viewOf(rows) - clear).toBeGreaterThan(259)
+      expect(fader(viewOf(rows))).toBeGreaterThan(viewOf(rows) / 2)
+      expect(fader(viewOf(rows) - clear, true)).toBeGreaterThan((viewOf(rows) - clear) / 2)
     }
   })
 

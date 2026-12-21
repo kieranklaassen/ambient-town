@@ -48,6 +48,7 @@ import {
   useStripMeter,
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
+import type { ProFader } from '@kieranklaassen/live-mix/pro-ui'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import type { StripToolId } from '@/audio/strip-tools'
@@ -274,7 +275,9 @@ interface StripProps {
   name: string
   /** What the channel is or holds, as words: read out, and in the title of its glyph. */
   note: string
-  /** The glyph at the head of the strip: a sound's kind, the keys, the speakers. */
+  /** A word or two on the line under the name: which instrument, whether the input is on. */
+  says?: string
+  /** The glyph before the name: a sound's kind, the keys, the speakers. */
   noteIcon?: ReactNode
   /** The Master: a little wider than the narrowest strips, and held at the right edge. */
   wide?: boolean
@@ -307,7 +310,7 @@ interface StripProps {
   solo?: Toggle
   /** The channel's place in the mix, counted from 1: F1 to F8 mute the first eight. */
   number?: number
-  /** Whose held peak the number at the head of the strip is. */
+  /** Whose held peak the number under the meter is. */
   peak: PeakKey
   /** The Master's peak has a name of its own. */
   peakTestId?: string
@@ -340,8 +343,30 @@ interface StripProps {
  */
 const SideContext = createContext(false)
 
-/** The marks of a strip's one scale, in dB: what the fader and the meter beside it are both read against. */
+/**
+ * The figures of the one scale every fader and its meter are read against, in dB. They stand on the
+ * Master, which is always in sight: every strip has the scale's marks at the same heights.
+ */
 const SCALE_MARKS = '6 0 -6 -12 -24 -36 -48 -60'
+
+/** The scale as marks alone, between a strip's fader and its meter: a long one at each 12 dB from 0 down. */
+function ScaleMarks() {
+  return (
+    <svg className="al-strip__scale" viewBox="0 0 8 66" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 6H8M0 18H8M0 30H8M0 42H8M0 54H8M0 66H8M4 0H8M4 12H8M4 24H8M4 36H8M4 48H8M4 60H8" />
+    </svg>
+  )
+}
+
+/**
+ * Every level is in dB, which the Master's says once for all of them: the figure of a strip is drawn
+ * without the unit. A screen reader hears the two together.
+ */
+function withoutUnit(fader: ProFader | null) {
+  if (!fader) return
+  Object.defineProperty(fader, 'parts', { configurable: true, get: () => [fader.as(fader.value).replace(/ dB$/, ''), ''] })
+  fader.touch()
+}
 
 const FlatContext = createContext(false)
 
@@ -350,26 +375,52 @@ export function nameEnd(name: string): string {
   return /\S\s+(\S{1,6})$/.exec(name)?.[1] ?? ''
 }
 
-/** The name of a strip. One too long for it is cut before its last word, which stays whole. */
+/**
+ * A name in two parts that are near as long as each other, so that it is whole on two lines where one is
+ * too short for it: "Felt piano" and "phrase Am". A name of one word is one part.
+ */
+export function nameLines(name: string): [string, string] {
+  const words = name.trim().split(/\s+/)
+  let best = 0
+  let least = Infinity
+  for (let at = 1; at < words.length; at++) {
+    const longer = Math.max(words.slice(0, at).join(' ').length, words.slice(at).join(' ').length)
+    if (longer < least) [best, least] = [at, longer]
+  }
+  if (best === 0) return [name, '']
+  return [words.slice(0, best).join(' ') + ' ', words.slice(best).join(' ')]
+}
+
+/**
+ * The name of a strip: on one line where the strip is wide enough for it, else on two (`bar.css`). A part
+ * still too long is cut, the last one before its last word, which stays whole.
+ */
 function Name({ name }: { name: string }) {
-  const end = nameEnd(name)
+  const [first, rest] = nameLines(name)
+  const end = rest.includes(' ') ? nameEnd(rest) : ''
   return (
     <>
-      <span className="truncate">{end ? name.slice(0, -end.length) : name}</span>
-      {end && <span className="al-strip__name-end">{end}</span>}
+      <span className="al-strip__name-part">{first}</span>
+      {rest && (
+        <span className="al-strip__name-part al-strip__name-part--last">
+          <span className="truncate">{end ? rest.slice(0, -end.length) : rest}</span>
+          {end && <span className="al-strip__name-end">{end}</span>}
+        </span>
+      )}
     </>
   )
 }
 
 /**
- * One strip, a calm column: its colour, whose it is with the highest peak, pan beside mute and solo, the
- * fader with its meter on one scale, the strip's own tools with the way into its chain, and its name at
- * the foot. Which of those a low bar leaves out, and in what order, the stylesheet says (`bar.css`).
+ * One strip, a calm column: its colour and whose it is, pan beside mute and solo, the fader beside its
+ * meter on one scale, each with its figure under it, and the strip's own tools with the way into its
+ * chain. Which of those a low bar leaves out, and in what order, the stylesheet says (`bar.css`).
  */
 function Strip({
   id,
   name,
   note,
+  says,
   noteIcon,
   wide = false,
   selected = false,
@@ -413,6 +464,8 @@ function Strip({
   const metersOff = useSwitchedOff('meters')
   const chainOff = useSwitchedOff('chain')
   const testId = `mixer-strip-${id}`
+  // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two.
+  const db = Math.round(levelToFaderDb(level) * 10) / 10
   const stop = maxLevel === undefined ? FADER_MAX_DB : levelToFaderDb(maxLevel)
   const stops = maxLevel !== undefined && stop < FADER_MAX_DB
   // A press on the peak lets go of the meter's mark and lamp too: the meter is drawn anew.
@@ -428,6 +481,36 @@ function Strip({
   const waiting = disabled && (mixOff?.info ?? NEEDS_AUDIO)
   const keyed = number !== undefined && number <= KEYED_STRIPS && keyLine(`mixer.mute.${number}` as MixerMuteAction)
   const chainLabel = `Open the chain of ${name}: ${effectsText(effects).toLowerCase()}`
+  const sign = noteIcon ?? <i aria-hidden="true" className="al-strip__dot" />
+  /** Whose strip it is: its name, over the whole head. */
+  const whose = onSelect ? (
+    <button
+      type="button"
+      aria-pressed={selected}
+      title={`${name}: pick this sound`}
+      onClick={onSelect}
+      onDoubleClick={onOpenChain}
+      onPointerDown={onNamePointerDown}
+      className="al-strip__name"
+      data-testid={`${testId}-name`}
+      {...infoProps(
+        'Sound',
+        infoText(
+          selected
+            ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain.'
+            : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain.',
+          onNamePointerDown && MERGE_BY_NAME,
+        ),
+      )}
+    >
+      <Name name={name} />
+    </button>
+  ) : (
+    <span className="al-strip__name" title={name} data-testid={`${testId}-name`}>
+      <Name name={name} />
+    </span>
+  )
+  const highest = <StripPeak id={peak} name={name} testId={peakTestId ?? `${testId}-peak`} />
   return (
     <section
       className={`al-strip ${side ? 'al-strip--side' : ''} ${wide ? 'al-strip--wide' : ''} ${selected && !side ? 'al-strip--selected' : ''} ${off ? 'al-strip--off' : ''} ${carried ? 'al-strip--carried' : ''} ${dropTarget ? 'al-strip--drop' : ''}`}
@@ -444,9 +527,9 @@ function Strip({
       data-flat={flat ? '' : undefined}
       {...info.strip}
     >
-      <div className="al-strip__head">
+      <div className="al-strip__head" data-says={onNote || says || power ? '' : undefined}>
         {power ? (
-          <div className="al-strip__note" data-testid={`${testId}-note`}>
+          <div className="al-strip__note al-strip__note--power">
             <Tick
               on={power.on}
               onChange={power.onChange}
@@ -457,11 +540,38 @@ function Strip({
               data-testid={`${testId}-power`}
               {...info.note}
             >
-              {note}
+              {!side && whose}
+              <span className="al-strip__says" data-testid={`${testId}-note`}>
+                {note}
+              </span>
             </Tick>
           </div>
         ) : (
           <>
+            {/* A merged channel's words are a door, on the line under its name. */}
+            {onNote ? (
+              <span className="al-strip__sign" aria-hidden="true">
+                {sign}
+              </span>
+            ) : (
+              <p
+                className="al-strip__note al-strip__sign"
+                title={note}
+                // The name beside it is the button; its sign is a part of the same press.
+                onClick={side ? undefined : onSelect}
+                data-testid={`${testId}-note`}
+                {...info.note}
+              >
+                {sign}
+                <span className="sr-only">{note}</span>
+              </p>
+            )}
+            {number !== undefined && (
+              <span className="al-strip__place" aria-hidden="true" title={keyed ? `Channel ${number}: F${number} mutes it` : `Channel ${number}`}>
+                {number}
+              </span>
+            )}
+            {!side && whose}
             {onNote ? (
               <button
                 type="button"
@@ -478,19 +588,15 @@ function Strip({
                 <ChevronDown />
               </button>
             ) : (
-              <p className="al-strip__note" title={note} data-testid={`${testId}-note`} {...info.note}>
-                {noteIcon ?? <i aria-hidden="true" className="al-strip__dot" />}
-                <span className="sr-only">{note}</span>
-              </p>
-            )}
-            {number !== undefined && (
-              <span className="al-strip__place" aria-hidden="true" title={keyed ? `Channel ${number}: F${number} mutes it` : `Channel ${number}`}>
-                {number}
-              </span>
+              says && (
+                <span className="al-strip__says" aria-hidden="true" {...info.note}>
+                  {says}
+                </span>
+              )
             )}
           </>
         )}
-        <StripPeak id={peak} name={name} testId={peakTestId ?? `${testId}-peak`} />
+        {flat && wide && highest}
       </div>
       {(pan || mute || solo) && (
         <div className="al-strip__balance">
@@ -511,6 +617,8 @@ function Strip({
               onMove={pan.onChange}
               onRelease={pan.onEnd}
               className="al-strip__pan"
+              // In the middle it says so quietly: what was panned is read first.
+              data-usual={pan.value === 0 ? '' : undefined}
               data-testid={`${testId}-pan`}
               {...infoProps(`${name} pan`, infoText(STRIP_INFO.pan, waiting))}
             />
@@ -551,52 +659,58 @@ function Strip({
               )}
             </div>
           )}
+          {flat && highest}
         </div>
       )}
       {readings && <div className="al-strip__readings">{readings}</div>}
-      <Fader
-        label={`${name} level`}
-        hideLabel
-        // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two.
-        value={Math.round(levelToFaderDb(level) * 10) / 10}
-        min={FADER_MIN_DB}
-        max={FADER_MAX_DB}
-        step={0.1}
-        usual={0}
-        unit="dB"
-        // Straight in dB, as the meter beside it is drawn, so the one scale is read by both.
-        taper="linear"
-        marks={SCALE_MARKS}
-        flat={flat}
-        disabled={disabled}
-        onGrab={onLevelStart}
-        // Where it stops short of the top it is held there by the level it is handed back.
-        onMove={(db) => onLevelChange(faderDbToLevel(Math.min(db, stop)))}
-        onRelease={onLevelEnd}
-        className="al-strip__fader"
-        data-testid={`${testId}-fader`}
-        {...infoProps(
-          `${name} level`,
-          infoText(
-            info.level,
-            `The meter beside it is read against the same scale: a fader level with the 12 is at −12 dB, and 0 is the level the channel came in at. ${
-              stops ? `It stops at ${levelText(maxLevel)}, the most this channel takes.` : 'What is over the 0 is the 6 dB it can add.'
-            } Its number can be typed.`,
-            waiting,
-          ),
-        )}
-        meter={
-          !flat && (
-            <div slot="meter" className="al-strip__meters">
-              {/* A click on the bars lets go of the peak, as the number at the head does; the meter puts its own lamp out. */}
-              <div className="al-strip__meter" onClick={() => resetPeaks(peak)}>
-                {meter ? <Meter key={resets} {...meterProps} source={meter} /> : <Meter {...meterProps} reading={SILENT_READING} />}
+      <div className="al-strip__fade">
+        <Fader
+          label={`${name} level`}
+          hideLabel
+          value={db}
+          min={FADER_MIN_DB}
+          max={FADER_MAX_DB}
+          step={0.1}
+          usual={0}
+          unit="dB"
+          // Straight in dB, as the meter beside it is drawn, so the one scale is read by both.
+          taper="linear"
+          ref={wide ? undefined : withoutUnit}
+          marks={wide && !flat ? SCALE_MARKS : ''}
+          flat={flat}
+          disabled={disabled}
+          onGrab={onLevelStart}
+          // Where it stops short of the top it is held there by the level it is handed back.
+          onMove={(db) => onLevelChange(faderDbToLevel(Math.min(db, stop)))}
+          onRelease={onLevelEnd}
+          className="al-strip__fader"
+          data-usual={db === 0 ? '' : undefined}
+          data-testid={`${testId}-fader`}
+          {...infoProps(
+            `${name} level`,
+            infoText(
+              info.level,
+              `The meter beside it is read against the same scale: a fader level with the 12 is at −12 dB, and 0 is the level the channel came in at. ${
+                stops ? `It stops at ${levelText(maxLevel)}, the most this channel takes.` : 'What is over the 0 is the 6 dB it can add.'
+              } Its number can be typed.`,
+              waiting,
+            ),
+          )}
+          meter={
+            !flat && (
+              <div slot="meter" className="al-strip__meters">
+                {!wide && <ScaleMarks />}
+                {/* A click on the bars lets go of the peak, as the number under them does; the meter puts its own lamp out. */}
+                <div className="al-strip__meter" onClick={() => resetPeaks(peak)}>
+                  {meter ? <Meter key={resets} {...meterProps} source={meter} /> : <Meter {...meterProps} reading={SILENT_READING} />}
+                </div>
+                {reduction}
               </div>
-              {reduction}
-            </div>
-          )
-        }
-      />
+            )
+          }
+        />
+        {!flat && highest}
+      </div>
       <div className="al-strip__foot">
         {tools}
         {!side && (
@@ -638,33 +752,6 @@ function Strip({
           </button>
         )}
       </div>
-      {side ? null : onSelect ? (
-        <button
-          type="button"
-          aria-pressed={selected}
-          title={`${name}: pick this sound`}
-          onClick={onSelect}
-          onDoubleClick={onOpenChain}
-          onPointerDown={onNamePointerDown}
-          className="al-strip__name"
-          data-testid={`${testId}-name`}
-          {...infoProps(
-            'Sound',
-            infoText(
-              selected
-                ? 'The sound in hand: the brush, or the sound of the selected stroke, which is why its strip is marked. A click makes it the brush and switches to the paint tool. A double-click opens its chain.'
-                : 'Makes this sound the brush and switches to the paint tool, so the next stroke you paint is this sound. Its strip is then the marked one. A double-click opens its chain.',
-              onNamePointerDown && MERGE_BY_NAME,
-            ),
-          )}
-        >
-          <Name name={name} />
-        </button>
-      ) : (
-        <div className="al-strip__name" title={name} data-testid={`${testId}-name`}>
-          <Name name={name} />
-        </div>
-      )}
     </section>
   )
 }
@@ -849,7 +936,7 @@ const SoundStrip = memo(function SoundStrip({
   )
 })
 
-/** What the info view says of the number at the head of a strip. */
+/** What the info view says of the number under the meter of a strip. */
 const peakInfo = (hot: string) =>
   `The highest peak this channel has reached since the number was last reset, in dBFS. ${hot}, and is filled with it once the channel has reached 0 and clipped. A press resets it, with the mark and the lamp of the meter. It is not saved with the piece.`
 const PEAK_INFO = peakInfo('It turns to the hot colour from −6')
@@ -1034,6 +1121,7 @@ export default function MixView({
       name="Keys"
       hue="var(--al-ch-keys)"
       note={instrument}
+      says={instrument}
       noteIcon={<KeysIcon />}
       disabled={!s}
       quiet={s ? s.mute || s.implicitlyMuted : false}
@@ -1077,12 +1165,14 @@ export default function MixView({
   // and while a Link channel is waited for, which a press lets go of.
   const micWaiting = mic.waiting ?? false
   const micOpening = (mic.busy ?? false) && !micWaiting
+  const micSays = mic.busy ? 'Opening' : micWaiting ? 'Waiting' : mic.on ? 'On' : 'Off'
   const micStrip = (s: UseStripResult | null) => (
     <Strip
       id="mic"
       name="Mic"
       hue="var(--al-ch-mic)"
-      note={mic.busy ? 'Opening' : micWaiting ? 'Waiting' : mic.on ? 'On' : 'Off'}
+      note={micSays}
+      says={micSays}
       power={
         mic.onOnChange && {
           on: mic.on || micWaiting,
@@ -1452,7 +1542,7 @@ export function MixActs({
           data-testid="mix-reset-peaks"
           {...infoProps(
             'Reset peaks',
-            'Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The number at the head of a strip is the highest peak its channel has reached since it was last reset; a press on one resets that one.',
+            'Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The number under the meter of a strip is the highest peak its channel has reached since it was last reset; a press on one resets that one.',
           )}
         >
           <ResetIcon />
