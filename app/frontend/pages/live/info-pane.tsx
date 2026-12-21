@@ -27,18 +27,8 @@ export const INFO_ABOUT: InfoEntry = {
   ),
 }
 
-/** How far over the pane above it a long text may run, in px: over the foot of the browser, whole, and none of its rows. The stylesheet holds it there (`.al-info-pane`). */
-export const INFO_GROWS = 140
-
-/** On the pane while what is described stands where the text would run to: the view then keeps to its own rows. */
-export const INFO_NEAR_ATTR = 'data-near'
-
-type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
-
-/** Whether a control lies, in part or whole, where the info view at `pane` runs to when its text is long. */
-export function underInfo(control: Box, pane: Box): boolean {
-  return control.bottom > pane.top - INFO_GROWS && control.top < pane.top && control.right > pane.left && control.left < pane.right
-}
+/** On the pane while its text goes on under its last line. */
+export const INFO_MORE_ATTR = 'data-more'
 
 /**
  * The info view, in the bottom left corner: the name of
@@ -46,28 +36,42 @@ export function underInfo(control: Box, pane: Box): boolean {
  * control of the page carries its text (`infoProps`); the kit's knobs, faders
  * and devices bring their own.
  *
- * A text of more lines than the corner has runs up over the foot of the pane
- * above it, and back when another is shown. It never covers what it is
- * about: over a control that stands there it keeps to its own rows.
+ * It keeps its height whatever it says. A text longer than the corner starts
+ * at its top, says that it goes on (`data-more`) and scrolls: over its own
+ * words the pointer describes nothing else, so they stay to be read.
  */
 export default function InfoPane({ root, onHide, className = '', style, fillsFoot = false, children }: InfoPaneProps) {
   const pane = useRef<HTMLElement>(null)
   useEffect(() => {
-    const shell = root.current
-    if (!shell) return undefined
-    const look = ({ target }: Event) => {
-      const own = pane.current
-      if (!own || !(target instanceof Element) || own.contains(target)) return
-      const control = target.closest('[data-lm-info]') ?? target
-      own.toggleAttribute(INFO_NEAR_ATTR, underInfo(control.getBoundingClientRect(), own.getBoundingClientRect()))
+    const own = pane.current
+    const text = own?.querySelector<HTMLElement>('.lm-info__text')
+    if (!own || !text) return undefined
+    // The last 8 px are the room under the words: with no more than that out of sight every line shows.
+    const look = () => own.toggleAttribute(INFO_MORE_ATTR, text.scrollHeight - text.clientHeight - text.scrollTop > 8)
+    const another = () => {
+      text.scrollTop = 0
+      look()
     }
-    shell.addEventListener('pointerover', look)
-    shell.addEventListener('focusin', look)
+    // The view follows the pointer and the keyboard from the shell: over its words neither gets there.
+    const hold = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('.lm-info__title, .lm-info__text')) event.stopPropagation()
+    }
+    const words = new MutationObserver(another)
+    words.observe(own, { subtree: true, childList: true, characterData: true })
+    const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look)
+    size?.observe(text)
+    text.addEventListener('scroll', look, { passive: true })
+    own.addEventListener('pointerover', hold)
+    own.addEventListener('focusin', hold)
+    look()
     return () => {
-      shell.removeEventListener('pointerover', look)
-      shell.removeEventListener('focusin', look)
+      words.disconnect()
+      size?.disconnect()
+      text.removeEventListener('scroll', look)
+      own.removeEventListener('pointerover', hold)
+      own.removeEventListener('focusin', hold)
     }
-  }, [root])
+  }, [])
   return (
     <section
       ref={pane}

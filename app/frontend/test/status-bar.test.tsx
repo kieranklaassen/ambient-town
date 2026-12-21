@@ -106,6 +106,18 @@ describe('StatusBar', () => {
 })
 
 describe('StatusBar hint', () => {
+  it('leaves what the tool does to the info view while that shows it, and still has it read out', () => {
+    bar({ infoView: true, hintIsTool: true })
+    const hint = screen.getByTestId('tool-hint')
+    expect(hint.textContent).toBe(TOOL_HINTS.select)
+    expect(hint.getAttribute('aria-live')).toBe('polite')
+    expect(hint.firstElementChild?.className).toBe('sr-only')
+    cleanup()
+    // With the view put away the line is the only place that says it.
+    bar({ infoView: false, hintIsTool: true })
+    expect(screen.getByTestId('tool-hint').firstElementChild?.className).toContain('truncate')
+  })
+
   it('shows what the tool does and reads it out when it changes', () => {
     bar()
     const hint = screen.getByTestId('tool-hint')
@@ -120,9 +132,11 @@ describe('StatusBar hint', () => {
   })
 
   it('shows what is under the pointer without reading every move out', () => {
-    bar({ hint: toolHint('select', 'fade-in'), hintIsHover: true })
+    bar({ hint: toolHint('select', 'fade-in'), hintIsHover: true, infoView: true })
     const hint = screen.getByTestId('tool-hint')
     expect(hint.textContent).toBe('Drag to fade in. Double-click resets.')
+    // The part of a stroke under the pointer is said here alone, with the info view open too.
+    expect(hint.firstElementChild?.className).toContain('truncate')
     expect(hint.getAttribute('aria-live')).toBe('off')
   })
 })

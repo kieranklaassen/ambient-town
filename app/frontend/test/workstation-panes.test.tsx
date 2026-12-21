@@ -23,6 +23,7 @@ import {
   DEFAULT_PERFORM_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
+  MIN_BAR_COLS,
   RANDOMIZE_STORAGE_KEY,
   STATUS_ROWS,
   STRIP_VIEW_STORAGE_KEY,
@@ -468,12 +469,14 @@ describe('the info view', () => {
     expect(shell.panes.layout.infoCols).toBe(0)
   })
 
-  it('is as wide as the browser, and no wider than its text reads well at', () => {
+  it('is as wide as the browser, while the bottom bar beside it keeps its least', () => {
     const shell = mount()
     act(() => shell.panes.setPanes({ browserCols: 11 }))
     expect(shell.panes.layout.infoCols).toBe(11)
     act(() => shell.panes.setPanes({ browserCols: 30 }))
-    expect(shell.panes.layout.infoCols).toBe(14)
+    expect(shell.panes.layout.infoCols).toBe(30)
+    act(() => shell.panes.setPanes({ browserCols: 50 }))
+    expect(shell.panes.layout.infoCols).toBe(shell.panes.layout.colCount - MIN_BAR_COLS)
   })
 
   it('stays hidden on the next visit once it was hidden', () => {

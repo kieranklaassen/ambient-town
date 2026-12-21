@@ -527,7 +527,7 @@ import { useWatchedFolder } from './use-watched-folder'
 import { EverySignIn } from './every-sign-in'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, browserIsLow, FOLDED_HEAD_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 import '../../pro/look/index.css'
 
 interface LiveProps {
@@ -8236,7 +8236,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag || visualDrag ? 'al-drawer--away' : ''}` : ''
           }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
-            layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
+            browserIsLow(layout) ? ' al-browser--low' : ''
           }`}
           style={paneVars({
             col: 1,
