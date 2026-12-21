@@ -13,7 +13,7 @@ import {
   type VisualPresetWords,
 } from '@kieranklaassen/live-mix/visuals'
 
-import { CrossMark, FooterNote, GroupHeader, groupInReach, ListFooter, Matched, MoreRow, rowReach, SearchRow, StarCell, useDoublePress, useListKeys, type RowReach } from './browser-list'
+import { CrossMark, FooterNote, GroupHeader, groupInReach, ListFooter, Matched, MoreRow, NothingFound, rowReach, SearchRow, StarCell, useDoublePress, useListKeys, type RowReach } from './browser-list'
 import { keysLine } from './info-keys'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { usePickPrefs } from './use-pick-prefs'
@@ -563,9 +563,9 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
                 : 'Lists one group of styles alone, or what you starred or saved. A search then looks there alone too.',
             )}
           >
-            <option value="">{`All groups (${KIND_ROWS.length})`}</option>
+            <option value="">All groups</option>
             {groups.map((group) => (
-              <option key={group.key} value={group.key}>{`${group.name} (${group.rows.length})`}</option>
+              <option key={group.key} value={group.key}>{group.name}</option>
             ))}
           </Dropdown>
           <button
@@ -574,7 +574,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
             aria-label={tiles ? 'Show as rows' : 'Show as tiles'}
             title={tiles ? 'Show as rows' : 'Show as tiles'}
             onClick={() => control.setTiles(!tiles)}
-            className={`al-cell al-head__icon ${tiles ? 'al-cell--on' : ''}`}
+            className="al-cell al-head__icon"
             data-testid="visual-tiles"
             {...infoProps(
               'Tiles',
@@ -629,7 +629,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
           infoText(
             tiles
               ? 'Every style with a still of its picture, in its group, then the bends. A click gives the list the keys: the arrows pick a tile, and Shift with left and right goes through its presets.'
-              : 'Every style in its group, then the bends. A click on the list gives it the keys: up and down pick a row, left and right go through its presets, and the picture shows the picked one alone.',
+              : 'Every style in its group, then the bends. A click on the list gives it the keys: up and down pick a row, left and right go through its presets, and the picture shows the picked one alone. A double-click on a row adds it outright.',
             `${keysLine('Enter')} It adds the picked one to the piece.`,
           ),
         )}
@@ -637,12 +637,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
         {searching ? (
           <>
             {found.length === 0 && (
-              <p
-                className="al-list__line"
-                {...infoProps('No match', 'No style, no bend and no preset has every word of the search. Empty the search to see them all again.')}
-              >
-                No match.
-              </p>
+              <NothingFound plural="styles" typed={filter.trim()} narrowed={only !== null} offered={elsewhere > 0} scope="all" lately="added" onAll={() => onGroup(null)} onClear={() => onFilterChange('')} />
             )}
             {foundShown.length > 0 && rowList(foundShown, 'visual-found')}
             {found.length > foundShown.length && (
@@ -684,75 +679,66 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
           {VISUALS_FULL_NOTE}
         </p>
       )}
-      <ListFooter
-        testId="visual-footer"
-        press={doublePress.props}
-        infoTitle={current ? 'Picked visual' : 'Nothing picked'}
-        info={
-          current
-            ? 'What you picked in the list, which the picture shows alone: its name with Add, what in the music moves it, its presets and the looks you made of it, and a new look of it by chance.'
-            : 'Nothing is picked yet. A click on a style picks it: the picture shows it alone, and it opens here with Add. A double-click adds it outright.'
-        }
-      >
-        {current ? (
-          <>
-            <div className="al-list-foot__title">
-              <span className="al-list-foot__name" title={current.what}>
-                {kindLabel(current, 0, preset, worn)}
-              </span>
-              <span className="al-list-foot__meta">{current.groupName}</span>
-              <button
-                type="button"
-                // What the foot shows: in a search the row that is lit may be a preset's own.
-                onClick={() => addAs(current.kind, { variation, preset, look: worn })}
-                title="Add it to the piece, for the whole piece"
-                className="al-cell al-cell--on al-list-foot__add"
-                data-testid="visual-add"
-                {...infoProps(
-                  'Add',
-                  'Adds it to the piece for the whole piece, and turns to In piece with it selected. Drag it onto the Visuals section of the timeline to draw it for a stretch, or onto a stroke to link it.',
-                )}
-              >
-                Add
-              </button>
-            </div>
-            <FooterNote>{worn ? lookWords(worn.world) : presetNow ? presetNow.what : note}</FooterNote>
-            {wornNow && (
-              <PresetStrip
-                kind={current.kind}
-                styleName={current.name}
-                here={presets !== null}
-                choices={choices}
-                worn={wornNow}
-                value={choiceOf(wornNow, looks)}
-                onChange={choose}
-                does={`Shows ${current.name} in it`}
-              />
-            )}
-            {wornNow && (
-              <LookCells
-                key={current.kind}
-                looks={looks}
-                worn={wornNow}
-                styleName={current.name}
-                lookNow={() => worn}
-                nothingToSave={
-                  worn
-                    ? null
-                    : 'Nothing to save: this is the style as it draws itself, or a preset it came with. Randomize makes a look to save; the star keeps a style or a preset at the top of Styles.'
-                }
-                does="Shows it anew"
-                onRandom={randomShown}
-                onSaved={(saved) => look(saved.kind, { variation: saved.look.variation, preset: null, look: saved.look })}
-              />
-            )}
-          </>
-        ) : (
-          <p className="al-list-foot__line" data-testid="visual-footer-hint">
-            Press a style to see it alone. Double-click adds it.
-          </p>
-        )}
-      </ListFooter>
+      {/* Nothing is picked, nothing is said: the list has the room. */}
+      {current && (
+        <ListFooter
+          testId="visual-footer"
+          press={doublePress.props}
+          infoTitle="Picked visual"
+          info="What you picked in the list, which the picture shows alone: its name with Add, what in the music moves it, its presets and the looks you made of it, and a new look of it by chance."
+        >
+          <div className="al-list-foot__title">
+            <span className="al-list-foot__name" title={current.what}>
+              {kindLabel(current, 0, preset, worn)}
+            </span>
+            <span className="al-list-foot__meta">{current.groupName}</span>
+            <button
+              type="button"
+              // What the foot shows: in a search the row that is lit may be a preset's own.
+              onClick={() => addAs(current.kind, { variation, preset, look: worn })}
+              title="Add it to the piece, for the whole piece"
+              className="al-cell al-cell--on al-list-foot__add"
+              data-testid="visual-add"
+              {...infoProps(
+                'Add',
+                'Adds it to the piece for the whole piece, and turns to In piece with it selected. Drag it onto the Visuals section of the timeline to draw it for a stretch, or onto a stroke to link it.',
+              )}
+            >
+              Add
+            </button>
+          </div>
+          <FooterNote>{worn ? lookWords(worn.world) : presetNow ? presetNow.what : note}</FooterNote>
+          {wornNow && (
+            <PresetStrip
+              kind={current.kind}
+              styleName={current.name}
+              here={presets !== null}
+              choices={choices}
+              worn={wornNow}
+              value={choiceOf(wornNow, looks)}
+              onChange={choose}
+              does={`Shows ${current.name} in it`}
+            />
+          )}
+          {wornNow && (
+            <LookCells
+              key={current.kind}
+              looks={looks}
+              worn={wornNow}
+              styleName={current.name}
+              lookNow={() => worn}
+              nothingToSave={
+                worn
+                  ? null
+                  : 'Nothing to save: this is the style as it draws itself, or a preset it came with. Randomize makes a look to save; the star keeps a style or a preset at the top of Styles.'
+              }
+              does="Shows it anew"
+              onRandom={randomShown}
+              onSaved={(saved) => look(saved.kind, { variation: saved.look.variation, preset: null, look: saved.look })}
+            />
+          )}
+        </ListFooter>
+      )}
     </>
   )
 }

@@ -2,11 +2,12 @@
 
 import { useRef } from 'react'
 
-import { Group, infoProps, Knob } from '@kieranklaassen/live-mix/react'
+import { deviceSkin, Group, infoProps, Knob } from '@kieranklaassen/live-mix/react'
 import { PEDAL_FIRST_SIZE, PEDAL_LEAST_SIZE, PEDAL_MOST_SIZE, PEDAL_MOST_TURN, VISUAL_PEDALS_MAX } from '@kieranklaassen/live-mix/visuals'
 
-import { FooterNote, FooterTitle, useListKeys } from './browser-list'
+import { EmptyList, FooterNote, FooterTitle, useListKeys } from './browser-list'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
+import { PlateMark } from './plate-mark'
 import { keysButSpace } from './visual-list-keys'
 import { pedalLabel, shareOfPicture, type LaidPedal, type PedalDevice } from './visual-pedals'
 import { PEDALS_FULL_NOTE, type VisualsControl } from './visuals-control'
@@ -162,20 +163,18 @@ export default function PedalsPart({ control }: { control: VisualsControl }) {
         data-testid="pedal-list"
         {...infoProps(
           'Effects of the piece',
-          `Every effect the piece has, with the channel it is on. A press lays one on the picture as a pedal; one marked with a dot lies there already, and a press picks it for its place, its size and its turn. Up to ${VISUAL_PEDALS_MAX} lie on a picture.`,
+          `Every effect the piece has, with the channel it is on. A press lays one on the picture as a pedal; one that says so lies there already, and a press picks it for its place, its size and its turn. Up to ${VISUAL_PEDALS_MAX} lie on a picture.`,
         )}
       >
         {effects.length === 0 ? (
-          <p
-            className="al-list__line"
-            data-testid="pedal-none"
-            {...infoProps(
-              'No effects',
-              'Nothing to lay on the picture yet. An effect on any channel (the Keys, a sound, the Mic or the Master) can lie on the picture as a pedal: add one in the bottom bar, with the audio started, and it is listed here. A station that follows another plays nothing itself, so it lists and draws none.',
-            )}
-          >
-            No effects to lay yet. Add one to a channel in the bottom bar and it is listed here.
-          </p>
+          <EmptyList
+            testId="pedal-none"
+            says="No effects to lay yet. Add one to a channel in the bottom bar and it is listed here."
+            title="No effects"
+            info={
+              'Nothing to lay on the picture yet. An effect on any channel (the Keys, a sound, the Mic or the Master) can lie on the picture as a pedal: add one in the bottom bar, with the audio started, and it is listed here. A station that follows another plays nothing itself, so it lists and draws none.'
+            }
+          />
         ) : (
           <ul role="list">
             {effects.map((effect) => {
@@ -206,9 +205,10 @@ export default function PedalsPart({ control }: { control: VisualsControl }) {
                           : 'Lays this effect on the picture as a pedal: its own plate, with its knobs where they stand, on the next free spot. Drag it on the picture to move it.',
                     )}
                   >
-                    {on && <i className="al-row__laid" aria-hidden="true" />}
+                    <PlateMark skin={deviceSkin(effect.device)} shape="effect" className="al-row__glyph" />
                     <span className="al-row__line">
                       <span className="al-row__name al-list__name">{effect.name}</span>
+                      {on && <span className="al-row__where">on the picture</span>}
                       <span className="al-list__aside al-row__detail">{effect.where}</span>
                     </span>
                   </button>

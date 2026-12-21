@@ -2066,34 +2066,39 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px var(--al-side);
+  padding: 8px var(--al-side) 6px;
 }
 
+/* What the picture does: four switches of one width on one ground, so each is seen to be one, on or off. */
 .workstation-shell.sg-grid .al-vhead__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 4px;
 }
 
 .workstation-shell.sg-grid .al-vhead__row > .al-cell {
-  flex: 1 1 auto;
   block-size: 24px;
-  padding-inline: 6px;
+  padding-inline: 4px;
   font-size: var(--pro-label-size);
 }
 
+.workstation-shell.sg-grid .al-vhead__row > .al-cell:not(.al-cell--on) {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-vhead__row > .al-cell:not(.al-cell--on):hover {
+  background: var(--al-press-over);
+}
+
+/* How strong it is behind the strokes, and whether it stays there: under Behind, Stay in the last switch's column. */
 .workstation-shell.sg-grid .al-vbehind {
-  gap: 8px;
+  --pro-label: 52px;
 }
 
 .workstation-shell.sg-grid .al-vbehind > pro-slider {
-  flex: 1 1 0;
+  grid-column: span 3;
   min-inline-size: 0;
-}
-
-.workstation-shell.sg-grid .al-vbehind > .al-cell {
-  flex: none;
-  padding-inline: 10px;
 }
 
 /* The dot that says the picture is being moved stands beside the word and moves it nowhere. */
@@ -2110,23 +2115,19 @@
 /* A drawer too narrow for the four in a row has them two by two. */
 @container visuals (max-width: 215px) {
   .workstation-shell.sg-grid .al-vhead__row {
-    flex-wrap: wrap;
-  }
-
-  .workstation-shell.sg-grid .al-vhead__row > .al-cell {
-    flex-basis: 40%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .workstation-shell.sg-grid .al-vbehind {
-    flex-wrap: nowrap;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .workstation-shell.sg-grid .al-vbehind > .al-cell {
-    flex: none;
+  .workstation-shell.sg-grid .al-vbehind > pro-slider {
+    grid-column: auto;
   }
 }
 
-/* The three parts of the tab are one choice, joined; so are the two forms a style is drawn in. */
+/* The three parts of the tab are one choice, joined, and the one that shows is lifted out of it; so are the two forms a style is drawn in. */
 .workstation-shell.sg-grid .al-vparts {
   display: flex;
   overflow: hidden;
@@ -2146,11 +2147,16 @@
   font-size: var(--pro-label-size);
 }
 
-.workstation-shell.sg-grid .al-vparts > .al-cell.al-cell--on,
-.workstation-shell.sg-grid .al-vparts > .al-cell.al-cell--on:hover {
-  background: var(--al-accent-fill);
-  color: var(--pro-on-accent);
+.workstation-shell.sg-grid .al-vparts > .al-cell.al-cell--on:is(*, :hover, :active):not(:disabled) {
+  background: var(--al-press-chosen);
+  box-shadow: none;
+  color: var(--pro-text);
   font-weight: 500;
+}
+
+/* Under the switches they begin what is listed. */
+.workstation-shell.sg-grid .al-vhead > .al-vparts {
+  margin-block-start: 6px;
 }
 
 .workstation-shell.sg-grid .al-vcount {
@@ -2205,6 +2211,14 @@
   inline-size: 28px;
   block-size: 24px;
   padding: 0;
+}
+
+.workstation-shell.sg-grid .al-head__icon:not(.al-cell--on) {
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-head__icon:not(.al-cell--on):hover {
+  background: var(--al-press-over);
 }
 
 /* ---- Stills ---- */
@@ -2575,12 +2589,9 @@
 
 /* ---- The visuals the piece has, as layers ---- */
 
-.workstation-shell.sg-grid .al-vtone,
-.workstation-shell.sg-grid .al-vbehind {
-  --pro-label: 52px;
-}
-
 .workstation-shell.sg-grid .al-vtone {
+  --pro-label: 52px;
+
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2736,20 +2747,6 @@
   gap: 8px;
 }
 
-/* An effect that lies on the picture has a dot where a sample has its glyph. */
-.workstation-shell.sg-grid .al-row__laid {
-  position: absolute;
-  inset-inline-start: calc(var(--al-in) + 3px);
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--pro-accent);
-}
-
-.workstation-shell.sg-grid .al-row--chosen .al-row__laid {
-  background: var(--pro-on-accent);
-}
-
 .workstation-shell.sg-grid .al-row > .al-row__text[aria-disabled='true'] {
   color: var(--pro-off);
 }
@@ -2762,8 +2759,7 @@
 
 /* A low pane is the list's: what is said of the picked one goes first. */
 @container visuals (max-height: 580px) {
-  .workstation-shell.sg-grid .al-vbrowser .al-foot-note,
-  .workstation-shell.sg-grid .al-vbrowser .al-list-foot:has(> .al-list-foot__line:only-child) {
+  .workstation-shell.sg-grid .al-vbrowser .al-foot-note {
     display: none;
   }
 }

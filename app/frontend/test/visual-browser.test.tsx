@@ -472,7 +472,8 @@ describe('Styles', () => {
     expect(within(groups[VISUAL_GROUPS.length] as HTMLElement).getAllByTestId('visual-style-row').map((row) => row.textContent)).toEqual(
       VISUAL_BENDS.map((bend) => bend.name),
     )
-    expect(screen.getByTestId('visual-footer-hint').textContent).toBe('Press a style to see it alone. Double-click adds it.')
+    // Nothing is picked, and nothing stands at the foot.
+    expect(screen.queryByTestId('visual-footer')).toBeNull()
     // Styles with nothing picked.
     expectDescribed(container)
   })
@@ -517,9 +518,11 @@ describe('Styles', () => {
 
     fireEvent.change(field, { target: { value: 'no such picture' } })
     expect(styleRows()).toHaveLength(0)
-    expect(screen.getByText('No match.')).toBeTruthy()
+    expect(screen.getByText('No “no such picture” in the styles.')).toBeTruthy()
 
-    fireEvent.click(screen.getByTestId('visual-filter-clear'))
+    // The one thing to do about it: the search is emptied.
+    fireEvent.click(screen.getByTestId('empty-list-way'))
+    expect((field as HTMLInputElement).value).toBe('')
     expect(styleRows()).toHaveLength(EVERY_KIND)
   })
 
@@ -675,7 +678,7 @@ describe('Styles', () => {
 
     fireEvent.click(part('styles'))
     expect(kept.now.tried).toBeNull()
-    expect(screen.getByTestId('visual-footer-hint')).toBeTruthy()
+    expect(screen.queryByTestId('visual-footer')).toBeNull()
     // What was typed is still there.
     expect((screen.getByTestId('visual-filter') as HTMLInputElement).value).toBe('dot')
   })
@@ -1094,9 +1097,7 @@ describe('In piece', () => {
   it('says there are none yet in a piece that has none', () => {
     const { container } = draw()
     fireEvent.click(part('piece'))
-    expect(screen.getByTestId('visual-none').textContent).toBe(
-      'No visuals yet. Press Styles, pick one and add it, or drag it onto the timeline.',
-    )
+    expect(within(screen.getByTestId('visual-none')).getByText('No visuals yet. Pick a style and add it, or drag it onto the timeline.')).toBeTruthy()
     expect(pieceRows()).toHaveLength(0)
     expect(screen.queryByTestId('visual-knobs')).toBeNull()
     // Piece, empty.
