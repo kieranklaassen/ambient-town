@@ -4271,7 +4271,7 @@ html.al-number-dragging * {
   }
 }
 
-@container input (max-width: 439px) and (min-height: 330px) {
+@container input (max-width: 439px) and (min-height: 270px) {
   .al-input__timing {
     flex-wrap: wrap;
     align-content: center;

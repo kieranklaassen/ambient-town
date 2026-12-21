@@ -1688,7 +1688,7 @@
   font-size: inherit;
 }
 
-/* Eighteen rows and up, where the timing has a line for its figures. */
+/* Eighteen rows and up. */
 @container input (max-width: 439px) and (min-height: 330px) {
   .workstation-shell.sg-grid .al-input__groups {
     gap: 10px 0;
@@ -1699,20 +1699,19 @@
   }
 }
 
-/* Fifteen to seventeen rows: every control whole, with the figures of the timing left to its title. */
+/* Fifteen to seventeen rows: every control whole, and the figures of the timing on a line of their own. Where the input comes from is said by its lists alone. */
 @container input (min-height: 270px) and (max-height: 329px) {
   .workstation-shell.sg-grid .al-input__groups {
     gap: 6px 0;
     padding-block: 0 6px;
   }
 
-  .workstation-shell.sg-grid .al-input__source > .lm-hint,
-  .workstation-shell.sg-grid .al-input__readings {
+  .workstation-shell.sg-grid .al-input__source > .lm-hint {
     display: none;
   }
 
   .workstation-shell.sg-grid .al-input__timing {
-    block-size: 28px;
+    block-size: 40px;
   }
 }
 
