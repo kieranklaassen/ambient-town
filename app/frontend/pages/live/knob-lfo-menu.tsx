@@ -61,9 +61,9 @@ const SHAPE_CELLS: Readonly<Record<KnobLfoShape, string>> = {
   drift: 'Drift',
 }
 
-const PANEL_WIDTH = 260
-/** The head, the shapes, the rate, the depth and Remove, and the rule along the top. */
-const PANEL_HEIGHT = 5 * 20 + 1
+const PANEL_WIDTH = 300
+/** As high as over.css draws it: the head, the shapes with the air under them, a row each for the rate, the depth and Remove, and the room at the foot. */
+const PANEL_HEIGHT = 36 + 32 + 3 * 28 + 8
 
 /** A knob of an effect of the chain, as a right-click found it. */
 export interface KnobSpot {

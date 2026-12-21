@@ -377,7 +377,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'R', description: 'Play the selected stroke backwards, or forwards again; with a part selected, the part alone' },
       {
         keys: 'V',
-        description: 'Again: another variant of its sound for the selected stroke, or with none selected for the strokes just laid',
+        description: 'Vary again: another variant of its sound for the selected stroke, or with none selected for the strokes just laid',
         own: true,
       },
       {

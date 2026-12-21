@@ -4,7 +4,7 @@ import type { Device, DeviceRegistry, Preset } from '@kieranklaassen/live-mix'
 import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
 import { describeFactoryDevice, type ChainPatch } from '@/audio/factory'
-import { LOADED_ROW, PlayCell } from './browser-list'
+import { PlayCell } from './browser-list'
 import { savedAsPreset } from './effect-preset-save'
 import { keysLine } from './info-keys'
 import { atDefaults, currentPreset, presetSlug, retiredPresets, stepPreset } from './instrument-presets'
@@ -37,7 +37,7 @@ import { warmTarget } from './warm-intent'
 // saved from the effect (the save cell among its tools) lead the list, each
 // with a cell that deletes it.
 
-const PANEL = { width: 300, height: 340 } as const
+const PANEL = { width: 340, height: 400 } as const
 
 /** Hearing an effect on a preset before it is loaded: the page's chain preview. */
 export interface EffectPreview {
@@ -401,7 +401,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
           id={`${panelId}-presets`}
           role="listbox"
           aria-label={`Presets of ${name}`}
-          className="al-pick__list min-h-0 flex-1"
+          className="al-pick__list al-pick__list--alone"
           data-testid={`${testId}-list`}
           // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
           tabIndex={-1}
@@ -463,7 +463,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                 onDoubleClick={(event) => {
                   if (!(event.target as HTMLElement).closest('button')) load(row, false)
                 }}
-                className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? LOADED_ROW : ''}`}
+                className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? 'al-pick__row--loaded' : ''}`}
                 data-testid={`${testId}-row-${slug}`}
                 data-warm={canPreview ? warmTarget('effect-preset', `${device.id}:${preset}`) : undefined}
                 {...infoProps(
@@ -501,11 +501,11 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                     }
                   />
                 )}
-                <span className={`min-w-0 flex-1 truncate px-1.5 ${row.match ? 'text-al-text' : 'text-al-muted'}`}>
+                <span className={`al-pick__name ${row.match ? '' : 'al-pick__name--off'}`}>
                   <Highlight text={preset} query={query} />
                 </span>
-                {loaded && <span className="shrink-0 pr-1.5 text-[9px] text-al-accent">on now</span>}
-                {yours && !parted && <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">yours</span>}
+                {loaded && <span className="al-pick__on">on now</span>}
+                {yours && !parted && <span className="al-pick__beside">yours</span>}
                 {yours && (
                   <button
                     type="button"
@@ -515,7 +515,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                     }}
                     aria-label={armed ? `Delete ${preset}: press again` : `Delete your preset ${preset}`}
                     title={armed ? 'Press again to delete it' : `Delete your preset ${preset}`}
-                    className={`al-cell w-5 shrink-0 border-r-0 border-l hover:text-al-danger ${armed ? 'al-cell--armed' : ''}`}
+                    className={`al-cell al-pick__off ${armed ? 'al-cell--armed' : ''}`}
                     data-testid={`${testId}-delete-${slug}`}
                     {...infoProps(
                       'Delete preset',
@@ -540,7 +540,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
           })}
           {rows.length === 0 && (
             <p
-              className="p-1.5 text-[10px] leading-4 text-al-dim"
+              className="al-pick__line"
               data-testid={`${testId}-empty`}
               {...(filter === 'starred'
                 ? infoProps(
@@ -558,15 +558,15 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
             </p>
           )}
         </div>
-        <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-between border-t border-al-rule bg-al-panel">
+        <div className="al-pick__foot">
           <p
-            className="flex min-w-0 items-center px-1.5 text-[9px] text-al-dim"
+            className="al-pick__hint"
             {...infoProps(
               'Keys of the list',
               'Up and Down move the cursor a row, Page Up and Page Down a page. Return loads the preset it is on and closes the list; with Shift held the list stays open, to try one after another. A letter typed anywhere goes to the search, Tab goes round the controls of the list, and Escape closes the list.',
             )}
           >
-            <span className="truncate">Up and down move, return loads.</span>
+            <span className="truncate">Return loads it.</span>
           </p>
           <ActionCell
             onClick={() => load(target, false)}
@@ -579,7 +579,6 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                 : 'Nothing to load'
             }
             testId={`${testId}-action`}
-            className="max-w-[70%] shrink-0"
             info={infoProps(
               'Load',
               infoText(

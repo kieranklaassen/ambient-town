@@ -23,7 +23,7 @@ import {
   type WornLook,
 } from './visual-looks'
 
-const PANEL = { width: 280, height: 96 } as const
+const PANEL = { width: 340, height: 168 } as const
 
 /** Two arrows that cross: what comes is another. */
 export function RandomGlyph() {
@@ -226,7 +226,7 @@ function SaveLookPanel({ looks, kind, styleName, suggested, anchor, onClose, onS
       testId="visual-save-panel"
       info={infoProps('Save look', `Names the look of ${styleName} as it is drawn now. Return saves it, Escape or a press outside closes this and saves nothing.`)}
     >
-      <div className="flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-sunken px-1.5">
+      <div className="al-pick__search" data-typed>
         <input
           ref={field}
           type="text"
@@ -240,7 +240,7 @@ function SaveLookPanel({ looks, kind, styleName, suggested, anchor, onClose, onS
           aria-describedby={`${id}-note`}
           spellCheck={false}
           autoComplete="off"
-          className="al-field al-pick__field min-w-0 flex-1 pl-0"
+          className="al-field al-pick__field"
           data-testid="visual-save-name"
           {...infoProps('Name', `The name the look is listed under. The name of a look of ${styleName} you saved before puts this one in its place.`)}
         />
@@ -248,13 +248,13 @@ function SaveLookPanel({ looks, kind, styleName, suggested, anchor, onClose, onS
       <p
         id={`${id}-note`}
         role={wanted === '' ? 'alert' : undefined}
-        className={`min-h-0 flex-1 overflow-hidden p-1.5 text-[10px] leading-4 ${wanted === '' ? 'text-al-danger' : 'text-al-dim'}`}
+        className={`al-pick__note${wanted === '' ? ' al-pick__note--alarm' : ''}`}
         data-testid="visual-save-note"
         {...infoProps('What is saved', note)}
       >
         {note}
       </p>
-      <div className="al-pick__foot flex h-5 shrink-0 items-stretch justify-end border-t border-al-rule bg-al-panel">
+      <div className="al-pick__foot">
         <ActionCell
           onClick={save}
           disabled={wanted === ''}

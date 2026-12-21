@@ -139,9 +139,9 @@ const HEARD_ON: Record<DeviceChannel, string> = {
   master: 'the whole mix',
 }
 
-const PANEL = { width: 560, height: 340 } as const
+const PANEL = { width: 640, height: 440 } as const
 /** How tall the row at the list's head is that goes from the effects to the chains. */
-const MODES_ROW = 27
+const MODES_ROW = 38
 
 /** One effect as the picker lists it. */
 export interface EffectRow {
@@ -364,7 +364,7 @@ function contextInfo(id: EffectContext, on: boolean, counted: boolean): string {
     case 'recent':
       return `Narrows the list to the effects added lately from an Add effect list, as this browser remembers them.${number}${back}`
     case 'starred':
-      return `Narrows the list to the effects whose star is on. The star at the start of a row sets it, and this browser remembers it.${number}${back}`
+      return `Narrows the list to the effects whose star is on. The star at the end of a row sets it, and this browser remembers it.${number}${back}`
     case 'builtin':
       return `Narrows the list to the effects the app comes with, leaving out the plug-ins found on this machine.${number}${back}`
     default: {
@@ -1132,6 +1132,7 @@ function AddEffect({
                 : `The effects are listed by kind. Click to put what suits ${channelLabel} first.`
             }
             testId={`${testId}-for`}
+            className="al-pick-chip--switch"
             info={infoProps(
               `For ${channelLabel}`,
               forChannel
@@ -1177,13 +1178,13 @@ function AddEffect({
             )
           })}
         </ChipRow>
-        <div className="flex min-h-0 flex-1 @max-[479px]:flex-col">
+        <div className="al-pick__body">
           <div
             id={`${panelId}-list`}
             role="listbox"
             aria-label="Effects"
             // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
-            className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
+            className="al-pick__list al-pick__list--beside"
             data-testid="pick-list"
             // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
             tabIndex={-1}
@@ -1244,22 +1245,16 @@ function AddEffect({
                         ),
                       )}
                     >
-                      <StarCell
-                        on={starred.has(deviceKey(row.id))}
-                        onToggle={() => prefs.toggleStar(deviceKey(row.id))}
-                        name={row.name}
-                        testId={`pick-star-${row.id}`}
-                      />
                       <i
                         aria-hidden="true"
                         className="al-pick__plate"
                         style={DEVICE_SKINS[row.id] ? { background: DEVICE_SKINS[row.id].plate } : undefined}
                         data-testid={`pick-plate-${row.id}`}
                       />
-                      <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
+                      <span className="al-pick__name">
                         <Highlight text={row.name} query={query} />
                       </span>
-                      <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">
+                      <span className="al-pick__beside">
                         {found && (
                           <span
                             data-testid={`pick-found-${row.id}`}
@@ -1274,6 +1269,12 @@ function AddEffect({
                         )}
                         {row.kind}
                       </span>
+                      <StarCell
+                        on={starred.has(deviceKey(row.id))}
+                        onToggle={() => prefs.toggleStar(deviceKey(row.id))}
+                        name={row.name}
+                        testId={`pick-star-${row.id}`}
+                      />
                     </div>
                   )
                 })}
@@ -1282,7 +1283,7 @@ function AddEffect({
             {flat.length === 0 && (
               <p
                 // A long word typed with no space breaks inside the list: the list never scrolls sideways for it.
-                className="p-1.5 text-[10px] leading-4 text-al-dim [overflow-wrap:anywhere]"
+                className="al-pick__line"
                 data-testid="pick-empty"
                 {...infoProps(
                   'Nothing to list',
@@ -1291,7 +1292,7 @@ function AddEffect({
                       ? 'No effect that the chips leave has what is typed. All, and a second press on a kind that is on, put every effect back in the search.'
                       : 'No effect has every typed word in its name, kind, maker, controls or presets. Fewer letters find more.'
                     : context === 'starred'
-                      ? `Starred lists the effects whose star is on, and none ${kind ? `of the kind ${kind} ` : ''}is. The star at the start of a row puts the effect here. Stars are remembered in this browser.`
+                      ? `Starred lists the effects whose star is on, and none ${kind ? `of the kind ${kind} ` : ''}is. The star at the end of a row puts the effect here. Stars are remembered in this browser.`
                       : context === 'recent'
                         ? `Recent lists the effects added lately from an Add effect list, and none ${kind ? `of the kind ${kind} ` : ''}was. Recent picks are remembered in this browser.`
                         : context === 'piece'
@@ -1302,7 +1303,7 @@ function AddEffect({
                 {query.trim()
                   ? `No effect answers “${query.trim()}”${context !== 'all' || kind ? ' under these chips' : ''}.`
                   : context === 'starred'
-                    ? 'Nothing starred yet. The star at the left of a row keeps it here.'
+                    ? 'Nothing starred yet. The star at the end of a row keeps it here.'
                     : context === 'recent'
                       ? 'Nothing added yet. What you add from here shows under Recent.'
                       : context === 'piece'
@@ -1312,7 +1313,7 @@ function AddEffect({
             )}
             {flat.some((entry) => entry.found) && (
               <p
-                className="py-1 pl-[26px] pr-1.5 text-[9px] leading-3 text-al-dim"
+                className="al-pick__line"
                 {...infoProps(
                   'Order of the results',
                   'Effects found by name, kind or maker come first, the best match on top. After them come the ones that have the typed word only in a control or a preset, each saying which.',
@@ -1324,7 +1325,7 @@ function AddEffect({
           </div>
           <div
             // Under the list on a narrow panel: the picked effect's name and the cell that adds it, which a finger has no return key for.
-            className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:flex-none @max-[479px]:border-t @max-[479px]:border-al-border @max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden"
+            className="al-pick__detail"
             data-testid="pick-detail"
             {...infoProps(
               'About the effect',
@@ -1337,12 +1338,13 @@ function AddEffect({
               <>
                 <div
                   // The head wears the effect's plate: its colour, and the name in the plate's ink.
-                  className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px] text-al-text"
+                  className="al-pick__title"
                   style={
                     DEVICE_SKINS[cursor.id]
                       ? { background: DEVICE_SKINS[cursor.id].plate, color: DEVICE_SKINS[cursor.id].ink }
                       : undefined
                   }
+                  data-plate={DEVICE_SKINS[cursor.id] ? '' : undefined}
                   data-testid="pick-detail-head"
                 >
                   <span
@@ -1359,11 +1361,10 @@ function AddEffect({
                     onToggle={() => prefs.toggleStar(deviceKey(cursor.id))}
                     name={cursor.name}
                     testId="pick-detail-star"
-                    className={`border-r-0 ${DEVICE_SKINS[cursor.id] ? 'text-inherit' : ''}`}
                   />
                 </div>
                 <p
-                  className="flex h-5 shrink-0 items-center truncate border-b border-al-line px-1.5 text-[10px] text-al-muted"
+                  className="al-pick__kind"
                   {...infoProps(
                     'Kind',
                     cursor.plugin
@@ -1377,7 +1378,7 @@ function AddEffect({
                 </p>
                 {cursor.description && (
                   <p
-                    className="shrink-0 border-b border-al-line px-1.5 py-1 text-[10px] leading-4 text-al-muted"
+                    className="al-pick__says"
                     title={cursor.description}
                     {...infoProps(
                       'What it does',
@@ -1389,21 +1390,21 @@ function AddEffect({
                 )}
                 {cursor.controls.length > 0 && (
                   <p
-                    className="flex shrink-0 gap-2 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4"
+                    className="al-pick__controls"
                     title={cursor.controls.join(', ')}
                     {...infoProps(
                       'Controls',
                       `The knobs and switches ${cursor.name} has on its panel once it is in the chain, by name. Typing one of these names in the search finds the effect.`,
                     )}
                   >
-                    <span className="w-11 shrink-0 text-al-muted">Controls</span>
-                    <span className="line-clamp-2 min-w-0 text-al-text">{cursor.controls.join(', ')}</span>
+                    <span className="al-pick__word">Controls</span>
+                    <span className="line-clamp-2 min-w-0">{cursor.controls.join(', ')}</span>
                   </p>
                 )}
                 {cursor.presets.length > 0 && (
                   <>
                     <div
-                      className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
+                      className="al-pick__play"
                       {...infoProps(
                         'Presets',
                         `How many presets ${cursor.name} has, the ones you saved with the ones it came with, and the one that is picked. Their names are under this line. A press on a name picks it and ${words.nothing}: the play cell plays it, and ${words.Do}, Return or a double-click on the name puts the effect into the chain on it.`,
@@ -1445,11 +1446,10 @@ function AddEffect({
                           }
                         />
                       )}
-                      <p className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-                        {/* Beside the play cell the word is no wider than itself, so the line after it is whole ("twice to swap"). */}
-                        <span className={`${canPreview ? 'w-8' : 'w-11'} shrink-0 text-al-muted`}>Presets</span>
-                        <span className="shrink-0 font-mono text-al-text">{cursor.presets.length}</span>
-                        <span className="min-w-0 truncate text-al-dim" data-testid="pick-preset-picked">
+                      <p className="al-pick__play-line">
+                                                <span className="al-pick__word">Presets</span>
+                        <span className="al-pick__tally">{cursor.presets.length}</span>
+                        <span className="al-pick__aside" data-testid="pick-preset-picked">
                           {preset !== null
                             ? `${preset} picked, not ${words.done} yet`
                             : `press one to pick it, twice to ${target ? 'swap' : 'add'}`}
@@ -1457,7 +1457,7 @@ function AddEffect({
                       </p>
                     </div>
                     <ul
-                      className="flex min-h-0 flex-wrap content-start gap-[3px] overflow-y-auto px-1.5 py-[3px]"
+                      className="al-pick__tags"
                       aria-label={`Presets of ${cursor.name}`}
                       data-testid="pick-presets"
                       {...infoProps(
@@ -1488,7 +1488,7 @@ function AddEffect({
                                   : `${name}${yours ? ', a preset you saved' : ''}: click to pick it and hear it first, double-click to ${target ? 'swap in' : 'add'} ${cursor.name} on it at once`
                               }
                               // A name of your own can be longer than the panel is wide: it is cut short there, and whole in the title.
-                              className="al-tag max-w-full min-w-0"
+                              className="al-tag"
                               data-yours={yours || undefined}
                               data-testid={`pick-preset-${presetSlug(name)}`}
                               {...infoProps(
@@ -1508,7 +1508,7 @@ function AddEffect({
                 )}
               </>
             )}
-            <div className="mt-auto flex shrink-0 flex-col">
+            <div className="al-pick__does">
               <ActionCell
                 onClick={() => cursor && pick(cursor, false)}
                 disabled={!cursor}
@@ -1536,7 +1536,7 @@ function AddEffect({
               </ActionCell>
               {!target && (
               <p
-                className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim @max-[479px]:hidden"
+                className="al-pick__hint"
                 {...infoProps(
                   'Add and keep open',
                   infoText(

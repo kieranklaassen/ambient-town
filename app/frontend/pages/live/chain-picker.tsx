@@ -264,7 +264,7 @@ interface AddModesProps {
 export function AddModes({ mode, onChange, channelLabel, testId }: AddModesProps) {
   return (
     <div
-      className="flex shrink-0 border-b border-al-border bg-al-sunken px-1.5 py-[3px]"
+      className="al-pick__modes"
       data-testid={`${testId}-modes`}
       {...infoProps(
         'Effect or chain',
@@ -309,7 +309,7 @@ export function AddModes({ mode, onChange, channelLabel, testId }: AddModesProps
   )
 }
 
-const PANEL = { width: 560, height: 360 } as const
+const PANEL = { width: 640, height: 478 } as const
 
 /** How many rows the list draws at first, and how many more each time its end nears: there are thousands of chains. */
 const ROWS_AT_FIRST = 120
@@ -347,7 +347,7 @@ function contextInfo(id: ChainContext, on: boolean, counted: boolean): string {
     case 'recent':
       return `Narrows the list to the chains added from here or loaded from the Chains list lately, as this browser remembers them.${number}${back}`
     case 'starred':
-      return `Narrows the list to the chains whose star is on. The star at the start of a row sets it, here and in the Chains list, and this browser remembers it.${number}${back}`
+      return `Narrows the list to the chains whose star is on. The star at the end of a row sets it, here and in the Chains list, and this browser remembers it.${number}${back}`
   }
 }
 
@@ -584,6 +584,7 @@ export function ChainPanel({
               : `The chains are listed by group. Click to put what suits ${channelLabel} first.`
           }
           testId={`${testId}-for`}
+          className="al-pick-chip--switch"
           info={infoProps(
             `For ${channelLabel}`,
             forChannel
@@ -631,14 +632,14 @@ export function ChainPanel({
           )
         })}
       </ChipRow>
-      <div className="flex min-h-0 flex-1 @max-[479px]:flex-col">
+      <div className="al-pick__body">
         <div
           ref={listRef}
           id={`${panelId}-list`}
           role="listbox"
           aria-label="Chains"
           // On a panel too narrow for both, the list has the width, and the detail is its name and its action under the list.
-          className="al-pick__list w-[320px] shrink-0 border-r border-al-border @max-[479px]:w-auto @max-[479px]:flex-1 @max-[479px]:shrink @max-[479px]:border-r-0"
+          className="al-pick__list al-pick__list--beside"
           data-testid="pick-chain-list"
           // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
           tabIndex={-1}
@@ -689,16 +690,10 @@ export function ChainPanel({
                         ),
                       )}
                     >
-                      <StarCell
-                        on={starred.has(key)}
-                        onToggle={() => prefs.toggleStar(key)}
-                        name={row.patch.name}
-                        testId={`pick-chain-star-${row.patch.id}`}
-                      />
-                      <span className="min-w-0 flex-1 truncate px-1.5 text-al-text">
+                      <span className="al-pick__name">
                         <Highlight text={row.patch.name} query={query} />
                       </span>
-                      <span className="shrink-0 pr-1.5 text-[9px] text-al-dim">
+                      <span className="al-pick__beside">
                         {step !== undefined && (
                           <span
                             data-testid={`pick-chain-found-${row.patch.id}`}
@@ -713,6 +708,12 @@ export function ChainPanel({
                         )}
                         {row.kindLabel}
                       </span>
+                      <StarCell
+                        on={starred.has(key)}
+                        onToggle={() => prefs.toggleStar(key)}
+                        name={row.patch.name}
+                        testId={`pick-chain-star-${row.patch.id}`}
+                      />
                     </div>
                   )
                 })}
@@ -726,7 +727,7 @@ export function ChainPanel({
               tabIndex={-1}
               onClick={() => setMore(drawn)}
               title="Draws the next rows; scrolling toward here does the same"
-              className="flex h-5 w-full shrink-0 items-center justify-between gap-1.5 border-b border-al-line pl-[26px] pr-1.5 text-left text-[10px] text-al-dim hover:bg-al-raised hover:text-al-text"
+              className="al-pick__rest"
               data-testid="pick-chain-rest"
               {...infoProps(
                 'More rows',
@@ -734,13 +735,13 @@ export function ChainPanel({
               )}
             >
               <span className="min-w-0 truncate">{flat.length - drawn} more below</span>
-              <span className="shrink-0 text-al-muted">show more</span>
+              <span className="shrink-0">Show more</span>
             </button>
           )}
           {flat.length === 0 && (
             <p
               // A long word typed with no space breaks inside the list: the list never scrolls sideways for it.
-              className="p-1.5 text-[10px] leading-4 text-al-dim [overflow-wrap:anywhere]"
+              className="al-pick__line"
               data-testid="pick-chain-empty"
               {...infoProps(
                 'Nothing to list',
@@ -749,7 +750,7 @@ export function ChainPanel({
                     ? 'No chain that the chips leave has what is typed. All, and a second press on a group that is on, put every chain back in the search.'
                     : 'No chain has every typed word in its name, its group, its effects or its pack. Fewer letters find more.'
                   : context === 'starred'
-                    ? 'Starred lists the chains whose star is on, and none is. The star at the start of a row puts the chain here. Stars are remembered in this browser.'
+                    ? 'Starred lists the chains whose star is on, and none is. The star at the end of a row puts the chain here. Stars are remembered in this browser.'
                     : context === 'recent'
                       ? 'Recent lists the chains added from here or loaded from the Chains list lately, and none was. Recent picks are remembered in this browser.'
                       : 'The chips that are on leave no chain to list. All, and a second press on a group that is on, bring the others back.',
@@ -758,7 +759,7 @@ export function ChainPanel({
               {query.trim()
                 ? `No chain answers “${query.trim()}”${context !== 'all' || kind ? ' under these chips' : ''}.`
                 : context === 'starred'
-                  ? 'Nothing starred yet. The star at the left of a row keeps it here.'
+                  ? 'Nothing starred yet. The star at the end of a row keeps it here.'
                   : context === 'recent'
                     ? 'Nothing added yet. What you add from here shows under Recent.'
                     : 'No chains here.'}
@@ -766,7 +767,7 @@ export function ChainPanel({
           )}
           {waiting && (
             <p
-              className="py-1 pl-[26px] pr-1.5 text-[9px] leading-3 text-al-dim"
+              className="al-pick__line"
               data-testid="pick-chain-packs"
               {...infoProps(
                 'Chains of the packs',
@@ -781,7 +782,7 @@ export function ChainPanel({
         </div>
         <div
           // Under the list on a narrow panel: the picked chain's name and the cell that adds it, which a finger has no return key for.
-          className="flex min-w-0 flex-1 flex-col overflow-hidden @max-[479px]:flex-none @max-[479px]:border-t @max-[479px]:border-al-border @max-[479px]:[&>:not(:first-child):not(:last-child)]:hidden"
+          className="al-pick__detail"
           data-testid="pick-chain-detail"
           {...infoProps(
             'About the chain',
@@ -793,7 +794,7 @@ export function ChainPanel({
           {cursor && (
             <>
               <div
-                className="flex h-5 shrink-0 items-center justify-between border-b border-al-border bg-al-panel pl-1.5 text-[11px] text-al-text"
+                className="al-pick__title"
                 data-testid="pick-chain-detail-head"
               >
                 <span
@@ -810,11 +811,10 @@ export function ChainPanel({
                   onToggle={() => prefs.toggleStar(chainKey(cursor.patch.id))}
                   name={cursor.patch.name}
                   testId="pick-chain-detail-star"
-                  className="border-r-0"
                 />
               </div>
               <p
-                className="flex h-5 shrink-0 items-center truncate border-b border-al-line px-1.5 text-[10px] text-al-muted"
+                className="al-pick__kind"
                 data-testid="pick-chain-from"
                 {...infoProps(
                   'Group',
@@ -829,7 +829,7 @@ export function ChainPanel({
               </p>
               {cursor.patch.description && (
                 <p
-                  className="shrink-0 border-b border-al-line px-1.5 py-1 text-[10px] leading-4 text-al-muted"
+                  className="al-pick__says"
                   title={cursor.patch.description}
                   {...infoProps(
                     'What it does',
@@ -840,7 +840,7 @@ export function ChainPanel({
                 </p>
               )}
               <div
-                className="flex h-5 shrink-0 items-stretch border-b border-al-line text-[10px]"
+                className="al-pick__play"
                 {...infoProps(
                   'Effects',
                   `How many effects ${cursor.patch.name} is made of. They are named under this line, in the order the sound passes them. The play cell plays the chain without adding it.`,
@@ -866,14 +866,14 @@ export function ChainPanel({
                     }
                   />
                 )}
-                <p className="flex min-w-0 flex-1 items-center gap-2 px-1.5">
-                  <span className={`${canPreview ? 'w-8' : 'w-11'} shrink-0 text-al-muted`}>Effects</span>
-                  <span className="shrink-0 font-mono text-al-text">{cursor.steps.length}</span>
-                  <span className="min-w-0 truncate text-al-dim">in the order the sound passes them</span>
+                <p className="al-pick__play-line">
+                  <span className="al-pick__word">Effects</span>
+                  <span className="al-pick__tally">{cursor.steps.length}</span>
+                  <span className="al-pick__aside">in the order the sound passes them</span>
                 </p>
               </div>
               <div
-                className="flex min-h-0 shrink flex-wrap content-start items-center gap-y-[3px] overflow-y-auto px-1.5 py-[3px]"
+                className="al-pick__steps"
                 data-testid="pick-chain-steps"
                 {...infoProps(
                   'Effects in order',
@@ -887,10 +887,10 @@ export function ChainPanel({
                 {cursor.steps.map((step, index) => {
                   const leftOut = index >= adds
                   return (
-                    <span key={index} className="flex h-[15px] max-w-full min-w-0 items-center">
-                      {index > 0 && <span aria-hidden="true" className="al-arrow al-arrow--tight text-al-accent" />}
+                    <span key={index} className="flex max-w-full min-w-0 items-center">
+                      {index > 0 && <span aria-hidden="true" className="al-arrow al-arrow--tight" />}
                       <span
-                        className={`al-step ${leftOut ? 'line-through opacity-50' : ''}`}
+                        className="al-step"
                         data-left-out={leftOut || undefined}
                         title={leftOut ? `${step}: left out, the Master keeps its own limiter` : step}
                       >
@@ -902,10 +902,10 @@ export function ChainPanel({
               </div>
             </>
           )}
-          <div className="mt-auto flex shrink-0 flex-col">
+          <div className="al-pick__does">
             {cursor && (
               <p
-                className="border-t border-al-line px-1.5 py-[3px] text-[9px] leading-[13px] text-al-dim @max-[479px]:hidden"
+                className="al-pick__fine"
                 data-testid="pick-chain-says"
                 {...infoProps(
                   'What adding does',
@@ -937,7 +937,7 @@ export function ChainPanel({
               {action}
             </ActionCell>
             <p
-              className="flex h-5 items-center gap-[5px] px-1.5 text-[9px] text-al-dim @max-[479px]:hidden"
+              className="al-pick__hint"
               {...infoProps(
                 'Add and keep open',
                 infoText(

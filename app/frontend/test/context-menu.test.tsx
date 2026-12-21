@@ -18,9 +18,12 @@ import ContextMenu, {
   MENU_WIDTH,
   MenuCell,
   MenuCells,
+  MenuChoice,
+  MenuGroup,
   MenuItem,
   MenuNote,
   MenuSection,
+  leaveMenuPartsOpen,
   menuPlace,
   type MenuAt,
 } from '@/pages/live/context-menu'
@@ -173,16 +176,16 @@ describe('menuPlace', () => {
   const window = { width: 1000, height: 800 }
 
   it('puts the menu\'s corner at the pointer where all of it has room there', () => {
-    expect(MENU_WIDTH).toBe(240)
+    expect(MENU_WIDTH).toBe(280)
     expect(menuPlace({ x: 100, y: 50 }, size, window)).toEqual({ left: 100, top: 50 })
     // The last place it still fits: 4 px short of the right and bottom edges.
-    expect(menuPlace({ x: 756, y: 676 }, size, window)).toEqual({ left: 756, top: 676 })
+    expect(menuPlace({ x: 716, y: 676 }, size, window)).toEqual({ left: 716, top: 676 })
   })
 
   it('moves it left and up by what would hang out of the window, each way on its own', () => {
-    expect(menuPlace({ x: 900, y: 50 }, size, window)).toEqual({ left: 756, top: 50 })
+    expect(menuPlace({ x: 900, y: 50 }, size, window)).toEqual({ left: 716, top: 50 })
     expect(menuPlace({ x: 100, y: 750 }, size, window)).toEqual({ left: 100, top: 676 })
-    expect(menuPlace({ x: 990, y: 790 }, size, window)).toEqual({ left: 756, top: 676 })
+    expect(menuPlace({ x: 990, y: 790 }, size, window)).toEqual({ left: 716, top: 676 })
     // A taller menu is moved further up from the same place.
     expect(menuPlace({ x: 100, y: 750 }, { width: MENU_WIDTH, height: 300 }, window)).toEqual({ left: 100, top: 496 })
   })
@@ -202,7 +205,7 @@ describe('menuPlace', () => {
         expect(left + size.width, `${x},${y}`).toBeLessThanOrEqual(window.width - 4)
         expect(top + size.height, `${x},${y}`).toBeLessThanOrEqual(window.height - 4)
         // And it is moved no further than it has to be.
-        expect(left, `${x},${y}`).toBe(Math.max(4, Math.min(x, 756)))
+        expect(left, `${x},${y}`).toBe(Math.max(4, Math.min(x, 716)))
         expect(top, `${x},${y}`).toBe(Math.max(4, Math.min(y, 676)))
       }
     }
@@ -262,7 +265,7 @@ describe('ContextMenu, where it is put', () => {
   it('is moved whole into the window when it is asked for near the bottom right corner', () => {
     sized(120)
     setup({ at: { x: 980, y: 790 } })
-    expect({ left: menu().style.left, top: menu().style.top }).toEqual({ left: '756px', top: '676px' })
+    expect({ left: menu().style.left, top: menu().style.top }).toEqual({ left: '716px', top: '676px' })
     expect(menu().style.visibility).toBe('visible')
   })
 
@@ -270,7 +273,7 @@ describe('ContextMenu, where it is put', () => {
     sized(120)
     const calls: Calls = { log: [], onClose: vi.fn() }
     const view = render(<Page calls={calls} themed at={{ x: 980, y: 790 }} initiallyOpen />)
-    expect(menu().style.left).toBe('756px')
+    expect(menu().style.left).toBe('716px')
     view.rerender(<Page calls={calls} themed at={{ x: 300, y: 200 }} initiallyOpen />)
     expect({ left: menu().style.left, top: menu().style.top }).toEqual({ left: '300px', top: '200px' })
   })
@@ -859,16 +862,16 @@ describe('MenuCell', () => {
     setup()
     const checked = (id: string) => screen.getByTestId(id).getAttribute('aria-checked')
     expect(checked('cell-two')).toBe('true')
-    expect(screen.getByTestId('cell-two').className).toContain('al-cell--on')
+    expect(screen.getByTestId('cell-two').className).toContain('al-menu__cell--on')
     for (const id of ['cell-one', 'cell-three']) {
       expect(checked(id), id).toBe('false')
-      expect(screen.getByTestId(id).className, id).not.toContain('al-cell--on')
+      expect(screen.getByTestId(id).className, id).not.toContain('al-menu__cell--on')
       expect(screen.getByTestId(id).getAttribute('role'), id).toBe('menuitemradio')
     }
     // A cell that does a thing is no choice: it is not said to be chosen or not.
     expect(checked('cell-done')).toBeNull()
     expect(screen.getByTestId('cell-done').getAttribute('role')).toBe('menuitem')
-    expect(screen.getByTestId('cell-done').className).not.toContain('al-cell--on')
+    expect(screen.getByTestId('cell-done').className).not.toContain('al-menu__cell--on')
     expect(screen.getByTestId('cell-one').textContent).toBe('1')
   })
 
@@ -919,5 +922,68 @@ describe('MenuSection, MenuCells and MenuNote', () => {
     expect(screen.getByTestId('section').firstElementChild?.textContent).toBe('Chords')
     expect([...screen.getByTestId('cells').children].map((part) => part.textContent)).toEqual(['1'])
     expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('MenuSection that folds, MenuGroup and MenuChoice', () => {
+  beforeEach(() => leaveMenuPartsOpen([]))
+  const SAYS_FOLD = { title: 'Chords', text: 'Opens and shuts the chords.' }
+  const folded = (picked: (name: string) => void = () => {}) => (
+    <>
+      <MenuGroup>
+        <MenuItem label="Again" info={SAYS} onPick={() => {}} testId="item-again" />
+      </MenuGroup>
+      <MenuGroup ends>
+        <MenuSection title="Chords" aside="Dm F" fold={{ id: 'a part', info: SAYS_FOLD }} testId="section">
+          <MenuChoice label="Rising" on info={{ title: 'Rising', text: 'From the lowest note up.' }} onPick={() => picked('rising')} testId="choice-rising" />
+          <MenuChoice label="Falling" on={false} info={{ title: 'Falling', text: 'From the highest note down.' }} onPick={() => picked('falling')} testId="choice-falling" />
+        </MenuSection>
+      </MenuGroup>
+    </>
+  )
+
+  it('is one row until it is pressed, which leaves the menu open and shows what it holds', () => {
+    const { calls } = setup({ children: folded() })
+    const row = screen.getByTestId('section-fold')
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    expect(row.textContent).toBe('ChordsDm F')
+    expect(screen.queryByTestId('choice-rising')).toBeNull()
+    expect(infoOf('section-fold')).toEqual(SAYS_FOLD)
+    expect(undescribedControls(document.body)).toEqual([])
+    fireEvent.click(row)
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByTestId('section').contains(screen.getByTestId('choice-rising'))).toBe(true)
+    expect(calls.log).toEqual([])
+    expect(isOpen()).toBe(true)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is walked past while it is shut, and into once it is open', () => {
+    setup({ children: folded() })
+    key('ArrowDown')
+    key('ArrowDown')
+    expect(focused()).toBe('section-fold')
+    key('ArrowDown')
+    expect(focused()).toBe('item-again')
+    key('ArrowUp')
+    fireEvent.click(document.activeElement!)
+    key('ArrowDown')
+    expect(focused()).toBe('choice-rising')
+  })
+
+  it('marks the one that is chosen, and leaves the menu open under a press', () => {
+    leaveMenuPartsOpen(['a part'])
+    const picked: string[] = []
+    const { calls } = setup({ children: folded((name) => picked.push(name)) })
+    const [rising, falling] = [screen.getByTestId('choice-rising'), screen.getByTestId('choice-falling')]
+    expect([rising, falling].map((each) => each.getAttribute('role'))).toEqual(['menuitemradio', 'menuitemradio'])
+    expect([rising, falling].map((each) => each.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    // To the eye the mark is what says so: the other row keeps its room, so the names stand in one line.
+    expect([rising, falling].map((each) => each.querySelectorAll('.al-menu__mark path').length)).toEqual([1, 0])
+    expect([rising, falling].map((each) => each.querySelectorAll('.al-menu__mark').length)).toEqual([1, 1])
+    fireEvent.click(falling)
+    expect(picked).toEqual(['falling'])
+    expect(calls.log).toEqual([])
+    expect(isOpen()).toBe(true)
   })
 })

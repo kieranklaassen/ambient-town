@@ -28,6 +28,7 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES } from '@/audio/passes'
+import { leaveMenuPartsOpen } from '@/pages/live/context-menu'
 import { shortcutLabel } from '@/pages/live/keymap'
 import { SOUND_UNREADABLE, type SoundTools } from '@/pages/live/sound-rows'
 import { switchedOffNote } from '@/pages/live/station-words'
@@ -49,6 +50,9 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 
 import { undescribedControls } from './info-coverage'
+
+// The menu's parts, as a person leaves them who has opened each of them once.
+beforeEach(() => leaveMenuPartsOpen(['chords', 'way', 'randomize', 'passes']))
 
 // The chords the library stops offering in a test while it still plays them: what a change to how it names the
 // chord a sound is on leaves a stroke saved before it. Empty outside the tests that say so.
@@ -270,33 +274,37 @@ describe('the sound these strokes are of', () => {
 })
 
 describe('StrokeMenu, the rows', () => {
-  // Again is the first row under Randomize, after the rows that are about the stroke as it lies.
-  // A piece read by BPM has Quantize among those; one read by time has the three it always had.
+  // What is told a stroke most often is first: how it sounds, then where it lies, then Delete.
+  // A piece read by BPM has Quantize among those; one read by time has no grid.
   const ROWS = [
     ['reverse', 'onReverse', 'Reverse', 'stroke.reverse'],
-    ['quantize', 'onQuantize', 'Quantize', 'stroke.quantize'],
     ['mute', 'onMute', 'Mute', 'stroke.mute'],
+    ['again', 'onAgain', 'Vary again', 'stroke.vary'],
+    ['quantize', 'onQuantize', 'Quantize', 'stroke.quantize'],
     ['delete', 'onDelete', 'Delete', 'stroke.delete'],
-    ['again', 'onAgain', 'Again', 'stroke.vary'],
   ] as const
   const ROWS_BY_TIME = ROWS.filter(([id]) => id !== 'quantize')
 
-  it('is the menu of that stroke, with reverse, mute, delete and again in that order, each with its key, and quantize among them in a piece read by BPM', () => {
+  it('is the menu of that stroke, with reverse, mute, again and delete in that order, each with its key, and quantize among them in a piece read by BPM', () => {
     for (const byTempo of [false, true]) {
       const shown = byTempo ? ROWS : ROWS_BY_TIME
       setup({ of: stroke({ name: 'Low hum' }), byTempo })
       expect(screen.getByRole('menu', { name: 'Stroke Low hum' })).toBe(screen.getByTestId('stroke-menu'))
-      // The rows, the steps of Vary, and then the cells of the chords that do a thing: every other cell is a choice.
+      // The rows, and then the four parts, each with the row that opens it and the cells in it that do a thing: every other cell is a choice.
       const rows = [...screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitem"]')]
       expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
         ...shown.map(([id]) => `stroke-menu-${id}`),
-        ...VARY_KINDS.flatMap((kind) => [`stroke-menu-randomize-${kind}-less`, `stroke-menu-randomize-${kind}-more`]),
+        'stroke-menu-chords-fold',
         'stroke-menu-turn-add',
         'stroke-menu-turn-remove',
         'stroke-menu-chords-random',
         'stroke-menu-chords-reset',
+        'stroke-menu-way-fold',
         // The sound holds a note or two, and is lent a chord: it has ways to go through.
         'stroke-menu-way-another',
+        'stroke-menu-randomize-fold',
+        ...VARY_KINDS.flatMap((kind) => [`stroke-menu-randomize-${kind}-less`, `stroke-menu-randomize-${kind}-more`]),
+        'stroke-menu-passes-fold',
       ])
       for (const choice of screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitemradio"]')) {
         expect(['true', 'false']).toContain(choice.getAttribute('aria-checked'))
@@ -393,18 +401,95 @@ describe('StrokeMenu, the rows', () => {
   })
 })
 
+describe('StrokeMenu, the parts that open', () => {
+  const PARTS = ['chords', 'way', 'randomize', 'passes'] as const
+  /** The menu as it is asked for with a pointer, at a place on the stroke. */
+  const openAt = (props: Partial<Parameters<typeof StrokeMenu>[0]> = {}) =>
+    render(
+      <div data-lm-theme="graphite">
+        <StrokeMenu
+          at={{ x: 100, y: 50 }}
+          stroke={stroke()}
+          shift={0}
+          seed={0}
+          pass={0}
+          splitHere
+          way={{ ...wayShown(stroke(), { seed: 0 }), asksEnded: 0 }}
+          onWay={() => {}}
+          onHearPass={() => {}}
+          onStay={() => {}}
+          onAgain={() => {}}
+          vary={VARY}
+          onVary={() => {}}
+          onChance={() => {}}
+          onReverse={() => {}}
+          onQuantize={() => {}}
+          onMute={() => {}}
+          onDelete={() => {}}
+          onChords={() => {}}
+          onRandom={() => undefined}
+          onClose={() => {}}
+          {...props}
+        />
+      </div>,
+    )
+  const open = (part: string) => cell(`${part}-fold`).getAttribute('aria-expanded') === 'true'
+  beforeEach(() => leaveMenuPartsOpen([]))
+
+  it('are each one row that says how the part stands, until one is pressed', () => {
+    openAt()
+    expect(PARTS.map(open)).toEqual([false, false, false, false])
+    expect(PARTS.map((part) => screen.getByTestId(`stroke-menu-${part}-aside`).textContent)).toEqual([named(0), 'none', 'sounds every pass', 'all the same'])
+    // Shut, a part has nothing in the page: neither the arrow keys nor a screen reader comes to what is in it.
+    expect(screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitemradio"]')).toHaveLength(0)
+    expect(undescribedControls(document.body)).toEqual([])
+    press('randomize-fold')
+    expect(PARTS.map(open)).toEqual([false, false, true, false])
+    expect(has('randomize-speed-more')).toBe(true)
+    expect(isOpen()).toBe(true)
+    expect(undescribedControls(document.body)).toEqual([])
+    press('randomize-fold')
+    expect(has('randomize-speed-more')).toBe(false)
+  })
+
+  it('open as they were left the next time a menu is asked for', () => {
+    openAt()
+    press('way-fold')
+    press('passes-fold')
+    cleanup()
+    openAt()
+    expect(PARTS.map(open)).toEqual([false, true, false, true])
+    press('way-fold')
+    cleanup()
+    openAt()
+    expect(PARTS.map(open)).toEqual([false, false, false, true])
+  })
+
+  it('have the one open that the menu was asked for, and leave it as it was the next time', () => {
+    // Chords on the stroke's row, and the command: neither has a place on the stroke.
+    openAt({ splitHere: false })
+    expect(PARTS.map(open)).toEqual([true, false, false, false])
+    cleanup()
+    openAt({ splitHere: false, startsOnWay: true })
+    expect(PARTS.map(open)).toEqual([false, true, false, false])
+    expect(document.activeElement).toBe(cell('way-none'))
+    cleanup()
+    openAt()
+    expect(PARTS.map(open)).toEqual([false, false, false, false])
+  })
+})
+
 describe('StrokeMenu, Sound', () => {
   const tools = (held?: string) => ({ onClean: vi.fn(), onPull: vi.fn(), held })
 
-  it('has Clean audio and Pull instrument for the stroke\'s sound, under its name, after the rows about the stroke', () => {
+  it('has Clean audio and Pull instrument for the stroke\'s sound, under its name, at the foot of the menu', () => {
     setup({ sound: tools() })
     const section = screen.getByTestId('stroke-menu-sound')
     expect(section.getAttribute('aria-label')).toBe('Sound')
     expect(screen.getByTestId('stroke-menu-sound-aside').textContent).toBe(pad.name)
     expect([...section.querySelectorAll('button')].map((row) => row.textContent)).toEqual(['Clean audio', 'Pull instrument'])
     const order = [...screen.getByTestId('stroke-menu').querySelectorAll('[data-testid]')].map((each) => each.getAttribute('data-testid'))
-    expect(order.indexOf('stroke-menu-delete')).toBeLessThan(order.indexOf('stroke-menu-sound'))
-    expect(order.indexOf('stroke-menu-sound')).toBeLessThan(order.indexOf('stroke-menu-randomize'))
+    expect(order.slice(order.indexOf('stroke-menu-sound'))).toEqual(['stroke-menu-sound', 'stroke-menu-sound-aside', 'stroke-menu-clean', 'stroke-menu-pull'])
     expect(infoOf('clean')).toMatchObject({ title: 'Clean', text: expect.stringContaining('Opens the sound of this stroke in a window with its sudden loud parts ringed') })
     expect(infoOf('clean')?.text).toContain('The stroke and its sound stay as they are.')
     expect(infoOf('pull')).toMatchObject({ title: 'Pull instrument', text: expect.stringContaining('every note and hit in it marked and named') })
@@ -445,14 +530,16 @@ describe('StrokeMenu, Sound', () => {
 describe('StrokeMenu, Randomize', () => {
   const amount = (kind: string) => screen.getByTestId(`stroke-menu-randomize-${kind}-amount`).textContent
 
-  it('stands between the three rows and the chords, with Again, the four amounts of Vary and how often the stroke sounds', () => {
+  it('stands between the way and the passes, with the four amounts of Vary and how often the stroke sounds, which its row says too', () => {
     setup()
     const section = screen.getByTestId('stroke-menu-randomize')
     expect(section.getAttribute('aria-label')).toBe('Randomize')
     const order = [...screen.getByTestId('stroke-menu').querySelectorAll('[data-testid]')].map((each) => each.getAttribute('data-testid'))
-    expect(order.indexOf('stroke-menu-delete')).toBeLessThan(order.indexOf('stroke-menu-randomize'))
-    expect(order.indexOf('stroke-menu-randomize')).toBeLessThan(order.indexOf('stroke-menu-chords'))
-    expect(section.contains(cell('again'))).toBe(true)
+    expect(order.indexOf('stroke-menu-way')).toBeLessThan(order.indexOf('stroke-menu-randomize'))
+    expect(order.indexOf('stroke-menu-randomize')).toBeLessThan(order.indexOf('stroke-menu-passes'))
+    // Again does its one thing in one press: it is a row among the first, and not inside a part that may be shut.
+    expect(section.contains(cell('again'))).toBe(false)
+    expect(screen.getByTestId('stroke-menu-randomize-aside').textContent).toBe('sounds every pass')
     expect(VARY_KINDS.map(amount)).toEqual(VARY_KINDS.map((kind) => String(VARY[kind])))
     expect(section.contains(screen.getByTestId('stroke-menu-randomize-chance'))).toBe(true)
     expect(undescribedControls(document.body)).toEqual([])
@@ -520,12 +607,10 @@ describe('StrokeMenu, Randomize', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('is Again alone on a small screen, whose bar has the amounts and how often the stroke sounds', () => {
+  it('is left out on a small screen, whose bar has the amounts and how often the stroke sounds, and Again stays', () => {
     const { spies } = setup({ brief: true })
-    const section = screen.getByTestId('stroke-menu-randomize')
-    expect([...section.querySelectorAll('button')].map((each) => each.dataset.testid)).toEqual(['stroke-menu-again'])
-    // The chords come right under it, as near the top as they were.
-    expect(section.nextElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
+    expect(has('randomize')).toBe(false)
+    expect(cells('randomize')).toEqual([])
     press('again')
     expect(spies.onAgain).toHaveBeenCalledTimes(1)
   })
@@ -1258,9 +1343,8 @@ describe('StrokeMenu, a stroke whose sound has no chords', () => {
     expect(everies()).toEqual([])
     expect(has('chords-random')).toBe(false)
     expect(has('chords-reset')).toBe(false)
-    expect(aside()).toBeNull()
-    // The heading stays, so the menu says where chords would be.
-    expect(screen.getByTestId('stroke-menu-chords').firstElementChild?.textContent).toBe('Chords')
+    // The part stays, so the menu says where chords would be, and its row says there are none.
+    expect(screen.getByTestId('stroke-menu-chords').firstElementChild?.textContent).toBe('Chordsnone')
     expect(undescribedControls(document.body)).toEqual([])
     // What is not about chords is the stroke's all the same.
     press('mute')
@@ -1273,7 +1357,7 @@ describe('StrokeMenu, a stroke whose sound has no chords', () => {
     expect(isFactorySampleId(42)).toBe(false)
     expect(screen.getByTestId('stroke-menu-chords-held').textContent).toContain('"Take 3" is audio')
     expect(offered()).toEqual([])
-    expect(aside()).toBeNull()
+    expect(aside()).toBe('none')
   })
 
   it('says why of a factory sound made of another sound\'s audio, and of one that has not arrived', () => {
@@ -1305,7 +1389,7 @@ describe('StrokeMenu, a stroke whose sound has no chords', () => {
     expect(offered()).toEqual([])
     expect(cells('turn')).toEqual([])
     expect(has('chords-random')).toBe(false)
-    expect(aside()).toBeNull()
+    expect(aside()).toBe('none')
     expect(undescribedControls(document.body)).toEqual([])
   })
 })

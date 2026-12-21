@@ -99,13 +99,13 @@ function samples(overrides: Partial<ComponentProps<typeof SampleBrowser>> = {}) 
 /** The heads that stay at the top of a list while its rows scroll under them. */
 const pinnedHeads = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>('[data-pinned-head]')]
 const here = dirname(fileURLToPath(import.meta.url))
-const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
 const look = readFileSync(join(here, '../pro/look/browser.css'), 'utf8')
+const over = readFileSync(join(here, '../pro/look/over.css'), 'utf8')
 
 describe('the head of a group, which stays at the top of its list', () => {
   it('has the stylesheet stop a row a head\u2019s height short of the top, in a list that holds a head', () => {
     // Room at the list's top, not a margin on each row: a browser brings a row to the top's edge whatever margin the row has.
-    expect(css).toMatch(/\.al-pick__list:has\(\[data-pinned-head\]\) \{\s*scroll-padding-block-start: 20px;/)
+    expect(over).toMatch(/\.al-pick__list:has\(\[data-pinned-head\]\) \{\s*scroll-padding-block-start: 26px;/)
     // The browser's heads are as high as its rows.
     expect(look).toMatch(/\.al-list:has\(\[data-pinned-head\]\) \{\s*scroll-padding-block-start: 24px;/)
     const head = /\.sg-grid \.al-group \{([^}]*)\}/.exec(look)?.[1]

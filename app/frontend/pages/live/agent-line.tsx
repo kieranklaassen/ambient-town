@@ -66,7 +66,7 @@ export default function AgentLine({ line, onStop, onUndo, onDismiss, onOpenAgent
         <button
           type="button"
           onClick={onStop}
-          className="al-cell px-1.5 text-al-accent"
+          className="al-cell al-agent-line__press"
           data-testid="agent-line-stop"
           {...infoProps(
             'Stop',
@@ -81,7 +81,7 @@ export default function AgentLine({ line, onStop, onUndo, onDismiss, onOpenAgent
             <button
               type="button"
               onClick={onUndo}
-              className="al-cell px-1.5 text-al-accent"
+              className="al-cell al-agent-line__press"
               data-testid="agent-line-undo"
               {...infoProps(
                 'Undo what the agent did',
@@ -95,14 +95,16 @@ export default function AgentLine({ line, onStop, onUndo, onDismiss, onOpenAgent
             type="button"
             onClick={onDismiss}
             aria-label="Let the agent’s line go"
-            className="al-cell w-5 text-al-muted"
+            className="al-cell al-agent-line__close"
             data-testid="agent-line-dismiss"
             {...infoProps(
               'Let it go',
               'Puts this line away. It also goes by itself when you next change the piece. What the agent did stays.',
             )}
           >
-            ×
+            <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round">
+              <path d="M2 2L8 8M8 2L2 8" />
+            </svg>
           </button>
         </>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { askWords } from './find-ask'
@@ -36,6 +36,24 @@ function rowKey(row: Row): string {
 
 /** How far Page Up and Page Down go: a little less than the rows that show, so one stays in sight. */
 const PAGE_ROWS = 10
+
+/** The letters a name was found by, a step heavier than the rest. Find looks from the start of a word, so they are marked only there. */
+function Found({ text, query }: { text: string; query: string }) {
+  const typed = query.toLowerCase().match(/[\p{L}\p{N}]+/gu)
+  if (!typed) return <>{text}</>
+  // Split by its words, and the words kept: every second part is one.
+  return text.split(/([\p{L}\p{N}]+)/u).map((part, index) => {
+    const word = part.toLowerCase()
+    const letters = index % 2 === 0 ? 0 : Math.max(0, ...typed.filter((start) => word.startsWith(start)).map((start) => start.length))
+    if (letters === 0) return <Fragment key={index}>{part}</Fragment>
+    return (
+      <Fragment key={index}>
+        <mark className="al-match">{part.slice(0, letters)}</mark>
+        {part.slice(letters)}
+      </Fragment>
+    )
+  })
+}
 
 /** The keys that walk the list while the typing stays in the field. */
 const WALKING_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'])
@@ -95,6 +113,8 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
   const at = Math.min(lit, rows.length - 1)
   const current: Row | undefined = rows[at]
   const askKeys = formatShortcutKeys(ASK_KEYS, isMac)
+  // With nothing typed the list is every command in its order, so each group has a head and its rows need not repeat it.
+  const grouped = query === ''
 
   // The typing starts here when it opens, and the focus goes back where it was when it closes.
   useEffect(() => {
@@ -129,7 +149,7 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
 
   // The lit row stays in view as the arrows move it.
   useLayoutEffect(() => {
-    listRef.current?.children[at]?.scrollIntoView?.({ block: 'nearest' })
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [at, rows])
 
   /** The words go to the agent and the list closes; its window stays as it is. */
@@ -268,13 +288,17 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
           'Find',
           infoText(
             ask
-              ? 'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done. With anything typed, Ask the agent hands the words to the agent.'
-              : 'Everything the app does, by name. A row with a group at its right is done by Enter. Any other row says where in the app the thing is done.',
+              ? 'Everything the app does, by name. A command is done by Enter. Any other row says where in the app the thing is done. With anything typed, Ask the agent hands the words to the agent.'
+              : 'Everything the app does, by name. A command is done by Enter. Any other row says where in the app the thing is done.',
             keyLine('overlay.palette'),
           ),
         )}
       >
         <div className="al-palette__in">
+          <svg className="al-palette__glass" viewBox="0 0 10 10" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round">
+            <circle cx="4.2" cy="4.2" r="2.9" />
+            <path d="M6.4 6.4L9 9" />
+          </svg>
           <input
             ref={fieldRef}
             type="text"
@@ -304,9 +328,9 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
               ),
             )}
           />
-          <kbd className="al-palette__k">Esc</kbd>
+          <kbd className="al-keycap">Esc</kbd>
         </div>
-        <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label="Found" className="al-palette__list">
+        <ul ref={listRef} id={`${id}-list`} role="listbox" aria-label="Found" data-grouped={grouped ? '' : undefined} className="al-palette__list">
           {rows.map((result, index) => {
             const on = index === at
             const row = {
@@ -363,13 +387,17 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                     'This is not done from the list. Its row says where in the app it is done: light the row to read that in full.',
                   )}
                 >
-                  <span className="al-palette__t">{place.action}</span>
+                  <span className="al-palette__t">
+                    <Found text={place.action} query={query} />
+                  </span>
                   <span className="al-palette__w">{placeWords(place.where, isMac)}</span>
                 </li>
               )
             }
             const { command } = result
-            return (
+            const before = rows[index - 1]
+            const heads = grouped && !(before?.kind === 'command' && before.command.group === command.group)
+            const line = (
               <li
                 key={`command-${command.id}`}
                 {...row}
@@ -387,10 +415,21 @@ function Palette({ onClose, commands, places, ask }: Omit<CommandPaletteProps, '
                   ),
                 )}
               >
-                <span className="al-palette__t">{command.title}</span>
+                <span className="al-palette__t">
+                  <Found text={command.title} query={query} />
+                </span>
                 <span className="al-palette__w">{command.group}</span>
                 {command.keys && <kbd className="al-palette__k">{formatShortcutKeys(command.keys, isMac)}</kbd>}
               </li>
+            )
+            if (!heads) return line
+            return (
+              <Fragment key={`command-${command.id}`}>
+                <li role="presentation" className="al-palette__head" data-testid="command-palette-head">
+                  {command.group}
+                </li>
+                {line}
+              </Fragment>
             )
           })}
         </ul>

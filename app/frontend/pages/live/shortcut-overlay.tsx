@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
-import { entryKeys, formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS, shortcutKeys } from './keymap'
+import { entryKeys, formatShortcutKeys, isMacPlatform, SHORTCUT_SECTIONS, shortcutKeys, type ShortcutHelpEntry } from './keymap'
+import { placeWords } from './palette'
 
 interface ShortcutOverlayProps {
   open: boolean
@@ -10,14 +12,91 @@ interface ShortcutOverlayProps {
   computerKeys?: boolean
 }
 
+/**
+ * A line of the sheet in two parts: what the key does, and what there is to
+ * know about it besides. The first ends where the first sentence or clause
+ * does. A condition it opens with ("With Select: …") is part of it, and what
+ * stands in brackets is not cut in two.
+ */
+export function lineParts(description: string): { does: string; more: string } {
+  const condition = /^(?:With|In) [^:.;]*: /.exec(description)?.[0].length ?? 0
+  let depth = 0
+  for (let at = condition; at < description.length - 1; at++) {
+    const char = description[at]
+    if (char === '(') depth++
+    else if (char === ')') depth--
+    else if (depth === 0 && '.;:'.includes(char) && description[at + 1] === ' ') {
+      const more = description.slice(at + 2)
+      return { does: description.slice(0, at), more: more[0].toUpperCase() + more.slice(1) }
+    }
+  }
+  return { does: description, more: '' }
+}
+
+/** What stands between two keys as the keymap writes them: held together, one or the other, from one to the other, and then. */
+const JOINS = /(\+(?=\S)| \/ | … |, (?=then |on ))/
+const KEY = /^(?:.|F\d+|Ctrl|Alt|Shift|Space|Home|End|Page (?:Up|Down)|Enter|Delete|Esc)$/
+
+/** The keys of a line, each as a cap. A gesture ("drag a marker") is written in words, and a key held with it is a cap still. */
+function Keys({ keys }: { keys: string }) {
+  // The letters that play notes are a row of the keyboard, named one after another.
+  const parts = /^\S(?: \S)+$/.test(keys) && !JOINS.test(keys) ? keys.split(/( )/) : keys.split(JOINS)
+  return parts.map((part, index) => {
+    if (index % 2 === 1) {
+      return (
+        <span key={index} className={part === '+' || part === ', ' ? 'al-sheet__held' : 'al-sheet__join'}>
+          {part}
+        </span>
+      )
+    }
+    return KEY.test(part) ? (
+      <span key={index} className="al-keycap">
+        {part}
+      </span>
+    ) : (
+      <span key={index} className="al-sheet__word">
+        {part}
+      </span>
+    )
+  })
+}
+
+/** Every key and gesture of the page, a line each, with the rest of what there is to say about them behind Details. */
 export default function ShortcutOverlay({ open, onClose, computerKeys = true }: ShortcutOverlayProps) {
+  const [details, setDetails] = useState(false)
   if (!open) return null
 
   const isMac = isMacPlatform()
 
+  const line = (entry: ShortcutHelpEntry) => {
+    // A letter the computer keyboard is playing as a note right now.
+    const asleep = entry.keysOff === true && computerKeys
+    // What is out of reach steps back, and the line that says why does not: it is the part to be read.
+    const off = entry.deferred || asleep ? 'al-sheet__off' : ''
+    const { does, more } = lineParts(placeWords(entry.description, isMac))
+    return (
+      <li key={`${entry.keys}-${entry.description}`} className="al-sheet__line" data-asleep={asleep ? '' : undefined}>
+        <div className="al-sheet__says">
+          <p className={off}>{does}</p>
+          {entry.keysOff && (asleep || details) && (
+            <p className="al-sheet__more">
+              With the computer keyboard off ({shortcutKeys('keyboard.toggle')}){asleep ? ': it is on, so this letter plays a note' : ''}
+            </p>
+          )}
+          {entry.deferred && entry.deferredReason ? <p className="al-sheet__more">{entry.deferredReason}</p> : null}
+          {details && more && <p className="al-sheet__more">{more}</p>}
+          {details && entry.own && <p className="al-sheet__more">The app&apos;s own key</p>}
+        </div>
+        <kbd className={`al-sheet__keys ${off}`}>
+          <Keys keys={formatShortcutKeys(entryKeys(entry, isMac), isMac)} />
+        </kbd>
+      </li>
+    )
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-al-chrome/70 sg-p-2"
+      className="al-sheet-page"
       role="presentation"
       data-testid="shortcut-overlay-backdrop"
       onMouseDown={(event) => {
@@ -33,7 +112,7 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
         aria-modal="true"
         aria-labelledby="shortcut-overlay-title"
         data-testid="shortcut-overlay"
-        className="flex max-h-[min(86dvh,44rem)] w-full max-w-md flex-col rounded-[1px] border border-al-border bg-al-panel shadow-none"
+        className="al-sheet"
         {...infoProps(
           'Keyboard shortcuts',
           infoText(
@@ -42,70 +121,46 @@ export default function ShortcutOverlay({ open, onClose, computerKeys = true }: 
           ),
         )}
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-al-border bg-al-raised px-sg-2 py-sg-1">
-          <h2
-            id="shortcut-overlay-title"
-            className="text-[10px] font-medium uppercase tracking-[0.14em] text-al-text"
+        <div className="al-sheet__head">
+          <h2 id="shortcut-overlay-title">Keyboard shortcuts</h2>
+          <button
+            type="button"
+            aria-pressed={details}
+            onClick={() => setDetails((on) => !on)}
+            className={`al-cell ${details ? 'al-cell--on' : ''}`}
+            data-testid="shortcut-overlay-details"
+            {...infoProps(
+              'Details',
+              details
+                ? 'Each line says all there is to know about its key. A press leaves only what it does.'
+                : 'Says under each line the rest of what there is to know about its key: what it does with a part selected, or with nothing.',
+            )}
           >
-            Keyboard shortcuts
-          </h2>
+            Details
+          </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[1px] border border-al-hairline bg-al-sunken px-2 py-0.5 text-[10px] uppercase tracking-wide text-al-muted"
+            aria-label="Close"
+            className="al-cell"
             data-testid="shortcut-overlay-close"
             {...infoProps(
               'Close',
               infoText('Closes the list of shortcuts. A press on the dimmed page around it does the same.', keyLine('overlay.dismiss')),
             )}
           >
-            Esc
+            Close <span className="al-keycap">Esc</span>
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="al-sheet__body">
           {SHORTCUT_SECTIONS.map((section) => (
             <section key={section.title} aria-label={section.title}>
-              <h3 className="border-b border-al-border bg-al-sunken px-sg-2 py-0.5 text-[10px] uppercase tracking-[0.14em] text-al-dim">
-                {section.title}
-              </h3>
-              <ul className="divide-y divide-al-border border-b border-al-border">
-                {section.entries.map((entry) => {
-                  // A letter the computer keyboard is playing as a note right now.
-                  const asleep = entry.keysOff === true && computerKeys
-                  // What is out of reach is faded, and the line that says why is not: it is the part to be read.
-                  const faded = entry.deferred || asleep ? 'opacity-55' : ''
-                  return (
-                    <li
-                      key={`${entry.keys}-${entry.description}`}
-                      className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-sg-2 py-sg-1"
-                      data-asleep={asleep ? '' : undefined}
-                    >
-                      {/* On a phone a key written out in words ("Drag the end of the brace on the ruler") left its line a few pixels to be read in: it goes under the line instead. */}
-                      <div className="min-w-0 flex-1 basis-[120px]">
-                        <p className={`text-xs text-al-text ${faded}`}>{entry.description}</p>
-                        {entry.keysOff && (
-                          <p className="text-[10px] text-al-dim">
-                            With the computer keyboard off ({shortcutKeys('keyboard.toggle')}){asleep ? ': it is on, so this letter plays a note' : ''}
-                          </p>
-                        )}
-                        {entry.own && <p className="text-[10px] text-al-dim">The app&apos;s own key</p>}
-                        {entry.deferred && entry.deferredReason ? (
-                          <p className="text-[10px] text-al-dim">{entry.deferredReason}</p>
-                        ) : null}
-                      </div>
-                      <kbd
-                        className={`ml-auto max-w-full shrink-0 rounded-[1px] border border-al-hairline bg-al-sunken px-1.5 py-0.5 font-mono text-[10px] text-al-control-value ${faded}`}
-                      >
-                        {formatShortcutKeys(entryKeys(entry, isMac), isMac)}
-                      </kbd>
-                    </li>
-                  )
-                })}
-              </ul>
+              <h3>{section.title}</h3>
+              <ul>{section.entries.map(line)}</ul>
             </section>
           ))}
         </div>
-        <p className="shrink-0 border-t border-al-border px-sg-2 py-sg-1 text-[10px] text-al-dim">
+        <p className="al-sheet__foot">
           The keys are the usual ones of music software wherever there is one. {formatShortcutKeys(shortcutKeys('overlay.shortcuts'), isMac)} opens this list again.
         </p>
       </div>

@@ -10,6 +10,7 @@ import { PICKER_PHONE_WIDTH } from './picker'
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../../entrypoints/application.css'), 'utf8')
 const look = readFileSync(join(here, '../../pro/look/browser.css'), 'utf8')
+const over = readFileSync(join(here, '../../pro/look/over.css'), 'utf8')
 /** What every rule of the browser's sheet for the drawer starts with. */
 const DRAWER = '.workstation-shell.sg-grid > .al-browser.al-drawer'
 
@@ -147,14 +148,13 @@ describe('the stylesheet, for a phone', () => {
     for (const selector of rules[0].split(',\n')) expect(selector.trim().startsWith(`${DRAWER}[${HELD_ATTR}] > `)).toBe(true)
   })
 
-  it('breaks a chip row too full into a second in a panel as narrow as a phone', () => {
-    const start = css.indexOf(`@container (max-width: ${PICKER_PHONE_WIDTH - 1}px) {\n  .al-pick [role='group']`)
-    expect(start).toBeGreaterThan(-1)
-    const rule = css.slice(start, css.indexOf('\n}\n', start))
-    expect(rule).toMatch(/:not\(\.al-pick-chips--kinds\):has\(\.al-pick-chip\)\s*\{[^}]*flex-wrap:\s*wrap/)
-    expect(rule).toMatch(/block-size:\s*auto/)
-    expect(rule).toMatch(/row-gap:\s*1px/)
-    // A row of one line is 19px of chips over its own 1px border, as it is written: a second adds a whole cell.
-    expect(rule).toMatch(/> \.al-pick-chip\s*\{\s*block-size:\s*19px/)
+  it('breaks a chip row too full into a second, so none of a picker\u2019s chips is cut by a panel as narrow as a phone', () => {
+    const chips = /\.al-pick__chips,\n[^\n]*\.al-pick-chips--kinds \{([^}]*)\}/.exec(over)?.[1]
+    expect(chips).toMatch(/flex-wrap:\s*wrap/)
+    // The rows of chips are as high as what is in them: a second one adds to the panel's head.
+    expect(chips).toMatch(/flex:\s*none/)
+    expect(chips).not.toMatch(/block-size|overflow/)
+    // What a phone's panel puts under its list is told by the same width as the component goes by.
+    expect(over).toContain(`@container (max-width: ${PICKER_PHONE_WIDTH - 1}px) {\n  .workstation-shell.sg-grid .al-pick__body`)
   })
 })

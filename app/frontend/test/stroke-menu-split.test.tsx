@@ -100,10 +100,10 @@ describe('Split in the menu of a stroke', () => {
     expect(info()?.text).toMatch(/^Cuts each of the 2 strokes selected that lies under the playhead\./)
   })
 
-  it('sits between Mute and Merge', () => {
+  it('heads the rows about where the stroke lies, after Mute and before Merge', () => {
     setup({ several: 2 })
     const rows = [...screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitem"]')].map((each) => each.getAttribute('data-testid'))
-    expect(rows.indexOf('stroke-menu-split')).toBe(rows.indexOf('stroke-menu-mute') + 1)
+    expect(rows.slice(0, rows.indexOf('stroke-menu-split'))).toEqual(['stroke-menu-reverse', 'stroke-menu-mute', 'stroke-menu-again'])
     expect(rows.indexOf('stroke-menu-split')).toBe(rows.indexOf('stroke-menu-merge') - 1)
   })
 

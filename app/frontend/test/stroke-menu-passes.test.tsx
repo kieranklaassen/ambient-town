@@ -14,9 +14,10 @@
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, isFactorySampleId, type FactorySample, type VaryAmounts } from '@/audio/factory-sounds'
+import { leaveMenuPartsOpen } from '@/pages/live/context-menu'
 import { chordChoices, chordNameOf } from '@/pages/live/stroke-chords'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { cellLabel, cellLine, passCells, stayRefusal, withStay } from '@/pages/live/stroke-passes'
@@ -24,6 +25,9 @@ import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
+
+// The menu's parts, as a person leaves them who has opened each of them once.
+beforeEach(() => leaveMenuPartsOpen(['chords', 'way', 'randomize', 'passes']))
 
 afterEach(cleanup)
 
@@ -147,14 +151,12 @@ describe('StrokeMenu, the passes of a stroke that takes chords in turn', () => {
     expect(lit('pass-stay')).toBe(false)
   })
 
-  it('stands under the chords and the way, at the foot of the menu, and every cell of it is a choice', () => {
+  it('stands under what it comes from, at the foot of the menu, and every cell of it is a choice', () => {
     setup()
     const section = screen.getByTestId('stroke-menu-passes')
-    // The way is what the chords are, a thing the stroke moves by: it stands between them and the passes they come to.
-    expect(section.previousElementSibling).toBe(screen.getByTestId('stroke-menu-way'))
-    expect(section.previousElementSibling?.previousElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
-    expect(section.nextElementSibling).toBeNull()
-    expect([...section.querySelectorAll('button')].map((each) => each.getAttribute('role'))).toEqual(Array.from({ length: 5 }, () => 'menuitemradio'))
+    // The chords, the way and what is left to chance are what a stroke moves by: the passes they come to are under them.
+    expect([...section.parentElement!.children].map((each) => (each as HTMLElement).dataset.testid)).toEqual(['stroke-menu-chords', 'stroke-menu-way', 'stroke-menu-randomize', 'stroke-menu-passes'])
+    expect([...section.querySelectorAll('button')].map((each) => each.getAttribute('role'))).toEqual(['menuitem', ...Array.from({ length: 5 }, () => 'menuitemradio')])
     expect([...screen.getByTestId('stroke-menu-pass-actions').querySelectorAll('button')].map((each) => each.dataset.testid)).toEqual(['stroke-menu-pass-stay'])
   })
 
@@ -301,7 +303,7 @@ describe('StrokeMenu, the passes of a stroke that plays the same on every pass',
     expect(why).toBe('"Rain" plays the same on every pass: it has no pass to stay on.')
     expect(labels()).toEqual(['every pass'])
     expect(picked()).toEqual(['pass-1'])
-    expect(aside()).toBeNull()
+    expect(aside()).toBe('all the same')
     expect(infoOf('pass-1')).toEqual({ title: 'Every pass', text: 'On every pass the stroke plays the same. A press plays it once beside the piece, at the preview volume.' })
     expect(cell('pass-stay').disabled).toBe(true)
     expect(cell('pass-stay').title).toBe(why)
@@ -320,7 +322,7 @@ describe('StrokeMenu, the passes of a stroke that plays the same on every pass',
     setup({ of: stroke(), pass: 4 })
     expect(labels()).toEqual(['every pass'])
     expect(passes().map((each) => each.dataset.testid)).toEqual(['stroke-menu-pass-5'])
-    expect(aside()).toBeNull()
+    expect(aside()).toBe('all the same')
     expect(cell('pass-stay').disabled).toBe(true)
   })
 })
