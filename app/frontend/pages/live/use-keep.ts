@@ -31,7 +31,7 @@ export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
   played: 'Played',
   keys: 'Keys',
   input: 'Input',
-  strokes: 'Strokes',
+  strokes: 'Sounds',
   mix: 'Mix',
 }
 
@@ -40,7 +40,7 @@ export const KEEP_SOURCE_ROWS: Record<KeepSource, string> = {
   played: 'what I played',
   keys: 'the keys',
   input: 'the mic',
-  strokes: 'the strokes',
+  strokes: 'the sounds',
   mix: 'the mix',
 }
 
@@ -58,7 +58,7 @@ export const KEEP_SOURCE_SAID: Record<KeepSource, string> = {
   played: 'your playing',
   keys: 'Keys',
   input: 'Input',
-  strokes: 'Strokes',
+  strokes: 'Sounds',
   mix: 'Mix',
 }
 
@@ -666,7 +666,7 @@ export function useKeep(options: UseKeepOptions) {
               ? how.nothing(window)
               : kept === 'played'
                 ? `Nothing was played in the last ${window} seconds.`
-                : `Nothing sounded on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
+                : `Nothing was heard on ${KEEP_SOURCE_LABELS[kept]} in the last ${window} seconds.`,
         )
       }
       const { takeIds, takesReady, ensureSound, onTake, pickBrush } = optionsRef.current

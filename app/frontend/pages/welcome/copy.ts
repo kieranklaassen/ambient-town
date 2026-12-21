@@ -749,7 +749,7 @@ export const SECTIONS: Section[] = [
         title: 'Keep',
         features: [
           { name: 'What was just played becomes paint', keys: '`', text: 'The app is always listening to what you just played, on the keys or into the input. Press Keep and the last section is a stroke on the field, in time with the loop.' },
-          { name: 'Keep from', text: 'What I played, the keys, the mic, the strokes or the whole mix. A pedal on a MIDI keyboard can press it for you.' },
+          { name: 'Keep from', text: 'What I played, the keys, the mic, the sounds or the whole mix. A pedal on a MIDI keyboard can press it for you.' },
         ],
       },
       {

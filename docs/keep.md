@@ -38,7 +38,7 @@ the two are read as one sentence, "Keep what I played":
 | What I played | Everything played by hand: the Keys row and, while the live input is on, the Input row, each in a buffer of its own. The default | Strokes on the field, where they were played, a take for each section of either |
 | The keys | The instrument after its effects and level: keys, MIDI, Push, the chords, an agent's notes | Strokes on the field, where they were played |
 | The mic | The live input, as takes are recorded (with or without its effects, as the Mic tab says) | Strokes on the field, where they were played |
-| The strokes | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
+| The sounds | All painted sound, with every stroke's place and effects | One take, made the brush. No stroke is laid: it would play over the strokes it was made from |
 | The mix | Everything, as it leaves the master | One take, made the brush |
 
 Changing it lets go of what was held of a channel it no longer listens to.
