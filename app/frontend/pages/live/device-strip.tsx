@@ -22,7 +22,7 @@ import LiveInputControls, { type LiveInputPanelProps } from './live-input-contro
 import SecondInputControls from './second-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
-import MixView, { MixActs, soundsOf, type MixProps } from './mixer'
+import MixView, { MixActs, soundsOf, soundsText, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
 import NotesBlock, { type NoteMakerTools } from './notes-block'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
@@ -550,7 +550,7 @@ export default function DeviceStrip({
       here={place}
       folded={!barOpen}
       notes={{
-        mix: sounds === 0 ? 'No sounds yet' : String(sounds),
+        mix: sounds === 0 ? 'No sounds yet' : soundsText(sounds),
         // With none in hand a press shows the sounds of the piece to pick from, so none is named here.
         sound: sound?.name ?? (mix.channels.length > 0 ? 'None picked' : 'None yet'),
         instrument: instrumentName,

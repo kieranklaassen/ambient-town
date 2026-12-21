@@ -9245,15 +9245,20 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             performShown={stripView === 'perform'}
             performing={perform.performing}
             onPerformShownChange={togglePerform}
-            view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
+            view={
+              <FocusCell on={focus.on} onChange={setFocusMode} className="al-gap">
+                Focus
+              </FocusCell>
+            }
             macApp={macApp !== null}
           >
+            {/* What is done to the piece, then what plays it, then the app itself. */}
             {byTempo && <TimeCells time={timeControls} />}
+            {historyCells}
             {mapCells}
             {perfCell}
-            {historyCells}
-            {macAppCell}
             {settingsCell}
+            {macAppCell}
           </HintedStatusBar>
         )}
         {strokeMenu && menuStroke && menuWay && (

@@ -8,6 +8,9 @@
 */
 
 .workstation-shell.sg-grid .al-bar-frame {
+  /* What a meter with no sound in it looks like: on a tab, in a strip and at the end of a chain. */
+  --al-trough: var(--pro-sunken);
+
   display: flex;
   flex-direction: column;
   block-size: 100%;
@@ -15,16 +18,13 @@
 }
 
 .workstation-shell.sg-grid .al-bar-view {
-  /* What a meter with no sound in it looks like, in a strip and at the end of a chain. */
-  --al-trough: var(--pro-sunken);
-
   display: flex;
   flex: 1 1 0;
   min-block-size: 0;
 }
 
 /* In a light scheme what is sunken is white, and a sign in the colour of its sound is brought to the ink. */
-.workstation-shell.sg-grid[data-pro-scheme='own-light'] .al-bar-view {
+.workstation-shell.sg-grid[data-pro-scheme='own-light'] .al-bar-frame {
   --al-trough: color-mix(in srgb, var(--pro-text) 9%, transparent);
   --al-ink-share: 45%;
 }
@@ -91,29 +91,32 @@
 }
 
 /*
-  A channel's level as a small stroke of its colour, close to the word it
-  belongs to: unlit it is still the mark of whose tab it is, and it is no line
-  between two tabs.
+  The mark of whose tab it is, close to its word: a foot in the whole colour of
+  the channel, and over it the trough its level rises in, so a channel that is
+  heard stands up and a silent one is still known by its colour.
 */
 .workstation-shell.sg-grid .al-bar-tab .lm-meter {
   flex: none;
   overflow: clip;
-  inline-size: 6px;
-  block-size: 14px;
+  box-sizing: border-box;
+  inline-size: 7px;
+  block-size: 16px;
   min-block-size: 0;
-  margin-inline-end: -3px;
-  border-radius: 3px;
+  margin-block-end: 2px;
+  margin-inline-end: -2px;
+  border-block-end: 5px solid var(--al-tab-hue, var(--pro-muted));
+  border-radius: 1px;
 }
 
 .workstation-shell.sg-grid .al-bar-tab .lm-meter__bar {
-  inline-size: 6px;
+  inline-size: 7px;
   border: 0;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--al-tab-hue, var(--pro-muted)) 30%, transparent);
+  border-radius: 0;
+  background: var(--al-trough);
 }
 
 .workstation-shell.sg-grid .al-bar-tab .lm-meter__fill {
-  border-radius: 3px;
+  border-radius: 0;
   background: var(--al-tab-hue, var(--pro-muted));
 }
 
@@ -149,6 +152,16 @@
 .workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__fold {
   inline-size: var(--pro-row);
   padding: 0;
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset {
+  background: var(--al-press);
+  color: var(--al-press-muted);
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__reset:hover {
+  background: var(--al-press-over);
+  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-bar-tabs__reset > svg {

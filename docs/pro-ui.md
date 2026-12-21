@@ -31,7 +31,7 @@ colours come from the scheme that is picked.
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
 | Find | a field of 40 px, rows of 28; where a name and its place do not fit on one line the place is under the name, and what was typed is never cut off |
 | The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
-| The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
+| The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, muted until the pointer is on them; 16 px more between its groups, which are what is done to the piece, what plays it, the app itself and what shows |
 | A strip of the mix | two columns under its name: what is set (pan, the fader and its figure, EQ) and what is heard (mute, solo, the meter and its peak, Comp), and a line across both for the way into its chain. The figures of the scale stand on the Master alone |
 | A value at its usual place | muted: pan in the middle, a level at 0 dB, a switch that is off. Once it is moved it is in full ink (`data-usual`) |
 | The time | minutes and seconds, as on the ruler: 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
@@ -48,7 +48,7 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Chosen, one of several | filled with the accent (`--al-accent-fill`, words in `--pro-on-accent`) | the tool in hand, a value of a segment, the row in hand, the name of the strip in hand, Play while the piece plays |
 | Chosen, and it stands for nothing done | lifted (`--pro-raised`, on a panel `--pro-quiet-over`), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off in a row of values |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
-| A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Perform, Mix |
+| A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Focus, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar, Settings |
 | Its panel is open | lifted (`--pro-raised`) | File, Export, a list's button |
 | Solo, mute, record | yellow, orange, red, whole (`--pro-solo-fill`, `--pro-mute-fill`, `--pro-record`) | the strips, the transport, the takes |

@@ -25,9 +25,9 @@ describe('the sheet of the top bar and the status bar', () => {
     expect(sets('.al-session__name', 'max-inline-size')).toEqual(['168px', '160px'])
   })
 
-  it('gives Perform the room of its dot, and the load the room of its longest figure', () => {
-    expect(sets('.al-statusbar__perform', 'min-inline-size')).toEqual(['76px'])
-    expect(sets('.al-load', 'min-inline-size')).toEqual(['72px'])
+  it('takes the dot of Perform out of the row, and gives the load the room of its longest figure', () => {
+    expect(sets('.al-statusbar__perform > .al-perform-dot', 'position')).toEqual(['absolute'])
+    expect(sets('.al-load', 'min-inline-size')).toEqual(['104px'])
   })
 
   it('makes what comes before Play as wide as the browser, less what stands round it, and only out of room that is left', () => {

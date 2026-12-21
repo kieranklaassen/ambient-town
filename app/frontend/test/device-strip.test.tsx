@@ -4984,7 +4984,7 @@ describe('The mix', () => {
       <Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels }} />,
     )
     const count = () => screen.getByTestId('bar-place-mix-note').textContent
-    expect(count()).toBe('2')
+    expect(count()).toBe('2 sounds')
     // No line of help stands beside the strips: each control of a strip says what it does where the info view looks.
     expect(screen.queryByTestId('mix-hints')).toBeNull()
     const said = (id: string) => findInfo(part(7, id), document.body)?.entry.text ?? ''
@@ -4994,9 +4994,9 @@ describe('The mix', () => {
     // The reset is in the row of tabs, so a bar dragged low has it as a high one does.
     rerender(<Strip live={live} view="mix" rows={MIN_DEVICE_ROWS} mix={{ channels }} />)
     expect(screen.getByTestId('mix-reset-peaks').textContent).toBe('Reset peaks')
-    expect(count()).toBe('2')
+    expect(count()).toBe('2 sounds')
     rerender(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: channels.slice(0, 1) }} />)
-    expect(count()).toBe('1')
+    expect(count()).toBe('1 sound')
   })
 
   it('counts the sounds and not the strips: two sounds merged into one channel are two sounds', async () => {
@@ -5004,7 +5004,7 @@ describe('The mix', () => {
     const merged = [{ ...channels[0], strokes: 2, merged: [{ ...CHOIR, colour: 3, strokes: 1 }] }]
     render(<Strip live={live} view="mix" rows={DEFAULT_MIX_ROWS} mix={{ channels: merged }} />)
     expect(screen.getAllByTestId(/^mixer-strip-\d+$/)).toHaveLength(1)
-    expect(screen.getByTestId('bar-place-mix-note').textContent).toBe('2')
+    expect(screen.getByTestId('bar-place-mix-note').textContent).toBe('2 sounds')
     expect(findInfo(screen.getByTestId('strip-view-mix'), document.body)?.entry.text).toContain(
       'Sounds merged into one channel share a strip',
     )

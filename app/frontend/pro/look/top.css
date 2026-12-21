@@ -862,19 +862,43 @@
   margin-inline-end: 3px;
 }
 
-/* ---- The status bar: one cell of the module, its controls as high ---- */
+/*
+  ---- The status bar: one cell of the module, its controls as high ----
+
+  What is here is seldom needed, so its words are quiet until the pointer is on
+  them, and what is on is lit. Its groups are what is done to the piece, what plays
+  it, the app itself and what shows, each parted from the next by space, as
+  the groups of the top bar are.
+*/
+
+.workstation-shell.sg-grid .al-statusbar {
+  padding-inline: 4px;
+}
 
 .workstation-shell.sg-grid .al-statusbar .al-cell {
   gap: 6px;
   inline-size: auto;
-  padding-inline: 8px;
+  padding-inline: 6px;
   border: 0;
-  border-radius: 0;
   font-size: var(--pro-label-size);
 }
 
+.workstation-shell.sg-grid .al-statusbar .al-cell:not(.al-cell--on, :hover, :disabled) {
+  color: var(--pro-muted);
+}
+
+/* Undo is needed in a hurry, and whether there is anything to undo is seen from it. */
+.workstation-shell.sg-grid .al-statusbar .al-history > .al-cell:not(:disabled) {
+  color: var(--pro-text);
+}
+
 .workstation-shell.sg-grid .al-statusbar .al-gap {
-  border-inline-start: 1px solid var(--pro-line);
+  margin-inline-start: 16px;
+}
+
+/* Focus, Perform and Mix are three things the page can show, and one group. */
+.workstation-shell.sg-grid .al-statusbar .al-cell + .al-statusbar__perform {
+  margin-inline-start: 0;
 }
 
 .workstation-shell.sg-grid .al-statusbar__key {
@@ -883,37 +907,43 @@
 }
 
 .workstation-shell.sg-grid .al-statusbar > p {
-  padding-inline: 8px;
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
   line-height: 20px;
 }
 
-/* The dot of what is being performed has its room kept, so the switches beside it stay where they are. */
-.workstation-shell.sg-grid .al-statusbar .al-statusbar__perform {
-  min-inline-size: 76px;
-}
-
-.workstation-shell.sg-grid .al-statusbar .al-load {
+/* The dot of what is being performed stands at the corner of the word, in the room beside it, so nothing moves as it comes. */
+.workstation-shell.sg-grid .al-statusbar__perform {
   position: relative;
-  justify-content: space-between;
-  min-inline-size: 72px;
-  box-shadow: inset 0 -2px 0 var(--pro-line);
 }
 
-.workstation-shell.sg-grid .al-load__name {
-  color: var(--pro-muted);
+.workstation-shell.sg-grid .al-statusbar__perform > .al-perform-dot {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 1px;
 }
 
-.workstation-shell.sg-grid .al-load[aria-expanded='true'] > .al-load__name {
-  color: var(--pro-text);
+/* The load is a short scale with its figure: quiet while there is room, and in the colour of an alarm when there is none. */
+.workstation-shell.sg-grid .al-statusbar .al-load {
+  min-inline-size: 104px;
+}
+
+.workstation-shell.sg-grid .al-load__scale {
+  flex: none;
+  overflow: hidden;
+  inline-size: 28px;
+  block-size: 4px;
+  border-radius: 1px;
+  background: var(--al-press-chosen);
 }
 
 .workstation-shell.sg-grid .al-load__line {
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline-start: 0;
-  block-size: 2px;
+  display: block;
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-load:not(:hover, [aria-expanded='true']) > .al-load__figure:not(.text-al-danger) {
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-statusbar .al-field,

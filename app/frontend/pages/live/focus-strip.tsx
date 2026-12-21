@@ -551,10 +551,12 @@ interface FocusCellProps {
   on: boolean
   onChange: (on: boolean) => void
   className?: string
+  /** The word it is written as, where the bar has room for one; else it is a sign. */
+  children?: ReactNode
 }
 
 /** The way into focus mode by pointer: a cell of the status bar, beside Mix; on a small screen, which has no status bar, at the end of the field's tool row. */
-export function FocusCell({ on, onChange, className = '' }: FocusCellProps) {
+export function FocusCell({ on, onChange, className = '', children }: FocusCellProps) {
   return (
     <button
       type="button"
@@ -562,8 +564,9 @@ export function FocusCell({ on, onChange, className = '' }: FocusCellProps) {
       aria-pressed={on}
       aria-label="Focus mode"
       title={`Focus mode: the field alone, with a hand of five sounds under it (${shortcutLabel('view.fullScreen')} twice)`}
-      className={`al-cell w-[30px] px-0 ${on ? 'al-cell--on' : ''} ${className}`}
+      className={`al-cell ${children ? '' : 'w-[30px] px-0'} ${on ? 'al-cell--on' : ''} ${className}`}
       data-testid="focus-toggle"
+      data-view-switch={children ? '' : undefined}
       {...infoProps(
         'Focus mode',
         infoText(
@@ -573,11 +576,13 @@ export function FocusCell({ on, onChange, className = '' }: FocusCellProps) {
         ),
       )}
     >
-      {/* A pane with nothing round it but a bar along its foot. */}
-      <Glyph>
-        <path d="M1 1H11V9H1Z" />
-        <path d="M2.5 6.5H9.5V7.5H2.5Z" fill="currentColor" />
-      </Glyph>
+      {children ?? (
+        // A pane with nothing round it but a bar along its foot.
+        <Glyph>
+          <path d="M1 1H11V9H1Z" />
+          <path d="M2.5 6.5H9.5V7.5H2.5Z" fill="currentColor" />
+        </Glyph>
+      )}
     </button>
   )
 }

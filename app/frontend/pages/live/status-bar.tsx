@@ -71,7 +71,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then the computer keyboard, the Key Map and MIDI Map modes and the load of the audio engine, undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
+        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right, in groups: in a piece read by BPM its tempo, time signature and grid; undo and redo; the computer keyboard with the Key Map and MIDI Map modes; the load of the audio engine and the settings; ${macApp ? 'the way to the Mac app; ' : ''}and what shows, which is focus mode, Perform and Mix.`,
       )}
     >
       <div className="al-bar al-statusbar">

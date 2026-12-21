@@ -37,15 +37,15 @@ const INFO: Record<BarPlace, { title: string; text: string }> = {
   },
   sound: {
     title: 'Sound chain',
-    text: 'A tab of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects there, after its own level. The sound is named beside the word, and the thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of one painted sound, that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects there, after its own level. The sound is named beside the word. The mark before it is in the colour of the sound, and rises while it is heard.',
   },
   instrument: {
     title: 'Keys chain',
-    text: 'A tab of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named beside the word, and the thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of the Keys, from what plays them through the chords, the instrument and its effects. The instrument is named beside the word. The mark before it rises while the Keys are heard.',
   },
   input: {
     title: 'Mic chain',
-    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. The thin bar is its level.',
+    text: 'A tab of the bottom bar: the chain of the live input, a microphone or an instrument on the audio input, with Record and its effects. Beside the word is whether it is on, or which way of Record is at work: a moment held by a pedal is said here when Record is put away. The mark before it rises while the input is heard.',
   },
   master: {
     title: 'Master chain',

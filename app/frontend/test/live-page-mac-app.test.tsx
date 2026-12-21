@@ -83,10 +83,10 @@ describe('the way to the Mac app on the page', () => {
     // A new tab, so what is playing here carries on.
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener')
-    // A cell of the status bar, right before Settings: the top bar has none, and gains no row for it.
+    // A cell of the status bar, right after Settings, as in the menu of a small screen: the top bar has none, and gains no row for it.
     expect(one('status-bar')!.contains(link)).toBe(true)
     expect(one('top-bar')!.contains(link)).toBe(false)
-    expect(link.nextElementSibling).toBe(one('settings-toggle'))
+    expect(one('settings-toggle')!.nextElementSibling).toBe(link)
     expect(link.className).toContain('al-cell')
     // It gives way in a bar too narrow for all its cells, after the hint: nothing after it is pushed out of the bar.
     expect(link.className).toContain('min-w-0 shrink')
@@ -97,7 +97,7 @@ describe('the way to the Mac app on the page', () => {
     expect(link.getAttribute('data-lm-info')).toBe(MAC_APP_INFO)
     expect(undescribedControls(one('status-bar')!)).toEqual([])
     // The bar's own text names it among its cells, where it has one.
-    expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('undo and redo, the way to the Mac app, the settings, focus mode')
+    expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('the load of the audio engine and the settings; the way to the Mac app; and what shows, which is focus mode')
     // The browser has the press: nothing here stops it, and the settings stay shut.
     expect(fireEvent.click(link)).toBe(true)
     expect(one('settings-panel')).toBeNull()
@@ -146,7 +146,7 @@ describe('the way to the Mac app on the page', () => {
       await open(desktopApp)
       expect(cell(), String(desktopApp)).toBeNull()
       // Neither bar's text names a cell it does not have.
-      expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('undo and redo, the settings, focus mode')
+      expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('the load of the audio engine and the settings; and what shows, which is focus mode')
       cleanup()
     }
   }, 60_000)
