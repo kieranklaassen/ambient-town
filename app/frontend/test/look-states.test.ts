@@ -112,3 +112,22 @@ describe('the key on a box of a map mode', () => {
     expect(mark('data-holds="true"')).toBe('-1px')
   })
 })
+
+describe('a name that is picked by', () => {
+  const page = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+  const bar = readFileSync(join(LOOK, 'bar.css'), 'utf8')
+
+  it('has its dots under it on a swap of a chord, in a bar of any height', () => {
+    const swaps = [...page.matchAll(/\n *\.al-chord \{([^}]*)\}/g)].map(([, sets]) => sets)
+    expect(swaps[0]).toMatch(/flex-direction: column;/)
+    // Beside the name they would lie on the name of the next chord.
+    for (const sets of swaps.slice(1)) expect(sets).not.toMatch(/flex-direction/)
+    expect(bar).not.toMatch(/\.al-chord \{[^}]*flex-direction/)
+  })
+
+  it('is whole for a scale where the tuning stands beside it, which gives way', () => {
+    const lowest = bar.slice(bar.indexOf('@container play (max-height: 130px) {'))
+    expect(lowest).toMatch(/\.al-play__scale \{\s*flex: 1 0 auto;/)
+    expect(lowest).toMatch(/\.al-play__tuning \{\s*flex: 0 1 auto;\s*min-inline-size: 0;/)
+  })
+})
