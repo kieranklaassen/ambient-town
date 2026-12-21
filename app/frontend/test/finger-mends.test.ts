@@ -58,6 +58,17 @@ describe('what a finger presses, mended at the end of the stylesheet', () => {
       /\.al-recway__body\.lm-finger \.al-way:has\(> \.al-way__pad\) > \.al-way__acts \{\s*position: static;/,
     )
   })
+
+  it('leaves every part of a way in Record whole somewhere in a bar as low as a small phone has it', () => {
+    const finger = '\\.workstation-shell\\.sg-grid (?:\\.al-bar-view )?\\.al-recway__body\\.lm-finger'
+    const says = (rest: string) => expect(bar).toMatch(new RegExp(rest.replaceAll('FINGER', finger)))
+    says('FINGER > \\.lm-block-head \\{\\s*block-size: 44px;')
+    // The action and Keep are 40 px and stay at the head: on one row, as the longest of them (Stop and make it, with Let it go) then fits, there is room under them.
+    says('FINGER \\.al-way__acts > \\.lm-main-action,\\s*FINGER \\.al-way__acts > \\.lm-plain-action \\{\\s*padding-inline: 6px;')
+    // Under 135 px (44 of the head, 51 of their row, 40 of a part) they scroll with the rest, and under 84 the head is low.
+    says('@container record \\(max-height: 134px\\) \\{\\s*FINGER \\.al-way > \\.al-way__acts \\{\\s*position: static;')
+    says('@container record \\(max-height: 83px\\) \\{\\s*FINGER > \\.lm-block-head,[^{]*\\.lm-block-head__back \\{\\s*block-size: 22px;')
+  })
 })
 
 describe("what a finger presses in the phone's opened menu, in the settings and in Sing", () => {

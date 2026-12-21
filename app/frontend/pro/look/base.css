@@ -193,7 +193,7 @@
 
 /* ---- A cell: a word that is pressed. No box until the pointer is on it. ---- */
 
-.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)) {
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   border-color: transparent;
   border-radius: var(--pro-radius);
   background: transparent;
@@ -202,12 +202,12 @@
   box-shadow: none;
 }
 
-.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)):hover:not(:disabled) {
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
   background: var(--pro-quiet-over);
   color: var(--pro-text);
 }
 
-.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *, .al-add__cell, .al-key)):active:not(:disabled) {
+.workstation-shell.sg-grid .al-cell:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):active:not(:disabled) {
   background: var(--pro-accent-soft);
 }
 
@@ -338,7 +338,7 @@
 }
 
 /* In a bar a cell is one control high, in the middle of its row. */
-.workstation-shell.sg-grid :is(.al-topbar, .al-topbar__cells, .al-topbar__end, .al-toolbar) > .al-cell {
+.workstation-shell.sg-grid :is(.al-topbar, .al-topbar__cells, .al-topbar__end) > .al-cell {
   block-size: min(var(--pro-row), var(--al-bar-h));
   margin-block: calc((var(--al-bar-h) - min(var(--pro-row), var(--al-bar-h))) / 2);
 }
@@ -355,6 +355,11 @@
   background-color: var(--pro-field);
   color: var(--pro-text);
   font-size: var(--pro-text-size);
+}
+
+/* While it is dragged the number is the accent's, as a control being turned is. */
+.workstation-shell.sg-grid .al-field[data-dragging]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+  color: var(--pro-accent);
 }
 
 .workstation-shell.sg-grid .al-field::placeholder {

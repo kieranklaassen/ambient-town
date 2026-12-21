@@ -1,16 +1,3 @@
-/*
-  Pro UI's tokens for the live page (docs/pro-ui.md).
-
-  The library's elements and the page's own classes (`look/`) are drawn from
-  one set of tokens, `--pro-*`. Its colours are worked out here from the
-  scheme the shell carries (`data-lm-theme`, the kit's `--lm-*`), so a scheme
-  is written down once, in the kit. Its sizes are set here, and nowhere else.
-
-  A share (`--al-read-…`) is how far a colour of the scheme is brought toward
-  the text ink until it reads: 4.5 to 1 for words, 3 to 1 for the edge of a
-  control, on every ground it stands on. `test/pro-tokens.test.ts` works the
-  contrasts out for all nine schemes and fails one that is short.
-*/
 @import '@kieranklaassen/live-mix/pro-ui/pro-ui.css';
 
 /* The library says dark for the whole document. Only the shell says which it is; any page of the app that says it for itself still does. */

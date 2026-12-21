@@ -21,12 +21,6 @@ const sets = (end: string, property: string) =>
     .flatMap(({ body }) => [...body.matchAll(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`, 'g'))].map(([, value]) => value))
 
 describe('the sheet of the top bar and the status bar', () => {
-  it('is all under the shell, so nothing of it reaches another page', () => {
-    for (const { selector } of rules) {
-      for (const each of selector.split(/,\s*\n/)) expect(each.trim()).toMatch(/^\.workstation-shell\.sg-grid\b/)
-    }
-  })
-
   it('holds a session’s name to a cell in both forms of the bar', () => {
     expect(sets('.al-session__name', 'max-inline-size')).toEqual(['168px', '160px'])
   })

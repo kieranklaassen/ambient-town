@@ -51,6 +51,7 @@ describe('the stylesheet of a mixer strip', () => {
   })
 
   it('leaves one thing out at a time as the view gets lower, tallest step first', () => {
+    // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
     expect(STEPS).toEqual([202, 139, 119, 79, 59])
     expect(step(202)).toMatch(/\.al-strip__pan,[^{]*\.al-strip__readings > \.al-strip__reading \{\s*display: none;/)
     // Mute and solo then stand side by side.
@@ -59,13 +60,12 @@ describe('the stylesheet of a mixer strip', () => {
     // The count of effects goes with EQ and Comp: beside the level it would read as one figure with it.
     expect(step(119)).toMatch(/\.al-strip__count,[^{]*\.al-strip__foot > \.al-strip__tools \{\s*display: none;/)
     expect(step(119)).toContain("grid-template: 'switches chain' auto 'fader fader' auto 'name name' auto")
-    expect(step(79)).toContain("grid-template: 'name switches switches' 1fr 'fader fader chain' 1fr")
     expect(step(59)).toMatch(/\.al-strip__fader,[^{]*\.al-strip__chain \{\s*display: none;/)
   })
 
   it('lays the lowest view out in one line: its rule weighs as much as the one for two lines before it', () => {
     const laid = `${SHELL}.al-strip[data-flat]:not(.al-strip--side) {`
-    expect(block(laid, step(79))).toContain("'fader fader chain' 1fr")
+    expect(block(laid, step(79))).toContain("grid-template: 'name switches switches' 1fr 'fader fader chain' 1fr")
     expect(block(laid, step(59))).toContain("grid-template: 'name switches' 1fr /")
   })
 
@@ -76,8 +76,6 @@ describe('the stylesheet of a mixer strip', () => {
         if (/display: none/.test(rule[2])) expect(rule[1]).not.toMatch(kept)
       }
     }
-    // A step is at the last pixel of a number of rows, with what a phone's screen leaves over them.
-    for (const height of STEPS.slice(1)) expect((height + 1) % 20).toBe(0)
   })
 
   it('keeps near 60 px of fader down to the height it lies flat at', () => {
@@ -106,8 +104,9 @@ describe('the stylesheet of a mixer strip', () => {
   })
 
   it('keeps what is read of a strip that is not heard: only its colour, its meter and the cap step back', () => {
-    for (const rule of css.matchAll(/([^{}]*\.al-strip\[data-quiet\][^{]*)\{([^{}]*)\}/g)) {
-      if (/opacity/.test(rule[2])) expect(rule[1]).toMatch(/::before|al-strip__meters/)
-    }
+    const stepped = [...css.matchAll(/([^{}]*\.al-strip\[data-quiet\][^{]*)\{([^{}]*)\}/g)].filter(([, , body]) => /opacity/.test(body))
+    // The colour at its head, and the meter with the sign of its kind.
+    expect(stepped).toHaveLength(2)
+    for (const [, selector] of stepped) expect(selector).toMatch(/::before|al-strip__meters/)
   })
 })

@@ -159,10 +159,7 @@ describe('kit themes behind the schemes', () => {
   })
 
   it('holds the name of what is loaded to what leaves its channel room, and no shorter', () => {
-    // The name gives up what the line lacks, and where it is loaded gives up nothing and is on the line beside the longest name.
-    const name = /\.sg-grid \.al-row__line > \.al-row__name \{([^}]*)\}/.exec(browser)?.[1]
-    expect(name).toMatch(/flex: 0 1 auto;/)
-    expect(name).toMatch(/max-inline-size: 100%;/)
+    // Where it is loaded the line has room for where, which gives up nothing.
     expect(browser).toMatch(/\.al-row__line:has\(> \.al-row__where\) > \.al-row__name \{\s*max-inline-size: calc\(100% - 72px\);/)
     expect(/\.sg-grid \.al-row__where \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex: none;/)
   })

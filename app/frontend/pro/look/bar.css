@@ -1272,8 +1272,6 @@
 .workstation-shell.sg-grid .al-way__half,
 .workstation-shell.sg-grid .al-way__step > i,
 .workstation-shell.sg-grid .al-way__ends,
-.workstation-shell.sg-grid .al-soundpick__what,
-.workstation-shell.sg-grid .al-soundpick__foot,
 .workstation-shell.sg-grid .al-soundpick__also,
 .workstation-shell.sg-grid .lm-list-row__line,
 .workstation-shell.sg-grid .lm-list-row__mark,
@@ -1318,6 +1316,11 @@
 
 .workstation-shell.sg-grid .al-input-level__peak[data-hot] {
   color: var(--pro-danger);
+}
+
+/* The half of Answer's round that sounds now is read first. */
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half[data-now] {
+  color: var(--pro-text);
 }
 
 /* ---- Play ---- */
@@ -1854,6 +1857,46 @@
   background: var(--pro-quiet-over);
 }
 
+/* Under a finger every part of a way is as tall as one, its head and the way back among them, in a low bar too. */
+.workstation-shell.sg-grid .al-recway__body.lm-finger {
+  --al-part: 40px;
+}
+
+.workstation-shell.sg-grid .al-bar-view .al-recway__body.lm-finger > .lm-block-head {
+  block-size: 44px;
+}
+
+.workstation-shell.sg-grid .al-recway__body.lm-finger .lm-block-head__back {
+  block-size: 40px;
+}
+
+/* The longest action and what stands beside it are one row: on two they lie over all the rest of the way in the bar of a small phone. */
+.workstation-shell.sg-grid .al-recway__body.lm-finger .al-way__acts > .lm-main-action,
+.workstation-shell.sg-grid .al-recway__body.lm-finger .al-way__acts > .lm-plain-action {
+  padding-inline: 6px;
+}
+
+/* Where a way has not the height for that row and one part whole under it, the row scrolls with the rest. */
+@container record (max-height: 134px) {
+  .workstation-shell.sg-grid .al-recway__body.lm-finger .al-way > .al-way__acts {
+    position: static;
+  }
+}
+
+/* On a phone on its side the head is as low as with a mouse, or no part under it would be whole. */
+@container record (max-height: 83px) {
+  .workstation-shell.sg-grid .al-bar-view .al-recway__body.lm-finger > .lm-block-head,
+  .workstation-shell.sg-grid .al-recway__body.lm-finger > .lm-block-head > .lm-block-head__back {
+    block-size: 22px;
+  }
+}
+
+/* Picking a knob, and learning the vowels, are lit while they wait. */
+.workstation-shell.sg-grid .al-sing .lm-plain-action[aria-pressed='true'] {
+  border-color: var(--pro-accent);
+  color: var(--pro-accent);
+}
+
 /*
   ---- The empty place at the end of a chain ----
 
@@ -1903,6 +1946,7 @@
   flex: 1 1 auto;
   flex-direction: column-reverse;
   gap: 12px;
+  text-align: start;
 }
 
 .workstation-shell.sg-grid .al-chain .al-add__cell > svg {
@@ -2079,11 +2123,6 @@
   text-align: start;
 }
 
-.workstation-shell.sg-grid .al-channel-panel > .al-channel-panel__row:is(:hover, :focus),
-.workstation-shell.sg-grid .al-channel-panel > .al-pick__action:is(:hover, :focus) {
-  background: var(--pro-raised);
-}
-
 .workstation-shell.sg-grid .al-channel-panel > :is(.al-channel-panel__row, .al-pick__action):focus {
   outline: 2px solid var(--pro-accent);
   outline-offset: -2px;
@@ -2178,8 +2217,6 @@
 .workstation-shell.sg-grid .al-chain .al-inst > .al-inst__head {
   flex: 0 0 30px;
   padding-block-start: 2px;
-  background: transparent;
-  box-shadow: none;
 }
 
 .workstation-shell.sg-grid .al-bar-view[data-low] .al-chain .al-inst > .al-inst__head {

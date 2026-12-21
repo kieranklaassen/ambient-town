@@ -1146,7 +1146,8 @@
 /* What failed has a sign and not only another colour. */
 .workstation-shell.sg-grid .al-pick__note--alarm::before,
 .workstation-shell.sg-grid .al-note-panel__head::before,
-.workstation-shell.sg-grid .al-note-over__text::before {
+.workstation-shell.sg-grid .al-note-over__text::before,
+.workstation-shell.sg-grid .al-agent__note--alarm::before {
   display: inline-block;
   inline-size: 15px;
   block-size: 15px;
@@ -2015,21 +2016,6 @@
 
 .workstation-shell.sg-grid .al-agent__note--alarm {
   color: var(--pro-danger);
-}
-
-.workstation-shell.sg-grid .al-agent__note--alarm::before {
-  display: inline-block;
-  inline-size: 15px;
-  block-size: 15px;
-  margin-inline-end: 7px;
-  border-radius: 50%;
-  background: var(--pro-danger);
-  color: var(--pro-on-danger);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
-  content: '!';
 }
 
 .workstation-shell.sg-grid .al-agent__busy {

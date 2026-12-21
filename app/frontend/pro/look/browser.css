@@ -329,8 +329,9 @@
   }
 
   .workstation-shell.sg-grid .al-head__field > .lm-dropdown {
+    --al-arrow-in: 3px;
+
     padding-inline: 5px 15px;
-    background-position: calc(100% - 8px) 50%, calc(100% - 3px) 50%;
     font-size: var(--pro-label-size);
   }
 }
@@ -522,10 +523,6 @@
   A panel in the head, lifted as whatever is open is: the ways to make a
   sound, a preset or a chain, or the row that uploads a file.
 */
-.workstation-shell.sg-grid .al-browser [data-folds='shut'] {
-  display: none;
-}
-
 .workstation-shell.sg-grid .al-browser .al-make,
 .workstation-shell.sg-grid .al-browser .al-upload {
   display: flex;

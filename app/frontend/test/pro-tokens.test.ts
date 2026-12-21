@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { SCHEMES, isLightScheme } from '../pages/live/scheme-switch'
-import { apart, colourOf, contrast, over, tokensOf } from './scheme-colours'
+import { apart, colourOf, contrast, over, splitTop, tokensOf } from './scheme-colours'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const LOOK = join(here, '../pro/look')
@@ -88,6 +88,23 @@ describe('the sheets of the look', () => {
     .filter((name) => name.endsWith('.css'))
     .map((name) => ({ name, css: readFileSync(join(LOOK, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '') }))
 
+  /** The selectors of every rule of a sheet, those in a query too. The steps of a `@keyframes` are none. */
+  const selectorsOf = (css: string) =>
+    [...css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '').matchAll(/([^{};]+)\{[^{}]*\}/g)].flatMap(([, selector]) =>
+      splitTop(selector, ','),
+    )
+
+  it('is all under the shell, so nothing of it reaches another page', () => {
+    expect(sheets.flatMap(({ css }) => selectorsOf(css)).length).toBeGreaterThan(1000)
+    for (const { name, css } of sheets) {
+      expect(selectorsOf(css).filter((one) => !/^\.workstation-shell\.sg-grid(?![\w-])/.test(one)), name).toEqual([])
+    }
+  })
+
+  it('is in no layer, so a rule of it decides over the utilities a cell is written with', () => {
+    for (const { name, css } of sheets) expect(css, name).not.toMatch(/@layer|@import[^;]*\blayer\b/)
+  })
+
   it('writes nothing under 11 px', () => {
     expect(sheets.length).toBeGreaterThan(1)
     for (const { name, css } of sheets) {
@@ -100,6 +117,8 @@ describe('the sheets of the look', () => {
     for (const { name, css } of sheets) {
       const written = [...css.matchAll(/(?:^|[\s:,(])(#[0-9a-f]{3,8})\b/gi)].map(([, hex]) => hex)
       expect(written, name).toEqual([])
+      // browser.css lays black and white over pictures, which are of no scheme.
+      if (name !== 'browser.css') expect(css, name).not.toMatch(/\b(?:rgba?|hsla?)\(/i)
     }
   })
 })

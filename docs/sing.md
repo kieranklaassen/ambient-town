@@ -106,7 +106,8 @@ What is different under a finger (`(pointer: coarse)`):
   the drawing of what is heard is whole above the foot of the panel. In a
   bar as low as that the rows run on in one line without their names, but
   a row with a fader stays a line of its own with its name, and under the
-  row of **Sing** and **Keep** there is room for one whole row of 40 px.
+  row of **Sing** and **Keep** there is room for one whole row of 40 px. In
+  a bar with less room than that the two scroll with the rest.
 - With the phone on its side Feel and Moves are four lines to scroll
   through, each a finger tall, and no drawing (it is the Notes side's):
   on Feel three lists on one line (the side, Time, and Follows, which is a

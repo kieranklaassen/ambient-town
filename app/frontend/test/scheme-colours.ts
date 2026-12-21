@@ -31,7 +31,7 @@ function rulesOf(css: string): { selectors: string[]; tokens: [string, string][]
 }
 
 /** Splits at a mark that is not inside brackets. */
-function splitTop(text: string, mark: string): string[] {
+export function splitTop(text: string, mark: string): string[] {
   const parts: string[] = []
   let depth = 0
   let from = 0
