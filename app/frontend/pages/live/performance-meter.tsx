@@ -16,7 +16,7 @@ import {
 } from '@/audio/performance'
 import { useShutByPressOutside } from '@/pro/only-shuts'
 import { PanelHeading, PanelReading, PanelStatus } from './panel-parts'
-import { panelBlock, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
+import { panelBlock, panelHook, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
 
 interface PerformanceMeterProps {
   monitor: PerformanceMonitor
@@ -229,7 +229,7 @@ export default function PerformanceMeter({
       const bar = button.closest<HTMLElement>('.al-bar') ?? button
       const cell = {
         bottom: bar.getBoundingClientRect().bottom,
-        right: button.getBoundingClientRect().right,
+        right: panelHook(button, bar).getBoundingClientRect().right,
       }
       setAnchor({
         host,

@@ -7,6 +7,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -45,15 +46,17 @@ describe('the bars of the live page', () => {
   const inOrder = (bar: HTMLElement, ids: readonly string[]) =>
     [...bar.querySelectorAll<HTMLElement>('[data-testid]')].map((el) => el.dataset.testid!).filter((id) => ids.includes(id))
 
-  /** The page over an empty piece on a laptop's screen; the top bar's row needs `needs(away)` px of its 1440. */
-  async function open(needs: (away: number) => number = () => 1440) {
+  const says = (el: HTMLElement) => resolveInfo(el, document.body)?.text ?? ''
+
+  /** The page over an empty piece, on a laptop's screen or in a window `width` px wide; the top bar's row needs `needs(away)` px of it. */
+  async function open(needs: (away: number) => number = () => 0, width = 1440) {
     // Said either way: where nothing is kept, a screen that is touched starts in focus mode.
     storeSwitch(window.localStorage, FOCUS_STORAGE_KEY, false)
     // jsdom lays nothing out: every element says the screen's size, and the shell counts its cells from it.
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1440)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900)
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.id === 'top-bar-cells' ? needs((this.dataset.away ?? '').split(' ').filter(Boolean).length) : 1440
+      return this.id === 'top-bar-cells' ? needs((this.dataset.away ?? '').split(' ').filter(Boolean).length) : width
     })
     render(<Live samples={[]} />)
     await until(() => expect(one('settings-toggle')).not.toBeNull())
@@ -86,6 +89,42 @@ describe('the bars of the live page', () => {
     expect(one('key-map-toggle')!.textContent).toBe('Key Map')
     expect(one('midi-map-toggle')!.textContent).toBe('MIDI Map')
     expect(undescribedControls(one('status-bar')!)).toEqual([])
+  }, 60_000)
+
+  // Beside the tempo and the grid the status bar needs up to 940 px with these in it, and what has no room there is cut off:
+  // Perform and Mix, its last cells, could be neither seen nor pressed, and the agent's Undo lay under Tap.
+  it('has the computer keyboard, the mapping modes and the load behind More in a narrow window of a piece read by BPM', async () => {
+    const moved = ['computer-keys-toggle', 'key-map-toggle', 'midi-map-toggle', 'performance-meter']
+    await open((away) => 980 - 100 * away, 940)
+    const [status, row] = [one('status-bar')!, document.getElementById('top-bar-cells')!]
+    // Read by time there is room for them.
+    expect(inOrder(status, moved)).toEqual(moved)
+    expect(inOrder(row, moved)).toEqual([])
+
+    await act(async () => void (await window.ambientLive!.call('set_time', { by: 'bpm' })))
+    await until(() => expect(inOrder(row, moved)).toEqual(moved))
+    expect(inOrder(status, ['time-cells', 'settings-toggle', 'perform-toggle', 'mixer-toggle', ...moved])).toEqual(['time-cells', 'settings-toggle', 'perform-toggle', 'mixer-toggle'])
+    for (const id of moved) expect(one(id)!.closest<HTMLElement>('[data-rank]')?.dataset.rank, id).toBe(String(TOP_BAR_RANKS.maps))
+    expect(row.dataset.away).toBe(String(TOP_BAR_RANKS.maps))
+    // The load is drawn as it is in the status bar, and each bar says which of the two has them.
+    expect(one('performance-meter')!.textContent).not.toContain('RAM')
+    expect(says(status)).not.toContain('Key Map')
+    expect(says(one('top-bar')!)).toContain('Key Map')
+    expect(undescribedControls(one('top-bar')!)).toEqual([])
+    expect(undescribedControls(status)).toEqual([])
+
+    await act(async () => void (await window.ambientLive!.call('set_time', { by: 'time' })))
+    await until(() => expect(inOrder(status, moved)).toEqual(moved))
+    expect(says(status)).toContain('Key Map')
+    expect(says(one('top-bar')!)).not.toContain('Key Map')
+  }, 60_000)
+
+  it('has them in the status bar from the width at which they stand beside the tempo and the grid', async () => {
+    await open(undefined, 960)
+    await act(async () => void (await window.ambientLive!.call('set_time', { by: 'bpm' })))
+    const ids = ['time-cells', 'computer-keys-toggle', 'key-map-toggle', 'midi-map-toggle', 'performance-meter', 'perform-toggle', 'mixer-toggle']
+    await until(() => expect(inOrder(one('status-bar')!, ids)).toEqual(ids))
+    expect(inOrder(one('top-bar')!, ids)).toEqual([])
   }, 60_000)
 
   it('puts what has no room behind More, shows it under the row at a press, and puts it away at a press on the field', async () => {

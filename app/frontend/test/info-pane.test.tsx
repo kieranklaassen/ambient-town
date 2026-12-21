@@ -100,6 +100,27 @@ describe('a text longer than the corner', () => {
     expect(text.scrollTop).toBe(0)
   })
 
+  it('stays where it is read while the words of the same control change, and says that it goes on', async () => {
+    render(<Shell />)
+    const text = tall(204, 132)
+    const loop = screen.getByTestId('loop')
+    fireEvent.pointerOver(loop)
+    await waitFor(() => expect(goesOn()).toBe(true))
+    text.scrollTop = 30
+    fireEvent.scroll(text)
+    // As a figure in an entry does that is on show: the load, a level, the place of the playhead.
+    for (const [attr, value] of Object.entries(infoProps('Loop', 'Plays the field again when it ends: 3 passes now.'))) loop.setAttribute(attr, value)
+    await waitFor(() => expect(paragraphs()).toEqual(['Plays the field again when it ends: 3 passes now.']))
+    // What watches the words has had its turn too.
+    await new Promise((done) => setTimeout(done, 0))
+    expect(text.scrollTop).toBe(30)
+    expect(goesOn()).toBe(true)
+    // Another control's text is read from its top all the same.
+    fireEvent.pointerOver(screen.getByTestId('bare'))
+    await waitFor(() => expect(title()).toBe('Bare'))
+    await waitFor(() => expect(text.scrollTop).toBe(0))
+  })
+
   it('says nothing of the kind of one that fits', async () => {
     render(<Shell />)
     // Its last line shows whole: what is out of sight is the room under it.

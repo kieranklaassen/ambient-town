@@ -126,8 +126,12 @@ describe('the lines under the exported files', () => {
     // The slide is drawn by it, so it stands where the word does.
     expect(button('export-keep-switch').getAttribute('aria-checked')).toBe('false')
     expect(stands('export-keep-switch')).toBe('Off')
-    expect(text('export-keeping-line')).toBe(KEEP_SIGNED_OUT)
     expect(button('export-keep-switch').disabled).toBe(true)
+    // The switch cannot be pressed and its words are in the ink of that: what to do about it is a line of its own.
+    expect(text('export-keeping-line')).toBe(KEEP_SIGNED_OUT)
+    expect(button('export-keep-switch').contains(screen.getByTestId('export-keeping-line'))).toBe(false)
+    expect(screen.getByTestId('export-keeping-line').className).toBe('al-panel__status')
+    expect(button('export-keep-switch').querySelector('.al-panel__label')!.textContent).toBe('Keep exports')
     expect(undescribedControls(signedOut.container)).toEqual([])
     signedOut.unmount()
 

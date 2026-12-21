@@ -136,7 +136,8 @@ formats are dropped entry by entry, never thrown.
 
 The MIDI block's table of its own (a row and a **Learn** button per control)
 is gone. Mapping is a mode of the whole page: **MIDI Map**
-in the status bar, **Mod+M**, or **Map** in the MIDI block turn it on, every control
+in the status bar (behind **More** of the top bar in a window under 960 px of
+a piece read by BPM), **Mod+M**, or **Map** in the MIDI block turn it on, every control
 that can be mapped is boxed, a click picks one, and the next knob, fader or
 pad moved on the controller is given to it. The same mode with the computer
 keyboard as the source is **Key Map** (**Mod+Shift+K**). Both, what is mappable and
@@ -152,4 +153,5 @@ is in the same table under its own target, and `withLiveControlSemantics`
 only settles how a press reads for it: a key or a pad on a switch flips it.
 
 Test ids: `midi-map` (the cell in the MIDI block), `midi-map-toggle` and
-`key-map-toggle` (status bar), `map-panel`, `map-overlay`.
+`key-map-toggle` (status bar, or the top bar where the status bar has no room
+for them), `map-panel`, `map-overlay`.

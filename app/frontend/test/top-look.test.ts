@@ -30,6 +30,21 @@ describe('the sheet of the top bar and the status bar', () => {
     expect(sets('.al-load', 'min-inline-size')).toEqual(['72px'])
   })
 
+  it('draws the load and the mapping modes behind More as in the status bar', () => {
+    // The line under the figure stands in the cell, in both bars.
+    const load = rules.filter(({ selector }) => selector.endsWith('.al-load')).map(({ selector }) => selector)
+    expect(load).toEqual(['.workstation-shell.sg-grid :is(.al-statusbar, .al-topbar.al-fold) .al-load'])
+    expect(sets('.al-load', 'position')).toEqual(['relative'])
+    // As high as its cells: as high as the bar it would stand out of the line of what is behind More with it.
+    expect(sets('.al-topbar.al-fold .al-topbar__maps', 'block-size')).toEqual(['auto'])
+  })
+
+  it('drops the name of the agent’s line where it would lie under Stop and Undo', () => {
+    // The dot, the name and what parts them take 59 px, and Undo with the cross beside it 69.
+    expect(sets('.al-statusbar > .al-agent-line', 'container')).toEqual(['al-agent-line / inline-size'])
+    expect(css).toMatch(/@container al-agent-line \(max-width: 169px\) \{\s*\.workstation-shell\.sg-grid \.al-agent-line__who \{\s*display: none;/)
+  })
+
   it('makes what comes before Play as wide as the browser, less what stands round it, and only out of room that is left', () => {
     // 8 px before it and 16 after it: Play then begins 8 px past the browser, where the tools do.
     expect(sets('.al-topbar__lead[data-beside]', 'max-inline-size')).toEqual(['calc(var(--al-browser-cols) * 20px - 16px)'])

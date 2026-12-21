@@ -259,8 +259,8 @@ loopback driver has been tried.
   window and the real host, on Linux): Link (under In time with) joins a session, a tempo
   typed in the field becomes the session's, and it leaves again; without the
   host the cell is off. Under `xvfb-run` give it a screen the app's 1440 by
-  900 window fits on (`-s "-screen 0 1920x1080x24"`): on xvfb's default 1280
-  the header has no room for the CPU meter another of its tests clicks.
+  900 window fits on (`-s "-screen 0 1920x1080x24"`): xvfb's default is 1280
+  wide, narrower than that window.
 - The rest is unit tests on a stand-in session: the tempo arithmetic, undo
   of a tempo set here and undo across one the session made, a sounding stroke
   playing on through one, the slide and the jump back into step, the tape.

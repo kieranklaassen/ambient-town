@@ -133,10 +133,22 @@ strokes wait, and More itself. Of what is left there the vibe with its amount
 goes first, then Depth, the level and the length. The whole order is in
 `app/frontend/pages/live/top-bar-ranks.ts` and `tool-ranks.ts`.
 
+The status bar has no More. Its hint gives way, then the words of the way to the
+Mac app. A piece read by BPM puts the tempo's group there, so in a window under
+960 px the computer keyboard's switch, Key Map, MIDI Map and the load are cells
+of the top bar instead, among the first to go behind its More (`mapsInTopBar` in
+`app/frontend/pages/live/index.tsx`), and Perform and Mix stay in view. While
+the agent's line stands where the hint does, a window under 1200 px has no way
+to the Mac app in the bar, and in little room the line drops its name: Stop and
+Undo are whole at every width.
+
 The tools stand still whatever is picked. Their names and their keys go by the
 width of the row alone (`TOOLS_SHOW_FROM` in `tool-ranks.ts`, written on the row
 as `data-shows`), and the one that is chosen is no heavier than the rest. Where
 they have no names, a screen that is touched has the chosen one's beside them.
+
+Size in the tools' row is the size of the stroke in hand with Select, which it
+shows and changes, and the brush's with Paint.
 
 What the page has to say hangs under the bar as notes, at its right, and goes
 when it is done (`.al-toasts`). Two notes stay until they are answered: the
@@ -149,3 +161,12 @@ See the end of this page's plan,
 [2026-12-20-2150](plans/2026-12-20-2150-feat-pro-ui-in-the-app-plan.md), for what
 was measured before. What was checked of the finished page is written here
 with the change that proves it.
+
+- **Both bars in a narrow window**, in Chromium on a standalone build handed an
+  account, an agent that answers from a script and the way to the Mac app, by
+  time and by BPM with the longest grid (`1/16T`), from 1280 down to 720 px,
+  with the hint, with the agent's line at work and with it done: neither bar
+  holds more than its width, and the middle of every control it shows takes a
+  press. By BPM at 900 px Key Map was turned on and off from behind More with
+  the pointer and with the keyboard alone, and the panel of CPU, open while the
+  window was drawn from 1000 to 720 px, hung from More.

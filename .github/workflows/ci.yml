@@ -140,8 +140,7 @@ jobs:
         run: npm run standalone
 
       # A screen the app's own 1440 by 900 window fits on: xvfb's default is
-      # 1280 wide, and there the header has no room for the CPU meter the test
-      # clicks.
+      # 1280 wide, narrower than that window.
       - name: Run the desktop app test
         run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run desktop:test
         env:

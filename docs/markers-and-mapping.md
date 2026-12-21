@@ -44,7 +44,8 @@ the other.
 
 Both are modes of the whole page.
 
-1. Turn the mode on: **Key Map** or **MIDI Map** in the status bar,
+1. Turn the mode on: **Key Map** or **MIDI Map** in the status bar (in a
+   narrow window of a piece read by BPM, behind More of the top bar),
    **Mod+Shift+K** or **Mod+M**. Every control that can be mapped gets a box, and the browser
    pane shows the list of mappings.
 2. Click a control (or its row in the list). It is picked: the click does not

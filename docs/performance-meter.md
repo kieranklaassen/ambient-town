@@ -1,6 +1,6 @@
 # CPU and memory
 
-The status bar has a **CPU** cell, right of the **Key Map** and **MIDI Map** switches: the load as a figure, with a line under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
+The status bar has a **CPU** cell, right of the **Key Map** and **MIDI Map** switches: the load as a figure, with a line under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. In a window under 960 px of a piece read by BPM the cell and the switches left of it are in the top bar, behind **More** (`docs/bpm-mode.md`). What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
 
 ## What "CPU" means here
 
@@ -34,7 +34,7 @@ Why:
 
 - The cell's bar is the load; it turns amber from 50 % and red from 80 %. Removing or bypassing the devices at the top of the panel's list is what brings it down.
 - Load counts devices that run, whether or not they are heard. A removed effect stops costing time once it is gone.
-- In the status bar it is as wide whatever it says, and does not give way. In the menu of a small screen, where it shows CPU and RAM, the RAM half goes first where the row is too narrow, then the cell.
+- In the status bar, and behind More of the top bar, it is as wide whatever it says, and does not give way. In the menu of a small screen, where it shows CPU and RAM, the RAM half goes first where the row is too narrow, then the cell.
 
 ## For an agent
 

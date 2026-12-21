@@ -432,13 +432,14 @@ get plug-ins back.
 
 ## CPU and memory
 
-The header's CPU and RAM cell shows more here than in a browser tab. The
-engine's load is measured (the app is cross-origin isolated), dropouts are
-counted, and the shell answers the page with what the system holds for the
-app's processes and for the plug-in host, and how much of a core each takes
-(`usage.mjs`; the host's process is read from `/proc` on Linux and with `ps`
-on macOS). A plug-in's own work is in the plug-in host's row, not in the
-engine's load. `docs/performance-meter.md` has the rest.
+The status bar's CPU cell, with the memory in its panel, shows more here
+than in a browser tab. The engine's load is measured (the app is
+cross-origin isolated), dropouts are counted, and the shell answers the page
+with what the system holds for the app's processes and for the plug-in host,
+and how much of a core each takes (`usage.mjs`; the host's process is read
+from `/proc` on Linux and with `ps` on macOS). A plug-in's own work is in
+the plug-in host's row, not in the engine's load.
+`docs/performance-meter.md` has the rest.
 
 ## What has been checked, and where
 

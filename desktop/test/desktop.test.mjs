@@ -438,6 +438,10 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
   it('joins an Ableton Link session through the plug-in host, and leaves it', async () => {
     // The host is the Link peer, so the cell is live here; in a browser tab it is not.
     const cell = page.getByTestId('transport-link')
+    // At the width the window opens with, the top bar may have put the cell behind More.
+    const more = page.getByTestId('top-bar-more')
+    await cell.waitFor({ state: 'attached' })
+    if (!(await cell.isVisible())) await more.click()
     await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()
     await cell.click()
     await page.locator('[data-testid="transport-link"][data-link="on"]').waitFor()
@@ -454,6 +458,8 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
 
     await cell.click()
     await page.locator('[data-testid="transport-link"][data-link="off"]').waitFor()
+    // Left open, More would take the next test's first press on the page: it shuts, and does nothing else.
+    if ((await more.getAttribute('aria-expanded')) === 'true') await page.keyboard.press('Escape')
   })
 
   it('finds the plug-ins in the person’s plug-in folder', async () => {
@@ -549,7 +555,7 @@ desktopSuite('Ambient Town desktop', { skip }, () => {
     await meter.click()
     const panel = page.getByTestId('performance-panel')
     assert.match(await panel.getByTestId('performance-load').textContent(), /^Load\d/)
-    // The top bar's cell is the load alone: what the app holds is in the panel.
+    // The status bar's cell is the load alone: what the app holds is in the panel.
     assert.match(
       await panel.getByTestId('performance-app-memory').textContent(),
       /^App, as the system sees it\d+(\.\d)? [MG]B$/,

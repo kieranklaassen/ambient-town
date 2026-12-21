@@ -24,25 +24,28 @@ export function keepingLine(file: KeepingFile): string {
 
 /**
  * Under the exported files: the switch that says whether exports go to the
- * account, a line for each file of the last export, and Keep, which sends
- * what did not go. Nothing where the page has no account to keep them in.
+ * account (while nobody is signed in it is off, with a line under it that
+ * says to sign in), a line for each file of the last export, and Keep, which
+ * sends what did not go. Nothing where the page has no account to keep them in.
  */
 export function KeepingLines({ kept }: { kept: KeptExports }) {
   if (kept.state === 'no-server') return null
   const signedOut = kept.state === 'signed-out'
+  const said = infoProps(
+    'Kept in your account',
+    'Says whether an export is also kept in your account. A kept export is listed under Kept, at the top of this panel, on the website and in the desktop app alike, whichever one made it.',
+  )
   return (
     <div data-testid="export-keeping">
       <PanelSwitch
         label={
-          <span
-            data-testid="export-keeping-line"
-            {...infoProps(
-              'Kept in your account',
-              'Says whether an export is also kept in your account. A kept export is listed under Kept, at the top of this panel, on the website and in the desktop app alike, whichever one made it.',
-            )}
-          >
-            {signedOut ? KEEP_SIGNED_OUT : kept.keeping ? 'Exports are kept in your account' : 'Exports stay on this computer'}
-          </span>
+          signedOut ? (
+            'Keep exports'
+          ) : (
+            <span data-testid="export-keeping-line" {...said}>
+              {kept.keeping ? 'Exports are kept in your account' : 'Exports stay on this computer'}
+            </span>
+          )
         }
         on={kept.keeping && !signedOut}
         role="switch"
@@ -60,6 +63,12 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
               : 'Off: an export is saved to your downloads only. Press to have each export also sent to your account; Keep sends the one that is here.',
         )}
       />
+      {/* What to do is under the switch and no part of it: the switch cannot be pressed now, and its words are in the ink of that. */}
+      {signedOut && (
+        <PanelStatus data-testid="export-keeping-line" {...said}>
+          {KEEP_SIGNED_OUT}
+        </PanelStatus>
+      )}
       {kept.files.map((file) => (
         <PanelStatus key={file.uid} tone={file.state.kind === 'failed' ? 'error' : 'plain'} data-testid={`export-keeping-${file.format}`}>
           <span className="al-panel__kind">{file.format.toUpperCase()}</span> {keepingLine(file)}
