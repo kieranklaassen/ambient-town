@@ -112,6 +112,8 @@ function Flat({ start }: { start: SampleRegion }) {
 }
 
 const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
+/** Opens the line the ways that do not fit are behind. */
+const openRest = () => fireEvent.click(screen.getByTestId('randomize-way-rest'))
 
 // The rules of the round that gave the block its give ---------------------------------------------------------
 
@@ -127,7 +129,7 @@ function section(heading: string): string {
 }
 const round8 = section('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')
 const round9 = section('/* --- The settings of a way draw no scroll bar either (round nine) --- */')
-const round10 = section('/* --- The ways a press sets stand first and are drawn to be pressed, the rest under what they lack (round ten) --- */')
+const round10 = section('/* --- The ways that fit stand under one heading, the rest behind one line (round ten) --- */')
 const round11 = section('/* --- A way pointed at is drawn over the list (round eleven) --- */')
 
 /** The declarations of the rule with this selector, in that section. */
@@ -154,25 +156,38 @@ describe('the Way part of Randomize', () => {
     for (const sample of [phrase, drone, held]) {
       const { unmount } = render(<Block start={strokeOf(sample)} />)
       const list = screen.getByTestId('randomize-way-list')
-      const rows = within(list).getAllByRole('button')
+      openRest()
+      const rows = within(list).getAllByRole('button').filter((each) => each !== screen.getByTestId('randomize-way-rest'))
       expect(rows.map((each) => each.dataset.testid).sort(), sample.name).toEqual(WAYS.map((way) => `randomize-way-${way.id}`).sort())
       for (const each of rows) expect(each.querySelectorAll('svg.al-way-pass').length, each.dataset.testid).toBeGreaterThanOrEqual(2)
       unmount()
     }
   })
 
-  it('has the ways a press sets first, counted, and the rest under what each lacks', () => {
+  it('has the ways that fit, counted, and the rest behind one line, under what each lacks', () => {
     for (const sample of [phrase, held]) {
       const parts = waysByPress(shownOf(strokeOf(sample)).all)
       const { unmount } = render(<Block start={strokeOf(sample)} />)
       const list = screen.getByTestId('randomize-way-list')
-      const groups = within(list).getAllByRole('group')
-      // The first group is what can be pressed: its heading says so and how many, and no row of it is held.
+      // The heading over the list counts them and says what the figures at the ends of the rows are of.
+      const said = screen.getByTestId('randomize-way-pick')
+      expect(said.firstElementChild?.textContent, sample.name).toContain(`${parts.can.length} ways fit`)
+      expect(said.lastElementChild?.textContent).toBe('passes')
+      // The list holds them and no row that takes no press.
       const can = screen.getByTestId('randomize-way-can')
-      expect(groups[0]).toBe(can)
-      expect(can.querySelector('.al-ways__part-name')?.textContent, sample.name).toBe(`Can play this stroke${parts.can.length}`)
+      expect(within(list).getAllByRole('group')).toEqual([can])
       expect(within(can).getAllByRole('button').map((each) => each.dataset.testid)).toEqual(parts.can.map((way) => `randomize-way-${way.id}`))
       expect(within(can).getAllByRole('button').every((each) => each.getAttribute('aria-disabled') === null)).toBe(true)
+      // One line says how many do not fit, and opens them.
+      const rest = screen.getByTestId('randomize-way-rest')
+      const held = parts.held.reduce((sum, group) => sum + group.ways.length, 0)
+      expect(rest.textContent).toBe(`${held} do not fit`)
+      expect(rest.getAttribute('aria-expanded')).toBe('false')
+      expect(undescribedControls(document.body)).toEqual([])
+      fireEvent.click(rest)
+      expect(rest.getAttribute('aria-expanded')).toBe('true')
+      const groups = within(list).getAllByRole('group')
+      expect(groups[0]).toBe(can)
       // Then a group for each thing a way can lack, with the reason as its heading and every row of it held.
       const lacks = screen.getAllByTestId('randomize-way-lacks')
       expect(groups.slice(1)).toEqual(lacks)
@@ -186,21 +201,24 @@ describe('the Way part of Randomize', () => {
         // The heading is in words, and is what each of its rows says in its info text.
         for (const cell of rows) expect(resolveInfo(cell)?.text, cell.dataset.testid).toContain(`Not for this stroke. ${parts.held[index].lacks}.`)
       })
-      // The line over the list sends the eye to the top of it, with the number that stands there.
-      expect(screen.getByTestId('randomize-way-pick').textContent).toContain(`Press one of the ${parts.can.length} ways at the top of the list.`)
+      // A second press puts them away again.
+      fireEvent.click(rest)
+      expect(screen.queryAllByTestId('randomize-way-lacks')).toEqual([])
       unmount()
     }
   })
 
-  it('draws the ways as a bare list, and a held one with no accent in it', () => {
-    // A row has no edge of its own: the lit one is filled, as in every list of the page.
-    expect(rule('.al-ways__part:not([data-held]) .al-ways__row', round10)).toBe('')
-    expect(bar).toMatch(/\.al-ways__row\[data-on\] \{\s*background: var\(--al-accent-fill\);/)
-    // The heading over them has its count at the other end of the line, in the bar's one grey for a heading.
-    expect(rule('.al-ways__part:not([data-held]) > .al-ways__part-name', round10)).toContain('justify-content: space-between;')
+  it('draws the ways as a bare list in the colour of the sound, and a held one with no colour in it', () => {
+    // A row has no edge of its own: the lit one is filled, as in every list of the page, and None, which stands for nothing, is lifted.
+    expect(bar).toMatch(/\.al-ways__row\[data-on\] \{[^}]*background: var\(--al-accent-fill\);/)
+    expect(bar).toMatch(/\.al-ways__row--none\[data-on\] \{\s*background: var\(--al-press-chosen\);/)
+    // The heading over them has what is counted at the other end of the line, in the bar's one grey for a heading.
+    expect(rule('.al-ways__pick > .al-ways__part-name', round10)).toContain('justify-content: space-between;')
     expect(bar).toMatch(/ \.al-ways__part-name,[^{]*\{\s*color: var\(--pro-muted\);/)
-    expect(rule('.al-ways__part[data-held] > .al-ways__part-name', round10)).toContain('text-transform: none;')
-    expect(rule('.al-ways__part[data-held] .al-way-pass__new', round10)).toContain('fill: currentColor;')
+    // A note wears the sound's own colour, as its stroke does on the field; a way that does not fit has the ink of what is off.
+    expect(bar).toMatch(/\.al-ways \{\s*--al-way-ink: color-mix\(in srgb, var\(--al-sound-hue/)
+    expect(bar).toMatch(/\.al-way-pass__new \{\s*fill: var\(--al-way-ink\);/)
+    expect(bar).toMatch(/\.al-ways__row\[aria-disabled='true'\] \{\s*--al-way-ink: var\(--pro-off\);/)
     // The earlier rounds are as they were: a new rule is in its own section.
     expect(round8).not.toContain('al-ways__part')
     expect(round9).not.toContain('al-ways__part')
@@ -208,6 +226,7 @@ describe('the Way part of Randomize', () => {
 
   it('holds a way that has nothing to play on the stroke, and says why', () => {
     render(<Block start={strokeOf(phrase)} />)
+    openRest()
     const all = shownOf(strokeOf(phrase)).all.families.flatMap((family) => family.ways)
     for (const way of all) {
       const cell = row(way.id)
@@ -236,11 +255,15 @@ describe('the Way part of Randomize', () => {
     expect(said.textContent).toContain(`No way can play "${drone.name}"`)
     expect(said.hasAttribute('data-of-sound')).toBe(true)
     expect(resolveInfo(said)!.text.length).toBeLessThanOrEqual(340)
-    // Nothing is offered to press: no group of ways that can play it, and every row held.
+    // Nothing is offered to press: no group of ways that can play it, no heading that counts them, and every row held.
     expect(screen.queryByTestId('randomize-way-can')).toBeNull()
-    expect(within(screen.getByTestId('randomize-way-list')).getAllByRole('button').every((cell) => cell.getAttribute('aria-disabled') === 'true')).toBe(true)
+    expect(screen.queryByTestId('randomize-way-pick')).toBeNull()
+    openRest()
+    const rows = within(screen.getByTestId('randomize-way-list')).getAllByRole('button').filter((cell) => cell !== screen.getByTestId('randomize-way-rest'))
+    expect(rows).toHaveLength(WAYS.length)
+    expect(rows.every((cell) => cell.getAttribute('aria-disabled') === 'true')).toBe(true)
     expect((screen.getByTestId('randomize-way-another') as HTMLButtonElement).disabled).toBe(true)
-    for (const cell of within(screen.getByTestId('randomize-way-list')).getAllByRole('button')) expect(resolveInfo(cell)!.text.length, cell.dataset.testid).toBeLessThanOrEqual(340)
+    for (const cell of rows) expect(resolveInfo(cell)!.text.length, cell.dataset.testid).toBeLessThanOrEqual(340)
     // A press on a held way asks for nothing.
     fireEvent.click(row(WAYS[0].id))
     expect(onAsk).not.toHaveBeenCalled()
@@ -251,19 +274,21 @@ describe('the Way part of Randomize', () => {
     const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
     render(<Block start={strokeOf(phrase)} onAsk={onAsk} pass={1} />)
     expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('randomize-way-pick').textContent).toContain('ways at the top of the list.')
-    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    // With no way the notes as written are drawn over the list, one picture for every pass.
+    expect(screen.getByTestId('randomize-way-now').dataset.written).toBe('')
+    expect(screen.getByTestId('randomize-way-passes').querySelectorAll('svg.al-way-pass')).toHaveLength(1)
     expect(screen.queryByTestId('randomize-way-order')).toBeNull()
     fireEvent.click(row(way.id))
     expect(onAsk).toHaveBeenLastCalledWith({ way: way.id })
     expect(row(way.id).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.queryByTestId('randomize-way-pick')).toBeNull()
+    expect(screen.getByTestId('randomize-way-now').dataset.written).toBeUndefined()
     expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('false')
     const passes = screen.getByTestId('randomize-way-passes').querySelectorAll('svg.al-way-pass')
     expect(passes).toHaveLength(way.passes)
     // In turn, each place one pass: on the second pass of its lane the second of its different passes sounds.
     expect([...passes].map((each) => each.hasAttribute('data-lit'))).toEqual(Array.from({ length: way.passes }, (_, index) => index === 1))
-    expect(screen.getByTestId('randomize-way').textContent).toContain(`${way.name} · ${way.passes} passes`)
+    // Its row has its name and its count, and nothing over the list says them again.
+    expect(row(way.id).textContent).toBe(`${way.name}${way.passes}`)
   })
 
   it('says what a way lends a sound of one held note, and gives it the ways of a held chord', () => {
@@ -273,7 +298,7 @@ describe('the Way part of Randomize', () => {
     render(<Block start={stroke} onAsk={onAsk} />)
     const pick = screen.getByTestId('randomize-way-pick')
     expect(pick.dataset.lent).toBe('3')
-    expect(pick.textContent).toBe(`Press one of the 6 ways at the top of the list. "${held.name}" holds too few notes for a chord, so a way lends it three of its key.`)
+    expect(pick.firstElementChild?.textContent).toBe('6 ways fit with three lent notes')
     expect(resolveInfo(pick)?.text).toContain(LENT_WORDS)
     expect(resolveInfo(pick)!.text.length).toBeLessThanOrEqual(340)
     expect(screen.queryByTestId('randomize-way-held')).toBeNull()
@@ -287,14 +312,13 @@ describe('the Way part of Randomize', () => {
     fireEvent.click(row('rising'))
     expect(onAsk).toHaveBeenLastCalledWith({ way: 'rising' })
     expect(row('rising').getAttribute('aria-pressed')).toBe('true')
-    expect(screen.queryByTestId('randomize-way-pick')).toBeNull()
     expect(screen.getByTestId('randomize-way-passes').querySelectorAll('svg.al-way-pass')).toHaveLength(can[0].passes)
   })
 
   it('says nothing of lent notes for a sound with a chord or a phrase of its own', () => {
     render(<Block start={strokeOf(phrase)} />)
     expect(screen.getByTestId('randomize-way-pick').dataset.lent).toBeUndefined()
-    expect(screen.getByTestId('randomize-way-pick').textContent).not.toContain('lends')
+    expect(screen.getByTestId('randomize-way-pick').textContent).not.toContain('lent')
   })
 
   it('sets the order and how long a place lasts from the stroke\'s own word, and None takes the way off', () => {
@@ -413,7 +437,7 @@ describe('the Way part of Randomize', () => {
     expect(screen.getByTestId('device-randomize').className).not.toContain('shrink-0')
     // The flat form is laid out by the block's width; the bar's height says only whether the list keeps its rows.
     expect(query('(max-width: 690px)')).toContain('flex-direction: column;')
-    expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 56px;')
+    expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 72px;')
     expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 0 1 auto;')
     expect(round8).not.toContain('max-height')
     // The settings scroll too where the block is too narrow for them beside the list: no part of the bar draws a scroll bar.
@@ -444,7 +468,7 @@ describe('the Way part of Randomize', () => {
       const wide = drawn()
       expect(wide).toHaveLength(way.passes)
       expect(new Set(wide).size).toBe(1)
-      const line = (each: number) => each * way.passes + (way.passes - 1) * 2
+      const line = (each: number) => each * way.passes + (way.passes - 1)
       // The line stands in the room measured, and is as wide as does: a pass wider and it would wrap, costing the list a row.
       expect(line(wide[0])).toBeLessThanOrEqual(room)
       expect(line(wide[0] + 1)).toBeGreaterThan(room)
@@ -452,11 +476,12 @@ describe('the Way part of Randomize', () => {
     expect(drawn()[0]).toBeLessThan(passWide(SET_WIDE_SQUARE, way.passes))
   })
 
-  it('draws a pass no wider than it is read at and no narrower than it is read', () => {
-    // A line of few passes in a wide room is not stretched: a pass is drawn at the size it is read at.
-    expect(passWide(700, 2)).toBe(40)
-    expect(passWide(228, 7)).toBe(30)
-    expect(passWide(250, 8)).toBe(29)
+  it('draws the passes as wide as their place, and none narrower than it is read', () => {
+    // One pass or two have the whole of the place, which is as wide whatever a way shows.
+    expect(passWide(257, 1)).toBe(257)
+    expect(passWide(700, 2)).toBe(349)
+    expect(passWide(228, 7)).toBe(31)
+    expect(passWide(250, 8)).toBe(30)
     // A room too small for even the least wraps rather than drawing passes nothing can be read from.
     expect(passWide(20, 8)).toBe(10)
   })
@@ -467,35 +492,39 @@ describe('the Way part of Randomize', () => {
     const other = ways.find((each) => each.id !== one.id)!
     const wide = (part: Element) => Number(part.querySelector('svg.al-way-pass')!.getAttribute('width'))
     const { container } = render(<Block start={strokeOf(phrase)} />)
-    // With no way set, the place over the list holds the line that says what to press, and draws nothing.
+    // With no way set, the place over the list has the stroke's notes as written.
     const place = container.querySelector('.al-ways__read')!
-    expect(place.contains(screen.getByTestId('randomize-way-pick'))).toBe(true)
-    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
-    // Pointed at, a row is drawn there, named, and larger than in its own row; the line that says what to press is kept, so its room is kept too.
-    fireEvent.pointerEnter(row(one.id))
     const now = () => screen.getByTestId('randomize-way-now')
+    const asWritten = () => {
+      expect(place.contains(now())).toBe(true)
+      expect(now().dataset.written).toBe('')
+      expect(resolveInfo(now())?.title).toBe('As written')
+    }
+    asWritten()
+    // Pointed at, a row is drawn there, named, and larger than in its own row.
+    fireEvent.pointerEnter(row(one.id))
     expect(now().dataset.pointed).toBe('')
     expect(resolveInfo(now())?.title).toBe(`${one.name}: its passes`)
     // The same passes as its own row has, drawn larger: a row draws what the way has to play on this stroke (`strokeListPictures`).
     const asRow = (each: { id: string }) => row(each.id).querySelectorAll('svg.al-way-pass').length
     expect(now().querySelectorAll('svg.al-way-pass')).toHaveLength(asRow(one))
     expect(wide(now())).toBeGreaterThan(wide(row(one.id)))
-    expect(place.contains(screen.getByTestId('randomize-way-pick'))).toBe(true)
     expect(resolveInfo(now())?.text).toContain('would play')
-    // Another row is drawn in its place, and nothing is drawn once the pointer is off the list.
+    // Another row is drawn in its place, and the notes as written once the pointer is off the list.
     fireEvent.pointerLeave(row(one.id))
     fireEvent.pointerEnter(row(other.id))
     expect(resolveInfo(now())?.title).toBe(`${other.name}: its passes`)
     expect(now().querySelectorAll('svg.al-way-pass')).toHaveLength(asRow(other))
     fireEvent.pointerLeave(row(other.id))
-    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    asWritten()
     // A row come to by the keys is drawn the same (the keys are a move), and a held row with it: what it has to play is the few notes written for the list.
     const lacking = shownOf(strokeOf(phrase)).all.families.flatMap((family) => family.ways).find((each) => each.why !== null)!
+    openRest()
     fireEvent.focus(row(lacking.id))
     expect(resolveInfo(now())?.title).toBe(`${lacking.name}: its passes`)
     expect(resolveInfo(now())?.text).toContain('notes written for the list')
     fireEvent.blur(row(lacking.id))
-    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    asWritten()
     // With a way set, that way is drawn there with no name of its own; a point draws the way pointed at over it, and a press leaves the stroke's own drawn.
     fireEvent.click(row(one.id))
     expect(now().dataset.pointed).toBeUndefined()
@@ -524,19 +553,19 @@ describe('the Way part of Randomize', () => {
     }
   })
 
-  it('reads a way and the line that says what to press in one place, which a point does not change the height of', () => {
-    // The two stand in one cell of a grid, so the place is as tall as the taller of them whichever is shown.
+  it('reads a way in one place, which a point does not change the height of', () => {
+    // Where no way fits, the words that say why and the way pointed at stand in one cell of a grid, so the place is as tall as the taller of them whichever is shown.
     expect(rule('.al-ways__read', round11)).toContain('display: grid;')
-    // And never shorter than a way drawn at its widest: a way of eight passes is drawn narrower than one of two, and the place is not to change height between them.
-    expect(rule('.al-ways__read', round11)).toContain('min-block-size: 28px;')
+    // And as tall as a picture is drawn there (`NOW_HIGH` in randomize-way.tsx), of however many passes.
+    expect(rule('.al-ways__read', round11)).toContain('min-block-size: 34px;')
     expect(rule('.al-ways__read > *', round11)).toContain('grid-area: 1 / 1;')
     expect(rule('.al-ways__read:has(.al-ways__now[data-pointed]) > .lm-hint', round11)).toContain('visibility: hidden;')
-    // And the place is as tall as the widest pass is drawn, so two ways of unlike numbers of passes do not change it either.
+    // The picture hangs from the top of its line, with no height of the letters under it.
     expect(rule('.al-ways__now', round11)).toContain('line-height: 0;')
     // A bar a few cells high still has no room for the picture (round eight): nothing here takes that line's display back.
     expect(rule('.al-ways__now', round11)).not.toContain('display:')
     expect(css.slice(css.indexOf('@container randomize (max-height: 118px)'), css.indexOf('@container randomize (max-height: 118px)') + 120)).toContain('.al-ways__now')
-    // And there the words are all the place has, so they are not given up: the rule that gives them back is written with the whole of the hiding selector, since a query carries no weight of its own and `:has()` carries what it asks for.
+    // And there the words are all the place has, so a point does not take them: the rule that gives them back is written with the whole of the hiding selector, since a query carries no weight of its own and `:has()` carries what it asks for.
     const low = round11.slice(round11.indexOf('@container randomize (max-height: 118px)'))
     expect(low).toContain('.al-ways__read:has(.al-ways__now[data-pointed]) > .lm-hint {\n    visibility: visible;')
     expect(low).toContain('min-block-size: 0;')
@@ -551,6 +580,8 @@ describe('the Way part of Randomize', () => {
     const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
     const { container } = render(<Block start={strokeOf(phrase)} />)
     expect(undescribedControls(container)).toEqual([])
+    openRest()
+    expect(undescribedControls(container)).toEqual([])
     fireEvent.click(row(way.id))
     expect(undescribedControls(container)).toEqual([])
     expect(resolveInfo(screen.getByTestId('randomize-way-now'))?.text).toContain(`${way.passes} different passes`)
@@ -561,6 +592,8 @@ describe('the Way part of Randomize', () => {
     expect(undescribedControls(container)).toEqual([])
     cleanup()
     const held = render(<Block start={strokeOf(drone)} />)
+    expect(undescribedControls(held.container)).toEqual([])
+    openRest()
     expect(undescribedControls(held.container)).toEqual([])
   })
 })

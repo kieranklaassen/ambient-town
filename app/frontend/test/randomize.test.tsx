@@ -104,12 +104,12 @@ const chance = () => screen.getByTestId('randomize-chance') as HTMLSelectElement
 const infoOf = (element: Element) => resolveInfo(element, document.body)
 
 describe('RandomizeBlock, the block at the head of a painted sound\'s chain', () => {
-  it('is a device named Randomize with a knob for each kind of Vary, at the amounts it is given', async () => {
+  it('is a device named Randomize with a line to drag for each kind of Vary, at the amounts it is given', async () => {
     block()
     await drawn()
     const frame = screen.getByTestId('device-randomize')
     expect(within(frame).getByRole('heading').textContent).toBe('Randomize')
-    expect([...screen.getByTestId('randomize-vary').querySelectorAll<HTMLElement>('pro-knob')].map((each) => sliderPart(each).getAttribute('aria-label'))).toEqual(LABELS)
+    expect([...screen.getByTestId('randomize-vary').querySelectorAll<HTMLElement>('pro-slider')].map((each) => sliderPart(each).getAttribute('aria-label'))).toEqual(LABELS)
     expect(LABELS.map((label) => knob(label).getAttribute('aria-valuetext'))).toEqual(VARY_KINDS.map((kind) => `${VARY[kind]}%`))
     expect(LABELS.map(amountOf)).toEqual(VARY_KINDS.map((kind) => VARY[kind]))
     for (const label of LABELS) {
@@ -148,7 +148,7 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
   it('has Again for the strokes just laid while no stroke is selected, and says to select one for how often it sounds', () => {
     const spies = block()
     expect(again().disabled).toBe(false)
-    expect(again().title).toBe(`Again: another variant of its sound for the strokes just laid (${shortcutLabel('stroke.vary')})`)
+    expect(again().title).toBe(`Vary again: another variant of its sound for the strokes just laid (${shortcutLabel('stroke.vary')})`)
     expect(infoOf(again())?.text).toContain('Gives the strokes just laid another variant of their sounds')
     fireEvent.click(again())
     expect(spies.onAgain).toHaveBeenCalledTimes(1)
@@ -260,8 +260,8 @@ function Folding({ starts = true, square = false, onOpenChange = () => {} }: { s
 
 const frame = () => screen.getByTestId('device-randomize')
 
-describe('RandomizeBlock where the bar has the rows: its knobs two by two', () => {
-  it('is about half as wide and says so to the stylesheet, and keeps its four across where the strip does not ask', () => {
+describe('RandomizeBlock where the bar has the rows: its amounts in one column', () => {
+  it('is about half as wide and says so to the stylesheet, and keeps them two by two where the strip does not ask', () => {
     render(<Folding square />)
     expect(frame().className).toContain('w-[132px]')
     expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(true)
@@ -275,8 +275,8 @@ describe('RandomizeBlock where the bar has the rows: its knobs two by two', () =
     expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(false)
   })
 
-  it('has a rule that stands the knobs in two columns, with Again over Sounds and the word over its choice', () => {
-    expect(rule('.al-randomize[data-square] .al-randomize__knobs')).toContain('grid-template-columns: 1fr 1fr;')
+  it('has a rule that stands the amounts in one column, with Vary again over Sounds on and the word over its choice', () => {
+    expect(rule('.al-randomize[data-square] .al-randomize__amounts')).toContain('grid-template-columns: minmax(0, 1fr);')
     expect(rule('.al-randomize[data-square] .al-randomize__line')).toContain('flex-direction: column;')
     expect(rule('.al-randomize[data-square] .al-randomize__sounds')).toContain('flex-direction: column;')
     // The flat forms are the bar's own, measured by the block: the square one is not laid out by a height of its own.

@@ -4,18 +4,19 @@
 // is where a stroke's settings are looked for. It is
 // set now and then and stands in front of effects that are worked all the
 // time, so it takes the least room it can: where the bar is high enough its
-// knobs stand two by two, and its head folds it to a spine. With a stroke
+// amounts stand in one narrow column, and its head folds it to a spine. With a stroke
 // selected it has the way the stroke is played beside them (`randomize-way.tsx`),
 // and is as much wider.
 
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { Chevron, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { VARY_KINDS, VARY_STEP, clampVaryAmount } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
-import { Knob } from '@/pro'
+import { Slider } from '@/pro'
 
+import DiceGlyph from './dice-glyph'
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { PLAYS_AS_IT_IS, VARY_FIELDS, VARY_FOR_ALL, VARY_KEEPS, chanceInfo, type RandomizeTools } from './randomize'
@@ -25,17 +26,16 @@ import { useSwitchedOff } from './use-station-notes'
 
 interface RandomizeBlockProps extends RandomizeTools {
   /**
-   * The bar has the height for the knobs two by two, with Again and Sounds each on a line under them: the block
-   * is about half as wide. Left out, the four stand across it, as they do where the bar lies flat.
+   * The bar has the height for the four amounts in one column, with Vary again and Sounds on each on a line under
+   * them: the block is about half as wide. Left out, they stand two by two, as they do where the bar lies flat.
    */
   square?: boolean
+  /** The colour the sound's strokes have, as a value of CSS: the ways are drawn in it. */
+  hue?: string
   className?: string
 }
 
-/** Four of them fit across the block or two and two, each with its name over it and its number under. */
-const KNOB_SIZE = 30
-
-/** Which way each arrow turns a knob. */
+/** Which way each arrow moves an amount. */
 const ARROW_STEPS: Record<string, number> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }
 
 /** What the fold cell and the spine say of where the settings are while the block is folded. */
@@ -43,8 +43,8 @@ const FOLD_KEEPS = 'Its settings stay as they are, and the right-click menu of a
 
 /**
  * The first block of a painted sound's chain, left of its effects: what is
- * left to chance about its strokes. Four knobs for Vary, then Again and how
- * often the selected stroke sounds.
+ * left to chance about its strokes. How far a new stroke varies in each
+ * of four ways, then Vary again and how often the selected stroke sounds.
  */
 export default function RandomizeBlock({
   amounts,
@@ -57,12 +57,13 @@ export default function RandomizeBlock({
   open = true,
   onOpenChange,
   square = false,
+  hue,
   className = '',
 }: RandomizeBlockProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
   const off = useSwitchedOff('vary')
   const held = off ? off.info : !sound || sound.varies ? null : `${sound.name} plays as it is: ${PLAYS_AS_IT_IS}`
-  // Again is about the selected stroke where there is one, whatever sound the chain is of. A remote has it too: the main station answers.
+  // Vary again is about the selected stroke where there is one, whatever sound the chain is of. A remote has it too: the main station answers.
   const againHeld = stroke && !stroke.varies ? `This stroke plays as it is: ${PLAYS_AS_IT_IS}` : null
   const choice = stroke ? chanceChoice(stroke.chance) : null
   // The fold cell and the spine stand in for each other: the one that was pressed is gone, and the focus goes to the other.
@@ -93,7 +94,7 @@ export default function RandomizeBlock({
           {...infoProps(
             'Randomize',
             infoText(
-              'Randomize, folded to this spine to leave the effects the room. A press opens it again: how far each new stroke is from the sound as listed, Again, how often the selected stroke sounds, and the way it is played.',
+              'Randomize, folded to this spine to leave the effects the room. A press opens it again: how far each new stroke is from the sound as listed, Vary again, how often the selected stroke sounds, and the way it is played.',
               FOLD_KEEPS,
             ),
           )}
@@ -106,7 +107,7 @@ export default function RandomizeBlock({
       </section>
     )
   }
-  /** An amount stands on whole steps, and an arrow with Shift asks a knob for a tenth of one, which would move nothing: it is given a whole one. */
+  /** An amount stands on whole steps, and an arrow with Shift asks for a tenth of one, which would move nothing: it is given a whole one. */
   function stepWithShift(event: ReactKeyboardEvent<HTMLDivElement>) {
     const by = ARROW_STEPS[event.key]
     if (!event.shiftKey || by === undefined) return
@@ -120,8 +121,8 @@ export default function RandomizeBlock({
   return (
     <DeviceFrame
       title="Randomize"
-      info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Again for another variant, how often the selected stroke sounds, and the way it is played, with every way listed and drawn. The same settings are in the right-click menu of a stroke and of a sample in the list."
-      className={`${way ? (square ? 'al-randomize-block--square w-[388px]' : 'al-randomize-block--flat w-[728px]') : `${square ? 'w-[132px]' : 'w-[240px]'} shrink-0`} ${className}`}
+      info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Vary again for another variant, how often the selected stroke sounds, and the way it is played, with every way listed and drawn. The same settings are in the right-click menu of a stroke and of a sample in the list."
+      className={`${way ? (square ? 'al-randomize-block--square w-[416px]' : 'al-randomize-block--flat w-[728px]') : `${square ? 'w-[132px]' : 'w-[240px]'} shrink-0`} ${className}`}
       data-testid="device-randomize"
       actions={
         onOpenChange && (
@@ -144,10 +145,10 @@ export default function RandomizeBlock({
         )
       }
     >
-      <div className="al-randomize-room" data-way={way ? '' : undefined}>
+      <div className="al-randomize-room" data-way={way ? '' : undefined} style={hue ? ({ '--al-sound-hue': hue } as CSSProperties) : undefined}>
         <div className="al-randomize" data-off={held ? '' : undefined} data-square={square ? '' : undefined}>
           <Group
-            name="New strokes vary"
+            name="New strokes vary by"
             className="al-randomize__group"
             {...infoProps(
               'Vary',
@@ -159,10 +160,11 @@ export default function RandomizeBlock({
                 ),
             )}
           >
-            <div className="al-randomize__knobs" onKeyDownCapture={stepWithShift} data-testid="randomize-vary">
+            <div className="al-randomize__amounts" onKeyDownCapture={stepWithShift} data-testid="randomize-vary">
               {VARY_KINDS.map((kind) => (
-                <Knob
+                <Slider
                   key={kind}
+                  inside
                   label={VARY_FIELDS[kind].label}
                   value={amounts[kind]}
                   min={0}
@@ -171,8 +173,8 @@ export default function RandomizeBlock({
                   whole
                   usual={DEFAULT_VARY[kind]}
                   unit="%"
-                  size={KNOB_SIZE}
                   disabled={held !== null}
+                  data-usual={amounts[kind] === DEFAULT_VARY[kind] ? '' : undefined}
                   onMove={(amount) => onChange({ [kind]: clampVaryAmount(amount) })}
                   {...infoProps(VARY_FIELDS[kind].label, held ?? infoText(`In per cent. ${VARY_FIELDS[kind].says}`, VARY_KEEPS, VARY_FOR_ALL))}
                   data-testid={`randomize-${kind}`}
@@ -183,12 +185,13 @@ export default function RandomizeBlock({
           <Group name={stroke ? 'Selected stroke' : 'Strokes just laid'} className="al-randomize__group">
             <div className="al-randomize__line">
               <PlainAction
+                icon={<DiceGlyph />}
                 onClick={onAgain}
                 disabled={againHeld !== null}
-                title={againHeld ?? `Again: another variant of its sound for ${stroke ? 'the selected stroke' : 'the strokes just laid'} (${shortcutLabel('stroke.vary')})`}
+                title={againHeld ?? `Vary again: another variant of its sound for ${stroke ? 'the selected stroke' : 'the strokes just laid'} (${shortcutLabel('stroke.vary')})`}
                 data-testid="randomize-again"
                 {...infoProps(
-                  'Again',
+                  'Vary again',
                   againHeld ??
                     infoText(
                       stroke
@@ -199,17 +202,17 @@ export default function RandomizeBlock({
                     ),
                 )}
               >
-                Again
+                Vary again
               </PlainAction>
               {choice ? (
                 <label className="al-randomize__sounds">
-                  <Hint>Sounds</Hint>
+                  <Hint>Sounds on</Hint>
                   <Dropdown
                     label="How often the selected stroke sounds"
                     value={String(choice.value)}
                     onChange={(event) => onChance(Number(event.target.value))}
                     data-testid="randomize-chance"
-                    {...infoProps('Sounds', chanceInfo(stroke?.chance ?? 1, 'the selected stroke'))}
+                    {...infoProps('Sounds on', chanceInfo(stroke?.chance ?? 1, 'the selected stroke'))}
                   >
                     {CHANCE_CHOICES.map(({ value, label }) => (
                       <option key={label} value={String(value)}>
@@ -222,7 +225,7 @@ export default function RandomizeBlock({
                 <Hint
                   data-testid="randomize-no-stroke"
                   {...infoProps(
-                    'Sounds',
+                    'Sounds on',
                     'How often a stroke sounds, on every pass of the loop or on a share of them, is set for the stroke that is selected. Select one to set it here; its right-click menu has it too.',
                   )}
                 >

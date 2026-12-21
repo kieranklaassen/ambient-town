@@ -3694,11 +3694,11 @@ html.al-number-dragging * {
   flex: none;
 }
 
-/* Four knobs across the block, their names under them as a device's are. */
-.al-randomize__knobs {
-  display: flex;
-  justify-content: space-between;
-  gap: 2px;
+/* What a new stroke varies by, two rows of two: each its name, its figure and the line it is moved along. */
+.al-randomize__amounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 16px;
 }
 
 .al-randomize__line {
@@ -3738,21 +3738,22 @@ html.al-number-dragging * {
   block-size: 100%;
 }
 
-/* Lying flat the settings stand beside the list, each as tall as the bar; the group's name goes, as the others' do. */
+/* Lying flat the settings stand beside the list, which is as tall as the bar. */
 .al-ways:not([data-square]) {
   display: grid;
-  grid-template: 'set list' minmax(0, 1fr) / 250px minmax(0, 1fr);
-  gap: 0 10px;
+  grid-template: 'head pick' auto 'set pick' minmax(0, 1fr) / 250px minmax(0, 1fr);
+  gap: 5px 10px;
+}
+
+.al-ways > .lm-group__head {
+  flex: none;
+  grid-area: head;
+  align-items: center;
 }
 
 /* How far, Order and Holds in one line there: the bar has no height for two. */
 .al-ways:not([data-square]) .al-ways__choices {
   grid-template-columns: 0.7fr 1.2fr 1fr;
-}
-
-.al-ways:not([data-square]) > .lm-group__head,
-.al-ways:not([data-square]) > .lm-group__name {
-  display: none;
 }
 
 .al-ways__set {
@@ -3764,11 +3765,6 @@ html.al-number-dragging * {
   min-inline-size: 0;
   overflow: hidden auto;
   scrollbar-width: none;
-}
-
-.al-ways__line {
-  display: flex;
-  gap: 4px;
 }
 
 .al-ways__now {
@@ -3792,10 +3788,19 @@ html.al-number-dragging * {
   inline-size: 100%;
 }
 
-/* Every way, the ones a press sets first and the rest under what they lack: it scrolls where the bar is lower than the list is long. */
+/* What is picked from: None, which stands still, and the ways under it. */
+.al-ways__pick {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  grid-area: pick;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+/* The ways that fit, and the rest behind their one line: it scrolls where the bar is lower than the list is long. */
 .al-ways__list {
   flex: 1 1 0;
-  grid-area: list;
   min-block-size: 0;
   padding-block-end: 6px;
   overflow: hidden auto;
@@ -3811,7 +3816,7 @@ html.al-number-dragging * {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   box-sizing: border-box;
   inline-size: 100%;
   margin: 0;
@@ -3838,14 +3843,10 @@ html.al-number-dragging * {
   background: none;
 }
 
-.al-ways__row[aria-disabled='true'] .al-way-picture {
-  opacity: 0.7;
-}
-
-/* Four passes wide whatever a way shows, so the names stand in one line. */
+/* Four passes wide whatever a way shows, so the pictures begin on one line and the counts end on one. */
 .al-ways__row > .al-way-picture {
   flex-wrap: nowrap;
-  inline-size: 86px;
+  inline-size: 99px;
 }
 
 .al-ways__name {
@@ -3858,7 +3859,32 @@ html.al-number-dragging * {
 
 .al-ways__count {
   flex: none;
+  min-inline-size: 14px;
   font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* The line the ways that do not fit are behind: its sign turns down as they come. */
+.al-ways__rest {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.al-ways__rest[aria-expanded='true'] > svg {
+  rotate: 90deg;
+}
+
+.al-ways__rest:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
 }
 
 /* Under a finger a row is as tall as a finger needs. */
@@ -3880,39 +3906,12 @@ html.al-number-dragging * {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 1px;
 }
 
 .al-way-pass {
   display: block;
   flex: none;
-  border-radius: var(--lm-radius);
-  background: var(--lm-sunken);
-  color: var(--lm-text);
-}
-
-.al-way-pass[data-lit] {
-  outline: 1px solid var(--lm-accent);
-  outline-offset: 0;
-}
-
-.al-way-pass__same {
-  fill: currentColor;
-  opacity: 0.8;
-}
-
-.al-way-pass__new {
-  fill: var(--lm-accent);
-}
-
-.al-way-pass__rest {
-  fill: currentColor;
-  opacity: 0.25;
-}
-
-/* On the lit row the pictures keep their own ground, so the accent in them is read. */
-.al-ways__row[data-on] .al-way-pass {
-  background: var(--lm-bg);
 }
 
 /* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
@@ -6108,14 +6107,12 @@ html.al-number-dragging * {
   The block is set now and then and stands in front of the effects, which are
   worked all the time: at 212 wide a chain scrolled one effect sooner. Where
   the bar has the rows (`SQUARE_RANDOMIZE_ROWS` in device-strip.tsx) the four
-  knobs stand two by two, with Again and Sounds each on a line under them, in
-  a block about half as wide. Lower than that it keeps its four across.
+  amounts stand in one column, with Vary again and how often it sounds each on
+  a line under them, in a block about half as wide. Lower than that they stand
+  two by two.
 */
-.al-randomize[data-square] .al-randomize__knobs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  justify-items: center;
-  gap: 8px 2px;
+.al-randomize[data-square] .al-randomize__amounts {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .al-randomize[data-square] .al-randomize__line {
@@ -6529,7 +6526,7 @@ html.al-number-dragging * {
 /* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */
 
 /*
-  With a stroke selected the block is as wide as the ways want (700 px lying flat, 358 upright). Where the bar
+  With a stroke selected the block is as wide as the ways want (728 px lying flat, 416 upright). Where the bar
   has not that much room it gives it back rather than push the end of the chain out of view: it stretches with
   the place for a next effect (`.al-add`), so it gives way with it, down to a width its two parts still read at.
   Under that the chain scrolls as before, by the wheel, with the end it is cut at faded.
@@ -6569,8 +6566,8 @@ html.al-number-dragging * {
     flex: 0 1 auto;
   }
 
-  .al-ways:not([data-square]) > .al-ways__list {
-    flex: 1 0 56px;
+  .al-ways:not([data-square]) > .al-ways__pick {
+    flex: 1 0 72px;
   }
 }
 
@@ -6624,62 +6621,39 @@ html.al-number-dragging * {
   display: none;
 }
 
-/* --- The ways a press sets stand first and are drawn to be pressed, the rest under what they lack (round ten) --- */
+/* --- The ways that fit stand under one heading, the rest behind one line (round ten) --- */
 
 /*
-  The list of ways answers one question before any other: which of these can be pressed. Those stand first
-  (`waysByPress`), under a heading that counts them. The ways that have nothing to play on the stroke follow, and
-  are drawn as what is not to be pressed: fainter, their pictures with no accent in them, under a heading that is
-  the reason itself.
+  The list of ways answers one question before any other: which of these can be pressed. Those are what it holds
+  as it opens, under a heading that counts them and says what the figures at their ends are of. The ways that have
+  nothing to play on the stroke come when they are asked for, fainter, each group under the reason itself.
 */
-.al-ways__part:not([data-held]) {
-  gap: 2px;
+.al-ways__part {
+  gap: 1px;
 }
 
-.al-ways__part:not([data-held]) > .al-ways__part-name {
+.al-ways__pick > .al-ways__part-name {
   display: flex;
+  flex: none;
   justify-content: space-between;
-  padding-inline-end: 6px;
+  gap: 8px;
 }
 
-.al-ways__part-count {
-  font-variant-numeric: tabular-nums;
-}
-
-/* What a held group lacks is a sentence, and is set as one: no capitals, and it wraps where it is long. */
+/* What a held group lacks is a sentence, and wraps where it is long. */
 .al-ways__part[data-held] {
-  margin-block-start: 6px;
-}
-
-.al-ways__part[data-held] > .al-ways__part-name {
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.al-ways__part[data-held] .al-way-picture {
-  opacity: 0.45;
-}
-
-.al-ways__part[data-held] .al-way-pass__new {
-  fill: currentColor;
-  opacity: 0.8;
+  margin-block-start: 2px;
 }
 
 /* --- A way pointed at is drawn over the list (round eleven) --- */
-/* What a way does is read in one place: the stroke's own way is drawn there,
-   and the way of the row pointed at over it. Where no way is set, that place
-   holds the line that says what to press, so the two stand one on the other
-   in a grid of a single cell. The place is then as tall as the taller of them
-   whichever is shown, and never shorter than a way drawn at its widest, so
-   that nothing under the pointer moves as it goes down the list; the line
-   that says what to press is hidden and kept, not dropped, so that its room
-   is kept with it. Where no way can play the sound at all, the words that say
-   why are hidden the same way while a row is pointed at: reading the shapes
-   is all there is to do in that state, and the two cannot both stand in one
-   cell. */
+/* What a way does is read in one place, as tall whatever it holds, so that
+   nothing under the pointer moves as it goes down the list: the stroke's
+   notes as written, its own way, or the way of the row pointed at. Where no
+   way can play the sound, the words that say why have the place, and the way
+   pointed at stands on them in a grid of a single cell: the words are hidden
+   and kept, not dropped, so that their room is kept with them. */
 .al-ways__read {
   display: grid;
-  min-block-size: 28px;
+  min-block-size: 34px;
 }
 
 .al-ways__read > * {
@@ -6690,18 +6664,17 @@ html.al-number-dragging * {
   visibility: hidden;
 }
 
-/* The place holds nothing between a press and the stroke taking the way: it
-   gives its floor up, so the settings under it do not move down and back. */
+/* Nothing to draw and nothing to say, as in a bar a few cells high: no room is held for it. */
 .al-ways__read:empty {
   min-block-size: 0;
 }
 
-/* A bar a few cells high draws no way at all (round eight): there the line
-   that says what to press is all the place has, and a row pointed at leaves
-   it where it is. The rule is written with the whole of the selector above,
-   not the shorter one: `:has()` carries what it asks for into the count, and
-   a query carries nothing, so a shorter selector here would lose however
-   late it stands. */
+/* A bar a few cells high draws no way at all (round eight): there the words
+   that say why are all the place has, and a row pointed at leaves them where
+   they are. The rule is written with the whole of the selector above, not the
+   shorter one: `:has()` carries what it asks for into the count, and a query
+   carries nothing, so a shorter selector here would lose however late it
+   stands. */
 @container randomize (max-height: 118px) {
   .al-ways__read {
     min-block-size: 0;
@@ -6712,15 +6685,11 @@ html.al-number-dragging * {
   }
 }
 
-/* The way drawn there is hung from the top of its line, which is left no line
-   height of its own, so that the place is as tall as the picture and no taller
-   and a way of eight passes, drawn narrower than one of two (`passWide`), is
-   not made to stand in a line of its own height. The line is left a line
-   (`display: block` above, which a low bar turns to `none`), so the picture is
-   set in it rather than laid out around it. The way pointed at is named by its
-   own row in the list, where the pointer is, and nothing is written beside the
-   picture: a name there would take the room the passes are drawn at
-   (`passWide`), which is the whole of it. */
+/* The picture is hung from the top of its line, which is left no line height
+   of its own, so that the place is as tall as the picture and no taller. The
+   way pointed at is named by its own row in the list, where the pointer is,
+   and nothing is written beside the picture: a name there would take the room
+   the passes are drawn at (`passWide`), which is the whole of it. */
 .al-ways__now {
   line-height: 0;
 }

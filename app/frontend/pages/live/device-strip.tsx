@@ -117,6 +117,9 @@ export interface ActiveSound {
   colour: number | null
 }
 
+/** The colour of a sound's strokes, as a value of CSS, once it has one. */
+const hueOf = (sound: ActiveSound): string | undefined => (sound.colour ? `var(--lm-brush-${sound.colour})` : undefined)
+
 interface DeviceStripProps {
   enabled: boolean
   /**
@@ -258,9 +261,9 @@ const LOW_SECOND_PX = 420
 const RECORD_TIGHT_UNDER = { tall: 1360, low: 1552 } as const
 
 /**
- * From this many rows of chain Randomize stands its knobs two by two, with Again and Sounds each on a line under
- * them, and is about half as wide. Under it the block has its four across: in thirteen rows the square form has
- * nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
+ * From this many rows of chain Randomize stands its four amounts in one column, with Vary again and how often it
+ * sounds each on a line under them, and is about half as wide. Under it they stand two by two: in thirteen rows the
+ * square form has nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
  */
 export const SQUARE_RANDOMIZE_ROWS = 14
 
@@ -318,7 +321,7 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
-      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
+      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} hue={hueOf(sound)} />}
       {track && (
         <EffectChain
           key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
@@ -559,7 +562,7 @@ export default function DeviceStrip({
       }}
       atWork={(record?.running.length ?? 0) > 0}
       levels={levels}
-      sound={sound && { name: sound.name, hue: sound.colour ? `var(--lm-brush-${sound.colour})` : null }}
+      sound={sound && { name: sound.name, hue: hueOf(sound) ?? null }}
       onShow={(next) => {
         if (next === 'mix') setView('mix')
         else {
@@ -771,7 +774,7 @@ export default function DeviceStrip({
               </>
             )}
             {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
-            {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
+            {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} hue={hueOf(sound)} />}
             {open === 'sound' &&
               (live && sound ? (
                 <SoundChain
