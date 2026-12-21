@@ -4,17 +4,18 @@
   the strokes and their handles, the sketch and the words of the empty field.
   The strokes themselves, the grid and the light over it are drawn elsewhere.
 
-  The row is one row at every width (`pro/bar-row.tsx`): 40 px high, a control
-  of it 28. What belongs together stands 8 px apart, and a group 16 px from
-  the one before it. The order in which they go behind More is in
-  `pages/live/tool-ranks.ts`.
+  The row is one row at every width (`pro/bar-row.tsx`): 40 px high, the
+  joined tools 28 and every other control of it 24, on one middle line. What
+  belongs together stands 8 px apart, and a group 16 px from the one before
+  it. The order in which they go behind More, and what the width alone
+  decides, is in `pages/live/tool-ranks.ts`.
 */
 
 /* ---- The row ---- */
 
-/* 6 px over and under a control make the row 40 px, open or shut, so nothing in it moves as More opens. */
+/* 6 px over and under the tools make the row 40 px, open or shut, so nothing in it moves as More opens. */
 .workstation-shell.sg-grid .al-toolbar.al-fold {
-  --al-part: 28px;
+  --al-part: 24px;
 
   align-content: flex-start;
   align-items: center;
@@ -29,7 +30,7 @@
 /* What a hand has open hangs over the ruler and the field. */
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-open] {
   z-index: 30;
-  padding-inline-end: 8px;
+  padding-inline-end: 20px;
 }
 
 /* The 8 px at the right end, as a thing of the row: a cell that reaches into a padding is not counted as cut. */
@@ -97,6 +98,15 @@
   margin-inline: -4px;
 }
 
+/* What is on is filled, and no heavier, under the pointer too: the cells after it stand where they stood. */
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) {
+  --al-on-weight: 400;
+}
+
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option {
+  font-weight: 400;
+}
+
 /* A word a cell has only on More's line, where what it stood beside is not there to say it. */
 .workstation-shell.sg-grid .al-more-word {
   display: none;
@@ -109,7 +119,7 @@
 
 .workstation-shell.sg-grid .al-toolbar.al-fold > .al-more {
   position: relative;
-  margin-inline: -8px 0;
+  margin-inline: -8px var(--al-more-over, 0px);
   padding: 0;
 }
 
@@ -163,6 +173,10 @@
 
 /* ---- The tools ---- */
 
+.workstation-shell.sg-grid .al-toolbar .al-tools {
+  --al-part: 28px;
+}
+
 .workstation-shell.sg-grid .al-toolbar .al-tool {
   display: inline-flex;
   align-items: center;
@@ -183,9 +197,43 @@
   color: inherit;
 }
 
-/* The keys and the few words that only help are let go, not put behind More, and so are the tools' names once all the rest is away. */
+/* Their names and their keys go by the row's width alone, so the tools stand still whatever is in hand. */
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-shows~='names']) .al-tool__name,
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-shows~='keys']) .al-tool__key {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-shows~='names']) .al-tool {
+  padding-inline: 6px;
+}
+
+/* A finger has nothing to rest on a sign and be told: the tool in hand has its word after the five, in a place of its own, so none of them moves for it. */
+.workstation-shell.sg-grid .al-tools__said {
+  display: none;
+  flex: none;
+  inline-size: 60px;
+  margin-inline: -6px;
+  color: var(--pro-accent);
+  font-size: var(--pro-text-size);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .workstation-shell.sg-grid .al-toolbar.al-fold:not([data-shows~='names']) > .al-tools__said {
+    display: block;
+  }
+
+  @container toolroom (width < 760px) {
+    .workstation-shell.sg-grid .al-toolrows > .al-tools__said {
+      display: block;
+      inline-size: 54px;
+      margin-inline: -4px;
+    }
+  }
+}
+
+/* The few words that only help are let go and not put behind More. */
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='1'] [data-rank='1'],
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] [data-rank='11'],
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away='1'] > .al-more {
   display: none;
 }
@@ -193,7 +241,7 @@
 /* ---- A name, and what it names ---- */
 
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.lm-bar-group, .al-named) {
-  --lm-bar-part: 28px;
+  --lm-bar-part: var(--al-part);
 
   display: inline-flex;
   align-items: center;
@@ -239,10 +287,20 @@
 }
 
 .workstation-shell.sg-grid .al-amount {
+  display: grid;
+  grid-template-columns: 94px;
+}
+
+.workstation-shell.sg-grid .al-amount > pro-slider {
   --value-room: 34px;
   --pro-gap: 6px;
 
-  inline-size: 94px;
+  min-inline-size: 0;
+}
+
+/* In the one row a pixel of the line is one per cent, where there is room for that. */
+.workstation-shell.sg-grid .al-toolbar.al-fold .al-amount {
+  grid-template-columns: minmax(94px, 156px);
 }
 
 /* A word that is pressed has no box, as the rest of the row's have none. */
@@ -254,7 +312,7 @@
 }
 
 .workstation-shell.sg-grid .al-toolbar .lm-joined > .lm-plain-action {
-  inline-size: 28px;
+  inline-size: var(--al-part);
   min-inline-size: 0;
   padding: 0;
   justify-content: center;
@@ -322,23 +380,14 @@
   color: var(--pro-accent);
 }
 
-/* All that may go is away: a long name gives way, down to a few letters, and so do the lines of the two sliders. */
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] {
-  column-gap: 12px;
-}
-
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] > :is(.al-in-hand, .lm-bar-group) {
+/* Once Follow is away a long name gives way, down to a few letters, and so do the lines of the two sliders: each no further than what stands in it, so that nothing comes to lie over what is beside it. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='7'] > :is(.al-in-hand, .lm-bar-group) {
   flex: 0 1 auto;
-  min-inline-size: 0;
+  min-inline-size: min-content;
 }
 
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] > .al-in-hand {
-  min-inline-size: 64px;
-}
-
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='11'] .al-amount {
-  flex: 0 1 94px;
-  min-inline-size: 80px;
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='7'] > .al-in-hand {
+  min-inline-size: 84px;
 }
 
 /* A cell that opens a menu, lit because something is set in it, is on as a switch is. */
@@ -379,12 +428,38 @@
   white-space: nowrap;
 }
 
+/* The answer stands in the row, open or shut, and how many it is to stays away with the names. */
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-shows~='answers'][data-away~='12'] > .al-proposals > .al-proposals__count {
+  display: none;
+}
+
+/* A field too narrow for the tools and the answer in one row: the answer hangs under the row's end, and goes into More's panel with the rest while that is open. */
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-shows~='answers'], [data-open]) > .al-proposals {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: 100%;
+  inset-inline-end: 8px;
+  padding: 6px 8px;
+  border-end-start-radius: var(--pro-panel-radius);
+  border-end-end-radius: var(--pro-panel-radius);
+  background: var(--pro-panel);
+  box-shadow: var(--pro-shadow);
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-shows~='answers'], [data-open]) > .al-proposals > .al-proposals__count {
+  display: inline;
+}
+
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-open]:not([data-shows~='answers']) > .al-proposals {
+  order: 3;
+}
+
 /* ---- More: a dot while something that is on is behind it ---- */
 
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='4'][data-lit~='4'] > .al-more::after,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='5'][data-lit~='5'] > .al-more::after,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='6'][data-lit~='6'] > .al-more::after,
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='9'][data-lit~='9'] > .al-more::after {
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='10'][data-lit~='10'] > .al-more::after {
   position: absolute;
   inset-block-start: 4px;
   inset-inline-end: 4px;
@@ -471,6 +546,7 @@
   }
 
   .workstation-shell.sg-grid .al-toolrows .al-amount {
+    grid-template-columns: 1fr;
     flex: 1 1 94px;
     max-inline-size: 180px;
   }
@@ -498,6 +574,15 @@
   flex: none;
 }
 
+/* Pulled along, the row keeps Delete: it stops at the left edge, and the rest goes by under it. */
+.workstation-shell.sg-grid .al-strokebar > .al-delete {
+  position: sticky;
+  z-index: 1;
+  inset-inline-start: -8px;
+  margin-inline: -8px -4px;
+  background: var(--pro-panel);
+}
+
 /* What is cut off at the bar's edge would take a ring round it with it. */
 .workstation-shell.sg-grid .al-strokebar :focus-visible {
   outline-offset: -2px;
@@ -517,7 +602,7 @@
   box-sizing: border-box;
   block-size: 20px;
   border-block-end: 1px solid var(--pro-line);
-  /* The loop's band lies under the times and over the ruler's own ground. */
+  /* The loop lies under the times and over the ruler's own ground. */
   isolation: isolate;
   background: var(--pro-panel);
   cursor: pointer;
@@ -545,7 +630,7 @@
   color: var(--pro-text);
 }
 
-/* The loop: a soft band over what comes round, and a thin handle at each of its ends. Unlit, only the ends are there. */
+/* The loop round the whole piece: a line along the top of what comes round, and a thin handle at each of its ends. Unlit, only the ends are there. */
 .workstation-shell.sg-grid .al-loop {
   position: absolute;
   z-index: -1;
@@ -556,11 +641,11 @@
 }
 
 .workstation-shell.sg-grid .al-loop[data-lit='true'] {
+  border-block-start: 2px solid var(--al-accent-fill);
   border-inline-color: var(--al-accent-fill);
-  background: var(--pro-accent-soft);
 }
 
-/* Round a part it takes the double-click that gives the loop the whole piece again, along its top and not where a click seeks. */
+/* Round a part it is a soft band, which says what part. It takes the double-click that gives the loop the whole piece again, along its top and not where a click seeks. */
 .workstation-shell.sg-grid .al-loop--part {
   inset-block-end: auto;
   inset-inline: auto;
@@ -570,10 +655,6 @@
   border: 0;
   background: transparent;
   pointer-events: auto;
-}
-
-.workstation-shell.sg-grid .al-loop--part[data-lit='true'] {
-  background: transparent;
 }
 
 .workstation-shell.sg-grid .al-loop--part::before {
@@ -699,11 +780,12 @@
   justify-content: flex-start;
   inline-size: 100%;
   background: transparent;
-  color: var(--pro-text);
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-depth .al-cell.al-depth__set:hover {
   background: var(--pro-quiet-over);
+  color: var(--pro-text);
 }
 
 /* A level, under the line it is read at. */
@@ -747,8 +829,8 @@
   inset-block: 0;
   display: flex;
   align-items: flex-start;
-  /* A name ends where the loop does, with the dots a cut name has: never narrower than a number. */
-  max-inline-size: min(120px, max(20px, 100% - var(--al-marker-at, 0%)));
+  /* A name ends where the next marker stands, or where the loop does, with the dots a cut name has. By the loop's end it is never narrower than a number. */
+  max-inline-size: min(120px, max(20px, 100% - var(--al-marker-at, 0%)), var(--al-marker-next, 200%) - var(--al-marker-at, 0%));
   padding: 1px 0 0;
   border: 0;
   border-inline-start: 1px solid var(--pro-muted);
@@ -766,14 +848,14 @@
   overflow: hidden;
   padding-inline: 5px 6px;
   border-radius: 0 var(--pro-radius) var(--pro-radius) 0;
-  background: color-mix(in srgb, var(--pro-text) 14%, transparent);
+  background: color-mix(in srgb, var(--pro-text) 14%, var(--pro-panel));
   line-height: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .workstation-shell.sg-grid .al-marker:hover > .al-marker__flag {
-  background: color-mix(in srgb, var(--pro-text) 24%, transparent);
+  background: color-mix(in srgb, var(--pro-text) 24%, var(--pro-panel));
 }
 
 .workstation-shell.sg-grid .al-marker--selected {
@@ -811,15 +893,17 @@
 
 /*
   A chip of the field's ground, so that a name reads on a stroke of any colour
-  and with a wave under it. The kit writes its place on the element for a line
+  and with a wave under it, and no more than that: it is as low as its words
+  and lets the wave through. The kit writes its place on the element for a line
   14 px high; the chip is put round that line's middle. On a thin stroke it is
-  as low as the stroke, and never lower than its words.
+  as low as the stroke. On a picked one it leaves the grip on the level its
+  place (`gripRoomPx` in `pages/live/use-clip-drag.ts`).
 */
 .workstation-shell.sg-grid .lm-stroke__tag {
-  --al-chip: clamp(14px, 100cqh - 2px, 20px);
+  --al-chip: clamp(14px, 100cqh - 2px, 16px);
 
   /* As wide as its words, and never past the stroke's end: what does not fit is the end of the name. */
-  inset-inline-end: 4px;
+  inset-inline-end: max(4px, var(--al-grip-room, 0px));
   inline-size: max-content;
   max-inline-size: -moz-available;
   max-inline-size: -webkit-fill-available;
@@ -832,10 +916,10 @@
   gap: 0 5px;
   overflow-x: visible;
   overflow-y: clip;
-  padding-inline: 8px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--lm-sunken) 85%, transparent);
-  font-size: var(--pro-label-size);
+  padding-inline: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lm-sunken) 60%, transparent);
+  font-size: var(--pro-hint-size);
   line-height: var(--al-chip);
 }
 
@@ -843,19 +927,23 @@
   flex: none;
 }
 
-/* Less the sound's mark and the gap after it. */
 .workstation-shell.sg-grid .lm-stroke__name {
-  max-inline-size: calc(100% - 17px);
+  max-inline-size: 100%;
   overflow: hidden;
   color: var(--pro-text);
   font-weight: 500;
   text-overflow: ellipsis;
 }
 
+/* Where the sound's mark stands before it, less the mark and the gap after it. */
+.workstation-shell.sg-grid .lm-sound-icon + .lm-stroke__name {
+  max-inline-size: calc(100% - 17px);
+}
+
 .workstation-shell.sg-grid .lm-stroke__meta {
   color: color-mix(in srgb, var(--lm-stroke-ink), var(--pro-text) 30%);
   font-family: var(--pro-font);
-  font-size: var(--pro-label-size);
+  font-size: var(--pro-hint-size);
   font-variant-numeric: tabular-nums;
 }
 
@@ -864,10 +952,31 @@
   block-size: 12px;
 }
 
+/* A phone's strokes are short: the name has the room of the sound's mark. Upright it starts further out in the round end as well. */
+@media (pointer: coarse) and (max-width: 480px), (pointer: coarse) and (max-height: 480px) {
+  .workstation-shell.sg-grid .lm-stroke__tag {
+    padding-inline: 5px;
+  }
+
+  .workstation-shell.sg-grid .lm-stroke__tag > .lm-sound-icon:first-child {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .lm-stroke__tag > .lm-sound-icon:first-child + .lm-stroke__name {
+    max-inline-size: 100%;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 480px) {
+  .workstation-shell.sg-grid .lm-stroke__tag {
+    margin-inline-start: -5px;
+  }
+}
+
 /* The word of a line is there whole or not at all (the kit wraps what does not fit out of sight), so both are one height. */
 .workstation-shell.sg-grid .lm-stroke__automation-room,
 .workstation-shell.sg-grid .lm-stroke__automation-room::before {
-  block-size: var(--al-word, 18px);
+  block-size: var(--al-word, 16px);
 }
 
 .workstation-shell.sg-grid .lm-stroke__tag > .lm-stroke__automation-room {
@@ -875,27 +984,39 @@
 }
 
 .workstation-shell.sg-grid .lm-stroke__automation-label {
-  block-size: var(--al-word, 18px);
-  padding-inline: 8px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--lm-sunken) 85%, transparent);
-  font-size: var(--pro-label-size);
-  line-height: var(--al-word, 18px);
+  block-size: var(--al-word, 16px);
+  padding-inline: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lm-sunken) 60%, transparent);
+  font-size: var(--pro-hint-size);
+  line-height: var(--al-word, 16px);
 }
 
-/* On a tall stroke the kit puts the name in the top row, and there it has its whole height. */
+/* On a tall stroke the kit puts the name in the top row: there it stands clear of the line of the level under it. */
 @container stroke (min-height: 58px) {
   .workstation-shell.sg-grid .lm-stroke__tag {
-    margin-block-start: 0;
+    margin-block-start: -3px;
   }
 }
 
-/* A stroke thinner than a line of words (a small screen on its side) shows as much of the words as it can. */
-@container stroke (max-height: 13px) {
+/* A stroke thinner than a line of words (a small screen on its side): the chip is the stroke's own height, and the words stand a little higher in it and reach past it, so that no letter loses its foot. */
+@container stroke (max-height: 14px) {
   .workstation-shell.sg-grid .lm-stroke__tag {
+    --al-chip: 100cqh;
+
     padding-inline: 5px;
     border-radius: 0;
-    font-size: var(--pro-hint-size);
+    line-height: calc(var(--al-chip) - 3px);
+    overflow-clip-margin: 1px;
+  }
+
+  .workstation-shell.sg-grid .lm-stroke__name {
+    margin-block: -2.5px -0.5px;
+    padding-block: 3px;
+  }
+
+  .workstation-shell.sg-grid .lm-stroke__tag .lm-sound-icon {
+    block-size: min(12px, 100cqh);
   }
 }
 
@@ -909,7 +1030,8 @@
 /* On one not much longer than it is tall it is as long as the round ends leave (application.css). */
 @container stroke (min-height: 60px) and (aspect-ratio < 9 / 4) {
   .workstation-shell.sg-grid .lm-stroke__tag {
-    max-inline-size: calc(100cqw - 2 * var(--al-name-inset));
+    margin: 0;
+    max-inline-size: calc(100cqw - var(--al-name-inset) - max(var(--al-name-inset), var(--al-grip-room, 0px)));
   }
 }
 
@@ -1145,12 +1267,33 @@
 
 /* ---- The empty field: how to begin ---- */
 
+/* The one sentence that says how the instrument is played: large and light, on one line or two. */
+.workstation-shell.sg-grid .al-empty {
+  container: empty / inline-size;
+}
+
 .workstation-shell.sg-grid .al-invite {
-  max-inline-size: min(100%, 32em);
+  max-inline-size: 100%;
   color: var(--pro-text);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 38px;
   text-wrap: balance;
+}
+
+@container empty (width < 700px) {
+  .workstation-shell.sg-grid .al-invite {
+    font-size: 24px;
+    line-height: 30px;
+  }
+}
+
+/* A phone draws the page larger, and its field has two lines of this. */
+@container empty (width < 340px) {
+  .workstation-shell.sg-grid .al-invite {
+    font-size: clamp(16px, 6.6cqi, 19px);
+    line-height: 1.3;
+  }
 }
 
 /* Where the piece starts, and beside it what can be pressed. */
@@ -1167,6 +1310,7 @@
   background: transparent;
   color: var(--pro-muted);
   font-size: var(--pro-text-size);
+  text-wrap: balance;
 }
 
 .workstation-shell.sg-grid .al-start__press {

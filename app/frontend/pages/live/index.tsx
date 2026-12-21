@@ -8717,6 +8717,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 }
               }
               selectedCount={chosen.length}
+              selectedMixed={chosen.some((stroke) => stroke.rows !== chosen[0].rows)}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}

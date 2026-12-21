@@ -46,8 +46,12 @@ export const LEVEL_GRIP_HALF_PX = 7
 export const LEVEL_GRAB_PX = 4
 /** How far the level line keeps from the stroke's top and bottom edge. */
 export const LEVEL_PAD_PX = 4
+/** Half the height of that grip as it is drawn. */
+const LEVEL_GRIP_RISE_PX = 4.5
 /** Clear space between a stroke's name and the level grip beside it. */
 export const LEVEL_NAME_GAP_PX = 3
+/** A name with less room than this beside the grip says nothing: a letter or two. */
+const LEAST_NAME_PX = 44
 /** How much further than a mouse a finger reaches for a handle, in px: a fingertip covers what it points at. */
 export const FINGER_REACH_PX = 8
 /** What one px of drag on the grip adds to the level, in dB: the same on a stroke of any height. */
@@ -67,6 +71,9 @@ export interface ClipHit {
   gainDb?: number
   /** Where the name the stroke shows ends, in px from its left edge; without one it shows none. */
   nameEndPx?: number
+  /** And its rows, in px from the stroke's top; without them it is taken to lie on every one. */
+  nameTopPx?: number
+  nameBottomPx?: number
   /** How much further out than drawn each handle is taken hold of: none for a mouse or a pen. */
   reachPx?: number
   /** The press takes no handle, only the stroke itself: a finger on a stroke that shows none. */
@@ -132,57 +139,106 @@ export function levelLineY(heightPx: number, gainDb: number): number {
  * than the rounded end is grabbed where the end meets the top edge, so one
  * dragged to zero can still be picked up. A narrow clip shrinks its trim
  * strips so there is always an interior to grab. The level grip stands beside
- * the stroke's name, so it does not lie over it, or in the middle of a stroke
- * that shows no name or has no room beside it. It gives way to the fade
- * handles and the trim strips: where it would reach into one of them it is
- * not there.
+ * the stroke's name, past a fade handle that stands there already, or in the
+ * middle of a stroke whose name it does not touch. It never lies on the name,
+ * and gives way to the fade handles and the trim strips: where it has no place
+ * of its own it is not there.
  */
 export function clipHandles(
   shape: Pick<
     ClipShape,
-    'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx' | 'heightPx' | 'gainDb' | 'nameEndPx'
+    'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx' | 'heightPx' | 'gainDb' | 'nameEndPx' | 'nameTopPx' | 'nameBottomPx'
   >,
 ): ClipHandles {
-  const cap = Math.min(shape.capPx ?? 0, shape.widthPx / 2)
-  const fadeInX = Math.max(shape.fadeInPx, cap)
-  const fadeOutX = shape.widthPx - Math.max(shape.fadeOutPx, cap)
-  const edgePx = Math.min(EDGE_ZONE_PX, shape.widthPx / 3)
+  const { fadeInX, fadeOutX, edgePx } = clipEnds(shape)
   if (shape.heightPx === undefined) return { fadeInX, fadeOutX, edgePx, level: null }
 
-  const y = levelLineY(shape.heightPx, shape.gainDb ?? 0)
-  const inFadeBand = y - LEVEL_GRAB_PX <= FADE_HANDLE_PX
-  const overFade = (x: number, fadeX: number) =>
-    inFadeBand && Math.abs(x - fadeX) <= LEVEL_GRIP_HALF_PX + FADE_HANDLE_PX
-  const free = (x: number) =>
-    x - LEVEL_GRIP_HALF_PX > edgePx &&
-    x + LEVEL_GRIP_HALF_PX < shape.widthPx - edgePx &&
-    !overFade(x, fadeInX) &&
-    !overFade(x, fadeOutX)
-
+  const { y, free, overFade } = levelRoom(shape, shape.heightPx)
   const middle = shape.widthPx / 2
-  const places = [middle]
-  if (shape.nameEndPx !== undefined) {
-    // Beside the name only on the straight part of the stroke, short of its rounded end.
-    const beside = shape.nameEndPx + LEVEL_NAME_GAP_PX + LEVEL_GRIP_HALF_PX
-    if (beside + LEVEL_GRIP_HALF_PX <= shape.widthPx - Math.max(edgePx, cap)) places.unshift(beside)
+  const { nameEndPx, nameTopPx = -Infinity, nameBottomPx = Infinity } = shape
+  const places: number[] = []
+  if (nameEndPx !== undefined) {
+    const beside = nameEndPx + LEVEL_NAME_GAP_PX + LEVEL_GRIP_HALF_PX
+    // A fade handle that stands there is passed.
+    places.push(beside, ...[fadeInX, fadeOutX].filter((x) => overFade(beside, x)).map((x) => x + PAST_FADE_PX))
   }
-  const x = places.find(free) ?? middle
-  return { fadeInX, fadeOutX, edgePx, level: { x, y, grip: free(x) } }
+  if (nameEndPx === undefined || y + LEVEL_GRIP_RISE_PX <= nameTopPx || y - LEVEL_GRIP_RISE_PX >= nameBottomPx) places.push(middle)
+  const x = places.find(free)
+  return { fadeInX, fadeOutX, edgePx, level: { x: x ?? middle, y, grip: x !== undefined } }
 }
 
-/** Where the name a stroke shows ends, in px from the stroke's left edge; undefined when it shows none. */
-export function strokeNameEndPx(stroke: Element): number | undefined {
+/** How far a level grip keeps from a fade handle in its band, middle to middle. */
+const PAST_FADE_PX = LEVEL_GRIP_HALF_PX + FADE_HANDLE_PX + 1
+
+/** Where a stroke's fades are grabbed, and how wide its trim strips are. */
+function clipEnds(shape: Pick<ClipShape, 'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx'>) {
+  const cap = Math.min(shape.capPx ?? 0, shape.widthPx / 2)
+  return {
+    cap,
+    fadeInX: Math.max(shape.fadeInPx, cap),
+    fadeOutX: shape.widthPx - Math.max(shape.fadeOutPx, cap),
+    edgePx: Math.min(EDGE_ZONE_PX, shape.widthPx / 3),
+  }
+}
+
+/** The height of a stroke's level line, how far in its rounded end is there, and whether a grip has a place on it at `x`, whatever the name. */
+function levelRoom(shape: Pick<ClipShape, 'widthPx' | 'fadeInPx' | 'fadeOutPx' | 'capPx' | 'gainDb'>, heightPx: number) {
+  const { cap, fadeInX, fadeOutX, edgePx } = clipEnds(shape)
+  const y = levelLineY(heightPx, shape.gainDb ?? 0)
+  const inFadeBand = y - LEVEL_GRAB_PX <= FADE_HANDLE_PX
+  const overFade = (x: number, fadeX: number) => inFadeBand && Math.abs(x - fadeX) <= LEVEL_GRIP_HALF_PX + FADE_HANDLE_PX
+  // The end is a half circle: at the grip's far edge it is as far in as this.
+  const fromMiddle = Math.min(cap, Math.abs(y - heightPx / 2) + LEVEL_GRIP_RISE_PX)
+  const ends = Math.max(edgePx, cap - Math.sqrt(cap * cap - fromMiddle * fromMiddle))
+  const free = (x: number) =>
+    x - LEVEL_GRIP_HALF_PX > ends && x + LEVEL_GRIP_HALF_PX < shape.widthPx - ends && !overFade(x, fadeInX) && !overFade(x, fadeOutX)
+  return { y, ends, free, overFade, fadeOutX }
+}
+
+/**
+ * How much of a picked stroke's right end its name leaves to the level grip,
+ * in px: 0 where the grip has a place under the name. `null` where the two
+ * have no room beside each other: such a stroke shows its grip, and the row
+ * of tools has its name.
+ */
+export function gripRoomPx(shape: Omit<ClipShape, 'trimmable'>): number | null {
+  const { widthPx, heightPx } = shape
+  if (heightPx === undefined) return 0
+  const { y, ends, free, fadeOutX } = levelRoom(shape, heightPx)
+  // A tall stroke has its name in the top row, a few px lower where it is not much longer than it is tall (`look/tools.css`).
+  const nameBottom = heightPx < 3 * ROW_PX ? heightPx : widthPx < (heightPx * 9) / 4 ? 24 : 17
+  if (y - LEVEL_GRIP_RISE_PX >= nameBottom) return 0
+  const last = widthPx - ends - LEVEL_GRIP_HALF_PX - 1
+  const x = [last, fadeOutX - PAST_FADE_PX].find(free)
+  if (x === undefined) return 0
+  const nameEnd = x - LEVEL_GRIP_HALF_PX - LEVEL_NAME_GAP_PX
+  if (nameEnd >= LEAST_NAME_PX) return widthPx - nameEnd
+  // With no name the grip stands in the middle: a stroke that has no place there keeps its name.
+  return free(widthPx / 2) ? null : 0
+}
+
+/** Where the name a stroke shows is: where it ends, from the stroke's left edge, and its rows, from the stroke's top. */
+export interface NamePlace {
+  endPx: number
+  topPx: number
+  bottomPx: number
+}
+
+/** Where a stroke has its name; undefined when it shows none. */
+export function strokeNamePlace(stroke: Element): NamePlace | undefined {
   // The kit's own element for the name and the readouts after it.
   const name = stroke.querySelector('.lm-stroke__tag')
   if (!name) return undefined
-  return name.getBoundingClientRect().right - stroke.getBoundingClientRect().left
+  const box = name.getBoundingClientRect()
+  const from = stroke.getBoundingClientRect()
+  return { endPx: box.right - from.left, topPx: box.top - from.top, bottomPx: box.bottom - from.top }
 }
 
 /**
  * The shape of a stroke `widthPx` by `heightPx` on a field of `secondsPerPixel`.
  * `fades` are the ones the stroke draws, crossfades included, so a handle an
- * overlap moved inward is still where the press lands. `nameEndPx` is where
- * the name it shows ends (`strokeNameEndPx`), left out for a stroke with none.
+ * overlap moved inward is still where the press lands. `name` is where the
+ * name it shows is (`strokeNamePlace`), left out for a stroke with none.
  */
 export function clipShape(
   clip: SampleRegion,
@@ -190,7 +246,7 @@ export function clipShape(
   widthPx: number,
   heightPx: number,
   secondsPerPixel: number,
-  nameEndPx?: number,
+  name?: NamePlace,
 ): ClipShape {
   return {
     widthPx,
@@ -200,7 +256,7 @@ export function clipShape(
     capPx: heightPx / 2,
     heightPx,
     gainDb: clip.gainDb,
-    ...(nameEndPx === undefined ? {} : { nameEndPx }),
+    ...(name && { nameEndPx: name.endPx, nameTopPx: name.topPx, nameBottomPx: name.bottomPx }),
   }
 }
 
@@ -533,7 +589,7 @@ export function useClipDrag({
           bounds.width,
           bounds.height,
           perPixel,
-          strokeNameEndPx(event.currentTarget),
+          strokeNamePlace(event.currentTarget),
         ),
       })
 
@@ -647,7 +703,7 @@ export function useClipDrag({
           bounds.width,
           bounds.height,
           perPixel,
-          strokeNameEndPx(event.currentTarget),
+          strokeNamePlace(event.currentTarget),
         ),
       })
     },

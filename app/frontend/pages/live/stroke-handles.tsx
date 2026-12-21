@@ -178,7 +178,8 @@ export default function StrokeHandles({
   // Where the level grip stood when a drag took it.
   const heldX = useRef<number | null>(null)
   const { width, height } = strokeSize(clip, pxPerSec, rowPx)
-  const shape = clipShape(clip, fades, width, height, 1 / pxPerSec, nameBox?.right)
+  const name = nameBox ? { endPx: nameBox.right, topPx: nameBox.top, bottomPx: nameBox.bottom } : undefined
+  const shape = clipShape(clip, fades, width, height, 1 / pxPerSec, name)
   // Until its sound has decoded a stroke can only be moved.
   if (!shape.trimmable) return null
   const { fadeInX, fadeOutX, level } = clipHandles(shape)

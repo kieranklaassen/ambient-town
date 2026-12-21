@@ -15,6 +15,7 @@ import {
   clipHandles,
   clipShape,
   fingerHand,
+  gripRoomPx,
   heldStroke,
   levelLineY,
   resolveClipDragTarget,
@@ -258,8 +259,8 @@ describe('clipShape', () => {
     expect(clipShape(quiet, quiet, 200, 80, 0.04)).toMatchObject({ heightPx: 80, gainDb: -12 })
   })
 
-  it('carries where the stroke\u2019s name ends when it is told, and nothing about it otherwise', () => {
-    expect(clipShape(clip, clip, 200, 40, 0.04, 120).nameEndPx).toBe(120)
+  it('carries where the stroke\u2019s name is when it is told, and nothing about it otherwise', () => {
+    expect(clipShape(clip, clip, 200, 40, 0.04, { endPx: 120, topPx: 12, bottomPx: 28 })).toMatchObject({ nameEndPx: 120, nameTopPx: 12, nameBottomPx: 28 })
     expect(clipShape(clip, clip, 200, 40, 0.04)).not.toHaveProperty('nameEndPx')
   })
 
@@ -340,7 +341,7 @@ describe('the level grip', () => {
     expect(clipHandles(drawn(4, 300, { gainDb: -18 })).level).toEqual({ x: 150, y: 49, grip: true })
   })
 
-  it('stands beside the stroke\u2019s name instead of over it, where there is room for that', () => {
+  it('stands beside the stroke\u2019s name and never over it', () => {
     const beside = (nameEndPx: number) => nameEndPx + LEVEL_NAME_GAP_PX + LEVEL_GRIP_HALF_PX
     // A name that ends short of the middle, and one that runs past it.
     expect(clipHandles(drawn(2, 300, { nameEndPx: 90 })).level).toEqual({ x: beside(90), y: 15, grip: true })
@@ -348,20 +349,54 @@ describe('the level grip', () => {
     const named = drawn(2, 300, { nameEndPx: 220 })
     expect(press(named, beside(220), 15)).toBe('gain')
     expect(press(named, 150, 15)).toBe('move')
-    // Only on the straight part of the stroke: a name that reaches the rounded end leaves the middle.
-    expect(clipHandles(drawn(2, 300, { nameEndPx: 263 })).level?.x).toBe(beside(263))
-    expect(clipHandles(drawn(2, 300, { nameEndPx: 264 })).level?.x).toBe(150)
-    expect(clipHandles(drawn(4, 300, { nameEndPx: 250 })).level?.x).toBe(150)
-    // A name cut off by the end of the stroke leaves it too.
-    expect(clipHandles(drawn(2, 100, { nameEndPx: 140 })).level).toMatchObject({ x: 50, grip: true })
+    // As far as the trim strip: a name that ends later leaves it no place, and it is not there.
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 272 })).level).toMatchObject({ x: beside(272), grip: true })
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 273 })).level?.grip).toBe(false)
+    expect(clipHandles(drawn(2, 100, { nameEndPx: 96 })).level?.grip).toBe(false)
+    // A rounded end that is further in than the strip at the height of the line is kept clear of as well.
+    expect(clipHandles(drawn(4, 300, { nameEndPx: 260, gainDb: STROKE_GAIN_MIN_DB })).level?.grip).toBe(false)
   })
 
-  it('goes back to the middle when a fade handle stands beside the name', () => {
+  it('stands in the middle over or under a name whose rows it does not touch', () => {
+    const named = { nameEndPx: 280, nameTopPx: 1, nameBottomPx: 17 }
+    expect(clipHandles(drawn(4, 300, { ...named, gainDb: 0 })).level).toMatchObject({ x: 150, grip: true })
+    expect(clipHandles(drawn(4, 300, { ...named, nameBottomPx: 24 })).level?.grip).toBe(false)
+    expect(clipHandles(drawn(2, 300, { nameEndPx: 280, nameTopPx: 12, nameBottomPx: 28, gainDb: STROKE_GAIN_MIN_DB })).level).toMatchObject({ x: 150, grip: true })
+  })
+
+  it('goes past a fade handle that stands beside the name', () => {
     // One row: the line is in the fade band, and a fade out ends right where the name does.
     const faded = drawn(1, 300, { nameEndPx: 190, fadeOutPx: 100 })
-    expect(clipHandles(faded).level).toMatchObject({ x: 150, grip: true })
+    const { level } = clipHandles(faded)
+    expect(level?.grip).toBe(true)
+    expect(level!.x - LEVEL_GRIP_HALF_PX).toBeGreaterThan(200)
     expect(press(faded, 200, 4)).toBe('fade-out')
-    expect(press(faded, 150, 6)).toBe('gain')
+    expect(press(faded, level!.x, 6)).toBe('gain')
+  })
+
+  it('is left its place by the name of a picked stroke, or the whole stroke where the two do not fit', () => {
+    let both = 0
+    for (let rows = 1; rows <= MAX_STROKE_ROWS; rows += 1) {
+      for (let widthPx = 60; widthPx <= 400; widthPx += 7) {
+        for (const over of [{}, { gainDb: 6 }, { gainDb: -12 }, { fadeOutPx: widthPx / 4 }, { fadeInPx: widthPx / 4 }]) {
+          const shape = drawn(rows, widthPx, over)
+          const room = gripRoomPx(shape)
+          const where = `${rows} rows, ${widthPx} px, ${JSON.stringify(over)}`
+          // With no name in its way a grip that has a place has it.
+          if (room === null) {
+            expect(clipHandles(shape).level?.grip, where).toBe(true)
+            continue
+          }
+          if (room === 0) continue
+          both += 1
+          // The longest name there can be: it ends where the room begins.
+          expect(clipHandles({ ...shape, nameEndPx: widthPx - Math.ceil(room) }).level?.grip, where).toBe(true)
+          // And a shorter one has the grip closer.
+          expect(widthPx - room, where).toBeGreaterThanOrEqual(44)
+        }
+      }
+    }
+    expect(both).toBeGreaterThan(200)
   })
 
   it('is taken by a press on it, and a press beside, above or under it moves the stroke', () => {

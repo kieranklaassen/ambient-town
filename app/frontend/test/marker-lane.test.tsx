@@ -79,6 +79,12 @@ describe('the marker lane', () => {
     expect(screen.getByTestId('marker-lane').getAttribute('data-markers')).toBe('2')
   })
 
+  it('tells each marker where the next one stands, so a name ends before it', () => {
+    lane()
+    expect(screen.getByTestId('marker-1').style.getPropertyValue('--al-marker-next')).toBe('50%')
+    expect(screen.getByTestId('marker-2').style.getPropertyValue('--al-marker-next')).toBe('')
+  })
+
   it('says in the info view what every marker, the lane and the name field are', () => {
     const { view } = lane({ selectedId: 'b' })
     expect(undescribedControls(view.container)).toEqual([])
@@ -326,12 +332,16 @@ describe('the Set cell', () => {
     const onToggleAtPlayhead = vi.fn()
     const { rerender } = render(<MarkerCorner atPlayhead={null} onToggleAtPlayhead={onToggleAtPlayhead} />)
     const cell = screen.getByTestId('marker-set')
-    expect(cell.textContent).toBe('Set')
+    // A flag with a plus: a word there would read as a marker's name.
+    const flag = () => cell.querySelector('svg')!.innerHTML
+    const sets = flag()
+    expect(cell.textContent).toBe('')
+    expect(cell.getAttribute('aria-label')).toBe('Set a marker at the playhead')
     expect(cell.getAttribute('data-map-target')).toBe('marker.set')
     fireEvent.click(cell)
     expect(onToggleAtPlayhead).toHaveBeenCalledTimes(1)
     rerender(<MarkerCorner atPlayhead={LIST[0]} onToggleAtPlayhead={onToggleAtPlayhead} />)
-    expect(cell.textContent).toBe('Del')
+    expect(flag()).not.toBe(sets)
     expect(cell.getAttribute('aria-label')).toBe('Remove the marker at the playhead')
     expect(undescribedControls(document.body)).toEqual([])
   })

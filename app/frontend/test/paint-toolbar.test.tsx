@@ -39,14 +39,15 @@ import { createPlayheadStore } from '@/pages/live/playhead-store'
 import Timeline, { fieldInfo, proposalInfo, strokeInfo, strokePeaks, type SampleInfo } from '@/pages/live/timeline'
 import { strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
-import { TOOL_RANKS } from '@/pages/live/tool-ranks'
+import { TOOL_RANKS, TOOLS_SHOW_FROM } from '@/pages/live/tool-ranks'
 import {
   LEVEL_GRIP_HALF_PX,
   LEVEL_NAME_GAP_PX,
   clipHandles,
   clipShape,
-  strokeNameEndPx,
+  strokeNamePlace,
 } from '@/pages/live/use-clip-drag'
+import { shownAt } from '@/pro/bar-row'
 
 import { undescribedControls } from './info-coverage'
 import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
@@ -216,7 +217,9 @@ describe('PaintToolbar in a narrow shell', () => {
     expect(rule(look('base.css'), '.al-fold-room')).toContain('block-size: var(--al-bar-h);')
     expect(rule(look('base.css'), '.al-fold')).toContain('flex-wrap: nowrap;')
     const tools = look('tools.css')
-    expect(rule(tools, '.al-toolbar.al-fold')).toContain('--al-part: 28px;')
+    // The joined tools are 28 px high, and every other control of the row 24, as the bar over it has them.
+    expect(rule(tools, '.al-toolbar.al-fold')).toContain('--al-part: 24px;')
+    expect(rule(tools, '.al-toolbar .al-tools')).toContain('--al-part: 28px;')
     expect(rule(tools, '.al-toolbar.al-fold > *')).toContain('flex: none;')
     // No rule asks what is in hand, and none turns the shut row onto a second line.
     expect(tools).not.toContain('data-in-hand')
@@ -242,13 +245,47 @@ describe('PaintToolbar, the tool cells', () => {
       pictures.add(picture.innerHTML)
       expect([name.textContent, letter.textContent], tool).toEqual([label, key])
       expect(letter.getAttribute('aria-hidden'), tool).toBe('true')
-      // The key goes first of all the row holds and the name last: the picture is always there.
-      expect((picture as SVGElement).closest('[data-rank]'), tool).toBeNull()
-      expect((letter as HTMLElement).dataset.rank, tool).toBe(String(Math.min(...Object.values(TOOL_RANKS))))
-      expect((name as HTMLElement).dataset.rank, tool).toBe(String(Math.max(...Object.values(TOOL_RANKS))))
+      // None of it goes with the rest of the row: it would move the tools as something is picked or let go.
+      expect(cell.closest('[data-rank]') ?? cell.querySelector('[data-rank]'), tool).toBeNull()
       expect(cell.getAttribute('aria-checked'), tool).toBe(String(tool === 'erase'))
     }
     expect(pictures.size).toBe(PAINT_TOOLS.length)
+  })
+
+  it('show their names and keys by the width of the row alone, whatever is in hand', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
+    for (const [part, name] of [['.al-tool__name', 'names'], ['.al-tool__key', 'keys']]) {
+      expect(css, part).toContain(`.al-toolbar.al-fold:not([data-shows~='${name}']) ${part}`)
+    }
+    const wide = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    try {
+      for (const width of [TOOLS_SHOW_FROM.answers - 1, TOOLS_SHOW_FROM.names - 1, TOOLS_SHOW_FROM.keys - 1, TOOLS_SHOW_FROM.keys]) {
+        wide.mockReturnValue(width)
+        const shown = [{}, { tool: 'paint' as const }, { selected: stroke() }, { selected: stroke(), proposed: 2 }].map((inHand) => {
+          toolbar(inHand)
+          const shows = screen.getByTestId('tool-bar').dataset.shows
+          cleanup()
+          return shows
+        })
+        expect(new Set(shown), String(width)).toEqual(new Set([shownAt(width, TOOLS_SHOW_FROM) || undefined]))
+      }
+    } finally {
+      wide.mockRestore()
+    }
+    // And what is on is no heavier than what is off, so no word of it is wider.
+    expect(css).toMatch(/:is\(\.al-toolbar, \.al-strokebar\) \{\s*--al-on-weight: 400;/)
+  })
+
+  it('say the one in hand in a word beside them, for a screen that is touched', () => {
+    for (const compact of [false, true]) {
+      toolbar({ tool: 'sketch', compact })
+      const said = screen.getByTestId('tool-said')
+      expect(said.textContent).toBe('Sketch')
+      // A reader has been told already.
+      expect(said.getAttribute('aria-hidden')).toBe('true')
+      expect(said.previousElementSibling).toBe(screen.getByRole('radiogroup', { name: 'Tool' }))
+      cleanup()
+    }
   })
 })
 
@@ -266,53 +303,75 @@ describe('PaintToolbar, what goes behind More', () => {
     realign: { value: '10m', onChange: () => {}, loopEnabled: true, playhead: createPlayheadStore(), meetsEverySec: 0, lanes: [] },
   }
 
-  it('is, of the piece, what is set once: never its length, its vibe or its depth', () => {
+  it('is, of the piece, first what is set once, then its vibe, its depth and its length: never the tools', () => {
     toolbar(PIECE)
     for (const { tool } of PAINT_TOOLS) expect(rank(id(`tool-${tool}`)), tool).toBeNull()
-    for (const never of ['piece-toggle', 'length-field', 'vibe-select', 'vibe-amount', 'depth-field', 'tools-more']) {
-      expect(rank(id(never)), never).toBeNull()
-    }
-    expect(rank(id('length-double'))).toBe(TOOL_RANKS.double)
-    expect(rank(id('realign'))).toBe(TOOL_RANKS.repeats)
-    expect(rank(id('age-0'))).toBe(TOOL_RANKS.age)
-    expect(TOOL_RANKS.double).toBeLessThan(TOOL_RANKS.repeats)
-    expect(TOOL_RANKS.repeats).toBeLessThan(TOOL_RANKS.age)
+    expect(rank(id('tools-more'))).toBeNull()
+    const goes = ['length-double', 'realign', 'age-0', 'vibe-amount', 'depth-field', 'length-field', 'piece-toggle'].map((one) => rank(id(one))!)
+    expect(goes).toEqual([
+      TOOL_RANKS.double,
+      TOOL_RANKS.repeats,
+      TOOL_RANKS.age,
+      TOOL_RANKS.vibe,
+      TOOL_RANKS.depth,
+      TOOL_RANKS.length,
+      TOOL_RANKS.piece,
+    ])
+    expect(goes).toEqual([...goes].sort((a, b) => a - b))
+    // A vibe goes with how much of it there is.
+    expect(rank(id('vibe-select'))).toBe(TOOL_RANKS.vibe)
     // Alone on More's line Double says what it doubles.
     expect([...id('length-double').querySelectorAll('.al-more-word')].map((word) => word.textContent)).toEqual(['the length'])
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('is, of a stroke, first what is asked for least: never its name, its size, its level or Delete', () => {
+  it('is, of a stroke, first what is asked for least, then its fades, and Mute and Duplicate after them: never Delete', () => {
     toolbar({
       selected: stroke({ automation: [[0.5, 0.5]] }),
       onChordsSelected: vi.fn(),
       onCleanSelected: vi.fn(),
     })
-    for (const never of [id('stroke-name'), id('brush-size-3'), id('level-field'), cell('Delete')]) expect(rank(never)).toBeNull()
-    const goes = [cell('Clear auto'), id('clean-stroke'), id('stroke-chords'), id('reverse-stroke'), cell('Duplicate'), cell('Mute')]
+    expect(rank(cell('Delete'))).toBeNull()
+    const goes = [
+      cell('Clear auto'),
+      id('clean-stroke'),
+      id('stroke-chords'),
+      id('reverse-stroke'),
+      id('fade-in-field'),
+      cell('Duplicate'),
+      cell('Mute'),
+      id('level-field'),
+      id('stroke-name'),
+      id('brush-size-3'),
+    ]
     expect(goes.map(rank)).toEqual([
       TOOL_RANKS.clearAuto,
       TOOL_RANKS.clean,
       TOOL_RANKS.chords,
       TOOL_RANKS.reverse,
+      TOOL_RANKS.fades,
       TOOL_RANKS.duplicate,
       TOOL_RANKS.mute,
+      TOOL_RANKS.level,
+      TOOL_RANKS.inHand,
+      TOOL_RANKS.size,
     ])
-    // The last to stand in the row goes first, so what is left never closes up over a cell a hand was going for.
     const order = goes.map((one) => rank(one)!)
     expect(order).toEqual([...order].sort((a, b) => a - b))
-    for (let index = 1; index < goes.length; index += 1) {
+    // Of what is asked for least the last to stand in the row goes first, so what is left never closes up over a cell a hand was going for.
+    for (let index = 1; index < 4; index += 1) {
       expect(goes[index].compareDocumentPosition(goes[index - 1]) & Node.DOCUMENT_POSITION_FOLLOWING, String(index)).toBeTruthy()
     }
-    // The two fades go together, after all of those.
-    expect([rank(id('fade-in-field')), rank(id('fade-out-field'))]).toEqual([TOOL_RANKS.fades, TOOL_RANKS.fades])
-    expect(TOOL_RANKS.fades).toBeGreaterThan(TOOL_RANKS.mute)
+    // The two fades go together.
+    expect(rank(id('fade-out-field'))).toBe(TOOL_RANKS.fades)
     expect(undescribedControls(document.body)).toEqual([])
   })
 
   it('leaves the answer to an agent\'s proposals in the row', () => {
     toolbar({ proposed: 4, proposedPastEnd: 1 })
-    for (const never of ['proposals-count', 'proposals-keep', 'proposals-drop']) expect(rank(id(never)), never).toBeNull()
+    for (const never of ['proposals-keep', 'proposals-drop']) expect(rank(id(never)), never).toBeNull()
+    // How many they are goes with the names, where there is no room for the word.
+    expect(rank(id('proposals-count'))).toBe(TOOL_RANKS.inHand)
     expect(rank(id('proposals-past-end'))).toBe(TOOL_RANKS.hints)
   })
 
@@ -599,11 +658,28 @@ describe('PaintToolbar brush', () => {
     expect(infoOf('brush-size-4')?.text).toMatch(/at \+6 dB against/)
     cleanup()
     toolbar({ selected: stroke() })
-    expect(infoOf('brush-size-3')?.text).toMatch(/The selected stroke takes this size too\.$/)
+    expect(infoOf('brush-size-3')?.text).toMatch(/The selected stroke takes this size too, and the one that is lit is its own\.$/)
+    expect(screen.getByRole('radiogroup', { name: 'Stroke size' })).toBeTruthy()
     cleanup()
     // Only the select tool resizes the selection.
     toolbar({ selected: stroke(), tool: 'paint' })
     expect(infoOf('brush-size-3')?.text).not.toMatch(/selected stroke/)
+    expect(screen.getByRole('radiogroup', { name: 'Brush size' })).toBeTruthy()
+  })
+
+  it('shows the size of what it sets: the picked stroke\'s own, and none where several differ', () => {
+    const lit = () => [1, 2, 3, 4].filter((rows) => screen.getByTestId(`brush-size-${rows}`).getAttribute('aria-checked') === 'true')
+    toolbar({ brushRows: 3, selected: stroke({ rows: 2 }) })
+    expect(lit()).toEqual([2])
+    cleanup()
+    toolbar({ brushRows: 3, selected: stroke({ rows: 2 }), selectedCount: 2, selectedMixed: true })
+    expect(lit()).toEqual([])
+    expect(infoOf('brush-size-3')?.text).toMatch(/not all of one size, so none is lit\.$/)
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+    // Another tool in hand sizes the brush, whatever is picked.
+    toolbar({ brushRows: 3, selected: stroke({ rows: 2 }), tool: 'paint' })
+    expect(lit()).toEqual([3])
   })
 })
 
@@ -646,9 +722,12 @@ describe('PaintToolbar selection', () => {
     expect(screen.getByTestId('selection-actions').contains(remove)).toBe(false)
     expect(remove.nextElementSibling?.contains(screen.getByTestId('the-view'))).toBe(true)
     cleanup()
-    // On a small screen it ends the stroke's own row.
+    // On a small screen, whose row is pulled along, it stands after the name and stays in sight.
     toolbar({ compact: true, selected: stroke() })
-    expect(screen.getByTestId('stroke-bar').lastElementChild).toBe(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByTestId('stroke-name').nextElementSibling).toBe(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
+    expect(css).toMatch(/\.al-strokebar > \.al-delete \{\s*position: sticky;/)
   })
 
   it('says how many strokes are selected with the one the row is about, in the cell of its name', () => {
@@ -969,7 +1048,8 @@ describe('StrokeHandles', () => {
           <StrokeHandles clip={clip} fades={clip} pxPerSec={pxPerSec} hot={null} dragging={null} />
         </div>,
       )
-      expect(strokeNameEndPx(screen.getByTestId('kit-stroke'))).toBe(120)
+      const name = { endPx: 120, topPx: 12, bottomPx: 26 }
+      expect(strokeNamePlace(screen.getByTestId('kit-stroke'))).toEqual(name)
       // 0 dB on two rows is 15 px down: inside the name's 12 to 26.
       const spans = screen.getAllByTestId('level-line').map((line) => [
         parseFloat(line.style.left),
@@ -981,7 +1061,7 @@ describe('StrokeHandles', () => {
       ])
       const grip = screen.getByTestId('level-grip')
       expect(parseFloat(grip.style.left)).toBe(120 + LEVEL_NAME_GAP_PX)
-      const { level } = clipHandles(clipShape(clip, clip, 200, 2 * ROW_PX, 1 / pxPerSec, 120))
+      const { level } = clipHandles(clipShape(clip, clip, 200, 2 * ROW_PX, 1 / pxPerSec, name))
       expect(parseFloat(grip.style.left) + LEVEL_GRIP_HALF_PX).toBe(level?.x)
       cleanup()
 
@@ -1034,7 +1114,7 @@ describe('StrokeHandles', () => {
 
   it('has no name to step round on a stroke that shows none', () => {
     render(<div data-testid="bare" />)
-    expect(strokeNameEndPx(screen.getByTestId('bare'))).toBeUndefined()
+    expect(strokeNamePlace(screen.getByTestId('bare'))).toBeUndefined()
   })
 
   it('reads the level out while the pointer is on the grip and while it is dragged', () => {

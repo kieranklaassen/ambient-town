@@ -682,7 +682,7 @@ export default function Transport({
               'Previous marker',
               infoText(
                 markers.count === 0
-                  ? 'Sends the playhead to the marker before it. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  ? 'Sends the playhead to the marker before it. There are no markers yet: the flag at the left of the lane under the ruler sets one.'
                   : 'Sends the playhead to the marker before it, and to the start when there is none. Playing, it carries on from there; just after a marker it goes to the one before that.',
                 keyLine('marker.previous'),
               ),
@@ -705,7 +705,7 @@ export default function Transport({
               'Next marker',
               infoText(
                 markers.count === 0
-                  ? 'Sends the playhead to the next marker. There are no markers yet: Set, at the left of the lane under the ruler, sets one.'
+                  ? 'Sends the playhead to the next marker. There are no markers yet: the flag at the left of the lane under the ruler sets one.'
                   : 'Sends the playhead to the next marker along the timeline. Playing, it carries on from there. After the last marker it stays where it is.',
                 keyLine('marker.next'),
               ),

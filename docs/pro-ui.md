@@ -23,7 +23,7 @@ colours come from the scheme that is picked.
 | A bar (top, tools, the browser's tabs, the bottom bar's tabs) | 40 px, one hairline under it, 8 px at its ends, 16 px between groups, 8 px inside one |
 | A control in a bar or a panel | 24 px high, radius 3; quiet until the pointer is on it, or an edge of 1 px where it holds a value |
 | The one main button (Export, a dialog's answer) | 28 px high, filled |
-| A joined group (the transport, the tools, a segment) | one edge round all of it, hairlines between, the chosen one filled |
+| A joined group (the transport, the tools, a segment) | one edge round all of it, hairlines between, the chosen one filled; the tools, with the edge round them, 28 px high, and everything else in their row 24 on the same middle line |
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
@@ -64,7 +64,11 @@ Shift for fine, a double click for the usual value, a number that can be
 typed, and arrows. The wrappers keep what the page needs of them: React owns
 the value, one gesture is one step of undo, the test id, the info entry and
 the key and MIDI mapping are on the host, and the keyboard goes back to the
-page when the pointer lets go (so Space plays, and the tools' keys work).
+page when the pointer lets go (so Space plays, and the tools' keys work). A
+number that a press opened to be typed gives it back with Enter or Escape too;
+one the keyboard opened keeps it. A wheel turns only the one that has the
+keyboard, so a scroll changes no value. Depth and the amount of a vibe have a
+line of 100 px and more where the row has room, a pixel for each per cent.
 
 A button, a tab, a segment, a row of a list, a menu and a strip stay the
 page's own, in the light DOM, drawn from the same tokens. Pro UI's keep their
@@ -83,15 +87,23 @@ the tests.
 A bar is one row at every width. Each cell that may go carries a rank
 (`data-rank`, 1 goes first), and the row works out how many ranks have to go.
 What went is behind More at the row's end: a press lets those cells down on a
-second line over what is under the bar, and nothing moves. Every control is
-drawn once, so its test id and its mapping are the same wherever it stands.
+second line over what is under the bar, and nothing moves. They stand on a
+panel that hangs from the three dots, its right edge theirs, as wide as what it
+holds. Every control is drawn once, so its test id and its mapping are the same
+wherever it stands. A press on the field that shuts More, or a panel of the top
+bar, does nothing else there (`app/frontend/pro/only-shuts.ts`).
 
 What never goes: in the top bar the browser's switch, the mark, File, Play,
 Stop, Loop, Record, the time, Agent and Export; in the tools' row the tools,
-the name of what is in hand with its Size and Level, and Delete, the piece's
-Length, Vibe and Depth while Piece is open, and Keep all and Drop all while an
-agent's strokes wait. The order the rest goes in is in
+Delete while a stroke is in hand, Keep all and Drop all while an agent's
+strokes wait, and More itself. Of what is left there the vibe with its amount
+goes first, then Depth, the level and the length. The whole order is in
 `app/frontend/pages/live/top-bar-ranks.ts` and `tool-ranks.ts`.
+
+The tools stand still whatever is picked. Their names and their keys go by the
+width of the row alone (`TOOLS_SHOW_FROM` in `tool-ranks.ts`, written on the row
+as `data-shows`), and the one that is chosen is no heavier than the rest. Where
+they have no names, a screen that is touched has the chosen one's beside them.
 
 What the page has to say hangs under the bar as notes, at its right, and goes
 when it is done (`.al-toasts`). Two notes stay until they are answered: the

@@ -1,6 +1,7 @@
 import {
   memo,
   useMemo,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
@@ -24,6 +25,7 @@ import { takesTurns } from './stroke-chords'
 import { stayOf } from './stroke-passes'
 import { wayMoves, wayName, waySentence } from './stroke-ways'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
+import { clipShape, gripRoomPx } from './use-clip-drag'
 import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
 
@@ -220,6 +222,8 @@ export default memo(function TimelineClip({
   infoTitle,
 }: TimelineClipProps) {
   const { width, height } = strokeSize(clip, pxPerSec, rowPx)
+  // The grip on a picked stroke's level never lies on its name: the name leaves it a place, or the whole stroke.
+  const gripRoom = selected ? gripRoomPx(clipShape(clip, fades, width, height, 1 / pxPerSec)) : 0
   const pass = passLengthSec(clip)
   const repeats = clipRepeats(clip)
   // Where in the source one pass lies; the stroke draws it mirrored when reversed.
@@ -307,11 +311,12 @@ export default memo(function TimelineClip({
         cursor,
         zIndex: selected ? 2 : 1,
         ...(sitsOut ? { opacity: SITS_OUT_OPACITY } : {}),
+        ...(gripRoom ? ({ '--al-grip-room': `${Math.ceil(gripRoom)}px` } as CSSProperties) : {}),
       }}
       width={width}
       height={height}
       brush={brush}
-      name={width >= 72 ? clip.name : undefined}
+      name={width >= 72 && gripRoom !== null ? clip.name : undefined}
       kind={analysis?.kind}
       peaks={passPeaks}
       repeats={repeats}

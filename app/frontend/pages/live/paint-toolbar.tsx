@@ -60,7 +60,7 @@ import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
 import { ToolGlyph } from "./tool-glyph";
-import { TOOL_RANKS } from "./tool-ranks";
+import { TOOLS_SHOW_FROM, TOOL_RANKS } from "./tool-ranks";
 import {
   MAX_STROKE_ROWS,
   STROKE_GAIN_MAX_DB,
@@ -85,6 +85,8 @@ interface PaintToolbarProps {
   selectedLook?: { colour: number | null; kind: SoundKind | null } | null;
   /** How many strokes are selected, `selected` (the one picked last) among them; left out, that one alone. */
   selectedCount?: number;
+  /** The strokes selected are not all of one size: Size shows none. */
+  selectedMixed?: boolean;
   onMuteSelected: () => void;
   onReverseSelected: () => void;
   onDuplicateSelected: () => void;
@@ -394,6 +396,7 @@ function LevelField({ gainDb, onChange, typing }: LevelFieldProps) {
   return (
     <label
       className="al-named"
+      data-rank={TOOL_RANKS.level}
       title={`Level of the selected stroke, in dB, ${STROKE_GAIN_MIN_DB} to +${STROKE_GAIN_MAX_DB}: the line across it. The mixer sets the level of the whole sound.`}
       {...infoProps(
         "Level",
@@ -509,23 +512,24 @@ function AmountSlider({
   info,
 }: AmountSliderProps) {
   return (
-    <Slider
-      bare
-      label={label}
-      value={Math.round(amount * 100)}
-      min={0}
-      max={100}
-      step={1}
-      whole
-      unit="%"
-      usual={usual * 100}
-      disabled={disabled}
-      onGrab={onGrab}
-      onMove={(percent) => onChange(percent / 100)}
-      className="al-amount"
-      data-testid={testId}
-      {...info}
-    />
+    <span className="al-amount">
+      <Slider
+        bare
+        label={label}
+        value={Math.round(amount * 100)}
+        min={0}
+        max={100}
+        step={1}
+        whole
+        unit="%"
+        usual={usual * 100}
+        disabled={disabled}
+        onGrab={onGrab}
+        onMove={(percent) => onChange(percent / 100)}
+        data-testid={testId}
+        {...info}
+      />
+    </span>
   );
 }
 
@@ -540,6 +544,7 @@ function DepthField({ depth, onChange, onGrab }: DepthFieldProps) {
   return (
     <BarGroup
       name="Depth"
+      data-rank={TOOL_RANKS.depth}
       title="How much a stroke's height on the field does to its sound, in percent. Lower strokes play quieter, duller, off to a side and further into the room. 0 makes every row sound the same."
       {...infoProps(
         "Depth",
@@ -762,13 +767,21 @@ function SoundName({ name, sampleId, colour, kind }: SoundNameProps) {
 }
 
 /** What a brush size does, for the info view: how tall it paints and how loud a stroke that tall plays. */
-function brushSizeInfo(rows: number, resizes: boolean): string {
+function brushSizeInfo(
+  rows: number,
+  resizes: boolean,
+  mixed: boolean,
+): string {
   const gain = gainTag(rows);
   return `Sets the brush ${rows} ${rows === 1 ? "row" : "rows"} tall. Height is loudness: a stroke this tall plays ${
     gain
       ? `at ${gain} against the sample's own level`
       : "the sample at its own level"
-  }.${resizes ? " The selected stroke takes this size too." : ""}`;
+  }.${resizes ? " The selected stroke takes this size too, and the one that is lit is its own." : ""}${
+    resizes && mixed
+      ? " The strokes selected are not all of one size, so none is lit."
+      : ""
+  }`;
 }
 
 const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Never leaves every stroke where it was put.`;
@@ -794,6 +807,7 @@ function VibeField({ vibe, onChange, onGrab }: VibeFieldProps) {
   return (
     <BarGroup
       name="Vibe"
+      data-rank={TOOL_RANKS.vibe}
       data-testid="vibe-field"
       data-vibe={picked.id}
       title={
@@ -932,6 +946,7 @@ export default function PaintToolbar({
   selected,
   selectedLook = null,
   selectedCount = 1,
+  selectedMixed = false,
   onMuteSelected,
   onReverseSelected,
   onDuplicateSelected,
@@ -1031,7 +1046,7 @@ export default function PaintToolbar({
   }
 
   const rowRef = useRef<HTMLDivElement>(null);
-  const fold = useBarFold(rowRef, !compact);
+  const fold = useBarFold(rowRef, !compact, TOOLS_SHOW_FROM);
   // What is on or set though its cell may be behind More: More then has a dot.
   const lit =
     (inHand === "stroke"
@@ -1053,56 +1068,56 @@ export default function PaintToolbar({
       .join(" ") || undefined;
 
   const toolCells = (
-    <div className="al-joined al-tools" role="radiogroup" aria-label="Tool">
-      {PAINT_TOOLS.map((entry) => (
-        <button
-          key={entry.tool}
-          type="button"
-          role="radio"
-          aria-checked={tool === entry.tool}
-          title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
-          onPointerDown={(event) => holdTool(event, entry.tool)}
-          onPointerUp={letGoOfTool}
-          onPointerCancel={letGoOfTool}
-          onClick={() => {
-            // The lift that gave a held tool back is followed by its click.
-            if (performance.now() - givenBackAtRef.current < GIVEN_BACK_MS)
-              return;
-            onToolChange(entry.tool);
-          }}
-          className={`al-cell al-tool ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
-          aria-label={entry.label}
-          data-testid={`tool-${entry.tool}`}
-          {...infoProps(
-            entry.label,
-            infoText(
-              TOOL_HINTS[entry.tool],
-              entry.tool === "paint" &&
-                !brushName &&
-                toolHint("paint", null, { hasBrush: false }),
-              handSelects && HELD_TOOL_INFO,
-              keysLine(
-                entry.usualKey
-                  ? `${entry.key}, or ${entry.usualKey}`
-                  : entry.key,
+    <>
+      <div className="al-joined al-tools" role="radiogroup" aria-label="Tool">
+        {PAINT_TOOLS.map((entry) => (
+          <button
+            key={entry.tool}
+            type="button"
+            role="radio"
+            aria-checked={tool === entry.tool}
+            title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
+            onPointerDown={(event) => holdTool(event, entry.tool)}
+            onPointerUp={letGoOfTool}
+            onPointerCancel={letGoOfTool}
+            onClick={() => {
+              // The lift that gave a held tool back is followed by its click.
+              if (performance.now() - givenBackAtRef.current < GIVEN_BACK_MS)
+                return;
+              onToolChange(entry.tool);
+            }}
+            className={`al-cell al-tool ${tool === entry.tool ? "al-cell--on al-cell--here" : ""}`}
+            aria-label={entry.label}
+            data-testid={`tool-${entry.tool}`}
+            {...infoProps(
+              entry.label,
+              infoText(
+                TOOL_HINTS[entry.tool],
+                entry.tool === "paint" &&
+                  !brushName &&
+                  toolHint("paint", null, { hasBrush: false }),
+                handSelects && HELD_TOOL_INFO,
+                keysLine(
+                  entry.usualKey
+                    ? `${entry.key}, or ${entry.usualKey}`
+                    : entry.key,
+                ),
               ),
-            ),
-          )}
-        >
-          <ToolGlyph tool={entry.tool} />
-          <span className="al-tool__name" data-rank={TOOL_RANKS.names}>
-            {entry.label}
-          </span>
-          <kbd
-            className="al-tool__key"
-            aria-hidden="true"
-            data-rank={TOOL_RANKS.hints}
+            )}
           >
-            {entry.key}
-          </kbd>
-        </button>
-      ))}
-    </div>
+            <ToolGlyph tool={entry.tool} />
+            <span className="al-tool__name">{entry.label}</span>
+            <kbd className="al-tool__key" aria-hidden="true">
+              {entry.key}
+            </kbd>
+          </button>
+        ))}
+      </div>
+      {/* Drawn where the five are signs alone, on a screen that is touched: the word of the one in hand. */}
+      <span className="al-tools__said" aria-hidden="true" data-testid="tool-said">
+        {PAINT_TOOLS.find((entry) => entry.tool === tool)?.label}
+      </span>
+    </>
   );
 
   // Only once a pen has touched the screen: nobody else has a use for it.
@@ -1127,6 +1142,7 @@ export default function PaintToolbar({
   const brushReadout = (
     <div
       className="al-in-hand"
+      data-rank={TOOL_RANKS.inHand}
       data-testid="brush-readout"
       {...infoProps(
         "Brush",
@@ -1148,26 +1164,35 @@ export default function PaintToolbar({
     </div>
   );
 
+  // With Select in hand on a picked stroke a press here sizes that stroke, so its size is what is shown;
+  // of several that differ, none.
+  const sizesStroke = selected !== null && tool === "select";
+  const shownRows = !sizesStroke
+    ? brushRows
+    : selectedMixed
+      ? null
+      : selected.rows;
   const sizeCells = (
-    <BarGroup name="Size">
+    <BarGroup name="Size" data-rank={TOOL_RANKS.size}>
       <div
         className="al-joined al-sizes"
         role="radiogroup"
-        aria-label="Brush size"
+        aria-label={sizesStroke ? "Stroke size" : "Brush size"}
+        data-mixed={(sizesStroke && selectedMixed) || undefined}
       >
         {SIZES.map((rows) => (
           <button
             key={rows}
             type="button"
             role="radio"
-            aria-checked={brushRows === rows}
-            title={`Brush ${rows} ${rows === 1 ? "row" : "rows"} tall`}
+            aria-checked={shownRows === rows}
+            title={`${sizesStroke ? "Stroke" : "Brush"} ${rows} ${rows === 1 ? "row" : "rows"} tall`}
             onClick={() => onBrushRowsChange(rows)}
-            className={`al-cell ${brushRows === rows ? "al-cell--on al-cell--here" : ""}`}
+            className={`al-cell ${shownRows === rows ? "al-cell--on al-cell--here" : ""}`}
             data-testid={`brush-size-${rows}`}
             {...infoProps(
               "Brush size",
-              brushSizeInfo(rows, selected !== null && tool === "select"),
+              brushSizeInfo(rows, sizesStroke, selectedMixed),
             )}
           >
             {rows}
@@ -1215,6 +1240,7 @@ export default function PaintToolbar({
     <div className="al-proposals" data-testid="proposals-bar">
       <span
         className="al-proposals__count"
+        data-rank={TOOL_RANKS.inHand}
         title={proposedTitle}
         role="status"
         data-testid="proposals-count"
@@ -1329,12 +1355,32 @@ export default function PaintToolbar({
     </>
   );
 
+  // Apart from the rest: at the one row's end, where nothing else that is pressed often stands beside it.
+  const deleteCell = selected && (
+    <button
+      type="button"
+      onClick={onDeleteSelected}
+      title="Remove the selected stroke (Delete)"
+      className="al-cell al-delete"
+      {...infoProps(
+        "Delete",
+        infoText(
+          "Removes the selected stroke from the field. Undo brings it back.",
+          keyLine("stroke.delete"),
+        ),
+      )}
+    >
+      Delete
+    </button>
+  );
+
   // The strokes selected with the one this row is about: the row says how many.
   const alsoSelected = selected ? Math.max(0, selectedCount - 1) : 0;
   const strokeCells = selected && (
     <>
       <span
         className="al-in-hand"
+        data-rank={TOOL_RANKS.inHand}
         title={
           alsoSelected > 0
             ? `${selected.name}, picked last, and ${alsoSelected} more: ${alsoSelected + 1} strokes are selected`
@@ -1365,6 +1411,8 @@ export default function PaintToolbar({
           </span>
         )}
       </span>
+      {/* A small screen's row runs on past its edge: there Delete stands after the name, and stays in sight. */}
+      {compact && deleteCell}
       {/* With Select in hand the sizes set how tall the picked stroke is. */}
       {!compact && tool === "select" && sizeCells}
       {/* What is grouped for a reader is still the row's own cells, each of which goes behind More by itself. */}
@@ -1547,25 +1595,6 @@ export default function PaintToolbar({
     </>
   );
 
-  // Apart from the rest: at the row's end, where nothing else that is pressed often stands beside it.
-  const deleteCell = selected && (
-    <button
-      type="button"
-      onClick={onDeleteSelected}
-      title="Remove the selected stroke (Delete)"
-      className="al-cell al-delete"
-      {...infoProps(
-        "Delete",
-        infoText(
-          "Removes the selected stroke from the field. Undo brings it back.",
-          keyLine("stroke.delete"),
-        ),
-      )}
-    >
-      Delete
-    </button>
-  );
-
   if (!compact) {
     const pieceInfo =
       inHand !== "piece"
@@ -1610,6 +1639,7 @@ export default function PaintToolbar({
                 : "Show the piece's settings in this row: length, repeats, vibe, depth, age and seed"
             }
             className={`al-cell al-gap ${inHand === "piece" ? "al-cell--on" : ""}`}
+            data-rank={TOOL_RANKS.piece}
             data-testid="piece-toggle"
             {...infoProps("Piece", pieceInfo)}
           >
@@ -1695,7 +1725,6 @@ export default function PaintToolbar({
           )}
         >
           {strokeCells}
-          {deleteCell}
         </div>
       )}
     </div>
