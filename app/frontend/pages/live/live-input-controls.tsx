@@ -160,8 +160,8 @@ interface InputMeterNaming {
 
 const FIRST_METER: InputMeterNaming = {
   label: 'Input level',
-  title: 'What the device is sending, before the effects, the level and the monitor switch',
-  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Hear myself off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
+  title: 'What the device is sending, before the effects, the level and Hear myself',
+  info: `What the device is sending, before the effects and the level, so it moves with Hear myself off too. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
   testId: 'live-input-meter',
 }
 
@@ -304,7 +304,7 @@ export default function LiveInputControls({
           ? 'Not measured on this device since the input was opened. Measure times the way from the output back in through the input.'
           : measurement.roundTripSec === null
             ? 'The last measurement heard no loopback: the chirps did not come back the same way three times. Turn the output up or bring the microphone closer, and measure again.'
-            : 'How long sound takes from the output back in through the input, as Measure timed it: the delay a player hears on the monitor. Takes are moved earlier by this much.',
+            : 'How long sound takes from the output back in through the input, as Measure timed it: the delay a player hears with Hear myself on. Takes are moved earlier by this much.',
   )
   // A Link channel's delay is on show once the channel plays in and its first audio has settled it.
   const linkDelaySec = active ? (input.linkDelaySec ?? null) : null
@@ -480,7 +480,7 @@ export default function LiveInputControls({
                     {...infoProps(
                       second.on ? 'Second input: on' : 'Second input',
                       infoText(
-                        'Plays a second device in at the same time as this one: a microphone on its own lead beside an audio interface, say. Both go through the effects, level and monitor switch of this channel, and both are in whatever is recorded.',
+                        'Plays a second device in at the same time as this one: a microphone on its own lead beside an audio interface, say. Both go through the effects, the level and Hear myself of this channel, and both are in whatever is recorded.',
                         second.on
                           ? 'Its panel is beside this one, with its device, its channels and a level of its own. This takes it out again.'
                           : 'Its panel opens beside this one. Two devices run on two clocks: see the panel for what that costs.',

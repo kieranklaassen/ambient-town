@@ -535,7 +535,7 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
     <div className="al-head__under">
       <Row
         name="Onto"
-        title={`The channel ${one} goes on: the one shown in the device strip`}
+        title={`The channel ${one} goes on: the one shown in the bottom bar`}
         data-testid={`${noun}-target`}
         data-channel={channel}
         {...infoProps(

@@ -1015,7 +1015,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
               </>
             }
             line={
-              <span title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." data-testid="generate-key" {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the header: generated sounds are made again in the new key, and factory sounds move to it.')}>
+              <span title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." data-testid="generate-key" {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the top bar: generated sounds are made again in the new key, and factory sounds move to it.')}>
                 Press a kind for a new one in {generate.keyName}, the key of the piece, kept under Made.
               </span>
             }

@@ -74,8 +74,8 @@ and the last pass of the loop is there to keep.
   seconds unless the piece is longer or shorter, or its tempo is another. A phrase is taken away as the
   playhead comes round to where it was played.
 - **When it listens.** Whenever the live input is on and Keep is set to what I
-  played or the mic. The monitor switch does not matter. With the input off there is
-  nothing to hear, and nothing asks for the microphone: Record and the Input
+  played or the mic. Hear myself does not matter. With the input off there is
+  nothing to hear, and nothing asks for the microphone: Record and the Mic
   tab open it, Keep never does.
 - **What silence is.** An input is never silent: a microphone, a preamp and a
   room all hiss and hum. So silence is measured, not fixed. The quietest

@@ -20,7 +20,7 @@ nothing armed at all. It uses the same recorder and the same clock; see
 |---|---|
 | Input: the device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Studio)`): see "Link Audio in" in `docs/link.md`. |
 | Input: Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
-| Input: the meter | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
+| Input: the meter | The level the device sends, before the effects and the level, so it reads with Hear myself off too: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
 | In the mix: Level, Pan | Of the channel, after its effects. |
 | In the mix: Hear myself | Hear the input through the mix. Use headphones: a microphone near the speakers feeds back. Recording works with it off. |
 | A take keeps `With effects` / `Dry` | Whether takes carry the input's effect chain and level, or the input as it comes in. |
@@ -247,7 +247,7 @@ On a flat field (Depth 0), where a stroke plays its take as it is:
 | Check | Result |
 |---|---|
 | Stereo / Mono / In 1 / In 2 | Left and right as described above, levels to four decimals. |
-| Meter with the monitor off | Reads the input. |
+| Meter with Hear myself off | Reads the input. |
 | Take cut at the loop | Take 1 is exactly 32 s (1 411 200 frames at 44.1 kHz); take 2 follows it with no jump in phase. |
 | First repeat (stand-in, handover, stroke) | Identical to the take, sample for sample (residual at the −120 dB floor of the comparison), in 10 ms windows across the whole pass. |
 | Next pass, two layers | Identical to the sum of both takes, one loop later to the sample. |
