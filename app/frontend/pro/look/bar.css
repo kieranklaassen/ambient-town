@@ -1462,10 +1462,14 @@
   }
 }
 
-/* A strip that shares the row with many: its name a size smaller, and as far as the line after it. */
+/* A strip that shares the row with many: its name a size smaller, nearer its sign, and as far as the line after it. */
 @container al-strip (max-width: 113px) {
+  .workstation-shell.sg-grid .al-strip__head {
+    column-gap: 3px;
+  }
+
   .workstation-shell.sg-grid .al-strip__name {
-    padding-inline-end: 3px;
+    padding-inline: calc(var(--al-strip-pad) + 17px) 2px;
     font-size: var(--pro-label-size);
   }
 }

@@ -1516,9 +1516,13 @@
   box-shadow: 0 0 0 1px var(--pro-ground);
 }
 
-/* A strip's pan and its upright fader have no word in that corner. Over their edge it would lie on the number of the strip, or on the switch above them, and at it the box of the mute beside the pan would lie on the key. */
+/* A strip's pan and its upright fader have no word in that corner. Over their edge it would lie on the number of the strip, or on the switch above them. */
 .workstation-shell.sg-grid .al-map-box[data-holds] > .al-map-box__source {
   inset-block-start: -1px;
+}
+
+/* A pan with its figure under it is as wide as its column, and the box of the mute beside it lies over its edge: the key is clear of that. */
+.workstation-shell.sg-grid .al-map-box[data-holds='wide'] > .al-map-box__source {
   inset-inline-end: 6px;
 }
 
