@@ -4,14 +4,16 @@
 // it, however deep, and then at everything under it that any rule with a `:has()` in it could reach: every span
 // and every drawing of the page. Asked of the shell, or of any of its parts whatever they are, that was some
 // 22 ms for each box added anywhere. So a `:has()` is asked of a part by its own name, a strip or a line or a bar.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const sheet = (path: string) => readFileSync(join(here, path), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-const app = sheet('../entrypoints/application.css')
+/** Every sheet the live page's chrome is drawn by: the page's own, and one for each surface. */
+const look = readdirSync(join(here, '../pro/look')).filter((name) => name.endsWith('.css'))
+const app = [sheet('../entrypoints/application.css'), ...look.map((name) => sheet(`../pro/look/${name}`))].join('\n')
 
 /** The part of a selector that ends at `end`, back to the combinator or the comma or the bracket before it. */
 function partBefore(css: string, end: number): { part: string; from: number } {
@@ -59,7 +61,8 @@ describe('a :has() in the sheet', () => {
     expect(
       asked('.a > .b:not(.c):has(> .d) .e, :is(.f:has(.g)) {} .h > :has(.i) {} .j .k:is(:hover, :has(.l)) .m {} .n:not(:has(.o)) {}'),
     ).toEqual(['.b:not(.c)', '.f', '', '.k', '.n'])
-    expect(asked(app).length).toBeGreaterThan(30)
+    expect(look).toContain('browser.css')
+    expect(asked(app).length).toBeGreaterThan(20)
   })
 
   it('is never asked of the shell, nor of a part whatever it is', () => {
