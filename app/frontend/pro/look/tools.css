@@ -183,6 +183,7 @@
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on:is(:hover, :active):not(:disabled) {
   background: color-mix(in srgb, transparent, var(--al-accent-fill) 18%);
   color: var(--pro-text);
+  font-weight: 500;
 }
 
 /* Muted is orange, here as on a strip. */

@@ -108,9 +108,58 @@ describe.each(SCHEMES.map(({ scheme }) => scheme))('the tokens in %s', (scheme) 
     }
   })
 
-  it('has a ring on Record at rest that shows on the bar and in the frame round it', () => {
-    for (const ground of ['--pro-ground', '--pro-panel']) {
-      expect(contrast(colour('--al-record-ring'), colour(ground)), `on ${ground}`).toBeGreaterThanOrEqual(3)
+  // `--pro-quiet-over`, the ground the pointer lays on a row, is a tenth of the ink of the words in it.
+  const ink = (share: number): [number, number, number, number] => [colour('--pro-text')[0], colour('--pro-text')[1], colour('--pro-text')[2], share]
+  const pointed = (ground: string) => over(ink(0.1), colour(ground))
+
+  it('has a quiet word that reads on a row under the pointer, and an accent that does', () => {
+    for (const ground of ['--pro-ground', '--pro-panel', '--pro-raised']) {
+      expect(contrast(colour('--al-press-muted'), pointed(ground)), `a second word on ${ground}`).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const ground of ['--pro-panel', '--pro-raised']) {
+      expect(contrast(colour('--al-on-soft'), pointed(ground)), `the letters a search found on ${ground}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  // What the pointer adds to one part of a group in one frame, over the ground of the group.
+  const more = () => colourOf(given('base.css', '.al-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) > *', '--al-press-over'), tokens)
+
+  it('has words that read on a part of a group under the pointer, which lies on the ground of the group', () => {
+    for (const ground of ['--pro-ground', '--pro-panel', '--pro-raised']) {
+      const group = over(colour('--al-press'), colour(ground))
+      expect(contrast(colour('--pro-text'), over(more(), group)), `on ${ground}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(over(more(), group), group), `the pointer's ground on ${ground}`).toBeGreaterThanOrEqual(1.1)
+    }
+  })
+
+  it('has an ink for what is out of use that can be read, and is seen at once beside what is in use', () => {
+    for (const [off, ground] of [
+      ['--pro-off', '--pro-panel'],
+      ['--al-off-raised', '--pro-raised'],
+    ]) {
+      for (const under of [colour(ground), over(colour('--al-press'), colour(ground))]) {
+        expect(contrast(colour(off), under), `${off} on ${ground}`).toBeGreaterThanOrEqual(3)
+        // Quieter than any word of a control in use, a second one among them.
+        expect(contrast(colour('--pro-muted'), under) / contrast(colour(off), under), `${off} from a quiet word`).toBeGreaterThanOrEqual(1.15)
+        expect(contrast(colour('--pro-text'), under) / contrast(colour(off), under), `${off} from a word`).toBeGreaterThanOrEqual(1.9)
+      }
+    }
+  })
+
+  it('has a sign of what records that shows on what is pressed, and on it under the pointer', () => {
+    const press = over(colour('--al-press'), colour('--pro-panel'))
+    for (const ground of [colour('--pro-panel'), press]) expect(contrast(colour('--al-record-ring'), ground)).toBeGreaterThanOrEqual(3)
+    for (const ground of [over(colour('--al-press-over'), colour('--pro-panel')), over(more(), press)]) {
+      expect(contrast(colour('--al-record-ring-over'), ground)).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('has every sound sign drawn in an ink that shows on a pane', () => {
+    const light = /\[data-pro-scheme='own-light'\] \.al-bar-frame \{[^}]*--al-ink-share: (\d+%);/.exec(readFileSync(join(LOOK, 'bar.css'), 'utf8'))![1]
+    const share = isLightScheme(scheme) ? light : (tokens.get('--al-ink-share') ?? '0%')
+    for (let clip = 1; clip <= 8; clip++) {
+      const sign = colourOf(`color-mix(in srgb, var(--pro-clip-${clip}), var(--pro-text) ${share})`, tokens)
+      expect(contrast(sign, colour('--pro-panel')), `clip ${clip}`).toBeGreaterThanOrEqual(3)
     }
   })
 

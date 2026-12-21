@@ -86,6 +86,78 @@ describe('a part under the pointer', () => {
   })
 })
 
+describe('one quiet ink for one ground', () => {
+  /** What a custom property is on the part marked `data-it`, set there or handed down to it. */
+  const given = (html: string, name: string) => look(html).getPropertyValue(name)
+  const ROWS: Record<string, (state: string) => string> = {
+    'a row of the browser': (state) => `<div class="al-browser"><div class="al-row" ${state} data-it></div></div>`,
+    'a row of a menu': (state) => `<div class="al-context-menu"><button class="al-menu__row" ${state} data-it></button></div>`,
+    'a row of a picker': (state) => `<div class="al-pick"><button class="al-pick__row" ${state} data-it></button></div>`,
+    'a row of Find': (state) => `<div class="al-palette"><button class="al-palette__row" ${state} data-it></button></div>`,
+    'a way': (state) => `<button class="al-ways__row" ${state} data-it></button>`,
+    'a line of the settings': (state) => `<div class="al-panel"><button class="al-panel__line" ${state} data-it></button></div>`,
+    'a cell': (state) => `<button class="al-cell" ${state} data-it></button>`,
+    'a tick': (state) => `<button class="lm-tick" ${state} data-it></button>`,
+    'a row of a list': (state) => `<button class="lm-list-row" ${state} data-it></button>`,
+  }
+
+  it('has more of the ink on a row the pointer lays a ground on, and is muted where there is none', () => {
+    for (const [name, row] of Object.entries(ROWS)) {
+      expect(given(row(''), '--pro-muted'), name).toBe('')
+      expect(given(row('data-over'), '--pro-muted'), name).toBe('var(--al-press-muted)')
+    }
+  })
+
+  it('has more of the ink on what is pressed, and the whole of it there under the pointer', () => {
+    for (const html of [
+      (state: string) => `<button class="lm-plain-action" ${state} data-it></button>`,
+      (state: string) => `<div class="al-panel"><button class="al-panel__action" ${state} data-it></button></div>`,
+    ]) {
+      expect(given(html(''), '--pro-muted')).toBe('var(--al-press-muted)')
+      expect(given(html('data-over'), '--pro-muted')).toBe('var(--pro-text)')
+      expect(given(html('data-over'), '--al-press-muted')).toBe('var(--pro-text)')
+    }
+    // The chosen one of a choice is a fill with an ink of its own, so it has nothing given anew.
+    const option = (state: string) => `<div class="lm-choice"><button class="lm-choice__option" ${state} data-it></button></div>`
+    expect(given(option('aria-pressed="false" data-over'), '--al-press-muted')).toBe('var(--pro-text)')
+    expect(given(option('aria-pressed="true" data-over'), '--al-press-muted')).toBe('')
+  })
+
+  it('has the letters a search found, on a row under the pointer, in the accent that reads there', () => {
+    for (const name of ['a row of the browser', 'a row of a picker', 'a row of Find']) {
+      expect(given(ROWS[name](''), '--pro-accent'), name).toBe('')
+      expect(given(ROWS[name]('data-over'), '--pro-accent'), name).toBe('var(--al-on-soft)')
+    }
+  })
+
+  it('has what is out of use in the ink for a sheet on every sheet, and in the ink for a pane elsewhere', () => {
+    for (const sheet of ['al-context-menu', 'al-pick', 'al-palette', 'al-sheet', 'al-note-panel', 'al-panel', 'al-sketch-question'])
+      expect(given(`<div class="${sheet}" data-it></div>`, '--pro-off'), sheet).toBe('var(--al-off-raised)')
+    expect(given('<button class="al-cell" disabled data-it></button>', '--pro-off')).toBe('')
+    // A cell that is on and not to be used is lifted, so it has the ground of a sheet.
+    expect(given('<button class="al-cell al-cell--on" disabled data-it></button>', '--pro-off')).toBe('var(--al-off-raised)')
+  })
+
+  it('has one ground at the fold of a row under the pointer: the row\'s', () => {
+    expect(look('<div class="al-row" data-over><button class="al-row__fold" data-it></button></div>').background).toMatch(NO_GROUND)
+  })
+})
+
+describe('a switch in a group that shares one frame', () => {
+  it('has its soft ground on the bar\'s own, so its word reads as on any other switch', () => {
+    const loop = look('<div class="al-topbar"><div class="lm-joined al-transport__play"><button class="lm-plain-action" data-on data-testid="transport-loop" data-it>Loop</button></div></div>')
+    expect(loop.background).toMatch(/var\(--pro-accent-soft\).*var\(--pro-panel\)/)
+  })
+})
+
+describe('a strip that is not heard', () => {
+  it('keeps what it is found by whole, its sign and its name, and steps back in its meter', () => {
+    const strip = (part: string) => look(`<div class="al-strip" data-quiet>${part}</div>`)
+    expect(strip('<span class="al-strip__sign"><svg data-it></svg></span>').opacity).toBe('1')
+    expect(Number(strip('<div class="al-strip__meters" data-it></div>').opacity)).toBeLessThan(1)
+  })
+})
+
 describe('the words of a chord', () => {
   it('are the ink a second word has on a pressed ground, for that is what they stand on', () => {
     for (const part of ['al-chord-card__place', 'al-chord-card__state', 'al-chord-card__numeral', 'al-chord-card__notes', 'al-chord__numeral'])
