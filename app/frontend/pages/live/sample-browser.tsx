@@ -680,7 +680,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // The colours its file is tagged with on the Mac, where the desktop app reads them.
     const tagged = tags?.get(sample.id)
     const dots = tagDots(tagged)
-    // A stroke of it can be played a way (stroke-pass-marks.ts): the pip a stroke shows its passes with, beside its kind.
+    // A stroke of it can be played a way (stroke-pass-marks.ts): the pip a stroke shows its passes with, after its name.
     const moves = soundCanMove(sample.id)
     const heard = previewMode && enabled
     const reach = rowReach(isBrush)
