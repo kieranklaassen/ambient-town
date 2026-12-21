@@ -157,31 +157,29 @@
 
 /* ---- One of several ---- */
 
-/* A segment: one edge round all of it, hairlines between, the chosen one filled. */
+/* A segment: one soft ground for all of it, and the chosen one is the only shape on it. */
 .workstation-shell.sg-grid .al-panel__choice--segment {
   display: inline-flex;
   flex: none;
   max-inline-size: 100%;
   overflow: hidden;
-  border: 1px solid var(--pro-edge);
+  padding: 1px;
   border-radius: var(--pro-radius);
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option {
   flex: 1 1 auto;
   min-inline-size: 44px;
   block-size: calc(var(--al-part) - 2px);
+  border-radius: 2px;
   padding-inline: 10px;
   color: var(--pro-text);
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option + .al-panel__option {
-  border-inline-start: 1px solid var(--pro-line);
-}
-
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on,
@@ -191,10 +189,10 @@
   font-weight: 500;
 }
 
-/* The one that stands for nothing done (Off) is lifted where it is chosen. The panel has the lifted ground itself, so it is lifted from that. */
+/* The one that stands for nothing done (Off) is lifted where it is chosen. */
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral],
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral]:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-chosen);
   color: var(--pro-text);
 }
 
@@ -330,9 +328,9 @@
   min-inline-size: 0;
   max-inline-size: 100%;
   block-size: var(--al-part);
-  padding-inline: 10px;
-  border: 1px solid var(--pro-edge);
+  padding-inline: 11px;
   border-radius: var(--pro-radius);
+  background: var(--al-press);
   color: var(--pro-text);
   font-size: var(--pro-text-size);
   white-space: nowrap;
@@ -340,19 +338,17 @@
 }
 
 .workstation-shell.sg-grid .al-panel__action:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-panel__action--main,
 .workstation-shell.sg-grid .al-panel__action--main:hover:not(:disabled) {
-  border-color: transparent;
   background: var(--al-accent-fill);
   color: var(--pro-on-accent);
   font-weight: 500;
 }
 
 .workstation-shell.sg-grid .al-panel__action--danger {
-  border-color: var(--pro-danger);
   color: var(--pro-danger);
 }
 
@@ -360,7 +356,7 @@
   flex: 1 1 auto;
 }
 
-/* What is off is off in its words and its edge, whole and not faded. */
+/* What is off is off in its words, whole and not faded, and has no ground. */
 .workstation-shell.sg-grid .al-panel__action:disabled,
 .workstation-shell.sg-grid .al-panel__line:disabled,
 .workstation-shell.sg-grid .al-panel__option:disabled,
@@ -370,12 +366,7 @@
 }
 
 .workstation-shell.sg-grid .al-panel__action:disabled {
-  border-color: var(--pro-line);
   background: transparent;
-}
-
-.workstation-shell.sg-grid .al-panel__action--bare:disabled {
-  border-color: transparent;
 }
 
 .workstation-shell.sg-grid .al-panel__option--on:disabled {
@@ -548,12 +539,13 @@
   background: var(--al-accent-fill);
 }
 
-/* A number and its two steps: one edge round the three, as a segment has. */
+/* A number and its two steps: one soft ground for the three, and the number is typed on what is sunken. */
 .workstation-shell.sg-grid .al-panel__stepper {
   display: inline-flex;
   overflow: hidden;
-  border: 1px solid var(--pro-edge);
+  padding: 1px;
   border-radius: var(--pro-radius);
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid .al-panel__step {
@@ -565,7 +557,7 @@
 }
 
 .workstation-shell.sg-grid .al-panel__step:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-panel__step:disabled {

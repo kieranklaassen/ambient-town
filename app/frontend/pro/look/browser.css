@@ -494,7 +494,6 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 1px;
-    background: var(--pro-edge);
   }
 
   .workstation-shell.sg-grid .al-browser .al-head__onto > .lm-choice__option {
@@ -592,22 +591,21 @@
   line-height: 16px;
 }
 
-/* A kind is a round chip. One that narrows the list is quiet until it is in hand: a hairline, its name and a dot in its colour, which comes up behind the name under the pointer. */
+/* A kind is a round chip. One that narrows the list is quiet until it is in hand: a soft ground, its name and a dot in its colour, which comes up behind the name under the pointer. */
 .workstation-shell.sg-grid .al-make__kinds > .lm-plain-action,
 .workstation-shell.sg-grid .al-kinds .lm-named-chip {
   --al-chip: var(--al-kind, var(--al-filetag, var(--pro-edge)));
 
   block-size: 22px;
-  border: 1px solid var(--pro-line);
+  border: 1px solid transparent;
   border-radius: 11px;
-  background: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
   font-size: var(--pro-label-size);
 }
 
 .workstation-shell.sg-grid .al-kinds .lm-named-chip:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--al-chip) 55%, transparent);
-  background: color-mix(in srgb, var(--al-chip) 14%, transparent);
+  background: color-mix(in srgb, var(--al-chip) 28%, transparent);
 }
 
 /* One that makes a sound is a button in the colour of what it makes. */
@@ -615,12 +613,11 @@
   flex: 1 0 auto;
   justify-content: center;
   padding-inline: 7px;
-  border-color: color-mix(in srgb, var(--al-chip) 50%, var(--pro-edge));
-  background: color-mix(in srgb, var(--al-chip) 14%, transparent);
+  background: color-mix(in srgb, var(--al-chip) 18%, transparent);
 }
 
 .workstation-shell.sg-grid .al-make__kinds > .lm-plain-action:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--al-chip) 28%, transparent);
+  background: color-mix(in srgb, var(--al-chip) 32%, transparent);
 }
 
 /* In words: what it makes, what it should be, and Make. */
@@ -655,11 +652,10 @@
   flex: none;
   block-size: 24px;
   padding-inline: 10px;
-  box-shadow: inset 0 0 0 1px var(--pro-edge);
 }
 
-.workstation-shell.sg-grid :is(.al-words__row, .al-upload__row) > .al-cell--on {
-  box-shadow: none;
+.workstation-shell.sg-grid :is(.al-words__row, .al-upload__row, .al-files) > .al-cell:not(.al-cell--on, :hover) {
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid .al-words__line {
@@ -939,7 +935,10 @@
 .workstation-shell.sg-grid .al-group > .al-cell.al-group__does {
   margin-inline-end: 6px;
   padding-inline: 6px;
-  box-shadow: inset 0 0 0 1px var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-group > .al-cell.al-group__does:not(:hover) {
+  background: var(--al-press);
 }
 
 /* ---- A row ---- */
@@ -1491,7 +1490,10 @@
 .workstation-shell.sg-grid .al-list-foot__does > .al-list-foot__hear {
   flex: 0 0 auto;
   min-inline-size: 72px;
-  box-shadow: inset 0 0 0 1px var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-list-foot__does > .al-list-foot__hear:not(.al-cell--on, :hover) {
+  background: var(--al-press);
 }
 
 /*
@@ -1671,7 +1673,10 @@
   order: 1;
   margin-block-start: 0;
   padding-inline: 10px;
-  box-shadow: inset 0 0 0 1px var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-said > .al-cell:not(:last-child, :hover) {
+  background: var(--al-press);
 }
 
 /*
@@ -1905,8 +1910,9 @@
 .workstation-shell.sg-grid .al-vparts {
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--pro-edge);
+  padding: 1px;
   border-radius: var(--pro-radius);
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid .al-vparts > .al-cell {
@@ -1914,14 +1920,10 @@
   min-inline-size: 0;
   block-size: 22px;
   padding-inline: 4px;
-  border-radius: 0;
+  border-radius: 2px;
   box-shadow: none;
   color: var(--pro-text);
   font-size: var(--pro-label-size);
-}
-
-.workstation-shell.sg-grid .al-vparts > .al-cell + .al-cell {
-  border-inline-start: 1px solid var(--pro-edge);
 }
 
 .workstation-shell.sg-grid .al-vparts > .al-cell.al-cell--on,

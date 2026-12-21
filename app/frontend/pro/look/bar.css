@@ -1526,17 +1526,17 @@
 
 /*
   The large button of a block starts something that goes on by itself. It is
-  filled while that goes on and has an edge while it does not, so what is lit
-  in the bar is what runs.
+  filled while that goes on and stands on the soft ground of what is pressed
+  while it does not, so what is lit in the bar is what runs.
 */
 .workstation-shell.sg-grid .al-chain .lm-main-action[data-tone='line'] {
-  border-color: var(--pro-edge);
-  background: transparent;
+  border-color: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-chain .lm-main-action[data-tone='line']:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-chain .lm-main-action[data-tone='line'] > svg {

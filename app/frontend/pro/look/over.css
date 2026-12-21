@@ -512,10 +512,11 @@
 }
 
 .workstation-shell.sg-grid .al-pick-chip:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 .workstation-shell.sg-grid .al-pick-chip:disabled {
+  background: transparent;
   color: var(--pro-off);
   cursor: default;
 }
@@ -531,12 +532,12 @@
 }
 
 .workstation-shell.sg-grid .al-pick-chip--kind {
-  box-shadow: inset 0 0 0 1px var(--pro-line);
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid .al-pick-chip--switch {
   margin-inline-end: 6px;
-  box-shadow: inset 0 0 0 1px var(--pro-edge);
+  background: var(--al-press);
 }
 
 .workstation-shell.sg-grid .al-pick-chip--on,
@@ -550,7 +551,7 @@
 /* All: nothing is narrowed, so it is lifted and not filled. */
 .workstation-shell.sg-grid .al-pick-chip--on[data-neutral],
 .workstation-shell.sg-grid .al-pick-chip--on[data-neutral]:hover:not(:disabled) {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-chosen);
   color: var(--pro-text);
 }
 
@@ -2033,17 +2034,16 @@
   padding: 0 12px;
   border: 0;
   border-radius: var(--pro-radius);
-  background: transparent;
+  background: var(--al-press);
   color: var(--pro-text);
   font: inherit;
   font-size: var(--pro-text-size);
   line-height: 1;
-  box-shadow: inset 0 0 0 1px var(--pro-edge);
   cursor: pointer;
 }
 
 .workstation-shell.sg-grid .al-agent__press:hover {
-  background: var(--pro-quiet-over);
+  background: var(--al-press-over);
 }
 
 /* ---- Before a talk: what it is for, things to ask, or why it cannot answer here ---- */
