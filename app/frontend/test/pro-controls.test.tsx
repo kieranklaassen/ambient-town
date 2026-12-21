@@ -2,6 +2,7 @@
 //
 // The controls of a number from Pro UI as the page draws them (`app/frontend/pro`).
 
+import type { ProKnob } from '@kieranklaassen/live-mix/pro-ui'
 import { formatControlValue, infoProps } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
@@ -15,7 +16,7 @@ import { Fader, Knob, Slider } from '@/pro'
 import { inHand, PRO_TAGS } from '@/pro/inner'
 
 import { undescribedControls } from './info-coverage'
-import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
+import { drawn, handSets, numberHost, pulls, sliderPart } from './pro-hand'
 
 afterEach(cleanup)
 
@@ -194,6 +195,42 @@ describe('a control of a number', () => {
       await drawn()
     }
     expect(done.mock.calls.map(([value]) => value)).toEqual([0.5, -1, 0.2])
+  })
+
+  it('says beside the hand where it is now, and not where it was a move ago, when its figure is not under it', async () => {
+    // The figure is a popover, so that it lies over everything. jsdom has none.
+    const popover = HTMLElement.prototype as Partial<Pick<HTMLElement, 'showPopover' | 'hidePopover'>>
+    popover.showPopover = popover.hidePopover = () => {}
+    const moved = vi.fn()
+    const released = vi.fn()
+    const pan = (value: number) => (
+      <Knob label="Pan" value={value} min={-1} max={1} step={0.01} usual={0} unit="pan" size={28} hideValue data-testid="pan" onMove={moved} onRelease={released} />
+    )
+    try {
+      const { rerender } = render(pan(0))
+      await drawn()
+      const host = screen.getByTestId('pan') as ProKnob
+      const beside = () => [...document.querySelectorAll('body > *')].flatMap((element) => (element.shadowRoot ?? element).textContent!.match(/\b[LR]\d+\b/g) ?? [])
+      // The page answers a move later than it is told, as the mix does.
+      pulls(host, { y: -60 })
+      const to = moved.mock.lastCall![0]
+      expect(to).toBeGreaterThan(0)
+      expect(beside()).toEqual([formatControlValue(to, 'pan')])
+      rerender(pan(to))
+      await act(async () => void fireEvent.pointerUp(window, { pointerId: 1 }))
+      expect(released.mock.calls).toEqual([[true]])
+      expect(host.value).toBe(to)
+
+      // One the page does not take is where it was once the hand lets go.
+      pulls(host, { y: 60 })
+      expect(moved.mock.lastCall![0]).toBeLessThan(to)
+      await act(async () => void fireEvent.pointerUp(window, { pointerId: 1 }))
+      expect(host.value).toBe(to)
+    } finally {
+      cleanup()
+      delete popover.showPopover
+      delete popover.hidePopover
+    }
   })
 
   it('stands at whole steps alone where it is told to', async () => {

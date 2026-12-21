@@ -132,11 +132,32 @@ export interface KnobProps extends NumberProps, DataProps {
   /** A frequency is `log`, a level `db`. */
   taper?: 'linear' | 'log' | 'db'
   hideLabel?: boolean
+  /** Its figure is not under it: while it is turned it is written beside the hand. */
   hideValue?: boolean
 }
 
+/**
+ * The library writes the figure beside the hand from the value the dial has as soon as a move is told, which is before
+ * the page has answered: it would say where the dial was a move ago. So the dial goes where the hand has it at once,
+ * and as the hand lets go it stands where the page has it.
+ */
+function besideTheHand({ value, onMove, onRelease }: KnobProps): Record<string, unknown> {
+  return {
+    onInput: (event: { currentTarget: ProKnob; nativeEvent: Event }) => {
+      const to = (event.nativeEvent as CustomEvent<{ value: number }>).detail.value
+      onMove?.(to)
+      event.currentTarget.value = to
+    },
+    onrelease: (event: CustomEvent<{ changed: boolean }>) => {
+      const dial = event.currentTarget as ProKnob
+      dial.value = value
+      onRelease?.(event.detail.changed)
+    },
+  }
+}
+
 export function Knob({ ref, size, taper, hideLabel, hideValue, ...props }: KnobProps) {
-  return <pro-knob ref={ref} {...numberProps(props)} {...said({ size, taper, hideLabel, hideValue })} />
+  return <pro-knob ref={ref} {...numberProps(props)} {...said({ size, taper, hideLabel, hideValue })} {...(hideValue && besideTheHand(props))} />
 }
 
 export interface FaderProps extends NumberProps, DataProps {
