@@ -619,11 +619,14 @@ function OutputMeter({ live }: { live: boolean }) {
 }
 
 /**
- * From this many cells of 20 px across (920 px) the status bar has room for the computer keyboard's switch, the mapping
- * modes and the load beside the tempo and the grid of a piece read by BPM: with the longest grid and the way to the Mac
- * app it needs 890 px.
+ * From this many cells of 20 px across (960 px) the status bar has room for the computer keyboard's switch, the mapping
+ * modes and the load beside the tempo and the grid of a piece read by BPM: with the longest grid, and the agent's line
+ * with its Undo where the hint stands, it needs 940 px.
  */
-const MAPS_BESIDE_TIME_COLS = 46
+const MAPS_BESIDE_TIME_COLS = 48
+
+/** From this many (1200 px) it has the way to the Mac app beside the agent's line, and room to read the line. In a narrower window the link waits until the line goes. */
+const APP_BESIDE_LINE_COLS = 60
 
 /** Up to this many cells of 20 px across (1280 px) New, Open and Save are lines under File, beside an account too. */
 const ONE_FILE_CELL_COLS = 64
@@ -7797,6 +7800,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       testId="mac-app-cell"
     />
   )
+  // Stop and Undo of the agent's line give way to nothing: with no room for them they would lie under the cell after them.
+  const appInStatusBar = macApp !== null && (!findAsk.line || layout.colCount >= APP_BESIDE_LINE_COLS)
   const settingsCell = (
     <SettingsMenu
       open={settingsOpen}
@@ -9258,14 +9263,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             performing={perform.performing}
             onPerformShownChange={togglePerform}
             view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
-            macApp={macApp !== null}
+            macApp={appInStatusBar}
             maps={!mapsInTopBar}
           >
             {byTempo && <TimeCells time={timeControls} />}
             {!mapsInTopBar && mapCells}
             {!mapsInTopBar && perfCell}
             {historyCells}
-            {macAppCell}
+            {appInStatusBar && macAppCell}
             {settingsCell}
           </HintedStatusBar>
         )}

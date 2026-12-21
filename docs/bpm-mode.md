@@ -22,7 +22,7 @@ BPM based shows them and lets them be something other than four four.
   (`4/4`), **Grid** (`1/4`, a menu) and **Click**. A time based piece's
   status bar is as it was. The group takes the room of the computer
   keyboard's switch, **Key Map**, **MIDI Map** and **CPU**, so in a window
-  under 920 px those four are in the top bar, behind its **More**, and
+  under 960 px those four are in the top bar, behind its **More**, and
   everything else of the status bar stays in view and under the pointer.
 - **A small screen** (a phone) has no status bar. There the same group is
   in the top bar's menu, after Link and the zoom and before Key: on a row

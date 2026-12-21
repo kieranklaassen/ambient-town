@@ -91,11 +91,11 @@ describe('the bars of the live page', () => {
     expect(undescribedControls(one('status-bar')!)).toEqual([])
   }, 60_000)
 
-  // Beside the tempo and the grid the status bar needs up to 890 px with these in it, and what has no room there is cut off:
-  // Perform and Mix, its last cells, could be neither seen nor pressed.
+  // Beside the tempo and the grid the status bar needs up to 940 px with these in it, and what has no room there is cut off:
+  // Perform and Mix, its last cells, could be neither seen nor pressed, and the agent's Undo lay under Tap.
   it('has the computer keyboard, the mapping modes and the load behind More in a narrow window of a piece read by BPM', async () => {
     const moved = ['computer-keys-toggle', 'key-map-toggle', 'midi-map-toggle', 'performance-meter']
-    await open((away) => 940 - 100 * away, 900)
+    await open((away) => 980 - 100 * away, 940)
     const [status, row] = [one('status-bar')!, document.getElementById('top-bar-cells')!]
     // Read by time there is room for them.
     expect(inOrder(status, moved)).toEqual(moved)
@@ -120,7 +120,7 @@ describe('the bars of the live page', () => {
   }, 60_000)
 
   it('has them in the status bar from the width at which they stand beside the tempo and the grid', async () => {
-    await open(undefined, 920)
+    await open(undefined, 960)
     await act(async () => void (await window.ambientLive!.call('set_time', { by: 'bpm' })))
     const ids = ['time-cells', 'computer-keys-toggle', 'key-map-toggle', 'midi-map-toggle', 'performance-meter', 'perform-toggle', 'mixer-toggle']
     await until(() => expect(inOrder(one('status-bar')!, ids)).toEqual(ids))

@@ -39,6 +39,12 @@ describe('the sheet of the top bar and the status bar', () => {
     expect(sets('.al-topbar.al-fold .al-topbar__maps', 'block-size')).toEqual(['auto'])
   })
 
+  it('drops the name of the agent’s line where it would lie under Stop and Undo', () => {
+    // The dot, the name and what parts them take 59 px, and Undo with the cross beside it 69.
+    expect(sets('.al-statusbar > .al-agent-line', 'container')).toEqual(['al-agent-line / inline-size'])
+    expect(css).toMatch(/@container al-agent-line \(max-width: 169px\) \{\s*\.workstation-shell\.sg-grid \.al-agent-line__who \{\s*display: none;/)
+  })
+
   it('makes what comes before Play as wide as the browser, less what stands round it, and only out of room that is left', () => {
     // 8 px before it and 16 after it: Play then begins 8 px past the browser, where the tools do.
     expect(sets('.al-topbar__lead[data-beside]', 'max-inline-size')).toEqual(['calc(var(--al-browser-cols) * 20px - 16px)'])

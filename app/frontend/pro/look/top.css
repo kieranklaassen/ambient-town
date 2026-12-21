@@ -894,6 +894,21 @@
   line-height: 20px;
 }
 
+/*
+  The agent's line has the room of the hint, and Stop and Undo are whole in it
+  at any width. Where little is left before them its name goes, which would
+  lie under them: the dot is there, and the words of what is done.
+*/
+.workstation-shell.sg-grid .al-statusbar > .al-agent-line {
+  container: al-agent-line / inline-size;
+}
+
+@container al-agent-line (max-width: 169px) {
+  .workstation-shell.sg-grid .al-agent-line__who {
+    display: none;
+  }
+}
+
 /* The dot of what is being performed has its room kept, so the switches beside it stay where they are. */
 .workstation-shell.sg-grid .al-statusbar .al-statusbar__perform {
   min-inline-size: 76px;
