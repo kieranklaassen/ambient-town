@@ -3,12 +3,10 @@ import { useMemo } from 'react'
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import {
-  DEVICE_SKINS,
   DevicePanel,
   DevicePlate,
   deviceSkin,
   infoProps,
-  type DeviceSkin,
 } from '@kieranklaassen/live-mix/react'
 
 import { instrumentOf } from '@/audio/arrangement-score'
@@ -17,7 +15,7 @@ import { isUnknownDevice } from '@/audio/unknown-devices'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import InstrumentBlock, { type PresetPreview } from './instrument-picker'
-import { SINE_SKIN } from './sine-display'
+import { INSTRUMENT_SKINS } from './instrument-skins'
 import { useUprightPlates } from './upright-plates'
 import { useRenderCount } from './use-render-count'
 
@@ -52,12 +50,6 @@ export function instrumentChoices(
     .map(({ id, name, description }) => ({ id, name, description: description ?? name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   return [SINE, ...listed]
-}
-
-/** The library's skins and the sine core's own (`sine-display.ts`): the first thing a new piece plays is a plate like the rest. */
-export const INSTRUMENT_SKINS: Readonly<Record<string, DeviceSkin>> = {
-  ...DEVICE_SKINS,
-  [BUILT_IN_INSTRUMENT]: SINE_SKIN,
 }
 
 /** Knob size every generated panel in the strip uses: two rows of knobs in the default height. */

@@ -80,7 +80,7 @@ describe('get_push', () => {
     const { display } = await ok(host, 'get_push')
     expect(display.title).toBe('Keys · Sine')
     expect(display.upperButtons.slice(0, 2)).toEqual(['Sine', 'Out'])
-    expect(display.lowerButtons.slice(0, 4)).toEqual(['Keys', 'Strokes', 'Mic', 'Master'])
+    expect(display.lowerButtons.slice(0, 4)).toEqual(['Keys', 'Sound', 'Mic', 'Master'])
     // Out is the second device of the Keys channel: its level is the one just set.
     await ok(host, 'set_push', { page: 'mix' })
     expect((await ok(host, 'get_push')).display.title).toMatch(/^Mix/)

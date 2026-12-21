@@ -179,7 +179,7 @@
 }
 
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option:hover:not(:disabled) {
-  background: color-mix(in srgb, transparent, var(--pro-text) 9%);
+  background: var(--al-press-row-over);
 }
 
 /* A panel has many of these, one under another, and one main button: what is chosen is in a part of the accent, found at
@@ -191,11 +191,10 @@
   font-weight: 500;
 }
 
-/* The one that stands for nothing done (Off) is lifted where it is chosen. The row under it is lifted already, so a
-   smaller part of the ink is enough, and the word on both still reads in a dark scheme. */
+/* The one that stands for nothing done (Off) is lifted where it is chosen. */
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral],
 .workstation-shell.sg-grid .al-panel__choice--segment > .al-panel__option--on[data-neutral]:hover:not(:disabled) {
-  background: color-mix(in srgb, transparent, var(--pro-text) 12%);
+  background: var(--al-press-row-chosen);
 }
 
 /* Tabs over what they change: a line of the accent under the one that shows. */
@@ -374,6 +373,7 @@
 
 .workstation-shell.sg-grid .al-panel__option--on:disabled {
   background: var(--pro-quiet-over);
+  color: var(--al-press-muted);
 }
 
 /* ---- The foot: the answers at the right, the one that does it last ---- */
@@ -824,12 +824,7 @@
 .workstation-shell.sg-grid .al-panel__action--bare {
   padding-inline: 8px;
   border-color: transparent;
-  color: var(--pro-muted);
   font-size: var(--pro-label-size);
-}
-
-.workstation-shell.sg-grid .al-panel__action--bare:hover:not(:disabled) {
-  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-panel__action[aria-pressed='true'] {
@@ -1339,7 +1334,11 @@
   padding: 12px;
 }
 
-.workstation-shell.sg-grid .al-map__hint > span {
+.workstation-shell.sg-grid .al-map__hint > .al-panel__action {
+  margin-block-start: 12px;
+}
+
+.workstation-shell.sg-grid .al-map__hint span {
   display: block;
   margin-block-start: 4px;
   color: var(--pro-muted);
@@ -1519,6 +1518,11 @@
 /* A strip's pan and its upright fader have no word in that corner. Over their edge it would lie on the number of the strip, or on the switch above them. */
 .workstation-shell.sg-grid .al-map-box[data-holds] > .al-map-box__source {
   inset-block-start: -1px;
+}
+
+/* A pan with its figure under it is as wide as its column, and the box of the mute beside it lies over its edge: the key is clear of that. */
+.workstation-shell.sg-grid .al-map-box[data-holds='wide'] > .al-map-box__source {
+  inset-inline-end: 6px;
 }
 
 /* ---- Plug-ins, and Push: parts in a block of a chain and in a sheet ---- */

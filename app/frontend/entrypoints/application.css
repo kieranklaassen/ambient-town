@@ -3696,13 +3696,16 @@ html.al-number-dragging * {
   flex: 1 1 0;
 }
 
-/* Where the bar lies flat the names go, the three lists stand on one row and the groups close up: the controls say what they are. */
+/* Where the bar lies flat the names go and the groups close up: the controls say what they are. */
 @container play (max-height: 170px) {
   .al-play .lm-group__name,
   .al-play .lm-block-row__name {
     display: none;
   }
+}
 
+/* At the bar's least height the three lists stand on one row, and what plays is named in the sheet alone: the voice and the way in stay. */
+@container play (max-height: 130px) {
   .al-play__rows {
     flex-direction: row;
   }
@@ -3710,10 +3713,7 @@ html.al-number-dragging * {
   .al-play__rows > .lm-block-row {
     flex: 1 1 auto;
   }
-}
 
-/* At the bar's least height what plays is named in the sheet alone: the voice and the way in stay. */
-@container play (max-height: 110px) {
   .al-play .al-play__lamps {
     display: none;
   }
@@ -3928,11 +3928,6 @@ html.al-number-dragging * {
   rotate: 90deg;
 }
 
-.al-ways__rest:focus-visible {
-  outline: 1px solid var(--lm-focus);
-  outline-offset: -1px;
-}
-
 /* Under a finger a row is as tall as a finger needs. */
 @media (pointer: coarse) {
   .al-ways__row {
@@ -3965,30 +3960,6 @@ html.al-number-dragging * {
   .al-randomize .lm-group__name {
     display: none;
   }
-}
-
-/* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
-.al-inputs__keys {
-  block-size: 96px;
-  max-inline-size: 360px;
-  overflow: hidden;
-}
-
-.al-inputs__list {
-  display: flex;
-  flex-direction: column;
-  max-block-size: 140px;
-  max-inline-size: 360px;
-  overflow-y: auto;
-  font-size: 11px;
-}
-
-/* A switch and the way to where it is set up, side by side; on a narrow sheet the second goes under the first. */
-.al-inputs__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
 }
 
 /* ---- Live input and Second input, redrawn ---- */
@@ -4353,16 +4324,12 @@ html.al-number-dragging * {
 }
 
 /* The lowest bar (seven rows): the groups closer still, the meter without its scale. */
-@container input (max-height: 139px) {
-  .al-input .lm-group {
-    row-gap: 2px;
-  }
-
+@container input (max-height: 129px) {
   .al-input-level__scale {
     display: none;
   }
 
-  /* No group has its name here: Second input stands beside the device, in one word. */
+  /* The device has no name over it here: Second input stands beside the device, in one word. */
   .al-input__line > .al-input__second {
     position: static;
   }
@@ -4645,7 +4612,7 @@ html.al-number-dragging * {
   flex: none;
   flex-direction: column;
   margin-inline-start: 4px;
-  font-size: 11.5px;
+  font-size: var(--pro-label-size);
   line-height: 14px;
   white-space: nowrap;
 }
@@ -4682,7 +4649,7 @@ html.al-number-dragging * {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: var(--pro-label-size);
 }
 
 .al-chord__numeral {
@@ -4779,7 +4746,7 @@ html.al-number-dragging * {
   }
 }
 
-/* Lowest: seven bar rows. A card is one line, and so is a swap. */
+/* Lowest: seven bar rows. A card is one line, and a swap is its two lines close together. */
 @container lm-room (max-height: 140px) {
   .al-chord-card__face {
     grid-template: 'place chord notes state' minmax(0, 1fr) / auto auto minmax(0, 1fr) auto;
@@ -4806,14 +4773,13 @@ html.al-number-dragging * {
     line-height: 18px;
   }
 
+  /* The seven are told by their names, so the dots stay under the name here too: beside it they would take the room of the next one. */
   .al-chord {
-    flex-direction: row;
-    gap: 5px;
+    gap: 2px;
   }
 
   .al-chords__for {
-    flex-direction: row;
-    gap: 8px;
+    line-height: 12px;
   }
 }
 
@@ -4968,11 +4934,6 @@ html.al-number-dragging * {
   .al-chord-card__name {
     --al-chord-name: 14px;
   }
-
-  .al-chord {
-    flex-direction: column;
-    gap: 2px;
-  }
 }
 
 /* ---- Record, redrawn ---- */
@@ -4995,6 +4956,11 @@ html.al-number-dragging * {
 
 .al-recway--inside > .lm-device__header {
   display: none;
+}
+
+/* A bar with no room for the whole of a way (a tablet upright with the info view open) has it as narrow as its list: 220 px under 380 px of bar, else no limit. */
+.al-recway--inside {
+  max-inline-size: max(220px, (100% - 379px) * 999);
 }
 
 .al-recway > .lm-device__header > .lm-device__actions {
@@ -5921,13 +5887,6 @@ html.al-number-dragging * {
   }
 }
 
-/* The lowest bar of all (six rows): the groups of the Live input without their names, which each control's title and the info view still say. */
-@container input (max-height: 109px) {
-  .al-input .lm-group__name {
-    display: none;
-  }
-}
-
 /* --- Record under a finger, and the bar's small mends (round three, c) --- */
 
 /*
@@ -6374,26 +6333,6 @@ html.al-number-dragging * {
     content: '';
   }
 
-  /*
-    A choice has no such area to lay around it: it is the row's own height,
-    with its frame drawn 6 px inside that, over and under, by a shade in the
-    place of its border.
-  */
-  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-dropdown {
-    block-size: 40px;
-    padding-inline: 8px 19px;
-    border-color: transparent;
-    border-width: 6px 0;
-    background-clip: padding-box;
-    box-shadow: inset 0 0 0 1px var(--lm-edge);
-  }
-
-  /* The keyboard's ring is that frame, where an outline would stand round the row's height. */
-  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-dropdown:focus-visible {
-    outline: 0;
-    box-shadow: inset 0 0 0 1px var(--lm-focus);
-  }
-
   /* A figure that is typed: its field is pressed over the figure's whole frame and the row's height. */
   .al-top[data-menu='open'] .al-topbar .lm-figure > input {
     min-inline-size: 30px;
@@ -6448,7 +6387,7 @@ html.al-number-dragging * {
     }
   }
 
-  @container play (max-height: 110px) {
+  @container play (max-height: 130px) {
     .al-play .lm-tick::after {
       inset: -4px 0 -2px;
     }
@@ -6456,56 +6395,6 @@ html.al-number-dragging * {
     .al-play__from .lm-tick::after {
       inset: -2px 0 -4px;
     }
-  }
-}
-
-/*
-  The sheet of what plays the Keys under a finger: Close, a tick and an
-  action are drawn 28 px tall, as a part of a group is in the opened menu, and
-  pressed 6 px over and under that, 40 in all, and no narrower. An action
-  that follows something in its list stands 6 px from it. A choice and the
-  cells of a row are 40 px themselves. A phone's sheet scrolled already, and
-  has 30 px more to scroll.
-*/
-@media (pointer: coarse) {
-  .al-inputs :is(.lm-kept-sheet__close, .lm-tick, .lm-plain-action),
-  .al-inputs__list .lm-button {
-    position: relative;
-    block-size: 28px;
-  }
-
-  .al-inputs :is(.lm-kept-sheet__close, .lm-tick, .lm-plain-action)::after,
-  .al-inputs__list .lm-button::after {
-    position: absolute;
-    inset: -7px 0;
-    content: '';
-  }
-
-  .al-inputs__list .lm-button {
-    min-inline-size: 40px;
-  }
-
-  .al-inputs__list > div > .lm-button:not(:first-child) {
-    margin-block-start: 6px;
-  }
-
-  /* The switch and the way to where it is set up, where the second goes under the first. */
-  .al-inputs__row {
-    row-gap: 12px;
-  }
-
-  .al-inputs__list .al-field {
-    block-size: 40px;
-  }
-
-  /* The cells stand inside the row's frame, a pixel over and under them. */
-  .al-inputs__list [role='group'] {
-    block-size: 42px;
-  }
-
-  /* A list is as long as what it holds: it scrolls with the sheet, not inside it under the same finger. */
-  .al-inputs__list {
-    max-block-size: none;
   }
 }
 

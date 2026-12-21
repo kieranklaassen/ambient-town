@@ -1225,7 +1225,7 @@ describe('a page button pressed while its page shows', () => {
     expect(script.render()?.title).toBe('Mix · Pans')
     push.tap('mix')
     expect(script.render()?.title).toBe('Mix · Channels')
-    expect(names(made)).toEqual(['Keys', 'Keys pan', 'Mic', 'Mic pan', 'Strokes', 'Strokes pan', 'Reverb', 'Master'])
+    expect(names(made)).toEqual(['Keys', 'Keys pan', 'Mic', 'Mic pan', 'Sounds', 'Sounds pan', 'Reverb', 'Master'])
     push.tap('mix')
     expect(script.render()?.title).toBe('Mix · Levels')
     // From the mixer, Device is the page first, and only then the next channel.
@@ -1281,8 +1281,8 @@ describe('the setup page', () => {
       'Input',
       'Channels',
       'Input level',
-      'Monitor',
-      'Layers fade',
+      'Hear myself',
+      'Earlier layers',
       'Keep hears',
       'Pad lights',
       'Display',

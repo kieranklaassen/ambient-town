@@ -748,6 +748,9 @@ describe('PaintToolbar selection', () => {
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
     expect(css).toMatch(/\.al-in-hand__name,\s+[^{,]*\.al-in-hand__none \{[^}]*text-overflow: ellipsis/)
     expect(css).toMatch(/\.al-in-hand > \* \{[^}]*flex: none/)
+    // And it is whole until Mute is behind More: what a key or the stroke's menu does as well goes first.
+    expect(name.classList.contains('al-in-hand--last')).toBe(true)
+    expect(css).toMatch(new RegExp(`:not\\(\\[data-away~='${TOOL_RANKS.mute}'\\]\\) > \\.al-in-hand\\.al-in-hand--last \\{\\s*flex: none;`))
     expect(name.textContent).toBe('Organ drone C+3 and 3 more')
     expect(name.title).toBe('Organ drone C, picked last, and 3 more: 4 strokes are selected')
     expect(infoOf('stroke-name')?.text).toMatch(/^4 strokes are selected/)
@@ -1289,6 +1292,16 @@ describe('PaintToolbar depth', () => {
     told.length = 0
     await handSets(screen.getByTestId('depth-field'), -20)
     expect(told).toEqual(['begin', 'depth 0', 'end true'])
+  })
+
+  it('is quiet at the whole depth, where a piece starts, and not once it is moved', async () => {
+    toolbar({ depth: 1 })
+    await drawn()
+    expect(numberHost(screen.getByTestId('depth-field')).hasAttribute('data-usual')).toBe(true)
+    cleanup()
+    toolbar({ depth: 0.99 })
+    await drawn()
+    expect(numberHost(screen.getByTestId('depth-field')).hasAttribute('data-usual')).toBe(false)
   })
 
   it('says in the info view what the depth does to a stroke low on the field', () => {
@@ -2314,7 +2327,7 @@ describe('the Vary fields', () => {
     expect(screen.queryByTestId('vary-field')).toBeNull()
     expect(screen.queryByTestId('vary-stroke')).toBeNull()
     expect(screen.queryByTestId('stroke-chance')).toBeNull()
-    expect(infoOf('paint-toolbar')?.text).toContain('How often it sounds, and Again, are under Randomize: a right-click on the stroke')
+    expect(infoOf('paint-toolbar')?.text).toContain('How often it sounds, and Vary again, are under Randomize: a right-click on the stroke')
     cleanup()
     toolbar({ tool: 'select', vary })
     expect(screen.queryByTestId('vary-field')).toBeNull()
@@ -2349,7 +2362,7 @@ describe('the wave a stroke shows', () => {
   })
 })
 
-describe('Again', () => {
+describe('Vary again', () => {
   const amounts = { chords: 40, speed: 25, pattern: 50, touch: 50 }
 
   // On a small screen, which keeps Vary in the bar. A wide one has Again under Randomize (randomize.test.tsx).
@@ -2358,7 +2371,7 @@ describe('Again', () => {
     toolbar({ compact: true, tool: 'paint', vary: { amounts, onChange: vi.fn(), onAgain } })
     fireEvent.click(screen.getByTestId('piece-toggle'))
     const group = screen.getByTestId('vary-field')
-    expect(group.textContent).toBe('VaryChords%Speed%Pattern%Touch%Again')
+    expect(group.textContent).toBe('VaryChords%Speed%Pattern%Touch%Vary again')
     expect(group.lastElementChild).toBe(screen.getByTestId('vary-again'))
     expect(screen.queryByTestId('vary-stroke')).toBeNull()
     fireEvent.click(screen.getByTestId('vary-again'))
@@ -2397,7 +2410,7 @@ describe('Again', () => {
   it('says what it does and names its key in the info view, within what the view holds', () => {
     toolbar({ compact: true, tool: 'paint', vary: { amounts, onChange: vi.fn(), onAgain: vi.fn() } })
     fireEvent.click(screen.getByTestId('piece-toggle'))
-    expect(infoOf('vary-again')?.title).toBe('Again')
+    expect(infoOf('vary-again')?.title).toBe('Vary again')
     expect(infoOf('vary-again')?.text).toContain('the strokes just laid')
     expect(infoOf('vary-again')?.text).toContain('one undo step')
     expect(infoOf('vary-again')?.text).toContain('V')

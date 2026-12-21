@@ -1,8 +1,8 @@
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { liveControl, type LiveControlId, type LiveControlValues } from '@/audio/live-controls'
-import { Slider } from '@/pro'
 
+import { LevelSlider } from './level-slider'
 import type { ControlHeld } from './mixer'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -41,24 +41,21 @@ export default function MasterControls({ enabled, settings, onChange, onHeld }: 
       data-testid="device-master"
     >
       <div className="al-master-gain">
-        <Slider
+        <LevelSlider
           label={MASTER_GAIN.label}
           bare
-          value={settings.masterGain}
-          min={MASTER_GAIN.min}
-          max={MASTER_GAIN.max}
-          step={0.01}
+          level={settings.masterGain}
+          most={MASTER_GAIN.max}
           usual={DEFAULT_MASTER_SETTINGS.masterGain}
-          data-usual={settings.masterGain === DEFAULT_MASTER_SETTINGS.masterGain ? '' : undefined}
           disabled={!enabled}
           onGrab={() => onHeld?.('master.gain', true)}
-          onMove={(value) => onChange('masterGain', value)}
+          onLevel={(level) => onChange('masterGain', level)}
           onRelease={() => onHeld?.('master.gain', false)}
           data-testid="master-gain"
           {...infoProps(
             MASTER_GAIN.label,
             infoText(
-              'How loud everything is once the channels are added up: the fader of the Master strip in the mix. The effects on the Master come after it, so it also sets how hard they are driven.',
+              'How loud everything is once the channels are added up. It is the same fader as the Master strip’s, in dB as it is there: move one and both move. The effects on the Master come after it, so it also sets how hard they are driven. Its number can be typed.',
               !enabled && waits,
             ),
           )}

@@ -496,7 +496,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                         ? 'Calls the preview off while it is still being rendered.'
                         : playing
                           ? 'Stops the preview. Nothing else changes.'
-                          : `Plays a few seconds through ${name} on ${preset} beside the session, without loading it: on the picked sound in the Strokes channel, else on a dry electric piano. The cursor goes to the row, so Return then loads what you are hearing.`
+                          : `Plays a few seconds through ${name} on ${preset} beside the session, without loading it: on the sound in hand, else on a dry electric piano. The cursor goes to the row, so Return then loads what you are hearing.`
                     }
                   />
                 )}

@@ -60,7 +60,8 @@ describe('the sheet of the top bar and the status bar', () => {
 
   it('has one filled thing in the transport while it plays, and Loop is not it', () => {
     expect(sets("[data-testid='transport-play-pause'][data-on]", 'background')).toEqual(['var(--al-accent-fill)'])
-    expect(sets("[data-testid='transport-loop'][data-on]", 'background')).toEqual(['var(--pro-accent-soft)'])
+    // The soft ground of a switch that is on, on the bar's own ground and not on the group's, where its word would not read.
+    expect(sets("[data-testid='transport-loop'][data-on]", 'background')).toEqual(['linear-gradient(var(--pro-accent-soft), var(--pro-accent-soft)) var(--pro-panel)'])
   })
 
   it('marks More for each thing that is on behind it, Keep with something held among them', () => {

@@ -310,7 +310,7 @@ export function keepTitle(keep: KeepStatus, isMac: boolean = isMacPlatform()): s
   if (keep.heldSec <= 0) {
     return lands
       ? `Keep: nothing is armed. Play, and ${whatSounds(keep.source)} shows on the field; press this to keep all of it as strokes, or press one section there (${keys})`
-      : `Keep: nothing is armed. Press this to keep what ${channel} sounded in the last pass as a new brush under Takes (${keys})`
+      : `Keep: nothing is armed. Press this to keep the last pass of ${channel} as a new brush under Takes (${keys})`
   }
   const seconds = Math.max(1, Math.round(keep.heldSec))
   return lands
@@ -340,7 +340,7 @@ export function keepInfo(keep: KeepStatus, enabled: boolean): string {
         : `Nothing to keep yet. Play, and ${whatSounds(keep.source)} shows on the field as you go; this keeps all of it as strokes, with nothing armed beforehand.`
       : keep.heldSec > 0
         ? `Keeps the last ${seconds} s of ${channel} as a new brush under Takes.`
-        : `Nothing to keep yet. It keeps what ${channel} sounded in the last pass of the loop as a new brush under Takes.`,
+        : `Nothing to keep yet. It keeps the last pass of ${channel} as a new brush under Takes.`,
     keys,
   )
 }

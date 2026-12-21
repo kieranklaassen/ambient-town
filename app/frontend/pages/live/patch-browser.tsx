@@ -149,12 +149,8 @@ export interface PatchContext<T extends Patch> {
 interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   /** What the rows are, for labels and test ids: "preset" or "chain". */
   noun: string
-  /** What the search and the chips call one of them, where that is not the noun: "sound". */
-  thing?: string
-  /** What they call them all, where that is not the thing with an s: "effects and presets". */
+  /** What the search and the chips call them all, where that is not the noun with an s: "effects and presets". A list of two things says no number of them, which would be a number of neither. */
   things?: string
-  /** What the search field says it holds, where those words are too long for the field: "effects", for rows that each add an effect. */
-  searchFor?: string
   /** For the info view, what one group of the list is; left out, a category of the factory bank. */
   groupInfo?: string
   /** Given, a row can be dragged out of the list: this writes what the drag carries. */
@@ -175,7 +171,7 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   enabled: boolean
   /** Whether the picked row can load now (a chain needs a channel to go on). */
   canLoad?: boolean
-  /** The rows that are loaded, each with where, as its mark reads: "Keys", "Strokes". */
+  /** The rows that are loaded, each with where, as its mark reads: "Keys", "Sound". */
   loadedOn: ReadonlyMap<string, string>
   loadingId: string | null
   previewingId: string | null
@@ -560,9 +556,7 @@ const Row = memo(ListRow) as typeof ListRow
  */
 export default function PatchBrowser<T extends Patch>({
   noun,
-  thing = noun,
   things,
-  searchFor,
   groupInfo,
   onDragRow,
   dragInfo,
@@ -606,7 +600,7 @@ export default function PatchBrowser<T extends Patch>({
   loadWord = 'loads',
 }: PatchBrowserProps<T>) {
   const soundOff = useSoundOffInfo()
-  const plural = things ?? `${thing}s`
+  const plural = things ?? `${noun}s`
   // "a chain", "an effect".
   const aNoun = `${/^[aeiou]/.test(noun) ? 'an' : 'a'} ${noun}`
   // What a row is called in the info view: "Preset", "Chain".
@@ -689,6 +683,9 @@ export default function PatchBrowser<T extends Patch>({
   const flat = searching || scope === 'recent'
   // At rest a row that stands under another waits for that one to be unfolded. Starred lists every starred row, wherever it stands.
   const nesting = !flat && scope !== 'starred'
+  // A kind counts what stands in it by itself: its effects, each of which says how many presets it holds.
+  const countIn = (entries: readonly Entry<T>[]) =>
+    nesting ? entries.filter((entry) => entry.row.under === undefined).length : entries.length
   // How many rows stand under each row, among what the chips and the kind leave.
   const under = useMemo(() => {
     const counts = new Map<string, number>()
@@ -949,7 +946,7 @@ export default function PatchBrowser<T extends Patch>({
         <SearchRow
           value={filter}
           onChange={setFilter}
-          placeholder={`Search ${total === 0 ? plural : searchFor ? `${total} ${searchFor}` : countOf(total, thing, plural)}`}
+          placeholder={`Search ${total === 0 || things ? plural : countOf(total, noun)}`}
           shown={shown.length}
           total={total}
           label={`Search ${plural}`}
@@ -975,7 +972,7 @@ export default function PatchBrowser<T extends Patch>({
               kinds={groups.map((group) => ({
                 key: groupKey(group),
                 label: group.label,
-                count: scoped.filter((entry) => entry.group === group).length,
+                count: countIn(scoped.filter((entry) => entry.group === group)),
               }))}
               value={narrowed}
               onChange={setKind}
@@ -1042,7 +1039,7 @@ export default function PatchBrowser<T extends Patch>({
               >
                 <GroupHeader
                   label={group.label}
-                  count={inside.length}
+                  count={countIn(inside)}
                   open={open}
                   tabIndex={rowReach(group === headInReach?.group)}
                   onToggle={() => toggle(key)}

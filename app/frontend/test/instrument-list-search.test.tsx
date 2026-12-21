@@ -126,7 +126,7 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     expect(screen.getByTestId('instrument-chord-harp').getAttribute('aria-selected')).toBe('false')
     expect(field().getAttribute('aria-activedescendant')).toBe(screen.getByTestId('instrument-harp').id)
     expect(presets()).toEqual(['harp-nylon'])
-    expect(action()).toBe('Load Harp onto Keys')
+    expect(action()).toBe('Load Harp')
     expect(findInfo(field())?.entry.text).toContain('one named just as typed before the others')
     expect(undescribedControls(document.body)).toEqual([])
     await press('Enter')
@@ -138,7 +138,7 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     draw()
     type('har')
     expect(screen.getByTestId('instrument-chord-harp').getAttribute('aria-selected')).toBe('true')
-    expect(action()).toBe('Load Chord Harp onto Keys')
+    expect(action()).toBe('Load Chord Harp')
   })
 
   it('starts the list of instruments from its top again, however far it was scrolled by hand', () => {
@@ -185,7 +185,7 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     const row = screen.getByTestId('preset-row-dust-slow-strings')
     expect(row.getAttribute('aria-selected')).toBe('true')
     expect(field().getAttribute('aria-activedescendant')).toBe(row.id)
-    expect(action()).toBe('Load Dust · Slow strings onto Keys')
+    expect(action()).toBe('Load Dust · Slow strings')
     await press('Enter')
     expect(onInstrumentChange).toHaveBeenCalledTimes(1)
     expect(onInstrumentChange).toHaveBeenCalledWith('dust', { amount: 0.9 })
@@ -195,7 +195,7 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     draw()
     type('slow')
     expect(screen.getByTestId('preset-row-strings-slow-dark-bows').getAttribute('aria-selected')).toBe('true')
-    expect(action()).toBe('Load Chamber Strings · Slow dark bows onto Keys')
+    expect(action()).toBe('Load Chamber Strings · Slow dark bows')
   })
 })
 
@@ -243,7 +243,7 @@ describe('The instrument picker’s search, emptied again', () => {
     // Dust is starred; its presets are not.
     fireEvent.click(screen.getByTestId('instrument-star-dust'))
     type('slow strings')
-    expect(action()).toBe('Load Dust · Slow strings onto Keys')
+    expect(action()).toBe('Load Dust · Slow strings')
     fireEvent.click(screen.getByTestId('sound-filter-starred'))
     // Nothing starred answers the words: the cursor is not left on Dust for Return to load.
     expect(selected('dust')).toBe('false')
@@ -251,7 +251,7 @@ describe('The instrument picker’s search, emptied again', () => {
     expect(onInstrumentChange).not.toHaveBeenCalled()
     // The chip put out, the search finds its preset again.
     fireEvent.click(screen.getByTestId('sound-filter-starred'))
-    expect(action()).toBe('Load Dust · Slow strings onto Keys')
+    expect(action()).toBe('Load Dust · Slow strings')
   })
 
   it('emptied under a chip and the chip then put out, the cursor is on what plays', () => {
@@ -295,7 +295,7 @@ describe('The instrument picker’s search, emptied again', () => {
     expect(selected('dust')).toBe('true')
     fireEvent.click(screen.getByTestId('sound-filter-starred'))
     expect(selected('dust')).toBe('true')
-    expect(action()).toBe('Load Dust onto Keys')
+    expect(action()).toBe('Load Dust')
   })
 })
 
@@ -312,7 +312,7 @@ describe('The instrument picker’s search, on a word a family goes by', () => {
     type('drums')
     expect(instruments().slice(0, 2)).toEqual(['drum-kit', 'glitch-kit'])
     expect(screen.getByTestId('instrument-drum-kit').getAttribute('aria-selected')).toBe('true')
-    expect(action()).toBe('Load Drum Kit onto Keys')
+    expect(action()).toBe('Load Drum Kit')
     await press('Enter')
     expect(onInstrumentChange).toHaveBeenCalledWith('drum-kit')
   })
@@ -325,7 +325,7 @@ describe('The instrument picker’s search, on a word a family goes by', () => {
     // "percussion" names neither: of the two it finds, the one that does not play yet.
     type('percussion')
     expect(instruments().slice(0, 2)).toEqual(['drum-kit', 'glitch-kit'])
-    expect(action()).toBe('Load Glitch Kit onto Keys')
+    expect(action()).toBe('Load Glitch Kit')
   })
 
   it('is on a preset named just as typed, and a chip that leaves no preset puts it back on the instrument', async () => {
@@ -333,10 +333,10 @@ describe('The instrument picker’s search, on a word a family goes by', () => {
     type('beat')
     // The kits lead the instruments, found by their family; the preset named Beat is where the cursor is.
     expect(instruments().slice(0, 2)).toEqual(['drum-kit', 'glitch-kit'])
-    expect(action()).toBe('Load Drum Kit · Beat onto Keys')
+    expect(action()).toBe('Load Drum Kit · Beat')
     // Under Instruments no preset is searched for: the cursor is not left on one for Return to load.
     fireEvent.click(screen.getByRole('button', { name: /^Instruments/ }))
-    expect(action()).toBe('Load Drum Kit onto Keys')
+    expect(action()).toBe('Load Drum Kit')
     expect(screen.getByTestId('instrument-drum-kit').getAttribute('aria-selected')).toBe('true')
     await press('Enter')
     expect(onInstrumentChange).toHaveBeenCalledTimes(1)

@@ -28,7 +28,6 @@ import {
   FADER_MAX_DB,
   FADER_MIN_DB,
   faderDbToLevel,
-  formatControlValue,
   type InfoProps,
   infoProps,
   infoText,
@@ -62,6 +61,8 @@ import type { DeviceChannel } from './device-strip'
 import { soundKindLabel } from './family-hue'
 import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
+import { dbText, shownDb, useLevelInDb } from './level-slider'
+import { DEFAULT_MASTER_SETTINGS } from './master-controls'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
 import { ChevronDown } from './picker'
 import { MASTER_PEAK_HOT_DB, PEAK_HOT_DB, READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
@@ -161,6 +162,8 @@ export interface MixMic {
  * is drawn, so the top of the meter is here; what is over it is the fader's own, the dB it can add.
  */
 const UNITY = normalizeValue(0, FADER_MIN_DB, FADER_MAX_DB, 'linear')
+/** The level at the top of the scale: a painted sound's own fader goes as far. */
+const TOP_LEVEL = faderDbToLevel(FADER_MAX_DB)
 const PEAK_AND_RMS = ['peak', 'rms'] as const
 const PAN_KNOB_PX = 32
 /** The least a dial is drawn at. Its figure is not under it then: it shows beside the hand while the dial is turned. */
@@ -168,14 +171,8 @@ const LOW_PAN_KNOB_PX = 28
 /** F1 to F8 switch the first eight strips, as their numbers do. */
 const KEYED_STRIPS = 8
 
-/** A real minus in front of a number, where the kit writes a hyphen. */
-const minus = (text: string) => text.replace(/^-/, '−')
-
 /** A fader's level as it is read out: "−6.0 dB", "+1.5 dB", and "−∞ dB" at the bottom. */
-export function levelText(level: number): string {
-  const db = levelToFaderDb(level)
-  return minus(db <= FADER_MIN_DB ? '-∞ dB' : formatControlValue(db, 'dB'))
-}
+export const levelText = (level: number): string => dbText(levelToFaderDb(level))
 
 // Where the numbers of a meter are written: Out, at the end of a chain, writes them the same way.
 export { READING_FLOOR_DB, readingText }
@@ -313,6 +310,8 @@ interface StripProps {
   onLevelEnd?: () => void
   /** Where this fader stops, when that is short of the top of the scale. */
   maxLevel?: number
+  /** The level a new piece has, which is said quietly: 1 where it is not said, as on every strip but the Master's. */
+  usualLevel?: number
   meter: MeterSource | null
   /** The colour across the top of the strip, and its meter: the colour of the sound it carries, or the channel's own (`--al-ch-*`). */
   hue?: string
@@ -368,7 +367,8 @@ export function nameEnd(name: string): string {
 
 /**
  * A name in two parts that are near as long as each other, so that it is whole on two lines where one is
- * too short for it: "Felt piano" and "phrase Am". A name of one word is one part.
+ * too short for it: "Felt piano" and "phrase Am". A name of one word is one part. The space between them is
+ * neither's: at the end of a line it would take room from the words.
  */
 export function nameLines(name: string): [string, string] {
   const words = name.trim().split(/\s+/)
@@ -379,7 +379,7 @@ export function nameLines(name: string): [string, string] {
     if (longer < least) [best, least] = [at, longer]
   }
   if (best === 0) return [name, '']
-  return [words.slice(0, best).join(' ') + ' ', words.slice(best).join(' ')]
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')]
 }
 
 /**
@@ -395,10 +395,14 @@ function Name({ name }: { name: string }) {
     <>
       <span className="al-strip__name-part">{first}</span>
       {rest && (
-        <span className="al-strip__name-part al-strip__name-part--last" data-begin={(first + middle).trim()}>
-          {middle && <span className="truncate">{middle}</span>}
-          {end && <span className="al-strip__name-end">{end}</span>}
-        </span>
+        <>
+          {/* Read out and copied; drawn as the gap between the two. */}
+          {' '}
+          <span className="al-strip__name-part al-strip__name-part--last" data-begin={`${first} ${middle}`.trim()}>
+            {middle && <span className="truncate">{middle}</span>}
+            {end && <span className="al-strip__name-end">{end}</span>}
+          </span>
+        </>
       )}
     </>
   )
@@ -443,6 +447,7 @@ function Strip({
   onLevelStart,
   onLevelEnd,
   maxLevel,
+  usualLevel = 1,
   meter,
   hue,
   effects,
@@ -458,12 +463,9 @@ function Strip({
   const metersOff = useSwitchedOff('meters')
   const chainOff = useSwitchedOff('chain')
   const testId = `mixer-strip-${id}`
-  const stop = maxLevel === undefined ? FADER_MAX_DB : levelToFaderDb(maxLevel)
-  const stops = maxLevel !== undefined && stop < FADER_MAX_DB
-  // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two. So where a hand
-  // took it, it is the level that was there: a move that is called off leaves nothing to undo.
-  const shownDb = Math.round(levelToFaderDb(level) * 10) / 10
-  const taken = useRef({ db: shownDb, level })
+  const most = maxLevel ?? TOP_LEVEL
+  const stops = most < TOP_LEVEL
+  const { db, take, levelAt } = useLevelInDb(level, 1, most)
   // A press on the peak lets go of the meter's mark and lamp too: the meter is drawn anew.
   const resets = usePeakResets(peak)
   const meterProps = {
@@ -676,7 +678,7 @@ function Strip({
         <Fader
           label={`${name} level`}
           hideLabel
-          value={shownDb}
+          value={db}
           min={FADER_MIN_DB}
           max={FADER_MAX_DB}
           step={0.1}
@@ -689,21 +691,21 @@ function Strip({
           flat={flat}
           disabled={disabled}
           onGrab={() => {
-            taken.current = { db: shownDb, level }
+            take()
             onLevelStart?.()
           }}
           // Where it stops short of the top it is held there by the level it is handed back.
-          onMove={(db) => onLevelChange(db === taken.current.db ? taken.current.level : faderDbToLevel(Math.min(db, stop)))}
+          onMove={(at) => onLevelChange(levelAt(at))}
           onRelease={onLevelEnd}
           className="al-strip__fader"
-          data-usual={shownDb === 0 ? '' : undefined}
+          data-usual={db === shownDb(usualLevel) ? '' : undefined}
           data-testid={`${testId}-fader`}
           {...infoProps(
             `${name} level`,
             infoText(
               info.level,
               `The meter beside it is read against the same scale, with a long mark at each 12 dB below 0 and its figures on the Master: 0 is the level the channel came in at. ${
-                stops ? `It stops at ${levelText(maxLevel)}, the most this channel takes.` : 'What is over the 0 is the 6 dB it can add.'
+                stops ? `It stops at ${levelText(most)}, the most this channel takes.` : 'What is over the 0 is the 6 dB it can add.'
               } Its number can be typed.`,
               waiting,
             ),
@@ -945,7 +947,7 @@ const SoundStrip = memo(function SoundStrip({
                 ),
               ),
         level:
-          'How loud this sound is in the mix: every stroke painted with it passes through this fader, after the effects of the sound. With Layers set on the Mic channel, a recording turns its earlier takes down on these faders.',
+          'How loud this sound is in the mix: every stroke painted with it passes through this fader, after the effects of the sound. With Earlier layers set on the Mic channel, a recording turns its earlier takes down on these faders.',
         meter: 'What this sound sends to the Master, after its effects, pan, fader and mute.',
         chain: 'EQ and Comp count as effects. Opening the chain also makes this sound the brush.',
       }}
@@ -1270,7 +1272,7 @@ export default function MixView({
         ),
         mute: 'Whether the live input is heard in the mix: Hear myself on the Mic channel, turned round. M is filled while the input is silent, and another press brings it back. An input that is not heard is still recorded.',
         level:
-          'How loud the live input is in the mix, after its effects. Where a take keeps the effects (A take keeps, on the Live input block), it is recorded at this level too.',
+          'How loud the live input is in the mix, after its effects. It is the same fader as Level on the Live input block. Where a take keeps the effects (A take keeps, on that block), it is recorded at this level too.',
         meter:
           'What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends.',
         chain: 'EQ and Comp count as effects. The device, its channels and Hear myself are there too.',
@@ -1322,6 +1324,7 @@ export default function MixView({
       onLevelStart={handOn('master.gain').onStart}
       onLevelEnd={handOn('master.gain').onEnd}
       maxLevel={maxLevel}
+      usualLevel={DEFAULT_MASTER_SETTINGS.masterGain}
       meter={live?.engine.master ?? null}
       effects={effects}
       plates={plates}
@@ -1333,7 +1336,7 @@ export default function MixView({
         ),
         note: infoProps('Output', 'The Master is the end of the line: what leaves it goes to the speakers.'),
         level:
-          'How loud everything is once the channels are added up. The master reverb and the effects on the Master come after this fader, so it also sets how hard they are driven.',
+          'How loud everything is once the channels are added up. The master reverb and the effects on the Master come after this fader, so it also sets how hard they are driven. It is the same fader as Master gain in the chain of the Master.',
         meter: 'What goes to the speakers, after the master reverb and the effects on the Master.',
         bars: 'The bars show the peak, with a mark that holds the highest one for a moment, and the average level (RMS). At 0 dB the output clips.',
         chain: 'The plate reverb is one of them, as are EQ, Comp and Limit once they are on.',

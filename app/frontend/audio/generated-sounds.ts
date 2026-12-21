@@ -21,7 +21,7 @@ import type { ScaleLock } from './play-tools'
 
 export { GENERATED_KINDS, type GeneratedKind }
 
-/** What the Generate row calls each kind. */
+/** What the hand calls each kind: the name of one of its five sounds. The browser calls a kind what its list does (`SOUND_KIND_LABELS`), where it makes one too. */
 export const GENERATED_KIND_LABELS: Record<GeneratedKind, string> = {
   drone: 'Drone',
   pad: 'Pad',

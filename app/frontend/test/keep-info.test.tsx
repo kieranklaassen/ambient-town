@@ -87,7 +87,7 @@ describe('Keep in the info view', () => {
     expect(keepInfo(idle, true)).toMatch(/^Nothing to keep yet\. Play, and what Keys sounds shows on the field/)
     expect(keepInfo({ ...idle, heldSec: 6.2 }, true)).toMatch(/6 s of Keys, as strokes where it shows/)
     expect(keepInfo({ ...idle, source: 'mix', heldSec: 6.2 }, true)).toMatch(/the last 6 s of Mix as a new brush under Takes/)
-    expect(keepInfo({ ...idle, source: 'strokes' }, true)).toMatch(/what Strokes sounded in the last pass/)
+    expect(keepInfo({ ...idle, source: 'strokes' }, true)).toMatch(/It keeps the last pass of Sounds as a new brush under Takes/)
     expect(keepInfo({ ...idle, state: 'keeping' }, true)).toMatch(/^Keeping: it waits for the sound to die away/)
     // The keys that keep, wherever there is something a key could do.
     expect(keepInfo(idle, true)).toMatch(/Key: .*Shift.*C\./)

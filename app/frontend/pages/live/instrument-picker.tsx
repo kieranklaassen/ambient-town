@@ -11,6 +11,7 @@ import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
 import { Matched, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
 import type { InstrumentChoice } from './instrument-rack'
+import { INSTRUMENT_SKINS } from './instrument-skins'
 import {
   atDefaults,
   currentPreset,
@@ -28,10 +29,16 @@ import {
   ChevronRight,
   Chip,
   ChipRow,
+  KindRail,
+  PICKER_SIZE,
   PickGroup,
   PickerPanel,
   PickerSearch,
+  PlateSquare,
+  PlateTitle,
+  SortTick,
   StarCell,
+  StaysOpen,
   cursorStep,
   focusCell,
   useRowInView,
@@ -44,9 +51,9 @@ import { warmTarget } from './warm-intent'
 // instrument's name and its preset's, the two cells that step through the
 // presets, and the picker either name opens. The picker searches the
 // instruments and all their presets together, and one return loads an
-// instrument and a preset of it in one go.
-
-const PANEL = { width: 680, height: 440 } as const
+// instrument and a preset of it in one go. It is laid out as the effect
+// picker is: the families beside the list, the instruments, and in the pane at
+// the right the instrument in hand with its presets.
 
 /** Hearing a preset before it is loaded: the page's preview, as the browser's lists use it. */
 export interface PresetPreview {
@@ -77,6 +84,13 @@ export interface PickInstrument {
 
 /** The plug-in instruments are a family of their own, after the app's: what a plug-in is cannot be read off it. */
 export const PLUGIN_FAMILY: InstrumentFamily = { id: 'plugin', label: 'Plug-ins', words: ['plug-ins', 'plugins'] }
+
+/** The family of the instruments that have none, as the column beside the list and the head over them name it. */
+const NO_FAMILY = { id: 'other', label: 'Other' } as const
+
+/** The family an instrument is listed under. */
+const familyOf = (instrument: PickInstrument): { id: string; label: string } =>
+  instrument.family ?? (instrument.plugin ? PLUGIN_FAMILY : NO_FAMILY)
 
 /** Where a family stands in the list: the bank's order, then the plug-ins, then the instruments with none. */
 function familyPlace(family: InstrumentFamily | undefined): number {
@@ -109,8 +123,20 @@ export function pickInstruments(
   })
 }
 
-/** What narrows the picker besides the search; null narrows nothing. */
-export type SoundFilter = 'instruments' | 'presets' | 'recent' | 'starred' | 'plugins' | null
+/** The most letters of its own words an instrument has over its presets: what stands whole on two lines there. */
+const FIRST_WORDS = 96
+
+/**
+ * What an instrument says of itself in a few words: its first clause, where that stands whole on two lines,
+ * and null where it is longer. The rest of its words are for the info view: the lines are the presets'.
+ */
+export function firstWords(description: string): string | null {
+  const clause = description.split(/[:;.](?:\s|$)/, 1)[0].trim()
+  return clause !== '' && clause.length <= FIRST_WORDS ? clause : null
+}
+
+/** What the chips under the search narrow the picker to; null narrows nothing. */
+export type SoundFilter = 'instruments' | 'presets' | 'recent' | 'starred' | null
 
 /** An instrument in the left column. */
 export interface InstrumentRow {
@@ -137,6 +163,8 @@ interface SoundResultsInput {
   instruments: readonly PickInstrument[]
   query: string
   filter: SoundFilter
+  /** The one family listed, by its id; null, or left out, lists them all. */
+  family?: string | null
   /** The instrument whose presets the right column shows; null, or one not listed, takes the first of the left column, and none when a search found nothing. */
   shownId: string | null
   /** The instrument that is playing: among equals it comes first. */
@@ -164,6 +192,8 @@ export interface SoundResults {
    * by its family or a preset is named just as typed.
    */
   onPreset: boolean
+  /** How many instruments of each family the search and the filter leave, whichever family is the one listed. */
+  families: ReadonlyMap<string, number>
   /** How many instruments and presets the search and the filter leave, and how many there are. */
   instrumentCount: number
   presetCount: number
@@ -184,7 +214,7 @@ function namedAsTyped(name: string, query: string): boolean {
 }
 
 /**
- * What the picker lists for a search and a filter. Instruments and presets
+ * What the picker lists for a search, a filter and a family. Instruments and presets
  * are searched together: an instrument answers by its name or by any preset,
  * and a preset found in another instrument than the one shown is listed
  * under it, with its instrument's name.
@@ -193,6 +223,7 @@ export function soundResults({
   instruments,
   query,
   filter,
+  family = null,
   shownId,
   loadedId = null,
   starred,
@@ -204,30 +235,34 @@ export function soundResults({
   // Under Starred and Recent only what is kept is listed; an instrument stays for a kept preset of its own.
   const presetsOf = (instrument: PickInstrument) =>
     keeps ? instrument.presets.filter((preset) => kept.has(presetKey(instrument.id, preset))) : instrument.presets
-  const listed = instruments.filter((instrument) =>
-    filter === 'plugins'
-      ? instrument.plugin
-      : !keeps || kept.has(deviceKey(instrument.id)) || presetsOf(instrument).length > 0,
+  const filtered = instruments.filter(
+    (instrument) => !keeps || kept.has(deviceKey(instrument.id)) || presetsOf(instrument).length > 0,
   )
   const named = new Set(
-    filter === 'presets' ? [] : searchRows(listed, query).map((instrument) => instrument.id),
+    filter === 'presets' ? [] : searchRows(filtered, query).map((instrument) => instrument.id),
   )
   // A family's word finds every instrument of the family: "drums" and "beat" the kits, "piano" the keys.
   const words = queryWords(query)
   const inFamily = new Set(
     filter === 'presets'
       ? []
-      : listed.filter((instrument) => familyAnswers(instrument.family, words)).map((instrument) => instrument.id),
+      : filtered.filter((instrument) => familyAnswers(instrument.family, words)).map((instrument) => instrument.id),
   )
   const foundIn = (instrument: PickInstrument) =>
     filter === 'instruments' ? [] : presetsOf(instrument).filter((preset) => presetFound(instrument, preset, query))
 
-  const rows = listed.map((instrument, index) => {
+  const answers = filtered.map((instrument, index) => {
     const found = searching ? foundIn(instrument).length : presetsOf(instrument).length
     const byFamily = searching && !named.has(instrument.id) && inFamily.has(instrument.id)
     const byName = named.has(instrument.id) || byFamily
     return { instrument, byName, ...(byFamily ? { byFamily } : {}), found, match: searching ? byName || found > 0 : true, index }
   })
+  const families = new Map<string, number>()
+  for (const { instrument, match } of answers) {
+    if (match) families.set(familyOf(instrument).id, (families.get(familyOf(instrument).id) ?? 0) + 1)
+  }
+  const rows = answers.filter(({ instrument }) => family === null || familyOf(instrument).id === family)
+  const listed = rows.map(({ instrument }) => instrument)
   // With a search: by name first, then by family, then the ones with the most presets found (of two
   // alike, the one that is playing), each in the list's own order, and the rest in it too. With none:
   // family by family, as the heads over them read.
@@ -295,6 +330,7 @@ export function soundResults({
     others,
     startAt: namedAt >= 0 ? namedAt : [...own, ...others].findIndex((row) => row.match),
     onPreset,
+    families,
     // Under Starred and Recent an instrument that is only there for a preset of its own is not counted.
     instrumentCount: rows.filter(
       (row) => (!searching || row.byName) && (!keeps || kept.has(deviceKey(row.instrument.id))),
@@ -305,6 +341,14 @@ export function soundResults({
         : rows.reduce((count, row) => count + (searching ? row.found : presetsOf(row.instrument).length), 0),
     total: instruments.reduce((count, instrument) => count + 1 + instrument.presets.length, 0),
   }
+}
+
+/** The families there is an instrument of, in the order the list has them. */
+export function pickFamilies(instruments: readonly PickInstrument[]): { id: string; label: string }[] {
+  const found = new Map(
+    [...instruments].sort((a, b) => familyPlace(a.family) - familyPlace(b.family)).map((instrument) => [familyOf(instrument).id, familyOf(instrument)]),
+  )
+  return [...found.values()]
 }
 
 /** A stretch of the left column under one head. */
@@ -326,7 +370,7 @@ export interface InstrumentSection {
 export function instrumentSections(left: readonly InstrumentRow[], searching: boolean): InstrumentSection[] {
   if (searching) {
     return [
-      { key: 'match', label: 'Instruments that match', match: true, rows: left.filter((row) => row.match) },
+      { key: 'match', label: 'Match', match: true, rows: left.filter((row) => row.match) },
       { key: 'rest', label: 'No match', match: false, rows: left.filter((row) => !row.match) },
     ].filter((section) => section.rows.length > 0)
   }
@@ -334,11 +378,10 @@ export function instrumentSections(left: readonly InstrumentRow[], searching: bo
   if (!left.some((row) => row.instrument.family)) return [{ key: 'all', label: 'Instruments', match: true, rows: [...left] }]
   const sections: InstrumentSection[] = []
   for (const row of left) {
-    const { family } = row.instrument
-    const key = family?.id ?? 'other'
+    const { id: key, label } = familyOf(row.instrument)
     const last = sections[sections.length - 1]
     if (last?.key === key) last.rows.push(row)
-    else sections.push({ key, label: family?.label ?? 'Other', match: true, rows: [row] })
+    else sections.push({ key, label, match: true, rows: [row] })
   }
   return sections
 }
@@ -583,19 +626,18 @@ function filterInfo(id: Exclude<SoundFilter, null>, on: boolean, count: number |
             : 'Narrows both columns to the instruments and presets you starred; an instrument stays for a starred preset of its own.',
         count !== undefined && 'The number counts them.',
       )
-    case 'plugins':
-      return infoText(
-        on
-          ? 'On now: only the plug-in instruments found on this machine are listed. A press lists the built-in ones again.'
-          : 'Narrows the instruments to the plug-ins found on this machine, leaving the built-in ones out.',
-        'The number counts those plug-ins.',
-      )
   }
 }
 
 /** An instrument's own line for the info view, where it has one and the box has `room` for it. */
 const aboutInstrument = (instrument: PickInstrument, room: number) =>
   instrument.description !== instrument.name && instrument.description.length <= room ? instrument.description : null
+
+/** What the chips narrow the lists to: one of the row under the search, and one of the families beside the list. */
+interface Narrowed {
+  filter: SoundFilter
+  family: string | null
+}
 
 /** Which column the arrows walk: the instruments, or the presets beside them. */
 type Pane = 'left' | 'right'
@@ -638,7 +680,7 @@ function LoadedBlock({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [onKeys, setOnKeys] = useState(true)
-  const [filter, setFilter] = useState<SoundFilter>(null)
+  const [{ filter, family }, setNarrowed] = useState<Narrowed>({ filter: null, family: null })
   const [pane, setPane] = useState<Pane>('left')
   const [shownId, setShownId] = useState<string | null>(null)
   const [presetCursor, setPresetCursor] = useState<string | null>(null)
@@ -650,9 +692,10 @@ function LoadedBlock({
     [open, choices, registry],
   )
   const results = useMemo(
-    () => soundResults({ instruments, query, filter, shownId, loadedId: device.id, starred, recent }),
-    [instruments, query, filter, shownId, device.id, starred, recent],
+    () => soundResults({ instruments, query, filter, family, shownId, loadedId: device.id, starred, recent }),
+    [instruments, query, filter, family, shownId, device.id, starred, recent],
   )
+  const families = useMemo(() => pickFamilies(instruments), [instruments])
   const { left, shown, own, others } = results
   const right = [...own, ...others]
   // -1 while no instrument is shown: Down then goes to the first row and Up to the last.
@@ -675,19 +718,18 @@ function LoadedBlock({
   // does a row that comes or goes under the chip that is lit: a star taken off, a load that is kept.
   const instrumentList = useRef<HTMLDivElement>(null)
   const leftOrder = left.map((row) => row.instrument.id).join()
-  const listedAs = useRef({ query, filter, leftOrder })
+  const listedAs = useRef({ query, filter, family, leftOrder })
   useEffect(() => {
     const was = listedAs.current
-    listedAs.current = { query, filter, leftOrder }
-    if (was.query === query && (was.filter === filter || was.leftOrder === leftOrder)) return
+    listedAs.current = { query, filter, family, leftOrder }
+    if (was.query === query && ((was.filter === filter && was.family === family) || was.leftOrder === leftOrder)) return
     if (instrumentList.current) instrumentList.current.scrollTop = 0
     if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, filter, leftOrder])
+  }, [query, filter, family, leftOrder])
 
   const searching = query.trim() !== ''
   const loading = loadingId !== null
-  const plugins = instruments.filter((instrument) => instrument.plugin).length
   const keptCount = (keys: Iterable<string>) => {
     const kept = new Set(keys)
     return instruments.reduce(
@@ -737,14 +779,15 @@ function LoadedBlock({
     anchorRef.current = event.currentTarget
     setQuery('')
     setOnKeys(true)
-    setFilter(null)
+    const all: Narrowed = { filter: null, family: null }
+    setNarrowed(all)
     openedOn.current = from === 'right' && d.presets.length > 0 ? 'right' : 'left'
-    startOver(null)
+    startOver(all)
     setOpen(true)
   }
 
   /** Each opening starts on what is loaded: the instrument, or its preset. So does a search that is emptied again. */
-  function startOver(under: SoundFilter) {
+  function startOver(under: Narrowed) {
     setShownId(device.id)
     setPresetCursor(on ? `${device.id}\u0000${on.name}` : null)
     // A chip can leave what is loaded out of the presets. The cursor keeps to the left then: among the
@@ -753,20 +796,20 @@ function LoadedBlock({
   }
 
   /** Whether what is loaded is among the presets a chip leaves listed: the preset that is on, or any of the instrument's where none is. */
-  function loadedListed(under: SoundFilter): boolean {
+  function loadedListed(under: Narrowed): boolean {
     // With no chip lit every instrument and every preset is listed, and the picker opens with none lit.
-    if (under === null) return true
-    const back = soundResults({ instruments, query: '', filter: under, shownId: device.id, loadedId: device.id, starred, recent })
+    if (under.filter === null && under.family === null) return true
+    const back = soundResults({ instruments, query: '', ...under, shownId: device.id, loadedId: device.id, starred, recent })
     return back.shown?.id === device.id && (on ? back.own.some((row) => row.preset === on.name) : back.own.length > 0)
   }
 
   function search(value: string) {
     setQuery(value)
-    aim(value, filter)
+    aim(value, { filter, family })
   }
 
-  /** Puts the cursor where a search starts under a filter. */
-  function aim(value: string, under: SoundFilter) {
+  /** Puts the cursor where a search starts under the chips. */
+  function aim(value: string, under: Narrowed) {
     // An emptied field is the list as it opened. Every row answers no word at all, and the first of
     // them is not what was asked for: Return there would load it over what plays.
     if (value.trim() === '') {
@@ -775,7 +818,7 @@ function LoadedBlock({
     }
     // A new search starts at its best answer: an instrument found by name, else a preset found, and of
     // either the one named as typed before the first that only has the words.
-    const next = soundResults({ instruments, query: value, filter: under, shownId: null, loadedId: device.id, starred, recent })
+    const next = soundResults({ instruments, query: value, ...under, shownId: null, loadedId: device.id, starred, recent })
     // One that finds nothing has no answer to start at: the cursor goes back
     // to what plays, as when the picker opens, and Return there loads nothing.
     const found = next.left[0]?.match ?? false
@@ -824,44 +867,57 @@ function LoadedBlock({
     else if (shown) loadInstrument(shown, keepOpen)
   }
 
+  /** A chip of either row pressed. */
+  function narrow(next: Narrowed) {
+    setNarrowed(next)
+    setPresetCursor(null)
+    if (!searching) return
+    // With a word typed the chip changes what the search finds. The cursor stays on a row that still
+    // answers it. A row the search put it on that no longer does is not left for Return to load: the
+    // cursor goes where the search puts it under the chip, and back to what plays when it finds nothing.
+    const under = soundResults({ instruments, query, ...next, shownId, loadedId: device.id, starred, recent })
+    // A preset the search found is such a row too: its instrument may still answer (by its family,
+    // or by a preset kept under the chip) while no preset of the search's is left to be on.
+    const presetGone = onPresets && target?.match === true && under.startAt < 0
+    if (presetGone || !under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
+  }
+
   const filterChip = (id: Exclude<SoundFilter, null>, label: string, title: string, count?: number) => (
     <Chip
       key={id}
       label={label}
       count={count}
       on={filter === id}
-      onClick={() => {
-        const next = filter === id ? null : id
-        setFilter(next)
-        setPresetCursor(null)
-        if (!searching) return
-        // With a word typed the chip changes what the search finds. The cursor stays on a row that still
-        // answers it. A row the search put it on that no longer does is not left for Return to load: the
-        // cursor goes where the search puts it under the chip, and back to what plays when it finds nothing.
-        const under = soundResults({ instruments, query, filter: next, shownId, loadedId: device.id, starred, recent })
-        // A preset the search found is such a row too: its instrument may still answer (by its family,
-        // or by a preset kept under the chip) while no preset of the search's is left to be on.
-        const presetGone = onPresets && target?.match === true && under.startAt < 0
-        if (presetGone || !under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
-      }}
+      onClick={() => narrow({ filter: filter === id ? null : id, family })}
       title={title}
       testId={`sound-filter-${id}`}
       info={infoProps(label, filterInfo(id, filter === id, count))}
     />
   )
 
+  const says = shown && shown.description !== shown.name ? firstWords(shown.description) : null
+
   const action = loading
     ? `Loading ${choices.find((choice) => choice.id === loadingId)?.name ?? 'the instrument'}…`
     : target
-      ? `Load ${target.instrument.name} · ${target.preset} onto ${channelLabel}`
+      ? (
+          <>
+            Load{' '}
+            {/* Left out on a phone where the head of the pane says it, so the preset is read whole. */}
+            <span className={target.instrument === shown ? 'al-pick__of' : undefined}>{target.instrument.name} · </span>
+            {target.preset}
+          </>
+        )
       : shown
         ? shown.id === device.id
           ? `${shown.name} is on ${channelLabel}`
-          : `Load ${shown.name} onto ${channelLabel}`
+          : `Load ${shown.name}`
         : 'Nothing to load'
 
   const presetRow = (row: PresetRow, index: number) => {
     const { instrument, preset } = row
+    // The head of the pane names the instrument shown: a row names its own only where it is another.
+    const elsewhere = instrument !== shown
     const key = presetKey(instrument.id, preset)
     const slug = `${instrument.id}-${presetSlug(preset)}`
     const previewId = presetPreviewId(instrument.id, preset)
@@ -889,6 +945,7 @@ function LoadedBlock({
           if (!(event.target as HTMLElement).closest('button')) loadPreset(row, false)
         }}
         className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? 'al-pick__row--loaded' : ''}`}
+        data-elsewhere={elsewhere || undefined}
         data-testid={`preset-row-${slug}`}
         data-warm={preview ? warmTarget('device-preset', `${instrument.id}:${preset}`) : undefined}
         {...infoProps(
@@ -933,10 +990,12 @@ function LoadedBlock({
         <span className={`al-pick__name ${row.match ? '' : 'al-pick__name--off'}`}>
           <Matched text={preset} query={query} />
         </span>
-        <span className="al-pick__beside">
-          {loaded && <span className="al-pick__on">on {channelLabel}</span>}
-          {instrument.name}
-        </span>
+        {(loaded || elsewhere) && (
+          <span className="al-pick__beside">
+            {loaded && <span className="al-pick__on">on {channelLabel}</span>}{' '}
+            {elsewhere && instrument.name}
+          </span>
+        )}
         <StarCell
           on={starred.has(key)}
           onToggle={() => prefs.toggleStar(key)}
@@ -980,8 +1039,8 @@ function LoadedBlock({
         onClose={close}
         label={`Instrument and preset for ${channelLabel}`}
         id={panelId}
-        width={PANEL.width}
-        height={PANEL.height}
+        width={PICKER_SIZE.width}
+        height={PICKER_SIZE.height}
         searchRef={searchRef}
         onType={(char) => search(query + char)}
         onMove={(delta) => {
@@ -1007,72 +1066,85 @@ function LoadedBlock({
         testId="sound-picker"
         info={infoProps(
           'Instrument picker',
-          `Every instrument and all their presets under one search: instruments at the left, the presets of the one shown at the right. Return loads what the cursor is on onto ${channelLabel}. Escape or a press outside closes it.`,
+          `Every instrument and all their presets under one search: a column of families, the instruments, and at the right the one shown with its presets. Return loads what the cursor is on onto ${channelLabel}. Escape or a press outside closes it.`,
         )}
       >
-        <PickerSearch
-          inputRef={searchRef}
-          value={query}
-          onChange={search}
-          placeholder="Search instruments and presets"
-          label="Search instruments and presets"
-          hint="Type the name of an instrument or of a preset. Up and down move, left and right change column, return loads."
-          shown={results.instrumentCount + results.presetCount}
-          total={results.total}
-          controls={`${panelId}-instruments ${panelId}-presets`}
-          activeId={activeId}
-          testId="sound-search"
-          info={infoProps(
-            'Search',
-            'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the kits, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
-          )}
-          countInfo={infoProps(
-            'Count',
-            results.instrumentCount + results.presetCount === results.total
-              ? `Instruments and presets counted together: ${results.total} in all. With a search typed or a chip lit it counts the ones they leave, out of this number.`
-              : `How many instruments and presets the search and the lit chip leave, counted together, out of the ${results.total} there are.`,
-          )}
-        />
-        <ChipRow
-          label="What to list"
-          end={
-            plugins > 0 &&
-            filterChip('plugins', 'Plug-ins', 'Only the plug-in instruments found on this machine', plugins)
-          }
-          info={infoProps(
-            'What to list',
-            `Chips for what the two columns list. On ${channelLabel} pins what plays now at the top of the presets. Of the others one is on at a time, and a second press puts it out.`,
-          )}
-        >
-          <Chip
-            label={`On ${channelLabel}`}
-            on={onKeys}
-            onClick={() => setOnKeys(!onKeys)}
-            title={
-              onKeys
-                ? `What ${channelLabel} plays now stays at the top of the presets. Click to take it away.`
-                : `Click to keep what ${channelLabel} plays now at the top of the presets.`
-            }
-            testId="sound-on-channel"
-            className="al-pick-chip--switch"
+        <div className="al-pick__top">
+          <PickerSearch
+            inputRef={searchRef}
+            value={query}
+            onChange={search}
+            placeholder="Search instruments and presets"
+            label="Search instruments and presets"
+            hint="Type the name of an instrument or of a preset. Up and down move, left and right change column, return loads."
+            shown={results.instrumentCount + results.presetCount}
+            total={results.total}
+            controls={`${panelId}-instruments ${panelId}-presets`}
+            activeId={activeId}
+            testId="sound-search"
             info={infoProps(
-              `On ${channelLabel}`,
-              onKeys
-                ? `Keeps what ${channelLabel} plays now in a row at the top of the presets, whatever is searched, to compare against. It is on: a press takes the row away.`
-                : `Puts what ${channelLabel} plays now in a row at the top of the presets and keeps it there whatever is searched. It is off now.`,
+              'Search',
+              'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the kits, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
+            )}
+            countInfo={infoProps(
+              'Count',
+              results.instrumentCount + results.presetCount === results.total
+                ? `Instruments and presets counted together: ${results.total} in all. With a search typed or a chip lit it counts the ones they leave, out of this number.`
+                : `How many instruments and presets the search and the lit chip leave, counted together, out of the ${results.total} there are.`,
             )}
           />
+        </div>
+        <ChipRow
+          label="What to list"
+          info={infoProps(
+            'What to list',
+            'Chips for what the lists hold: one is on at a time, and a second press puts it out. The tick at the end, Show what plays, keeps what plays now at the top of the presets and hides nothing.',
+          )}
+          end={
+            <SortTick
+              label="Show what plays"
+              on={onKeys}
+              onClick={() => setOnKeys(!onKeys)}
+              title={
+                onKeys
+                  ? `What ${channelLabel} plays now stays at the top of the presets. Click to take it away.`
+                  : `Click to keep what ${channelLabel} plays now at the top of the presets.`
+              }
+              testId="sound-on-channel"
+              info={infoProps(
+                'Show what plays',
+                onKeys
+                  ? `Keeps what ${channelLabel} plays now in a row at the top of the presets, whatever is searched, to compare against. It is on: a press takes the row away.`
+                  : `Puts what ${channelLabel} plays now in a row at the top of the presets and keeps it there whatever is searched. It is off now.`,
+              )}
+            />
+          }
+        >
           {filterChip('instruments', 'Instruments', 'Search the names of instruments only', results.instrumentCount)}
           {filterChip('presets', 'Presets', 'Search the names of presets only', results.presetCount)}
           {filterChip('recent', 'Recent', 'Only what was loaded lately', keptCount(recent) || undefined)}
           {filterChip('starred', 'Starred', 'Only what you starred', keptCount(starred) || undefined)}
         </ChipRow>
         <div className="al-pick__body al-pick__body--two">
+          <KindRail
+            label="Family of instruments"
+            one="family"
+            many="instruments"
+            kinds={families.map(({ id, label }) => ({
+              id,
+              label,
+              testId: id === PLUGIN_FAMILY.id ? 'sound-filter-plugins' : `sound-family-${id}`,
+            }))}
+            counts={results.families}
+            on={family}
+            here={shown ? familyOf(shown).id : undefined}
+            onChange={(next) => narrow({ filter, family: next })}
+          />
           <div
             id={`${panelId}-instruments`}
             role="listbox"
             aria-label="Instrument"
-            className="al-pick__list al-pick__list--first"
+            className="al-pick__list"
             data-testid="instrument-list"
             ref={instrumentList}
             // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
@@ -1080,7 +1152,7 @@ function LoadedBlock({
             data-warm-list=""
             {...infoProps(
               'Instruments',
-              `The instruments ${channelLabel} can play, under their families: the pads first and the drums last, as the Presets list has its groups. With a search typed the ones that match lead and the rest follow under No match. A press on a row shows its presets at the right; the number on a row counts them.`,
+              `The instruments ${channelLabel} can play, under their families: the pads first and the drums last, as the Presets list has its groups. With a search typed the ones that match lead and the rest follow under No match. A press on a row shows it at the right with its presets; the number on a row counts them.`,
             )}
           >
             {instrumentSections(left, searching).map(({ key, label, match, rows }) => {
@@ -1088,7 +1160,8 @@ function LoadedBlock({
                 <div key={key} role="group" aria-label={label}>
                   <PickGroup
                     label={label}
-                    count={rows.length}
+                    // The families beside the list have their numbers.
+                    count={key === 'match' || key === 'rest' || key === 'all' ? rows.length : undefined}
                     testId={`instrument-group-${key}`}
                     info={
                       key === 'match'
@@ -1108,7 +1181,7 @@ function LoadedBlock({
                               )
                             : infoProps(
                                 label,
-                                `Heads one family of instruments, ${label}: the ones most of whose presets are ${label} in the Presets list. The families stand in the order of that list's groups, and the search finds a family by its name. The number counts the instruments under it.`,
+                                `Heads one family of instruments, ${label}: the ones most of whose presets are ${label} in the Presets list. The families stand in the order of that list's groups, and the search finds a family by its name.`,
                               )
                     }
                   />
@@ -1158,6 +1231,7 @@ function LoadedBlock({
                         data-warm={warmTarget('device', instrument.id)}
                         {...infoProps('Instrument', infoText(does, aboutInstrument(instrument, 299 - does.length)))}
                       >
+                        <PlateSquare skin={INSTRUMENT_SKINS[instrument.id]} testId={`instrument-plate-${instrument.id}`} />
                         <span className={`al-pick__name ${match ? '' : 'al-pick__name--off'}`}>
                           <Matched text={instrument.name} query={filter === 'presets' ? '' : query} />
                         </span>
@@ -1167,7 +1241,6 @@ function LoadedBlock({
                           {searching && !row.byName && instrument.presets.length > 0
                             ? `${row.found} of ${instrument.presets.length}`
                             : instrument.presets.length}
-                          {isShown && <ChevronRight />}
                         </span>
                         <StarCell
                           on={starred.has(deviceKey(instrument.id))}
@@ -1185,160 +1258,221 @@ function LoadedBlock({
               <p
                 className="al-pick__line"
                 data-testid="sound-empty"
-                {...(filter === 'starred'
+                {...(family !== null
                   ? infoProps(
-                      'Nothing starred',
-                      'No instrument and no preset is starred yet. The star on a row keeps the row under the Starred chip; a second press on the chip lists everything again.',
+                      'No instruments',
+                      'The chips that are on leave no instrument to list. A second press on the family that is on, or on the chip over the lists, brings the others back.',
                     )
-                  : filter === 'recent'
+                  : filter === 'starred'
                     ? infoProps(
-                        'Nothing recent',
-                        'No instrument and no preset was loaded lately. What is loaded from this picker, or stepped to with the two preset cells, shows under the Recent chip; a second press on the chip lists everything again.',
+                        'Nothing starred',
+                        'No instrument and no preset is starred yet. The star on a row keeps the row under the Starred chip; a second press on the chip lists everything again.',
                       )
-                    : infoProps('No instruments', 'There is no instrument to list here.'))}
+                    : filter === 'recent'
+                      ? infoProps(
+                          'Nothing recent',
+                          'No instrument and no preset was loaded lately. What is loaded from this picker, or stepped to with the two preset cells, shows under the Recent chip; a second press on the chip lists everything again.',
+                        )
+                      : infoProps('No instruments', 'There is no instrument to list here.'))}
               >
-                {filter === 'starred'
-                  ? 'Nothing starred yet. The star on a row keeps it here.'
-                  : filter === 'recent'
-                    ? 'Nothing loaded yet. What you load from here shows under Recent.'
-                    : 'No instruments here.'}
+                {family !== null
+                  ? 'No instruments under these chips.'
+                  : filter === 'starred'
+                    ? 'Nothing starred yet. The star on a row keeps it here.'
+                    : filter === 'recent'
+                      ? 'Nothing loaded yet. What you load from here shows under Recent.'
+                      : 'No instruments here.'}
               </p>
             )}
           </div>
           <div
-            id={`${panelId}-presets`}
-            role="listbox"
-            aria-label="Preset"
-            className="al-pick__list al-pick__list--second"
-            data-testid="preset-list"
-            // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
-            tabIndex={-1}
-            data-warm-list=""
+            className="al-pick__detail"
+            data-testid="sound-detail"
             {...infoProps(
-              'Presets',
-              'The presets of the instrument shown at the left. With a search typed the ones it found lead, the rest follow dimmed, and what it found in other instruments comes under them. A double-click on a row loads it.',
+              'About the instrument',
+              shown
+                ? `The instrument shown in the list, to look through before loading it: what it is, and its presets, each of which can be heard and loaded from its row. Nothing here changes what ${channelLabel} plays until it is loaded.`
+                : 'Describes the instrument the cursor is on. It is empty now, as the search and the chips leave none to show.',
             )}
           >
+            {shown && (
+              <>
+                <PlateTitle
+                  name={shown.name}
+                  skin={INSTRUMENT_SKINS[shown.id]}
+                  testId="sound-detail-head"
+                  info={infoProps(
+                    'Shown instrument',
+                    'The instrument whose presets are under this line, on the colour of its plate where it has a look of its own: the square on its row is the same colour.',
+                  )}
+                  star={
+                    <StarCell
+                      on={starred.has(deviceKey(shown.id))}
+                      onToggle={() => prefs.toggleStar(deviceKey(shown.id))}
+                      name={shown.name}
+                      testId="sound-detail-star"
+                    />
+                  }
+                />
+                {/* The family is lit beside the list, so it is said here only where the instrument has no words of its own. */}
+                {(shown.plugin || !says) && (
+                  <p
+                    className="al-pick__kind"
+                    {...infoProps(
+                      'Family',
+                      shown.plugin
+                        ? 'A plug-in is not built in: the desktop app found it on this machine.'
+                        : infoText(
+                            'Its family, one of those beside the list, and where it is from: built in says the app comes with it.',
+                            aboutInstrument(shown, 180),
+                          ),
+                    )}
+                  >
+                    {shown.plugin ? 'Plug-in' : `${familyOf(shown).label} · built in`}
+                  </p>
+                )}
+                {says && (
+                  <p
+                    className="al-pick__says"
+                    title={shown.description}
+                    data-testid="sound-detail-says"
+                    {...infoProps('What it is', shown.description)}
+                  >
+                    {says}
+                  </p>
+                )}
+              </>
+            )}
             {onKeys && (
-              <div
-                role="presentation"
-                className="al-pick__row al-pick__row--loaded al-pick__row--still"
+              <p
+                className="al-pick__now"
                 title={`What ${channelLabel} plays now`}
                 data-testid="sound-on-row"
                 {...infoProps(
                   `On ${channelLabel}`,
-                  `What ${channelLabel} plays now, kept at the top of the presets while the On ${channelLabel} chip is lit. It is there to read: a press on it does nothing.`,
+                  `What ${channelLabel} plays now, kept over the presets while Show what plays is ticked. It is there to read: a press on it does nothing.`,
                 )}
               >
-                <span className="al-pick__name">{on?.name ?? name}</span>
-                <span className="al-pick__beside">
-                  <span className="al-pick__on">on {channelLabel}</span>
-                  {on ? `${name} · playing now` : presetLabel.toLowerCase()}
-                </span>
-              </div>
+                <span className="al-pick__on">on {channelLabel}</span>
+                <span className="al-pick__name">{on ? `${name} · ${on.name}` : name}</span>
+                {!on && <span className="al-pick__aside">{presetLabel.toLowerCase()}</span>}
+              </p>
             )}
-            {shown && (
-              <div role="group" aria-label={shown.name}>
-                {/* The line over the list names the instrument already: its presets have a head only where others stand under them. */}
-                {others.length > 0 && (
+            <div
+              id={`${panelId}-presets`}
+              role="listbox"
+              aria-label="Preset"
+              className="al-pick__list al-pick__list--in"
+              data-testid="preset-list"
+              // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
+              tabIndex={-1}
+              data-warm-list=""
+              {...infoProps(
+                'Presets',
+                'The presets of the instrument named over them. With a search typed the ones it found lead, the rest follow dimmed, and what it found in other instruments comes under them. A double-click on a row loads it.',
+              )}
+            >
+              {shown && (
+                <div role="group" aria-label={shown.name}>
+                  {/* The head of the pane names the instrument already: its presets have a head only where others stand under them. */}
+                  {others.length > 0 && (
+                    <PickGroup
+                      label="Presets"
+                      count={own.length}
+                      testId="preset-group-own"
+                      info={infoProps(
+                        'Presets',
+                        `Heads the presets of ${shown.name}, the instrument named over the list. The number counts them.`,
+                      )}
+                    />
+                  )}
+                  {own.map((row, index) => presetRow(row, index))}
+                  {own.length === 0 && (
+                    <p
+                      className="al-pick__line"
+                      {...(shown.presets.length === 0
+                        ? infoProps(
+                            'No presets',
+                            `${shown.name} has no presets of its own: it loads as it is, from its row at the left.`,
+                          )
+                        : infoProps(
+                            'No presets here',
+                            `${shown.name} is listed for itself: none of its presets is ${filter === 'recent' ? 'among the ones loaded lately' : 'starred'}.`,
+                          ))}
+                    >
+                      {shown.presets.length === 0
+                        ? `${shown.name} has no presets of its own.${shown.id === device.id ? '' : ' Return loads it as it is.'}`
+                        : `None of ${shown.name}’s presets is ${filter === 'recent' ? 'under Recent' : 'starred'}.`}
+                    </p>
+                  )}
+                </div>
+              )}
+              {others.length > 0 && (
+                <div role="group" aria-label="In other instruments">
                   <PickGroup
-                    label={shown.name}
-                    count={own.length}
-                    testId="preset-group-own"
+                    label="In other instruments"
+                    count={others.length}
+                    testId="preset-group-others"
                     info={infoProps(
-                      'Shown instrument',
-                      `Heads the presets of ${shown.name}, the instrument shown at the left. The number counts the presets listed under it.`,
+                      'In other instruments',
+                      `Heads presets of instruments other than the one shown: ${
+                        searching ? 'the ones the search found' : filter === 'recent' ? 'the ones loaded lately' : 'the starred ones'
+                      }. Each row names its instrument, and loading one swaps the instrument and puts the preset on in one step.`,
                     )}
                   />
-                )}
-                {own.map((row, index) => presetRow(row, index))}
-                {own.length === 0 && (
-                  <p
-                    className="al-pick__line"
-                    {...(shown.presets.length === 0
-                      ? infoProps(
-                          'No presets',
-                          `${shown.name} has no presets of its own: it loads as it is, from its row at the left.`,
-                        )
-                      : infoProps(
-                          'No presets here',
-                          `${shown.name} is listed for itself: none of its presets is ${filter === 'recent' ? 'among the ones loaded lately' : 'starred'}.`,
-                        ))}
-                  >
-                    {shown.presets.length === 0
-                      ? `${shown.name} has no presets of its own. Return loads it as it is.`
-                      : `None of ${shown.name}’s presets is ${filter === 'recent' ? 'under Recent' : 'starred'}.`}
-                  </p>
-                )}
-              </div>
-            )}
-            {others.length > 0 && (
-              <div role="group" aria-label="In other instruments">
-                <PickGroup
-                  label="In other instruments"
-                  count={others.length}
-                  testId="preset-group-others"
-                  info={infoProps(
-                    'In other instruments',
-                    `Heads presets of instruments other than the one shown: ${
-                      searching ? 'the ones the search found' : filter === 'recent' ? 'the ones loaded lately' : 'the starred ones'
-                    }. Each row names its instrument, and loading one swaps the instrument and puts the preset on in one step.`,
-                  )}
-                />
-                {others.map((row, index) => presetRow(row, own.length + index))}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="al-pick__foot">
-          <p
-            className="al-pick__hint"
-            {...infoProps(
-              'Keys of the picker',
-              'Up and Down move the cursor, Left and Right change column. Return loads what the cursor is on and closes the panel; with Shift held the panel stays open. A letter typed anywhere in the panel goes to the search, Tab goes round its controls, and Escape closes it.',
-            )}
-          >
-            <span className="truncate @max-[479px]:hidden">
-              Type to search instruments and their presets together. Up and down move, return loads.
-            </span>
-            {/* A phone has no room for the sentence beside the action: it keeps the part that is about the action. */}
-            <span className="hidden truncate @max-[479px]:inline">Return loads</span>
-          </p>
-          <ActionCell
-            onClick={() => load(false)}
-            disabled={loading || (!target && (!shown || shown.id === device.id))}
-            title={
-              target
-                ? `Put ${target.instrument.name} under ${channelLabel} on its preset ${target.preset}, and close this`
-                : shown && shown.id !== device.id
-                  ? `Put ${shown.name} under ${channelLabel} as it is, and close this`
-                  : 'Pick another instrument or a preset to load'
-            }
-            testId="sound-action"
-            info={infoProps(
-              'Load',
-              infoText(
-                loading
-                  ? 'Held while the instrument picked before is still loading.'
-                  : target
-                    ? target.instrument.id === device.id
-                      ? `Puts the preset ${target.preset} on ${target.instrument.name}, which ${channelLabel} plays already, and closes the panel.`
-                      : `Loads ${target.instrument.name} onto ${channelLabel} already on its preset ${target.preset}, in one step, and closes the panel.`
+                  {others.map((row, index) => presetRow(row, own.length + index))}
+                </div>
+              )}
+            </div>
+            <div className="al-pick__does">
+              <ActionCell
+                onClick={() => load(false)}
+                disabled={loading || (!target && (!shown || shown.id === device.id))}
+                title={
+                  target
+                    ? `Put ${target.instrument.name} under ${channelLabel} on its preset ${target.preset}, and close this`
                     : shown && shown.id !== device.id
-                      ? `Loads ${shown.name} onto ${channelLabel} as it is, with no preset, and closes the panel.`
-                      : shown
-                        ? `${shown.name} plays on ${channelLabel} already, so there is nothing to load. Move the cursor to another instrument, or to a preset at the right.`
-                        : left.length > 0
-                          ? 'The search found nothing, and what plays is not in this list, so there is nothing to load. Up or Down puts the cursor on a row under No match.'
-                          : 'Nothing is listed, so there is nothing to load.',
-                !loading &&
-                  (target || (shown && shown.id !== device.id)) &&
-                  `${keysLine('Enter')} With Shift held the panel stays open.`,
-              ),
-            )}
-          >
-            {action}
-          </ActionCell>
+                      ? `Put ${shown.name} under ${channelLabel} as it is, and close this`
+                      : 'Pick another instrument or a preset to load'
+                }
+                testId="sound-action"
+                info={infoProps(
+                  'Load',
+                  infoText(
+                    loading
+                      ? 'Held while the instrument picked before is still loading.'
+                      : target
+                        ? target.instrument.id === device.id
+                          ? `Puts the preset ${target.preset} on ${target.instrument.name}, which ${channelLabel} plays already, and closes the panel.`
+                          : `Loads ${target.instrument.name} onto ${channelLabel} already on its preset ${target.preset}, in one step, and closes the panel.`
+                        : shown && shown.id !== device.id
+                          ? `Loads ${shown.name} onto ${channelLabel} as it is, with no preset, and closes the panel.`
+                          : shown
+                            ? `${shown.name} plays on ${channelLabel} already, so there is nothing to load. Move the cursor to another instrument, or to a preset at the right.`
+                            : left.length > 0
+                              ? 'The search found nothing, and what plays is not in this list, so there is nothing to load. Up or Down puts the cursor on a row under No match.'
+                              : 'Nothing is listed, so there is nothing to load.',
+                    !loading &&
+                      (target || (shown && shown.id !== device.id)) &&
+                      `${keysLine('Enter')} With Shift held the panel stays open.`,
+                  ),
+                )}
+              >
+                {action}
+              </ActionCell>
+              <StaysOpen
+                info={infoProps(
+                  'Load and keep open',
+                  infoText(
+                    'Loads what the cursor is on and leaves the panel open, to try another after it. Return alone loads it and closes the panel.',
+                    keysLine('Shift+Enter'),
+                  ),
+                )}
+              >
+                loads and stays open
+              </StaysOpen>
+            </div>
+          </div>
         </div>
       </PickerPanel>
     </>

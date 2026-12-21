@@ -53,7 +53,7 @@ describe('the key of the piece', () => {
     expect(factoryShift({ root: 6, scale: 'major' })).toBe(6)
   })
 
-  it('has a word for each kind the Generate row offers', () => {
+  it('has the hand\'s word for each kind it can make', () => {
     expect(GENERATED_KINDS.map((kind) => GENERATED_KIND_LABELS[kind])).toEqual([
       'Drone',
       'Pad',

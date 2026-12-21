@@ -57,7 +57,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
         data-testid="push-status"
         {...infoProps(
           'No Push here',
-          'A Push is reached over Web MIDI, which this browser does not have. Open the page in Chrome or Edge, or use the desktop app, and a Push 2 or 3 can be connected in this block.',
+          'A Push is reached over Web MIDI, which this browser does not have. Open the page in Chrome or Edge, or use the desktop app, and a Push 2 or 3 can be connected here.',
         )}
       >
         No MIDI in this browser, so no Push. Chrome and Edge have it, and the desktop app.
@@ -101,7 +101,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
               'The Push\'s own software holds the Push display while it runs, and on Windows its MIDI ports too: quit it, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
             )}
           >
-            Push 2 or 3 over USB. Quit the Push's own software first: it holds the pads and the screen.
+            A Push 2 or 3, over USB. Quit its own software first: it holds the pads and the screen.
           </PanelStatus>
         )}
       </div>

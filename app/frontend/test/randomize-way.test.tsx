@@ -164,6 +164,43 @@ describe('the Way part of Randomize', () => {
     }
   })
 
+  // A quieter ink says "as written" beside what the way wrote. With nothing beside it, it says "not on offer".
+  it('says of a picture with no note of the way\'s own that it has none, so its notes are drawn whole', () => {
+    render(<Block start={strokeOf(phrase)} />)
+    openRest()
+    const pictures = [...screen.getByTestId('randomize-way').querySelectorAll<HTMLElement>('.al-way-picture')]
+    const some = (picture: HTMLElement, kind: string) => picture.querySelector(`.al-way-pass__${kind}`) !== null
+    for (const picture of pictures) expect('noneNew' in picture.dataset, picture.closest<HTMLElement>('[data-testid]')?.dataset.testid).toBe(!some(picture, 'new'))
+    // Both are there to be told apart: a way that only leaves notes out, and one that writes its own.
+    expect(pictures.some((picture) => some(picture, 'same') && !some(picture, 'new'))).toBe(true)
+    expect(pictures.some((picture) => some(picture, 'new'))).toBe(true)
+    expect(bar).toMatch(/\.al-way-picture\[data-none-new\] \.al-way-pass > \.al-way-pass__same \{\s*fill: var\(--al-way-ink\);/)
+  })
+
+  it('says over the list what the inks of the notes drawn there are, for a way that writes notes and for one that only leaves some out', () => {
+    render(<Block start={strokeOf(phrase)} />)
+    const now = () => screen.getByTestId('randomize-way-now')
+    const own = () => now().querySelector('.al-way-pass__new') !== null
+    const says = () => resolveInfo(now())!.text
+    const said = { own: 0, none: 0 }
+    const asDrawn = (what: string) => {
+      said[own() ? 'own' : 'none']++
+      expect(says().includes('A note in the whole colour is one the way wrote or moved'), what).toBe(own())
+      expect(says().includes('The notes are as written, and a faint one is left out in that pass.'), what).toBe(!own())
+      expect(says().length, what).toBeLessThanOrEqual(340)
+    }
+    for (const way of pickable(strokeOf(phrase))) {
+      // Pointed at, and then set: the first draws four passes at most, the second every one there is.
+      fireEvent.pointerMove(row(way.id))
+      asDrawn(`${way.id} pointed at`)
+      fireEvent.click(row(way.id))
+      asDrawn(`${way.id} set`)
+    }
+    expect(Math.min(said.own, said.none)).toBeGreaterThan(0)
+    // The heading says it of every picture in the list, the ones with no new note among them.
+    expect(resolveInfo(screen.getByTestId('randomize-way-pick'))?.text).toContain('where a way only leaves notes out, its notes are as written.')
+  })
+
   it('has the ways that fit, counted, and the rest behind one line, under what each lacks', () => {
     for (const sample of [phrase, held]) {
       const parts = waysByPress(shownOf(strokeOf(sample)).all)

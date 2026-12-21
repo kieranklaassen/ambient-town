@@ -879,7 +879,7 @@ describe('Plug-ins in the desktop app', () => {
     registerFake(live, ctx, `native:${FAKE_SYNTH.id}`, 'Fake Synth', 'instrument')
     registerFake(live, ctx, `native:${FAKE_REVERB.id}`, 'Fake Verb', 'plugin')
     render(<Strip live={live} plugins={hostProps().plugins} />)
-    // The instrument picker lists it, and has a chip for plug-ins alone.
+    // The instrument picker lists it, and has the plug-ins as a family of their own.
     fireEvent.click(screen.getByTestId('instrument-name'))
     expect(screen.getByTestId(`instrument-native:${FAKE_SYNTH.id}`).textContent).toContain('Fake Synth')
     fireEvent.click(screen.getByTestId('sound-filter-plugins'))
@@ -933,9 +933,9 @@ describe('DeviceStrip before audio starts', () => {
     expect(picker().getAttribute('aria-label')).toBe('Channel whose chain shows')
     expect(within(screen.getByTestId('bar-tabs')).getByTestId('device-channel')).toBe(picker())
     expect(picker().closest('label')!.textContent).toContain('Chain of')
-    // No sound in hand: the painted sounds stand as Strokes, whose chain asks for one.
+    // No sound in hand: the painted sounds stand as Sound, whose chain asks for one.
     expect(channelTabs().map((entry) => [entry.value, entry.textContent])).toEqual([
-      ['sound', 'Strokes'],
+      ['sound', 'Sound'],
       ['instrument', 'Keys'],
       ['input', 'Mic'],
       ['master', 'Master'],
@@ -1003,7 +1003,10 @@ describe('DeviceStrip before audio starts', () => {
     render(<Strip />)
     openChain('master')
     const arriving = within(screen.getByTestId('device-in')).getAllByRole('button')
-    expect(arriving.map((entry) => entry.textContent)).toEqual(['Keys', 'Strokes', 'Mic'])
+    // Every painted sound arrives there; the press shows the chain of the one in hand.
+    expect(arriving.map((entry) => entry.textContent)).toEqual(['Keys', 'Sounds', 'Mic'])
+    expect(arriving.map((entry) => entry.title)).toEqual(['Show the Keys channel', 'Show the chain of the sound in hand', 'Show the Mic channel'])
+    expect(arriving.map((entry) => entry.getAttribute('data-testid'))).toEqual(['flow-in-instrument', 'flow-in-sound', 'flow-in-input'])
     expect(chainOrder()).toEqual([
       'device-in',
       'device-master',
@@ -1233,8 +1236,10 @@ describe('Playing tools on the keyboard', () => {
     tap('a')
     tap('l')
     expect(notes).toEqual([])
-    // The keys on screen stay there to be played by hand.
+    // The keys on screen stay there to be played by hand, and the sheet says where the letters are switched on again.
     expect(key('a').hasAttribute('disabled')).toBe(false)
+    expect(screen.getByTestId('device-keyboard').textContent).toContain('Computer keys off')
+    expect(screen.getByTestId('device-keyboard').textContent).toContain('The cell left of Key Map lets the letters play.')
     fireEvent.click(toggle)
     tap('a')
     expect(notes).toEqual(['on 48', 'off 48'])
@@ -1455,6 +1460,14 @@ describe('Playing tools on the keyboard', () => {
     expect(open.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('dialog', { name: 'What plays the Keys' })).toBe(sheet)
     expect(document.activeElement).toBe(screen.getByTestId('inputs-close'))
+    // A window as Settings is: a cross, which is read out as Close, one kind of button, and nothing at the foot.
+    const close = within(sheet).getByRole('button', { name: 'Close' })
+    expect(close).toBe(screen.getByTestId('inputs-close'))
+    expect(close.classList.contains('al-panel__close')).toBe(true)
+    expect(sheet.classList.contains('al-panel')).toBe(true)
+    expect(sheet.querySelector('.lm-kept-sheet__foot')).toBeNull()
+    expect(sheet.querySelector('.lm-button, .lm-plain-action')).toBeNull()
+    expect(undescribedControls(sheet)).toEqual([])
     fireEvent.click(screen.getByTestId('inputs-close'))
     expect(ground.hidden).toBe(true)
     fireEvent.click(open)
@@ -1466,6 +1479,16 @@ describe('Playing tools on the keyboard', () => {
     expect(ground.hidden).toBe(false)
     fireEvent.mouseDown(ground)
     expect(ground.hidden).toBe(true)
+  })
+
+  it('makes Play a little wider in the two lowest bars, where the key, the scale and the tuning stand on one row', () => {
+    const { rerender } = render(<Strip enabled rows={8} />)
+    const wide = () => /w-\[(\d+)px\]/.exec(screen.getByTestId('device-play').className)?.[1]
+    expect(wide()).toBe('240')
+    rerender(<Strip enabled rows={7} />)
+    expect(wide()).toBe('260')
+    rerender(<Strip enabled rows={MIN_DEVICE_ROWS} />)
+    expect(wide()).toBe('260')
   })
 
   it('picks the tuning beside the key and scale, from the nine in their order, and says what the one picked suits', () => {
@@ -1571,6 +1594,9 @@ describe('Playing tools on the keyboard', () => {
     expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(true)
     rerender(<Strip enabled voice={voice()} />)
     expect(within(screen.getByTestId('device-voice')).getByText('Off').hasAttribute('data-on')).toBe(false)
+    // Off, it says what it does; what Keep and Record take of it is said while it plays.
+    expect(screen.getByTestId('device-voice').textContent).toContain('Hum, sing or whistle, and each note plays the instrument.')
+    expect(screen.getByTestId('device-voice').textContent).not.toContain(VOICE_TAKES.keys)
   })
 
   it('says in the info view what the playing tools and the keys do, latched and locked', () => {
@@ -1724,6 +1750,23 @@ describe('DeviceStrip with audio', () => {
       await live.whenRendered()
     })
     expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
+  })
+
+  it('names the sound in hand where an effect or a chain goes onto its chain', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    const { container } = render(<Strip live={live} sound={{ sampleId: 7, name: 'Low drone D', colour: 2 }} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('sound-chain-add'))
+    fireEvent.click(screen.getByTestId('pick-row-repeat'))
+    expect(screen.getByTestId('pick-action').textContent).toBe('Add to Low drone D')
+    // What the list is sorted for is any sound, and not this one alone.
+    expect(screen.getByTestId('sound-chain-add-for').textContent).toBe('Fits a sound first')
+    expect(undescribedControls(container)).toEqual([])
+    await press('pick-search', 'Escape')
+    // The channel is called what its tab over the bar is called, wherever it is named.
+    expect(container.textContent).not.toContain('Strokes')
   })
 
   it('starts a painted sound\'s chain with Randomize where the page hands it over, and no other chain', async () => {
@@ -4968,6 +5011,19 @@ describe('The mix', () => {
     expect(usual('9')).toEqual([true, true])
   })
 
+  it('says the Master’s level quietly where a new piece has it, as Master gain beside it does, and nowhere else', async () => {
+    const { live } = await mixOf(RAIN)
+    const quiet = (masterGain: number, view: 'mix' | 'chain') => {
+      const { unmount } = render(<Strip live={live} view={view} channel="master" masterGain={masterGain} />)
+      const says = [part('master', 'fader'), screen.queryByTestId('master-gain')].map((level) => level?.hasAttribute('data-usual'))
+      unmount()
+      return says
+    }
+    expect(quiet(0.8, 'mix')).toEqual([true, undefined])
+    expect(quiet(0.8, 'chain')).toEqual([true, true])
+    for (const level of [1, 0.5]) expect(quiet(level, 'chain')).toEqual([false, false])
+  })
+
   it('counts each strip’s effects, the Master’s reverb among them', async () => {
     const { live, ctx, channels } = await mixOf(RAIN)
     registerFake(live, ctx, 'tape-echo', 'Tape echo', 'delay')
@@ -5135,8 +5191,8 @@ describe('A strip of the Mix as a channel of a console', () => {
   })
 
   it('has a name on two lines as even as its words allow, and one word on one', () => {
-    expect(nameLines('Felt piano phrase Am')).toEqual(['Felt piano ', 'phrase Am'])
-    expect(nameLines('Reversed piano C')).toEqual(['Reversed ', 'piano C'])
+    expect(nameLines('Felt piano phrase Am')).toEqual(['Felt piano', 'phrase Am'])
+    expect(nameLines('Reversed piano C')).toEqual(['Reversed', 'piano C'])
     expect(nameLines('Birds')).toEqual(['Birds', ''])
   })
 

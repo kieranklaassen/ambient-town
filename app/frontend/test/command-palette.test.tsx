@@ -373,6 +373,9 @@ describe('CommandPalette', () => {
     expect(noteFound(known, 'split rev')).toBe('fade, reverse or remove a piece after')
     // What is in brackets is said to the agent.
     expect(noteFound(known, 'update')).toBeNull()
+    // A clause that names a tool is the agent's too.
+    expect(noteFound({ ...known, note: 'generate_sound with the kind of the slot. Any of them is made anew.' }, 'generate')).toBeNull()
+    expect(noteFound({ ...known, note: 'generate_sound with the kind of the slot. Any of them is made anew.' }, 'anew')).toBe('Any of them is made anew')
     open(commands(), [known])
     type('rev')
     const shown = rows()[0].querySelector('.al-palette__note')

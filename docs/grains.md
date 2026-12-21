@@ -6,14 +6,13 @@ makes what was heard a take; Instrument puts the sound under the keys.
 
 ## Where it is
 
-The **Record** panel in the device strip, beside **Input** on the Mic
-channel: the **Grains** cell of its mode cells (`docs/sing.md` says how the
-panel is laid out).
+The **Mic** tab of the bottom bar, in its **Record** block: the **Grains** row of
+the list of ways (`docs/sing.md` says how the block is laid out).
 
 - **Open** opens a sound as the wave: the sound of the selected stroke, with
   the spot where the stroke begins in it, or else the sound in hand in the
   browser. So any sample, take or stroke can be opened. Selecting a stroke
-  may bring up that stroke's own chain; the Mic chain has the panel.
+  may bring up that stroke's own chain; the Mic tab has the block.
 - **The wave** is the sound from its start on the left to its end on the
   right. Press a spot and grains play from there; drag and they follow. The
   line is the spot, and the marks on it are the grains as they sound. With

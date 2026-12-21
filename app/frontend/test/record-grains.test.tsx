@@ -63,6 +63,11 @@ describe('Grains in the Record panel', () => {
     expect(text('grains-open')).toContain('Rain on tin')
     fireEvent.click(screen.getByTestId('grains-open'))
     expect(grains.onOpen).toHaveBeenCalledTimes(1)
+    // Where there is no room for the whole line it ends in dots, and its title says all of it.
+    const line = screen.getByTestId('grains-sound')
+    expect(line.title).toBe('It would open Rain on tin')
+    expect(line.textContent).toBe(line.title)
+    expect(line.firstElementChild?.className).toContain('truncate')
   })
 
   it('names the open sound with its length in seconds, and draws its wave', () => {

@@ -481,7 +481,7 @@ export class PushPages {
     })
     top[0] = mode('level', 'Levels', 'Puts the level of each painted sound on the encoders')
     top[1] = mode('pan', 'Pans', 'Puts the pan of each painted sound on the encoders')
-    top[2] = mode('channels', 'Channels', 'Puts the channels on the encoders: keys, mic, all strokes, the reverb and the master')
+    top[2] = mode('channels', 'Channels', 'Puts the channels on the encoders: keys, mic, all sounds, the reverb and the master')
     const bottom = emptyColumns<Soft>()
     const params = emptyColumns<PushParam>()
     if (this.mixMode === 'channels') {
@@ -489,8 +489,8 @@ export class PushPages {
       params[1] = controlParam(page, 'synth.pan', 'Keys pan')
       params[2] = controlParam(page, 'input.level', 'Mic')
       params[3] = controlParam(page, 'input.pan', 'Mic pan')
-      params[4] = controlParam(page, 'clips.level', 'Strokes')
-      params[5] = controlParam(page, 'clips.pan', 'Strokes pan')
+      params[4] = controlParam(page, 'clips.level', 'Sounds')
+      params[5] = controlParam(page, 'clips.pan', 'Sounds pan')
       params[6] = controlParam(page, 'reverb.mix', 'Reverb')
       params[7] = controlParam(page, 'master.gain', 'Master')
       const show = (label: string, channel: DeviceChannel): Soft => ({
@@ -504,7 +504,7 @@ export class PushPages {
       })
       bottom[0] = show('Keys', 'instrument')
       bottom[2] = show('Mic', 'input')
-      bottom[4] = show('Strokes', 'sound')
+      bottom[4] = show('Sound', 'sound')
       bottom[7] = show('Master', 'master')
       return {
         title: 'Mix · Channels',
@@ -1417,7 +1417,7 @@ export class PushPages {
               const hands = this.owner.hands()
               if (!picked || !hands) return
               if (channel === 'sound' && !state.activeSound) {
-                this.owner.say('Pick a sound first: a chain for Strokes goes on one sound')
+                this.owner.say('Pick a sound first: a chain goes on one sound at a time')
                 return
               }
               hands.loadChain(picked)
@@ -1481,7 +1481,7 @@ export class PushPages {
             enter: () => {
               if (!picked) return
               if (!addEffect(page, channel, picked.id)) {
-                this.owner.say('Pick a sound first: an effect for Strokes goes on one sound')
+                this.owner.say('Pick a sound first: an effect goes on one sound at a time')
                 return
               }
               this.owner.say(`${picked.name} added to ${channelLabel}`)
@@ -1621,13 +1621,13 @@ export class PushPages {
       (mode) => page.setInputMode(mode),
     )
     params[2] = controlParam(page, 'input.level', 'Input level')
-    params[3] = controlParam(page, 'input.monitor', 'Monitor')
+    params[3] = controlParam(page, 'input.monitor', 'Hear myself')
     params[4] = choiceParam(
       'setup:layers',
-      'Layers fade',
+      'Earlier layers',
       LAYER_FADES_DB,
       () => LAYER_FADES_DB.indexOf(input.layerFadeDb),
-      (db) => (db === 0 ? 'Never' : `${db} dB a pass`),
+      (db) => (db === 0 ? 'Keep' : `−${db} dB a pass`),
       (db) => page.setLayerFade(db),
     )
     params[5] = choiceParam(

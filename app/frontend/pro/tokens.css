@@ -15,7 +15,13 @@
   --pro-line: color-mix(in srgb, var(--lm-pane), var(--lm-text) 13%);
   --pro-edge: color-mix(in srgb, var(--lm-dim), var(--lm-text) 10%);
   --pro-text: var(--lm-text);
-  --pro-off: var(--lm-dim);
+  /*
+    What is out of use reads at 3 to 1 on a pane and on the soft ground of
+    what is pressed there. A sheet over the page has a ground nearer to the
+    inks, so there it has more of the text (`look/base.css`).
+  */
+  --pro-off: color-mix(in srgb, var(--lm-dim), var(--lm-text) var(--al-read-off));
+  --al-off-raised: color-mix(in srgb, var(--lm-dim), var(--lm-text) var(--al-read-off-raised));
   --pro-on-off: var(--lm-bg);
   --pro-muted: color-mix(in srgb, var(--lm-muted), var(--lm-text) var(--al-read-muted));
   --pro-accent: color-mix(in srgb, var(--lm-accent), var(--lm-text) var(--al-read-accent));
@@ -30,8 +36,9 @@
   --pro-on-danger: var(--lm-bg);
   --pro-record: #d7364b;
   --pro-on-record: #ffffff;
-  /* The ring on Record at rest, which is seen on the panel by itself: the fill's red, lighter where that is short of 3 to 1. */
+  /* The sign of what records, at rest: the fill's red, lighter where that is short of 3 to 1 on the soft ground of what is pressed. The pointer's ground is lighter still, and so is the sign on it. */
   --al-record-ring: color-mix(in srgb, var(--pro-record), var(--lm-text) var(--al-read-record));
+  --al-record-ring-over: color-mix(in srgb, var(--al-record-ring), var(--lm-text) 28%);
   --pro-warn: color-mix(in srgb, var(--lm-meter-warm), var(--lm-text) var(--al-read-warn));
   --pro-on-warn: var(--lm-bg);
   /*
@@ -70,7 +77,10 @@
   */
   --al-press: color-mix(in srgb, transparent, var(--pro-text) var(--al-press-part));
   --al-press-over: color-mix(in srgb, transparent, var(--pro-text) 15%);
-  --al-press-chosen: color-mix(in srgb, transparent, var(--pro-text) 20%);
+  --al-press-chosen: color-mix(in srgb, transparent, var(--pro-text) 19%);
+  /* The same two on a row of values. The row has the ground of what is pressed already, and these lie on it, so less of the ink is enough and the word on both still reads. */
+  --al-press-row-over: color-mix(in srgb, transparent, var(--pro-text) 9%);
+  --al-press-row-chosen: color-mix(in srgb, transparent, var(--pro-text) 12%);
   /* A second word on that ground (a count, a numeral), which has less room for muted than a pane has. */
   --al-press-muted: color-mix(in srgb, var(--lm-muted), var(--lm-text) 45%);
   --pro-shadow: 0 0 0 1px color-mix(in srgb, var(--lm-text) 14%, transparent), 0 10px 32px rgb(0 0 0 / 0.38);
@@ -90,15 +100,15 @@
   --pro-panel-radius: 6px;
 }
 
-.workstation-shell[data-lm-theme='graphite'] { --al-press-part: 8%; --al-read-muted: 1%; --al-read-accent: 0%; --al-read-danger: 28%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 30%; --al-read-on: 41%; --al-read-record: 6%; }
-.workstation-shell[data-lm-theme='paper'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 5%; --al-read-danger: 11%; --al-read-solo: 57%; --al-read-auto: 10%; --al-read-note: 0%; --al-read-warn: 47%; --al-read-mute: 45%; --al-read-on: 11%; --al-read-record: 0%; }
-.workstation-shell[data-lm-theme='water'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 4%; --al-read-danger: 24%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 22%; --al-read-on: 68%; --al-read-record: 0%; }
-.workstation-shell[data-lm-theme='dusk'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 5%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 19%; --al-read-on: 22%; --al-read-record: 0%; }
-.workstation-shell[data-lm-theme='night'] { --al-press-part: 10%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 25%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 0%; --al-read-on: 56%; --al-read-record: 0%; --al-pro-raised: color-mix(in srgb, var(--lm-pane), var(--lm-text) 6%); }
-.workstation-shell[data-lm-theme='sand'] { --al-press-part: 8%; --al-read-muted: 6%; --al-read-accent: 21%; --al-read-danger: 5%; --al-read-solo: 66%; --al-read-auto: 0%; --al-read-note: 19%; --al-read-warn: 57%; --al-read-mute: 59%; --al-read-on: 27%; --al-read-record: 7%; }
-.workstation-shell[data-lm-theme='groovebox'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 31%; --al-read-danger: 29%; --al-read-solo: 64%; --al-read-auto: 21%; --al-read-note: 26%; --al-read-warn: 56%; --al-read-mute: 57%; --al-read-on: 31%; --al-read-record: 16%; }
-.workstation-shell[data-lm-theme='chalk'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 0%; --al-read-solo: 43%; --al-read-auto: 1%; --al-read-note: 0%; --al-read-warn: 30%; --al-read-mute: 31%; --al-read-on: 1%; --al-read-record: 0%; --al-pro-raised: #ffffff; }
-.workstation-shell[data-lm-theme='mist'] { --al-press-part: 8%; --al-read-muted: 0%; --al-read-accent: 16%; --al-read-danger: 4%; --al-read-solo: 63%; --al-read-auto: 11%; --al-read-note: 0%; --al-read-warn: 50%; --al-read-mute: 49%; --al-read-on: 29%; --al-read-record: 0%; }
+.workstation-shell[data-lm-theme='graphite'] { --al-press-part: 8%; --al-read-off: 4%; --al-read-off-raised: 24%; --al-read-muted: 1%; --al-read-accent: 0%; --al-read-danger: 28%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 30%; --al-read-on: 41%; --al-read-record: 24%; --al-ink-share: 9%; }
+.workstation-shell[data-lm-theme='paper'] { --al-press-part: 8%; --al-read-off: 0%; --al-read-off-raised: 0%; --al-read-muted: 0%; --al-read-accent: 5%; --al-read-danger: 11%; --al-read-solo: 57%; --al-read-auto: 10%; --al-read-note: 0%; --al-read-warn: 47%; --al-read-mute: 45%; --al-read-on: 11%; --al-read-record: 0%; }
+.workstation-shell[data-lm-theme='water'] { --al-press-part: 8%; --al-read-off: 0%; --al-read-off-raised: 18%; --al-read-muted: 0%; --al-read-accent: 4%; --al-read-danger: 24%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 22%; --al-read-on: 68%; --al-read-record: 10%; --al-ink-share: 2%; }
+.workstation-shell[data-lm-theme='dusk'] { --al-press-part: 8%; --al-read-off: 2%; --al-read-off-raised: 19%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 5%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 19%; --al-read-on: 22%; --al-read-record: 20%; --al-ink-share: 10%; }
+.workstation-shell[data-lm-theme='night'] { --al-press-part: 10%; --al-read-off: 18%; --al-read-off-raised: 29%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 25%; --al-read-solo: 0%; --al-read-auto: 0%; --al-read-note: 0%; --al-read-warn: 0%; --al-read-mute: 0%; --al-read-on: 56%; --al-read-record: 0%; --al-ink-share: 12%; --al-pro-raised: color-mix(in srgb, var(--lm-pane), var(--lm-text) 6%); }
+.workstation-shell[data-lm-theme='sand'] { --al-press-part: 8%; --al-read-off: 8%; --al-read-off-raised: 8%; --al-read-muted: 6%; --al-read-accent: 21%; --al-read-danger: 5%; --al-read-solo: 66%; --al-read-auto: 0%; --al-read-note: 19%; --al-read-warn: 57%; --al-read-mute: 59%; --al-read-on: 27%; --al-read-record: 7%; }
+.workstation-shell[data-lm-theme='groovebox'] { --al-press-part: 8%; --al-read-off: 5%; --al-read-off-raised: 5%; --al-read-muted: 0%; --al-read-accent: 31%; --al-read-danger: 29%; --al-read-solo: 64%; --al-read-auto: 21%; --al-read-note: 26%; --al-read-warn: 56%; --al-read-mute: 57%; --al-read-on: 31%; --al-read-record: 16%; }
+.workstation-shell[data-lm-theme='chalk'] { --al-press-part: 8%; --al-read-off: 0%; --al-read-off-raised: 0%; --al-read-muted: 0%; --al-read-accent: 0%; --al-read-danger: 0%; --al-read-solo: 43%; --al-read-auto: 1%; --al-read-note: 0%; --al-read-warn: 30%; --al-read-mute: 31%; --al-read-on: 6%; --al-read-record: 0%; --al-pro-raised: #ffffff; }
+.workstation-shell[data-lm-theme='mist'] { --al-press-part: 8%; --al-read-off: 8%; --al-read-off-raised: 8%; --al-read-muted: 0%; --al-read-accent: 16%; --al-read-danger: 4%; --al-read-solo: 63%; --al-read-auto: 11%; --al-read-note: 0%; --al-read-warn: 50%; --al-read-mute: 49%; --al-read-on: 29%; --al-read-record: 0%; }
 
 .workstation-shell[data-pro-scheme='own-light'] {
   --pro-on-clip: #141414;

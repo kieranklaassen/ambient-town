@@ -60,7 +60,7 @@ How it behaves:
 - You hear by measuring: listen plays the piece, a sound or a channel and reports level, spectrum, tones, stereo and what each effect reads. Loop: listen, change one thing, listen again, keep or undo. Say what you measured; never refuse for want of sound. A client taking audio hears render_audio_preview.
 - In the desktop app, VST3 and Audio Unit plug-ins the machine has are devices too (get_plugins): they go on channels like the app's own, but a made sound is rendered from the app's own devices.
 - Markers are places on the timeline to send the playhead to (set_marker, go_to_marker). Any button, marker or mappable knob can be given a computer key or a MIDI controller (get_map, map_control): a mapped key is then no longer a shortcut or a note.
-- An agent outside the app (Claude Code, Codex) comes in over a bridge on this machine and gets these same tools (set_outside_agent). What it does shows in the header and the agent pane.
+- An agent outside the app (Claude Code, Codex) comes in over a bridge on this machine and gets these same tools (set_outside_agent). What it does shows in the top bar and the agent pane.
 - Things only the person can do: sign in or out, connect SoundCloud or upload there publicly, answer the browser's microphone and MIDI prompts, and pick files or a folder from their disk.`
 
 const MAKING = `Making a sound (create_sound) is the creative core. A recipe is a patch plus what drives it:

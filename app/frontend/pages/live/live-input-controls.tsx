@@ -9,6 +9,7 @@ import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
 import { Slider } from '@/pro'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
+import { LevelSlider } from './level-slider'
 import { useListFade } from './list-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { ControlHeld } from './mixer'
@@ -160,8 +161,8 @@ interface InputMeterNaming {
 
 const FIRST_METER: InputMeterNaming = {
   label: 'Input level',
-  title: 'What the device is sending, before the effects, the level and the monitor switch',
-  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Hear myself off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
+  title: 'What the device is sending, before the effects, the level and Hear myself',
+  info: `What the device is sending, before the effects and the level, so it moves with Hear myself off too. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
   testId: 'live-input-meter',
 }
 
@@ -304,7 +305,7 @@ export default function LiveInputControls({
           ? 'Not measured on this device since the input was opened. Measure times the way from the output back in through the input.'
           : measurement.roundTripSec === null
             ? 'The last measurement heard no loopback: the chirps did not come back the same way three times. Turn the output up or bring the microphone closer, and measure again.'
-            : 'How long sound takes from the output back in through the input, as Measure timed it: the delay a player hears on the monitor. Takes are moved earlier by this much.',
+            : 'How long sound takes from the output back in through the input, as Measure timed it: the delay a player hears with Hear myself on. Takes are moved earlier by this much.',
   )
   // A Link channel's delay is on show once the channel plays in and its first audio has settled it.
   const linkDelaySec = active ? (input.linkDelaySec ?? null) : null
@@ -480,7 +481,7 @@ export default function LiveInputControls({
                     {...infoProps(
                       second.on ? 'Second input: on' : 'Second input',
                       infoText(
-                        'Plays a second device in at the same time as this one: a microphone on its own lead beside an audio interface, say. Both go through the effects, level and monitor switch of this channel, and both are in whatever is recorded.',
+                        'Plays a second device in at the same time as this one: a microphone on its own lead beside an audio interface, say. Both go through the effects, the level and Hear myself of this channel, and both are in whatever is recorded.',
                         second.on
                           ? 'Its panel is beside this one, with its device, its channels and a level of its own. This takes it out again.'
                           : 'Its panel opens beside this one. Two devices run on two clocks: see the panel for what that costs.',
@@ -523,24 +524,21 @@ export default function LiveInputControls({
           )}
           <Group name="In the mix" className="al-input__mix">
             <Row name="Level">
-              <Slider
+              <LevelSlider
                 label={LEVEL.label}
                 bare
-                value={input.level}
-                min={LEVEL.min}
-                max={LEVEL.max}
-                step={0.01}
+                level={input.level}
+                most={LEVEL.max}
                 usual={LEVEL.default}
-                data-usual={input.level === LEVEL.default ? '' : undefined}
                 disabled={!active}
                 onGrab={() => onHeld?.('input.level', true)}
-                onMove={onLevelChange}
+                onLevel={onLevelChange}
                 onRelease={() => onHeld?.('input.level', false)}
                 data-testid="live-input-level"
                 {...infoProps(
                   LEVEL.label,
                   infoText(
-                    'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
+                    'How loud the input is in the mix, after the effects of this channel. It is the same fader as the Mic strip’s, in dB as it is there: move one and both move. Where a take keeps the effects, it is recorded at this level too. Its number can be typed.',
                     !active && 'Locked while the input is off.',
                   ),
                 )}
@@ -604,6 +602,8 @@ export default function LiveInputControls({
                     label: 'With effects',
                     props: {
                       title: 'Takes are recorded with the input’s effects and level',
+                      // What every take does until somebody chose otherwise: Dry is what is said aloud.
+                      'data-neutral': '',
                       'data-testid': 'live-input-record-wet',
                       ...infoProps(
                         'A take keeps: with effects',
@@ -630,7 +630,7 @@ export default function LiveInputControls({
           {source && (
             <Group name="Earlier layers" note="dB a pass" className="al-input__layer">
               <Choice
-                label="Layers fade"
+                label="How far earlier layers drop"
                 value={source.layerFadeDb}
                 onChange={source.onLayerFadeChange}
                 disabled={!enabled}
@@ -642,7 +642,7 @@ export default function LiveInputControls({
                     'data-testid': `live-input-layer-fade-${db}`,
                     'data-neutral': db === 0 ? '' : undefined,
                     ...infoProps(
-                      db === 0 ? 'Keep layers' : `Layers −${db} dB`,
+                      db === 0 ? 'Earlier layers: keep' : `Earlier layers: −${db} dB`,
                       db === 0
                         ? 'Every layer of a recording stays at the level it was played at, however many passes of the loop follow.'
                         : `Each layer that lands turns the earlier layers of the same recording down by ${db} dB. They drop on their own faders in the mix, where a layer can be pushed back up.`,
@@ -650,7 +650,7 @@ export default function LiveInputControls({
                   },
                 }))}
                 {...infoProps(
-                  'Layers',
+                  'Earlier layers',
                   'The tape loop: while a recording runs on round the loop, each new layer turns the earlier layers of that recording down by this many dB, so what was played first sinks further back. It can be changed while recording.',
                 )}
               />

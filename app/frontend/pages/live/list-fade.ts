@@ -25,26 +25,34 @@ function markCut(list: HTMLElement): void {
 /**
  * Keeps `list` saying which of its ends it cuts: as it is scrolled, as its room changes with the bar's
  * height, and as rows come and go. A wheel is the list's own, as it is for any list that scrolls up and
- * down, so nothing is done to it here.
+ * down, so nothing is done to it here. Answers how to leave off.
  */
+export function followCut(list: HTMLElement): () => void {
+  const mark = () => markCut(list)
+  mark()
+  list.addEventListener('scroll', mark, { passive: true })
+  const stop = () => list.removeEventListener('scroll', mark)
+  // Where nothing reports a height (a test's page), the ends are as they were first read.
+  if (typeof ResizeObserver === 'undefined') return stop
+  // What is in it is followed by the height of its parts, and not by each change inside them: a meter and a clock
+  // write a figure on every frame.
+  const resized = new ResizeObserver(mark)
+  const follow = () => {
+    resized.disconnect()
+    resized.observe(list)
+    for (const part of list.children) resized.observe(part)
+  }
+  follow()
+  const changed = new MutationObserver(follow)
+  changed.observe(list, { childList: true })
+  return () => {
+    stop()
+    resized.disconnect()
+    changed.disconnect()
+  }
+}
+
+/** `followCut` for a list a component draws, for as long as it draws it. */
 export function useListFade(list: RefObject<HTMLElement | null>): void {
-  useLayoutEffect(() => {
-    const element = list.current
-    if (!element) return
-    const mark = () => markCut(element)
-    mark()
-    element.addEventListener('scroll', mark, { passive: true })
-    const stop = () => element.removeEventListener('scroll', mark)
-    // Where nothing reports a height (a test's page), the ends are as they were first read.
-    if (typeof ResizeObserver === 'undefined') return stop
-    const resized = new ResizeObserver(mark)
-    resized.observe(element)
-    const changed = new MutationObserver(mark)
-    changed.observe(element, { childList: true, subtree: true })
-    return () => {
-      stop()
-      resized.disconnect()
-      changed.disconnect()
-    }
-  }, [list])
+  useLayoutEffect(() => (list.current ? followCut(list.current) : undefined), [list])
 }

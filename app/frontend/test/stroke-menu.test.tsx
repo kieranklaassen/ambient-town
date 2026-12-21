@@ -358,7 +358,7 @@ describe('StrokeMenu, the rows', () => {
     const { spies } = setup({ of: stroke({}, { id: 7, name: 'Rain', url: '/rain.wav' }), againHeld: why })
     expect(cell('again').disabled).toBe(true)
     expect(cell('again').title).toBe(why)
-    expect(infoOf('again')).toEqual({ title: 'Again', text: why })
+    expect(infoOf('again')).toEqual({ title: 'Vary again', text: why })
     press('again')
     expect(spies.onAgain).not.toHaveBeenCalled()
     expect(spies.onClose).not.toHaveBeenCalled()
@@ -371,7 +371,7 @@ describe('StrokeMenu, the rows', () => {
   it('says what Again does where it can be pressed, and that the chords stay', () => {
     setup()
     expect(cell('again').title).toBe('')
-    expect(infoOf('again')?.title).toBe('Again')
+    expect(infoOf('again')?.title).toBe('Vary again')
     expect(infoOf('again')?.text).toContain('another variant of its sound')
     expect(infoOf('again')?.text).toContain('Its chords stay as they are set here')
   })

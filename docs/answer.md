@@ -6,9 +6,8 @@ is scored: there is no right answer.
 
 ## Where it is
 
-The **Record** panel in the device strip, beside **Input** on the Mic
-channel: the **Answer** cell of its mode cells (`docs/sing.md` says how the
-panel is laid out).
+The **Mic** tab of the bottom bar, in its **Record** block: the **Answer** row of
+the list of ways (`docs/sing.md` says how the block is laid out).
 
 - **The switch** (Off, On) starts and stops the rounds. Each round is the
   call and then as long again of room for the answer.

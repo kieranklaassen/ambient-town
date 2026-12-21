@@ -2,6 +2,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
+import { PanelAction } from './panel-parts'
 
 /** The way into MIDI Map mode from the MIDI block, and how much is mapped. */
 export interface MidiMapLink {
@@ -18,12 +19,10 @@ export interface MidiMapLink {
  */
 export default function MidiMapCell({ count, on, onToggle }: MidiMapLink) {
   return (
-    <button
-      type="button"
+    <PanelAction
       onClick={onToggle}
       aria-pressed={on}
       title={`MIDI Map: click any control on the page, then move a knob or hit a pad to give it that (${shortcutLabel('view.midiMap')})`}
-      className={`lm-button lm-button--accent h-4 self-start ${on ? 'lm-button--on' : ''}`}
       data-testid="midi-map"
       data-mappings={count}
       data-map-skip=""
@@ -38,6 +37,6 @@ export default function MidiMapCell({ count, on, onToggle }: MidiMapLink) {
       )}
     >
       Map{count > 0 ? ` · ${count}` : ''}
-    </button>
+    </PanelAction>
   )
 }

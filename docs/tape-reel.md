@@ -10,9 +10,8 @@ piece.
 
 ## Where it is
 
-The **Record** panel in the device strip, beside **Input** on the Mic
-channel: the **Tape** cell of its mode cells (`docs/sing.md` says how the
-panel is laid out).
+The **Mic** tab of the bottom bar, in its **Record** block: the **Tape** row of
+the list of ways (`docs/sing.md` says how the block is laid out).
 
 - **Rec** records onto the reel until it is pressed again, or for a minute at
   most. A new recording takes the old one's place. A recording in which

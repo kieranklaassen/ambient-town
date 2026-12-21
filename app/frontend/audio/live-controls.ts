@@ -182,7 +182,7 @@ export const LIVE_CONTROLS: readonly LiveControlSpec[] = [
   pan('input.pan', 'Live input', 'input'),
   {
     id: 'input.monitor',
-    label: 'Monitor',
+    label: 'Hear myself',
     group: 'Live input',
     target: { kind: 'strip', track: 'input', control: 'mute' },
     min: 0,

@@ -14,13 +14,13 @@ nothing armed at all. It uses the same recorder and the same clock; see
 
 ## What is on the screen
 
-**Device strip → Input.** The block's groups, each under its name:
+**The Mic tab, Live input.** The block's groups, each under its name:
 
 | Group | What it does |
 |---|---|
 | Input: the device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Studio)`): see "Link Audio in" in `docs/link.md`. |
 | Input: Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
-| Input: the meter | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
+| Input: the meter | The level the device sends, before the effects and the level, so it reads with Hear myself off too: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
 | In the mix: Level, Pan | Of the channel, after its effects. |
 | In the mix: Hear myself | Hear the input through the mix. Use headphones: a microphone near the speakers feeds back. Recording works with it off. |
 | A take keeps `With effects` / `Dry` | Whether takes carry the input's effect chain and level, or the input as it comes in. |
@@ -124,8 +124,8 @@ deletes one once its strokes are off the field.
 
 ## The tape loop
 
-With **Layers** set to anything but Keep, a recording that runs on round the
-loop behaves like a tape loop with its feedback turned down: each layer that
+With **Earlier layers** set to anything but Keep, a recording that runs on round
+the loop behaves like a tape loop with its feedback turned down: each layer that
 lands turns down the layers the same recording laid down before it. What was
 played first is still there some passes later, further off each time; at −3 dB
 a layer is 12 dB down after four more passes, and gone (below −60 dB) after
@@ -227,7 +227,7 @@ does stopping or moving the transport.
 
 Everything above is a tool as well (`docs/agent-native.md`): `get_live_input`
 and `set_input_source` for the device (a Link channel is one), channels,
-`with FX` and Layers;
+`with FX` and Earlier layers;
 `set_recording` for the record button, while the loop plays as well, and
 `keep_played` for what came in with it off; `list_sounds` with `source: "take"`,
 `save_take` and `delete_take` for Takes in the browser. A take is a sound like any
@@ -247,13 +247,13 @@ On a flat field (Depth 0), where a stroke plays its take as it is:
 | Check | Result |
 |---|---|
 | Stereo / Mono / In 1 / In 2 | Left and right as described above, levels to four decimals. |
-| Meter with the monitor off | Reads the input. |
+| Meter with Hear myself off | Reads the input. |
 | Take cut at the loop | Take 1 is exactly 32 s (1 411 200 frames at 44.1 kHz); take 2 follows it with no jump in phase. |
 | First repeat (stand-in, handover, stroke) | Identical to the take, sample for sample (residual at the −120 dB floor of the comparison), in 10 ms windows across the whole pass. |
 | Next pass, two layers | Identical to the sum of both takes, one loop later to the sample. |
 | Recording started mid-loop, second take over the first | Both where they were played, sample for sample. |
 | Stopped 0.2 s before the loop comes round | Plays from the top of the next pass, sample for sample. |
-| Layers at −6 dB, three passes | The earlier layer plays at −6.00 dB once the next has landed; the move takes about 35 ms and has no step in it. |
+| Earlier layers at −6 dB, three passes | The earlier layer plays at −6.00 dB once the next has landed; the move takes about 35 ms and has no step in it. |
 | Export | The WAV holds the takes at the level they play at. |
 | Stop while a layer is landing | Silent within 0.3 s; the layer is on the field, nothing plays on. |
 | Reload | Takes, strokes and levels come back and play. |

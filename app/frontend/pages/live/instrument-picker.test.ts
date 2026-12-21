@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { instrumentFamily, instrumentFamilyById } from '@/audio/families'
 
-import { PLUGIN_FAMILY, instrumentSections, pickInstruments, soundResults, type PickInstrument, type SoundFilter } from './instrument-picker'
+import { PLUGIN_FAMILY, firstWords, instrumentSections, pickFamilies, pickInstruments, soundResults, type PickInstrument, type SoundFilter } from './instrument-picker'
 import { instrumentChoices } from './instrument-rack'
 import { deviceKey, presetKey } from './pick-prefs'
 
@@ -21,11 +21,12 @@ const GLASS = instrument('glass', 'Glass', ['Glass bell', 'Vibes', 'Slow glass']
 const HOSTED = instrument('native:x', 'Hosted Synth', [], true)
 const ALL = [SINE, BOW, EMBER, GLASS, HOSTED]
 
-const find = (query: string, over: { filter?: SoundFilter; shownId?: string | null; starred?: string[]; recent?: string[] } = {}) =>
+const find = (query: string, over: { filter?: SoundFilter; family?: string | null; shownId?: string | null; starred?: string[]; recent?: string[] } = {}) =>
   soundResults({
     instruments: ALL,
     query,
     filter: over.filter ?? null,
+    family: over.family ?? null,
     shownId: over.shownId ?? null,
     loadedId: 'ember',
     starred: new Set(over.starred ?? []),
@@ -35,6 +36,26 @@ const find = (query: string, over: { filter?: SoundFilter; shownId?: string | nu
 const names = (rows: readonly { instrument: PickInstrument }[]) => rows.map((row) => row.instrument.name)
 const presets = (rows: readonly { instrument: PickInstrument; preset: string }[]) =>
   rows.map((row) => `${row.instrument.name} · ${row.preset}`)
+
+describe('firstWords', () => {
+  it('is the first clause of what an instrument says of itself, whole', () => {
+    expect(firstWords('Pure tones: the built-in sine voices.')).toBe('Pure tones')
+    expect(firstWords('Breath shapes any sound. This makes its own swell.')).toBe('Breath shapes any sound')
+    // A mark inside a figure ends nothing.
+    expect(firstWords('A filter at 1.5 kHz that opens: slowly.')).toBe('A filter at 1.5 kHz that opens')
+  })
+
+  it('is nothing where the clause does not stand whole on two lines, or there is none', () => {
+    expect(firstWords(`${'long '.repeat(20)}clause: the rest.`)).toBeNull()
+    expect(firstWords('')).toBeNull()
+  })
+
+  it('has a few words for most of the instruments there are', () => {
+    const all = instrumentChoices()
+    const said = all.filter(({ description }) => firstWords(description) !== null)
+    expect(said.length).toBeGreaterThan(all.length * 0.75)
+  })
+})
 
 describe('soundResults', () => {
   it('with nothing typed lists every instrument in order and counts instruments and presets together', () => {
@@ -127,11 +148,31 @@ describe('soundResults', () => {
     expect(find('', { filter: 'starred' }).left).toEqual([])
   })
 
-  it('lists only what was loaded lately, and only the plug-ins', () => {
+  it('lists only what was loaded lately, and only one family', () => {
     const recent = find('', { filter: 'recent', recent: [presetKey('bow', 'Cello')] })
     expect(names(recent.left)).toEqual(['Bow'])
     expect(presets(recent.own)).toEqual(['Bow · Cello'])
-    expect(names(find('', { filter: 'plugins' }).left)).toEqual(['Hosted Synth'])
+    expect(names(find('', { family: PLUGIN_FAMILY.id }).left)).toEqual(['Hosted Synth'])
+  })
+
+  it('counts each family by what the search and the chip leave, whichever family is listed', () => {
+    const counts = (over: Parameters<typeof find>[1] = {}, query = '') => Object.fromEntries(find(query, over).families)
+    // The stand-ins have no family of their own: they are under Other, and the plug-in under Plug-ins.
+    expect(counts()).toEqual({ other: 4, plugin: 1 })
+    expect(counts({ family: PLUGIN_FAMILY.id })).toEqual({ other: 4, plugin: 1 })
+    // With a word typed only what answers it is counted.
+    expect(counts({}, 'glass')).toEqual({ other: 3 })
+    expect(counts({ filter: 'starred', starred: [deviceKey('native:x')] })).toEqual({ plugin: 1 })
+  })
+
+  it('searches inside the family that is on, and says how much of it answers', () => {
+    const under = find('glass', { family: 'other' })
+    expect(names(under.left)).toEqual(['Glass', 'Ember', 'Bow', 'Sine'])
+    expect([under.instrumentCount, under.presetCount]).toEqual([1, 5])
+    const none = find('glass', { family: PLUGIN_FAMILY.id })
+    expect(names(none.left)).toEqual(['Hosted Synth'])
+    expect(none.left[0].match).toBe(false)
+    expect([none.instrumentCount, none.presetCount]).toEqual([0, 0])
   })
 
   describe('where the cursor starts', () => {
@@ -215,6 +256,15 @@ describe('the instruments under their families', () => {
   const listed = pickInstruments(instrumentChoices(), null)
   const results = (query: string, filter: SoundFilter = null) =>
     soundResults({ instruments: listed, query, filter, shownId: null, loadedId: 'sine', starred: new Set(), recent: [] })
+
+  it('has a column of the families beside the list, in the order of its heads', () => {
+    const heads = instrumentSections(results('').left, false)
+    const families = pickFamilies(listed)
+    expect(families.map(({ id, label }) => [id, label])).toEqual(heads.map(({ key, label }) => [key, label]))
+    // Each says how many instruments are under it.
+    expect(families.map(({ id }) => results('').families.get(id))).toEqual(heads.map(({ rows }) => rows.length))
+    expect(pickFamilies(ALL)).toEqual([{ id: 'other', label: 'Other' }, expect.objectContaining({ id: PLUGIN_FAMILY.id, label: 'Plug-ins' })])
+  })
 
   it('lists them family by family in the bank’s order, the sine first and the kits under Drums', () => {
     const sections = instrumentSections(results('').left, false)

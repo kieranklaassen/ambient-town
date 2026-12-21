@@ -1,7 +1,7 @@
 // Pedals on the picture: an effect of the piece drawn over its visuals as its own plate, the way gear lies on a
 // table that is filmed from above (`pages/live/visual-pedals.ts`). The piece keeps which effect lies where, so
 // laying, moving and lifting one are edits of the piece, each one undo step. An effect is named here as the device
-// tools name it: its channel, the sound for the Strokes channel, and its place in the chain. A pedal that lies on
+// tools name it: its channel, the sound for the Sound channel, and its place in the chain. A pedal that lies on
 // the picture has a number, counted from the first from 1: the last is drawn over the others.
 
 import {

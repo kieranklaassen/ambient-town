@@ -697,7 +697,7 @@ describe('where the arrangement keeps the controls', () => {
 
   it('names a turn for the history by its group and its knob', () => {
     expect(liveControlLabel('reverb.mix')).toBe('Reverb mix')
-    expect(liveControlLabel('input.monitor')).toBe('Live input monitor')
+    expect(liveControlLabel('input.monitor')).toBe('Live input hear myself')
     expect(liveControlLabel('master.gain')).toBe('Master gain')
   })
 })

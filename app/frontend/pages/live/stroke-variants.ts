@@ -233,7 +233,7 @@ export function variantToLay(
   return variantToShare(strokes, sampleId, amounts, (variant) => !lost(variant))
 }
 
-/** How many variants on from the one a stroke plays Again looks for one with other notes, before it takes the next whatever it plays. */
+/** How many variants on from the one a stroke plays Vary again looks for one with other notes, before it takes the next whatever it plays. */
 const AGAIN_LOOKS = 24
 
 /**

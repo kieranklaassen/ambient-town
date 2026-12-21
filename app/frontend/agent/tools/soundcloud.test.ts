@@ -897,7 +897,7 @@ describe('SoundCloud in the parity matrix', () => {
   it('has a row for what each control of the Publish page does on its SoundCloud side', () => {
     const wheres = rows.map((row) => row.where).join('\n')
     for (const control of [
-      'Header, Export, which opens the panel, then Publish',
+      'Top bar, Export, which opens the panel, then Publish',
       'Export and Publish at its top',
       'Publish under the exported files',
       'Another',

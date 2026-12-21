@@ -2,11 +2,13 @@
 // a small roll of the notes it plays, time left to right and pitch upward.
 // It is drawn in the colour of the sound that plays it, as its stroke is on
 // the field: a note the way wrote or moved in the whole colour, a note as
-// written in a quieter one, and a written note the pass leaves out faint. It
-// is a picture and takes no pointer: the control it stands in says what it
-// shows.
+// written in a quieter one, and a written note the pass leaves out faint. A
+// picture with nothing new in it says so of itself (`data-none-new`), and its
+// notes as written are in the whole colour: beside nothing they have no reason
+// to be quiet. It is a picture and takes no pointer: the control it stands in
+// says what it shows.
 
-import type { PassMark, PassPicture } from './way-pictures'
+import { noneNew, type PassMark, type PassPicture } from './way-pictures'
 
 /** A dot in a picture `height` px high: its radius. A list's small picture has the smallest that is still read. */
 const dotOf = (height: number): number => Math.max(1.3, height / 13)
@@ -44,7 +46,7 @@ function Mark({ mark, width, height }: { mark: PassMark; width: number; height: 
 /** The passes of a way, each a small roll of its notes; the one that sounds is lit. */
 export default function WayPicture({ passes, lit = null, width = LISTED_WIDE, height = LISTED_HIGH, className = '', testId }: WayPictureProps) {
   return (
-    <span className={`al-way-picture ${className}`} aria-hidden="true" data-testid={testId}>
+    <span className={`al-way-picture ${className}`} aria-hidden="true" data-testid={testId} data-none-new={noneNew(passes) ? '' : undefined}>
       {passes.map((pass, index) => (
         <svg
           key={index}

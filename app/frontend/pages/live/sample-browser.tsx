@@ -39,7 +39,7 @@ import {
 
 import { SOUND_FAMILY_INFO, SOUND_FAMILY_LABELS, soundFamily, type SoundFamily, type SoundGroup } from '@/audio/families'
 import { SOUND_PACKS, endsInTime, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
-import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
+import { GENERATED_KINDS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
 import type { SampleInfo } from './timeline'
@@ -106,11 +106,11 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
     pane: 'Instrument presets, by category. Pick a row to read what it is, hear it first, then load it onto Keys.',
   },
   chains: {
-    tab: 'Shows the effect chains. A chain replaces the effects of one channel: Keys, Strokes, Mic or Master.',
+    tab: 'Shows the effect chains. A chain replaces the effects of one channel: Keys, a sound, Mic or Master.',
     pane: 'Effect chains, by category. Pick a row to read what it is, hear it first, then load it onto the channel lit in Onto.',
   },
   effects: {
-    tab: 'Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, Strokes, Mic or Master.',
+    tab: 'Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, a sound, Mic or Master.',
     pane: 'Effects, by kind, each with its presets under it. Pick a row to read what it is, hear it first, then add it to the channel lit in Onto, or drag it onto the chain in the bottom bar.',
   },
   visuals: {
@@ -1015,14 +1015,14 @@ export default function SampleBrowser({ remote = null, samples, library, factory
               </>
             }
             line={
-              <span title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." data-testid="generate-key" {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the header: generated sounds are made again in the new key, and factory sounds move to it.')}>
+              <span title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." data-testid="generate-key" {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the top bar: generated sounds are made again in the new key, and factory sounds move to it.')}>
                 Press a kind for a new one in {generate.keyName}, the key of the piece, kept under Made.
               </span>
             }
           >
             <div className="al-make__kinds">
               {GENERATED_KINDS.map((kind) => (
-                <PlainAction key={kind} style={{ '--al-kind': kindHue(kind, null) } as CSSProperties} disabled={generate.busy !== null} aria-busy={generate.busy === kind} title={`Generate a ${GENERATED_KIND_LABELS[kind].toLowerCase()}: a new sound each time, kept under Made`} onClick={() => generate.onGenerate(kind, generateChord)} data-testid={`generate-${kind}`} {...infoProps(GENERATED_KIND_LABELS[kind], generate.busy !== null ? 'Held while a sound is being made.' : GENERATE_INFO[kind])}>{GENERATED_KIND_LABELS[kind]}</PlainAction>
+                <PlainAction key={kind} style={{ '--al-kind': kindHue(kind, null) } as CSSProperties} disabled={generate.busy !== null} aria-busy={generate.busy === kind} aria-label={`Make: ${SOUND_KIND_LABELS[kind]}`} title={`Make a new ${SOUND_KIND_LABELS[kind].toLowerCase()} sound: another one each time, kept under Made`} onClick={() => generate.onGenerate(kind, generateChord)} data-testid={`generate-${kind}`} {...infoProps(`Make: ${SOUND_KIND_LABELS[kind]}`, generate.busy !== null ? 'Held while a sound is being made.' : GENERATE_INFO[kind])}>{SOUND_KIND_LABELS[kind]}</PlainAction>
               ))}
             </div>
             {generate.error && <Hint className="al-head__line al-head__line--alarm" role="alert" data-testid="generate-error" {...infoProps('Not made', 'Why the last sound could not be made. Nothing was kept; press a kind to try again.')}>{generate.error}</Hint>}

@@ -132,7 +132,9 @@ list.
   notes with time left to right and pitch upward, in the colour the sound
   has on the field. A note in the whole of the colour is one the way wrote or
   moved, a faint one a written note the pass leaves out, the others are the
-  notes as written. A way the stroke can be given
+  notes as written. A way that only leaves notes out writes none of its own, so
+  there the notes as written are in the whole colour, and the Info text over the
+  list says so. A way the stroke can be given
   is drawn on the stroke's own notes (`waysPlayedHere`, at the way's own
   How far and the seed a way set now would keep), so the picture is what a
   press would lay; a held way is drawn on a few notes written for the list

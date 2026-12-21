@@ -192,6 +192,7 @@ import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import { followHeldActions, type HeldAction } from './map-holds'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
+import type { MidiLink } from './midi-controls'
 import {
   FREEZE_HOLD_ACTION,
   MAP_SKIP,
@@ -283,6 +284,7 @@ import { isRunning as isUploading, useSoundcloud } from './soundcloud/use-soundc
 import { useDestination } from './upload-destination'
 import { channelsCarriedOver } from './channels-carried-over'
 import { afterPluginState, channelChoice, type KeptChain } from './channel-merge'
+import { SpeakerIcon } from './channel-signs'
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
@@ -614,9 +616,7 @@ function OutputMeter({ live }: { live: boolean }) {
   return (
     <div className="al-gap al-topbar__meter" data-rank={TOP_BAR_RANKS.meter} title={off?.text} {...infoProps('Output level', info)}>
       {/* A line alone could be a slider: a loudspeaker says it is what comes out. */}
-      <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" aria-hidden="true">
-        <path d="M0.5 3.5H2.5L5.5 1V9L2.5 6.5H0.5ZM7.5 3.5V6.5M9.5 2V8" />
-      </svg>
+      <SpeakerIcon />
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )
@@ -1178,7 +1178,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [perform.silent],
   )
   // What is selected on the field: one stroke, or with Shift several (`stroke-selection.ts`). The one picked last
-  // is the stroke the toolbar, the handles and the Strokes channel are about.
+  // is the stroke the toolbar, the handles and the Sound channel are about.
   const [selection, setSelection] = useState<StrokeSelection>(NO_SELECTION)
   // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute, Reverse and Quantize work on.
   const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
@@ -3714,7 +3714,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // A line that says what a press with little to show for it did, and goes after a moment. Fingers tapped the
   // field: two undo and three redo, as in a drawing app, with no key seen pressed and the cell for it maybe put
-  // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
+  // away. And Vary again: the stroke it varied stands where it stood. Its line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
   // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
   // And what a split cut (stroke-split.ts): the pieces lie where the stroke lay, with only a seam to show for it.
@@ -3846,7 +3846,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     // A long sound takes a second or so to render where it was not made ready: a line says it is on its way.
     if (recounted.given.some((stroke) => stroke.variant !== undefined && !engineRef.current?.sample(stroke.variant))) {
-      sayInPassing(asked.length === 1 ? `Again: another "${asked[0].name}" is being made.` : 'Again: other variants are being made.', 'again')
+      sayInPassing(asked.length === 1 ? `Vary again: another "${asked[0].name}" is being made.` : 'Vary again: other variants are being made.', 'again')
     }
     varyingRef.current = true
     const passesDone = wayPasses.making(recounted.given)
@@ -5402,6 +5402,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     blocked: overlayOpen,
   })
+  // How MIDI stands, as its part of the Keys' sheet tells it: MIDI Map offers to connect it.
+  const [midiLink, setMidiLink] = useState<MidiLink | null>(null)
   const addingFilter = useRef(false)
   // The knobs the voice moves: picked as a control is in a map mode, one knob at a time.
   const voiceMap = useVoiceMap({ surface: voiceSurface, labelFor: mapping.labelFor, remember: mapping.remember })
@@ -7425,9 +7427,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               )
             : tapNote.of === 'again'
             ? infoProps(
-                'Again',
+                'Vary again',
                 infoText(
-                  'Again gave a stroke another variant of its sound. This line says what the stroke plays now, or why nothing was varied, and goes after a moment.',
+                  'Vary again gave a stroke another variant of its sound. This line says what the stroke plays now, or why nothing was varied, and goes after a moment.',
                   keyLine('stroke.vary'),
                 ),
               )
@@ -8489,6 +8491,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               <MapPanel
                 model={mapping}
                 kind={mapping.mode}
+                midi={midiLink}
                 className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${layout.browser === 'drawer' ? 'al-drawer' : 'z-20'}`}
                 style={paneVars({
                   col: 1,
@@ -8594,7 +8597,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onClipChange={changeClip}
           onClipRemove={removeClip}
           onClipCopy={copyClip}
-          // The stroke is selected by then, so the Strokes channel is its sound's.
+          // The stroke is selected by then, so the Sound channel is its sound's.
           onOpenChain={showSettings}
           onPaintTakeBack={takeBackPaint}
           onFingerTap={fingerTap}
@@ -9011,6 +9014,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onMidiNoteOff={midiNoteOff}
           onMidiSustain={midiSustain}
           onMidiKeep={midiKeep}
+          onMidiLinkChange={setMidiLink}
           storage={browserStorage()}
           play={{
             latch,

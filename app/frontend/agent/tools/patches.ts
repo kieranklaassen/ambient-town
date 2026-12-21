@@ -441,7 +441,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_preset',
     title: 'Load a preset',
     description:
-      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The device strip switches to that channel to show it. Saved with the arrangement, and one undo step.',
+      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The bottom bar switches to that channel to show it. Saved with the arrangement, and one undo step.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,
@@ -531,7 +531,7 @@ export const patchTools: AgentTool[] = [
     name: 'audition_patch',
     title: 'Preview a preset or chain',
     description:
-      'Plays eight seconds of a preset or a chain beside the session without loading anything: its Play button. A chain is heard on the sound the Strokes channel ("sound") shows, else on a dry electric piano. stop_audition stops it.',
+      'Plays eight seconds of a preset or a chain beside the session without loading anything: its Play button. A chain is heard on the sound the Sound channel ("sound") shows, else on a dry electric piano. stop_audition stops it.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,

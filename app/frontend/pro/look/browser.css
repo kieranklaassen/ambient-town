@@ -595,10 +595,29 @@
   display: none;
 }
 
+/* Three to a line and two under them, each line in equal parts, so none of the five stands out as the one to press. A pane with the room has all five on one. */
 .workstation-shell.sg-grid .al-make__kinds {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
+}
+
+.workstation-shell.sg-grid .al-make__kinds > .lm-plain-action {
+  grid-column: span 2;
+}
+
+.workstation-shell.sg-grid .al-make__kinds > .lm-plain-action:nth-child(n + 4) {
+  grid-column: span 3;
+}
+
+@container al-browser (min-width: 380px) {
+  .workstation-shell.sg-grid .al-make__kinds {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .workstation-shell.sg-grid .al-make__kinds > .lm-plain-action:nth-child(n) {
+    grid-column: auto;
+  }
 }
 
 /* What says that nothing can be made here, where that is so. */
@@ -610,8 +629,7 @@
   line-height: 16px;
 }
 
-/* A kind is a round chip. One that narrows the list is quiet until it is in hand: a soft ground, its name and a dot in its colour, which comes up behind the name under the pointer. */
-.workstation-shell.sg-grid .al-make__kinds > .lm-plain-action,
+/* A kind that narrows the list is a round chip, quiet until it is in hand: a soft ground, its name and a dot in its colour, which comes up behind the name under the pointer. */
 .workstation-shell.sg-grid .al-kinds .lm-named-chip {
   --al-chip: var(--al-kind, var(--al-filetag, var(--pro-edge)));
 
@@ -627,16 +645,16 @@
   background: color-mix(in srgb, var(--al-chip) 28%, transparent);
 }
 
-/* One that makes a sound is a button in the colour of what it makes. */
+/* One that makes a sound is a button, as square and as high as any other, in the colour of what it makes, so none is taken for a chip of the list. */
 .workstation-shell.sg-grid .al-make__kinds > .lm-plain-action {
-  flex: 1 0 auto;
   justify-content: center;
-  padding-inline: 7px;
-  background: color-mix(in srgb, var(--al-chip) 18%, transparent);
+  padding-inline: 6px;
+  background: color-mix(in srgb, var(--al-kind) 18%, transparent);
+  font-size: var(--pro-label-size);
 }
 
 .workstation-shell.sg-grid .al-make__kinds > .lm-plain-action:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--al-chip) 32%, transparent);
+  background: color-mix(in srgb, var(--al-kind) 32%, transparent);
 }
 
 /* In words: what it makes, what it should be, and Make. */
@@ -1518,10 +1536,6 @@
   cursor: pointer;
 }
 
-.workstation-shell.sg-grid .al-row:hover > .al-row__fold {
-  background: var(--al-press);
-}
-
 .workstation-shell.sg-grid .al-row > .al-row__fold:hover {
   background: var(--al-press-over);
   color: var(--al-row-ink);
@@ -1747,11 +1761,6 @@
 
 .workstation-shell.sg-grid .al-preview-volume > :last-child {
   justify-self: stretch;
-}
-
-/* A line of the pane that stands where it usually does is quiet; moved, it has the colour of a number that was turned. */
-.workstation-shell.sg-grid .al-browser pro-slider[data-usual] {
-  --pro-accent: var(--pro-muted);
 }
 
 /* The headphones stand in the play cell's column. On, a click on a row is heard. */

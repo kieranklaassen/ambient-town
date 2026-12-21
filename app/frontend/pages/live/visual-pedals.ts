@@ -21,7 +21,7 @@ export interface PedalDevice {
   /** The effect in the graph: what its plate reads. Made anew when the graph is, so it is found again each time. */
   device: Device
   channel: EffectChannel
-  /** For the Strokes channel, the sound whose strokes the effect is on; null for the others. */
+  /** For the Sound channel, the sound whose strokes the effect is on; null for the others. */
   sampleId: number | null
   /** Its place among its channel's effects, from 0: how the agent names it. */
   index: number

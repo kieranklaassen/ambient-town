@@ -120,7 +120,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
   const listens = inputOn ? 'The keys and the live input' : 'The keys'
 
   return (
-    <div className="al-way">
+    <div className="al-way al-way--foot">
       <Says>Press and hold while the keys or the live input sound. The sound of that instant stays, every overtone of it, until you let go.</Says>
       <Well
         className="al-way__well al-way__pad"

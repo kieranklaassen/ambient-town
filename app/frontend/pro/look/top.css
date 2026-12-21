@@ -264,7 +264,7 @@
   padding-inline: 9px;
 }
 
-/* While it plays Play is the one thing of the group that is filled. Loop is a switch that is on. */
+/* While it plays Play is the one thing of the group that is filled. Loop is a switch that is on, and has its ground on the bar's own: on the group's as well its word would not read. */
 .workstation-shell.sg-grid .al-topbar [data-testid='transport-play-pause'][data-on],
 .workstation-shell.sg-grid .al-topbar [data-testid='transport-play-pause'][data-on]:hover:not(:disabled) {
   background: var(--al-accent-fill);
@@ -273,7 +273,7 @@
 
 .workstation-shell.sg-grid .al-topbar [data-testid='transport-loop'][data-on],
 .workstation-shell.sg-grid .al-topbar [data-testid='transport-loop'][data-on]:hover:not(:disabled) {
-  background: var(--pro-accent-soft);
+  background: linear-gradient(var(--pro-accent-soft), var(--pro-accent-soft)) var(--pro-panel);
   color: var(--al-on-soft);
 }
 
@@ -281,6 +281,10 @@
 .workstation-shell.sg-grid .al-topbar .al-record > svg {
   color: var(--al-record-ring);
   filter: none;
+}
+
+.workstation-shell.sg-grid .al-topbar .al-record:hover:not(:disabled, .al-record--on) > svg {
+  color: var(--al-record-ring-over);
 }
 
 .workstation-shell.sg-grid .al-topbar .al-record:disabled > svg {
@@ -831,6 +835,18 @@
   pointer-events: auto;
 }
 
+/* A note that is a sentence turns where the page is narrower than it, up to three lines: what it came to say stands at its end. */
+.workstation-shell.sg-grid .al-toasts > p {
+  display: -webkit-box;
+  flex: none;
+  block-size: auto;
+  padding-block: 3px;
+  line-height: 18px;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 .workstation-shell.sg-grid :is(.al-toasts, .al-field-offer) > .al-note-cells {
   gap: 4px;
   padding-inline-end: 0;
@@ -979,7 +995,11 @@
   background: var(--pro-raised);
 }
 
-/* The load is a short scale with its figure: quiet while there is room, and in the colour of an alarm when there is none. */
+/* The load is a short scale with its figure: quiet while there is room, and in the colour of an alarm when there is none. Its parts stand as far apart in the menu of the top bar as they do here. */
+.workstation-shell.sg-grid .al-load {
+  gap: 6px;
+}
+
 .workstation-shell.sg-grid .al-load__figure {
   min-inline-size: 24px;
   text-align: start;

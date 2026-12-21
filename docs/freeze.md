@@ -6,9 +6,8 @@ take with its stroke on the field.
 
 ## Where it is
 
-The **Record** panel in the device strip, beside **Input** on the Mic
-channel: the **Freeze** cell of its mode cells (`docs/sing.md` says how the
-panel is laid out).
+The **Mic** tab of the bottom bar, in its **Record** block: the **Freeze** row of
+the list of ways (`docs/sing.md` says how the block is laid out).
 
 - **Freeze** holds the moment while it is held down: by the pointer, by a
   finger, or by Space or Enter with the cell in focus. Pressed in silence it

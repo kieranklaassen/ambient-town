@@ -164,7 +164,7 @@ all.
   its notes, named as the sender names it: `Studio: 1-Audio is on Link`, with
   **Use as input** and `×`. With more than one, the newest is named and the
   rest are counted (`Studio: Drums is on Link, and 2 more`). **Use as input**
-  picks that channel, switches the input on and turns the device strip to the
+  picks that channel, switches the input on and turns the bottom bar to the
   Mic tab. `×` (Not now) puts the note away; the channels stay in the lists.
   A channel is said once: the session's list being sent again says nothing,
   a channel that leaves takes its note with it, one that comes back is said

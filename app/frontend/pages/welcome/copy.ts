@@ -586,7 +586,7 @@ export const SECTIONS: Section[] = [
       { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs: drones, pads, textures, one-shots, phrases, drum loops, bass lines.` },
       { icon: 'recipe', name: 'Recipes, not files', text: 'Your browser renders a sound the first time you reach for it. Nothing to download.' },
       { icon: 'note', name: 'They follow the key', text: 'Change the key of the piece and every factory sound moves to it, name and all.' },
-      { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase for a new sound from a fresh seed.' },
+      { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, One-shot or Melodic for a new sound from a fresh seed.' },
       { icon: 'words', name: 'Make it in words', marks: ['account', 'key'], text: 'Write "rain on a tin roof, far off" and the agent builds that sound.' },
       { icon: 'folder', name: 'Your own folder', text: 'Paint with any audio file in a folder on your computer. Nothing is uploaded.' },
     ],
@@ -604,7 +604,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'New sounds',
         features: [
-          { name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase and a new sound is made from a fresh seed, in the key of the piece, on the chord you choose. Another makes another in its place.' },
+          { name: 'Generate', text: 'Press Drone, Pad, Texture, One-shot or Melodic and a new sound is made from a fresh seed, in the key of the piece, on the chord you choose. Another makes another in its place.' },
           { name: 'Make it in words', marks: ['account', 'key'], text: 'Write "rain on a tin roof, far off" and the agent builds that sound, preset or effect chain from the instruments and effects the app has, measures it, and keeps it.' },
           { name: 'Sketch without a model', text: 'With no model in reach, the words of a sketch pick one of the five kinds of generated sound, in the key of the piece.' },
         ],
@@ -704,7 +704,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Chains',
         features: [
-          { name: 'Four channels', text: 'Keys, Strokes, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
+          { name: 'Four channels', text: 'Keys, Sound, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
           { name: 'Add, swap, reorder', keys: 'Q swaps', text: 'Add an effect from a search that puts what suits the channel first. Swap one for another in place. Carry a plate along the chain to reorder it.' },
           { name: `${n(chains)} chains`, text: `Ready-made rows of effects, ${COUNTS.bankChains} in the bank and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs, in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.` },
           { name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit plug-ins sit in the chains beside the built-in effects, and plug-in instruments play from the keys. A plug-in that crashes in the scan is left out, and the scan goes on.' },
@@ -732,7 +732,7 @@ export const SECTIONS: Section[] = [
       { icon: 'mic', name: 'Mic', text: 'Hear a microphone or an instrument through its own chain of effects.' },
       { icon: 'record', name: 'Record', text: 'Every pass of the loop lands as a stroke of its own: Take 1, Take 2.' },
       { icon: 'keep', name: 'Keep', text: 'The app is always listening. Press Keep and what you just played is a stroke.' },
-      { icon: 'layers', name: 'Layers', text: 'Each new layer turns the earlier ones down a little, as on a tape loop.' },
+      { icon: 'layers', name: 'Earlier layers', text: 'Each new layer turns the earlier ones down a little, as on a tape loop.' },
     ],
     groups: [
       {
@@ -740,7 +740,7 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Mic', text: 'Hear an input through its own chain of effects. Stereo, mono, or one side of an interface. On a computer the browser is told to leave the sound alone: no echo cancelling, no noise gate.' },
           { name: 'Record', keys: 'F9', text: 'Press Record and every pass of the loop lands as a stroke of its own, Take 1, Take 2, while you play the next one over it.' },
-          { name: 'Layers', text: 'Each new layer turns the earlier ones down a little, so what was played first drifts further off, as on a tape loop.' },
+          { name: 'Earlier layers', text: 'Each new layer turns the earlier ones down a little, so what was played first drifts further off, as on a tape loop.' },
           { name: 'With effects or dry', text: 'Choose whether a take carries the effects of the Mic channel or the input as it came in.' },
           { name: 'Measure', text: 'Three short chirps time the trip out and back in, so a take lands exactly where it was played.' },
         ],
@@ -749,7 +749,7 @@ export const SECTIONS: Section[] = [
         title: 'Keep',
         features: [
           { name: 'What was just played becomes paint', keys: '`', text: 'The app is always listening to what you just played, on the keys or into the input. Press Keep and the last section is a stroke on the field, in time with the loop.' },
-          { name: 'Keep from', text: 'What I played, the keys, the mic, the strokes or the whole mix. A pedal on a MIDI keyboard can press it for you.' },
+          { name: 'Keep from', text: 'What I played, the keys, the mic, the sounds or the whole mix. A pedal on a MIDI keyboard can press it for you.' },
         ],
       },
       {

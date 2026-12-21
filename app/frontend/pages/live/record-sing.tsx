@@ -89,13 +89,13 @@ const SIDES: readonly { id: SingSide; label: string; says: string; info: string 
   {
     id: 'feel',
     label: 'Feel',
-    says: 'How far notes are pulled, in pitch and in time',
+    says: 'How far notes are pulled',
     info: 'How much Sing tidies what you sing: how far each note is pulled to its key, whether it waits for a step of the beat, how readily a turn of the voice is a new note, and how much the loudness of your voice is in how loud a note plays.',
   },
   {
     id: 'moves',
     label: 'Moves',
-    says: 'What your vowel and your loudness move',
+    says: 'What your voice moves',
     info: 'Your voice as a hand on a wheel: the vowel you shape and how loud you sing each move the knobs they are given, on any effect or the mixer.',
   },
 ]
@@ -603,15 +603,17 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
         </MainAction>
         {(on || busy) && (
           <span className="al-way__now" data-testid="sing-status" {...infoProps(now.title, now.info)}>
-            {busy
-              ? 'Opening the input'
-              : second
-                ? hits
-                  ? 'Boom, ka, tss · Second input'
-                  : 'Sing into the Second input'
-                : hits
-                  ? 'Boom, ka, tss'
-                  : 'Hum, sing or whistle'}
+            <span className="min-w-0 truncate">
+              {busy
+                ? 'Opening the input'
+                : second
+                  ? hits
+                    ? 'Boom, ka, tss · Second input'
+                    : 'Sing into the Second input'
+                  : hits
+                    ? 'Boom, ka, tss'
+                    : 'Hum, sing or whistle'}
+            </span>
           </span>
         )}
         <KeepAction
@@ -704,7 +706,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               />
             </Row>
             {hits ? (
-              <Row name="Hits" hint={hitGrid > 0 ? `Each hit moves to a step, ${secondsShort(hitStep)} apart` : 'Hits stay where they fell'}>
+              <Row name="Hits" hint={hitGrid > 0 ? `Moves to a step of ${secondsShort(hitStep)}` : 'Hits stay where they fell'}>
                 <Choice
                   label="The grid a kept hit moves to"
                   value={hitGrid}
@@ -830,7 +832,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               </Row>
             )}
             {!hits && (
-              <Row name="Time" hint={grid > 0 ? `A note waits for its step, ${secondsShort(step)} apart` : 'Notes play when you sing them'}>
+              <Row name="Time" hint={grid > 0 ? `Waits for a step of ${secondsShort(step)}` : 'Notes play as you sing'}>
                 <Choice
                   label="The step a sung note waits for"
                   value={grid}

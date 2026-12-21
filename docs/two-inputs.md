@@ -23,12 +23,13 @@ together and both are in whatever is recorded.
   - its **meter**, read after its own level and before it meets the first
     device, so the two can be set against each other.
   - the line under the meter: the device that is playing, or why none is.
-  - **Level**, 0 to 2, 1 as it comes in: how loud this device is against
-    the first.
+  - **Level**, in dB, from silence to +6.0, 0.0 as it comes in: how loud
+    this device is against the first. An agent's `level` is the same as a
+    factor, 0 to 2, with 1 as it comes in.
   - **Voice over**: sends this device past the effects, for a microphone
     to speak dry over the music (below).
   - the panel's power switch takes the second device out, as the tick does.
-- **Settings, Audio, Input 2**: the same choice in one list (Off, Any other
+- **Settings, Audio, Second input**: the same choice in one list (Off, Any other
   device, or a device by name).
 - An agent has `set_second_input` (on, deviceId or `"any"`, channels,
   level, voiceOver) and reads it back as `second` in `get_live_input`.
@@ -38,7 +39,7 @@ together and both are in whatever is recorded.
 | | First device | Second device |
 |---|---|---|
 | Device, channels, meter | its own | its own |
-| Level against the other | (the measure: as it comes in) | **Level**, 0 to 2 |
+| Level against the other | (the measure: as it comes in) | **Level**, up to +6 dB |
 | Effects, Level, Pan, Hear myself | the Mic channel's, over both | the same |
 | Record, Keep and the other recording modes | hear both | hear both |
 | Sing | not heard while a second device plays | heard alone |
@@ -81,8 +82,8 @@ With **Voice over** on, the second device does not go through the Mic
 channel at all. It goes into the master's limiter and nowhere else:
 
 ```
-first device ─→ Mic channel (effects, Level, Pan, Monitor) ─→ master fader ─→ plate reverb ─→ vibe's medium ─→ Tone ─→ master's effects ─┐
-second device, as a voice over ─→ its channels ─→ its Level ───────────────────────────────────────────────────────────────────────────┴→ limiter ─→ out
+first device ─→ Mic channel (effects, Level, Pan, Hear myself) ─→ master fader ─→ plate reverb ─→ vibe's medium ─→ Tone ─→ master's effects ─┐
+second device, as a voice over ─→ its channels ─→ its Level ─────────────────────────────────────────────────────────────────────────────────┴→ limiter ─→ out
 ```
 
 So a voice stays out of the reverb while the instrument on the first
@@ -195,7 +196,7 @@ that:
 - *Any other device* takes neither the system's stand-in entry nor the
   first input's own device; an agent naming the first input's device is
   refused; a named device that is unplugged is waited for and says so;
-- with Monitor off neither is heard and both meters move; with the input
+- with Hear myself off neither is heard and both meters move; with the input
   off both are let go of;
 - Record, started with the input off, begins with both devices in, and the
   take holds both at the ratio they had live, with effects and dry;
@@ -221,9 +222,9 @@ together, 21 to 61 ms. The app's own audio thread dropped no block in any
 of them. So the dips are the made devices stalling on that machine, with
 or without a second input, and say nothing about real hardware.
 
-One check failed once and not again: after Monitor was switched off,
+One check failed once and not again: after Hear myself was switched off,
 sound was still at the output half a second later, in one run of
-seventeen. Monitor is the channel's mute, after the place the two devices
+seventeen. Hear myself is the channel's mute, after the place the two devices
 meet, and this change does not touch it; the cause was not found.
 
 **Voice over:** `voice.mjs` in the same folder, 38 checks, all passing.
@@ -231,7 +232,7 @@ With the limiter off, the voice over came out at exactly the level it came
 in at (0.2000 for a tone of 0.2) while the first device was under the
 master's fader (0.1600), and stayed there to within 0.01 dB through each
 of: the Mic channel's Level at a quarter and Pan hard left, an effect on
-the Mic channel taking 12 dB off, Monitor off, the master's fader halved,
+the Mic channel taking 12 dB off, Hear myself off, the master's fader halved,
 the plate at 0.8, and a vibe's medium. Half a second after the second
 device stopped, 1 dB less of it was still ringing in the plate when it
 went through the channel, and nothing (−96 dB) as a voice over. With the
