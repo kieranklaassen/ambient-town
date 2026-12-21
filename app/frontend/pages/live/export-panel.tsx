@@ -474,9 +474,9 @@ export default function ExportPanel({
           </PanelItem>
         ))}
       </PanelList>
-      <PanelStatus testId="export-result-line">{resultLine(result)}</PanelStatus>
+      <PanelStatus data-testid="export-result-line">{resultLine(result)}</PanelStatus>
       {warning && (
-        <PanelStatus tone="error" testId="export-warning">
+        <PanelStatus tone="error" data-testid="export-warning">
           {warning}
         </PanelStatus>
       )}
@@ -564,14 +564,14 @@ export default function ExportPanel({
       ) : page === 'publish' ? (
         <>
           {rendering && progress ? (
-            <PanelStatus testId="publish-exporting">{progressLine(progress)}</PanelStatus>
+            <PanelStatus data-testid="publish-exporting">{progressLine(progress)}</PanelStatus>
           ) : files ? (
             <PanelGroup>
               <PanelHeading>Exported</PanelHeading>
               {files}
             </PanelGroup>
           ) : publishNeedsExport ? (
-            <PanelStatus testId="publish-export-first">{EXPORT_FIRST}</PanelStatus>
+            <PanelStatus data-testid="publish-export-first">{EXPORT_FIRST}</PanelStatus>
           ) : null}
           {publish}
         </>
@@ -616,7 +616,7 @@ export default function ExportPanel({
                 }))}
               />
             </PanelRow>
-            <PanelStatus testId="export-shape-line">
+            <PanelStatus data-testid="export-shape-line">
               {shapeLine(settings.shape, settings.passes, comesRound, settings.fadeSec)}
             </PanelStatus>
             {settings.shape === 'fade-out' && (
@@ -713,7 +713,7 @@ export default function ExportPanel({
                 </PanelStepper>
               </PanelRow>
             )}
-            {fadeInNote && <PanelStatus testId="export-fade-in-line">{fadeInNote}</PanelStatus>}
+            {fadeInNote && <PanelStatus data-testid="export-fade-in-line">{fadeInNote}</PanelStatus>}
             <PanelRow label="Passes" note={<span data-testid="export-length-line">{lengthLine(settings)}</span>}>
               {typeof comesRound === 'number' && settings.passes !== comesRound && (
                 <PanelAction
@@ -800,7 +800,7 @@ export default function ExportPanel({
           )}
 
           {error && !exporting && (
-            <PanelStatus tone="error" testId="export-error">
+            <PanelStatus tone="error" data-testid="export-error">
               {error}
             </PanelStatus>
           )}

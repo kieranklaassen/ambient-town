@@ -46,8 +46,7 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
         }
         on={kept.keeping && !signedOut}
         role="switch"
-        // What was chosen, and the slide is drawn by it: with nobody signed in only the word says Off.
-        aria-checked={kept.keeping}
+        aria-checked={kept.keeping && !signedOut}
         aria-label="Keep exports in your account"
         disabled={signedOut}
         onClick={() => kept.setKeeping(!kept.keeping)}
@@ -62,7 +61,7 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
         )}
       />
       {kept.files.map((file) => (
-        <PanelStatus key={file.uid} tone={file.state.kind === 'failed' ? 'error' : 'plain'} testId={`export-keeping-${file.format}`}>
+        <PanelStatus key={file.uid} tone={file.state.kind === 'failed' ? 'error' : 'plain'} data-testid={`export-keeping-${file.format}`}>
           <span className="al-panel__kind">{file.format.toUpperCase()}</span> {keepingLine(file)}
         </PanelStatus>
       ))}
@@ -170,7 +169,7 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
   const [deleting, setDeleting] = useState<string | null>(null)
   const { list } = kept
 
-  if (kept.state === 'signed-out') return <PanelStatus testId="kept-signed-out">{KEEP_SIGNED_OUT}</PanelStatus>
+  if (kept.state === 'signed-out') return <PanelStatus data-testid="kept-signed-out">{KEEP_SIGNED_OUT}</PanelStatus>
 
   return (
     <PanelGroup>
@@ -186,14 +185,14 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
         In your account
       </PanelHeading>
       {kept.error && (
-        <PanelStatus tone="error" testId="kept-error">
+        <PanelStatus tone="error" data-testid="kept-error">
           {kept.error}
         </PanelStatus>
       )}
       {list === null ? (
-        kept.error === null && <PanelStatus testId="kept-reading">Reading what your account keeps.</PanelStatus>
+        kept.error === null && <PanelStatus data-testid="kept-reading">Reading what your account keeps.</PanelStatus>
       ) : list.exports.length === 0 ? (
-        <PanelStatus testId="kept-none">
+        <PanelStatus data-testid="kept-none">
           Nothing is kept yet. An export made while you are signed in is kept here, from the website and from the desktop app.
         </PanelStatus>
       ) : (

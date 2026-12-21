@@ -69,7 +69,7 @@ export default function SharedRows({ sessions, run }: SharedRowsProps) {
   return (
     <PanelGroup data-testid="shared-sessions">
       <PanelHeading>Shared with you</PanelHeading>
-      {copied && <PanelStatus testId="shared-session-copied">{copiedNote(copied)}</PanelStatus>}
+      {copied && <PanelStatus data-testid="shared-session-copied">{copiedNote(copied)}</PanelStatus>}
       <PanelList long>
         {shared.map((row) => {
           const onField = current?.id === row.id

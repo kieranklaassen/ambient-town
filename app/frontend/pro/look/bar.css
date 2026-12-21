@@ -997,7 +997,7 @@
 /* A strip that shares the row with many: its name a size smaller, and the plates' colours alone say how many effects it has. */
 @container al-strip (max-width: 113px) {
   .workstation-shell.sg-grid .al-strip__name {
-    padding-inline: 1px;
+    padding-inline: 4px;
     font-size: var(--pro-label-size);
     letter-spacing: -0.01em;
   }

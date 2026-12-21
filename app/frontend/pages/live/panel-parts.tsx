@@ -243,12 +243,11 @@ export function PanelLine({ children, aside, tick, className, type = 'button', .
  * What the panel has to say: how a thing stands, or why it did not go. One
  * that failed has a sign before it and is read out at once.
  */
-export function PanelStatus({ tone = 'plain', className, children, testId, ...rest }: ComponentProps<'p'> & { tone?: 'plain' | 'error'; testId?: string }) {
+export function PanelStatus({ tone = 'plain', className, children, ...rest }: ComponentProps<'p'> & { tone?: 'plain' | 'error' }) {
   return (
     <p
       className={classes('al-panel__status', tone === 'error' && 'al-panel__status--error', className)}
       role={tone === 'error' ? 'alert' : undefined}
-      data-testid={testId}
       {...rest}
     >
       {children}

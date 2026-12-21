@@ -159,11 +159,11 @@ export default function SharePanel({ sessions, piece, onDone }: SharePanelProps)
           </PanelAction>
         </PanelEntry>
       ) : (
-        <PanelStatus testId="piece-share-nameless">{NAMELESS}</PanelStatus>
+        <PanelStatus data-testid="piece-share-nameless">{NAMELESS}</PanelStatus>
       )}
-      {said && <PanelStatus testId="piece-share-said">{said}</PanelStatus>}
+      {said && <PanelStatus data-testid="piece-share-said">{said}</PanelStatus>}
       {error && (
-        <PanelStatus tone="error" testId="piece-share-error">
+        <PanelStatus tone="error" data-testid="piece-share-error">
           {error}
         </PanelStatus>
       )}
@@ -171,7 +171,7 @@ export default function SharePanel({ sessions, piece, onDone }: SharePanelProps)
         <PanelHeading>Shared with</PanelHeading>
         {people !== null &&
           (people.length === 0 ? (
-            <PanelStatus testId="piece-shares-empty">Nobody yet.</PanelStatus>
+            <PanelStatus data-testid="piece-shares-empty">Nobody yet.</PanelStatus>
           ) : (
             <PanelList long>
               {people.map((share) => {

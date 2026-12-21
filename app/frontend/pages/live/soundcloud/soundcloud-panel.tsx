@@ -257,7 +257,7 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
         </PanelAction>
       </PanelActionRow>
       {error && (
-        <PanelStatus tone="error" testId="soundcloud-cover-error">
+        <PanelStatus tone="error" data-testid="soundcloud-cover-error">
           {error}
         </PanelStatus>
       )}
@@ -378,7 +378,7 @@ function TextActions({ soundcloud, destination }: { soundcloud: Soundcloud; dest
   return (
     <>
       <PanelStands>
-        <PanelStatus testId="soundcloud-author">{authorOf(soundcloud)}</PanelStatus>
+        <PanelStatus data-testid="soundcloud-author">{authorOf(soundcloud)}</PanelStatus>
         {soundcloud.available && soundcloud.signedIn && (
           <PanelAction
             onClick={() => void soundcloud.draft()}
@@ -410,7 +410,7 @@ function TextActions({ soundcloud, destination }: { soundcloud: Soundcloud; dest
         </PanelAction>
       </PanelStands>
       {soundcloud.draftError && (
-        <PanelStatus tone="error" testId="soundcloud-draft-error">
+        <PanelStatus tone="error" data-testid="soundcloud-draft-error">
           {soundcloud.draftError}
         </PanelStatus>
       )}
@@ -484,7 +484,7 @@ function AccountRow({ soundcloud, connection }: { soundcloud: Soundcloud; connec
   return (
     <>
       <PanelStands>
-        <PanelStatus testId="soundcloud-account">
+        <PanelStatus data-testid="soundcloud-account">
           {username === null ? (
             'Connected to SoundCloud'
           ) : (
@@ -522,7 +522,7 @@ function AccountRow({ soundcloud, connection }: { soundcloud: Soundcloud; connec
         </PanelAction>
       </PanelStands>
       {error && (
-        <PanelStatus tone="error" testId="soundcloud-disconnect-error">
+        <PanelStatus tone="error" data-testid="soundcloud-disconnect-error">
           {error}
         </PanelStatus>
       )}
@@ -678,7 +678,7 @@ function UploadControls({
         >
           {isPublic ? 'Upload publicly' : 'Upload'}
         </PanelAction>
-        {held && <PanelStatus testId="soundcloud-upload-note">{held.note}</PanelStatus>}
+        {held && <PanelStatus data-testid="soundcloud-upload-note">{held.note}</PanelStatus>}
       </PanelFoot>
 
       <span role="status" className="al-panel__stage" data-testid="soundcloud-stage">
@@ -687,11 +687,11 @@ function UploadControls({
       {stage.kind === 'sending' && (
         <PanelBar aria-label="How much of the piece the server has" value={stage.sentBytes} max={stage.totalBytes} data-testid="soundcloud-progress" />
       )}
-      {elsewhere && <PanelStatus testId="soundcloud-elsewhere">{SENT_ELSEWHERE}</PanelStatus>}
+      {elsewhere && <PanelStatus data-testid="soundcloud-elsewhere">{SENT_ELSEWHERE}</PanelStatus>}
 
       {stage.kind === 'clipped' && (
         <PanelStands>
-          <PanelStatus testId="soundcloud-clipped">
+          <PanelStatus data-testid="soundcloud-clipped">
             {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master lower, or
             send it as it is.
           </PanelStatus>
@@ -725,11 +725,11 @@ function UploadControls({
         </PanelWay>
       )}
       {stage.kind === 'done' && latest?.cover === 'skipped' && (
-        <PanelStatus testId="soundcloud-cover-skipped">{COVER_SKIPPED}</PanelStatus>
+        <PanelStatus data-testid="soundcloud-cover-skipped">{COVER_SKIPPED}</PanelStatus>
       )}
 
       {(stage.kind === 'failed' || stage.kind === 'interrupted') && (
-        <PanelStatus tone="error" testId="soundcloud-error">
+        <PanelStatus tone="error" data-testid="soundcloud-error">
           {stage.error}
         </PanelStatus>
       )}
@@ -776,7 +776,7 @@ function Service({
     const site = soundcloud.site
     return (
       <>
-        <PanelStatus testId="soundcloud-unavailable">{soundcloud.unavailable}</PanelStatus>
+        <PanelStatus data-testid="soundcloud-unavailable">{soundcloud.unavailable}</PanelStatus>
         {site && (
           <SiteLink site={site} does="uploading to SoundCloud is done once you are signed in to your account" />
         )}
@@ -799,7 +799,7 @@ function Service({
   if (!service) {
     // The server has not said what it has: it is still being asked, or it would not say.
     return soundcloud.serviceError === null ? null : (
-      <PanelStatus tone="error" testId="soundcloud-service-error">
+      <PanelStatus tone="error" data-testid="soundcloud-service-error">
         {soundcloud.serviceError}
       </PanelStatus>
     )
@@ -807,9 +807,9 @@ function Service({
   if (!service.configured) {
     return (
       <>
-        <PanelStatus testId="soundcloud-setup">{service.setup}</PanelStatus>
+        <PanelStatus data-testid="soundcloud-setup">{service.setup}</PanelStatus>
         <PanelStatus>Register this redirect address for the app on SoundCloud:</PanelStatus>
-        <PanelStatus testId="soundcloud-redirect">
+        <PanelStatus data-testid="soundcloud-redirect">
           <span
             className="al-panel__address"
             {...infoProps(
@@ -826,7 +826,7 @@ function Service({
   if (!connection) {
     return elsewhere ? (
       <>
-        <PanelStatus testId="soundcloud-connect-elsewhere">
+        <PanelStatus data-testid="soundcloud-connect-elsewhere">
           No SoundCloud account is connected. Connect one on {elsewhere.name} in a browser: sign in there, open
           Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.
         </PanelStatus>
@@ -845,7 +845,7 @@ function Service({
   if (connection.needsReconnect) {
     return (
       <>
-        <PanelStatus testId="soundcloud-account">
+        <PanelStatus data-testid="soundcloud-account">
           {connection.username === null
             ? 'SoundCloud no longer accepts the stored sign-in.'
             : `SoundCloud no longer accepts the sign-in for ${connection.username}.`}{' '}

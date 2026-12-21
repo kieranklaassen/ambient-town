@@ -116,7 +116,7 @@ export function SignInForm({
           />
         </PanelFields>
         {error && (
-          <PanelStatus tone="error" testId="sign-in-error">
+          <PanelStatus tone="error" data-testid="sign-in-error">
             {error}
           </PanelStatus>
         )}
@@ -163,7 +163,7 @@ function NewPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: () 
         The field is cleared, with its sounds, the instrument and every effect. {kept}
       </PanelStatus>
       {error && (
-        <PanelStatus tone="error" testId="new-session-error">
+        <PanelStatus tone="error" data-testid="new-session-error">
           {error}
         </PanelStatus>
       )}
@@ -465,12 +465,12 @@ function OpenPanel({
         <PanelTitle>Open</PanelTitle>
         <PanelHeading aside={sessions.busy === 'opening' ? 'Opening…' : undefined}>Saved sessions</PanelHeading>
         {error && (
-          <PanelStatus tone="error" testId="saved-sessions-error">
+          <PanelStatus tone="error" data-testid="saved-sessions-error">
             {error}
           </PanelStatus>
         )}
         {sessions.sessions.length === 0 ? (
-          <PanelStatus testId="saved-sessions-empty">Nothing saved yet. Save keeps this one under a name.</PanelStatus>
+          <PanelStatus data-testid="saved-sessions-empty">Nothing saved yet. Save keeps this one under a name.</PanelStatus>
         ) : (
           <PanelList long>
             {sessions.sessions.map((saved) => (
@@ -557,7 +557,7 @@ function NewerPanel({ sessions, onClose }: { sessions: SavedSessions; onClose: (
             }`}
       </PanelStatus>
       {error && (
-        <PanelStatus tone="error" testId="session-newer-error">
+        <PanelStatus tone="error" data-testid="session-newer-error">
           {error}
         </PanelStatus>
       )}
@@ -723,7 +723,7 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
     >
       <PanelTitle>{current ? 'Save session' : 'Save session as'}</PanelTitle>
       {ended && (
-        <PanelStatus testId="save-session-ended">{shareEndedLine(ended, 'What is on the field stays as it is. ')}</PanelStatus>
+        <PanelStatus data-testid="save-session-ended">{shareEndedLine(ended, 'What is on the field stays as it is. ')}</PanelStatus>
       )}
       {current && whose ? (
         <>
@@ -736,7 +736,7 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
             {cannotSave ? '' : ' Save replaces the one copy for everyone; Save a copy makes a session of your own.'}
           </PanelStatus>
           {cannotSave && (
-            <PanelStatus tone="error" testId="save-session-cannot">
+            <PanelStatus tone="error" data-testid="save-session-cannot">
               {SERVER_SHARES_NONE}
             </PanelStatus>
           )}
@@ -768,7 +768,7 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
         </PanelFields>
       )}
       {error && (
-        <PanelStatus tone="error" testId="save-session-error">
+        <PanelStatus tone="error" data-testid="save-session-error">
           {error}
         </PanelStatus>
       )}

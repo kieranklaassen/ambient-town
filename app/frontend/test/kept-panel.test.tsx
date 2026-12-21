@@ -123,9 +123,11 @@ describe('the lines under the exported files', () => {
 
   it('say to sign in where nobody is, and are not there at all without a server', () => {
     const signedOut = render(<KeepingLines kept={kept({ state: 'signed-out' })} />)
+    // The slide is drawn by it, so it stands where the word does.
+    expect(button('export-keep-switch').getAttribute('aria-checked')).toBe('false')
+    expect(stands('export-keep-switch')).toBe('Off')
     expect(text('export-keeping-line')).toBe(KEEP_SIGNED_OUT)
     expect(button('export-keep-switch').disabled).toBe(true)
-    expect(stands('export-keep-switch')).toBe('Off')
     expect(undescribedControls(signedOut.container)).toEqual([])
     signedOut.unmount()
 

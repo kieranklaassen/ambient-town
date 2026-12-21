@@ -40,7 +40,7 @@ export default function SavedByOtherPanel({ sessions, who, name, when, error, an
         theirs; a copy keeps both, this one as a session of your own.
       </PanelStatus>
       {error && (
-        <PanelStatus tone="error" testId="session-newer-error">
+        <PanelStatus tone="error" data-testid="session-newer-error">
           {error}
         </PanelStatus>
       )}

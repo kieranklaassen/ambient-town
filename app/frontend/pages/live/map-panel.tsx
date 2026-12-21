@@ -145,7 +145,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
         <ul data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
         <PanelHeading aside={<span data-testid="map-count">{table.length}</span>}>Mapped</PanelHeading>
         {others.length === 0 ? (
-          <PanelStatus testId="map-empty">Nothing else is mapped yet. Every boxed control on the page can be.</PanelStatus>
+          <PanelStatus data-testid="map-empty">Nothing else is mapped yet. Every boxed control on the page can be.</PanelStatus>
         ) : (
           <ul data-testid="map-mapped">
             {others.map((mapping) => row(mapping.target, model.labelFor(mapping.target)))}

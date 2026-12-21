@@ -122,7 +122,7 @@ export default function InvitationRows({ invitations }: { invitations: Invitatio
       </PanelHeading>
       <InvitationField invitations={invitations} />
       <PanelStatus
-        testId="invitation-cost"
+        data-testid="invitation-cost"
         {...infoProps(
           'What an account costs',
           'An account keeps its pieces and their audio on this server’s disk, with no allowance of its own: one account can fill the disk, and removing that account is the remedy. The server’s API key stays yours alone: an invited account’s agent runs on a key of its own.',

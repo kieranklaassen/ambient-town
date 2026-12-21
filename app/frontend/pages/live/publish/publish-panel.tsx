@@ -163,7 +163,7 @@ function KindSwitch({ publish }: { publish: Publish }) {
 function Source({ publish }: { publish: Publish }) {
   if (publish.kind === 'playable') {
     return (
-      <PanelStatus testId="publish-source">
+      <PanelStatus data-testid="publish-source">
         The piece as it stands is published, not a recording: its strokes, sounds and scenes, with its recordings
         and audio files. Whoever opens it plays it live. Nothing is exported for it.
       </PanelStatus>
@@ -172,7 +172,7 @@ function Source({ publish }: { publish: Publish }) {
   return (
     <>
       {publish.kind === 'both' && (
-        <PanelStatus testId="publish-both">
+        <PanelStatus data-testid="publish-both">
           One piece is published that is both: the piece as it stands, with its recordings and audio files, for
           whoever opens it to play live, and the exported file beside it to listen to.
         </PanelStatus>
@@ -187,7 +187,7 @@ function ExportedFile({ publish }: { publish: Publish }) {
   const { file } = publish
   if (!file) {
     return publish.willEncode ? (
-      <PanelStatus testId="publish-source">
+      <PanelStatus data-testid="publish-source">
         The export is a WAV, and a published piece is an MP3. Publish writes the MP3 from it first: the same sound,
         its peaks kept a decibel under full scale as an exported MP3’s are.
       </PanelStatus>
@@ -225,7 +225,7 @@ function Address({ piece, publish }: { piece: PublishedPiece; publish: Pick<Publ
 
   return (
     <PanelStands>
-      <PanelStatus testId="publish-address">
+      <PanelStatus data-testid="publish-address">
         <span
           className="al-panel__address"
           {...infoProps(
@@ -276,7 +276,7 @@ function Published({ publish }: { publish: Publish }) {
     <PanelGroup>
       <PanelHeading>Your published pieces</PanelHeading>
       {error && (
-        <PanelStatus tone="error" testId="published-error">
+        <PanelStatus tone="error" data-testid="published-error">
           {error}
         </PanelStatus>
       )}
@@ -404,7 +404,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
     const site = publish.site
     return (
       <>
-        <PanelStatus testId="publish-unavailable">{publish.unavailable}</PanelStatus>
+        <PanelStatus data-testid="publish-unavailable">{publish.unavailable}</PanelStatus>
         {site && (
           <PanelWay
             href={publish.place}
@@ -455,16 +455,16 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
       <PanelGroup>
         <KindSwitch publish={publish} />
         <Source publish={publish} />
-        <PanelStatus testId="publish-as">
+        <PanelStatus data-testid="publish-as">
           {nameless ? NO_NAME : publish.name === null ? anyone : `${anyone} It is shown as by ${publish.name}.`}
         </PanelStatus>
         {limits && used && (
-          <PanelStatus testId="publish-room">
+          <PanelStatus data-testid="publish-room">
             {used.pieces} of {limits.pieces} pieces · {megabytes(used.bytes)} of {megabytes(limits.bytes)}
           </PanelStatus>
         )}
         {publish.listError && (
-          <PanelStatus tone="error" testId="publish-list-error">
+          <PanelStatus tone="error" data-testid="publish-list-error">
             {publish.listError}
           </PanelStatus>
         )}
@@ -479,7 +479,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
         >
           Publish
         </PanelAction>
-        {held?.note && <PanelStatus testId="publish-piece-note">{held.note}</PanelStatus>}
+        {held?.note && <PanelStatus data-testid="publish-piece-note">{held.note}</PanelStatus>}
       </PanelFoot>
 
       <span role="status" className="al-panel__stage" data-testid="publish-stage">
@@ -494,7 +494,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
 
       {stage.kind === 'clipped' && (
         <PanelStands>
-          <PanelStatus testId="publish-clipped">
+          <PanelStatus data-testid="publish-clipped">
             {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master lower, or
             publish it as it is.
           </PanelStatus>
@@ -516,7 +516,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, encodeProg
 
       {stage.kind === 'done' && <Address piece={stage.piece} publish={publish} />}
       {stage.kind === 'failed' && (
-        <PanelStatus tone="error" testId="publish-error">
+        <PanelStatus tone="error" data-testid="publish-error">
           {stage.error}
         </PanelStatus>
       )}

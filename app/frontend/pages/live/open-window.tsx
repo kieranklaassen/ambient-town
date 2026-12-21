@@ -174,7 +174,7 @@ export default function OpenWindowCell({
       <PanelGroup data-testid="open-window-moments">
         <PanelHeading>What stood out</PanelHeading>
         {count === 0 ? (
-          <PanelStatus testId="open-window-empty">{listening ? 'Nothing has stood out yet' : 'No moments'}</PanelStatus>
+          <PanelStatus data-testid="open-window-empty">{listening ? 'Nothing has stood out yet' : 'No moments'}</PanelStatus>
         ) : (
           <PanelList long>
             {moments.map((moment) => (
@@ -241,7 +241,7 @@ export default function OpenWindowCell({
           </PanelAction>
         </PanelActionRow>
       </PanelGroup>
-      <PanelStatus testId="open-window-words">
+      <PanelStatus data-testid="open-window-words">
         Nothing leaves this computer. A tab in the background may be put to sleep; the Mac app suits long listening best.
       </PanelStatus>
     </HeaderPanel>

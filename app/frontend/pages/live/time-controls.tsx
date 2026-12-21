@@ -399,7 +399,7 @@ export function timeNote(cellsAt?: TimeCellsPlace): string {
 export function TimeRows({ time }: { time: PieceTimeControls }) {
   const byTempo = time.by === 'bpm'
   const note = (
-    <PanelStatus testId="time-note">
+    <PanelStatus data-testid="time-note">
       {byTempo ? (
         timeNote(time.cellsAt)
       ) : (
