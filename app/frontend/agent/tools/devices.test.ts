@@ -1647,7 +1647,7 @@ describe('open_device_window', () => {
   it('says the app\'s own devices have no window, naming the device as the lists do', async () => {
     const { host } = await audioHost()
     const noWindow = (deviceId: string) =>
-      `"${deviceId}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`
+      `"${deviceId}" has no window of its own: its knobs are on its panel in the bottom bar. Only hosted plug-ins (desktop app) have one.`
     expect(await refused(host, 'open_device_window', { channel: 'instrument' })).toBe(noWindow('sine'))
     await ok(host, 'set_instrument', { deviceId: 'string-machine' })
     expect(await refused(host, 'open_device_window', { channel: 'instrument' })).toBe(noWindow('string-machine'))

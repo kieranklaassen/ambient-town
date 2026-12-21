@@ -441,7 +441,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_preset',
     title: 'Load a preset',
     description:
-      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The device strip switches to that channel to show it. Saved with the arrangement, and one undo step.',
+      'Loads an instrument preset: its instrument with its settings goes under the keys and its effects replace the ones on the Keys channel ("instrument"). A click on a row of the Presets list. The bottom bar switches to that channel to show it. Saved with the arrangement, and one undo step.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,

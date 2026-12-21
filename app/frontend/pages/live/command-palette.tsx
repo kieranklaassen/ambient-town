@@ -60,14 +60,14 @@ function Found({ text, query }: { text: string; query: string }) {
 
 /**
  * What a place was found by where neither its name nor its place holds a word that was typed: the clause of its note that
- * does. What a note says in brackets is for the agent, and is left out.
+ * does. What a note says in brackets is for the agent and is left out, and so is a clause that names one of its tools.
  */
 export function noteFound(place: PalettePlace, query: string): string | null {
   const said = `${place.action} ${place.where}`
   const missing = wordsTyped(query).filter((word) => !foundIn(said, word).some(({ letters }) => letters > 0))
   if (missing.length === 0 || !place.note) return null
   const clauses = place.note.replace(/ ?\([^)]*\)/g, '').split(/[.;:](?:\s+|$)/)
-  return clauses.find((clause) => foundIn(clause, missing.join(' ')).some(({ letters }) => letters > 0)) ?? null
+  return clauses.find((clause) => !/\w_\w/.test(clause) && foundIn(clause, missing.join(' ')).some(({ letters }) => letters > 0)) ?? null
 }
 
 /** The keys that walk the list while the typing stays in the field. */

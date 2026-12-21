@@ -352,7 +352,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_channel',
     title: 'Read a channel',
     description:
-      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. An instrument or effect marked unavailable is not here (a plug-in this machine cannot load, or one this build does not have, saved by a newer build): note says what it does meanwhile, params are the settings the piece keeps for it, and it stays in the piece, so leave it unless asked. presetNotInThisBuild names a preset the effect lacks in this build: the effect is on its own defaults and the piece keeps the name. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
+      'What is on a channel of the bottom bar: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. An instrument or effect marked unavailable is not here (a plug-in this machine cannot load, or one this build does not have, saved by a newer build): note says what it does meanwhile, params are the settings the piece keeps for it, and it stays in the piece, so leave it unless asked. presetNotInThisBuild names a preset the effect lacks in this build: the effect is on its own defaults and the piece keeps the name. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
     area: 'devices',
     input: object(CHANNEL_ARGUMENTS, ['channel']),
     readOnly: true,
@@ -364,7 +364,7 @@ export const deviceTools: AgentTool[] = [
     name: 'show_channel',
     title: 'Show a channel',
     description:
-      'Brings a channel up in the device strip so the person sees its devices (the bottom bar opens if it was folded and goes from the Mix into that chain if the mix was showing, with the mixer strip of that channel on its side at the left and Mix above it as the way back): the channels the person sees as Keys ("instrument"), Sound ("sound"), Mic ("input") and Master. Each is drawn left to right as a signal chain: its source, each step, then Out. For "sound" with a soundId the strip shows that sound (by selecting one of its strokes, or making it the brush when it has none).',
+      'Brings a channel up in the bottom bar so the person sees its devices (the bar opens if it was folded and goes from the Mix into that chain if the mix was showing, with the mixer strip of that channel on its side at the left and Mix above it as the way back): the channels the person sees as Keys ("instrument"), Sound ("sound"), Mic ("input") and Master. Each is drawn left to right as a signal chain: its source, each step, then Out. For "sound" with a soundId the strip shows that sound (by selecting one of its strokes, or making it the brush when it has none).',
     area: 'devices',
     input: object({ channel: CHANNEL, soundId: CHANNEL_ARGUMENTS.soundId }, ['channel']),
     run: async (args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number }, host) => {
@@ -972,7 +972,7 @@ export const deviceTools: AgentTool[] = [
         device = effectAt((await resolveChannel(host, args)).target, args.index)
       }
       if (!isEditorDevice(device)) {
-        fail(`"${device.id}" has no window of its own: its knobs are on its panel in the device strip. Only hosted plug-ins (desktop app) have one.`)
+        fail(`"${device.id}" has no window of its own: its knobs are on its panel in the bottom bar. Only hosted plug-ins (desktop app) have one.`)
       }
       if (args.open === false) await device.closeEditor()
       else await device.openEditor()
