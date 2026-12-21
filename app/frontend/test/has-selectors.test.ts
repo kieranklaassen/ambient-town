@@ -1,9 +1,18 @@
+// What a selector may ask of the browser: two ways to write one that cost a frame, and nobody sees which.
+//
 // What a `:has()` may be asked of.
 //
 // The browser looks again at every element a `:has()` is asked of whenever a box is added to it or taken from
 // it, however deep, and then at everything under it that any rule with a `:has()` in it could reach: every span
 // and every drawing of the page. Asked of the shell, or of any of its parts whatever they are, that was some
 // 22 ms for each box added anywhere. So a `:has()` is asked of a part by its own name, a strip or a line or a bar.
+//
+// What a selector may end in.
+//
+// The browser keeps the rules by the name their selectors end in, and asks of an element only those kept under a
+// name it has. A selector that ends in `:is(.a, .b)` is kept under none, so it is asked of every element there is:
+// with a hundred and fifty of them, matching took nearly twice as long while a piece played. So the names are
+// written out, `.x .a, .x .b`. (One with `:focus` or `:focus-visible` at its end is kept under that.)
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -69,5 +78,47 @@ describe('a :has() in the sheet', () => {
     expect(asked(app).filter((part) => !/^[.[\w&:]/.test(part) || /^(\*|main|body|html|:root|div|section)?(:|$)/.test(part))).toEqual([])
     expect(asked(app).filter((part) => part.includes('.workstation-shell') || part.includes('.workstation-region'))).toEqual([])
     expect(asked(app).filter((part) => part.includes('.al-bottom') || part.includes('.lm-pane') || part.includes('.lm-field'))).toEqual([])
+  })
+})
+
+/** The selectors of a sheet, one by one: a comma inside brackets parts nothing. */
+function selectors(css: string): string[] {
+  return [...css.matchAll(/([^{};]+)\{/g)]
+    .map(([, head]) => head.trim())
+    .filter((head) => !head.startsWith('@'))
+    .flatMap((head) => {
+      const each: string[] = []
+      let depth = 0
+      let from = 0
+      for (let at = 0; at <= head.length; at += 1) {
+        if ('(['.includes(head[at] ?? ' ')) depth += 1
+        if (')]'.includes(head[at] ?? ' ')) depth -= 1
+        if (at === head.length || (head[at] === ',' && depth === 0)) {
+          each.push(head.slice(from, at).trim())
+          from = at + 1
+        }
+      }
+      return each
+    })
+}
+
+/** Those that end in a choice of names, with no name of their own beside it. */
+const endsInAChoice = (css: string) =>
+  selectors(css).filter((selector) => {
+    const last = partBefore(selector, selector.length).part
+    let own = last
+    while (/\([^()]*\)/.test(own)) own = own.replace(/\([^()]*\)/g, '')
+    return /:(is|where)\([^)]*[.\w][^)]*,/.test(last) && !/[.#[]|^\w|:focus/.test(own)
+  })
+
+describe('a selector of the look', () => {
+  it('is found where it ends in a choice', () => {
+    expect(
+      endsInAChoice('.a :is(.b, .c) {} .a :is(.b, .c):hover {} .a :is(.b, .c) .d {} .a .b:is(:hover, .c) {} .a :is(.b, .c):focus {} .a > :is(.b, .c).d {} .a :where(.b) {} @media (width < 9px) { .a, .d > :is(p, i)::before {} }'),
+    ).toEqual(['.a :is(.b, .c)', '.a :is(.b, .c):hover', '.d > :is(p, i)::before'])
+  })
+
+  it.each([...look.map((name) => `look/${name}`), 'tokens.css'])('ends in a name in %s', (name) => {
+    expect(endsInAChoice(sheet(`../pro/${name}`))).toEqual([])
   })
 })

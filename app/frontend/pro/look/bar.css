@@ -117,7 +117,8 @@
   background: var(--al-tab-hue, var(--pro-muted));
 }
 
-.workstation-shell.sg-grid .al-bar-tab :is(.lm-meter__hold, .lm-meter__clip) {
+.workstation-shell.sg-grid .al-bar-tab .lm-meter__hold,
+.workstation-shell.sg-grid .al-bar-tab .lm-meter__clip {
   display: none;
 }
 
@@ -130,7 +131,8 @@
   padding-inline-start: 12px;
 }
 
-.workstation-shell.sg-grid .al-bar-tabs__end > :is(.al-cell, .al-bar-tabs__soloed) {
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-cell,
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__soloed {
   flex: none;
   gap: 6px;
   block-size: var(--pro-row);
@@ -275,7 +277,8 @@
   The room is measured by name, since what a strip leaves out goes by the
   height of the bar's view: `al-strips`, here and beside a chain.
 */
-.workstation-shell.sg-grid :is(.al-mix, .al-chain-side) {
+.workstation-shell.sg-grid .al-mix,
+.workstation-shell.sg-grid .al-chain-side {
   display: flex;
   box-sizing: border-box;
   min-inline-size: 0;
@@ -285,7 +288,8 @@
 }
 
 /* Clear of the line under the tab that is open, which may have the first strip's colour. A low bar has no pixel to spare for it. */
-.workstation-shell.sg-grid .al-bar-view:not([data-low]) > :is(.al-mix, .al-chain-side) {
+.workstation-shell.sg-grid .al-bar-view:not([data-low]) > .al-mix,
+.workstation-shell.sg-grid .al-bar-view:not([data-low]) > .al-chain-side {
   padding-block-start: 4px;
 }
 
@@ -484,7 +488,8 @@
   fader has the rest of the strip. The Master has neither: its average level
   stands there, and its limiter with what it takes off.
 */
-.workstation-shell.sg-grid :is(.al-strip__balance, .al-strip__readings) {
+.workstation-shell.sg-grid .al-strip__balance,
+.workstation-shell.sg-grid .al-strip__readings {
   display: grid;
   align-items: center;
   block-size: calc(2 * var(--al-strip-row) + 4px);
@@ -511,7 +516,8 @@
   column-gap: 4px;
 }
 
-.workstation-shell.sg-grid :is(.al-strip__limit, .al-strip__readings > .al-strip__reading) {
+.workstation-shell.sg-grid .al-strip__limit,
+.workstation-shell.sg-grid .al-strip__readings > .al-strip__reading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -561,7 +567,8 @@
   `--scale-bottom`, which the fader says), but for the dB it can add: the
   meter ends at 0, where a channel is full.
 */
-.workstation-shell.sg-grid :is(.al-strip__meter, .al-strip__gr) {
+.workstation-shell.sg-grid .al-strip__meter,
+.workstation-shell.sg-grid .al-strip__gr {
   box-sizing: border-box;
   block-size: calc(100% - var(--scale-top) - var(--scale-bottom) - (100% - var(--scale-top) - var(--scale-bottom)) * var(--al-fader-over));
   margin-block: auto var(--scale-bottom);
@@ -808,7 +815,8 @@
   color: var(--pro-on-accent);
 }
 
-.workstation-shell.sg-grid :is(.al-strip--selected, .al-strip--drop)::after {
+.workstation-shell.sg-grid .al-strip--selected::after,
+.workstation-shell.sg-grid .al-strip--drop::after {
   position: absolute;
   inset: 3px 0 0;
   z-index: 1;
@@ -836,7 +844,8 @@
     display: none;
   }
 
-  .workstation-shell.sg-grid :is(.al-strip__balance, .al-strip__readings) {
+  .workstation-shell.sg-grid .al-strip__balance,
+  .workstation-shell.sg-grid .al-strip__readings {
     block-size: var(--al-strip-row);
   }
 
@@ -889,7 +898,8 @@
     align-content: space-between;
   }
 
-  .workstation-shell.sg-grid :is(.al-strip__balance, .al-strip__foot) {
+  .workstation-shell.sg-grid .al-strip__balance,
+  .workstation-shell.sg-grid .al-strip__foot {
     display: contents;
   }
 
@@ -899,12 +909,14 @@
     display: none;
   }
 
-  .workstation-shell.sg-grid .al-strip :is(.al-strip__switches, .al-strip__readings) {
+  .workstation-shell.sg-grid .al-strip .al-strip__switches,
+  .workstation-shell.sg-grid .al-strip .al-strip__readings {
     grid-area: switches;
     padding-inline: var(--al-strip-pad) 2px;
   }
 
-  .workstation-shell.sg-grid .al-strip--side :is(.al-strip__switches, .al-strip__readings) {
+  .workstation-shell.sg-grid .al-strip--side .al-strip__switches,
+  .workstation-shell.sg-grid .al-strip--side .al-strip__readings {
     grid-column: 1 / -1;
     padding-inline-end: var(--al-strip-pad);
   }
@@ -1025,11 +1037,13 @@
   opacity: 0.4;
 }
 
-.workstation-shell.sg-grid .al-strip[data-quiet] :is(.al-strip__meters, .al-strip__note > svg:first-child) {
+.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__meters,
+.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__note > svg:first-child {
   opacity: 0.5;
 }
 
-.workstation-shell.sg-grid .al-strip[data-quiet] :is(.al-strip__pan, .al-strip__fader) {
+.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__pan,
+.workstation-shell.sg-grid .al-strip[data-quiet] .al-strip__fader {
   --al-accent-fill: var(--pro-muted);
   --pro-text: var(--pro-muted);
 }
@@ -1237,74 +1251,68 @@
 
 /* ---- What a chain holds, in words: a hint, a note, a figure ---- */
 
-.workstation-shell.sg-grid :is(
-    .al-input-level__peak,
-    .al-input-level__scale,
-    .al-input__alert,
-    .al-input__route,
-    .al-input__readings,
-    .al-chords__key,
-    .al-chords__legend,
-    .al-chord-card__place,
-    .al-chord-card__state,
-    .al-chord-card__sounding,
-    .al-chord-card__notes,
-    .al-chord__numeral,
-    .al-recway__says,
-    .al-recway__others,
-    .al-recway__state,
-    .al-way__foot,
-    .al-way__read,
-    .al-way__hold-says,
-    .al-way__half,
-    .al-way__step > i,
-    .al-way__ends,
-    .al-soundpick__what,
-    .al-soundpick__foot,
-    .al-soundpick__also,
-    .lm-list-row__line,
-    .lm-list-row__mark,
-    .lm-block-head__state,
-    .lm-block-well__caption,
-    .lm-group__note
-  ) {
+.workstation-shell.sg-grid .al-input-level__peak,
+.workstation-shell.sg-grid .al-input-level__scale,
+.workstation-shell.sg-grid .al-input__alert,
+.workstation-shell.sg-grid .al-input__route,
+.workstation-shell.sg-grid .al-input__readings,
+.workstation-shell.sg-grid .al-chords__key,
+.workstation-shell.sg-grid .al-chords__legend,
+.workstation-shell.sg-grid .al-chord-card__place,
+.workstation-shell.sg-grid .al-chord-card__state,
+.workstation-shell.sg-grid .al-chord-card__sounding,
+.workstation-shell.sg-grid .al-chord-card__notes,
+.workstation-shell.sg-grid .al-chord__numeral,
+.workstation-shell.sg-grid .al-recway__says,
+.workstation-shell.sg-grid .al-recway__others,
+.workstation-shell.sg-grid .al-recway__state,
+.workstation-shell.sg-grid .al-way__foot,
+.workstation-shell.sg-grid .al-way__read,
+.workstation-shell.sg-grid .al-way__hold-says,
+.workstation-shell.sg-grid .al-way__half,
+.workstation-shell.sg-grid .al-way__step > i,
+.workstation-shell.sg-grid .al-way__ends,
+.workstation-shell.sg-grid .al-soundpick__what,
+.workstation-shell.sg-grid .al-soundpick__foot,
+.workstation-shell.sg-grid .al-soundpick__also,
+.workstation-shell.sg-grid .lm-list-row__line,
+.workstation-shell.sg-grid .lm-list-row__mark,
+.workstation-shell.sg-grid .lm-block-head__state,
+.workstation-shell.sg-grid .lm-block-well__caption,
+.workstation-shell.sg-grid .lm-group__note {
   font-size: var(--pro-hint-size);
 }
 
-.workstation-shell.sg-grid :is(
-    .al-input__takes,
-    .al-chords__aim-name,
-    .al-ways__part-name,
-    .al-ways__row,
-    .al-way__now,
-    .al-way__number,
-    .al-way__word,
-    .al-way__words,
-    .al-way__half-name,
-    .al-way__keeps-name,
-    .al-field.al-way__figure,
-    .al-field.al-way__text,
-    .lm-dropdown.al-way__range
-  ) {
+.workstation-shell.sg-grid .al-input__takes,
+.workstation-shell.sg-grid .al-chords__aim-name,
+.workstation-shell.sg-grid .al-ways__part-name,
+.workstation-shell.sg-grid .al-ways__row,
+.workstation-shell.sg-grid .al-way__now,
+.workstation-shell.sg-grid .al-way__number,
+.workstation-shell.sg-grid .al-way__word,
+.workstation-shell.sg-grid .al-way__words,
+.workstation-shell.sg-grid .al-way__half-name,
+.workstation-shell.sg-grid .al-way__keeps-name,
+.workstation-shell.sg-grid .al-field.al-way__figure,
+.workstation-shell.sg-grid .al-field.al-way__text,
+.workstation-shell.sg-grid .lm-dropdown.al-way__range {
   font-size: var(--pro-label-size);
 }
 
-.workstation-shell.sg-grid :is(.al-chain, .al-inputs) :is(
-    .lm-block-row__hint,
-    .lm-group__note,
-    .al-input-level__peak,
-    .al-input-level__scale,
-    .al-input__alert:not([data-tone='danger']),
-    .al-input__readings dt,
-    .al-recway__says,
-    .al-ways__part-name,
-    .al-way__foot-name,
-    .al-way__hold-says,
-    .al-way__half,
-    .al-way__ends,
-    .al-way__keeps-name,
-    .lm-block-well__caption
-  ) {
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .lm-block-row__hint,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .lm-group__note,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-input-level__peak,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-input-level__scale,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-input__alert:not([data-tone='danger']),
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-input__readings dt,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-recway__says,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-ways__part-name,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__foot-name,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__hold-says,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__half,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__ends,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .al-way__keeps-name,
+.workstation-shell.sg-grid :is(.al-chain, .al-inputs) .lm-block-well__caption {
   color: var(--pro-muted);
 }
 
@@ -1314,7 +1322,8 @@
 
 /* ---- Play ---- */
 
-.workstation-shell.sg-grid :is(.al-play, .al-randomize) {
+.workstation-shell.sg-grid .al-play,
+.workstation-shell.sg-grid .al-randomize {
   gap: 14px;
   padding: 2px 12px 10px;
 }
@@ -1364,7 +1373,8 @@
 /* ---- The sounds to pick from ---- */
 
 /* As in the Mix, a card's sign wears its channel's own colour, and so does the ring round it. */
-.workstation-shell.sg-grid .al-soundpick__card :is(.al-soundpick__kind, .al-soundpick__kind > svg) {
+.workstation-shell.sg-grid .al-soundpick__card .al-soundpick__kind,
+.workstation-shell.sg-grid .al-soundpick__card .al-soundpick__kind > svg {
   color: color-mix(in srgb, var(--al-sound-hue), var(--pro-text) var(--al-ink-share, 0%));
 }
 
@@ -1559,21 +1569,25 @@
 /* ---- A list in a block that is lower than the list is long ---- */
 
 /* It scrolls with no bar drawn, and fades at the end that has more (`useListFade`): by a quarter of its height at the most, so what a low bar shows of it is read. */
-.workstation-shell.sg-grid :is(.al-input__groups, .al-recway__list)[data-cut] {
+.workstation-shell.sg-grid .al-input__groups[data-cut],
+.workstation-shell.sg-grid .al-recway__list[data-cut] {
   --al-fade: min(20px, 25%);
 
   scroll-padding-block: var(--al-fade);
 }
 
-.workstation-shell.sg-grid :is(.al-input__groups, .al-recway__list)[data-cut='end'] {
+.workstation-shell.sg-grid .al-input__groups[data-cut='end'],
+.workstation-shell.sg-grid .al-recway__list[data-cut='end'] {
   mask-image: linear-gradient(to bottom, black calc(100% - var(--al-fade)), transparent);
 }
 
-.workstation-shell.sg-grid :is(.al-input__groups, .al-recway__list)[data-cut='start'] {
+.workstation-shell.sg-grid .al-input__groups[data-cut='start'],
+.workstation-shell.sg-grid .al-recway__list[data-cut='start'] {
   mask-image: linear-gradient(to bottom, transparent, black var(--al-fade));
 }
 
-.workstation-shell.sg-grid :is(.al-input__groups, .al-recway__list)[data-cut='both'] {
+.workstation-shell.sg-grid .al-input__groups[data-cut='both'],
+.workstation-shell.sg-grid .al-recway__list[data-cut='both'] {
   mask-image: linear-gradient(to bottom, transparent, black var(--al-fade), black calc(100% - var(--al-fade)), transparent);
 }
 
@@ -1588,7 +1602,8 @@
   padding-inline: 12px;
 }
 
-.workstation-shell.sg-grid :is(.al-input__groups::before, .al-input__groups::after) {
+.workstation-shell.sg-grid .al-input__groups::before,
+.workstation-shell.sg-grid .al-input__groups::after {
   border-color: var(--pro-line);
 }
 
@@ -1656,7 +1671,8 @@
     padding-block: 0 6px;
   }
 
-  .workstation-shell.sg-grid :is(.al-input__source > .lm-hint, .al-input__readings) {
+  .workstation-shell.sg-grid .al-input__source > .lm-hint,
+  .workstation-shell.sg-grid .al-input__readings {
     display: none;
   }
 
@@ -1863,7 +1879,8 @@
   min-inline-size: 60px;
 }
 
-.workstation-shell.sg-grid .al-chain :is(.al-add__cell, .al-add__chain) {
+.workstation-shell.sg-grid .al-chain .al-add__cell,
+.workstation-shell.sg-grid .al-chain .al-add__chain {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1903,14 +1920,17 @@
   flex-basis: 40px;
 }
 
-.workstation-shell.sg-grid .al-chain :is(.al-add__cell, .al-add__chain):hover:not(:disabled) {
+.workstation-shell.sg-grid .al-chain .al-add__cell:hover:not(:disabled),
+.workstation-shell.sg-grid .al-chain .al-add__chain:hover:not(:disabled) {
   border-color: var(--pro-edge);
   background: var(--pro-quiet-over);
   color: var(--pro-text);
 }
 
 /* Lit while its list is open, and while an effect dragged from the browser is over it: too large to be filled with the accent, so its frame is drawn in it, over a tint. */
-.workstation-shell.sg-grid .al-chain :is(.al-add[data-open] .al-add__cell, .al-add[data-receiving] .al-add__cell, .al-add__chain[aria-expanded='true']) {
+.workstation-shell.sg-grid .al-chain .al-add[data-open] .al-add__cell,
+.workstation-shell.sg-grid .al-chain .al-add[data-receiving] .al-add__cell,
+.workstation-shell.sg-grid .al-chain .al-add__chain[aria-expanded='true'] {
   border-color: var(--pro-accent);
   background: var(--pro-accent-soft);
   color: var(--al-on-soft);
@@ -1921,7 +1941,8 @@
   border-style: dashed;
 }
 
-.workstation-shell.sg-grid .al-chain :is(.al-add__cell, .al-add__chain):disabled {
+.workstation-shell.sg-grid .al-chain .al-add__cell:disabled,
+.workstation-shell.sg-grid .al-chain .al-add__chain:disabled {
   color: var(--pro-off);
   cursor: default;
 }
@@ -2041,7 +2062,8 @@
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid .al-channel-panel > :is(.al-channel-panel__row, .al-pick__action) {
+.workstation-shell.sg-grid .al-channel-panel > .al-channel-panel__row,
+.workstation-shell.sg-grid .al-channel-panel > .al-pick__action {
   flex: 0 0 28px;
   gap: 8px;
   block-size: 28px;
@@ -2058,7 +2080,8 @@
   text-align: start;
 }
 
-.workstation-shell.sg-grid .al-channel-panel > :is(.al-channel-panel__row, .al-pick__action):is(:hover, :focus) {
+.workstation-shell.sg-grid .al-channel-panel > .al-channel-panel__row:is(:hover, :focus),
+.workstation-shell.sg-grid .al-channel-panel > .al-pick__action:is(:hover, :focus) {
   background: var(--pro-raised);
 }
 
@@ -2072,7 +2095,8 @@
   name. Either gives way to the other before it leaves the panel, and the
   sound keeps enough of its name to be told from the other row.
 */
-.workstation-shell.sg-grid :is(.al-channel-panel__sound, .al-channel-panel__chain) {
+.workstation-shell.sg-grid .al-channel-panel__sound,
+.workstation-shell.sg-grid .al-channel-panel__chain {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2140,7 +2164,8 @@
   inline-size: 188px;
 }
 
-.workstation-shell.sg-grid .al-chain .al-inst > :is(div, p) {
+.workstation-shell.sg-grid .al-chain .al-inst > div,
+.workstation-shell.sg-grid .al-chain .al-inst > p {
   align-items: center;
   block-size: 24px;
   border: 0;
@@ -2206,7 +2231,11 @@
   push each other out.
 */
 @media (pointer: coarse) {
-  .workstation-shell.sg-grid .al-bar-view:not([data-low]) :is(.al-play, .al-randomize, .al-ways, .al-chords, .al-notes) {
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-play,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-randomize,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-ways,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-chords,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-notes {
     --al-part: 32px;
   }
 
@@ -2257,7 +2286,9 @@
       --al-strip-row: 28px;
     }
 
-    .workstation-shell.sg-grid .al-strip :is(.al-strip__foot, .al-strip__foot > .al-cell, .al-strip__tools > .al-cell) {
+    .workstation-shell.sg-grid .al-strip .al-strip__foot,
+    .workstation-shell.sg-grid .al-strip .al-strip__foot > .al-cell,
+    .workstation-shell.sg-grid .al-strip .al-strip__tools > .al-cell {
       block-size: 32px;
     }
   }

@@ -157,7 +157,8 @@
 
 /* ---- Type ---- */
 
-.workstation-shell.sg-grid :is(.text-\[9px\], .text-\[10px\]) {
+.workstation-shell.sg-grid .text-\[9px\],
+.workstation-shell.sg-grid .text-\[10px\] {
   font-size: var(--pro-hint-size);
 }
 
@@ -175,11 +176,14 @@
 }
 
 /* What is meant to be read is muted at the least. The ink of what is off (`--pro-off`) is for a control that cannot be used, and for nothing else. */
-.workstation-shell.sg-grid :is(.text-al-dim, .text-al-muted, .lm-block-head__state):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+.workstation-shell.sg-grid .text-al-dim:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .text-al-muted:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-block-head__state:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   color: var(--pro-muted);
 }
 
-.workstation-shell.sg-grid :is(.text-al-accent, .lm-block-head__state[data-on]):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+.workstation-shell.sg-grid .text-al-accent:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-block-head__state[data-on]:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   color: var(--pro-accent);
 }
 
@@ -263,7 +267,8 @@
   box-shadow: none;
 }
 
-.workstation-shell.sg-grid :is([role='tab'].al-cell, .al-tab) {
+.workstation-shell.sg-grid [role='tab'].al-cell,
+.workstation-shell.sg-grid .al-tab {
   border-radius: 0;
   color: var(--pro-muted);
   font-size: var(--pro-text-size);
@@ -271,13 +276,18 @@
   text-transform: none;
 }
 
-.workstation-shell.sg-grid :is([role='tab'].al-cell, .al-tab):hover:not(:disabled) {
+.workstation-shell.sg-grid [role='tab'].al-cell:hover:not(:disabled),
+.workstation-shell.sg-grid .al-tab:hover:not(:disabled) {
   background: transparent;
   color: var(--pro-text);
 }
 
-.workstation-shell.sg-grid :is([role='tab'].al-cell--on, .al-tab--on, .al-here--head),
-.workstation-shell.sg-grid :is([role='tab'].al-cell--on, .al-tab--on, .al-here--head):is(:hover, :active):not(:disabled) {
+.workstation-shell.sg-grid [role='tab'].al-cell--on,
+.workstation-shell.sg-grid .al-tab--on,
+.workstation-shell.sg-grid .al-here--head,
+.workstation-shell.sg-grid [role='tab'].al-cell--on:is(:hover, :active):not(:disabled),
+.workstation-shell.sg-grid .al-tab--on:is(:hover, :active):not(:disabled),
+.workstation-shell.sg-grid .al-here--head:is(:hover, :active):not(:disabled) {
   background: transparent;
   color: var(--pro-text);
   font-weight: 500;
@@ -289,8 +299,10 @@
   box-shadow: inset 0 0 0 1px var(--pro-accent);
 }
 
-.workstation-shell.sg-grid :is(.al-record--on, .al-cell--armed),
-.workstation-shell.sg-grid :is(.al-record--on, .al-cell--armed):hover:not(:disabled) {
+.workstation-shell.sg-grid .al-record--on,
+.workstation-shell.sg-grid .al-cell--armed,
+.workstation-shell.sg-grid .al-record--on:hover:not(:disabled),
+.workstation-shell.sg-grid .al-cell--armed:hover:not(:disabled) {
   background: var(--pro-record);
   color: var(--pro-on-record);
 }
@@ -352,7 +364,9 @@
 
 /* ---- A heading over rows: written as a sentence is, a step quieter than what it stands over ---- */
 
-.workstation-shell.sg-grid :is([data-pinned-head], [data-pinned-head] button, .al-browser h3) {
+.workstation-shell.sg-grid [data-pinned-head],
+.workstation-shell.sg-grid [data-pinned-head] button,
+.workstation-shell.sg-grid .al-browser h3 {
   background: var(--pro-panel);
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
@@ -364,7 +378,12 @@
 /* ---- The kit's parts, one row high ---- */
 
 /* What of them cannot be used is off in its words, its sign and its count, whole and not faded; a value that is chosen all the same is lifted. */
-.workstation-shell.sg-grid :is(.lm-button, .lm-choice__option, .lm-dropdown, .lm-plain-action, .lm-tick, .lm-named-chip):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
+.workstation-shell.sg-grid .lm-button:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled,
+.workstation-shell.sg-grid .lm-choice__option:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled,
+.workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled,
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled,
+.workstation-shell.sg-grid .lm-tick:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled,
+.workstation-shell.sg-grid .lm-named-chip:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):disabled {
   color: var(--pro-off);
   opacity: 1;
 }
@@ -398,7 +417,8 @@
   color: var(--pro-on-accent);
 }
 
-.workstation-shell.sg-grid :is(.lm-choice, .lm-joined):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+.workstation-shell.sg-grid .lm-choice:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-joined:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   border-color: var(--pro-edge);
   border-radius: var(--pro-radius);
 }
@@ -469,7 +489,8 @@
   font-size: var(--pro-text-size);
 }
 
-.workstation-shell.sg-grid :is(.lm-dropdown, .lm-plain-action):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
+.workstation-shell.sg-grid .lm-dropdown:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled),
+.workstation-shell.sg-grid .lm-plain-action:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)):hover:not(:disabled) {
   border-color: var(--pro-muted);
 }
 
@@ -533,19 +554,28 @@
   font-size: var(--pro-text-size);
 }
 
-.workstation-shell.sg-grid :is(.lm-bar-group__name, .lm-group__name, .lm-block-row__name, .lm-block-head__title):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+.workstation-shell.sg-grid .lm-bar-group__name:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-group__name:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-block-row__name:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-block-head__title:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
   letter-spacing: 0;
   text-transform: none;
 }
 
-.workstation-shell.sg-grid :is(.lm-tally, .lm-named-chip__count, .lm-hint, .lm-says, .lm-place__note, .lm-choice-list__line):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+.workstation-shell.sg-grid .lm-tally:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-named-chip__count:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-hint:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-says:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-place__note:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-choice-list__line:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   color: var(--pro-muted);
   font-size: var(--pro-hint-size);
 }
 
-.workstation-shell.sg-grid :is(.lm-choice-list__name, .lm-place__name):where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
+.workstation-shell.sg-grid .lm-choice-list__name:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)),
+.workstation-shell.sg-grid .lm-place__name:where(:not(:is(.al-deck, .al-stage, .al-hand, .lm-plate) *)) {
   font-size: var(--pro-text-size);
 }
 

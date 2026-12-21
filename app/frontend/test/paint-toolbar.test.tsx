@@ -273,7 +273,7 @@ describe('PaintToolbar, the tool cells', () => {
       wide.mockRestore()
     }
     // And what is on is no heavier than what is off, so no word of it is wider.
-    expect(css).toMatch(/:is\(\.al-toolbar, \.al-strokebar\) \{\s*--al-on-weight: 400;/)
+    expect(css).toMatch(/ \.al-toolbar,\s+\S+ \.al-strokebar \{\s*--al-on-weight: 400;/)
   })
 
   it('say the one in hand in a word beside them, for a screen that is touched', () => {
@@ -747,7 +747,7 @@ describe('PaintToolbar selection', () => {
     expect(count.previousElementSibling?.className).toBe('al-in-hand__name')
     expect(count.previousElementSibling?.textContent).toBe('Organ drone C')
     const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/tools.css'), 'utf8')
-    expect(css).toMatch(/\.al-in-hand__name, \.al-in-hand__none\) \{[^}]*text-overflow: ellipsis/)
+    expect(css).toMatch(/\.al-in-hand__name,\s+[^{,]*\.al-in-hand__none \{[^}]*text-overflow: ellipsis/)
     expect(css).toMatch(/\.al-in-hand > \* \{[^}]*flex: none/)
     expect(name.textContent).toBe('Organ drone C+3 and 3 more')
     expect(name.title).toBe('Organ drone C, picked last, and 3 more: 4 strokes are selected')

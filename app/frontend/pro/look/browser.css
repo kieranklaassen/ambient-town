@@ -76,7 +76,9 @@
   with a ring in a darker shade of it, or a lighter one where the ground is
   dark: a pale one alone would be lost on paper.
 */
-.workstation-shell.sg-grid .al-browser :is(.al-row__dot, .al-filetag, .lm-named-chip__swatch),
+.workstation-shell.sg-grid .al-browser .al-row__dot,
+.workstation-shell.sg-grid .al-browser .al-filetag,
+.workstation-shell.sg-grid .al-browser .lm-named-chip__swatch,
 .workstation-shell.sg-grid .al-head__onto > .lm-choice__option[data-testid]::before {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--al-dot) 45%, var(--pro-text));
 }
@@ -524,7 +526,8 @@
   display: none;
 }
 
-.workstation-shell.sg-grid .al-browser :is(.al-make, .al-upload) {
+.workstation-shell.sg-grid .al-browser .al-make,
+.workstation-shell.sg-grid .al-browser .al-upload {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1167,15 +1170,18 @@
 .workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']),
 .workstation-shell.sg-grid .al-row:is(:hover, :focus-within) .al-row__cells > .al-cell,
 .workstation-shell.sg-grid .al-list:focus .al-row--chosen .al-row__cells > .al-cell,
-.workstation-shell.sg-grid .al-row .al-row__cells > :is(.al-cell--on, .al-cell--armed) {
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-cell--on,
+.workstation-shell.sg-grid .al-row .al-row__cells > .al-cell--armed {
   opacity: 1;
 }
 
 .workstation-shell.sg-grid .al-row:is(:hover, :focus-within) .al-row__glyph,
 .workstation-shell.sg-grid .al-list:focus .al-row--chosen .al-row__glyph,
 .workstation-shell.sg-grid .al-row > .al-cell[data-row-play]:not([data-state='idle']) + .al-row__text > .al-row__glyph,
-.workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > :is(.al-row__length, .al-row__dot),
-.workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > :is(.al-row__length, .al-row__dot) {
+.workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__length,
+.workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__dot,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__length,
+.workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__dot {
   visibility: hidden;
 }
 
@@ -1453,7 +1459,8 @@
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid :is(.al-foot-note, .al-list-foot__line) {
+.workstation-shell.sg-grid .al-foot-note,
+.workstation-shell.sg-grid .al-list-foot__line {
   margin: 0;
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
@@ -1556,7 +1563,8 @@
   pointer-events: none;
 }
 
-.workstation-shell.sg-grid :is(.al-preview-scrub__played, .al-preview-scrub__head) {
+.workstation-shell.sg-grid .al-preview-scrub__played,
+.workstation-shell.sg-grid .al-preview-scrub__head {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -1993,7 +2001,8 @@
   color: var(--pro-muted);
 }
 
-.workstation-shell.sg-grid .al-still > :is(img, svg) {
+.workstation-shell.sg-grid .al-still > img,
+.workstation-shell.sg-grid .al-still > svg {
   position: absolute;
   inset: 0;
   inline-size: 100%;
@@ -2024,7 +2033,8 @@
   aspect-ratio: 16 / 9;
 }
 
-.workstation-shell.sg-grid :is(.al-tile__press, .al-strip-tile) {
+.workstation-shell.sg-grid .al-tile__press,
+.workstation-shell.sg-grid .al-strip-tile {
   display: block;
   position: relative;
   padding: 0;
@@ -2038,7 +2048,8 @@
   block-size: 100%;
 }
 
-.workstation-shell.sg-grid :is(.al-tile__press, .al-strip-tile):is(:hover, :focus-visible)::after,
+.workstation-shell.sg-grid .al-tile__press:is(:hover, :focus-visible)::after,
+.workstation-shell.sg-grid .al-strip-tile:is(:hover, :focus-visible)::after,
 .workstation-shell.sg-grid .al-tile[data-picked] > .al-tile__press::after,
 .workstation-shell.sg-grid .al-strip-tile[aria-pressed='true']::after {
   position: absolute;
@@ -2104,7 +2115,8 @@
 }
 
 .workstation-shell.sg-grid .al-tile:is(:hover, :focus-within) .al-tile__cells > .al-cell,
-.workstation-shell.sg-grid .al-tile__cells > :is(.al-star--on, .al-cell--armed) {
+.workstation-shell.sg-grid .al-tile__cells > .al-star--on,
+.workstation-shell.sg-grid .al-tile__cells > .al-cell--armed {
   opacity: 1;
 }
 
@@ -2344,7 +2356,8 @@
 
 /* ---- The visuals the piece has, as layers ---- */
 
-.workstation-shell.sg-grid :is(.al-vtone, .al-vbehind) {
+.workstation-shell.sg-grid .al-vtone,
+.workstation-shell.sg-grid .al-vbehind {
   --pro-label: 52px;
 }
 
@@ -2530,7 +2543,8 @@
 
 /* A low pane is the list's: what is said of the picked one goes first. */
 @container visuals (max-height: 580px) {
-  .workstation-shell.sg-grid .al-vbrowser :is(.al-foot-note, .al-list-foot:has(> .al-list-foot__line:only-child)) {
+  .workstation-shell.sg-grid .al-vbrowser .al-foot-note,
+  .workstation-shell.sg-grid .al-vbrowser .al-list-foot:has(> .al-list-foot__line:only-child) {
     display: none;
   }
 }
@@ -2579,7 +2593,9 @@
     overflow: visible;
   }
 
-  .workstation-shell.sg-grid :is(.al-vpicture > :not(.al-vover), .al-vbehind, .al-vbrowser .al-strip-row) {
+  .workstation-shell.sg-grid .al-vpicture > :not(.al-vover),
+  .workstation-shell.sg-grid .al-vbehind,
+  .workstation-shell.sg-grid .al-vbrowser .al-strip-row {
     display: none;
   }
 
@@ -2606,7 +2622,8 @@
     padding-block-end: 4px;
   }
 
-  .workstation-shell.sg-grid .al-vbrowser > :is(.al-list[data-shares], .al-vpicked) {
+  .workstation-shell.sg-grid .al-vbrowser > .al-list[data-shares],
+  .workstation-shell.sg-grid .al-vbrowser > .al-vpicked {
     flex: none;
     max-block-size: none;
     overflow: visible;
@@ -2660,7 +2677,8 @@
   what can be done with it stand under the list, which leaves both in sight.
 */
 @media (max-height: 480px) and (orientation: landscape) {
-  .workstation-shell.sg-grid .al-drawer > .al-list-foot > :is(.al-foot-note:not(.al-foot-note--alarm), .al-steps) {
+  .workstation-shell.sg-grid .al-drawer > .al-list-foot > .al-foot-note:not(.al-foot-note--alarm),
+  .workstation-shell.sg-grid .al-drawer > .al-list-foot > .al-steps {
     display: none;
   }
 
@@ -2685,7 +2703,8 @@
     flex: 1 1 100%;
   }
 
-  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > :is(.al-head__narrow, .al-kinds) {
+  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > .al-head__narrow,
+  .workstation-shell.sg-grid .al-drawer:is([data-mode='samples'], [data-mode='effects']) > .al-head > .al-kinds {
     flex: 1 1 0;
   }
 
@@ -2712,7 +2731,8 @@
   in one with room for everything.
 */
 .workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list,
-.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list ~ :is(p, div) {
+.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list ~ p,
+.workstation-shell.sg-grid > .al-browser.al-drawer[data-held] > .al-list ~ div {
   position: sticky;
   z-index: 3;
   inset-block-end: var(--al-held, auto);
@@ -2759,8 +2779,10 @@
     opacity: 1;
   }
 
-  .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > :is(.al-row__length, .al-row__dot),
-  .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > :is(.al-row__length, .al-row__dot),
+  .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__length,
+  .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) > .al-row__dot,
+  .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__length,
+  .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] > .al-row__dot,
   .workstation-shell.sg-grid .al-row[data-cells]:is(:hover, :focus-within) .al-row__detail,
   .workstation-shell.sg-grid .al-list:focus .al-row--chosen[data-cells] .al-row__detail {
     visibility: visible;

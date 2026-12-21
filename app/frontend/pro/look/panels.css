@@ -15,7 +15,8 @@
   a pane) is `al-parts`: it has the type and the sizes, and no ground.
 */
 
-.workstation-shell.sg-grid :is(.al-panel, .al-parts) {
+.workstation-shell.sg-grid .al-panel,
+.workstation-shell.sg-grid .al-parts {
   --al-part: 24px;
 
   color: var(--pro-text);
@@ -44,7 +45,9 @@
   line-height: 24px;
 }
 
-.workstation-shell.sg-grid :is(.al-panel__group, .al-panel__foot, .al-publish):not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *) {
+.workstation-shell.sg-grid .al-panel__group:not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *),
+.workstation-shell.sg-grid .al-panel__foot:not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *),
+.workstation-shell.sg-grid .al-publish:not(:first-child, .al-panel__title + *, .al-panel__choice--tabs + *) {
   margin-block-start: 16px;
 }
 
@@ -60,7 +63,8 @@
 
 /* ---- A row: its name, a quiet line under it, and its control ---- */
 
-.workstation-shell.sg-grid :is(.al-panel__row, .al-panel__switch) {
+.workstation-shell.sg-grid .al-panel__row,
+.workstation-shell.sg-grid .al-panel__switch {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -372,7 +376,10 @@
 }
 
 /* What is off is off in its words and its edge, whole and not faded. */
-.workstation-shell.sg-grid :is(.al-panel__action, .al-panel__line, .al-panel__option, .al-panel__switch):disabled {
+.workstation-shell.sg-grid .al-panel__action:disabled,
+.workstation-shell.sg-grid .al-panel__line:disabled,
+.workstation-shell.sg-grid .al-panel__option:disabled,
+.workstation-shell.sg-grid .al-panel__switch:disabled {
   color: var(--pro-off);
   cursor: default;
 }
@@ -449,7 +456,9 @@
 }
 
 /* A press between rows stands off the one before it as far as the line after it does. */
-.workstation-shell.sg-grid :is(.al-panel__row + .al-panel__action, .al-panel__action + :is(.al-panel__status, .al-panel__note)) {
+.workstation-shell.sg-grid .al-panel__row + .al-panel__action,
+.workstation-shell.sg-grid .al-panel__action + .al-panel__status,
+.workstation-shell.sg-grid .al-panel__action + .al-panel__note {
   margin-block-start: 4px;
 }
 
@@ -1125,7 +1134,8 @@
   margin-block-end: 12px;
 }
 
-.workstation-shell.sg-grid .al-window__line > :is(.al-panel__status, .al-field) {
+.workstation-shell.sg-grid .al-window__line > .al-panel__status,
+.workstation-shell.sg-grid .al-window__line > .al-field {
   flex: 1 1 240px;
   inline-size: auto;
   min-inline-size: 0;
@@ -1217,7 +1227,8 @@
   background: var(--pro-panel);
 }
 
-.workstation-shell.sg-grid :is(.al-map__head, .al-map__foot) {
+.workstation-shell.sg-grid .al-map__head,
+.workstation-shell.sg-grid .al-map__foot {
   display: flex;
   flex: none;
   align-items: center;
@@ -1309,7 +1320,8 @@
   color: var(--pro-muted);
 }
 
-.workstation-shell.sg-grid .al-map__row[data-selected] :is(.al-map__source, .al-panel__action--sign) {
+.workstation-shell.sg-grid .al-map__row[data-selected] .al-map__source,
+.workstation-shell.sg-grid .al-map__row[data-selected] .al-panel__action--sign {
   color: inherit;
 }
 
@@ -1427,15 +1439,24 @@
 /* ---- Under a finger, and on a screen no wider than a phone ---- */
 
 @media (pointer: coarse) {
-  .workstation-shell.sg-grid :is(.al-panel, .al-parts, .al-window__foot) {
+  .workstation-shell.sg-grid .al-panel,
+  .workstation-shell.sg-grid .al-parts,
+  .workstation-shell.sg-grid .al-window__foot {
     --al-part: 40px;
   }
 
-  .workstation-shell.sg-grid :is(.al-panel__row, .al-panel__switch, .al-panel__stands) {
+  .workstation-shell.sg-grid .al-panel__row,
+  .workstation-shell.sg-grid .al-panel__switch,
+  .workstation-shell.sg-grid .al-panel__stands {
     min-block-size: 48px;
   }
 
-  .workstation-shell.sg-grid :is(.al-panel__line, .al-settings__place, .al-window__sound, .al-map__pick, .al-panel__choice--list > .al-panel__option, .al-panel__choice--tabs > .al-panel__option) {
+  .workstation-shell.sg-grid .al-panel__line,
+  .workstation-shell.sg-grid .al-settings__place,
+  .workstation-shell.sg-grid .al-window__sound,
+  .workstation-shell.sg-grid .al-map__pick,
+  .workstation-shell.sg-grid .al-panel__choice--list > .al-panel__option,
+  .workstation-shell.sg-grid .al-panel__choice--tabs > .al-panel__option {
     min-block-size: 40px;
   }
 
@@ -1501,7 +1522,8 @@
     aspect-ratio: 8 / 5;
   }
 
-  .workstation-shell.sg-grid .al-settings__page :is(.al-panel__row, .al-panel__stands) {
+  .workstation-shell.sg-grid .al-settings__page .al-panel__row,
+  .workstation-shell.sg-grid .al-settings__page .al-panel__stands {
     flex-wrap: wrap;
     row-gap: 4px;
   }
@@ -1546,7 +1568,8 @@
     min-inline-size: 48px;
   }
 
-  .workstation-shell.sg-grid .al-window__foot > .al-window__set > :is(.al-panel__figure, .lm-dropdown) {
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set > .al-panel__figure,
+  .workstation-shell.sg-grid .al-window__foot > .al-window__set > .lm-dropdown {
     flex: 1 1 0;
     min-inline-size: 0;
   }

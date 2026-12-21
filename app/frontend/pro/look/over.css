@@ -61,7 +61,8 @@
   text-align: start;
 }
 
-.workstation-shell.sg-grid :is(.al-menu__row, .al-menu__cell):hover:not(:disabled) {
+.workstation-shell.sg-grid .al-menu__row:hover:not(:disabled),
+.workstation-shell.sg-grid .al-menu__cell:hover:not(:disabled) {
   background: var(--pro-quiet-over);
 }
 
@@ -70,11 +71,13 @@
   background: var(--pro-quiet-over);
 }
 
-.workstation-shell.sg-grid :is(.al-menu__row, .al-menu__cell):active:not(:disabled) {
+.workstation-shell.sg-grid .al-menu__row:active:not(:disabled),
+.workstation-shell.sg-grid .al-menu__cell:active:not(:disabled) {
   background: var(--pro-accent-soft);
 }
 
-.workstation-shell.sg-grid :is(.al-menu__row, .al-menu__cell):disabled {
+.workstation-shell.sg-grid .al-menu__row:disabled,
+.workstation-shell.sg-grid .al-menu__cell:disabled {
   color: var(--pro-off);
 }
 
@@ -220,11 +223,13 @@
 }
 
 /* A cell that does a thing has a ground of its own; one of several to choose from has none until it is the one. */
-.workstation-shell.sg-grid :is(.al-menu__cell[role='menuitem'], .al-menu__switch) {
+.workstation-shell.sg-grid .al-menu__cell[role='menuitem'],
+.workstation-shell.sg-grid .al-menu__switch {
   background: var(--pro-quiet-over);
 }
 
-.workstation-shell.sg-grid :is(.al-menu__cell[role='menuitem'], .al-menu__switch):hover:not(:disabled) {
+.workstation-shell.sg-grid .al-menu__cell[role='menuitem']:hover:not(:disabled),
+.workstation-shell.sg-grid .al-menu__switch:hover:not(:disabled) {
   background: color-mix(in srgb, var(--pro-quiet-over), var(--pro-text) 8%);
 }
 
@@ -427,7 +432,9 @@
   padding-inline-start: 8px;
 }
 
-.workstation-shell.sg-grid :is(.al-pick__field, .al-palette__field, .al-agent__write > .al-field)::selection {
+.workstation-shell.sg-grid .al-pick__field::selection,
+.workstation-shell.sg-grid .al-palette__field::selection,
+.workstation-shell.sg-grid .al-agent__write > .al-field::selection {
   background: color-mix(in srgb, var(--pro-accent) 45%, transparent);
   color: var(--pro-text);
 }
@@ -440,7 +447,8 @@
   padding-inline: 8px 6px;
 }
 
-.workstation-shell.sg-grid :is(.al-pick__count, .al-pick__tally) {
+.workstation-shell.sg-grid .al-pick__count,
+.workstation-shell.sg-grid .al-pick__tally {
   flex: none;
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
@@ -685,7 +693,9 @@
   font-weight: 500;
 }
 
-.workstation-shell.sg-grid .al-pick__row--cursor :is(.al-pick__name--off, .al-pick__beside, .al-pick__on) {
+.workstation-shell.sg-grid .al-pick__row--cursor .al-pick__name--off,
+.workstation-shell.sg-grid .al-pick__row--cursor .al-pick__beside,
+.workstation-shell.sg-grid .al-pick__row--cursor .al-pick__on {
   color: inherit;
 }
 
@@ -727,7 +737,8 @@
 }
 
 /* Play stands before the name, and a cell at the end of a row takes a preset of your own away. */
-.workstation-shell.sg-grid .al-pick :is([data-row-play], .al-pick__off) {
+.workstation-shell.sg-grid .al-pick [data-row-play],
+.workstation-shell.sg-grid .al-pick .al-pick__off {
   flex: 0 0 22px;
   inline-size: 22px;
   block-size: 22px;
@@ -741,8 +752,10 @@
   margin-inline-start: -4px;
 }
 
-.workstation-shell.sg-grid .al-pick__row--cursor > :is([data-row-play], .al-pick__off):not(.al-cell--on, .al-cell--armed),
-.workstation-shell.sg-grid .al-pick__row--cursor > :is([data-row-play], .al-pick__off):not(.al-cell--on, .al-cell--armed):hover {
+.workstation-shell.sg-grid .al-pick__row--cursor > [data-row-play]:not(.al-cell--on, .al-cell--armed),
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-pick__off:not(.al-cell--on, .al-cell--armed),
+.workstation-shell.sg-grid .al-pick__row--cursor > [data-row-play]:not(.al-cell--on, .al-cell--armed):hover,
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-pick__off:not(.al-cell--on, .al-cell--armed):hover {
   background: transparent;
   color: inherit;
 }
@@ -810,7 +823,9 @@
   border-radius: var(--pro-panel-radius);
 }
 
-.workstation-shell.sg-grid :is(.al-pick__kind, .al-pick__says, .al-pick__controls) {
+.workstation-shell.sg-grid .al-pick__kind,
+.workstation-shell.sg-grid .al-pick__says,
+.workstation-shell.sg-grid .al-pick__controls {
   flex: none;
   padding-inline: 4px;
   color: var(--pro-muted);
@@ -877,7 +892,8 @@
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid :is(.al-pick__tags, .al-pick__steps) {
+.workstation-shell.sg-grid .al-pick__tags,
+.workstation-shell.sg-grid .al-pick__steps {
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -908,7 +924,8 @@
   line-height: 20px;
 }
 
-.workstation-shell.sg-grid :is(.al-tag, .al-step) {
+.workstation-shell.sg-grid .al-tag,
+.workstation-shell.sg-grid .al-step {
   display: inline-flex;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -1015,7 +1032,8 @@
   cursor: default;
 }
 
-.workstation-shell.sg-grid :is(.al-pick__hint, .al-pick__fine) {
+.workstation-shell.sg-grid .al-pick__hint,
+.workstation-shell.sg-grid .al-pick__fine {
   display: flex;
   min-inline-size: 0;
   align-items: center;
@@ -1082,7 +1100,8 @@
   }
 
   /* A row of chips goes on sideways and does not break: the height is the list's. */
-  .workstation-shell.sg-grid :is(.al-pick__chips, .al-pick-chips--kinds) {
+  .workstation-shell.sg-grid .al-pick__chips,
+  .workstation-shell.sg-grid .al-pick-chips--kinds {
     flex-wrap: nowrap;
     padding-inline-end: 32px;
     overflow: auto hidden;
@@ -1096,7 +1115,9 @@
     block-size: 36px;
   }
 
-  .workstation-shell.sg-grid .al-pick :is(.al-pick-star, [data-row-play], .al-pick__off) {
+  .workstation-shell.sg-grid .al-pick .al-pick-star,
+  .workstation-shell.sg-grid .al-pick [data-row-play],
+  .workstation-shell.sg-grid .al-pick .al-pick__off {
     flex-basis: 34px;
     inline-size: 34px;
     block-size: 34px;
@@ -1106,7 +1127,8 @@
     color: var(--pro-muted);
   }
 
-  .workstation-shell.sg-grid :is(.al-pick-chip, .al-tag) {
+  .workstation-shell.sg-grid .al-pick-chip,
+  .workstation-shell.sg-grid .al-tag {
     block-size: 30px;
     border-radius: 15px;
   }
@@ -1122,7 +1144,9 @@
 }
 
 /* What failed has a sign and not only another colour. */
-.workstation-shell.sg-grid :is(.al-pick__note--alarm, .al-note-panel__head, .al-note-over__text)::before {
+.workstation-shell.sg-grid .al-pick__note--alarm::before,
+.workstation-shell.sg-grid .al-note-panel__head::before,
+.workstation-shell.sg-grid .al-note-over__text::before {
   display: inline-block;
   inline-size: 15px;
   block-size: 15px;
@@ -1210,7 +1234,8 @@
 }
 
 /* The rows of the bar's small panels are lit as a picker's are: on this ground a raised row would not be seen. */
-.workstation-shell.sg-grid .al-pick.al-channel-panel > :is(.al-channel-panel__row, .al-pick__action):is(:hover, :focus) {
+.workstation-shell.sg-grid .al-pick.al-channel-panel > .al-channel-panel__row:is(:hover, :focus),
+.workstation-shell.sg-grid .al-pick.al-channel-panel > .al-pick__action:is(:hover, :focus) {
   background: var(--pro-quiet-over);
 }
 
@@ -1421,7 +1446,8 @@
   text-align: end;
 }
 
-.workstation-shell.sg-grid .al-palette__row--on :is(.al-palette__w, .al-palette__k) {
+.workstation-shell.sg-grid .al-palette__row--on .al-palette__w,
+.workstation-shell.sg-grid .al-palette__row--on .al-palette__k {
   color: inherit;
 }
 
@@ -1687,7 +1713,9 @@
     padding: 8px;
   }
 
-  .workstation-shell.sg-grid :is(.al-sheet__head, .al-sheet__body, .al-sheet__foot) {
+  .workstation-shell.sg-grid .al-sheet__head,
+  .workstation-shell.sg-grid .al-sheet__body,
+  .workstation-shell.sg-grid .al-sheet__foot {
     padding-inline: 14px;
   }
 
@@ -1768,7 +1796,8 @@
   box-shadow: inset 0 0 0 1px var(--pro-off);
 }
 
-.workstation-shell.sg-grid :is(.al-agent__status, .al-agent__model) {
+.workstation-shell.sg-grid .al-agent__status,
+.workstation-shell.sg-grid .al-agent__model {
   overflow: hidden;
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
@@ -1929,7 +1958,8 @@
   white-space: nowrap;
 }
 
-.workstation-shell.sg-grid :is(.al-agent__by, .al-agent__fate) {
+.workstation-shell.sg-grid .al-agent__by,
+.workstation-shell.sg-grid .al-agent__fate {
   flex: none;
   font-size: var(--pro-hint-size);
 }
@@ -2244,7 +2274,8 @@
     flex-basis: 48px;
   }
 
-  .workstation-shell.sg-grid :is(.al-agent__head > .al-cell, .al-agent__press) {
+  .workstation-shell.sg-grid .al-agent__head > .al-cell,
+  .workstation-shell.sg-grid .al-agent__press {
     block-size: 36px;
   }
 
@@ -2412,7 +2443,8 @@
 }
 
 /* Two pixels round the cards for the ring of the one the keys are on, which a scrolling row would cut. */
-.workstation-shell.sg-grid :is(.al-soundpick__row, .al-soundpick__steps) {
+.workstation-shell.sg-grid .al-soundpick__row,
+.workstation-shell.sg-grid .al-soundpick__steps {
   display: flex;
   flex: 1 1 0;
   align-items: stretch;
@@ -2453,7 +2485,8 @@
   margin-block-end: 4px;
 }
 
-.workstation-shell.sg-grid .al-soundpick :is(.lm-step__icon, .al-soundpick__kind) {
+.workstation-shell.sg-grid .al-soundpick .lm-step__icon,
+.workstation-shell.sg-grid .al-soundpick .al-soundpick__kind {
   display: flex;
   flex: none;
   align-items: center;
@@ -2471,20 +2504,24 @@
   display: none;
 }
 
-.workstation-shell.sg-grid .al-soundpick :is(.lm-step__name, .al-soundpick__name, .al-soundpick__yet-name) {
+.workstation-shell.sg-grid .al-soundpick .lm-step__name,
+.workstation-shell.sg-grid .al-soundpick .al-soundpick__name,
+.workstation-shell.sg-grid .al-soundpick .al-soundpick__yet-name {
   min-inline-size: 0;
   font-size: 14px;
   font-weight: 500;
   line-height: 18px;
 }
 
-.workstation-shell.sg-grid .al-soundpick :is(.lm-step__line, .al-soundpick__line) {
+.workstation-shell.sg-grid .al-soundpick .lm-step__line,
+.workstation-shell.sg-grid .al-soundpick .al-soundpick__line {
   color: var(--pro-muted);
   font-size: var(--pro-text-size);
   line-height: 18px;
 }
 
-.workstation-shell.sg-grid .al-soundpick :is(.lm-step__foot, .al-soundpick__also) {
+.workstation-shell.sg-grid .al-soundpick .lm-step__foot,
+.workstation-shell.sg-grid .al-soundpick .al-soundpick__also {
   margin-block-start: 0;
   color: var(--pro-muted);
   font-size: var(--pro-text-size);
@@ -2640,7 +2677,8 @@
     padding-block: 8px;
   }
 
-  .workstation-shell.sg-grid .al-soundpick :is(.lm-step__icon, .al-soundpick__kind) {
+  .workstation-shell.sg-grid .al-soundpick .lm-step__icon,
+  .workstation-shell.sg-grid .al-soundpick .al-soundpick__kind {
     inline-size: 22px;
     block-size: 22px;
   }
@@ -2653,7 +2691,8 @@
     padding-block: 4px;
   }
 
-  .workstation-shell.sg-grid .al-soundpick :is(.al-soundpick__also, .lm-step__foot) {
+  .workstation-shell.sg-grid .al-soundpick .al-soundpick__also,
+  .workstation-shell.sg-grid .al-soundpick .lm-step__foot {
     display: none;
   }
 }

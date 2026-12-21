@@ -89,7 +89,8 @@
 }
 
 /* Words that are pressed stand closer than groups do: the space in each is part of what parts them. */
-.workstation-shell.sg-grid .al-toolbar.al-fold > :is(.al-cell, .lm-plain-action),
+.workstation-shell.sg-grid .al-toolbar.al-fold > .al-cell,
+.workstation-shell.sg-grid .al-toolbar.al-fold > .lm-plain-action,
 .workstation-shell.sg-grid .al-toolbar.al-fold > .contents > .al-cell {
   margin-inline: -6px;
 }
@@ -99,7 +100,8 @@
 }
 
 /* What is on is filled, and no heavier, under the pointer too: the cells after it stand where they stood. */
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) {
+.workstation-shell.sg-grid .al-toolbar,
+.workstation-shell.sg-grid .al-strokebar {
   --al-on-weight: 400;
 }
 
@@ -124,7 +126,9 @@
 }
 
 /* One edge round all of it, and a line between two. */
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-joined, .lm-joined, .lm-choice) {
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-joined,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-joined,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice {
   display: inline-flex;
   flex: none;
   align-items: stretch;
@@ -159,7 +163,8 @@
   background: var(--al-accent-fill);
 }
 
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.al-sizes > .al-cell, .lm-choice__option) {
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-choice__option {
   min-inline-size: 26px;
   padding-inline: 8px;
   text-align: center;
@@ -241,7 +246,8 @@
 
 /* ---- A name, and what it names ---- */
 
-.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) :is(.lm-bar-group, .al-named) {
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-bar-group,
+.workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-named {
   --lm-bar-part: var(--al-part);
 
   display: inline-flex;
@@ -254,7 +260,8 @@
   box-shadow: none;
 }
 
-.workstation-shell.sg-grid :is(.al-named__name, .al-toolbar .lm-hint) {
+.workstation-shell.sg-grid .al-named__name,
+.workstation-shell.sg-grid .al-toolbar .lm-hint {
   color: var(--pro-muted);
   font-size: var(--pro-label-size);
   white-space: nowrap;
@@ -355,7 +362,8 @@
   flex: none;
 }
 
-.workstation-shell.sg-grid .al-in-hand > :is(.al-in-hand__name, .al-in-hand__none) {
+.workstation-shell.sg-grid .al-in-hand > .al-in-hand__name,
+.workstation-shell.sg-grid .al-in-hand > .al-in-hand__none {
   flex: 0 1 auto;
   min-inline-size: 0;
   overflow: hidden;
@@ -383,7 +391,8 @@
 }
 
 /* Once Follow is away a long name gives way, down to a few letters, and so do the lines of the two sliders: each no further than what stands in it, so that nothing comes to lie over what is beside it. */
-.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='7'] > :is(.al-in-hand, .lm-bar-group) {
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='7'] > .al-in-hand,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='7'] > .lm-bar-group {
   flex: 0 1 auto;
   min-inline-size: min-content;
 }
@@ -700,7 +709,8 @@
 }
 
 /* Where the playhead is, and where it was last put: a dot, and a ring. They stand at the foot of the ruler, under the figures. */
-.workstation-shell.sg-grid :is(.al-ruler__head, .al-ruler__start) {
+.workstation-shell.sg-grid .al-ruler__head,
+.workstation-shell.sg-grid .al-ruler__start {
   position: absolute;
   inset-block-end: 0;
   box-sizing: border-box;

@@ -198,7 +198,7 @@ describe('the Way part of Randomize', () => {
     expect(bar).toMatch(/\.al-ways__row\[data-on\] \{\s*background: var\(--al-accent-fill\);/)
     // The heading over them has its count at the other end of the line, in the bar's one grey for a heading.
     expect(rule('.al-ways__part:not([data-held]) > .al-ways__part-name', round10)).toContain('justify-content: space-between;')
-    expect(bar).toMatch(/:is\([^{]*\.al-ways__part-name,[^{]*\)\s*\{\s*color: var\(--pro-muted\);/)
+    expect(bar).toMatch(/ \.al-ways__part-name,[^{]*\{\s*color: var\(--pro-muted\);/)
     expect(rule('.al-ways__part[data-held] > .al-ways__part-name', round10)).toContain('text-transform: none;')
     expect(rule('.al-ways__part[data-held] .al-way-pass__new', round10)).toContain('fill: currentColor;')
     // The earlier rounds are as they were: a new rule is in its own section.

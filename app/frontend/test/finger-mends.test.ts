@@ -105,10 +105,10 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     const panels = readFileSync(join(here, '../pro/look/panels.css'), 'utf8')
     const finger = panels.slice(panels.indexOf('@media (pointer: coarse) {'), panels.indexOf('@media (max-width: 640px) {'))
     // A cell, a segment, a stepper and a list's press all take the height a part has.
-    expect(finger).toMatch(/:is\(\.al-panel, \.al-parts, \.al-window__foot\) \{\s*--al-part: 40px;/)
+    expect(finger).toMatch(/ \.al-panel,\s+\S+ \.al-parts,\s+\S+ \.al-window__foot \{\s*--al-part: 40px;/)
     expect(panels).toMatch(/\.al-panel__action \{[^}]*block-size: var\(--al-part\);/)
     // A place of the settings and a line of a menu are rows of their own.
-    expect(finger).toMatch(/:is\([^{]*\.al-panel__line, \.al-settings__place,[^{]*\{\s*min-block-size: 40px;/)
+    expect(finger).toMatch(/ \.al-panel__line,\s+\S+ \.al-settings__place,[^{]*\{\s*min-block-size: 40px;/)
     expect(finger).toMatch(/\.al-field:not\(\.al-field--lines\) \{\s*block-size: 40px;/)
     expect(finger).toMatch(/\.al-panel__close \{\s*inline-size: 40px;\s*block-size: 40px;/)
     expect(panels).toMatch(/\.al-settings \{[^}]*block-size: min\(560px, calc\(100% - 16px\)\);/)

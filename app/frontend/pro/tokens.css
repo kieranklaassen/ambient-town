@@ -112,7 +112,9 @@
 }
 
 /* On a control of a number the accent is a fill: how far it is turned up. */
-.workstation-shell :is(pro-slider, pro-knob, pro-fader) {
+.workstation-shell pro-slider,
+.workstation-shell pro-knob,
+.workstation-shell pro-fader {
   --pro-accent: var(--al-accent-fill);
 }
 
@@ -134,7 +136,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-.workstation-shell :is(.lm-plate, .al-deck, .al-stage, .al-hand) {
+.workstation-shell .lm-plate,
+.workstation-shell .al-deck,
+.workstation-shell .al-stage,
+.workstation-shell .al-hand {
   --lm-font-size: 11px;
   --lm-label-size: 9px;
   --lm-font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
@@ -142,12 +147,20 @@
 }
 
 /* What is drawn with depth keeps its light: a plate, the deck, the hand, and the field, which is sunken. */
-.workstation-shell :is(.lm-plate, .al-deck, .al-stage, .al-hand, .al-surface) {
+.workstation-shell .lm-plate,
+.workstation-shell .al-deck,
+.workstation-shell .al-stage,
+.workstation-shell .al-hand,
+.workstation-shell .al-surface {
   --lm-light: rgb(255 255 255 / 0.7);
   --lm-shade-in: rgb(0 0 0 / 0.1);
 }
 
-.workstation-shell[data-pro-scheme='own'] :is(.lm-plate, .al-deck, .al-stage, .al-hand, .al-surface) {
+.workstation-shell[data-pro-scheme='own'] .lm-plate,
+.workstation-shell[data-pro-scheme='own'] .al-deck,
+.workstation-shell[data-pro-scheme='own'] .al-stage,
+.workstation-shell[data-pro-scheme='own'] .al-hand,
+.workstation-shell[data-pro-scheme='own'] .al-surface {
   --lm-light: color-mix(in srgb, var(--lm-text) 11%, transparent);
   --lm-shade-in: rgb(0 0 0 / 0.4);
 }

@@ -45,7 +45,11 @@
 }
 
 /* What is grouped for a reader is still the row's own cells, each of which goes behind More, or onto the menu's next line, by itself. */
-.workstation-shell.sg-grid .al-topbar :is(.al-topbar__lead, .al-topbar__cells, .al-topbar__end, .al-session, .al-key-control) {
+.workstation-shell.sg-grid .al-topbar .al-topbar__lead,
+.workstation-shell.sg-grid .al-topbar .al-topbar__cells,
+.workstation-shell.sg-grid .al-topbar .al-topbar__end,
+.workstation-shell.sg-grid .al-topbar .al-session,
+.workstation-shell.sg-grid .al-topbar .al-key-control {
   display: contents;
 }
 
@@ -55,7 +59,9 @@
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__name,
-.workstation-shell.sg-grid .al-topbar.al-fold :is(.lm-bar-group, .al-time, .al-topbar__meter) {
+.workstation-shell.sg-grid .al-topbar.al-fold .lm-bar-group,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-time,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__meter {
   block-size: auto;
 }
 
@@ -157,7 +163,8 @@
 }
 
 /* Joined: one edge round all of it, a line between. */
-.workstation-shell.sg-grid .al-topbar.al-fold :is(.al-joined, .lm-joined) {
+.workstation-shell.sg-grid .al-topbar.al-fold .al-joined,
+.workstation-shell.sg-grid .al-topbar.al-fold .lm-joined {
   display: inline-flex;
   align-items: stretch;
   box-sizing: border-box;
@@ -330,7 +337,8 @@
 
 /* They are set once and left: words and arrows at rest, and one edge round the group under the pointer or while it has the keyboard. */
 .workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)):is(.lm-joined),
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) :is(.lm-dropdown, .al-transport__keep:not([data-held='true'])),
+.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) .lm-dropdown,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) .al-transport__keep:not([data-held='true']),
 .workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group:not(:hover, :has(:focus-visible)) > .lm-plain-action + .lm-plain-action {
   border-color: transparent;
 }
@@ -343,7 +351,8 @@
 }
 
 /* A list as wide as its longest name has its arrow behind the name that shows: at its far side, with no edge round it, the arrow would be read with the next list. */
-.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group :is(.al-key-control__scale, .al-key-control__tuning) {
+.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group .al-key-control__scale,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-quiet-group .al-key-control__tuning {
   --al-arrow-in: max(6px, var(--al-list) - var(--al-letters) * 1ch - 21px);
 }
 
@@ -362,11 +371,19 @@
   box-shadow: none;
 }
 
-.workstation-shell.sg-grid .al-topbar.al-fold :is(.al-transport__keep, .al-transport__source, .al-key-control__root, .al-key-control__scale, .al-key-control__tuning) {
+.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__source,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__root,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__scale,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__tuning {
   position: relative;
 }
 
-.workstation-shell.sg-grid .al-topbar.al-fold :is(.al-transport__keep, .al-transport__source, .al-key-control__root, .al-key-control__scale, .al-key-control__tuning):is(:hover, :focus-visible) {
+.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:is(:hover, :focus-visible),
+.workstation-shell.sg-grid .al-topbar.al-fold .al-transport__source:is(:hover, :focus-visible),
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__root:is(:hover, :focus-visible),
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__scale:is(:hover, :focus-visible),
+.workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__tuning:is(:hover, :focus-visible) {
   z-index: 1;
 }
 
@@ -627,7 +644,10 @@
   color: var(--pro-muted);
 }
 
-.workstation-shell.sg-grid .al-top[data-menu] .al-topbar :is(.lm-bar-group, .al-joined, .al-time, .al-topbar__meter) {
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .lm-bar-group,
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-joined,
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-time,
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-topbar__meter {
   box-sizing: border-box;
   display: inline-flex;
   flex: none;
@@ -650,7 +670,8 @@
   inline-size: 76px;
 }
 
-.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .lm-bar-group > :is(.lm-plain-action, .lm-joined) {
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .lm-bar-group > .lm-plain-action,
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .lm-bar-group > .lm-joined {
   block-size: var(--al-menu-part);
 }
 
@@ -788,7 +809,8 @@
   padding-inline-end: 0;
 }
 
-.workstation-shell.sg-grid :is(.al-toasts, .al-field-offer) .al-note-cells > :is(p, span) {
+.workstation-shell.sg-grid :is(.al-toasts, .al-field-offer) .al-note-cells > p,
+.workstation-shell.sg-grid :is(.al-toasts, .al-field-offer) .al-note-cells > span {
   padding-inline: 0;
   font-size: var(--pro-text-size);
 }
@@ -817,11 +839,13 @@
 }
 
 /* What failed: in the ink of what failed, with a sign before it. */
-.workstation-shell.sg-grid .al-toasts :is(.text-al-danger, .text-al-danger > span:first-child) {
+.workstation-shell.sg-grid .al-toasts .text-al-danger,
+.workstation-shell.sg-grid .al-toasts .text-al-danger > span:first-child {
   color: var(--pro-danger);
 }
 
-.workstation-shell.sg-grid .al-toasts :is(p.text-al-danger, div.text-al-danger)::before {
+.workstation-shell.sg-grid .al-toasts p.text-al-danger::before,
+.workstation-shell.sg-grid .al-toasts div.text-al-danger::before {
   display: inline-block;
   flex: none;
   inline-size: 15px;
@@ -896,7 +920,9 @@
   block-size: 2px;
 }
 
-.workstation-shell.sg-grid .al-statusbar :is(.al-field, label, label > span) {
+.workstation-shell.sg-grid .al-statusbar .al-field,
+.workstation-shell.sg-grid .al-statusbar label,
+.workstation-shell.sg-grid .al-statusbar label > span {
   border: 0;
   background-color: transparent;
   font-size: var(--pro-label-size);

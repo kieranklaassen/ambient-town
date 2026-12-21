@@ -145,7 +145,7 @@ describe('The playhead on the timeline', () => {
     expect(head.className).toBe('al-playhead al-ruler__head')
     // The middle of the dot is over the line: nine px wide, it begins four to its left.
     expect(rule('.al-playhead.al-ruler__head')).toContain('inset-inline-start: 0;')
-    expect(rule(':is(.al-ruler__head, .al-ruler__start)')).toMatch(/inline-size: 9px;[^}]*margin-inline-start: -4px;/)
+    expect(rule('.al-ruler__start')).toMatch(/inline-size: 9px;[^}]*margin-inline-start: -4px;/)
     expect(playheadAt(head)).toBe('translateX(200px)')
     expect(playheadAt(line)).toBe('translateX(200px)')
     expect(head.parentElement!.className).toBe('pointer-events-none absolute inset-0 overflow-clip')

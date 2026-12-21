@@ -43,7 +43,7 @@ describe('the stylesheet of a mixer strip', () => {
   it('draws the meter and the reduction beside the fader on the fader\'s own scale, from its 0 dB down', () => {
     // `--scale-top` and `--scale-bottom` are what the fader says of where its line begins and ends, and
     // `--al-fader-over` is how much of that line lies over 0 dB, where a channel is full and its meter ends.
-    const bars = block(`${SHELL}:is(.al-strip__meter, .al-strip__gr) {`)
+    const bars = block(`${SHELL}.al-strip__meter,\n${SHELL}.al-strip__gr {`)
     const line = '(100% - var(--scale-top) - var(--scale-bottom))'
     expect(bars).toContain(`block-size: calc(100% - var(--scale-top) - var(--scale-bottom) - ${line} * var(--al-fader-over));`)
     // They stand on the foot of the line, so what is left out is at the top.
@@ -92,7 +92,7 @@ describe('the stylesheet of a mixer strip', () => {
     // The last height it stands at is that of nine rows (`FLAT_UNDER_ROWS`).
     expect(fader(viewOf(9))).toBeGreaterThanOrEqual(59)
     // A bar of its usual rows takes no step: it has every control of a strip, and the fader has more than half of its height.
-    const clear = px('.al-bar-view:not([data-low]) > :is(.al-mix, .al-chain-side)', 'padding-block-start')
+    const clear = px('.al-bar-view:not([data-low]) > .al-chain-side', 'padding-block-start')
     for (const rows of [15, 16, 18]) {
       expect(viewOf(rows) - clear).toBeGreaterThan(202)
       expect(fader(viewOf(rows) - clear)).toBeGreaterThan((viewOf(rows) - clear) / 2)
