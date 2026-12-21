@@ -1137,13 +1137,45 @@
   margin-inline-end: -4px;
 }
 
+/* In front of each effect runs the sound's path, one line from the first block to Out. The grip an effect is carried by stands on it as the pointer comes to that effect. */
 .workstation-shell.sg-grid .al-chain .lm-chain__handle {
+  position: relative;
   border: 0;
-  color: var(--pro-edge);
+  color: transparent;
+  font-size: 11px;
+  writing-mode: horizontal-tb;
 }
 
-.workstation-shell.sg-grid .al-chain .lm-chain__handle:hover {
+.workstation-shell.sg-grid .al-chain .lm-chain__handle::before {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline: -4px;
+  block-size: 1px;
+  background: var(--pro-edge);
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__item:hover > .lm-chain__handle {
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__item > .lm-chain__handle:hover {
   color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-chain .lm-chain__item:hover > .lm-chain__handle::before {
+  background: transparent;
+}
+
+/* No pointer comes to it under a finger, so there it always stands. */
+@media (hover: none) {
+  .workstation-shell.sg-grid .al-chain .lm-chain__handle {
+    color: var(--pro-muted);
+  }
+
+  .workstation-shell.sg-grid .al-chain .lm-chain__handle::before {
+    content: none;
+  }
 }
 
 /* The rows of a block that has nothing but rows. */
@@ -1184,6 +1216,26 @@
   background: var(--pro-quiet-over);
 }
 
+/* Out: its name, where to, the meter and its figure stand under each other in one narrow column. */
+.workstation-shell.sg-grid .al-chain .al-out > .lm-device__header {
+  padding-inline: 10px;
+}
+
+.workstation-shell.sg-grid .al-out .al-flow {
+  inline-size: auto;
+  margin-inline: 5px;
+  padding-inline: 5px;
+}
+
+.workstation-shell.sg-grid .al-out button.al-flow {
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-out button.al-flow:hover {
+  background: var(--al-press-over);
+}
+
 /* The end of the chain has the line on its near side: what is after it is the window's edge. */
 .workstation-shell.sg-grid .al-chain .al-out {
   border-inline: 1px solid var(--pro-line);
@@ -1191,8 +1243,8 @@
 }
 
 .workstation-shell.sg-grid .al-out__well {
-  margin: 6px 8px 2px;
-  padding: 8px 4px 8px 0;
+  margin: 6px 6px 2px;
+  padding: 8px 8px 8px 0;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -1214,10 +1266,6 @@
   color: var(--pro-muted);
   font-family: var(--pro-figures);
   font-size: var(--pro-hint-size);
-}
-
-.workstation-shell.sg-grid .al-out__scale > span::after {
-  background: var(--pro-edge);
 }
 
 .workstation-shell.sg-grid .al-out__peak {

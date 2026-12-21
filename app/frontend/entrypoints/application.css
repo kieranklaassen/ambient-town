@@ -3522,7 +3522,7 @@ html.al-number-dragging * {
 /*
   Out, at the end of a chain: the level that leaves as a meter as tall as the
   bar leaves it, with its scale, and under it the highest peak as a number.
-  The block is four cells wide and stands at the bar's far end.
+  The block is as narrow as those are and stands at the bar's far end.
 */
 .al-out > .lm-device__body {
   display: flex;
@@ -3559,17 +3559,8 @@ html.al-number-dragging * {
 
 .al-out__scale > span {
   position: absolute;
-  inset-inline-end: 9px;
+  inset-inline-end: 3px;
   transform: translateY(50%);
-}
-
-.al-out__scale > span::after {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: -9px;
-  inline-size: 6px;
-  block-size: 1px;
-  content: '';
 }
 
 /* The marks thin out as the bar gets lower, so two never touch; too low a bar for any has the meter alone, and then the number alone. */
