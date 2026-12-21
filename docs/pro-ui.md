@@ -87,10 +87,10 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 The accent fills nothing else. A sound's own colour is on its glyph, its
 stroke, its tab, the top of its strip, the wave of its preview, the line of its
 chain, the pictures of its ways and the lines of Randomize; the Keys and the
-Mic have theirs on their lamps, notes and meter. In the list
-of samples a sound that is on the field has a short stroke of that colour in
-its glyph's place, with a thin ring in a darker shade, so a pale one is seen on
-paper.
+Mic have theirs on their lamps, notes and meter, and the Mic on the signs of
+Record too. In the list of samples a sound that is on the field has a short
+stroke of that colour in its glyph's place, with a thin ring in a darker shade,
+so a pale one is seen on paper.
 
 A preset and an effect have their plate in the browser's lists as small as a
 letter (`plate-mark.tsx`), in the colours the plate has at the bottom of the
