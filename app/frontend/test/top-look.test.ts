@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
+import { TOOL_RANKS } from '@/pages/live/tool-ranks'
 import { TOP_BAR_RANKS } from '@/pages/live/top-bar-ranks'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -77,5 +78,15 @@ describe('the sheet of the top bar and the status bar', () => {
       ;(found[subject] ??= []).push(Number(rank))
     }
     expect(found).toEqual(about)
+  })
+})
+
+describe('the sheet of a bar of one row', () => {
+  it('has a rule for every rank a bar gives, shut and open, or its cell would be told to go and stay', () => {
+    const base = readFileSync(join(here, '../pro/look/base.css'), 'utf8')
+    for (const rank of [...Object.values(TOP_BAR_RANKS), ...Object.values(TOOL_RANKS)]) {
+      expect(base).toContain(`.al-fold:not([data-open])[data-away~='${rank}'] [data-rank='${rank}']`)
+      expect(base).toContain(`.al-fold[data-open][data-away~='${rank}'] [data-rank='${rank}']`)
+    }
   })
 })

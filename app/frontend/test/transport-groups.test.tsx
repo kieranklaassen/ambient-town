@@ -149,7 +149,6 @@ describe('what of the transport and the key goes behind More', () => {
 
   it('gives each rank to one thing, so no two leave together', () => {
     const ranks = Object.values(TOP_BAR_RANKS)
-    expect(new Set(ranks).size).toBe(ranks.length)
     expect([...ranks].sort((a, b) => a - b)).toEqual(ranks.map((_, index) => index + 1))
   })
 

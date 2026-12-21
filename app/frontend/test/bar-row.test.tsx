@@ -45,6 +45,22 @@ describe('what goes behind More', () => {
   it('is nothing before the row is laid out', () => {
     expect(ranksAway(rowOf(widths, 400, 0))).toEqual([])
   })
+
+  it('is the same from wherever the row stands, and takes out no cell that stays to find it', () => {
+    const cells = { 1: 20, 2: 30, 4: 60, 5: 100, 7: 40, 9: 80 }
+    const ranks = Object.keys(cells).map(Number)
+    for (let has = 420; has <= 760; has += 5) {
+      const row = rowOf(cells, 400, has)
+      const away = ranksAway(row)
+      expect(row.needs(away) <= has || away.length === ranks.length, String(has)).toBe(true)
+      for (const last of [0, ...ranks]) {
+        const asked = vi.fn(row.needs)
+        expect(ranksAway({ ...row, needs: asked }, last), `${has} from ${last}`).toEqual(away)
+        const stays = ranks.filter((rank) => rank > last && !away.includes(rank))
+        expect(asked.mock.calls.flatMap(([out]) => out.filter((rank) => stays.includes(rank))), `${has} from ${last}`).toEqual([])
+      }
+    }
+  })
 })
 
 describe('what a row shows by its width alone', () => {
@@ -113,7 +129,16 @@ describe('a bar of one row', () => {
 
   it('is let be where the bar has a menu of its own', () => {
     laidOut(150)
-    render(<Bar on={false} />)
+    const { rerender } = render(<Bar on={false} />)
+    expect(screen.getByTestId('row').dataset.away).toBeUndefined()
+    // Nor is it asked how wide it is each time the page renders.
+    const asked = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    const once = asked.mock.calls.length
+    rerender(<Bar on={false} words="Seed of the piece" />)
+    expect(asked.mock.calls.length).toBe(once)
+    rerender(<Bar />)
+    expect(screen.getByTestId('row').dataset.away).toBe('1')
+    rerender(<Bar on={false} />)
     expect(screen.getByTestId('row').dataset.away).toBeUndefined()
   })
 
@@ -183,7 +208,6 @@ describe('a bar of one row', () => {
     fireEvent.click(field, { detail: 1 })
     expect(screen.getByTestId('more').getAttribute('aria-expanded')).toBe('false')
     expect(onField).not.toHaveBeenCalled()
-    // The next press is the field's again.
     fireEvent.pointerDown(field)
     fireEvent.click(field, { detail: 1 })
     expect(onField).toHaveBeenCalledTimes(2)

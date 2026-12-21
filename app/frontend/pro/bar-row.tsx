@@ -17,13 +17,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { inHand } from './inner'
 import { onlyShuts } from './only-shuts'
 
-/** The highest rank there is: `look/base.css` has a rule for each. */
-export const MOST_RANKS = 14
-
-/** A cell of the row whose own panel or menu is open. */
 const OPENED = '[aria-haspopup][aria-expanded="true"]:not([data-more])'
-
-/** What a figure or a word is typed in. */
 const TYPED = 'input:is([type="text"], [type="number"], :not([type]))'
 
 /** What the row needs to be told of itself: how wide it is, how wide what stands in it is, and what is away. */
@@ -35,22 +29,26 @@ export interface FoldableRow {
   needs(away: readonly number[]): number
 }
 
-/** The ranks to put away: as few as leave room for the rest. */
-export function ranksAway(row: FoldableRow): readonly number[] {
+/**
+ * The ranks to put away: as few as leave room for the rest. `last` is the last that is away as the row stands, and the
+ * asking begins there: no cell that stays is taken out of the row to ask, which would shut a list that is open in it.
+ */
+export function ranksAway(row: FoldableRow, last = 0): readonly number[] {
   const ranks = row.ranks()
   const room = row.has()
   if (room <= 0) return []
-  for (let count = 0; count < ranks.length; count++) {
-    const away = ranks.slice(0, count)
-    if (row.needs(away) <= room) return away
-  }
-  return ranks
+  const fits = (count: number) => count >= ranks.length || row.needs(ranks.slice(0, count)) <= room
+  // More is not there with none away, and not with the first alone in the tools' row. With it there, each rank that goes leaves more room.
+  for (const count of [0, 1]) if (fits(count)) return ranks.slice(0, count)
+  let count = Math.max(2, ranks.filter((rank) => rank <= last).length)
+  while (!fits(count)) count += 1
+  while (count > 2 && fits(count - 1)) count -= 1
+  return ranks.slice(0, count)
 }
 
 /** What a row shows by its width alone: a name, and the width in px from which it is there. */
 export type ShownFrom = Readonly<Record<string, number>>
 
-/** The names a row this wide shows, in a line. */
 export function shownAt(width: number, from: ShownFrom): string {
   return Object.keys(from)
     .filter((name) => width >= from[name])
@@ -76,6 +74,8 @@ function tell(el: HTMLElement, what: 'away' | 'shows', text: string): void {
 }
 
 const write = (el: HTMLElement, away: readonly number[]) => tell(el, 'away', away.join(' '))
+
+const lastAway = (el: HTMLElement) => Math.max(...(el.dataset.away ?? '').split(' ').map(Number))
 
 /** The cells of the row as they are laid out: what is only grouped for a reader is the row's own. */
 function laidIn(el: Element): Element[] {
@@ -139,10 +139,13 @@ function putUp(el: HTMLElement): void {
 
 /**
  * What of the row decides how wide it is: its words, and how many things are in it. Figures are of one width, so
- * one that counts on changes nothing. To fit the row is to lay it out once for each rank, which is some
+ * one that counts on changes nothing. To fit the row is to lay it out several times, which is some
  * milliseconds; the page renders many times for each time this changes.
  */
 const heldBy = (el: HTMLElement): string => `${el.querySelectorAll('*').length} ${el.textContent?.replace(/\d/g, '0') ?? ''}`
+
+/** In place of what a row holds, while the bar has a way of its own and nothing is put away. */
+const LET_BE = 'let be'
 
 export interface BarFold {
   open: boolean
@@ -160,38 +163,44 @@ export function useBarFold(ref: RefObject<HTMLElement | null>, on = true, from =
   const [asked, setOpen] = useState(false)
   const open = asked && on
   const opened = useRef(false)
-  /** How wide the row was when it was last fitted. */
-  const width = useRef(0)
-  /** What the row held when it was last fitted; null where it has to be fitted again whatever it holds. */
-  const fitted = useRef<string | null>(null)
+  const widthWhenFitted = useRef(0)
+  const heldWhenFitted = useRef<string | null>(null)
 
   const fit = useCallback(() => {
     const el = ref.current
-    fitted.current = null
+    heldWhenFitted.current = null
     if (!el) return
     // Open, only another width asks again what the row has room for: no cell leaves the panel under the hand that works it.
-    if (opened.current && el.clientWidth === width.current) return placeSheet(el)
-    putUp(el)
-    width.current = el.clientWidth
-    tell(el, 'shows', on ? shownAt(el.clientWidth, from) : '')
-    if (!on) return write(el, [])
-    write(el, ranksAway(rowOf(el)))
-    if (opened.current) return letDown(el)
-    fitted.current = heldBy(el)
+    if (opened.current && el.clientWidth === widthWhenFitted.current) placeSheet(el)
+    else {
+      putUp(el)
+      widthWhenFitted.current = el.clientWidth
+      tell(el, 'shows', on ? shownAt(el.clientWidth, from) : '')
+      write(el, on ? ranksAway(rowOf(el), lastAway(el)) : [])
+      if (opened.current) letDown(el)
+    }
+    heldWhenFitted.current = on ? heldBy(el) : LET_BE
   }, [ref, on, from])
 
   // Before it is painted: a cell that comes or goes with the piece never shows for a frame where it has no room.
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && opened.current !== open) (open ? letDown : putUp)(el)
+    if (el && opened.current !== open) {
+      if (open) letDown(el)
+      else putUp(el)
+      heldWhenFitted.current = null
+    }
     opened.current = open
-    if (!el || fitted.current === null || fitted.current !== heldBy(el)) fit()
+    if (!el || heldWhenFitted.current === null || heldWhenFitted.current !== (on ? heldBy(el) : LET_BE)) fit()
   })
 
   useEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const watch = new ResizeObserver(fit)
+    // It tells of a row it begins to watch and of one that is only higher too: shut, such a row stands as it was fitted.
+    const watch = new ResizeObserver(() => {
+      if (opened.current || heldWhenFitted.current === null || el.clientWidth !== widthWhenFitted.current) fit()
+    })
     watch.observe(el)
     // The words are a little wider once the page's own letters are there.
     void document.fonts?.ready.then(fit)
