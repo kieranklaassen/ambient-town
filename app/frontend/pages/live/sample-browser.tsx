@@ -735,7 +735,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           {fault && <span className="al-row__fault" data-testid="sample-unreadable">unreadable</span>}
           {moves && <span aria-hidden="true" className="al-passpip" data-testid="sample-pass-pip" />}
         </span>
-        {colour && <span aria-hidden="true" className="al-row__dot" style={{ background: `var(--lm-brush-${colour})` }} data-testid="sample-dot" />}
+        {colour && <span aria-hidden="true" className="al-row__dot" style={{ '--al-dot': `var(--lm-brush-${colour})` } as CSSProperties} data-testid="sample-dot" />}
         {durationSec != null && <span className="al-list__aside al-row__length">{formatLength(durationSec)}</span>}
         <span className="al-row__cells">
           {onRowMenu && (

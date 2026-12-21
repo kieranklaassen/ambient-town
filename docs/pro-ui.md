@@ -28,6 +28,7 @@ colours come from the scheme that is picked.
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
 | Find | a field of 40 px, rows of 28 |
+| The info view | eight cells high whatever it says, its first paragraph 13 px, what follows 11 px and muted |
 | The status bar | one cell of 20 px, its controls as high, no edge, 12 px words, hairlines between groups |
 | The time | 22 px in weight 300, its hundredths muted, the length after it 13 px and muted |
 | Type | 13 what is read and pressed, 12 a name beside a control and a figure, 11 a hint, a unit, a count and a key, 18 a title, 22 the time |
@@ -51,7 +52,8 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Waiting, or it failed | the edge and the word in `--pro-danger`, with a sign before it | a field, a line of a panel |
 
 The accent fills nothing else. A sound's own colour is on its glyph, its
-stroke, its tab, the top of its strip and the wave of its preview.
+stroke, its tab, the top of its strip and the wave of its preview. A dot of it
+in a list has a thin ring in a darker shade, so a pale one is seen on paper.
 
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
 under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, and two of

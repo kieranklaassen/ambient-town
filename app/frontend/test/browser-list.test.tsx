@@ -178,8 +178,8 @@ describe('a row of the browser', () => {
     const [painted, brush, walked] = SOUNDS.filter((sound) => sound.kind === 'drone')
     const list = samples({ brushSampleId: brush.id, inPiece: new Set([painted.id]), brushColours: new Map([[painted.id, 3], [brush.id, 5], [walked.id, 7]]) })
     const dot = (id: number) => list.querySelector<HTMLElement>(`[data-row-key="${id}"] [data-testid="sample-dot"]`)
-    expect(dot(painted.id)?.style.background).toBe('var(--lm-brush-3)')
-    expect(dot(brush.id)?.style.background).toBe('var(--lm-brush-5)')
+    expect(dot(painted.id)?.style.getPropertyValue('--al-dot')).toBe('var(--lm-brush-3)')
+    expect(dot(brush.id)?.style.getPropertyValue('--al-dot')).toBe('var(--lm-brush-5)')
     // A sound the arrows only passed was given a colour, and shows none.
     expect(dot(walked.id)).toBeNull()
   })

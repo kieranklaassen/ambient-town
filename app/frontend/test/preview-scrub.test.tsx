@@ -102,6 +102,14 @@ describe('the preview position at the foot of the browser', () => {
     expect(playCell().getAttribute('aria-label')).toBe('Play Rain.mp3')
   })
 
+  it('says when it has no sound to show, which a low window leaves its row out for', () => {
+    show()
+    expect(scrub().hasAttribute('data-empty')).toBe(false)
+    cleanup()
+    show({ brushSampleId: null })
+    expect(scrub().hasAttribute('data-empty')).toBe(true)
+  })
+
   it('is not there where the page gives no way to play from a place, nor under the other lists', () => {
     const { props, rerender } = show({ onPlayFrom: undefined })
     expect(screen.queryByTestId('preview-scrub')).toBeNull()

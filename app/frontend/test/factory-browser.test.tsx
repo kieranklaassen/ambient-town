@@ -1893,11 +1893,12 @@ describe('PresetBrowser and ChainBrowser', () => {
     }
     cleanup()
 
-    // What is beside the name gives way a hundred times as fast as the name does, and in the narrowest list it goes.
+    // What is beside the name is whole or on a line under it that the row does not show: a count cut in half would read as another. In the narrowest list it goes.
     render(<PresetBrowser enabled loadedId={null} loadingId={null} preview={IDLE_PREVIEW} error={null} onLoad={() => {}} onPreview={() => {}} />)
     expect(nameOf(screen.getAllByTestId('preset-row')[0]).className).not.toContain('max-w-')
-    expect(look).toMatch(/\.al-row__line > \.al-row__name \{\s*flex: 0 1 auto;\s*max-inline-size: none;/)
-    expect(look).toMatch(/\.al-row \.al-row__detail \{\s*flex: 1 100 0;/)
+    expect(look).toMatch(/\.al-row__line \{\s*display: flex;\s*flex-wrap: wrap;[^}]*overflow: hidden;/)
+    expect(look).toMatch(/\.al-row__line > \.al-row__name \{\s*flex: 0 1 auto;\s*max-inline-size: 100%;/)
+    expect(look).toMatch(/\.al-row \.al-row__detail \{\s*flex: 1 0 auto;/)
     expect(look).toMatch(/@container \(max-width: 190px\) \{[^@]*\.al-row__detail\)[^{]*\{\s*display: none;/)
   })
 
@@ -2556,7 +2557,7 @@ describe('SampleBrowser with the factory bank', () => {
     const dots = screen.getAllByTestId('sample-dot')
     expect(dots).toHaveLength(1)
     expect(sampleRows()[1].contains(dots[0])).toBe(true)
-    expect(dots[0].style.background).toBe('var(--lm-brush-3)')
+    expect(dots[0].style.getPropertyValue('--al-dot')).toBe('var(--lm-brush-3)')
     const footer = screen.getByTestId('sample-footer')
     expect(footer.textContent).toContain(second.name)
     expect(footer.textContent).toContain(formatLength(second.durationSec))

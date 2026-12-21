@@ -208,6 +208,8 @@ export default function PreviewScrub({ sound, playing, reading, enabled, positio
       aria-label="Preview position"
       data-testid="preview-scrub"
       data-state={reading ? 'reading' : playing ? 'playing' : 'idle'}
+      // With no sound to be of, the row says nothing: in a low window the list has its room.
+      data-empty={sound ? undefined : ''}
       {...infoProps('Preview position', why ?? infoText(INFO, length && `${name} is ${length} long.`))}
     >
       <PlayCell
