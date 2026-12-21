@@ -1848,10 +1848,10 @@ describe('PresetBrowser and ChainBrowser', () => {
     for (const heading of screen.getAllByRole('heading')) expect(known.has(heading.textContent!)).toBe(true)
 
     const target = screen.getByTestId('chain-target')
-    expect(target.textContent).toBe('OntoKeysStrokesMicMaster')
+    expect(target.textContent).toBe('OntoKeysSoundMicMaster')
     // One choice of the kit's, as the source of the samples is: the lit option is the pressed one.
     const cells = within(within(target).getByRole('group', { name: 'Onto' })).getAllByRole('button')
-    expect(cells.map((cell) => cell.textContent)).toEqual(['Keys', 'Strokes', 'Mic', 'Master'])
+    expect(cells.map((cell) => cell.textContent)).toEqual(['Keys', 'Sound', 'Mic', 'Master'])
     expect(cells.map((cell) => cell.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false'])
     fireEvent.click(screen.getByTestId('chain-target-master'))
     expect(onChannelChange).toHaveBeenCalledWith('master')
@@ -1973,7 +1973,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   it('names the chip after the channel and follows the rule for it', () => {
     chains(null, 'sound')
-    expect(screen.getByTestId('chain-scope-context').textContent).toMatch(/^For Strokes \d+$/)
+    expect(screen.getByTestId('chain-scope-context').textContent).toMatch(/^For Sound \d+$/)
     const lead = CHAIN_GROUPS_FOR.sound.map(labelOf)
     expect(chainHeadings().slice(0, lead.length)).toEqual(lead)
   })
@@ -1994,8 +1994,8 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(screen.getByTestId('chain-target-sound').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('chain-onto-sound').textContent).toBe('Rain')
     fireEvent.click(screen.getAllByTestId('chain-pick')[0])
-    expect(screen.getByTestId('chain-load').textContent).toBe('Load onto Strokes')
-    expect(screen.getByTestId('chain-load').title).toBe('Replaces the effects on Strokes (Rain) with this chain')
+    expect(screen.getByTestId('chain-load').textContent).toBe('Load onto Sound')
+    expect(screen.getByTestId('chain-load').title).toBe('Replaces the effects on Sound (Rain) with this chain')
   })
 
   it('marks a chain with every channel it is on, whichever one Onto shows', () => {
@@ -2007,7 +2007,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     })
     const row = (id: string) => screen.getAllByTestId('chain-row').find((item) => item.dataset.patchId === id)!
     expect(within(row(first.id)).getByTestId('chain-where').textContent).toBe('on Keys, Master')
-    expect(within(row(second.id)).getByTestId('chain-where').textContent).toBe('on Strokes')
+    expect(within(row(second.id)).getByTestId('chain-where').textContent).toBe('on Sound')
     expect(row(first.id).getAttribute('aria-current')).toBe('true')
     expect(within(row(third.id)).queryByTestId('chain-where')).toBeNull()
     expect(row(third.id).getAttribute('aria-current')).toBeNull()
@@ -2192,7 +2192,7 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(undescribedControls(document.body)).toEqual([])
     cleanup()
 
-    // Onto Strokes with the sound named, onto Mic, and onto Strokes with no sound to go onto.
+    // Onto Sound with the sound named, onto Mic, and onto Sound with no sound to go onto.
     chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound')
     fireEvent.click(screen.getAllByTestId('chain-pick')[0])
     expect(screen.getByTestId('chain-onto-sound')).toBeTruthy()
@@ -3038,7 +3038,7 @@ describe('useFactory', () => {
     expect(hook.result.current.chainId).toBeNull()
     expect(hook.result.current.chainsOn.master).toBe(chain.id)
 
-    // The Strokes mark is the sound's own: another sound has no chain on it.
+    // The mark on Sound is the sound's own: another sound has no chain on it.
     hook.rerender({ channel: 'input', sound: { sampleId: 8, name: 'Bell', colour: null } })
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id, instrument: chain.id })
 

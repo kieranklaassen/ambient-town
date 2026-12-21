@@ -53,8 +53,8 @@ been checked; if **Connect screen** fails there, that is the first suspect.
 ## Connecting
 
 1. Open **Keys** in the bottom bar and press **Set up inputs** in its Play
-   block: the sheet of what plays the Keys opens. Next to **MIDI** in it is a
-   **Push** block.
+   block: the sheet of what plays the Keys opens. Under **MIDI** in it is
+   **Push**.
 2. **Connect Push**. The browser asks for MIDI with sysex the first time
    (sysex is how the pad colours get there). The pads light up.
 3. **Connect screen**. The browser shows its USB chooser; pick the Push. In
@@ -140,8 +140,8 @@ What a press came to is written across the title line for a moment.
 
 | Page | Button | Above | Encoders | Below |
 | ---- | ------ | ----- | -------- | ----- |
-| Device | **Device**; again, the next channel | The devices of the shown channel: the instrument, each effect, Out. With **Delete** held, an effect is taken out | Eight parameters of the picked device | Keys, Strokes, Mic, Master; the preset before and after; the eighth turns the effect on and off |
-| Mix | **Mix**; again Pans, then Channels | Levels, Pans, Channels | One painted sound each; or keys, mic, strokes, reverb and master | The painted sounds: a press picks one. In Channels, the channel's devices |
+| Device | **Device**; again, the next channel | The devices of the shown channel: the instrument, each effect, Out. With **Delete** held, an effect is taken out | Eight parameters of the picked device | Keys, Sound, Mic, Master; the preset before and after; the eighth turns the effect on and off |
+| Mix | **Mix**; again Pans, then Channels | Levels, Pans, Channels | One painted sound each; or keys, mic, all sounds, reverb and master | The painted sounds: a press picks one. In Channels, the channel's devices |
 | Stroke | **Clip**; again, the next stroke | Mute, Reverse, To playhead, Clear auto, the stroke before and after | Start, Length, Row, Height, Level, Fade in, Fade out, how often it sounds | Its sound as the brush, Its effects, Deselect |
 | Chords | **Note** twice | Play, Hold, Drift, New, Another | Feel, Rhythm, Length, Octave, Colour, the picked chord | The four chords by name; the chord before and after on the ring |
 | Scale | **Scale** | In key, and six roots | Scale, Root, Pad octave | Lock keys, and the other six roots |

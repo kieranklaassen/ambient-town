@@ -11,7 +11,7 @@ const KIND_INFO: Record<MakeKind, string> = {
   instrument:
     'Makes a new instrument preset from a few words: the agent picks an instrument, its settings and its effects. It is kept at the head of this list, under Made, and loads onto Keys like any other.',
   effect:
-    'Makes a new chain of effects from a few words: the agent picks the effects and their settings. It is kept at the head of this list, under Made, and loads onto Keys, Strokes, Mic or Master like any other.',
+    'Makes a new chain of effects from a few words: the agent picks the effects and their settings. It is kept at the head of this list, under Made, and loads onto Keys, a sound, Mic or Master like any other.',
 }
 
 /** What the field suggests writing, by kind: short enough to read in a narrow pane. */

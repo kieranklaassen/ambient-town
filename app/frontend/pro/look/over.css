@@ -547,19 +547,35 @@
   white-space: nowrap;
 }
 
-/* What the list is of: one is chosen, and a switch before them sets the order. */
+/* What the list is of: one is chosen, and at the far end a tick says how it is laid out. */
 .workstation-shell.sg-grid .al-pick__chips {
   display: flex;
   flex: none;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
   padding: 8px var(--al-pick-side) 0;
 }
 
 .workstation-shell.sg-grid .al-pick__chips-end {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: 4px;
   margin-inline-start: auto;
+}
+
+/* As tall as the chips and in their type. Its word ends where the search over it does. */
+.workstation-shell.sg-grid .al-pick .al-pick-tick {
+  flex: none;
+  block-size: 22px;
+  margin-inline-end: -6px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-pick .al-pick-tick[aria-pressed='true'] {
+  color: var(--pro-text);
 }
 
 .workstation-shell.sg-grid .al-pick-chip {
@@ -600,11 +616,6 @@
   color: inherit;
 }
 
-.workstation-shell.sg-grid .al-pick-chip--switch {
-  margin-inline-end: 6px;
-  background: var(--al-press);
-}
-
 .workstation-shell.sg-grid .al-pick-chip--on,
 .workstation-shell.sg-grid .al-pick-chip--on:hover:not(:disabled) {
   background: var(--al-accent-fill);
@@ -622,12 +633,6 @@
 
 .workstation-shell.sg-grid .al-pick-chip--on .al-pick-chip__count {
   color: inherit;
-}
-
-.workstation-shell.sg-grid .al-pick-chip--switch.al-pick-chip--on,
-.workstation-shell.sg-grid .al-pick-chip--switch.al-pick-chip--on:hover:not(:disabled) {
-  background: var(--pro-accent-soft);
-  color: var(--al-on-soft);
 }
 
 .workstation-shell.sg-grid .al-pick__body {
@@ -694,8 +699,24 @@
   outline: 0;
 }
 
-.workstation-shell.sg-grid .al-pick__list--first {
-  flex: 0 0 260px;
+/* The presets of an instrument are a list of their own in the pane beside the instruments: its rows run to the pane's edges, a row's inset short of them. */
+.workstation-shell.sg-grid .al-pick__list--in {
+  margin-block-start: 6px;
+  margin-inline: calc((var(--al-pick-side) - var(--al-over-inset)) * -1);
+  padding-block-end: 0;
+}
+
+/* What plays now, over the presets one is looking through: a line to read, between two hairlines, and not a row of the list. */
+.workstation-shell.sg-grid .al-pick__now {
+  display: flex;
+  flex: 0 0 26px;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 8px;
+  padding-inline: 4px;
+  border-block: 1px solid var(--pro-line);
+  font-size: var(--pro-label-size);
+  white-space: nowrap;
 }
 
 .workstation-shell.sg-grid .al-pick__list--alone {
@@ -720,6 +741,11 @@
   margin-inline: calc(var(--al-over-inset) * -1);
   padding-inline: calc(var(--al-over-inset) + 8px);
   background: var(--pro-raised);
+}
+
+/* In the pane a head stands on the pane. */
+.workstation-shell.sg-grid .al-pick__list--in [data-pinned-head] {
+  background: var(--pro-panel);
 }
 
 .workstation-shell.sg-grid .al-pick__row {
@@ -1211,10 +1237,6 @@
     flex-direction: column;
   }
 
-  .workstation-shell.sg-grid .al-pick__list--first {
-    flex-basis: 42%;
-  }
-
   .workstation-shell.sg-grid .al-pick__detail {
     flex: none;
     border-block-start: 1px solid var(--pro-line);
@@ -1224,6 +1246,37 @@
   .workstation-shell.sg-grid .al-pick__detail > :not(:first-child, :last-child),
   .workstation-shell.sg-grid .al-pick__does > :not(.al-pick__action) {
     display: none;
+  }
+
+  /* The instruments keep their presets beside them, under the row of families: a preset is picked there and nowhere else. */
+  .workstation-shell.sg-grid .al-pick__body--two {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / 45% minmax(0, 1fr);
+  }
+
+  /* Two columns of names in a phone's width: a row there is its name. What plays is said by the line in the pane, and a star is pressed at the pane's head and on the preset in hand. */
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__list .al-pick__beside,
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__list .al-pick__on,
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__list .al-pick-star,
+  .workstation-shell.sg-grid .al-pick__list--in .al-pick__row:not(.al-pick__row--cursor) > .al-pick-star:not(.al-pick-star--on) {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__rail {
+    grid-column: 1 / -1;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two > .al-pick__detail {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--pro-line);
+  }
+
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__list--in {
+    display: block;
+  }
+
+  .workstation-shell.sg-grid .al-pick__detail > .al-pick__now {
+    display: flex;
   }
 
   /* A row of chips goes on sideways and does not break, and the kinds are such a row: the height is the list's. */
@@ -1904,6 +1957,155 @@
 
   .workstation-shell.sg-grid .al-sheet__head .al-keycap {
     display: none;
+  }
+}
+
+/*
+  ---- What plays the Keys (`device-strip.tsx`) ----
+
+  A window as Settings is, from the parts of a panel. The names stand down
+  the left, each with how it stands under it, and what is pressed stands to
+  the right of them on one edge. Air parts one from the next.
+*/
+
+.workstation-shell.sg-grid .lm-kept-sheet-ground {
+  align-items: flex-start;
+  padding: max(8px, 12vh) 8px 8px;
+  background: transparent;
+}
+
+.workstation-shell.sg-grid .al-inputs {
+  max-inline-size: 560px;
+  padding: 0;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__head {
+  block-size: 48px;
+  padding: 0 16px;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__title {
+  font-size: var(--pro-title-size);
+  font-weight: 400;
+  line-height: 24px;
+}
+
+/* The kit writes the word Close, which is what is read out. What is seen is the cross of every other window. */
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__close {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  text-indent: -999px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__close:hover {
+  background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__close::before {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 12px;
+  block-size: 12px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath d='M2 2 10 10M10 2 2 10'/%3E%3C/svg%3E") center / 12px no-repeat;
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-kept-sheet__body {
+  container: al-inputs / inline-size;
+  padding: 2px 16px 20px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-content: start;
+  gap: 0 24px;
+  padding: 0;
+  border: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part + .lm-sheet-part {
+  margin-block-start: 20px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part > * {
+  grid-column: 2;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part > .lm-sheet-part__head {
+  grid-area: 1 / 1 / span 2;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+/* As tall as what is pressed beside it, so the two are on one line. */
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__name {
+  font-size: var(--pro-text-size);
+  line-height: var(--al-part);
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__state {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-inputs .lm-sheet-part__state[data-on] {
+  color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-inputs .al-panel__stands {
+  min-block-size: var(--al-part);
+}
+
+/* The name of what is connected has the room, and what is pressed stands after it. */
+.workstation-shell.sg-grid .al-inputs .al-panel__stands > .lm-dropdown,
+.workstation-shell.sg-grid .al-inputs .al-panel__stands > .al-panel__words {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-inputs .al-panel__stands > .lm-tick {
+  margin-inline: -4px auto;
+}
+
+/* The keys keep the size of a piano's under a finger: what a phone has no room for is past the window's edge. */
+.workstation-shell.sg-grid .al-inputs__keys {
+  overflow-x: clip;
+}
+
+.workstation-shell.sg-grid .al-inputs__keys > * {
+  padding: 0;
+}
+
+@container al-inputs (max-width: 420px) {
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part > * {
+    grid-column: 1;
+  }
+
+  /* The name and how it stands share the line over what is pressed. */
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part > .lm-sheet-part__head {
+    grid-area: 1 / 1;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .workstation-shell.sg-grid .al-inputs .lm-sheet-part__name {
+    line-height: 24px;
   }
 }
 

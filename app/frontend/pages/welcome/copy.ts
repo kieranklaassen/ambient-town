@@ -704,7 +704,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Chains',
         features: [
-          { name: 'Four channels', text: 'Keys, Strokes, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
+          { name: 'Four channels', text: 'Keys, Sound, Mic and Master each take a chain. Every painted sound has a chain of its own, so each stroke of it runs through it.' },
           { name: 'Add, swap, reorder', keys: 'Q swaps', text: 'Add an effect from a search that puts what suits the channel first. Swap one for another in place. Carry a plate along the chain to reorder it.' },
           { name: `${n(chains)} chains`, text: `Ready-made rows of effects, ${COUNTS.bankChains} in the bank and ${COUNTS.inAPack} more in each of ${COUNTS.wholePacks} packs, in seven groups: Space, Echo, Tape, Motion, Texture, Pitch and Master. Hear one first, then say which channel it goes onto.` },
           { name: 'Your plug-ins', marks: ['mac'], text: 'VST3 and Audio Unit plug-ins sit in the chains beside the built-in effects, and plug-in instruments play from the keys. A plug-in that crashes in the scan is left out, and the scan goes on.' },

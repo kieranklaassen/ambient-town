@@ -531,7 +531,7 @@ export const patchTools: AgentTool[] = [
     name: 'audition_patch',
     title: 'Preview a preset or chain',
     description:
-      'Plays eight seconds of a preset or a chain beside the session without loading anything: its Play button. A chain is heard on the sound the Strokes channel ("sound") shows, else on a dry electric piano. stop_audition stops it.',
+      'Plays eight seconds of a preset or a chain beside the session without loading anything: its Play button. A chain is heard on the sound the Sound channel ("sound") shows, else on a dry electric piano. stop_audition stops it.',
     area: 'patches',
     input: object({ patchId: PATCH_ID }, ['patchId']),
     needsAudio: true,

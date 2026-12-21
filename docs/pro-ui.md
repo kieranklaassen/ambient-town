@@ -50,6 +50,8 @@ pointer is on it.
 | A row of a list, a menu, a tree | 24 px, text 13, 12 px at its sides |
 | A row of a panel | its name at the left, 13 px, with what more there is to say in a line of 12 px, muted, under it; its control at the right, 32 px from row to row |
 | A panel, a menu, a picker | radius 6, a soft shadow; a panel has 16 px round it and a title of 18 px in weight 400 |
+| A window that is not a page of its own (Settings, What plays the Keys) | a head of 48 px with its title and a cross, no line under it; the names down the left in a column of 132 px, what is pressed on one edge 24 px to the right of them, 20 px of air between two of them and no line. How a thing stands is said once, under its name, 12 px and muted, in the accent while it is on. No veil lies over the page, and a press beside the window closes it |
+| A picker (effects, chains, instruments) | 680 by 488 px, one form for all three (`picker.tsx`): the search over a row of chips; under them a column of kinds with how many each has, the list, and at the right what the cursor is on, with its one action at the foot. A row has a small square of its plate's colour before its name, and the name at the right stands on that colour. The action names where a thing goes by the name the tabs have for it, and by the sound's own where it goes onto a sound (Add to Low drone D) |
 | Find | a field of 40 px, rows of 28; a place begins with an arrow, stands at the right or, where it does not fit, under the name, and what was typed is never cut off. Its foot says how many are shown at the left and what Enter does at the right |
 | A right-click menu | what is done at once, by groups, then what is set, each with what it is set to at the right. A row that opens shows an amount as a scale with a line along its foot as far as the amount goes, which is dragged along and has places to press, and its figure with less and more beside it |
 | The info view | eight cells high whatever it says, on lines of 17 px that are whole or not there. Its first sentence stands by itself, 13 px in the full ink; what follows is under it, 12 px and muted. The key that does the same is a small key beside the name, and a small arrow at its foot says that there is more |
@@ -76,6 +78,8 @@ the perform deck and the hand keep their own sizes. A window's cell is still
 | Chosen, and it stands for nothing done | lifted (`--al-press-row-chosen` on a row of values, `--al-press-chosen` elsewhere), words in `--pro-text`, weight 500, by `data-neutral` on the option | All in a scope, Never in Age, Off and None in a row of values, and how the Mic stands until it is touched: Stereo, With effects, Keep |
 | Set to its usual value | words in `--pro-muted` in a menu, and on the ground of what is pressed half-way from there to `--pro-text`; a slider's fill and its figure in `--pro-muted`, still read at 4.5 to 1. What was changed is in full ink, and a slider that was moved in the accent. By `data-usual` on the control, and for a list and a slider by one rule in `base.css`, wherever they stand. The four lines of Randomize keep their sound's colour, fainter until they are moved | the tuning, a level at 0 dB, a pan in the middle, Depth at 100 %, the lists and the sliders of the browser and of a block of the chain, what a menu's row is set to |
 | A switch that changes the sound or what is in hand, on | the accent's soft ground, words in `--al-on-soft` | Loop, Piece, Agent, the effects of a strip |
+| A switch that sorts a list and hides nothing of it | a tick with its word, at the right end of the row of chips, away from the choices that narrow the list | Fits a sound first, Show what plays |
+| A card that can be pressed | the pressed ground, as everything that is pressed, and no edge; the one in hand has the accent, the one that sounds a part of the colour of the Keys | the four chords |
 | A switch of the view, on | its ink in the accent (`--pro-accent`), no ground; off, its ink is muted. By `data-view-switch` | Browser, Play on click, Follow, Info, Computer keys, Focus, Perform, Mix |
 | A tab | a line of 2 px in the accent under it, weight 500 | the browser, the bottom bar |
 | A page of a panel, chosen from a list at its side | the pressed ground (`--al-press`), words in `--pro-text` | Settings |
@@ -115,6 +119,12 @@ says its name on the first and on every eighth after it, and each says it in
 hand. A chain's row names its first effect and how many more there are, and
 all of them in a browser dragged to 440 px; they are in its tooltip and in the
 info view too, and at the foot once the row is picked.
+
+One place has one name. The tab, the list of chains, the pickers, the browser's
+Onto and the Push say Sound for the chain of the sound in hand, beside Keys,
+Mic and Master; where every painted sound is meant together, as in the column
+of what arrives at the Master, the word is Sounds. A stroke is what is on the
+field, and Strokes names nothing else.
 
 `pro-tokens.test.ts` works the colours out in all nine schemes and fails a word
 under 4.5 to 1 on any ground it stands on, an edge under 3 to 1, two of the

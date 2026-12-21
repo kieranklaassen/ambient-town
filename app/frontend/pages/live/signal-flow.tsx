@@ -234,7 +234,8 @@ export function InBlock<Id extends string>({
   sources,
   onShow,
 }: {
-  sources: readonly { id: Id; label: string }[]
+  /** A row's own words where the usual ones, "the Keys channel", do not say what a press shows. */
+  sources: readonly { id: Id; label: string; title?: string; info?: string }[]
   onShow: (id: Id) => void
 }) {
   return (
@@ -244,17 +245,17 @@ export function InBlock<Id extends string>({
       className="shrink-0"
       data-testid="device-in"
     >
-      {sources.map(({ id, label }) => (
+      {sources.map(({ id, label, title, info }) => (
         <button
           key={id}
           type="button"
-          title={`Show the ${label} channel`}
+          title={title ?? `Show the ${label} channel`}
           onClick={() => onShow(id)}
           className="al-flow"
           data-testid={`flow-in-${id}`}
           {...infoProps(
-            `${label} channel`,
-            `Shows the ${label} channel with its own chain: one of the channels that play into the Master.`,
+            `${label} in the Master`,
+            info ?? `Shows the ${label} channel with its own chain: one of the channels that play into the Master.`,
           )}
         >
           {label}

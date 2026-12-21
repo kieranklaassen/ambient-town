@@ -1,7 +1,7 @@
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
@@ -14,7 +14,7 @@ import BarPlaces, { inputPlaceNote, type BarPlace } from './bar-places'
 import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
-import { keysLine } from './info-keys'
+import { keyLine, keysLine } from './info-keys'
 import type { PresetPreview } from './instrument-picker'
 import InstrumentRack, { CHAIN_PANEL, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
@@ -25,6 +25,7 @@ import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixActs, soundsOf, soundsText, type MixChannel, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
 import NotesBlock, { type NoteMakerTools } from './notes-block'
+import { PanelAction, PanelStands, PanelStatus } from './panel-parts'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
@@ -50,7 +51,7 @@ export type { LiveInputPanelProps }
  */
 export const DEVICE_CHANNELS = [
   { id: 'instrument', label: 'Keys' },
-  { id: 'sound', label: 'Strokes' },
+  { id: 'sound', label: 'Sound' },
   { id: 'input', label: 'Mic' },
   { id: 'master', label: 'Master' },
 ] as const
@@ -60,8 +61,21 @@ const CHANNEL_LABELS = Object.fromEntries(
   DEVICE_CHANNELS.map((channel) => [channel.id, channel.label]),
 ) as Record<(typeof DEVICE_CHANNELS)[number]['id'], string>
 
-/** What arrives at the Master: every channel in front of it. */
-const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master')
+/**
+ * What arrives at the Master: every channel in front of it. All the painted
+ * sounds arrive there together, so their row says Sounds, while the channel it
+ * shows is that of the one in hand.
+ */
+const MASTER_SOURCES = DEVICE_CHANNELS.filter((channel) => channel.id !== 'master').map((channel) =>
+  channel.id === 'sound'
+    ? {
+        ...channel,
+        label: 'Sounds',
+        title: 'Show the chain of the sound in hand',
+        info: 'Every painted sound, each through a chain of its own, plays into the Master here. A press shows the chain of the sound in hand; with none in hand it lists the sounds to pick from.',
+      }
+    : channel,
+)
 
 /** The two views of the bar, as the switch above the channel list names them. */
 /** The desktop app's extra tab: what its plug-in host found. Not a channel, so it sits last. */
@@ -278,7 +292,7 @@ const LOW_VIEW_ROWS = 12
 const SOUND_KEY = 'sound:'
 const soundKey = (sampleId: number): string => `${SOUND_KEY}${sampleId}`
 /** The painted sounds' channel in the picker while no sound is in hand: its chain asks for one. */
-const STROKES_LABEL = DEVICE_CHANNELS.find((channel) => channel.id === 'sound')?.label ?? 'Strokes'
+const SOUND_LABEL = CHANNEL_LABELS.sound
 
 /** A knob cell is three rows of the module; the title bar and the strip's top rule come off first. */
 export function knobRows(stripRows: number): number {
@@ -666,7 +680,7 @@ export default function DeviceStrip({
                   {sound && !mix.channels.some((entry) => entry.sampleId === sound.sampleId) && (
                     <option value={soundKey(sound.sampleId)}>{sound.name}</option>
                   )}
-                  {!sound && <option value="sound">{STROKES_LABEL}</option>}
+                  {!sound && <option value="sound">{SOUND_LABEL}</option>}
                   {tabs
                     .filter((tab) => tab.id !== 'sound')
                     .map((tab) => (
@@ -789,7 +803,7 @@ export default function DeviceStrip({
                   onSoundNeeded={onSoundNeeded}
                   randomize={randomize}
                   squareRandomize={squareRandomize}
-                  channelLabel={CHANNEL_LABELS.sound}
+                  channelLabel={sound.name}
                   preview={effectPreview}
                   out={out('sound')}
                 />
@@ -807,7 +821,7 @@ export default function DeviceStrip({
               ) : (
                 <Hint
                   infoTitle="No sound picked"
-                  info="The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
+                  info="The Sound channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
                 >
                   Pick a sound to give it its own effects.
                 </Hint>
@@ -883,12 +897,12 @@ export default function DeviceStrip({
         open={inputsOpen}
         onClose={() => setInputsOpen(false)}
         title="What plays the Keys"
-        foot="Opened from Set up inputs in the Play block. All of it goes on playing with this closed."
-        className="al-inputs"
+        className="al-panel al-inputs"
         data-testid="inputs-sheet"
         closeProps={{
+          className: 'al-panel__close',
           'data-testid': 'inputs-close',
-          ...infoProps('Close', 'Closes the sheet. What is set up here goes on playing the Keys.'),
+          ...infoProps('Close', infoText('Closes the window. What is set up here goes on playing the Keys. A press anywhere outside the window does the same.', keyLine('overlay.dismiss'))),
         }}
       >
         <div className="contents" data-testid="note-sources">
@@ -896,11 +910,6 @@ export default function DeviceStrip({
             name="Keyboard"
             state={play.computerKeys ? 'Computer keys on' : 'Computer keys off'}
             on={play.computerKeys}
-            line={
-              play.computerKeys
-                ? 'Press a key with the pointer or a finger, or play the letter on it.'
-                : 'Press a key with the pointer or a finger. The switch that lets the letters play is the cell left of Key Map.'
-            }
             data-testid="device-keyboard"
             {...infoProps(
               'Keyboard',
@@ -922,59 +931,54 @@ export default function DeviceStrip({
                 shown={play.shown}
               />
             </div>
+            {!play.computerKeys && <PanelStatus>The cell left of Key Map lets the letters play.</PanelStatus>}
           </SheetPart>
           <SheetPart
             name="MIDI"
             state={midiInputs > 0 ? (midiInputs === 1 ? '1 connected' : `${midiInputs} connected`) : 'None connected'}
             on={midiInputs > 0}
-            line="Every MIDI keyboard that is plugged in plays the instrument, and its sustain pedal holds notes. Map gives its knobs, faders and pads to controls of the page."
             data-testid="device-midi"
             {...infoProps(
               'MIDI',
               'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders, pads and pedals drive controls of the page: a sustain pedal given to Freeze holds the moment under the foot.',
             )}
           >
-            <div className="al-inputs__list">
-              <MidiControls
-                enabled={playable}
-                surface={surface}
-                onNoteOn={onMidiNoteOn}
-                onNoteOff={onMidiNoteOff}
-                onSustain={onMidiSustain}
-                onKeep={onMidiKeep}
-                storage={storage}
-                hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
-                onInputsChange={setMidiInputs}
-                onLinkChange={onMidiLinkChange}
-              >
-                {/* Map mode is worked on the page itself: the sheet gets out of its way. */}
-                {midiMap && (
-                  <MidiMapCell
-                    {...midiMap}
-                    onToggle={() => {
-                      midiMap.onToggle()
-                      setInputsOpen(false)
-                    }}
-                  />
-                )}
-              </MidiControls>
-            </div>
+            <MidiControls
+              enabled={playable}
+              surface={surface}
+              onNoteOn={onMidiNoteOn}
+              onNoteOff={onMidiNoteOff}
+              onSustain={onMidiSustain}
+              onKeep={onMidiKeep}
+              storage={storage}
+              hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
+              onInputsChange={setMidiInputs}
+              onLinkChange={onMidiLinkChange}
+            >
+              {/* Map mode is worked on the page itself: the sheet gets out of its way. */}
+              {midiMap && (
+                <MidiMapCell
+                  {...midiMap}
+                  onToggle={() => {
+                    midiMap.onToggle()
+                    setInputsOpen(false)
+                  }}
+                />
+              )}
+            </MidiControls>
           </SheetPart>
           {push && (
             <SheetPart
               name="Push"
               state={push.status.midi === 'on' ? 'Connected' : 'Not connected'}
               on={push.status.midi === 'on'}
-              line="An Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows."
               data-testid="device-push"
               {...infoProps(
                 'Push',
                 'A note source of the Keys channel and a control surface: an Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows.',
               )}
             >
-              <div className="al-inputs__list">
-                <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
-              </div>
+              <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
             </SheetPart>
           )}
           {play.voice && (
@@ -982,11 +986,10 @@ export default function DeviceStrip({
               name="Voice"
               state={play.voice.on ? 'Playing the Keys' : 'Off'}
               on={play.voice.on}
-              line={`Hum, sing or whistle into the microphone and each note plays the instrument. ${VOICE_TAKES[play.voice.takes]}`}
               data-testid="device-voice"
               {...infoProps('Voice', voiceInfo(play.voice))}
             >
-              <div className="al-inputs__row">
+              <PanelStands>
                 <Tick
                   on={play.voice.on}
                   onChange={play.voice.onChange}
@@ -998,7 +1001,7 @@ export default function DeviceStrip({
                   Play with my voice
                 </Tick>
                 {/* Sing's panel is under this sheet: the sheet gets out of its way. */}
-                <PlainAction
+                <PanelAction
                   onClick={() => {
                     play.voice?.onSetUp()
                     setInputsOpen(false)
@@ -1010,8 +1013,10 @@ export default function DeviceStrip({
                   )}
                 >
                   Set up Sing
-                </PlainAction>
-              </div>
+                </PanelAction>
+              </PanelStands>
+              {/* While it plays: what Keep and Record take of it. Before that, what it does. */}
+              <PanelStatus>{play.voice.on ? VOICE_TAKES[play.voice.takes] : 'Hum, sing or whistle, and each note plays the instrument.'}</PanelStatus>
             </SheetPart>
           )}
         </div>

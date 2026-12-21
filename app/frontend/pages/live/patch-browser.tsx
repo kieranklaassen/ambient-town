@@ -171,7 +171,7 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   enabled: boolean
   /** Whether the picked row can load now (a chain needs a channel to go on). */
   canLoad?: boolean
-  /** The rows that are loaded, each with where, as its mark reads: "Keys", "Strokes". */
+  /** The rows that are loaded, each with where, as its mark reads: "Keys", "Sound". */
   loadedOn: ReadonlyMap<string, string>
   loadingId: string | null
   previewingId: string | null

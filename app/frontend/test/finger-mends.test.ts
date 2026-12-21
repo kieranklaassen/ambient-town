@@ -77,13 +77,12 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   const five = css.slice(from, next < 0 ? undefined : next)
   const menu = five.slice(five.indexOf('@media (pointer: coarse) {'), five.indexOf('Sing in a narrow panel under a finger'))
   const sing = five.slice(five.indexOf('Sing in a narrow panel under a finger'), five.indexOf('The Play block of the Keys under a finger'))
-  const play = five.slice(five.indexOf('The Play block of the Keys under a finger'), five.indexOf('The sheet of what plays the Keys under a finger'))
-  const sheet = five.slice(five.indexOf('The sheet of what plays the Keys under a finger'))
+  const play = five.slice(five.indexOf('The Play block of the Keys under a finger'))
 
   it('sizes the menu for a finger alone', () => {
     expect(from).toBeGreaterThan(0)
-    // Every rule of the menu, the Play block and its sheet is inside a query for a finger: a mouse has the rows of the module.
-    for (const part of [menu, play, sheet]) {
+    // Every rule of the menu and the Play block is inside a query for a finger: a mouse has the rows of the module.
+    for (const part of [menu, play]) {
       const outer = part.slice(part.indexOf('@media')).split('\n').filter((line) => /^\S/.test(line))
       expect(outer.filter((line) => !['/*', '*/', '}'].includes(line))).toEqual(['@media (pointer: coarse) {'])
     }
@@ -157,27 +156,31 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
   })
 
   it('shares out a flat bar between the ticks of the Play block', () => {
-    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (max-height: 110px) {'))
-    const least = play.slice(play.indexOf('@container play (max-height: 110px) {'))
+    const flat = play.slice(play.indexOf('@container play (max-height: 170px) {'), play.indexOf('@container play (max-height: 130px) {'))
+    const least = play.slice(play.indexOf('@container play (max-height: 130px) {'))
     // Between the two rows of ticks are only the lamps, which nobody presses: each row reaches 12 px over them, and 4 over what it has on its other side. 40 px each.
     expect(flat).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -12px;/)
     expect(flat).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -12px 0 -4px;/)
     expect(flat).not.toMatch(/margin|gap/)
-    // With the lamps gone the two rows stand 4 px apart.
+    // With the lamps gone the two rows stand 4 px apart: that is at the height the lamps go.
+    expect(css).toMatch(/\n@container play \(max-height: 130px\) \{(?:(?!\n\}).)*\.al-play__lamps \{\s*display: none;/s)
     expect(least).toMatch(/\.al-play \.lm-tick::after \{\s*inset: -4px 0 -2px;/)
     expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -2px 0 -4px;/)
   })
 
-  it('draws Close, a tick and an action of the sheet of what plays the Keys 28 px tall, pressed over 40', () => {
-    expect(sheet).toMatch(
-      /\.al-inputs :is\(\.lm-kept-sheet__close, \.lm-tick, \.lm-plain-action\),\n\s*\.al-inputs__list \.lm-button \{\s*position: relative;\s*block-size: 28px;/,
-    )
-    expect(sheet).toMatch(/\.al-inputs__list \.lm-button::after \{\s*position: absolute;\s*inset: -7px 0;/)
-    // One action under another thing of its list has the room for its press over it.
-    expect(sheet).toMatch(/\.al-inputs__list > div > \.lm-button:not\(:first-child\) \{\s*margin-block-start: 6px;/)
-    expect(sheet).toMatch(/\.al-inputs__list \.al-field \{\s*block-size: 40px;/)
-    // The list no longer scrolls inside the sheet that scrolls.
-    expect(sheet).toMatch(/\.al-inputs__list \{\s*max-block-size: none;/)
+  it('makes what is pressed in the sheet of what plays the Keys 40 px tall, as in any panel', () => {
+    const strip = readFileSync(join(here, '../pages/live/device-strip.tsx'), 'utf8')
+    const over = readFileSync(join(here, '../pro/look/over.css'), 'utf8')
+    const own = over.slice(over.indexOf('---- What plays the Keys'), over.indexOf('---- The agent (`agent-window.tsx`) ----'))
+    // The window is a panel and its cross is a panel's, whose sizes under a finger are held above.
+    expect(strip).toMatch(/className="al-panel al-inputs"/)
+    expect(strip).toMatch(/className: 'al-panel__close',/)
+    // Its own rules leave those sizes as they are.
+    const close = own.slice(own.indexOf('.lm-kept-sheet__close {'), own.indexOf('@container al-inputs'))
+    expect(close).not.toMatch(/\.lm-kept-sheet__close \{[^}]*(?:inline|block)-size/)
+    expect(own).not.toMatch(/--al-part:/)
+    // What stands beside a list or a switch is on a line as tall as they are.
+    expect(own).toMatch(/\.al-panel__stands \{\s*min-block-size: var\(--al-part\);/)
   })
 
   it('keeps every kind of the browser whole: what has no room is on a line under the first, brought up a line at a time', () => {

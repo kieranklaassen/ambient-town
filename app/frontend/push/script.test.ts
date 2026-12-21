@@ -245,7 +245,7 @@ describe('the device page', () => {
     ])
     expect(screen?.bottom.slice(0, 4).map((button) => button?.label)).toEqual([
       'Keys',
-      'Strokes',
+      'Sound',
       'Mic',
       'Master',
     ])

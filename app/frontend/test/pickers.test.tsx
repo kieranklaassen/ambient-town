@@ -302,13 +302,17 @@ describe('The Add effect picker', () => {
     expect(screen.getByTestId('instrument-chain-add-kind-delay').getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('puts the kinds that suit the channel first and the others under them, until For is switched off', async () => {
+  it('puts the kinds that suit the channel first and the others under them, until the tick is taken off', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="master" />)
     fireEvent.click(screen.getByTestId('master-chain-add'))
     const chip = screen.getByTestId('master-chain-add-for')
-    expect(chip.textContent).toBe('For Master')
+    expect(chip.textContent).toBe('Fits a master first')
     expect(chip.getAttribute('aria-pressed')).toBe('true')
+    // It sorts and hides nothing: a tick at the end of the row, apart from the chips that narrow the list.
+    expect(chip.classList.contains('lm-tick')).toBe(true)
+    expect(screen.getByRole('button', { name: 'All' }).classList.contains('lm-tick')).toBe(false)
+    expect(chip.parentElement!.classList.contains('al-pick__chips-end')).toBe(true)
     const fits = new Set<string>(CHANNEL_FITS.master)
     const all = insertable(live)
     // The dynamics suit a master, the delay does not: both are listed, each under its own kind, the one that suits first.
@@ -2213,24 +2217,63 @@ describe('The instrument and preset picker', () => {
     expect(screen.getByTestId('sound-on-row').textContent).toContain('Pad')
     expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
     expect((screen.getByTestId('sound-action') as HTMLButtonElement).disabled).toBe(true)
-    // Beside the action, the keys in a sentence; a phone's panel has room for the end of it only, and shows one of the two.
-    const hints = [...screen.getByTestId('sound-action').parentElement!.querySelectorAll('p span')].map((span) => [
-      span.textContent,
-      span.className,
-    ])
-    expect(hints).toEqual([
-      ['Type to search instruments and their presets together. Up and down move, return loads.', 'truncate @max-[479px]:hidden'],
-      ['Return loads', 'hidden truncate @max-[479px]:inline'],
-    ])
+    // Under the action, what Shift adds to Return, as under the action of the effect picker.
+    expect(screen.getByTestId('sound-action').parentElement!.textContent).toBe('Pad is on Keysshift returnloads and stays open')
     await press(soundSearch(), 'Escape')
     expect(document.activeElement).toBe(name)
 
     // From the preset's name the cursor starts among the presets.
     fireEvent.click(screen.getByTestId('instrument-preset'))
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Soft onto Keys')
-    // "On Keys" pins what plays at the top; off, the row is gone.
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Soft')
+    // The tick keeps what plays over the presets; off, the line is gone.
+    expect(screen.getByTestId('sound-on-channel').classList.contains('lm-tick')).toBe(true)
     fireEvent.click(screen.getByTestId('sound-on-channel'))
     expect(screen.queryByTestId('sound-on-row')).toBeNull()
+  })
+
+  it('narrows to a family from the column beside the list, which counts each and marks the one the cursor is in', async () => {
+    const { live, ctx } = await withInstruments()
+    registerFake(live, ctx, 'drum-kit', 'Drum Kit', 'instrument', { presets: { Beat: { amount: 0.3 } } })
+    render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    const column = screen.getByRole('group', { name: 'Family of instruments' })
+    const families = () => within(column).getAllByRole('button')
+    const numberOn = (family: HTMLElement) => Number(family.textContent!.replace(/\D/g, ''))
+    const listed = () => within(screen.getByTestId('instrument-list')).getAllByRole('option').length
+    const all = listed()
+    // Each family has its number, and together they are the whole list.
+    expect(families().reduce((sum, family) => sum + numberOn(family), 0)).toBe(all)
+    // The one the shown instrument is of has a mark, and none is pressed.
+    expect(families().filter((family) => family.hasAttribute('data-here'))).toHaveLength(1)
+    expect(families().every((family) => family.getAttribute('aria-pressed') === 'false')).toBe(true)
+    const drums = screen.getByTestId('sound-family-drum')
+    fireEvent.click(drums)
+    expect(drums.getAttribute('aria-pressed')).toBe('true')
+    expect(listed()).toBe(numberOn(drums))
+    expect(screen.getByTestId('instrument-drum-kit')).toBeTruthy()
+    expect(screen.queryByTestId('instrument-pad')).toBeNull()
+    expect(undescribedControls(screen.getByTestId('sound-picker'))).toEqual([])
+    // The search goes on inside it, and a second press lists every family again.
+    type(soundSearch(), 'quux')
+    expect(screen.getByTestId('sound-search-count').textContent).toMatch(/^0/)
+    type(soundSearch(), '')
+    fireEvent.click(drums)
+    expect(listed()).toBe(all)
+  })
+
+  it('shows an instrument as the effect picker shows an effect: its square, its name on the colour of its plate, its star', async () => {
+    const { live } = await withInstruments()
+    render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    expect(screen.getByTestId('instrument-plate-pad')).toBeTruthy()
+    const detail = within(screen.getByTestId('sound-detail'))
+    expect(detail.getByTestId('sound-detail-head').textContent).toContain('Pad')
+    // Its presets do not say its name again.
+    expect(detail.getByTestId('preset-row-pad-soft').textContent).not.toContain('Pad')
+    fireEvent.click(detail.getByTestId('sound-detail-star'))
+    fireEvent.click(screen.getByTestId('sound-filter-starred'))
+    expect(within(screen.getByTestId('instrument-list')).getAllByRole('option').map((row) => row.getAttribute('data-testid'))).toEqual(['instrument-pad'])
+    expect(undescribedControls(screen.getByTestId('sound-picker'))).toEqual([])
   })
 
   it('opens with the row the cursor is on brought into view, in either column, and moves a page on the page keys', async () => {
@@ -2268,7 +2311,7 @@ describe('The instrument and preset picker', () => {
     // Found by its own name: the cursor is on the instrument, with its presets shown.
     expect(screen.getByTestId('instrument-bell').getAttribute('aria-selected')).toBe('true')
     expect(screen.getByTestId('instrument-bell').querySelector('mark')!.textContent).toBe('Bell')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell')
     await press(soundSearch(), 'Enter')
     expect(onPick).toHaveBeenCalledWith('bell')
     expect(screen.queryByTestId('sound-picker')).toBeNull()
@@ -2374,7 +2417,7 @@ describe('The instrument and preset picker', () => {
     expect(live.instrumentId).toBe('pad')
     // The rest stay listed under No match, and one of them can still be shown and loaded by hand.
     fireEvent.click(screen.getByTestId('instrument-bell'))
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell')
     await press(soundSearch(), 'Enter')
     expect(onPick).toHaveBeenCalledWith('bell')
   })
@@ -2416,7 +2459,7 @@ describe('The instrument and preset picker', () => {
     fireEvent.click(screen.getByTestId('instrument-star-bell'))
     // Found among Bell's presets: the cursor is on the preset, at the right.
     type(soundSearch(), 'dark')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark')
     // Instruments has the search look at instruments' names alone, and none is called that.
     fireEvent.click(screen.getByTestId('sound-filter-instruments'))
     expect(screen.getByTestId('sound-search-count').textContent).toMatch(/^0 of /)
@@ -2430,7 +2473,7 @@ describe('The instrument and preset picker', () => {
     fireEvent.click(screen.getByTestId('sound-filter-instruments'))
     type(soundSearch(), 'dar')
     type(soundSearch(), 'dark')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark')
     fireEvent.click(screen.getByTestId('sound-filter-starred'))
     expect(screen.getByTestId('sound-action').textContent).toBe('Nothing to load')
     await press(soundSearch(), 'Enter')
@@ -2440,7 +2483,7 @@ describe('The instrument and preset picker', () => {
     type(soundSearch(), 'dar')
     type(soundSearch(), 'dark')
     fireEvent.click(screen.getByTestId('sound-filter-presets'))
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Dark')
   })
 
   it('finds a preset in another instrument, and one return swaps the instrument and puts the preset on', async () => {
@@ -2463,7 +2506,7 @@ describe('The instrument and preset picker', () => {
     expect(row.getAttribute('aria-selected')).toBe('true')
     expect(row.querySelector('mark')!.textContent).toBe('Glassy')
     expect(soundSearch().getAttribute('aria-activedescendant')).toBe(row.id)
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Glassy onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Bell · Glassy')
 
     await press(soundSearch(), 'Enter')
     expect(onPick).toHaveBeenCalledWith('bell')
@@ -2499,21 +2542,24 @@ describe('The instrument and preset picker', () => {
     type(soundSearch(), 'quux')
     // Two instruments have one. The one that plays is shown, its match first;
     // the other's is under "In other instruments", with its instrument's name.
-    expect(screen.getByTestId('preset-group-own').textContent).toContain('Pad')
+    // The pane has the name of the shown one over both.
+    expect(screen.getByTestId('sound-detail-head').textContent).toContain('Pad')
+    expect(screen.getByTestId('preset-group-own').textContent).toBe('Presets3')
     expect(screen.getByTestId('preset-group-others').textContent).toBe('In other instruments1')
     expect(presetOptions()).toEqual(['pad-quux', 'pad-soft', 'pad-loud', 'harp-quux-pluck'])
     expect(screen.getByTestId('preset-row-harp-quux-pluck').textContent).toContain('Harp')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Quux onto Keys')
+    expect(screen.getByTestId('preset-row-pad-quux').textContent).not.toContain('Pad')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Quux')
     // Down walks from the shown instrument's presets into the others.
     await press(soundSearch(), 'ArrowDown')
     await press(soundSearch(), 'ArrowDown')
     await press(soundSearch(), 'ArrowDown')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Harp · Quux pluck onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Harp · Quux pluck')
     // Left goes back to the instruments, right into the presets again.
     await press(soundSearch(), 'ArrowLeft')
     expect(screen.getByTestId('sound-action').textContent).toBe('Pad is on Keys')
     await press(soundSearch(), 'ArrowRight')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Harp · Quux pluck onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Harp · Quux pluck')
 
     await act(async () => fireEvent.doubleClick(screen.getByTestId('preset-row-harp-quux-pluck')))
     await waitFor(() => expect(live.instrumentId).toBe('harp'))
@@ -2527,7 +2573,7 @@ describe('The instrument and preset picker', () => {
     render(<Keys live={live} onPick={onPick} />)
     fireEvent.click(screen.getByTestId('instrument-preset'))
     type(soundSearch(), 'loud')
-    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Loud onto Keys')
+    expect(screen.getByTestId('sound-action').textContent).toBe('Load Pad · Loud')
     await press(soundSearch(), 'Enter', true)
     await waitFor(() => expect(amount(live)).toBeCloseTo(0.9))
     expect(onPick).not.toHaveBeenCalled()

@@ -476,7 +476,7 @@ describe('EffectBrowser', () => {
     expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Mic')
   })
 
-  it('holds the add while Strokes has no sound to put an effect on', () => {
+  it('holds the add while no sound is in hand to put an effect on', () => {
     const { onAdd } = draw({ channel: 'sound' })
     expect(screen.getByTestId('effect-needs-sound')).toBeTruthy()
     fireEvent.click(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-pick'))

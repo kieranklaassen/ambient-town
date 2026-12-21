@@ -665,7 +665,7 @@ export const strokeTools: AgentTool[] = [
           { minItems: 1, maxItems: 64 },
         ),
         snap: boolean('Snap starts and lengths to the beat (default true).'),
-        select: boolean('Select the last stroke painted, so the toolbar and the Strokes channel ("sound") show it.'),
+        select: boolean('Select the last stroke painted, so the toolbar and the Sound channel ("sound") show it.'),
       },
       ['strokes'],
     ),
@@ -1643,7 +1643,7 @@ export const strokeTools: AgentTool[] = [
     name: 'select_stroke',
     title: 'Select a stroke',
     description:
-      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete, Copy, Cut, Duplicate, Split and Merge, the arrow keys and a drag on one of them, and Quantize in a piece read by BPM, work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Sound channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete, Copy, Cut, Duplicate, Split and Merge, the arrow keys and a drag on one of them, and Quantize in a piece read by BPM, work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
     area: 'strokes',
     input: object(
       {

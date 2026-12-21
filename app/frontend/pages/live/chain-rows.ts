@@ -9,9 +9,21 @@ export function chainSteps(patch: ChainPatch): string[] {
   return patch.effects.map((effect) => describeFactoryDevice(effect.deviceId)?.name ?? effect.deviceId)
 }
 
+/** What each channel is, in the words of what suits it: "Fits keys", "Fits a sound". The pickers sort by it, whatever the chain in hand is called. */
+export const SUITS: Readonly<Record<DeviceChannel, string>> = {
+  instrument: 'keys',
+  sound: 'a sound',
+  input: 'a mic',
+  master: 'a master',
+}
+
+/** The words of the tick that puts what suits a channel first. */
+export const fitsFirst = (channel: DeviceChannel): string => `Fits ${SUITS[channel]} first`
+
 /**
  * The chain groups that suit each channel, first one first: what "For Keys",
- * "For Strokes", "For Mic" and "For Master" put at the head of the list. The
+ * "For Sound", "For Mic" and "For Master" of the browser, and "Fits keys
+ * first" of the picker, put at the head of the list. The
  * rule is small on purpose. Notes played on Keys are dry and short, so they
  * get a room, repeats and movement. Strokes are finished sounds laid on the
  * field, so they get what changes their grain: tape, texture and pitch. A
