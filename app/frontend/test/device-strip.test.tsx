@@ -1495,11 +1495,15 @@ describe('Playing tools on the keyboard', () => {
   it('names in the Play block what plays the Keys now: the computer keys lit while they play', () => {
     render(<Strip enabled />)
     expect(screen.getByTestId('played-from-keys').hasAttribute('data-on')).toBe(true)
+    expect(screen.getByTestId('played-from-keys').textContent).toBe('Computer keys')
+    // What does not play says so in words: it is not there, or it is off.
     expect(screen.getByTestId('played-from-midi').hasAttribute('data-on')).toBe(false)
+    expect(screen.getByTestId('played-from-midi').textContent).toBe('No MIDI')
     // No Push on offer here: it is not named.
     expect(screen.queryByTestId('played-from-push')).toBeNull()
     fireEvent.click(screen.getByTestId('computer-keys-toggle'))
     expect(screen.getByTestId('played-from-keys').hasAttribute('data-on')).toBe(false)
+    expect(screen.getByTestId('played-from-keys').textContent).toBe('Computer keys off')
   })
 
   it('has Voice among what plays the Keys as the one that is switched there, on Sing\'s own switch', () => {
@@ -2808,6 +2812,8 @@ describe('Chords in front of the instrument', () => {
     expect(pips(1, 6)).toBe(0)
     expect(pips(1, 0)).toBe(3)
     expect(pips(1, 2)).toBe(2)
+    expect(screen.getByTestId('chords-swap-title').textContent).toBe('Swap for')
+    expect(screen.getByTestId('chords-legend').textContent).toBe(' shared note')
     expect(ringSays()).toContain('Each dot is a note it shares with the chord before')
     expect(cell(1, 5).title).toBe('Am (vi): A C E. Shares 2 notes with C before it.')
     expect(cell(1, 6).title).toBe('Bdim (vii°): B D F. Shares 0 notes with C before it.')
@@ -3153,6 +3159,7 @@ describe('Chords in front of the instrument', () => {
   it('colours one chord or all four', () => {
     render(<Strip enabled />)
     expect(options('chords-colour')).toEqual(['Triad', 'Sus 2', '6th', '7th', 'Add 9', '9th'])
+    expect(select('chords-colour').closest('[role="group"]')).toBe(screen.getByRole('group', { name: 'All four' }))
     // One picker sets the chord that edits go to, and says which: the first, then the one clicked.
     expect(select('chord-colour-0').closest('[role="group"]')).toBe(screen.getByRole('group', { name: 'Chord 1' }))
     fireEvent.click(chord(1))
@@ -3204,6 +3211,7 @@ describe('Chords in front of the instrument', () => {
     expect(cell(2, 5).textContent).toBe('A6')
     // It counts no shared notes: no dots, and no word of them.
     expect(pips(2, 0)).toBeNull()
+    expect(screen.queryByTestId('chords-legend')).toBeNull()
     expect(ringSays()).not.toContain('dot')
     fireEvent.change(select('chords-octave'), { target: { value: '4' } })
     expect(chord(0).title).toContain('C5')

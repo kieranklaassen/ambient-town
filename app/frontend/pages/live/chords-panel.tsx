@@ -127,17 +127,21 @@ function DiceGlyph() {
 const KeysPicture = memo(function KeysPicture({ notes, low, high }: { notes: readonly number[]; low: number; high: number }) {
   const white: ReactNode[] = []
   const black: ReactNode[] = []
+  let end = 0
   const part = (kind: 'white' | 'black', note: number) =>
     `al-chord-keys__${kind}${notes.includes(note) ? ' al-chord-keys__lit' : ''}`
   for (let note = low; note <= high; note += 1) {
     if (BLACK_KEYS.has(note % 12)) {
-      black.push(<rect key={note} x={white.length * 10 - 3} width="6" height="14" className={part('black', note)} />)
+      black.push(<rect key={note} x={end - 3} width="6" height="14" className={part('black', note)} />)
     } else {
-      white.push(<rect key={note} x={white.length * 10 + 0.6} width="8.8" height="24" className={part('white', note)} />)
+      // Every C stands a little off the B before it, so the octaves are seen.
+      if (note % 12 === 0 && end > 0) end += 4
+      white.push(<rect key={note} x={end + 0.6} width="8.8" height="24" className={part('white', note)} />)
+      end += 10
     }
   }
   return (
-    <svg viewBox={`0 0 ${white.length * 10} 24`} preserveAspectRatio="none" className="al-chord-keys" aria-hidden="true">
+    <svg viewBox={`0 0 ${end} 24`} preserveAspectRatio="none" className="al-chord-keys" aria-hidden="true">
       {white}
       {black}
     </svg>
@@ -312,7 +316,7 @@ export default function ChordsPanel({
                     : 'Plays the four chords on the instrument, one after the other and round again. While the field plays they keep time with it, and an export has them in it.',
               )}
             >
-              {playing ? 'Stop' : 'Play the loop'}
+              {playing ? 'Stop' : <span>Play<span className="al-chords__loop-word"> the loop</span></span>}
             </MainAction>
             <Tick
               on={hold !== null}
@@ -326,7 +330,7 @@ export default function ChordsPanel({
                   : `Stays on one chord instead of going round: chord ${target + 1}, the card with the frame. From there you move on by hand, with a press on another card or on a swap.`,
               )}
             >
-              Hold
+              Hold<span className="al-chords__says"> one chord</span>
             </Tick>
             <Tick
               on={drift}
@@ -343,7 +347,7 @@ export default function ChordsPanel({
                 ),
               )}
             >
-              Drift
+              Drift<span className="al-chords__says"> one changes each round</span>
             </Tick>
             <PlainAction
               className="al-chords__new"
@@ -448,6 +452,7 @@ export default function ChordsPanel({
           </div>
           <div
             className="al-chords__swaps"
+            data-held={hold !== null || undefined}
             data-testid="chords-ring"
             {...infoProps(
               `Swaps for chord ${target + 1}`,
@@ -465,7 +470,6 @@ export default function ChordsPanel({
             <Group
               name={`Chord ${target + 1}`}
               className="al-chords__one"
-              data-held={hold !== null || undefined}
               {...infoProps(`Chord ${target + 1}`, `All of this row goes to chord ${target + 1}, the card with the frame: its own notes, then the chord that stands there.`)}
             >
               {hold !== null && (
@@ -505,6 +509,24 @@ export default function ChordsPanel({
                 ))}
               </Dropdown>
             </Group>
+            {/* What the row of swaps is, line by line: the chords on its first, what their dots count on its second. */}
+            <span className="al-chords__for">
+              <span data-testid="chords-swap-title">Swap for</span>
+              {counted && (
+                <span
+                  className="al-chords__legend"
+                  data-testid="chords-legend"
+                  {...infoProps(
+                    'Dots',
+                    `Each dot is a note the chord shares with ${
+                      hold === target ? 'the chord it replaces' : 'the chord before'
+                    }: the more, the smoother the change.${crowded ? ' Three dots stand for three or more.' : ''}`,
+                  )}
+                >
+                  <i aria-hidden="true" /> shared<span> note</span>
+                </span>
+              )}
+            </span>
             <PlainAction
               className="al-chords__step"
               icon={<Chevron back />}
@@ -591,9 +613,27 @@ export default function ChordsPanel({
             data-testid="chords-settings"
             {...infoProps(
               'Chord settings',
-              'How the four chords are played: their feel, rhythm, length, octave and the notes they are made of. Each change is saved with the arrangement and is one undo step.',
+              'What goes for all four chords: the notes they are made of, their feel, rhythm, length and octave. Each change is saved with the arrangement and is one undo step.',
             )}
           >
+            <Group beside name="All four" className="al-chords__all" {...infoProps('Notes of all four', settingInfo.colour)}>
+              <Dropdown
+                label="Colour of all four chords"
+                title="How many notes the chords have, and which: all four at once"
+                value={shared ? setup.colours[0] : ''}
+                onChange={(event) => onColourChange(null, Number(event.target.value))}
+                data-testid="chords-colour"
+                data-usual={shared && setup.colours[0] === DEFAULT_CHORDS.colours[0] ? '' : undefined}
+                {...infoProps('Notes of all four', settingInfo.colour)}
+              >
+                {!shared && <option value="">Mixed</option>}
+                {colours.map(({ value, label }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </Dropdown>
+            </Group>
             <Group beside name="Feel" {...infoProps('Feel', settingInfo.feel)}>
               <Dropdown
                 label="Feel"
@@ -660,24 +700,6 @@ export default function ChordsPanel({
                 {CHORD_OCTAVES.map((octave) => (
                   <option key={octave} value={octave}>
                     {octave}
-                  </option>
-                ))}
-              </Dropdown>
-            </Group>
-            <Group beside name="Notes" {...infoProps('Notes', settingInfo.colour)}>
-              <Dropdown
-                label="Colour of all four chords"
-                title="How many notes the chords have, and which: all four at once"
-                value={shared ? setup.colours[0] : ''}
-                onChange={(event) => onColourChange(null, Number(event.target.value))}
-                data-testid="chords-colour"
-                data-usual={shared && setup.colours[0] === DEFAULT_CHORDS.colours[0] ? '' : undefined}
-                {...infoProps('Notes', settingInfo.colour)}
-              >
-                {!shared && <option value="">Mixed</option>}
-                {colours.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
                   </option>
                 ))}
               </Dropdown>

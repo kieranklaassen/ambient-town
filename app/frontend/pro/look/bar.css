@@ -1398,7 +1398,7 @@
   gap: 6px;
 }
 
-/* A lamp is a dot and a word with nothing round them, so it is not taken for a button. Lit, the dot has the Keys' own colour. */
+/* A lamp is a dot and a word with nothing round them, so it is not taken for a button. The dot, in the Keys' own colour, is there while it is lit: what does not play says so in words. */
 .workstation-shell.sg-grid .al-play__lamps > .lm-pill {
   gap: 6px;
   block-size: 16px;
@@ -1411,7 +1411,10 @@
 .workstation-shell.sg-grid .al-play__lamps > .lm-pill > i {
   inline-size: 7px;
   block-size: 7px;
-  border-color: var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-play__lamps > .lm-pill:not([data-on]) > i {
+  display: none;
 }
 
 .workstation-shell.sg-grid .al-play__lamps > .lm-pill[data-on] {
@@ -1937,20 +1940,47 @@
   background: color-mix(in srgb, var(--lm-raised), var(--al-ch-keys) 16%);
 }
 
-/* The name of the row is the chord in hand. */
-.workstation-shell.sg-grid .al-chords__one > .lm-group__name {
+/* Whose notes a list sets is in full ink: the chord in hand, and under it all four. */
+.workstation-shell.sg-grid .al-chords__one > .lm-group__name,
+.workstation-shell.sg-grid .al-chords__all > .lm-group__name {
   color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-chords__says,
+.workstation-shell.sg-grid .al-chords__for {
+  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-chords__loop .lm-card__progress {
   background: var(--al-ch-keys);
 }
 
-/* Where the block is wide the settings of the loop stand in one row, each beside its name. */
+/* Where the block is wide the settings of the loop stand in one row, each beside its name, and the notes of all four under the notes of one. */
 @container lm-room (min-width: 521px) {
   .workstation-shell.sg-grid .al-chords__settings > .lm-group {
     flex-direction: row;
     align-items: center;
+  }
+
+  .workstation-shell.sg-grid .al-chords__one > .lm-group__name,
+  .workstation-shell.sg-grid .al-chords__all > .lm-group__name {
+    inline-size: 44px;
+  }
+
+  .workstation-shell.sg-grid .al-chords__one > .lm-dropdown,
+  .workstation-shell.sg-grid .al-chords__all > .lm-dropdown {
+    inline-size: 70px;
+  }
+
+  /* With the four places in front of it the row closes up, so the seven chords keep their words apart. */
+  .workstation-shell.sg-grid .al-chords__swaps[data-held],
+  .workstation-shell.sg-grid .al-chords__swaps[data-held] > .al-chords__one {
+    gap: 6px;
+  }
+
+  .workstation-shell.sg-grid .al-chords__swaps[data-held] > .al-chords__one .lm-choice__option {
+    min-inline-size: 20px;
+    padding-inline: 0;
   }
 }
 

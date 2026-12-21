@@ -519,7 +519,7 @@ function BlockView({
               (notHere
                 ? keptInfo
                 : canStep
-                  ? `Which of the presets of ${name} is on, counted in the order the two cells step through, out of how many it has. A dash stands for none of them.`
+                  ? `Which of the presets of ${name} is on, counted in the order the two arrows step through, out of how many it has. A dash stands for none of them.`
                   : `${name} has no presets of its own, so there is nothing to count.`),
           )}
           data-testid="preset-position"

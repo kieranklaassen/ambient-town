@@ -91,10 +91,10 @@ const GEAR = (
 /**
  * The step between the note sources and the instrument, in two groups: the key, scale and tuning as
  * named rows with the latch and the scale lock under them, and what plays the Keys now. There the
- * computer's keys, MIDI and a Push are lamps, a dot and a word that say whether each is there, and
- * under them is what can be pressed: the voice, the one that is switched here, and the way to the
- * sheet where the others are set up. The Scale tick locks the keys and MIDI to the key; the
- * generated chords are always in it.
+ * computer's keys, MIDI and a Push are lamps: a dot and a name while each plays, and words that say
+ * it is off or not there while it does not. Under them is what can be pressed: the voice, the one
+ * that is switched here, and the way to the sheet where the others are set up. The Scale tick locks
+ * the keys and MIDI to the key; the generated chords are always in it.
  */
 export default function PlayToolsBar({
   latch,
@@ -221,7 +221,7 @@ export default function PlayToolsBar({
                   : 'Not lit: the letters of the computer keyboard are shortcuts now, not notes. Their switch is at the foot of the page.',
               )}
             >
-              Computer keys
+              {computerKeys ? 'Computer keys' : 'Computer keys off'}
             </Pill>
             <Pill
               on={from.midi}
@@ -233,7 +233,7 @@ export default function PlayToolsBar({
                   : 'Not lit: no MIDI keyboard plays yet. Set up inputs opens the sheet where MIDI is connected.',
               )}
             >
-              MIDI
+              {from.midi ? 'MIDI' : 'No MIDI'}
             </Pill>
             {from.push !== undefined && (
               <Pill
@@ -246,7 +246,7 @@ export default function PlayToolsBar({
                     : 'Not lit: no Push is connected. Set up inputs opens the sheet where one is.',
                 )}
               >
-                Push
+                {from.push ? 'Push' : 'No Push'}
               </Pill>
             )}
           </div>
