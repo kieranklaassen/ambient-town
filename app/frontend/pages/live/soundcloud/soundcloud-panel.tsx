@@ -78,8 +78,7 @@ import {
   type UploadStage,
 } from './use-soundcloud'
 
-/** The side the cover is drawn at: what the sheet gives it in the panel, as tall as the choice of styles beside it. */
-const COVER_VIEW = 144
+export const COVER_VIEW = 144
 const MEGABYTE = 1024 * 1024
 
 const SIGN_IN_LEAD = 'Sign in to upload to SoundCloud.'

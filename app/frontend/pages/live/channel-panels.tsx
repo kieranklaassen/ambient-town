@@ -21,14 +21,9 @@ import { Keycap, cursorStep, pickerPlace, type PickerPlace } from './picker'
 // is about, takes the keys while it is open, and closes on Escape or a press
 // outside it.
 
-/**
- * How high the parts of a panel are, as the bar's sheet draws them
- * (`pro/look/bar.css`): the line at the head, the note under it, a row, and
- * the room under the last one with the edge round it all.
- */
-const HEAD_PX = 32
-const NOTE_PX = 22
-const ROW_PX = 28
+export const HEAD_PX = 32
+export const NOTE_PX = 22
+export const ROW_PX = 28
 const FOOT_PX = 8
 const PANEL_WIDTH = 300
 

@@ -6,7 +6,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { keyLine } from './info-keys'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys } from './keymap'
 import { MAP_SKIP, markerMapTargets, shortSourceLabel, type MapKind, type MapTarget } from './map-targets'
-import { CloseSign, PanelAction, PanelHeading, PanelStatus } from './panel-parts'
+import { PanelAction, PanelCross, PanelHeading, PanelStatus } from './panel-parts'
 import type { MappingModel } from './use-mapping'
 
 // The list that takes the browser's place while a map mode is on: what the
@@ -92,9 +92,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
             {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : '—'}
           </span>
         </button>
-        <PanelAction
-          tone="bare"
-          className="al-panel__action--sign"
+        <PanelCross
           onClick={() => model.unmap(kind, target)}
           disabled={!mapping}
           aria-label={`Take the ${kind === 'key' ? 'key' : 'controller'} off ${label}`}
@@ -106,9 +104,7 @@ export default function MapPanel({ model, kind, className = '', style, children 
               ? `Takes ${shortSourceLabel(mapping.source)} off ${label}.${kind === 'key' ? ' The key is its shortcut and its note again.' : ''}`
               : `${label} has no ${kind === 'key' ? 'key' : 'controller'} to take off.`,
           )}
-        >
-          <CloseSign />
-        </PanelAction>
+        />
       </li>
     )
   }

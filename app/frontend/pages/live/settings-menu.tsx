@@ -56,10 +56,10 @@ import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
 import {
-  CloseSign,
   PanelAction,
   PanelActionRow,
   PanelChoice,
+  PanelClose,
   PanelGroup,
   PanelHeading,
   PanelRow,
@@ -73,7 +73,7 @@ import PlateLookSwitch from './plate-look'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import { TimeRows, type PieceTimeControls } from './time-controls'
 import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
-import { onlyShuts } from '@/pro/only-shuts'
+import { useShutByPressOutside } from '@/pro/only-shuts'
 import type { AccountKey } from './use-account-key'
 import type { AccountName } from './use-account-name'
 import type { AgentKey } from './use-agent-key'
@@ -1104,17 +1104,7 @@ export default function SettingsMenu({
     }
   }, [shown])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      onlyShuts(event)
-      onOpenChange(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, onOpenChange])
+  useShutByPressOutside(open, panelRef, buttonRef, onOpenChange)
 
   /**
    * On the sidebar the up and down arrows go from section to section, as in a
@@ -1428,16 +1418,12 @@ export default function SettingsMenu({
             </p>
             <div className="al-settings__head">
               <PanelTitle>{SECTION_NAME[section]}</PanelTitle>
-              <button
-                type="button"
+              <PanelClose
                 onClick={() => onOpenChange(false)}
                 aria-label="Close the settings"
-                className="al-panel__close"
                 data-testid="settings-close"
                 {...infoProps('Close', infoText('Closes the settings. A press anywhere outside the window does the same.', keyLine('overlay.dismiss')))}
-              >
-                <CloseSign />
-              </button>
+              />
             </div>
           </div>,
           host,

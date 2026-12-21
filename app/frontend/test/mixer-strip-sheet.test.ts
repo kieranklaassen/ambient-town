@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-import { LOW_VIEW_LEAST_ROWS } from '@/pages/live/workstation-layout'
+import { FLAT_UNDER_ROWS, LOW_VIEW_LEAST_ROWS } from '@/pages/live/workstation-layout'
 
 /*
   A strip of the Mix is laid out by the stylesheet: where the meter stands beside the fader, and
@@ -89,8 +89,7 @@ describe('the stylesheet of a mixer strip', () => {
     /** What a view of this height leaves the fader: pan stands beside mute and solo, two switches high, until it goes. */
     const fader = (view: number) => view - edge - head - foot - name - (view > 202 ? 2 * row + 4 : row)
     expect(fader(203)).toBeGreaterThanOrEqual(59)
-    // The last height it stands at is that of nine rows (`FLAT_UNDER_ROWS`).
-    expect(fader(viewOf(9))).toBeGreaterThanOrEqual(59)
+    expect(fader(viewOf(FLAT_UNDER_ROWS))).toBeGreaterThanOrEqual(59)
     // A bar of its usual rows takes no step: it has every control of a strip, and the fader has more than half of its height.
     const clear = px('.al-bar-view:not([data-low]) > .al-chain-side', 'padding-block-start')
     for (const rows of [15, 16, 18]) {

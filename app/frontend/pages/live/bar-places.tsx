@@ -11,19 +11,24 @@ import { Level } from './signal-flow'
  */
 export type BarPlace = 'mix' | 'sound' | 'instrument' | 'input' | 'master' | 'plugins'
 
-const PLACES: readonly { id: BarPlace; name: string; title: string; level?: Leveled; hue?: string }[] = [
+const PLACES: readonly {
+  id: BarPlace
+  name: string
+  title: string
+  hue?: string
+  /** It has a tab only while it shows. */
+  passing?: true
+}[] = [
   { id: 'mix', name: 'Mix', title: 'The Mix: every channel as a strip' },
-  { id: 'sound', name: 'Sound', title: 'The chain of the sound in hand', level: 'sound' },
-  { id: 'instrument', name: 'Keys', title: 'The chain of the Keys', level: 'instrument', hue: 'var(--al-ch-keys)' },
-  { id: 'input', name: 'Mic', title: 'The chain of the live input', level: 'input', hue: 'var(--al-ch-mic)' },
-  { id: 'master', name: 'Master', title: 'The chain of the Master', level: 'master', hue: 'var(--al-ch-master)' },
-  { id: 'plugins', name: 'Plug-ins', title: 'The plug-ins the desktop app found' },
+  { id: 'sound', name: 'Sound', title: 'The chain of the sound in hand' },
+  { id: 'instrument', name: 'Keys', title: 'The chain of the Keys', hue: 'var(--al-ch-keys)' },
+  { id: 'input', name: 'Mic', title: 'The chain of the live input', hue: 'var(--al-ch-mic)' },
+  { id: 'master', name: 'Master', title: 'The chain of the Master', hue: 'var(--al-ch-master)', passing: true },
+  { id: 'plugins', name: 'Plug-ins', title: 'The plug-ins the desktop app found', passing: true },
 ]
 
 /** The places that have a level of their own. */
 type Leveled = Exclude<BarPlace, 'mix' | 'plugins'>
-/** The two that have a tab only while they show. */
-const PASSING: readonly BarPlace[] = ['master', 'plugins']
 
 const INFO: Record<BarPlace, { title: string; text: string }> = {
   mix: {
@@ -102,7 +107,7 @@ export default function BarPlaces({
 }) {
   return (
     <nav className="al-bar-tabs__places" aria-label="Places of the bottom bar" data-testid="bar-places">
-      {PLACES.filter(({ id }) => !PASSING.includes(id) || id === here).map(({ id, name, title, level, hue: own }) => {
+      {PLACES.filter(({ id, passing }) => !passing || id === here).map(({ id, name, title, passing, hue: own }) => {
         const hue = id === 'sound' ? (sound?.hue ?? undefined) : own
         const note = id === 'master' ? null : notes[id]
         const working = id === 'input' && atWork
@@ -111,7 +116,6 @@ export default function BarPlaces({
           <button
             key={id}
             type="button"
-            // The Mix view is labelled by its tab, and the tab keeps the name its way back had: tests and tools press it by this.
             id={id === 'mix' ? 'strip-view-mix' : undefined}
             aria-pressed={on}
             // Where the note is not shown only its colour says a way of Record is at work: the title says which.
@@ -122,11 +126,11 @@ export default function BarPlaces({
             data-testid={id === 'mix' ? 'strip-view-mix' : `bar-place-${id}`}
             data-at-work={working || undefined}
             // The list of channels beside the tabs names such a place too: a row too narrow for both leaves this out.
-            data-passing={PASSING.includes(id) || undefined}
+            data-passing={passing}
             {...infoProps(INFO[id].title, INFO[id].text)}
           >
             {/* Before the word, as the mark of whose tab it is: between the word and its note it reads as a line that parts them. */}
-            {level && <Level source={levels[level]} label={`${name} level`} />}
+            {id !== 'mix' && id !== 'plugins' && <Level source={levels[id]} label={`${name} level`} />}
             <span className="al-bar-tab__name">{name}</span>
             {note && (
               <span className="al-bar-tab__note" data-testid={`bar-place-${id}-note`} data-at-work={working || undefined}>

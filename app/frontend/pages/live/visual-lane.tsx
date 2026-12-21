@@ -21,7 +21,6 @@ import {
 
 import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
 
-import { LOADED_ROW } from './browser-list'
 import { carriesVisual, readVisualDragData } from './visual-drag'
 import { withWorn } from './visual-presets'
 import type { VisualsControl } from './visuals-control'
@@ -45,6 +44,8 @@ export const VISUAL_ROW_PX = 20
 const ROW_PX = VISUAL_ROW_PX
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_SLOP_PX = 3
+/** The block that is picked: an accent bar on its left edge over the soft accent. */
+const PICKED_BLOCK = 'bg-al-accent-soft shadow-[inset_2px_0_0_var(--color-al-accent)]'
 
 export interface VisualLaneProps {
   control: VisualsControl
@@ -407,7 +408,7 @@ export default function VisualLane({ control, snapBeat, className = '' }: Visual
             className={`absolute flex cursor-pointer touch-none items-center overflow-hidden border text-left text-[11px] leading-none text-al-text select-none ${
               // A bend paints nothing of its own: its edge is dashed, so it reads as another kind of thing.
               paints(visual.kind) ? '' : 'border-dashed'
-            } ${selected ? `z-10 border-al-accent ${LOADED_ROW}` : 'border-al-border bg-al-raised'}`}
+            } ${selected ? `z-10 border-al-accent ${PICKED_BLOCK}` : 'border-al-border bg-al-raised'}`}
             style={{ left: `${stretch.left}%`, width: `${stretch.width}%`, top: visual.lane * ROW_PX, height: ROW_PX }}
             onPointerDown={(event) => press(event, visual)}
             onPointerMove={drag}

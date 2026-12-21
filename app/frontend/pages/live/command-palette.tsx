@@ -8,6 +8,7 @@ import {
   ASK_KEYS,
   placeWords,
   searchPalette,
+  wordsTyped,
   type PaletteAsk,
   type PaletteCommand,
   type PalettePlace,
@@ -39,7 +40,7 @@ const PAGE_ROWS = 10
 
 /** A text in parts, each with how many of its first letters were typed. Find looks from the start of a word, so only a word has any. */
 function foundIn(text: string, query: string): { part: string; letters: number }[] {
-  const typed = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const typed = wordsTyped(query)
   // Split by its words, and the words kept: every second part is one.
   return text.split(/([\p{L}\p{N}]+)/u).map((part, index) => {
     const word = part.toLowerCase()
@@ -63,7 +64,7 @@ function Found({ text, query }: { text: string; query: string }) {
  */
 export function noteFound(place: PalettePlace, query: string): string | null {
   const said = `${place.action} ${place.where}`
-  const missing = (query.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !foundIn(said, word).some(({ letters }) => letters > 0))
+  const missing = wordsTyped(query).filter((word) => !foundIn(said, word).some(({ letters }) => letters > 0))
   if (missing.length === 0 || !place.note) return null
   const clauses = place.note.replace(/ ?\([^)]*\)/g, '').split(/[.;:](?:\s+|$)/)
   return clauses.find((clause) => foundIn(clause, missing.join(' ')).some(({ letters }) => letters > 0)) ?? null

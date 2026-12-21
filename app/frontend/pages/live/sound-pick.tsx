@@ -18,7 +18,7 @@ import {
 import type { LiveEngine } from '@/audio/live-engine'
 import { soundKindLabel } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
-import { effectsText, listed, soundsText, strokesText, type MixChannel } from './mixer'
+import { effectsText, listed, soundsOf, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
 
 /** The browser's Samples list, as the Sound place points to it while no sound is in hand. */
@@ -245,7 +245,7 @@ export default function SoundPick({
   /** Left out where there is no browser to show (focus mode): the place then only says where sounds come from. */
   samples?: SoundPickSamples
 }) {
-  const sounds = channels.reduce((count, channel) => count + 1 + (channel.merged?.length ?? 0), 0)
+  const sounds = soundsOf(channels)
   const empty = channels.length === 0
   const row = useCardRow(channels.length)
   let body: ReactNode

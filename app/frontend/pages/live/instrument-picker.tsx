@@ -8,7 +8,7 @@ import { deviceWords } from '@/audio/device-words'
 import { INSTRUMENT_FAMILIES, familyAnswers, instrumentFamily, type InstrumentFamily } from '@/audio/families'
 import type { PresetPatch } from '@/audio/factory'
 import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
-import { PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
 import type { InstrumentChoice } from './instrument-rack'
 import {
@@ -28,7 +28,6 @@ import {
   ChevronRight,
   Chip,
   ChipRow,
-  Highlight,
   PickGroup,
   PickerPanel,
   PickerSearch,
@@ -933,7 +932,7 @@ function LoadedBlock({
           />
         )}
         <span className={`al-pick__name ${row.match ? '' : 'al-pick__name--off'}`}>
-          <Highlight text={preset} query={query} />
+          <Matched text={preset} query={query} />
         </span>
         <span className="al-pick__beside">
           {loaded && <span className="al-pick__on">on {channelLabel}</span>}
@@ -1161,7 +1160,7 @@ function LoadedBlock({
                         {...infoProps('Instrument', infoText(does, aboutInstrument(instrument, 299 - does.length)))}
                       >
                         <span className={`al-pick__name ${match ? '' : 'al-pick__name--off'}`}>
-                          <Highlight text={instrument.name} query={filter === 'presets' ? '' : query} />
+                          <Matched text={instrument.name} query={filter === 'presets' ? '' : query} />
                         </span>
                         {playing && <span className="al-pick__on">on {channelLabel}</span>}
                         {instrument.id === loadingId && <span className="al-pick__beside">…</span>}

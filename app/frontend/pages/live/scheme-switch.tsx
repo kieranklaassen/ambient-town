@@ -18,25 +18,22 @@ export type Scheme = (typeof SCHEMES)[number]['scheme']
 
 export const DEFAULT_SCHEME: Scheme = 'graphite'
 
-/** What the info view says each scheme looks like. */
-const SCHEME_INFO: Record<Scheme, string> = {
-  graphite: 'Draws the whole page dark, in neutral greys.',
-  paper: 'Draws the whole page light: dark ink on off-white, for a bright room.',
-  water: 'Draws the whole page dark, in deep sea greens.',
-  dusk: 'Draws the whole page dark, in indigo greys with a peach accent, like the sky after sunset.',
-  night: 'Draws the whole page near black with a dim amber accent, for a dark room late at night.',
-  sand: 'Draws the whole page light and warm: brown ink on oat, with a terracotta accent.',
-  groovebox: 'Draws the whole page like a hardware groovebox: a warm grey body, black ink and an orange accent.',
-  chalk: 'Draws the whole page white, with black ink and one blue accent.',
-  mist: 'Draws the whole page light and cool: slate ink on off-white, with a lavender accent.',
+/** What each scheme looks like: whether it is dark ink on a light ground, which Pro UI is told, and what the info view says of it. */
+const SCHEME_LOOKS: Record<Scheme, { light: boolean; says: string }> = {
+  graphite: { light: false, says: 'Draws the whole page dark, in neutral greys.' },
+  paper: { light: true, says: 'Draws the whole page light: dark ink on off-white, for a bright room.' },
+  water: { light: false, says: 'Draws the whole page dark, in deep sea greens.' },
+  dusk: { light: false, says: 'Draws the whole page dark, in indigo greys with a peach accent, like the sky after sunset.' },
+  night: { light: false, says: 'Draws the whole page near black with a dim amber accent, for a dark room late at night.' },
+  sand: { light: true, says: 'Draws the whole page light and warm: brown ink on oat, with a terracotta accent.' },
+  groovebox: { light: true, says: 'Draws the whole page like a hardware groovebox: a warm grey body, black ink and an orange accent.' },
+  chalk: { light: true, says: 'Draws the whole page white, with black ink and one blue accent.' },
+  mist: { light: true, says: 'Draws the whole page light and cool: slate ink on off-white, with a lavender accent.' },
 }
 export const SCHEME_STORAGE_KEY = 'ambient-live.scheme'
 
-/** The schemes with dark ink on a light ground: Pro UI is told which of the two it stands on. */
-const LIGHT: ReadonlySet<Scheme> = new Set<Scheme>(['paper', 'sand', 'groovebox', 'chalk', 'mist'])
-
 export function isLightScheme(scheme: Scheme): boolean {
-  return LIGHT.has(scheme)
+  return SCHEME_LOOKS[scheme].light
 }
 
 export function isScheme(value: unknown): value is Scheme {
@@ -113,7 +110,7 @@ export default function SchemeSwitch({ scheme, onSchemeChange }: SchemeSwitchPro
           data-testid={`scheme-${entry.scheme}`}
           {...infoProps(
             entry.label,
-            `${SCHEME_INFO[entry.scheme]}${scheme === entry.scheme ? ' In use now.' : ''}`,
+            `${SCHEME_LOOKS[entry.scheme].says}${scheme === entry.scheme ? ' In use now.' : ''}`,
           )}
         >
           <SchemePicture scheme={entry.scheme} />

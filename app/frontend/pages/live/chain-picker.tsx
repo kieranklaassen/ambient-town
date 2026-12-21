@@ -7,7 +7,7 @@ import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { patchWords } from '@/audio/device-words'
 import { CHAINS, chainById, type ChainPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACK_CHAIN_COUNT, loadPackChains, packById } from '@/audio/factory-packs'
-import { PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
 import ChipLines from './chip-lines'
 import type { DeviceChannel } from './device-strip'
@@ -19,7 +19,6 @@ import {
   ActionCell,
   Chip,
   ChipRow,
-  Highlight,
   Keycap,
   PickGroup,
   PickerPanel,
@@ -693,7 +692,7 @@ export function ChainPanel({
                       )}
                     >
                       <span className="al-pick__name">
-                        <Highlight text={row.patch.name} query={query} />
+                        <Matched text={row.patch.name} query={query} />
                       </span>
                       <span className="al-pick__beside">
                         {step !== undefined && (
@@ -704,7 +703,7 @@ export function ChainPanel({
                               `The search found this chain by its effect ${step}, not by its name. A click on the row shows the chain on the right, a double-click adds it.`,
                             )}
                           >
-                            <Highlight text={step} query={query} />
+                            <Matched text={step} query={query} />
                             {' · '}
                           </span>
                         )}

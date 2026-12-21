@@ -275,10 +275,16 @@ interface Typed {
   stem: string | null
 }
 
-/** The words typed, in whatever script: a word in one no name here is written in is a word all the same, and finds nothing. */
+/**
+ * The words of what was typed, in small letters: what Find looks for, and what it marks. In whatever script: a word in
+ * one no name here is written in is a word all the same, and finds nothing.
+ */
+export function wordsTyped(query: string): string[] {
+  return query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
 function typedWords(query: string): Typed[] {
-  const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
-  return words.map((typed) => ({ typed, stem: searchWords(typed)[0] ?? null }))
+  return wordsTyped(query).map((typed) => ({ typed, stem: searchWords(typed)[0] ?? null }))
 }
 
 interface Match {

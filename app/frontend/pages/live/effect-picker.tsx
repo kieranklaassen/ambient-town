@@ -53,7 +53,7 @@ import { AddModes, ChainGlyph, ChainPanel, useRecentChains, type AddMode } from 
 import ChipLines from './chip-lines'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
-import { PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import SavePresetCell from './effect-preset-save'
 import EffectPresets, {
   effectCanPreview,
@@ -72,7 +72,6 @@ import {
   ActionCell,
   Chip,
   ChipRow,
-  Highlight,
   Keycap,
   PickGroup,
   PickerPanel,
@@ -1254,7 +1253,7 @@ function AddEffect({
                         data-testid={`pick-plate-${row.id}`}
                       />
                       <span className="al-pick__name">
-                        <Highlight text={row.name} query={query} />
+                        <Matched text={row.name} query={query} />
                       </span>
                       <span className="al-pick__beside">
                         {found && (
@@ -1265,7 +1264,7 @@ function AddEffect({
                               `The search found this effect by its ${found.where} ${found.text}, not by its name, kind or maker. A click on the row shows the effect on the right, a double-click ${words.its}.`,
                             )}
                           >
-                            <Highlight text={found.text} query={query} />
+                            <Matched text={found.text} query={query} />
                             {' · '}
                           </span>
                         )}

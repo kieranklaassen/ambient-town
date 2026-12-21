@@ -50,9 +50,9 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 
 import { undescribedControls } from './info-coverage'
+import { openEveryStrokeMenuPart } from './stroke-menu-parts'
 
-// The menu's parts, as a person leaves them who has opened each of them once.
-beforeEach(() => leaveMenuPartsOpen(['chords', 'way', 'randomize', 'passes']))
+beforeEach(openEveryStrokeMenuPart)
 
 // The chords the library stops offering in a test while it still plays them: what a change to how it names the
 // chord a sound is on leaves a stroke saved before it. Empty outside the tests that say so.

@@ -4,7 +4,7 @@ import type { Device, DeviceRegistry, Preset } from '@kieranklaassen/live-mix'
 import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
 import { describeFactoryDevice, type ChainPatch } from '@/audio/factory'
-import { PlayCell } from './browser-list'
+import { Matched, PlayCell } from './browser-list'
 import { savedAsPreset } from './effect-preset-save'
 import { keysLine } from './info-keys'
 import { atDefaults, currentPreset, presetSlug, retiredPresets, stepPreset } from './instrument-presets'
@@ -17,7 +17,6 @@ import {
   ChevronRight,
   Chip,
   ChipRow,
-  Highlight,
   PickGroup,
   PickerPanel,
   PickerSearch,
@@ -502,7 +501,7 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
                   />
                 )}
                 <span className={`al-pick__name ${row.match ? '' : 'al-pick__name--off'}`}>
-                  <Highlight text={preset} query={query} />
+                  <Matched text={preset} query={query} />
                 </span>
                 {loaded && <span className="al-pick__on">on now</span>}
                 {yours && !parted && <span className="al-pick__beside">yours</span>}

@@ -21,7 +21,7 @@ import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE } from '@/audio/arr
 import { knobLfoOf, knobLfos } from '@/audio/knob-lfo'
 import type { LiveEngine } from '@/audio/live-engine'
 import EffectChain from '@/pages/live/effect-picker'
-import { OtherKnobMenu } from '@/pages/live/knob-lfo-menu'
+import { OtherKnobMenu, PANEL_HEIGHT } from '@/pages/live/knob-lfo-menu'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
 import { inHand } from '@/pro/inner'
 
@@ -487,5 +487,21 @@ describe('The LFO panel', () => {
     stops.at(-1)!.focus()
     fireEvent.keyDown(stops.at(-1)!, { key: 'Tab' })
     expect(panel().contains(document.activeElement)).toBe(true)
+  })
+
+  it('is placed by the height its parts are drawn at', async () => {
+    const css = await readFile(join(here, '../pro/look/over.css'), 'utf8')
+    /** The px `property` has in the rule of `selector`, read by `length`. */
+    const px = (selector: string, length: RegExp) => {
+      const at = css.indexOf(`\n.workstation-shell.sg-grid ${selector} {`)
+      expect(at, selector).toBeGreaterThan(0)
+      return Number(length.exec(css.slice(at, css.indexOf('}', at)))?.[1])
+    }
+    const high = /flex: 0 0 (\d+)px;/
+    const shapes = px('.al-lfo__shapes', high) + px('.al-lfo__shapes', /margin: 0 \S+ (\d+)px;/)
+    // The rate and the depth each have a row, and Remove has its own.
+    const rows = 2 * px('.al-lfo__row', high) + px('.al-pick.al-lfo > .al-channel-panel__row', high)
+    const foot = 8
+    expect(PANEL_HEIGHT).toBe(px('.al-lfo > .al-channel-panel__head', high) + shapes + rows + foot)
   })
 })

@@ -56,8 +56,6 @@ function WalkCells({ walk, main }: { walk: Walk; main: string | null }) {
         label={WALK.autoPlace}
         on={walk.autoPlace}
         role="switch"
-        aria-checked={walk.autoPlace}
-        aria-pressed={undefined}
         onClick={() => walk.setAutoPlace(!walk.autoPlace)}
         data-testid="walk-auto-place"
         {...infoProps(WALK.autoPlace, walkAutoPlaceInfo(walk.autoPlace, main))}

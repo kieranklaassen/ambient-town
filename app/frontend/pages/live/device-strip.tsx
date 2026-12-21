@@ -70,26 +70,31 @@ export const PLUGINS_TAB = { id: 'plugins', label: 'Plug-ins' } as const
 export type DeviceChannel = (typeof DEVICE_CHANNELS)[number]['id']
 
 /** What the info view says about the list of channels over a chain: whose the chain is, and how to show another. */
-const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; text: string }> = {
+const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; text: string; list: string }> = {
   instrument: {
     title: 'Keys chain',
-    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects. At the left is its strip from the Mix. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects.',
+    list: 'The list opens the chain of another channel.',
   },
   sound: {
     title: 'Sound chain',
-    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush. At the left is its strip from the Mix. The list opens the chain of another sound or channel.',
+    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush.',
+    list: 'The list opens the chain of another sound or channel.',
   },
   input: {
     title: 'Mic chain',
-    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer. At the left is its strip from the Mix. The list opens the chain of another channel.',
+    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer.',
+    list: 'The list opens the chain of another channel.',
   },
   master: {
     title: 'Master chain',
-    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers. At the left is its strip from the Mix. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers.',
+    list: 'The list opens the chain of another channel.',
   },
   plugins: {
     title: 'Plug-ins',
-    text: 'Not a channel: the VST3 and Audio Unit plug-ins the desktop app found, which the instrument list and every Add effect list offer. The list opens the chain of a channel.',
+    text: 'Not a channel: the VST3 and Audio Unit plug-ins the desktop app found, which the instrument list and every Add effect list offer.',
+    list: 'The list opens the chain of a channel.',
   },
 }
 
@@ -534,7 +539,6 @@ export default function DeviceStrip({
       setView('chain')
     },
   }
-  // The tabs over the bar: the one that shows is underlined, and a press on another goes there.
   const place: BarPlace = view === 'mix' ? 'mix' : shown
   const sounds = soundsOf(mix.channels)
   const showPlugins = () => {
@@ -562,12 +566,10 @@ export default function DeviceStrip({
           show(next)
           setView('chain')
         }
-        // Folded, the bar opens at the tab that was pressed.
         if (!barOpen) onOpenChange?.(true)
       }}
     />
   )
-  // The channel whose chain shows, as the list over the chain names it.
   const here = shown === 'sound' && sound ? soundKey(sound.sampleId) : shown
   const pick = (value: string) => {
     if (value.startsWith(SOUND_KEY)) {
@@ -635,9 +637,16 @@ export default function DeviceStrip({
                   data-testid="device-channel"
                   {...infoProps(
                     HERE_INFO[shown].title,
-                    // A sound is named whole first: the field cuts a long name. The strip has no room on a phone: it is in the Mix.
-                    (shown === 'sound' && sound ? `${sound.name}. ` : '') +
-                      (narrow ? HERE_INFO[shown].text.replace(/ At the left is its strip from the Mix\./, '') : HERE_INFO[shown].text),
+                    [
+                      // A sound is named whole first: the field cuts a long name.
+                      shown === 'sound' && sound && `${sound.name}.`,
+                      HERE_INFO[shown].text,
+                      // The strip has no room on a phone: it is in the Mix.
+                      !narrow && shown !== PLUGINS_TAB.id && 'At the left is its strip from the Mix.',
+                      HERE_INFO[shown].list,
+                    ]
+                      .filter(Boolean)
+                      .join(' '),
                   )}
                 >
                   {mix.channels.map((entry) => (
@@ -708,7 +717,6 @@ export default function DeviceStrip({
             // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger.
             style={{ '--lm-rack-rows': knobRows(rows), '--al-plate-zoom': plateZoom(rows) } as CSSProperties}
             data-testid="device-chain"
-            // The effects stand upright where the bar has the rows for them.
             data-upright={standsUpright(rows) || undefined}
             data-channel={shown}
             // Tab can put the focus on a control the bar's edge cuts, and a browser does not scroll sideways
