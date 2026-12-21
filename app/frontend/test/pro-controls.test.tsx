@@ -165,7 +165,7 @@ describe('a control of a number', () => {
     expect(await drawnOf(true)).toEqual({ name: 'Keys level', over: '' })
   })
 
-  it('reads a pan as a plate and a pad\'s screen do: a side, and how far out of fifty', async () => {
+  it('reads a pan as a plate and a controller\'s own screen do: a side, and how far out of fifty', async () => {
     const reads = async (Part: typeof Knob | typeof Slider, value: number) => {
       const { unmount } = render(<Part label="Pan" value={value} min={-1} max={1} step={0.01} usual={0} unit="pan" data-testid="pan" />)
       await drawn()

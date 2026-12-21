@@ -1203,6 +1203,11 @@
   color: inherit;
 }
 
+/* Off, whether the row sounds or not. In the row in hand it keeps the ink that goes on the fill: the ink of what is off is lost there. */
+.workstation-shell.sg-grid .al-row:not(.al-row--chosen) > .al-cell[data-row-play]:disabled {
+  color: var(--pro-off);
+}
+
 .workstation-shell.sg-grid .al-row .al-row__cells > .al-cell:hover:not(:disabled, .al-cell--armed) {
   background: transparent;
   color: var(--al-row-ink);

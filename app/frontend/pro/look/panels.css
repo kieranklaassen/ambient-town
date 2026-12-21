@@ -339,7 +339,8 @@
   cursor: pointer;
 }
 
-.workstation-shell.sg-grid .al-panel__action:hover:not(:disabled) {
+/* One that is on stays on under the pointer. */
+.workstation-shell.sg-grid .al-panel__action:hover:not(:disabled, [aria-pressed='true']) {
   background: var(--pro-quiet-over);
 }
 

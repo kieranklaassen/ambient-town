@@ -92,7 +92,7 @@ function said(props: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined))
 }
 
-/** The library counts 100 to what `panRange` is, in what it writes and in what is typed. With 2 there a pan of 1 is the 50 it is on a plate and on Push's screen. */
+/** The library counts 100 to what `panRange` is, in what it writes and in what is typed. With 2 there a pan of 1 is the 50 it is on a plate and on a controller's own screen. */
 const PAN = { panRange: 2, format: (value: number) => formatControlValue(value, 'pan') }
 
 /** What the props of a number come to on the element: what is not named here is written on it as it is. */
