@@ -61,6 +61,7 @@
 .workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__name,
 .workstation-shell.sg-grid .al-topbar.al-fold .lm-bar-group,
 .workstation-shell.sg-grid .al-topbar.al-fold .al-time,
+.workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__maps,
 .workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__meter {
   block-size: auto;
 }
@@ -898,7 +899,8 @@
   min-inline-size: 76px;
 }
 
-.workstation-shell.sg-grid .al-statusbar .al-load {
+/* The load is drawn the same behind More, where it stands in a narrow window of a piece read by BPM. */
+.workstation-shell.sg-grid :is(.al-statusbar, .al-topbar.al-fold) .al-load {
   position: relative;
   justify-content: space-between;
   min-inline-size: 72px;

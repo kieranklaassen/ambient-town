@@ -213,8 +213,8 @@ export default function PlayToolsBar({
               {...infoProps(
                 'Computer keys',
                 computerKeys
-                  ? 'Lit: the letters of the computer keyboard play notes now. Their switch is at the foot of the page, and the keys are drawn in the sheet behind Set up inputs.'
-                  : 'Not lit: the letters of the computer keyboard are shortcuts now, not notes. Their switch is at the foot of the page.',
+                  ? 'Lit: the letters of the computer keyboard play notes now. Their switch is the cell left of Key Map, and the keys are drawn in the sheet behind Set up inputs.'
+                  : 'Not lit: the letters of the computer keyboard are shortcuts now, not notes. Their switch is the cell left of Key Map.',
               )}
             >
               Computer keys

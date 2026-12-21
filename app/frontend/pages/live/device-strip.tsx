@@ -890,7 +890,7 @@ export default function DeviceStrip({
             line={
               play.computerKeys
                 ? 'Press a key with the pointer or a finger, or play the letter on it.'
-                : 'Press a key with the pointer or a finger. The switch that lets the letters play is at the foot of the page.'
+                : 'Press a key with the pointer or a finger. The switch that lets the letters play is the cell left of Key Map.'
             }
             data-testid="device-keyboard"
             {...infoProps(

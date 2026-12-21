@@ -33,6 +33,8 @@ export interface StatusBarProps {
   view?: ReactNode
   /** The cells hold the way to the Mac app (a browser tab, where the site has it to download): the bar's own text names it. */
   macApp?: boolean
+  /** The cells hold the computer keyboard's switch, the mapping modes and the load: the bar's own text names them. */
+  maps?: boolean
   /** The cells that act on the piece as a whole or open a panel, between the hint and that group. */
   children: ReactNode
 }
@@ -60,6 +62,7 @@ export default function StatusBar({
   onPerformShownChange,
   view,
   macApp = false,
+  maps = true,
   children,
 }: StatusBarProps) {
   return (
@@ -71,7 +74,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then the computer keyboard, the Key Map and MIDI Map modes and the load of the audio engine, undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
+        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then ${maps ? 'the computer keyboard, the Key Map and MIDI Map modes and the load of the audio engine, ' : ''}undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
       )}
     >
       <div className="al-bar al-statusbar">

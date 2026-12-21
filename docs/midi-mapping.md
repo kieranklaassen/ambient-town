@@ -152,4 +152,5 @@ is in the same table under its own target, and `withLiveControlSemantics`
 only settles how a press reads for it: a key or a pad on a switch flips it.
 
 Test ids: `midi-map` (the cell in the MIDI block), `midi-map-toggle` and
-`key-map-toggle` (status bar), `map-panel`, `map-overlay`.
+`key-map-toggle` (status bar, or the top bar where the status bar has no room
+for them), `map-panel`, `map-overlay`.

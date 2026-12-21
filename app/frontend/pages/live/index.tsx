@@ -618,6 +618,13 @@ function OutputMeter({ live }: { live: boolean }) {
   )
 }
 
+/**
+ * From this many cells of 20 px across (920 px) the status bar has room for the computer keyboard's switch, the mapping
+ * modes and the load beside the tempo and the grid of a piece read by BPM: with the longest grid and the way to the Mac
+ * app it needs 890 px.
+ */
+const MAPS_BESIDE_TIME_COLS = 46
+
 /** Up to this many cells of 20 px across (1280 px) New, Open and Save are lines under File, beside an account too. */
 const ONE_FILE_CELL_COLS = 64
 
@@ -7601,8 +7608,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     />
   )
   // The computer keyboard's switch, Key Map and MIDI Map, then the load: in the status bar, after the hint.
-  // On a small screen, which has no status bar, they wait in the top bar's menu.
-  const perfCell = (
+  // On a small screen, which has no status bar, they wait in the top bar's menu. In a narrow window of a piece read
+  // by BPM the status bar has no room for them beside the tempo and the grid, and they are the first behind More: what
+  // is at its end, Perform and Mix, would be cut off.
+  const mapsInTopBar = layout.statusRows === 0 || (byTempo && layout.colCount < MAPS_BESIDE_TIME_COLS)
+  const loadCell = (
     <PerformanceMeter
       monitor={performanceMonitor}
       open={performanceOpen}
@@ -7611,8 +7621,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       bare={!layout.menuBar}
     />
   )
+  // In the menu it stands in the row itself, which it gives way to.
+  const perfCell = layout.menuBar ? loadCell : <span className="al-topbar__maps flex" data-rank={TOP_BAR_RANKS.maps}>{loadCell}</span>
   const mapCells = (
-    <div className="flex items-stretch" role="group" aria-label="Computer keyboard and mapping">
+    <div className="al-topbar__maps flex items-stretch" role="group" aria-label="Computer keyboard and mapping" data-rank={TOP_BAR_RANKS.maps}>
       <button
         type="button"
         onClick={() => changeComputerKeys(!computerKeys)}
@@ -8045,7 +8057,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             'Top bar',
             layout.menuBar
               ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent${macApp ? ', the settings and the way to the Mac app' : ' and the settings'}. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
-              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Keep, the markers, the pass, Link and the key. On the right: the output level, the agent and Export, which publishes too. What has no room in a window this wide is behind More, at the right end. Notes about the audio, exports and uploads show under the bar.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page.' : NO_TEMPO_CELL}`,
+              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Keep, the markers, the pass, Link and the key. On the right: the output level, ${mapsInTopBar ? 'the computer keyboard, the Key Map and MIDI Map modes and the load of the audio engine, ' : ''}the agent and Export, which publishes too. What has no room in a window this wide is behind More, at the right end. Notes about the audio, exports and uploads show under the bar.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page.' : NO_TEMPO_CELL}`,
           )}
         >
          {/* The notes hang under the bar, over the field's edge: they are read and gone. Beside a docked agent, clear of its head. */}
@@ -8174,8 +8186,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           <div className="al-topbar__end">
           {layout.menuBar && seedCell}
           <OutputMeter live={started} />
-          {layout.statusRows === 0 && mapCells}
-          {layout.statusRows === 0 && perfCell}
+          {mapsInTopBar && mapCells}
+          {mapsInTopBar && perfCell}
           {layout.menuBar && infoCell}
           {layout.menuBar && performCell}
           <button
@@ -9247,10 +9259,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onPerformShownChange={togglePerform}
             view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
             macApp={macApp !== null}
+            maps={!mapsInTopBar}
           >
             {byTempo && <TimeCells time={timeControls} />}
-            {mapCells}
-            {perfCell}
+            {!mapsInTopBar && mapCells}
+            {!mapsInTopBar && perfCell}
             {historyCells}
             {macAppCell}
             {settingsCell}
