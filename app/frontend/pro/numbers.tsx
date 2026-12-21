@@ -11,17 +11,17 @@
 // - The test id, the info entry and the spot for a key or a MIDI mapping are
 //   on the element itself, which is what a click or a hover anywhere in it
 //   is seen as from outside.
-// - A pointer that lets go gives the keyboard back to the page. The keys of
-//   the tools and the arrows are the piece's after a drag. Delete and
-//   Backspace put the control back until something else is pressed
-//   (`lastLetGo` in `inner.ts`). A number that a press opened to be typed
-//   gives the keys back with Enter or Escape. A control that Tab came to
-//   keeps them, after a typed number too.
+// - A pointer that lets go, or whose drag Escape calls off, gives the keyboard
+//   back to the page. The keys of the tools and the arrows are the piece's
+//   after a drag. Delete and Backspace put the control back until something
+//   else is pressed (`lastLetGo` in `inner.ts`). A number that a press opened
+//   to be typed gives the keys back with Enter or Escape. A control that Tab
+//   came to keeps them, after a typed number too.
 
 import '@kieranklaassen/live-mix/pro-ui/numbers'
 import type {} from '@kieranklaassen/live-mix/pro-ui/react'
 import type { ProFader, ProKnob, ProSlider } from '@kieranklaassen/live-mix/pro-ui'
-import type { CSSProperties, KeyboardEvent, ReactNode, Ref } from 'react'
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode, Ref } from 'react'
 
 import { inHand, wasLetGo } from './inner'
 
@@ -64,12 +64,21 @@ type DataProps = { [name: `data-${string}`]: string | number | undefined; id?: s
  */
 const changedInHand = new WeakSet<EventTarget>()
 
+/** The controls a press is on that has not come up yet, with what presses: what lets go of them meanwhile is that press. */
+const pressed = new WeakMap<EventTarget, string>()
+
 function told({ onGrab, onMove, onDone, onRelease }: Pick<NumberProps, 'onGrab' | 'onMove' | 'onDone' | 'onRelease'>) {
   return {
     ongrab: onGrab && (() => onGrab()),
     // Heard on the element itself, as `release` is: one that has left the page still tells the two.
     onchange: onRelease && ((event: Event) => void changedInHand.add(event.currentTarget as EventTarget)),
-    onrelease: onRelease && ((event: Event) => onRelease(changedInHand.delete(event.currentTarget as EventTarget))),
+    onrelease: (event: Event) => {
+      const host = event.currentTarget as HTMLElement
+      // Here and not when the pointer comes up: Escape calls a drag off before that, and the pointer may be off the control by then.
+      const by = pressed.get(host)
+      if (pressed.delete(host)) givesTheKeysBack(host, true, by === 'touch')
+      onRelease?.(changedInHand.delete(host))
+    },
     onInput: onMove && ((event: { nativeEvent: Event }) => onMove((event.nativeEvent as CustomEvent<{ value: number }>).detail.value)),
     onChange: onDone && ((event: { nativeEvent: Event }) => onDone((event.nativeEvent as CustomEvent<{ to: number }>).detail.to)),
   }
@@ -83,10 +92,17 @@ const openedByPress = new WeakSet<HTMLElement>()
  * A click on the line of a slider moves it and holds the gesture open for a moment, for the second click
  * that would make it a double one. Taking the keyboard away ends the gesture there, and the second click
  * would be a second step of undo, so the keys are given back when it lets go by itself.
+ * A finger that drags a control gives it no keyboard, as a mouse does: what has it is left then too, and
+ * Delete is about the control all the same.
  */
-function givesTheKeysBack(host: HTMLElement, letGo = false) {
+function givesTheKeysBack(host: HTMLElement, letGo = false, byFinger = false) {
   setTimeout(() => {
-    if (document.activeElement !== host) return
+    if (document.activeElement !== host) {
+      if (!byFinger || !host.isConnected) return
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      wasLetGo(host)
+      return
+    }
     const part = inHand(host)
     if (part instanceof HTMLInputElement) openedByPress.add(host)
     else if (part instanceof HTMLElement) {
@@ -100,7 +116,10 @@ function givesTheKeysBack(host: HTMLElement, letGo = false) {
 // One function for all of them, so that a control asked twice is still told once.
 const whenReleased = (event: Event) => givesTheKeysBack(event.currentTarget as HTMLElement)
 
-const byPress = (event: { currentTarget: HTMLElement }) => givesTheKeysBack(event.currentTarget, true)
+function byPress(event: { currentTarget: HTMLElement }) {
+  pressed.delete(event.currentTarget)
+  givesTheKeysBack(event.currentTarget, true)
+}
 
 /** The box keeps what is typed in it to itself, so its keys are heard on their way down to it. */
 function heardOnTheWayDown(event: KeyboardEvent<HTMLElement>) {
@@ -119,6 +138,8 @@ function numberProps(props: NumberProps & DataProps): Record<string, unknown> {
   const { label, value, min, max, step, usual, unit, format, disabled, className, style, onGrab, onMove, onDone, onRelease, ...handed } = props
   const own = said({
     controlled: true, label, value, min, max, step, default: usual, unit, format, disabled: disabled === true, className, style,
+    // On its way down, ahead of the control's own answer to it.
+    onPointerDownCapture: (event: PointerEvent<HTMLElement>) => pressed.set(event.currentTarget, event.pointerType),
     onPointerUp: byPress,
     // A finger's click, which is what opens a number, comes some moments after it is lifted.
     onClick: byPress,

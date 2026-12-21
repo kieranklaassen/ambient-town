@@ -74,10 +74,13 @@ the value, one gesture is one step of undo, the test id, the info entry and
 the key and MIDI mapping are on the host, and the keyboard goes back to the
 page when the pointer lets go (so Space plays, and the tools' keys work).
 Delete and Backspace still put that control back, until the next press or the
-next other key; the stroke in hand stays. A number that a press opened to be
-typed gives the keyboard back with Enter or Escape too; one the keyboard opened
-keeps it. A gesture on a control that ends where it began, as one that Escape
-calls off does, leaves no step of undo. A wheel turns only the one that has the
+next other key; the stroke in hand stays. That is so after a finger's drag too,
+and after one that Escape called off, wherever the pointer is by then. A number
+that a press opened to be typed gives the keyboard back with Enter or Escape
+too; one the keyboard opened keeps it. A gesture on a control that ends where it
+began, as one that Escape calls off does, leaves no step of undo. What an agent
+or a controller does while a hand holds a control is a step of its own, and
+stays when the hand calls its own off. A wheel turns only the one that has the
 keyboard, so a scroll changes no value. Depth and the amount of a vibe have a
 line of 100 px and more where the row has room, a pixel for each per cent.
 

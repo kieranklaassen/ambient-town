@@ -212,6 +212,49 @@ describe('a control of a number', () => {
     expect(lastLetGo()).toBeNull()
   })
 
+  it('is what Delete puts back after a finger dragged it too, though a finger gives it no keyboard', async () => {
+    render(
+      <>
+        <button type="button">Piece</button>
+        <Fader label="Level" value={-12} min={-60} max={6} step={0.1} usual={0} taper="db" data-testid="level" onMove={() => {}} meter={<span slot="meter" data-testid="meter" />} />
+      </>,
+    )
+    await drawn()
+    const host = screen.getByTestId('level')
+    const button = screen.getByText('Piece')
+    const up = () => act(async () => void fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'touch' }))
+    act(() => button.focus())
+    pulls(host, { y: 40 }, 'touch')
+    await up()
+    await drawn()
+    expect(document.activeElement).toBe(document.body)
+    expect(lastLetGo()).toBe(host)
+    // A press on the meter that stands in it takes hold of nothing: Delete stays with the field.
+    act(() => button.focus())
+    const meter = screen.getByTestId('meter')
+    for (const tell of [fireEvent.pointerDown, fireEvent.pointerUp]) tell(meter, { pointerId: 1, pointerType: 'touch', button: 2 })
+    await drawn()
+    expect(lastLetGo()).toBeNull()
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('gives the keys back when Escape calls a drag off, wherever the pointer is by then', async () => {
+    render(<Slider {...depth} value={40} data-testid="depth" onMove={() => {}} />)
+    await drawn()
+    const host = screen.getByTestId('depth')
+    pulls(host, { x: 40, y: 200 })
+    act(() => sliderPart(host).focus())
+    fireEvent.keyDown(sliderPart(host), { key: 'Escape' })
+    fireEvent.pointerUp(document.body, { pointerId: 1 })
+    await drawn()
+    expect(document.activeElement).toBe(document.body)
+    // The arrows of one that Tab came to are its own again.
+    act(() => sliderPart(host).focus())
+    fireEvent.keyDown(sliderPart(host), { key: 'ArrowLeft' })
+    await waits(600)
+    expect(document.activeElement).toBe(host)
+  })
+
   it('gives the keys back with Enter and with Escape after a press opened its number', async () => {
     render(
       <>
