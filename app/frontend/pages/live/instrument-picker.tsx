@@ -123,6 +123,18 @@ export function pickInstruments(
   })
 }
 
+/** The most letters of its own words an instrument has over its presets: what stands whole on two lines there. */
+const FIRST_WORDS = 96
+
+/**
+ * What an instrument says of itself in a few words: its first clause, where that stands whole on two lines,
+ * and null where it is longer. The rest of its words are for the info view: the lines are the presets'.
+ */
+export function firstWords(description: string): string | null {
+  const clause = description.split(/[:;.](?:\s|$)/, 1)[0].trim()
+  return clause !== '' && clause.length <= FIRST_WORDS ? clause : null
+}
+
 /** What the chips under the search narrow the picker to; null narrows nothing. */
 export type SoundFilter = 'instruments' | 'presets' | 'recent' | 'starred' | null
 
@@ -358,7 +370,7 @@ export interface InstrumentSection {
 export function instrumentSections(left: readonly InstrumentRow[], searching: boolean): InstrumentSection[] {
   if (searching) {
     return [
-      { key: 'match', label: 'Instruments that match', match: true, rows: left.filter((row) => row.match) },
+      { key: 'match', label: 'Match', match: true, rows: left.filter((row) => row.match) },
       { key: 'rest', label: 'No match', match: false, rows: left.filter((row) => !row.match) },
     ].filter((section) => section.rows.length > 0)
   }
@@ -883,10 +895,19 @@ function LoadedBlock({
     />
   )
 
+  const says = shown && shown.description !== shown.name ? firstWords(shown.description) : null
+
   const action = loading
     ? `Loading ${choices.find((choice) => choice.id === loadingId)?.name ?? 'the instrument'}…`
     : target
-      ? `Load ${target.instrument.name} · ${target.preset}`
+      ? (
+          <>
+            Load{' '}
+            {/* Left out on a phone where the head of the pane says it, so the preset is read whole. */}
+            <span className={target.instrument === shown ? 'al-pick__of' : undefined}>{target.instrument.name} · </span>
+            {target.preset}
+          </>
+        )
       : shown
         ? shown.id === device.id
           ? `${shown.name} is on ${channelLabel}`
@@ -924,6 +945,7 @@ function LoadedBlock({
           if (!(event.target as HTMLElement).closest('button')) loadPreset(row, false)
         }}
         className={`al-pick__row ${selected ? 'al-pick__row--cursor' : ''} ${loaded ? 'al-pick__row--loaded' : ''}`}
+        data-elsewhere={elsewhere || undefined}
         data-testid={`preset-row-${slug}`}
         data-warm={preview ? warmTarget('device-preset', `${instrument.id}:${preset}`) : undefined}
         {...infoProps(
@@ -1292,27 +1314,31 @@ function LoadedBlock({
                     />
                   }
                 />
-                <p
-                  className="al-pick__kind"
-                  {...infoProps(
-                    'Family',
-                    shown.plugin
-                      ? 'A plug-in is not built in: the desktop app found it on this machine.'
-                      : 'Its family, one of those beside the list, and where it is from: built in says the app comes with it.',
-                  )}
-                >
-                  {shown.plugin ? 'Plug-in' : `${familyOf(shown).label} · built in`}
-                </p>
-                {shown.description && shown.description !== shown.name && (
+                {/* The family is lit beside the list, so it is said here only where the instrument has no words of its own. */}
+                {(shown.plugin || !says) && (
+                  <p
+                    className="al-pick__kind"
+                    {...infoProps(
+                      'Family',
+                      shown.plugin
+                        ? 'A plug-in is not built in: the desktop app found it on this machine.'
+                        : infoText(
+                            'Its family, one of those beside the list, and where it is from: built in says the app comes with it.',
+                            aboutInstrument(shown, 180),
+                          ),
+                    )}
+                  >
+                    {shown.plugin ? 'Plug-in' : `${familyOf(shown).label} · built in`}
+                  </p>
+                )}
+                {says && (
                   <p
                     className="al-pick__says"
                     title={shown.description}
-                    {...infoProps(
-                      'What it is',
-                      `What ${shown.name} is, in the instrument's own words. Where two lines cut it short, resting the pointer on it shows the rest.`,
-                    )}
+                    data-testid="sound-detail-says"
+                    {...infoProps('What it is', shown.description)}
                   >
-                    <span className="line-clamp-2">{shown.description}</span>
+                    {says}
                   </p>
                 )}
               </>

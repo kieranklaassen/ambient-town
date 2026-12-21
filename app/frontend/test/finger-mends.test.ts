@@ -170,6 +170,19 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(least).toMatch(/\.al-play__from \.lm-tick::after \{\s*inset: -2px 0 -4px;/)
   })
 
+  it('makes the tick that sorts a picker as tall as the chips beside it, and shows it on a phone without scrolling', () => {
+    const over = readFileSync(join(here, '../pro/look/over.css'), 'utf8')
+    const narrow = over.indexOf('@container (max-width: 479px) {')
+    const finger = over.slice(over.indexOf('@media (pointer: coarse) {', narrow))
+    expect(finger).toMatch(/ \.al-pick-chip,\s+\S+ \.al-tag \{\s*block-size: 30px;/)
+    expect(finger).toMatch(/ \.al-pick \.al-pick-tick \{\s*block-size: 30px;/)
+    // The kinds go on sideways there. The row with the tick at its end breaks, so its end is never out of sight.
+    const phone = over.slice(narrow, over.indexOf('@media (pointer: coarse) {', narrow))
+    expect(phone).toMatch(/ \.al-pick__rail \{\s*flex-wrap: nowrap;[^}]*overflow: auto hidden;/)
+    expect(phone).not.toMatch(/\.al-pick__chips[^-{]*\{[^}]*(?:nowrap|overflow)/)
+    expect(over).toMatch(/ \.al-pick__chips \{[^}]*flex-wrap: wrap;/)
+  })
+
   it('makes what is pressed in the sheet of what plays the Keys 40 px tall, as in any panel', () => {
     const strip = readFileSync(join(here, '../pages/live/device-strip.tsx'), 'utf8')
     const over = readFileSync(join(here, '../pro/look/over.css'), 'utf8')

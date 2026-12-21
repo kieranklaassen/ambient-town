@@ -2276,6 +2276,33 @@ describe('The instrument and preset picker', () => {
     expect(undescribedControls(screen.getByTestId('sound-picker'))).toEqual([])
   })
 
+  it('says in a few words what an instrument is, and on a preset found in another instrument whose it is', async () => {
+    const { live, ctx } = await withInstruments()
+    registerFake(live, ctx, 'bell', 'Bell', 'instrument', { presets: BELL_PRESETS, description: 'Struck glass: it rings on, and on.' })
+    render(<Keys live={live} />)
+    fireEvent.click(screen.getByTestId('instrument-name'))
+    // Pad has no words of its own, so its family stands there.
+    expect(screen.queryByTestId('sound-detail-says')).toBeNull()
+    expect(screen.getByTestId('sound-detail').textContent).toContain('built in')
+    fireEvent.click(screen.getByTestId('instrument-bell'))
+    const says = screen.getByTestId('sound-detail-says')
+    expect(says.textContent).toBe('Struck glass')
+    // All of it is a hover away, and in the info view.
+    expect(says.getAttribute('title')).toBe('Struck glass: it rings on, and on.')
+    expect(findInfo(says, document.body)?.entry.text).toBe('Struck glass: it rings on, and on.')
+    expect(undescribedControls(screen.getByTestId('sound-picker'))).toEqual([])
+
+    type(soundSearch(), 'd')
+    fireEvent.click(screen.getByTestId('instrument-pad'))
+    const own = screen.getByTestId('preset-row-pad-loud')
+    const other = screen.getByTestId('preset-row-bell-dark')
+    expect(own.hasAttribute('data-elsewhere')).toBe(false)
+    expect(own.textContent).not.toContain('Pad')
+    expect(other.hasAttribute('data-elsewhere')).toBe(true)
+    expect(other.textContent).toContain('Bell')
+    expect(undescribedControls(screen.getByTestId('sound-picker'))).toEqual([])
+  })
+
   it('opens with the row the cursor is on brought into view, in either column, and moves a page on the page keys', async () => {
     const { live } = await withInstruments()
     render(<Keys live={live} />)
