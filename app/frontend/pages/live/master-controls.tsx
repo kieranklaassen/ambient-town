@@ -34,18 +34,20 @@ export default function MasterControls({ enabled, settings, onChange }: MasterCo
   const waits = useSwitchedOff('mixer')?.info ?? 'Works once audio has started.'
   return (
     <DeviceFrame
-      title="Master"
+      title="Master gain"
       info="The level of the whole mix: one fader that everything passes on its way into the effects on the Master."
       data-testid="device-master"
     >
-      <div className="al-block-rows">
+      <div className="al-master-gain">
         <Slider
           label={MASTER_GAIN.label}
+          bare
           value={settings.masterGain}
           min={MASTER_GAIN.min}
           max={MASTER_GAIN.max}
           step={0.01}
           usual={DEFAULT_MASTER_SETTINGS.masterGain}
+          data-usual={settings.masterGain === DEFAULT_MASTER_SETTINGS.masterGain ? '' : undefined}
           disabled={!enabled}
           onMove={(value) => onChange('masterGain', value)}
           data-testid="master-gain"

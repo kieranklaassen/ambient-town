@@ -3478,8 +3478,8 @@ html.al-number-dragging * {
 .al-filetag[data-colour='gray'], [data-testid='local-tag-gray'] { --al-filetag: var(--al-filetag-gray); }
 
 /* Onto: each channel's option has its colour, which it wears as a dot before its name (`al-head__onto`, in `pro/look/browser.css`). */
-[data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
-[data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
+[data-testid$='-target-instrument'], [data-testid='flow-in-instrument'] { --al-ch: var(--al-ch-keys); }
+[data-testid$='-target-input'], [data-testid='flow-in-input'] { --al-ch: var(--al-ch-mic); }
 [data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
 
 /* ---- The accent, with intent ---- */
@@ -4031,7 +4031,7 @@ html.al-number-dragging * {
   container: input / size;
 }
 
-/* The groups stand in two columns whose rows line up, with a line between the columns. */
+/* What comes in and where it goes stand at the left, one under the other; what a take keeps is at the right of a line. */
 .al-input__groups {
   position: relative;
   display: grid;
@@ -4039,8 +4039,8 @@ html.al-number-dragging * {
   grid-template-columns: minmax(0, 1fr) 196px;
   grid-template-areas:
     'source keeps'
-    'level layer'
-    'mix monitor';
+    'source layer'
+    'mix .';
   align-content: start;
   min-block-size: 0;
   overflow: hidden auto;
@@ -4066,11 +4066,8 @@ html.al-number-dragging * {
 }
 
 .al-input__source {
+  position: relative;
   grid-area: source;
-}
-
-.al-input__level {
-  grid-area: level;
 }
 
 .al-input__mix {
@@ -4083,14 +4080,6 @@ html.al-number-dragging * {
 
 .al-input__layer {
   grid-area: layer;
-}
-
-.al-input__monitor {
-  grid-area: monitor;
-}
-
-.al-input__goes {
-  grid-area: goes;
 }
 
 /* A choice and a tick are as wide as their words, not as the group. */
@@ -4114,7 +4103,13 @@ html.al-number-dragging * {
   flex: 1 1 0;
 }
 
-/* Where the block is short or narrow, Second input is said as "2nd". */
+/* Second input stands at the end of the line that names its group, so the device under it has the whole width for its name. */
+.al-input__line > .al-input__second {
+  position: absolute;
+  inset-block-start: calc((10px - var(--al-part, 24px)) / 2);
+  inset-inline-end: 5px;
+}
+
 .al-input__second > span::after {
   display: none;
   content: attr(data-short);
@@ -4124,8 +4119,7 @@ html.al-number-dragging * {
   flex-basis: 34px;
 }
 
-.al-input__mix,
-.al-input__level {
+.al-input__mix {
   row-gap: 3px;
 }
 
@@ -4181,11 +4175,6 @@ html.al-number-dragging * {
 .al-input-level__scale > span {
   position: absolute;
   transform: translateX(-50%);
-}
-
-.al-input-level__scale > span:first-child {
-  inset-inline-start: 0;
-  transform: none;
 }
 
 .al-input-level__scale > span:last-child {
@@ -4285,13 +4274,12 @@ html.al-number-dragging * {
   opacity: 1;
 }
 
-/* The second input has one column: where it comes from, how loud, where it goes. */
+/* The second input has one column: what comes in, and where it goes. */
 .al-input--second > .al-input__groups {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     'source'
-    'level'
-    'goes';
+    'mix';
 }
 
 .al-input--second > .al-input__groups::before {
@@ -4306,14 +4294,6 @@ html.al-number-dragging * {
 
   .al-input-level__scale > [data-db='-6'] {
     display: none;
-  }
-
-  .al-input__second > span {
-    font-size: 0;
-  }
-
-  .al-input__second > span::after {
-    display: inline;
   }
 }
 
@@ -4339,7 +4319,7 @@ html.al-number-dragging * {
   .al-input__groups {
     grid-template-areas:
       'source mix keeps'
-      'level monitor layer';
+      'source mix layer';
   }
 
   .al-input__groups::after {
@@ -4356,23 +4336,12 @@ html.al-number-dragging * {
     display: none;
   }
 
-  .al-input__second > span {
-    font-size: 0;
-  }
-
-  .al-input__second > span::after {
-    display: inline;
-  }
-
-  .al-input__mix,
-  .al-input__level {
+  .al-input__mix {
     row-gap: 2px;
   }
 
   .al-input--second > .al-input__groups {
-    grid-template-areas:
-      'source level'
-      'source goes';
+    grid-template-areas: 'source mix';
   }
 
   .al-input--second > .al-input__groups::before {
@@ -4394,6 +4363,18 @@ html.al-number-dragging * {
     display: none;
   }
 
+  /* No group has its name here: Second input stands beside the device, in one word. */
+  .al-input__line > .al-input__second {
+    position: static;
+  }
+
+  .al-input__second > span {
+    font-size: 0;
+  }
+
+  .al-input__second > span::after {
+    display: inline;
+  }
 }
 
 /* ---- Chords, redrawn ---- */

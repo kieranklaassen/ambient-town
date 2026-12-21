@@ -194,13 +194,18 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     expect(screen.getByTestId('live-input-device').textContent).toBe('Off')
   })
 
-  it('says under a choice what the chosen one means', () => {
+  it('stands in groups named for what comes in, where it goes and what a take keeps, and says what a choice means in its info entry', () => {
     renderPanel({ mode: 'left', layerFadeDb: 3 })
-    const group = (name: string) => screen.getByRole('group', { name })
-    expect(screen.getByTestId('live-input-mode-hint').textContent).toBe(INPUT_MODE_LABELS.left.title)
-    expect(group('A new layer').textContent).toContain('Earlier layers drop by 3 dB')
-    expect(group('A take keeps').textContent).toContain('The channel as it sounds, with its effects and level')
-    expect(group('Monitor').textContent).toContain('Use headphones')
+    const group = (name: string) => within(screen.getByRole('group', { name }))
+    const means = (testId: string) => resolveInfo(screen.getByTestId(testId))?.text ?? ''
+    expect(group('Comes in').getByTestId('live-input-meter')).toBeTruthy()
+    expect(means('live-input-mode-left')).toContain('Takes input 1 alone')
+    expect(group('In the mix').getByTestId('live-input-monitor')).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'In the mix' }).textContent).toContain('On headphones')
+    expect(group('A take keeps').getByTestId('live-input-record-wet')).toBeTruthy()
+    // The unit of the four choices is said once, beside the group's name.
+    expect(screen.getByRole('group', { name: 'Earlier layers' }).textContent).toContain('dB a pass')
+    expect(means('live-input-layer-fade-3')).toMatch(/3 dB/)
   })
 
   it('says at which end its groups go on, where the bar is too low for all of them', () => {

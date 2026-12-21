@@ -212,7 +212,7 @@ a second before the delay has settled is placed by the master's chain alone,
 and a delay that grows while a recording runs (the receiver makes more room
 when the network needs it) is not followed until the next recording.
 
-**Hearing it.** Monitor works as for a microphone. If the sender is also
+**Hearing it.** Hear myself works as for a microphone. If the sender is also
 listening to this app's **Main**, monitoring in both feeds each into the
 other: monitor in one of them only.
 

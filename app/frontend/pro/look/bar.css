@@ -1146,16 +1146,6 @@
   color: var(--pro-text);
 }
 
-/* The rows of a block that has nothing but rows. */
-.workstation-shell.sg-grid .al-block-rows {
-  --pro-label: 40px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 2px 12px 10px;
-}
-
 /* ---- In and Out ---- */
 
 .workstation-shell.sg-grid .al-flow {
@@ -1175,6 +1165,37 @@
   white-space: nowrap;
 }
 
+/*
+  The start of the Master's chain is one narrow column: the channels that come
+  in, a button each with the channel's own colour before its name, and under
+  them the level all of them pass. In a low bar the two stand side by side.
+*/
+.workstation-shell.sg-grid .al-master-in {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  inline-size: 148px;
+  block-size: 100%;
+}
+
+.workstation-shell.sg-grid .al-master-in > [data-testid='device-in'] {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-master-in > [data-testid='device-master'] {
+  flex: 1 1 0;
+}
+
+.workstation-shell.sg-grid .al-bar-view[data-low] .al-master-in {
+  flex-direction: row;
+  inline-size: 268px;
+}
+
+.workstation-shell.sg-grid .al-bar-view[data-low] .al-master-in > [data-testid] {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
 .workstation-shell.sg-grid button.al-flow {
   color: var(--pro-text);
   cursor: pointer;
@@ -1182,6 +1203,41 @@
 
 .workstation-shell.sg-grid button.al-flow:hover {
   background: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-master-in button.al-flow {
+  gap: 8px;
+  inline-size: calc(100% - 24px);
+  block-size: var(--al-part, var(--pro-row));
+  margin: 0 12px 4px;
+  padding-inline: 8px 6px;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+}
+
+.workstation-shell.sg-grid .al-master-in button.al-flow::before {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--al-ch, var(--pro-muted));
+  content: '';
+}
+
+.workstation-shell.sg-grid .al-master-in button.al-flow > svg {
+  margin-inline-start: auto;
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-master-in button.al-flow:hover {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-master-gain {
+  padding: 0 12px 10px;
+}
+
+.workstation-shell.sg-grid .al-master-gain > pro-slider {
+  inline-size: 100%;
 }
 
 /* The end of the chain has the line on its near side: what is after it is the window's edge. */
@@ -1646,7 +1702,7 @@
 
 .workstation-shell.sg-grid .al-input__groups {
   gap: 14px 0;
-  padding-block: 2px 8px;
+  padding-block: 3px 7px;
 }
 
 .workstation-shell.sg-grid .al-input__groups > .lm-group {
@@ -1667,6 +1723,16 @@
 .workstation-shell.sg-grid .al-input .lm-block-row > pro-slider {
   flex: 1 1 0;
   min-inline-size: 0;
+}
+
+/* Where it goes stands under Voice over in a low bar, on the edge its name has. */
+.workstation-shell.sg-grid .al-input__line > .al-input__route {
+  margin-inline-start: 4px;
+}
+
+/* A tick's box stands on the edge of the names over it. */
+.workstation-shell.sg-grid .al-input__mix > .al-input__line {
+  margin-inline-start: -4px;
 }
 
 .workstation-shell.sg-grid .al-input-meter {
@@ -1718,11 +1784,10 @@
 /* Fifteen to seventeen rows: every control whole, with the figures of the timing left to its title. */
 @container input (min-height: 270px) and (max-height: 329px) {
   .workstation-shell.sg-grid .al-input__groups {
-    gap: 6px 0;
-    padding-block: 0 6px;
+    gap: 12px 0;
+    padding-block: 3px;
   }
 
-  .workstation-shell.sg-grid .al-input__source > .lm-hint,
   .workstation-shell.sg-grid .al-input__readings {
     display: none;
   }
@@ -1736,7 +1801,7 @@
   .workstation-shell.sg-grid .al-input__groups {
     grid-template-columns: 206px minmax(0, 1fr) 188px;
     gap: 8px 0;
-    padding-block: 0 6px;
+    padding-block: 3px;
   }
 
   .workstation-shell.sg-grid .al-input--second > .al-input__groups {
@@ -1754,7 +1819,8 @@
     padding-block: 0 3px;
   }
 
-  .workstation-shell.sg-grid .al-input .lm-group__name {
+  .workstation-shell.sg-grid .al-input .lm-group__name,
+  .workstation-shell.sg-grid .al-input .lm-group__head {
     display: none;
   }
 
@@ -1956,6 +2022,44 @@
   border: 0;
   background: transparent;
   color: var(--pro-muted);
+}
+
+/* A way is one line, its name and then what it does, so all seven are in view and read as a table. */
+.workstation-shell.sg-grid .al-recway__list > .lm-list-row {
+  min-block-size: 28px;
+  max-block-size: 40px;
+}
+
+.workstation-shell.sg-grid .al-recway__list .lm-list-row__words {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.workstation-shell.sg-grid .al-recway__list .lm-list-row__name {
+  flex: 0 0 76px;
+}
+
+.workstation-shell.sg-grid .al-recway__list .lm-list-row__line {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  font-size: var(--pro-label-size);
+}
+
+/* Where the block is narrow the words stand under the name. */
+.workstation-shell.sg-grid .al-recway__body[data-tight] .lm-list-row__words {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.workstation-shell.sg-grid .al-recway__body[data-tight] .lm-list-row__name,
+.workstation-shell.sg-grid .al-recway__body[data-tight] .lm-list-row__line {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-recway__body[data-tight] .lm-list-row__line {
+  font-size: var(--pro-hint-size);
 }
 
 .workstation-shell.sg-grid .lm-list-row__go {
@@ -2396,7 +2500,9 @@
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-randomize,
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-ways,
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-chords,
-  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-notes {
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-notes,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-inst,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-master-in {
     --al-part: 32px;
   }
 

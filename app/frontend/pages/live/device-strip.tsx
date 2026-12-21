@@ -840,8 +840,8 @@ export default function DeviceStrip({
             )}
             {open === 'master' && (
               <>
-                <InBlock sources={MASTER_SOURCES} onShow={show} />
-                <div className="w-[216px] shrink-0 [&>*]:h-full">
+                <div className="al-master-in">
+                  <InBlock sources={MASTER_SOURCES} onShow={show} />
                   <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
                 </div>
                 {live && (

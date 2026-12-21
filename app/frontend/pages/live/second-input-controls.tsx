@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 
-import { Choice, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
+import { Choice, DeviceFrame, Dropdown, Group, infoProps, infoText, Row, State, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { Slider } from '@/pro'
@@ -106,7 +106,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
     >
       <div className="al-input al-input--second">
         <div ref={groups} className="al-input__groups">
-          <Group name="Input" className="al-input__source">
+          <Group name="Comes in" className="al-input__source">
             <Dropdown
               label="Second input device"
               title="The second device to play in from"
@@ -137,6 +137,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 disabled: !enabled || (oneChannel && mode !== 'stereo' && mode !== 'mono'),
                 props: {
                   title: INPUT_MODE_LABELS[mode].title,
+                  'data-neutral': mode === 'stereo' ? '' : undefined,
                   'data-testid': `second-input-mode-${mode}`,
                   ...infoProps(
                     `Second input: ${INPUT_MODE_LABELS[mode].label}`,
@@ -151,7 +152,6 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 },
               }))}
             />
-            <Hint>{INPUT_MODE_LABELS[second.mode].title}</Hint>
             <p
               className="al-input__alert"
               data-tone={trouble ? 'danger' : capture.enabled ? 'plain' : undefined}
@@ -172,9 +172,9 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
             >
               {status}
             </p>
-          </Group>
-          <Group name="Level coming in" className="al-input__level">
             <InputMeter active={playing} readLevel={second.readLevel} naming={METER} />
+          </Group>
+          <Group name="In the mix" className="al-input__mix">
             <Row name="Level">
               <Slider
                 label="Level"
@@ -184,6 +184,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 max={SECOND_INPUT_GAIN_MAX}
                 step={0.01}
                 usual={1}
+                data-usual={second.gain === 1 ? '' : undefined}
                 disabled={!enabled}
                 onMove={second.onGainChange}
                 data-testid="second-input-gain"
@@ -195,8 +196,6 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 )}
               />
             </Row>
-          </Group>
-          <Group name="Where it goes" className="al-input__goes">
             <div className="al-input__line">
               <Tick
                 on={second.voiceOver}
@@ -206,7 +205,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 data-testid="second-input-voice-over"
                 {...infoProps(
                   'Voice over',
-                  'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Monitor is on or not, its Level here is how loud it is, and it is in no take of the input: Record and Keep hear the first device only. Sing still listens to it. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
+                  'Plays the second device dry over the music: past the effects, level, pan and monitor switch of this channel, and past the master’s reverb, vibe, Tone and effects, into the master’s limiter alone. So a voice stays out of the reverb while the instrument on the first device is in it. It is heard whether Hear myself is on or not, its Level here is how loud it is, and it is in no take of the input: Record and Keep hear the first device only. Sing still listens to it. What records the whole output has it: Tape set to Piece, and the master sent over Link. Off, the second device goes through this channel with the first.',
                 )}
               >
                 Voice over
@@ -224,11 +223,6 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                 {second.voiceOver ? ROUTE_PAST_EFFECTS : ROUTE_THROUGH_CHANNEL}
               </span>
             </div>
-            <Hint>
-              {second.voiceOver
-                ? 'Past the effects and the reverb, heard with Monitor off, and in no take'
-                : 'Joins the first device ahead of the effects, and is in every take'}
-            </Hint>
           </Group>
         </div>
       </div>

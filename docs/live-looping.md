@@ -18,13 +18,13 @@ nothing armed at all. It uses the same recorder and the same clock; see
 
 | Group | What it does |
 |---|---|
-| Input: the device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Studio)`): see "Link Audio in" in `docs/link.md`. |
-| Input: Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
-| Level coming in | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
-| In the mix | Level and Pan of the channel, after its effects. |
+| Comes in: the device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Studio)`): see "Link Audio in" in `docs/link.md`. |
+| Comes in: Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
+| Comes in: the meter | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
+| In the mix: Level, Pan | Of the channel, after its effects. |
+| In the mix: Hear myself | Hear the input through the mix, on headphones. Recording works with it off. |
 | A take keeps `With effects` / `Dry` | Whether takes carry the input's effect chain and level, or the input as it comes in. |
-| A new layer `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
-| Monitor: Hear myself | Hear the input through the mix. Recording works with it off. |
+| Earlier layers `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
 
 Along the block's foot is **Timing**: how far a take is moved earlier to sit
 where it was played, in words, the figures behind it, and Measure. The info

@@ -1060,7 +1060,7 @@ describe('DeviceStrip before audio starts', () => {
     expect(shownChain()).toBe('master')
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The keyboard is the Keys channel's source: no other channel shows it.
-    expect(headings()).toEqual(['In', 'Master', 'Out'])
+    expect(headings()).toEqual(['In', 'Master gain', 'Out'])
     expect(within(screen.getByTestId('device-chain')).queryByTestId('note-sources')).toBeNull()
     expect(screen.queryByTestId('master-chain')).toBeNull()
     openChain('input')
@@ -2190,7 +2190,7 @@ describe('DeviceStrip with audio', () => {
     await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
 
     openChain('master')
-    expect(headings().slice(0, 3)).toEqual(['In', 'Master', 'Plate Reverb'])
+    expect(headings().slice(0, 3)).toEqual(['In', 'Master gain', 'Plate Reverb'])
     // The master's own chain starts with its plate and ends in its limiter, and an effect goes in front of that.
     const chained = () =>
       within(screen.getByTestId('master-chain'))
@@ -2244,7 +2244,7 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('device-reverb')).toBeNull()
     expect(screen.queryByTestId('device-reverb-power')).toBeNull()
     for (const knob of REVERB_PARAMS) expect(screen.queryByTestId(`reverb-${knob}`)).toBeNull()
-    expect(headings()).toEqual(['In', 'Master', 'Plate Reverb', 'Ambient Limiter', 'Out'])
+    expect(headings()).toEqual(['In', 'Master gain', 'Plate Reverb', 'Ambient Limiter', 'Out'])
     const devices = [...screen.getByTestId('master-chain').querySelectorAll<HTMLElement>('[data-lm-device]')]
     expect(devices.map((device) => device.getAttribute('data-lm-device'))).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
     const [plate, limiter] = devices
