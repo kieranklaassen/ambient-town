@@ -9220,6 +9220,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onInfoViewChange={setInfoView}
             onFind={() => setPaletteOpen(true)}
             says={againSays}
+            infoShown={layout.infoCols > 0}
             tool={tool}
             strokeHover={strokeHover}
             proposalHover={proposalHover}
