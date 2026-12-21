@@ -91,7 +91,7 @@ export function linkOfferInfo(showing: readonly LinkChannelName[]): string {
 
 /** What the info view says of the press that takes the channel. */
 export function linkOfferUseInfo(channel: LinkChannelName): string {
-  return `Makes ${linkSenderLabel(channel)} the live input and switches the input on. No microphone is asked for. The device strip turns to the Mic tab, with its level, its monitor and how far its takes are moved.`
+  return `Makes ${linkSenderLabel(channel)} the live input and switches the input on. No microphone is asked for. The bottom bar turns to the Mic tab, with its level, Hear myself and how far its takes are moved.`
 }
 
 export const LINK_OFFER_DISMISS_INFO =

@@ -426,7 +426,13 @@
   min-inline-size: 84px;
 }
 
-/* Before a name is cut the boxes of the numbers let go of the room beside the figure. From Duplicate on: in a row that still has it, that room would only bring the next thing back out of More. */
+/* A stroke's name gives way last, once Mute is away too: the fades, Duplicate and Mute are on the stroke, in its menu or on a key as well, and a name that is cut can be another sound's. */
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-away~='10']) > .al-in-hand.al-in-hand--last {
+  flex: none;
+  min-inline-size: 0;
+}
+
+/* From Duplicate on the boxes of the numbers let go of the room beside the figure, which keeps Mute in the row a little longer. */
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-away~='9'] .lm-figure {
   padding-inline: 4px;
 }

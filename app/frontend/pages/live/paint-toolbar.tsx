@@ -1407,7 +1407,7 @@ export default function PaintToolbar({
   const strokeCells = selected && (
     <>
       <span
-        className="al-in-hand"
+        className="al-in-hand al-in-hand--last"
         data-rank={TOOL_RANKS.inHand}
         title={
           alsoSelected > 0

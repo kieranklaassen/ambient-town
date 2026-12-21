@@ -196,7 +196,7 @@ drops at 128 frames is for the performance panel on that Mac to say.
 The acceptance line for U27 is "monitoring playable, ~50 ms or better".
 Steps:
 
-1. `bin/dev`, open the workstation. Audio starts by itself; click once if the header asks.
+1. `bin/dev`, open the workstation. Audio starts by itself; click once if the page asks.
 2. Settings, Audio: pick the interface under **Output** and **Input**, leave
    **Buffer** on Min. Power on **Live input** and allow the microphone. The
    readout shows Base / Output / Input.

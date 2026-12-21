@@ -195,9 +195,14 @@ width of the row alone (`TOOLS_SHOW_FROM` in `tool-ranks.ts`, written on the row
 as `data-shows`), and the one that is chosen is no heavier than the rest. Where
 they have no names, a screen that is touched has the chosen one's beside them.
 
-The name of the stroke in hand is what gives way in the tools' row. Before it is
-cut, the boxes of the numbers let go of the room beside their figures: in a row
-that has put Duplicate behind More, the edge of a number stands 4 px from it.
+The name of the stroke in hand is whole in the tools' row until the fades,
+Duplicate and then Mute are behind More, each of which is on the stroke, in its
+menu or on a key as well. Only then is it cut, down to a few letters. With
+Duplicate away the boxes of the numbers let go of the room beside their figures:
+the edge of a number stands 4 px from it.
+
+A note under the top bar that is a sentence turns where the page is narrower
+than it, up to three lines, since what it came to say stands at its end.
 
 The tabs of the bottom bar are whole on the smallest phone too. Under 460 px
 the meters leave them while the bar is open, since what they show is in it, and
