@@ -4,16 +4,12 @@
 // over inside the shell and says what it does, says what it is itself while
 // the pointer is over nothing, and has a cell that hides it.
 
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { infoProps } from '@kieranklaassen/live-mix/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import InfoPane, { INFO_ABOUT, INFO_GROWS, INFO_NEAR_ATTR, underInfo } from '@/pages/live/info-pane'
+import InfoPane, { INFO_ABOUT, INFO_MORE_ATTR } from '@/pages/live/info-pane'
 import { keyLine } from '@/pages/live/info-keys'
 
 import { undescribedControls } from './info-coverage'
@@ -81,41 +77,48 @@ describe('the info pane', () => {
 })
 
 describe('a text longer than the corner', () => {
-  /** jsdom lays nothing out: where each thing stands is given. The pane is the corner of a window 1000 high. */
-  const at = (element: HTMLElement, left: number, top: number, right: number, bottom: number) => {
-    element.getBoundingClientRect = () => ({ left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON: () => ({}) })
+  /** jsdom lays nothing out: how tall the text is and how much of it the corner shows is given. */
+  const tall = (whole: number, shown: number) => {
+    const text = screen.getByTestId('info-view-text')
+    Object.defineProperty(text, 'scrollHeight', { configurable: true, value: whole })
+    Object.defineProperty(text, 'clientHeight', { configurable: true, value: shown })
+    return text
   }
-  const PANE = { left: 0, top: 760, right: 280, bottom: 960 }
+  const goesOn = () => screen.getByTestId('info-pane').hasAttribute(INFO_MORE_ATTR)
 
-  it('may run up over what stands above the pane, and says when that is what is described', () => {
-    // A row of the browser's foot, a row of its list, and a control of the field beside it.
-    expect(underInfo({ left: 12, top: 720, right: 268, bottom: 744 }, PANE)).toBe(true)
-    expect(underInfo({ left: 0, top: 500, right: 280, bottom: 524 }, PANE)).toBe(false)
-    expect(underInfo({ left: 280, top: 720, right: 900, bottom: 744 }, PANE)).toBe(false)
-    // A control that only reaches down to it counts, and one in the pane itself does not.
-    expect(underInfo({ left: 0, top: 400, right: 280, bottom: PANE.top - INFO_GROWS + 1 }, PANE)).toBe(true)
-    expect(underInfo({ left: 0, top: PANE.top, right: 280, bottom: PANE.bottom }, PANE)).toBe(false)
-  })
-
-  it('keeps to its own rows over a control it would cover, and not over the next', () => {
+  it('says that it goes on, and no longer at its end', async () => {
     render(<Shell />)
-    const pane = screen.getByTestId('info-pane')
-    at(pane, 0, 760, 280, 960)
-    at(screen.getByTestId('loop'), 12, 720, 268, 744)
-    at(screen.getByTestId('plain'), 300, 100, 900, 124)
+    const text = tall(204, 132)
     fireEvent.pointerOver(screen.getByTestId('loop'))
-    expect(pane.hasAttribute(INFO_NEAR_ATTR)).toBe(true)
-    fireEvent.pointerOver(screen.getByTestId('plain'))
-    expect(pane.hasAttribute(INFO_NEAR_ATTR)).toBe(false)
-    // The keyboard's place is described as the pointer's is.
-    fireEvent.focusIn(screen.getByTestId('loop'))
-    expect(pane.hasAttribute(INFO_NEAR_ATTR)).toBe(true)
+    await waitFor(() => expect(goesOn()).toBe(true))
+    text.scrollTop = 72
+    fireEvent.scroll(text)
+    expect(goesOn()).toBe(false)
+    // Another text is read from its top.
+    fireEvent.pointerOver(screen.getByTestId('bare'))
+    await waitFor(() => expect(goesOn()).toBe(true))
+    expect(text.scrollTop).toBe(0)
   })
 
-  it('has the stylesheet let it grow as far as the page reckons with, and no further', () => {
-    const look = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../pro/look/browser.css'), 'utf8')
-    expect(look).toContain(`max-block-size: calc(100% + ${INFO_GROWS}px);`)
-    expect(look).toMatch(new RegExp(`\\.al-info-pane\\[${INFO_NEAR_ATTR}\\] > \\.lm-info \\{\\s*max-block-size: 100%;`))
+  it('says nothing of the kind of one that fits', async () => {
+    render(<Shell />)
+    // Its last line shows whole: what is out of sight is the room under it.
+    tall(136, 132)
+    fireEvent.pointerOver(screen.getByTestId('loop'))
+    await waitFor(() => expect(title()).toBe('Loop'))
+    expect(goesOn()).toBe(false)
+  })
+
+  it('stays while the pointer is over its words, to be read on and scrolled', () => {
+    render(<Shell />)
+    fireEvent.pointerOver(screen.getByTestId('loop'))
+    fireEvent.pointerOver(screen.getByTestId('info-view-text').querySelector('p')!)
+    expect(title()).toBe('Loop')
+    fireEvent.pointerOver(screen.getByTestId('info-view-title'))
+    expect(title()).toBe('Loop')
+    // Its one control speaks for itself all the same.
+    fireEvent.pointerOver(screen.getByTestId('info-hide'))
+    expect(title()).toBe('Hide info')
   })
 })
 

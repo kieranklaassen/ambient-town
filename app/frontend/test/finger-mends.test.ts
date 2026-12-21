@@ -182,8 +182,8 @@ describe("what a finger presses in the phone's opened menu, in the settings and 
     expect(line).toMatch(/overflow: hidden auto;/)
     expect(line).toMatch(/scroll-snap-type: y mandatory;/)
     expect(look).toMatch(/\.al-kinds \.lm-named-chip \{[^}]*scroll-snap-align: start;/)
-    // One line, and two only in a pane tall enough for a head that is not folded.
+    // One line, and as many as they need only in a pane tall enough for a head that is not folded.
     expect(look).toMatch(/\.sg-grid \.al-kinds \{\s*--al-lines: 1;/)
-    expect(look).toMatch(/\.al-browser:not\(\.al-browser--folds\) \.al-kinds \{\s*--al-lines: 2;/)
+    expect(look).toMatch(/\.al-browser:not\(\.al-browser--folds\) \.al-kinds \{\s*--al-lines: 3;/)
   })
 })

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { AddCell, CrossMark, FoldMark, FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, Matched, MoreRow, PlayCell, PlusMark, ProgressLine, ScopeChips, SearchRow, ShowAddProvider, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { AddCell, CrossMark, FoldMark, FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, Matched, MoreRow, PlayCell, PlusMark, ProgressLine, ScopeChips, SearchRow, ShowAddProvider, StarCell, countOf, groupInReach, rowReach, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, kindHue, soundKindLabel } from './family-hue'
@@ -682,6 +682,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // A stroke of it can be played a way (stroke-pass-marks.ts): the pip a stroke shows its passes with, beside its kind.
     const moves = soundCanMove(sample.id)
     const heard = previewMode && enabled
+    const reach = rowReach(isBrush)
     // What a pointer finds at the row's end, over its length: its menu is a right-click there, and no cell.
     const cells = (tab === 'made' && onDeleteMade !== undefined) || (tab === 'library' && library?.state === 'ready') || take !== undefined
     const click = isBrush
@@ -723,7 +724,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field for one stroke${laid}.`, opens, moves && PASS_PIP_WORDS, dots.length > 0 && `Its file is tagged ${tagsInShort(tagged)} on this Mac.`)))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
+        <PlayCell tabIndex={reach} playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="al-row__text">
           {kind && <SoundIcon kind={kind} label={soundKindLabel(kind, sample.id)} className={`al-row__glyph ${familyHueClass(sample.id)}`} />}
           <span className="al-row__name" data-depth={inTree?.depth}><Matched text={inTree?.label ?? sample.name} query={filter} /></span>
@@ -735,13 +736,14 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           {fault && <span className="al-row__fault" data-testid="sample-unreadable">unreadable</span>}
           {moves && <span aria-hidden="true" className="al-passpip" data-testid="sample-pass-pip" />}
         </span>
-        {colour && <span aria-hidden="true" className="al-row__dot" style={{ background: `var(--lm-brush-${colour})` }} data-testid="sample-dot" />}
+        {colour && <span aria-hidden="true" className="al-row__dot" style={{ '--al-dot': `var(--lm-brush-${colour})` } as CSSProperties} data-testid="sample-dot" />}
         {durationSec != null && <span className="al-list__aside al-row__length">{formatLength(durationSec)}</span>}
         <span className="al-row__cells">
           {onRowMenu && (
             // A finger that rests on a row is carrying it and has no right-click: this cell is its way to the row's menu. A pointer has the right-click, and no cell.
             <button
               type="button"
+              tabIndex={reach}
               onClick={(event) => {
                 event.stopPropagation()
                 const box = event.currentTarget.getBoundingClientRect()
@@ -758,21 +760,21 @@ export default function SampleBrowser({ remote = null, samples, library, factory
             </button>
           )}
           {tab === 'made' && generate?.generated.has(sample.id) && (
-            <button type="button" disabled={generate.busy !== null} title="Another: a new sound of this kind on the same chord, in its place. Its strokes play the new one." onClick={(event) => { event.stopPropagation(); generate.onAnother(sample) }} aria-label={`Another in place of ${sample.name}`} className={`al-cell ${generate.busy === sample.id ? 'al-cell--on' : ''}`} data-testid="made-another" {...infoProps('Another', generate.busy !== null ? 'Held while a sound is being made.' : 'Makes another sound of the same kind on the same chord, from a new seed, and puts it in the place of this one. Strokes painted with this one play the new one.')}>↻</button>
+            <button type="button" tabIndex={reach} disabled={generate.busy !== null} title="Another: a new sound of this kind on the same chord, in its place. Its strokes play the new one." onClick={(event) => { event.stopPropagation(); generate.onAnother(sample) }} aria-label={`Another in place of ${sample.name}`} className={`al-cell ${generate.busy === sample.id ? 'al-cell--on' : ''}`} data-testid="made-another" {...infoProps('Another', generate.busy !== null ? 'Held while a sound is being made.' : 'Makes another sound of the same kind on the same chord, from a new seed, and puts it in the place of this one. Strokes painted with this one play the new one.')}>↻</button>
           )}
           {tab === 'made' && onDeleteMade && (
-            <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); twoPresses.press(`made:${sample.id}`, () => onDeleteMade(sample)) }} aria-label={twoPresses.armed === `made:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell al-row__takes-away ${twoPresses.armed === `made:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="made-delete" {...infoProps('Delete sound', madeInUse?.has(sample.id) ? 'Held while this sound is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this made sound and its recipe for good. Undo does not bring it back.', TWO_PRESSES_INFO))}><CrossMark /></button>
+            <button type="button" tabIndex={reach} disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); twoPresses.press(`made:${sample.id}`, () => onDeleteMade(sample)) }} aria-label={twoPresses.armed === `made:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell al-row__takes-away ${twoPresses.armed === `made:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="made-delete" {...infoProps('Delete sound', madeInUse?.has(sample.id) ? 'Held while this sound is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this made sound and its recipe for good. Undo does not bring it back.', TWO_PRESSES_INFO))}><CrossMark /></button>
           )}
           {tab === 'library' && library?.state === 'ready' && (
-            <button type="button" disabled={library.busy} onClick={(event) => { event.stopPropagation(); twoPresses.press(`library:${sample.id}`, () => void library.remove(sample.id).catch(() => {})) }} aria-label={twoPresses.armed === `library:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell al-row__takes-away ${twoPresses.armed === `library:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="library-delete" {...infoProps('Delete sample', infoText('Deletes this sample from your library for good, on the website and in the desktop app alike. Strokes painted with it stay on the field and fall silent.', TWO_PRESSES_INFO))}><CrossMark /></button>
+            <button type="button" tabIndex={reach} disabled={library.busy} onClick={(event) => { event.stopPropagation(); twoPresses.press(`library:${sample.id}`, () => void library.remove(sample.id).catch(() => {})) }} aria-label={twoPresses.armed === `library:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell al-row__takes-away ${twoPresses.armed === `library:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="library-delete" {...infoProps('Delete sample', infoText('Deletes this sample from your library for good, on the website and in the desktop app alike. Strokes painted with it stay on the field and fall silent.', TWO_PRESSES_INFO))}><CrossMark /></button>
           )}
           {take && onSaveTake && (
-            <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell" data-testid="take-save" {...infoProps('Save take', 'Saves this take as a WAV file in your downloads, as it was recorded. Takes live in this browser only, so a file is how one leaves it.')}>↓</button>
+            <button type="button" tabIndex={reach} onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell" data-testid="take-save" {...infoProps('Save take', 'Saves this take as a WAV file in your downloads, as it was recorded. Takes live in this browser only, so a file is how one leaves it.')}>↓</button>
           )}
           {take && onDeleteTake && (
-            <button type="button" disabled={takeInUse} onClick={(event) => { event.stopPropagation(); twoPresses.press(`take:${sample.id}`, () => onDeleteTake(sample)) }} aria-label={twoPresses.armed === `take:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className={`al-cell al-row__takes-away ${twoPresses.armed === `take:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="take-delete" {...infoProps('Delete take', takeInUse ? 'Held while this take is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this take from this browser for good. Save it as a WAV file first to keep a copy.', TWO_PRESSES_INFO))}><CrossMark /></button>
+            <button type="button" tabIndex={reach} disabled={takeInUse} onClick={(event) => { event.stopPropagation(); twoPresses.press(`take:${sample.id}`, () => onDeleteTake(sample)) }} aria-label={twoPresses.armed === `take:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className={`al-cell al-row__takes-away ${twoPresses.armed === `take:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="take-delete" {...infoProps('Delete take', takeInUse ? 'Held while this take is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this take from this browser for good. Save it as a WAV file first to keep a copy.', TWO_PRESSES_INFO))}><CrossMark /></button>
           )}
-          <StarCell on={starred.has(sampleKey(sample.id, sample.name))} onToggle={() => act.current.prefs.toggleStar(sampleKey(sample.id, sample.name))} name={sample.name} testId="sample-star" />
+          <StarCell tabIndex={reach} on={starred.has(sampleKey(sample.id, sample.name))} onToggle={() => act.current.prefs.toggleStar(sampleKey(sample.id, sample.name))} name={sample.name} testId="sample-star" />
         </span>
         {playing && <ProgressLine key={playingFrom.turn} durationSec={durationSec} fromSec={playingFrom.sec} />}
       </li>
@@ -856,6 +858,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     return <SteadyRow key={sample.id} shows={shows} draw={() => row(sample)} />
   }
 
+  const headInReach = sections && groupInReach(sections.filter(({ reached }) => reached), ({ group }) => group.rows.some((sample) => sample.id === brushSampleId))
   const packBar = tab === 'factory' && soundPacks.length > 0
   // Where the samples come from: the sources there are, in the order they are named.
   const sources: ChoiceOption<BrowserTab>[] = [
@@ -1020,7 +1023,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
               if (!reached) return null
               return (
                 <section key={group.kind} aria-label={group.label} data-group={group.kind}>
-                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" info={SOUND_FAMILY_INFO[group.kind as SoundFamily] ?? `The factory sounds of one kind: ${group.label}.`} />
+                  <GroupHeader label={group.label} count={group.rows.length} open={open} tabIndex={rowReach(group === headInReach?.group)} onToggle={() => toggle(group.kind)} testId="sample-group" info={SOUND_FAMILY_INFO[group.kind as SoundFamily] ?? `The factory sounds of one kind: ${group.label}.`} />
                   {open && <ul role="list">{rows.map(listed)}</ul>}
                 </section>
               )

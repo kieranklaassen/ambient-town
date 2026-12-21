@@ -1420,6 +1420,19 @@ describe('Tiles and rows', () => {
     expect(styleRows()).toHaveLength(EVERY_KIND)
   })
 
+  it('is one stop of Tab: the list, a head, and the star of the picked style', () => {
+    draw()
+    const list = screen.getByTestId('visual-style-list')
+    const stops = () => [...list.querySelectorAll<HTMLElement>('button')].filter((cell) => cell.tabIndex >= 0).map((cell) => cell.dataset.testid)
+    expect(list.tabIndex).toBe(0)
+    expect(stops()).toEqual(['visual-group'])
+    fireEvent.click(styleRow('dot-wall'))
+    expect(stops()).toEqual(['visual-group', 'visual-row-star'])
+    // The same in rows.
+    fireEvent.click(screen.getByTestId('visual-tiles'))
+    expect(stops()).toEqual(['visual-group', 'visual-row-star'])
+  })
+
   it('goes down and up by a tile where nothing is laid out, and takes a first press of an arrow to the first one', () => {
     const { kept } = draw()
     const list = screen.getByTestId('visual-style-list')

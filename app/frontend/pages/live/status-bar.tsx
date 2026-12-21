@@ -17,6 +17,8 @@ export interface StatusBarProps {
   hint: string
   /** The hint is about what the pointer is over: it changes too often to be read out. */
   hintIsHover: boolean
+  /** The info view, over this bar, says it too: the line is then for a screen reader alone. */
+  hintIsSaid?: boolean
   /** What the agent is doing with the words Find handed it (`agent-line.tsx`): while there is such a line it stands where the hint does. */
   agentLine?: ReactNode
   /** Whether the mixer is on screen: the bottom bar open on the mix. The Mix cell shows it, and puts the bar back as it was before. */
@@ -49,6 +51,7 @@ export default function StatusBar({
   onFind,
   hint,
   hintIsHover,
+  hintIsSaid = false,
   agentLine,
   mixShown,
   onMixShownChange,
@@ -121,7 +124,7 @@ export default function StatusBar({
               'One line on what the tool in hand does, or on what a press would do to the part of a stroke under the pointer.',
             )}
           >
-            <span className="block truncate @max-[79px]:hidden">{hint}</span>
+            <span className={hintIsSaid ? 'sr-only' : 'block truncate @max-[79px]:hidden'}>{hint}</span>
           </p>
         )}
         {children}

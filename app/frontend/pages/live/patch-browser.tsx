@@ -23,6 +23,8 @@ import {
   ShowAddProvider,
   StarCell,
   countOf,
+  groupInReach,
+  rowReach,
   scopeInUse,
   useDoublePress,
   useListKeys,
@@ -350,6 +352,7 @@ function ListRow<T extends Patch>({
   // A chain of one effect names it beside its own name; a longer one has a line of them under it.
   const only = steps?.length === 1 ? steps[0] : null
   const under = steps && only === null ? steps : null
+  const reach = rowReach(isPicked)
   return (
     <li
       aria-current={where ? 'true' : undefined}
@@ -366,6 +369,7 @@ function ListRow<T extends Patch>({
       onDragStart={draggable ? (event) => acts.current.drag(patch, event.dataTransfer) : undefined}
     >
       <PlayCell
+        tabIndex={reach}
         playing={playing}
         rendering={rendering}
         disabled={!enabled}
@@ -391,6 +395,7 @@ function ListRow<T extends Patch>({
       {rowsUnder > 0 && (
         <button
           type="button"
+          tabIndex={reach}
           onClick={() => acts.current.toggleFold(patch)}
           aria-expanded={unfolded}
           aria-label={unfolded ? `Fold the presets of ${patch.name} away` : `Show the presets of ${patch.name}`}
@@ -412,6 +417,8 @@ function ListRow<T extends Patch>({
       )}
       <button
         type="button"
+        // The list has the keys that pick a row: Tab has no need of its name.
+        tabIndex={-1}
         onClick={(event) => acts.current.press(patch, event.detail)}
         onDoubleClick={() => loadable && acts.current.load(patch)}
         aria-pressed={isPicked}
@@ -467,6 +474,7 @@ function ListRow<T extends Patch>({
         {deletable && (
           <button
             type="button"
+            tabIndex={reach}
             onClick={() => acts.current.pressDelete(patch)}
             aria-label={armed ? `Delete ${patch.name}: press again` : `Delete ${patch.name}`}
             title={`Delete this ${deleteNoun}`}
@@ -484,6 +492,7 @@ function ListRow<T extends Patch>({
           </button>
         )}
         <StarCell
+          tabIndex={reach}
           on={starred}
           onToggle={() => acts.current.toggleStar(patch)}
           name={patch.name}
@@ -720,6 +729,8 @@ export default function PatchBrowser<T extends Patch>({
         if (open || !reached) held += standing.length - entries.length
         return { group, inside, standing, open, reached, entries }
       })
+  // Among the heads that are in the page: a group with nothing left in it has none, and one far down not yet.
+  const headInReach = groupInReach(sections.filter(({ inside, reached }) => reached && inside.length > 0), ({ group }) => group === picked?.group)
   // The rows as they stand on screen, for the arrow keys: a folded group's are passed over, and so is what is not drawn yet.
   const walkable = flat ? shown.slice(0, drawn) : sections.flatMap((section) => section.entries)
   const waiting = flat ? shown.length - walkable.length : held
@@ -982,6 +993,7 @@ export default function PatchBrowser<T extends Patch>({
                   label={group.label}
                   count={inside.length}
                   open={open}
+                  tabIndex={rowReach(group === headInReach?.group)}
                   onToggle={() => toggle(key)}
                   testId={`${noun}-group`}
                   info={
@@ -999,6 +1011,8 @@ export default function PatchBrowser<T extends Patch>({
           <button
             ref={rest}
             type="button"
+            // As the samples' own (`RestRow`): the arrows and End draw what waits.
+            tabIndex={-1}
             onClick={() => drawMore(ROWS_AT_A_TIME)}
             title="Draws the next rows; scrolling toward here does the same"
             className="al-row-more"

@@ -13,8 +13,11 @@ import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { shortcutLabel } from '@/pages/live/keymap'
-import { TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
+import HintedStatusBar from '@/pages/live/hinted-status-bar'
+import { TOOL_HINTS, toolHint, type StrokeHover } from '@/pages/live/paint-tools'
+import type { Proposal } from '@/pages/live/proposals'
 import StatusBar from '@/pages/live/status-bar'
+import { createValueStore } from '@/pages/live/value-store'
 
 import { undescribedControls } from './info-coverage'
 
@@ -106,6 +109,51 @@ describe('StatusBar', () => {
 })
 
 describe('StatusBar hint', () => {
+  /** The bar with its line, as the page draws it. */
+  function hinted(overrides: Partial<ComponentProps<typeof HintedStatusBar>> = {}) {
+    render(
+      <HintedStatusBar
+        infoView
+        infoShown
+        says={null}
+        tool="select"
+        strokeHover={createValueStore<StrokeHover | null>(null)}
+        proposalHover={createValueStore<Proposal | null>(null)}
+        hasBrush={false}
+        pencil={false}
+        onInfoViewChange={vi.fn()}
+        onFind={vi.fn()}
+        mixShown={false}
+        onMixShownChange={vi.fn()}
+        performShown={false}
+        performing={false}
+        onPerformShownChange={vi.fn()}
+        {...overrides}
+      />,
+    )
+    return screen.getByTestId('tool-hint').firstElementChild
+  }
+
+  it('leaves what the tool does to the info view while that is on screen, and to nothing else', () => {
+    expect(hinted()?.className).toBe('sr-only')
+    cleanup()
+    // Switched on beside a folded bar it has no room to say anything.
+    expect(hinted({ infoShown: false })?.className).toContain('truncate')
+    cleanup()
+    // What was just done, and the part of a stroke under the pointer, are said here alone.
+    expect(hinted({ says: 'Undid the last stroke.' })?.className).toContain('truncate')
+    cleanup()
+    expect(hinted({ strokeHover: createValueStore<StrokeHover | null>('fade-in') })?.className).toContain('truncate')
+  })
+
+  it('still has the line read out where the info view shows it', () => {
+    bar({ hintIsSaid: true })
+    const hint = screen.getByTestId('tool-hint')
+    expect(hint.textContent).toBe(TOOL_HINTS.select)
+    expect(hint.getAttribute('aria-live')).toBe('polite')
+    expect(hint.firstElementChild?.className).toBe('sr-only')
+  })
+
   it('shows what the tool does and reads it out when it changes', () => {
     bar()
     const hint = screen.getByTestId('tool-hint')

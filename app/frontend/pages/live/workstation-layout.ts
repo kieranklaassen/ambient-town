@@ -50,8 +50,8 @@ export const FOLDED_DECK_ROWS = 1
 export const INFO_STRIP_ROWS = 4
 /** The browser as a drawer is at most this wide, */
 export const MAX_DRAWER_COLS = 16
-/** and leaves this much of the field showing beside it: a press there closes it. */
-export const DRAWER_MARGIN_COLS = 3
+/** and leaves this much of the field showing beside it, as wide as a finger: a press there closes it. */
+export const DRAWER_MARGIN_COLS = 2
 
 export interface WorkstationSize {
   widthPx: number
@@ -261,6 +261,8 @@ export function defaultViewRows(view: StripView, rowCount: number): number {
 }
 /** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
 export const LOW_BROWSER_ROWS = 25
+/** A drawer is low sooner, since it is there to pick from and then to be put away: every phone's is, and a tablet's held upright is not. */
+export const LOW_DRAWER_ROWS = 36
 /**
  * A browser of fewer rows than this folds the head of its lists (`al-browser--folds`): the groups stand closer, the
  * kinds are one line that scrolls, and Make a new sound gives up its sentence and, under Factory, waits behind a
@@ -293,18 +295,22 @@ export function storeStripView(storage: StorageLike | null, view: StripView): vo
 
 /**
  * The info view is as wide as the browser above it, so the browser's edge
- * runs on down to the foot of the page, up to this: a browser dragged wide
- * does not take the bottom bar with it. 280px is a line of about fifty
- * characters.
+ * runs on down to the foot of the page and the browser keeps its rows beside
+ * the bar. It goes along with a browser of this many columns in any shell,
  */
-export const MAX_INFO_COLS = 14
+export const MAX_INFO_COLS = 18
 /**
- * The info view in its corner: a title row and nine rows of text, which is
- * what the longer texts take at the browser's width; a longer one scrolls.
- * The bar's rows over that are the browser's, so its lists run on down
- * beside the bar.
+ * and with a wider one while the bottom bar beside it keeps this many. Past
+ * both the browser ends where the field does, and the bar has the room.
  */
-export const INFO_CORNER_ROWS = 10
+export const MIN_BAR_COLS = NARROW_COLS
+/**
+ * The info view in its corner: a row and a half of title and six rows of
+ * text, which is what four texts of five take at the browser's width. It has
+ * these rows whatever it says, and a longer text scrolls. The bar's rows over
+ * them are the browser's, so its lists run on down beside the bar.
+ */
+export const INFO_CORNER_ROWS = 8
 
 export const INFO_VIEW_STORAGE_KEY = 'ambient-live.info-view'
 
@@ -573,8 +579,8 @@ export function layoutWorkstation(
   const deviceStart = contentStart + contentRows + infoRows
 
   // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
-  const infoCols =
-    intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0
+  const most = Math.max(MAX_INFO_COLS, colCount - MIN_BAR_COLS)
+  const infoCols = intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, most) : 0
   // Under a browser of its own width the info view is as tall as a text needs, and the browser has the rest of the bar's rows.
   const meets = infoCols > 0 && pane && infoCols === browserCols
   const infoCornerRows = infoCols === 0 ? 0 : meets ? Math.min(deviceRows, INFO_CORNER_ROWS) : deviceRows
@@ -606,6 +612,11 @@ export function layoutWorkstation(
     infoRows,
     focus: false,
   }
+}
+
+/** Whether the browser, where it shows, is low for what it is. */
+export function browserIsLow({ browser, browserRows }: Pick<WorkstationLayout, 'browser' | 'browserRows'>): boolean {
+  return browser !== 'hidden' && browserRows < (browser === 'drawer' ? LOW_DRAWER_ROWS : LOW_BROWSER_ROWS)
 }
 
 /**

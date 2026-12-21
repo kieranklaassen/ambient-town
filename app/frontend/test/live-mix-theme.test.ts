@@ -159,15 +159,16 @@ describe('kit themes behind the schemes', () => {
   })
 
   it('holds the name of what is loaded to what leaves its channel room, and no shorter', () => {
-    // The name gives up what the line lacks, and where it is loaded gives up nothing.
+    // The name gives up what the line lacks, and where it is loaded gives up nothing and is on the line beside the longest name.
     const name = /\.sg-grid \.al-row__line > \.al-row__name \{([^}]*)\}/.exec(browser)?.[1]
     expect(name).toMatch(/flex: 0 1 auto;/)
-    expect(name).toMatch(/max-inline-size: none;/)
+    expect(name).toMatch(/max-inline-size: 100%;/)
+    expect(browser).toMatch(/\.al-row__line:has\(> \.al-row__where\) > \.al-row__name \{\s*max-inline-size: calc\(100% - 72px\);/)
     expect(/\.sg-grid \.al-row__where \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex: none;/)
   })
 
   it('has the five names of the browser head on two rows, each whole, where the shell is as narrow as a phone of 320', () => {
-    // The drawer is 180px wide there and the five names are 250px: the row wraps, and a name is never narrower than its word.
+    // The drawer is 200px wide there and the five names are 250px: the row wraps, and a name is never narrower than its word.
     expect(/\.sg-grid \.al-browser > \.al-browser__tabs \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex-wrap: wrap;/)
     expect(/\.sg-grid \.al-browser__tabs > \.al-cell \{([^}]*)\}/.exec(browser)?.[1]).toMatch(/flex: 1 0 auto;/)
     const narrow = /@container al-browser \(max-width: 215px\) \{\n {2}\.workstation-shell\.sg-grid \.al-browser__tabs > \.al-cell \{([^}]*)\}/.exec(browser)?.[1]
