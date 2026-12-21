@@ -61,6 +61,18 @@ describe('what goes behind More', () => {
       }
     }
   })
+
+  it('is as few as counting up gives where one rank asks for more room as it goes', () => {
+    const cells = { 2: 30, 4: 60, 6: 50, 7: 40, 8: 90, 9: 80 }
+    const ranks = Object.keys(cells).map(Number)
+    for (let has = 420; has <= 760; has += 2) {
+      const row = rowOf(cells, 400, has)
+      // The seventh is 40 wide, and a short name is drawn 54 wider once it is gone.
+      const needs = (away: readonly number[]) => row.needs(away) + (away.includes(7) ? 54 : 0)
+      const fewest = ranks.map((_, count) => ranks.slice(0, count)).find((away) => needs(away) <= has) ?? ranks
+      for (const last of [0, ...ranks]) expect(ranksAway({ ...row, needs }, last), `${has} from ${last}`).toEqual(fewest)
+    }
+  })
 })
 
 describe('what a row shows by its width alone', () => {
