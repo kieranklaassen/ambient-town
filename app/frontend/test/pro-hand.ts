@@ -11,6 +11,9 @@ interface NumberHost extends HTMLElement {
   /** Changes it as a hand does: a grab, the value, and once that it is done. */
   change(value: number): void
   reset(): void
+  /** A press on it that moves nothing, and its end. */
+  begin(): void
+  commit(): void
 }
 
 export function numberHost(element: HTMLElement): NumberHost {
@@ -35,9 +38,12 @@ export async function drawn(): Promise<void> {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
 }
 
-/** The slider of the control, in a page that can capture a pointer: jsdom has none of the three. */
+/**
+ * The slider of the control, in a page that can capture a pointer, and show the value over a finger that
+ * hides it: jsdom has none of these.
+ */
 function pressable(element: HTMLElement): HTMLElement {
-  for (const name of ['setPointerCapture', 'releasePointerCapture', 'hasPointerCapture']) {
+  for (const name of ['setPointerCapture', 'releasePointerCapture', 'hasPointerCapture', 'showPopover', 'hidePopover']) {
     if (!(name in element)) Object.assign(HTMLElement.prototype, { [name]: () => false })
   }
   return sliderPart(element)
@@ -53,7 +59,7 @@ const freshSpot = () => {
   return { x: 100 + (spots % 40) * 50, y: 300 }
 }
 
-const pointer = (x: number, y: number) => ({ pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y })
+const pointer = (x: number, y: number, pointerType = 'mouse') => ({ pointerId: 1, pointerType, isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y })
 
 /**
  * A pointer goes down on the control and is moved by so much. It is held until
@@ -61,12 +67,12 @@ const pointer = (x: number, y: number) => ({ pointerId: 1, pointerType: 'mouse',
  * where the browser takes the press away. jsdom lays nothing out, so how far a
  * value goes for a move is not to be read here, but which way it goes is.
  */
-export function pulls(element: HTMLElement, by: { x?: number; y?: number }): void {
+export function pulls(element: HTMLElement, by: { x?: number; y?: number }, how?: 'mouse' | 'touch'): void {
   const part = pressable(element)
   const { x, y } = freshSpot()
-  fireEvent.pointerDown(part, pointer(x, y))
-  fireEvent.pointerMove(window, pointer(x + (by.x ?? 0) / 2, y + (by.y ?? 0) / 2))
-  fireEvent.pointerMove(window, pointer(x + (by.x ?? 0), y + (by.y ?? 0)))
+  fireEvent.pointerDown(part, pointer(x, y, how))
+  fireEvent.pointerMove(window, pointer(x + (by.x ?? 0) / 2, y + (by.y ?? 0) / 2, how))
+  fireEvent.pointerMove(window, pointer(x + (by.x ?? 0), y + (by.y ?? 0), how))
 }
 
 /**

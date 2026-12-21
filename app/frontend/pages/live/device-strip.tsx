@@ -807,7 +807,7 @@ export default function DeviceStrip({
               <>
                 {/* Standing tall the block is two columns, as wide as a phone; lying low it needs its three. Where the screen is narrower than the block (a phone at its larger size) the chain scrolls: pressed into less, its groups lay over each other. */}
                 <div className="shrink-0 [&>*]:h-full" style={{ width: tallInput ? TALL_INPUT_PX : LOW_INPUT_PX }}>
-                  <LiveInputControls enabled={enabled} {...liveInput} />
+                  <LiveInputControls enabled={enabled} {...liveInput} onHeld={mix.onHeld} />
                 </div>
                 {liveInput.second?.on && (
                   // Beside the first: the two play in side by side and meet before the effects.
@@ -842,7 +842,7 @@ export default function DeviceStrip({
               <>
                 <InBlock sources={MASTER_SOURCES} onShow={show} />
                 <div className="w-[216px] shrink-0 [&>*]:h-full">
-                  <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
+                  <MasterControls enabled={enabled} settings={settings} onChange={onChange} onHeld={mix.onHeld} />
                 </div>
                 {live && (
                   <MasterEffectsContext live={live}>

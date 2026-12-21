@@ -1471,10 +1471,11 @@ export class Arrangement {
    */
   private readonly touched = new Set<string>()
   /**
-   * The passes of age that came round while a gesture was open, each as the
-   * strokes that sit it out. The field does not move under a pointer that is
-   * holding it: what the pointer holds is written from where it was picked
-   * up, which would put an aged stroke back. They land when the gesture ends.
+   * The passes of age that came round while a gesture was open, or a hand held
+   * a slider (`beginTurn`), each as the strokes that sit it out. The field does
+   * not move under a pointer that is holding it: what the pointer holds is
+   * written from where it was picked up, which would put an aged stroke back.
+   * They land when the gesture ends.
    */
   private owed: ReadonlySet<string>[] = []
   /**
@@ -1488,10 +1489,15 @@ export class Arrangement {
    * begun meanwhile takes the gesture over, and the figure is no longer its.
    */
   private typing: { before: readonly number[] } | null = null
+  /**
+   * A hand holds a slider of the page that sets one thing of the piece, with
+   * the steps there were to undo before it took it; see `beginTurn`.
+   */
+  private turning: { before: readonly number[] } | null = null
   /** The step `undoSince` took back for good, by its number: redo does not bring it back. */
   private takenBack: number | null = null
-  /** The last step made, where it is a gesture's that may still go on, with the piece as it was before it; see `leaveNoIdleStep`. */
-  private going: { seq: number; before: Score } | null = null
+  /** The last step made, by the document's number for it, where it is a gesture's that may still go on; see `leaveNoIdleStep`. */
+  private going: number | null = null
   /**
    * How many numbers the pieces before this one used up. The document numbers
    * a new piece's steps from one again, and whoever kept a step's number (the
@@ -1533,6 +1539,8 @@ export class Arrangement {
   // The turn of a reverb knob that is going on: its moves are one undo step.
   private controlTurn: { id: LiveControlId; gesture: string; atMs: number } | null = null
   private controlTurns = 0
+  /** The control of the workstation a hand holds, with the name of its gesture; see `takeControl`. */
+  private controlHeld: { id: LiveControlId; gesture: string } | null = null
   /** The main station this arrangement follows, on a remote; null where the piece is this station's own. */
   private main: MainStation | null = null
   /** True while an operation another station made is going into the document; see `arrive`. */
@@ -1884,7 +1892,8 @@ export class Arrangement {
     this.typing = null
     this.lengthBase = null
     this.document.endGesture()
-    // The loop came round while the pointer was down: the strokes age now.
+    // The loop came round while the pointer was down: the strokes age now, or once a slider still held is let go of.
+    if (this.turning) return
     const owed = this.owed
     this.owed = []
     if (owed.length > 0) this.land(owed, this.held)
@@ -1898,30 +1907,39 @@ export class Arrangement {
       return
     }
     // What joined the step it follows, or is none, leaves it.
-    const { entry, previous } = change
+    const { entry } = change
     if (!entry || this.document.history.peekUndo()?.seq !== entry.seq) return
-    this.going = entry.gesture === undefined ? null : { seq: entry.seq, before: previous }
+    this.going = entry.gesture === undefined ? null : entry.seq
   }
 
   /**
    * A gesture has ended. One on a control that left the piece as it found it (a
    * drag called off with Escape, or brought back to where it began) leaves no
    * step: undo would do nothing there, and what was done before it would take a
-   * second press. On a remote the steps are the main station's.
+   * second press. Whether it would is asked of the step, and not of the piece
+   * before it: strokes that aged meanwhile, or a sound that came in, are no part
+   * of it. On a remote the steps are the main station's.
    */
   private leaveNoIdleStep(): void {
     const { going } = this
     this.going = null
-    if (!going || this.main || this.document.history.peekUndo()?.seq !== going.seq) return
-    if (!sameJson(going.before as unknown as JsonValue, this.document.score as unknown as JsonValue)) return
+    const step = this.document.history.peekUndo()
+    if (going === null || this.main || step?.seq !== going) return
+    const { score } = this.document
+    try {
+      if (!sameJson(applyOperation(score, step.inverse) as unknown as JsonValue, score as unknown as JsonValue)) return
+    } catch {
+      // What it was about has gone since. Undo is the one to say so, when it is asked for.
+      return
+    }
     // Set before the undo, as in `undoSince`: redo has nothing to bring back.
-    this.takenBack = this.stepsBefore + going.seq
+    this.takenBack = this.stepsBefore + going
     this.document.undo()
   }
 
-  /** Whether a gesture is open: a pointer is down, and what it commits is one undo step. */
+  /** Whether something is in a hand: a gesture is open, or a slider is held (`beginTurn`). */
   get gestureOpen(): boolean {
-    return this.gesture !== null
+    return this.gesture !== null || this.turning !== null
   }
 
   /**
@@ -1981,6 +1999,51 @@ export class Arrangement {
     if (this.main) return typing.before
     this.undoSince(typing.before)
     return null
+  }
+
+  /**
+   * A hand takes a slider that sets one thing of the piece: Depth, or the
+   * vibe's amount. Until it lets go the strokes wait to age, as under a drag on
+   * the field, and what it sets is one undo step. It is no gesture for whatever
+   * else is committed meanwhile: a stroke an agent lays or a knob a controller
+   * turns is a step of its own, and stays when the hand calls its own off.
+   */
+  beginTurn(): void {
+    if (this.turning) return
+    // The field a figure was being typed in hears of the press only after the slider does.
+    if (this.typing) this.endGesture()
+    // Beside a drag on the field, with another finger, it is part of that one.
+    if (this.gesture) return
+    this.document.endGesture()
+    this.turning = { before: this.undoSteps }
+  }
+
+  /**
+   * The hand let go of the slider. `kept` false says that it had moved it and
+   * left it where it found it, as Escape does: nothing of it is then a step. On
+   * a remote what is handed back is what `endTyping` hands back, for the main
+   * station to be asked; null otherwise.
+   */
+  endTurn(kept = true): readonly number[] | null {
+    const { turning } = this
+    if (!turning) return null
+    if (this.gesture) {
+      // A drag on the field has begun since. It is that drag that closes the step, and lets the strokes age.
+      this.turning = null
+      return null
+    }
+    try {
+      // Only what a slider made: what anyone else did since stays, also where it is the one thing done.
+      const { gesture } = this.document.history.peekUndo() ?? {}
+      if (kept || (gesture !== DEPTH_GESTURE && gesture !== VIBE_AMOUNT_GESTURE)) return null
+      if (this.main) return turning.before
+      this.undoSince(turning.before)
+      return null
+    } finally {
+      // After it: the strokes that waited age as the piece then is.
+      this.turning = null
+      this.endGesture()
+    }
   }
 
   /** A sound finished decoding: the document learns its length and strokes waiting on it take it. */
@@ -2088,7 +2151,8 @@ export class Arrangement {
    * the document like any other, which the engine follows. A whole turn is
    * one undo step: a fader's moves fold together by themselves (the
    * document's history does that for a strip), and a reverb knob's are joined
-   * while no more than `CONTROL_TURN_MS` passes between two of them.
+   * while no more than `CONTROL_TURN_MS` passes between two of them. One that a
+   * hand on the page holds is one step for as long as it does (`takeControl`).
    */
   setControl(id: LiveControlId, value: number, nowMs: number = Date.now()): void {
     const ops = liveControlOps(this.document.score, id, value)
@@ -2096,6 +2160,10 @@ export class Arrangement {
     const label = liveControlLabel(id)
     if (this.gesture) {
       this.document.apply(ops[0], { gesture: this.gesture, label, atMs: nowMs })
+      return
+    }
+    if (this.controlHeld?.id === id) {
+      this.document.apply(ops[0], { gesture: this.controlHeld.gesture, label, atMs: nowMs })
       return
     }
     if (liveControl(id).target.kind !== 'device') {
@@ -2113,6 +2181,28 @@ export class Arrangement {
       turn.atMs = nowMs
     }
     this.document.apply(ops[0], { gesture: this.controlTurn!.gesture, label, atMs: nowMs })
+  }
+
+  /**
+   * A hand on the page takes one of those controls. What it turns until
+   * `letGoOfControl` is one undo step, however long it rests on the way, and
+   * none where it ends as it began (`leaveNoIdleStep`). What anyone else does
+   * meanwhile is a step of its own.
+   */
+  takeControl(id: LiveControlId): void {
+    // The field a figure was being typed in hears of the press only after the control does.
+    if (this.typing) this.endGesture()
+    this.controlTurns += 1
+    this.controlTurn = null
+    this.controlHeld = { id, gesture: `control-${this.controlTurns}` }
+    // Sealed in front, as a turn is. Beside a drag on the field, with another finger, it is part of that one.
+    if (!this.gesture) this.document.endGesture()
+  }
+
+  letGoOfControl(id: LiveControlId): void {
+    if (this.controlHeld?.id !== id) return
+    this.controlHeld = null
+    if (!this.gesture) this.document.endGesture()
   }
 
   /** The key of the scale bar, and with it of the chords: an undo step. */
@@ -2651,10 +2741,10 @@ export class Arrangement {
    * the back wall fades there until it is gone (`stroke-age.ts`). Nothing
    * happens while the piece keeps its strokes. Not an undo step: undo and
    * redo go on stepping through what a person did, and the strokes they
-   * leave untouched stay as old as they have grown. While a gesture is open
-   * the passes are kept, each with the strokes touched during it, and land
-   * when it ends; the strokes the gesture itself worked on sit all of them
-   * out. Returns the ids of the strokes that aged away.
+   * leave untouched stay as old as they have grown. While a gesture is open,
+   * or a slider is held, the passes are kept, each with the strokes touched
+   * during it, and land when it ends; the strokes the gesture itself worked on
+   * sit all of them out. Returns the ids of the strokes that aged away.
    */
   age(passes = 1): readonly string[] {
     // The loop that comes round is the main station's: the strokes age there.
@@ -2667,7 +2757,7 @@ export class Arrangement {
     const sat: ReadonlySet<string>[] = [new Set(this.touched)]
     while (sat.length < whole) sat.push(new Set())
     this.touched.clear()
-    if (this.gesture) {
+    if (this.gestureOpen) {
       this.owed.push(...sat)
       return []
     }
@@ -3117,7 +3207,9 @@ export class Arrangement {
   private forget(): void {
     this.gesture = null
     this.typing = null
+    this.turning = null
     this.controlTurn = null
+    this.controlHeld = null
     this.touched.clear()
     this.held.clear()
     this.owed = []

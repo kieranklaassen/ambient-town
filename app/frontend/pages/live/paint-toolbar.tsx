@@ -102,11 +102,9 @@ interface PaintToolbarProps {
   /** The selected stroke's own level, in dB. */
   onLevelSelected: (gainDb: number) => void;
   /**
-   * What undo is told of a figure typed into a field of the selected stroke,
-   * and of a drag of the slider of Depth or of the vibe's amount: everything
-   * from its first key, or the hand on it, until the field is left or the hand
-   * lets go is one step, and none at all when Escape gives it up. Left out,
-   * every key is a step.
+   * What undo is told of a figure typed into a field of the selected stroke:
+   * everything from its first key until the field is left is one step, and
+   * none at all when Escape gives it up. Left out, every key is a step.
    */
   typing?: TypedStep;
   /** Switches to the automate tool with the stroke still selected. */
@@ -122,6 +120,13 @@ interface PaintToolbarProps {
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number;
   onDepthChange: (depth: number) => void;
+  /**
+   * What undo is told of a hand on the slider of Depth or of the vibe's
+   * amount: `begin` when it takes it, `end` when it lets go, not kept when it
+   * had moved it and put it back, as Escape does. The strokes wait to age for
+   * as long.
+   */
+  turning?: TypedStep;
   /**
    * How far each new stroke of a factory sound is from the sound as listed,
    * kind by kind in whole percent; left out, the bar has no Vary. Only a
@@ -247,11 +252,7 @@ function useTypedDraft(
   return [draft, setDraft];
 }
 
-/**
- * What undo is told of a figure being typed: `begin` at every key, `end` when the field is left (kept) or Escape gives
- * the figure up (not kept). Of a slider in hand: `begin` when it is taken, `end` when it is let go of, not kept when it
- * stands where it stood. The strokes wait to age for as long as either goes on.
- */
+/** What undo is told of a figure being typed: `begin` at every key, `end` when the field is left (kept) or Escape gives the figure up (not kept). */
 export interface TypedStep {
   begin: () => void;
   end: (kept: boolean) => void;
@@ -494,7 +495,7 @@ interface AmountSliderProps {
   usual: number;
   onChange: (amount: number) => void;
   /** What undo is told of the hand on it. */
-  step?: TypedStep;
+  turning?: TypedStep;
   disabled?: boolean;
   testId: string;
   /** What it does, for the info view, where the group it is in has another control beside it. */
@@ -507,17 +508,20 @@ function AmountSlider({
   amount,
   usual,
   onChange,
-  step,
+  turning,
   disabled,
   testId,
   info,
 }: AmountSliderProps) {
+  // What the hand on it found, which may lie between two of its percents, and whether it has set anything since.
+  const hand = useRef({ found: amount, moved: false });
+  const percentOf = (part: number) => Math.round(part * 100);
   return (
     <span className="al-amount">
       <Slider
         bare
         label={label}
-        value={Math.round(amount * 100)}
+        value={percentOf(amount)}
         min={0}
         max={100}
         step={1}
@@ -525,9 +529,18 @@ function AmountSlider({
         unit="%"
         usual={usual * 100}
         disabled={disabled}
-        onGrab={step?.begin}
-        onMove={(percent) => onChange(percent / 100)}
-        onRelease={step?.end}
+        onGrab={() => {
+          hand.current = { found: amount, moved: false };
+          turning?.begin();
+        }}
+        onMove={(percent) => {
+          hand.current.moved = true;
+          const { found } = hand.current;
+          // Back where the hand took it, it is the amount that was there.
+          onChange(percent === percentOf(found) ? found : percent / 100);
+        }}
+        // A hand that set nothing has nothing to give up.
+        onRelease={(changed) => turning?.end(changed || !hand.current.moved)}
         data-testid={testId}
         {...info}
       />
@@ -538,11 +551,11 @@ function AmountSlider({
 interface DepthFieldProps {
   depth: number;
   onChange: (depth: number) => void;
-  step?: TypedStep;
+  turning?: TypedStep;
 }
 
 /** How much the field's depth does, in percent: 100 is all of it, 0 a flat field. */
-function DepthField({ depth, onChange, step }: DepthFieldProps) {
+function DepthField({ depth, onChange, turning }: DepthFieldProps) {
   return (
     <BarGroup
       name="Depth"
@@ -561,7 +574,7 @@ function DepthField({ depth, onChange, step }: DepthFieldProps) {
         amount={depth}
         usual={DEFAULT_DEPTH_AMOUNT}
         onChange={onChange}
-        step={step}
+        turning={turning}
         testId="depth-field"
       />
     </BarGroup>
@@ -790,7 +803,7 @@ const AGE_INFO = `How fast strokes left alone sink through the room each time th
 interface VibeFieldProps {
   vibe: VibeSetting;
   onChange: (change: Partial<VibeSetting>) => void;
-  step?: TypedStep;
+  turning?: TypedStep;
 }
 
 /** What the Vibe picker says in the info view: what a vibe is, then the one that is picked. */
@@ -803,7 +816,7 @@ const CLEAN_HAS_NONE =
   "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first.";
 
 /** The vibe of the piece: which one, and how much of it in percent. */
-function VibeField({ vibe, onChange, step }: VibeFieldProps) {
+function VibeField({ vibe, onChange, turning }: VibeFieldProps) {
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;
   return (
@@ -839,7 +852,7 @@ function VibeField({ vibe, onChange, step }: VibeFieldProps) {
         usual={DEFAULT_VIBE_AMOUNT}
         disabled={clean}
         onChange={(amount) => onChange({ amount })}
-        step={step}
+        turning={turning}
         testId="vibe-amount"
         info={infoProps(
           "Vibe amount",
@@ -966,6 +979,7 @@ export default function PaintToolbar({
   selectedChords = null,
   depth,
   onDepthChange,
+  turning,
   vary,
   age,
   onAgeChange,
@@ -1336,11 +1350,11 @@ export default function PaintToolbar({
           lanes={realign.lanes}
         />
       )}
-      <VibeField vibe={vibe} onChange={onVibeChange} step={typing} />
+      <VibeField vibe={vibe} onChange={onVibeChange} turning={turning} />
       <DepthField
         depth={depth}
         onChange={onDepthChange}
-        step={typing}
+        turning={turning}
       />
       <AgeField age={age} onChange={onAgeChange} />
       {compact && realign && (

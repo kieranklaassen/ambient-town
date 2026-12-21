@@ -5261,6 +5261,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }),
     [arrangement, takeBackTyped],
   )
+  // A hand on Depth or on the vibe's amount is one undo step too, and none when it is called off, on a remote as well.
+  const turning = useMemo(
+    () => ({
+      begin: () => arrangement.beginTurn(),
+      end: (kept: boolean) => {
+        const before = arrangement.endTurn(kept)
+        if (before) void takeBackTyped(before)
+      },
+    }),
+    [arrangement, takeBackTyped],
+  )
 
   // Every number field is dragged up and down, and a drag is one undo step.
   useEffect(
@@ -8746,6 +8757,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              turning={turning}
               onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
               selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, keyShift)}`}` : null}
               vary={{
@@ -8957,6 +8969,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onPanChange: (value) => changeControl('synth.pan', value),
             },
             maxLevel: STRIP_LEVEL_MAX,
+            onHeld: (id, held) => (held ? arrangement.takeControl(id) : arrangement.letGoOfControl(id)),
           }}
           // In focus mode there is no browser to show.
           samples={

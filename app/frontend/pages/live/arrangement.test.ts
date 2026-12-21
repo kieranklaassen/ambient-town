@@ -38,7 +38,7 @@ import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { chordMoves } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
-import { defaultLiveControls, liveControlsOf } from '@/audio/live-controls'
+import { defaultLiveControls, liveControl, liveControlsOf } from '@/audio/live-controls'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
 import { takeSampleId } from '@/audio/takes'
@@ -793,6 +793,21 @@ describe('Arrangement', () => {
       expect(arrangement.undoSteps).toEqual(before)
     })
 
+    it('is asked of the step alone: a pass of age that lands meanwhile is no part of it', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke({ row: 3 })], 'Paint')
+      arrangement.setAge(1)
+      // The pass it sits out for having just been laid.
+      arrangement.age()
+      const before = arrangement.undoSteps
+      pan(arrangement, -0.26, 'ui:pan#1')
+      arrangement.age()
+      pan(arrangement, 0, 'ui:pan#1')
+      arrangement.document.endGesture()
+      expect(arrangement.strokes[0].row).toBe(4)
+      expect(arrangement.undoSteps).toEqual(before)
+    })
+
     it('is for the controls: a stroke carried out and back keeps its step', () => {
       const arrangement = new Arrangement()
       arrangement.commit([stroke({ startSec: 4 })], 'Paint')
@@ -821,19 +836,101 @@ describe('Arrangement', () => {
     })
   })
 
-  it('takes a depth that was called off back for good, on a piece whose depth was never set too', () => {
-    const arrangement = new Arrangement()
-    arrangement.commit([stroke({ row: 12 })], 'Paint')
-    for (const set of [null, 0.6]) {
-      if (set !== null) arrangement.setDepth(set)
-      const { undoSteps: before, score } = arrangement
-      arrangement.beginTyping()
-      for (const depth of [0.9, 0.74, set ?? 1]) arrangement.setDepth(depth)
-      arrangement.endTyping(false)
-      expect(arrangement.score).toEqual(score)
-      expect(arrangement.undoSteps).toEqual(before)
-      expect(arrangement.snapshot.canRedo).toBe(false)
+  describe('a hand on a slider of the page', () => {
+    /** Depth taken, moved, and put back where it was. */
+    function calledOff(arrangement: Arrangement, meanwhile = () => {}) {
+      const { depth } = arrangement.snapshot
+      arrangement.beginTurn()
+      arrangement.setDepth(0.9)
+      meanwhile()
+      for (const at of [0.74, depth]) arrangement.setDepth(at)
+      return arrangement.endTurn(false)
     }
+    const lays = (arrangement: Arrangement, id: string) =>
+      arrangement.commit([...arrangement.strokes, stroke({ id, startSec: 20 })], 'Paint stroke')
+
+    it('leaves no step when it is called off, on a piece whose depth was never set too', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke({ row: 12 })], 'Paint')
+      for (const set of [null, 0.6]) {
+        if (set !== null) arrangement.setDepth(set)
+        const { undoSteps: before, score } = arrangement
+        expect(calledOff(arrangement)).toBeNull()
+        expect(arrangement.score).toEqual(score)
+        expect(arrangement.undoSteps).toEqual(before)
+        expect(arrangement.snapshot.canRedo).toBe(false)
+      }
+    })
+
+    it('takes back nothing that anyone else did meanwhile', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      arrangement.setDepth(0.6)
+      calledOff(arrangement, () => lays(arrangement, 'b'))
+      expect(arrangement.snapshot.depth).toBe(0.6)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b'])
+      // Nor where that is the one thing that was done: the hand's own was undone while it held on.
+      arrangement.beginTurn()
+      arrangement.setDepth(0.9)
+      arrangement.undo()
+      lays(arrangement, 'c')
+      arrangement.endTurn(false)
+      expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'b', 'c'])
+    })
+
+    it('is one step, and leaves a stroke laid and a knob turned meanwhile a step of their own', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps.length
+      arrangement.beginTurn()
+      for (const at of [0.9, 0.8]) arrangement.setDepth(at)
+      expect(arrangement.undoSteps).toHaveLength(before + 1)
+      lays(arrangement, 'b')
+      arrangement.setControl('reverb.mix', 0.9)
+      arrangement.endTurn()
+      expect(arrangement.undoSteps).toHaveLength(before + 3)
+      arrangement.undo()
+      arrangement.undo()
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.snapshot.depth).toBe(0.8)
+    })
+
+    it('keeps the strokes from ageing until it lets go, whatever else begins and ends meanwhile', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke({ row: 3 })], 'Paint')
+      arrangement.setAge(1)
+      arrangement.age()
+      arrangement.beginTurn()
+      expect(arrangement.gestureOpen).toBe(true)
+      arrangement.age()
+      arrangement.beginGesture()
+      arrangement.endGesture()
+      expect(arrangement.strokes[0].row).toBe(3)
+      arrangement.endTurn()
+      expect(arrangement.gestureOpen).toBe(false)
+      expect(arrangement.strokes[0].row).toBe(4)
+    })
+
+    it('ends the figure that was being typed, and cuts no drag that has begun since', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps.length
+      const moves = (startSec: number) => arrangement.commit([stroke({ startSec })], 'Move')
+      arrangement.beginTyping()
+      moves(5)
+      // The slider hears of the press ahead of the field that was typed in.
+      arrangement.beginTurn()
+      arrangement.endTyping()
+      arrangement.setDepth(0.5)
+      expect(arrangement.undoSteps).toHaveLength(before + 2)
+      // A press on the field while the slider waits for a second click.
+      arrangement.beginGesture()
+      moves(6)
+      arrangement.endTurn()
+      moves(7)
+      arrangement.endGesture()
+      expect(arrangement.undoSteps).toHaveLength(before + 3)
+    })
   })
 
   it('undoes and redoes one edit at a time', () => {
@@ -2844,6 +2941,51 @@ describe('the workstation’s own controls', () => {
     arrangement.redo()
     arrangement.redo()
     expect(arrangement.snapshot.controls).toMatchObject({ 'master.gain': 0.5, 'synth.pan': -1 })
+  })
+
+  it('makes one undo step of what a hand turns until it lets go, however long it rests on the way', () => {
+    const arrangement = new Arrangement()
+    for (const id of ['synth.pan', 'reverb.mix'] as const) {
+      const before = arrangement.undoSteps.length
+      const from = arrangement.snapshot.controls[id]
+      arrangement.takeControl(id)
+      for (const [at, value] of [[1000, 0.1], [9000, 0.6]]) arrangement.setControl(id, value, at)
+      arrangement.letGoOfControl(id)
+      // Taken again at once: a step of its own.
+      arrangement.takeControl(id)
+      arrangement.setControl(id, 0.8, 9010)
+      arrangement.letGoOfControl(id)
+      expect(arrangement.undoSteps).toHaveLength(before + 2)
+      arrangement.undo()
+      expect(arrangement.snapshot.controls[id]).toBe(0.6)
+      arrangement.undo()
+      expect(arrangement.snapshot.controls[id]).toBe(from)
+      arrangement.redo()
+    }
+  })
+
+  it('makes none of a control a hand puts back where it was, and leaves what was done meanwhile', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke()], 'Paint')
+    for (const id of ['synth.level', 'synth.pan', 'input.level', 'input.pan', 'master.gain'] as const) {
+      const { undoSteps: before, score } = arrangement
+      arrangement.takeControl(id)
+      for (const value of [0.4, 0.3, liveControl(id).default]) arrangement.setControl(id, value)
+      arrangement.letGoOfControl(id)
+      expect(arrangement.undoSteps).toEqual(before)
+      expect(arrangement.score).toEqual(score)
+      expect(arrangement.snapshot.canRedo).toBe(false)
+    }
+    // A figure is still open to be typed as the hand takes the pan: it is no part of its step.
+    arrangement.beginTyping()
+    arrangement.commit([stroke({ startSec: 3 })], 'Move')
+    const before = arrangement.undoSteps.length
+    arrangement.takeControl('synth.pan')
+    arrangement.setControl('synth.pan', 0.4)
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 9 })], 'Paint')
+    arrangement.setControl('master.gain', 0.5)
+    arrangement.letGoOfControl('synth.pan')
+    expect(arrangement.undoSteps).toHaveLength(before + 3)
   })
 
   it('makes one undo step of a reverb knob’s whole turn, another of the next knob, and another after a pause', () => {

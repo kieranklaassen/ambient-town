@@ -1279,7 +1279,7 @@ describe('PaintToolbar depth', () => {
     toolbar({
       depth: 1,
       onDepthChange: (depth) => told.push(`depth ${depth}`),
-      typing: { begin: () => told.push('begin'), end: (kept) => told.push(`end ${kept}`) },
+      turning: { begin: () => told.push('begin'), end: (kept) => told.push(`end ${kept}`) },
     })
     await drawn()
     await handSets(screen.getByTestId('depth-field'), 40)
@@ -1386,8 +1386,8 @@ describe('PaintToolbar, a number field set from elsewhere while it is typed in',
   })
 })
 
-// Held, each of them is a gesture on the piece as a drag on the field is: the strokes wait to age, and what anyone
-// else does meanwhile is a step of its own.
+// While it is held the strokes wait to age, as under a drag on the field, and what anyone else does meanwhile is a
+// step of its own.
 describe('PaintToolbar, a hand on Depth and on the vibe’s amount', () => {
   /** The toolbar over a real arrangement with one stroke and a vibe, as the page wires it. */
   async function wired() {
@@ -1397,7 +1397,7 @@ describe('PaintToolbar, a hand on Depth and on the vibe’s amount', () => {
     arrangement.setVibe({ id: 'tape', amount: 0.7 })
     // The pass the stroke sits out for having just been laid.
     arrangement.age()
-    const typing = { begin: () => arrangement.beginTyping(), end: (kept: boolean) => arrangement.endTyping(kept) }
+    const turning = { begin: () => arrangement.beginTurn(), end: (kept: boolean) => arrangement.endTurn(kept) }
     function Wired() {
       const [, draw] = useState(0)
       useEffect(() => arrangement.onChange(() => draw((count) => count + 1)), [])
@@ -1410,7 +1410,7 @@ describe('PaintToolbar, a hand on Depth and on the vibe’s amount', () => {
           vibe={vibe}
           onVibeChange={(change) => arrangement.setVibe(change)}
           age={age}
-          typing={typing}
+          turning={turning}
         />
       )
     }
@@ -1446,8 +1446,8 @@ describe('PaintToolbar, a hand on Depth and on the vibe’s amount', () => {
     const [before, was] = [arrangement.undoSteps, values()]
     act(() => pulls(screen.getByTestId(id), { x: -40 }))
     const held = values()
-    // A merge of strokes whose render is back, or a change an agent made ready.
-    act(() => arrangement.commitApart([...arrangement.strokes, stroke({ id: 'b', startSec: 20 })], 'Merge'))
+    // A stroke an agent lays.
+    act(() => arrangement.commit([...arrangement.strokes, stroke({ id: 'b', startSec: 20 })], 'Paint stroke'))
     act(() => {
       fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 100000, clientY: 300 })
     })
@@ -1491,6 +1491,33 @@ describe('PaintToolbar, a hand on Depth and on the vibe’s amount', () => {
     expect(arrangement.undoSteps).toEqual(before)
     expect(arrangement.snapshot.canRedo).toBe(false)
     expect(arrangement.gestureOpen).toBe(false)
+  })
+
+  it.each(['depth-field', 'vibe-amount'])('%s called off, or let go of where it was taken, takes back nothing that was done under the hand', async (id) => {
+    const { arrangement, values } = await wired()
+    // Between two of the percents the slider shows.
+    act(() => {
+      arrangement.setDepth(0.157)
+      arrangement.setVibe({ amount: 0.314 })
+    })
+    const [was, host] = [values(), screen.getByTestId(id)]
+    const lays = (stroked: string) => act(() => arrangement.commit([...arrangement.strokes, stroke({ id: stroked, startSec: 20 })], 'Paint stroke'))
+    act(() => pulls(host, { x: 40 }))
+    expect(values()).not.toEqual(was)
+    lays('b')
+    act(() => sliderPart(host).focus())
+    await act(async () => void fireEvent.keyDown(sliderPart(host), { key: 'Escape' }))
+    await letsGo()
+    expect(values()).toEqual(was)
+    expect(arrangement.strokes.map((each) => each.id)).toContain('b')
+
+    act(() => numberHost(host).begin())
+    expect(arrangement.gestureOpen).toBe(true)
+    lays('c')
+    await act(async () => numberHost(host).commit())
+    expect(arrangement.gestureOpen).toBe(false)
+    expect(values()).toEqual(was)
+    expect(arrangement.strokes.map((each) => each.id)).toContain('c')
   })
 
   it('closes the gesture of one taken off the page while it is held', async () => {
@@ -1659,13 +1686,13 @@ describe('PaintToolbar vibe', () => {
   })
 
   it('hands the amount on as a part of one, kept from 0 to 1, and says when a hand takes it and lets go', async () => {
-    const typing = { begin: vi.fn(), end: vi.fn() }
-    const props = toolbar({ vibe: { id: 'tape', amount: 0.7 }, typing })
+    const turning = { begin: vi.fn(), end: vi.fn() }
+    const props = toolbar({ vibe: { id: 'tape', amount: 0.7 }, turning })
     await drawn()
     await handSets(screen.getByTestId('vibe-amount'), 40)
     expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 0.4 })
-    expect(typing.begin).toHaveBeenCalledTimes(1)
-    expect(typing.end.mock.calls).toEqual([[true]])
+    expect(turning.begin).toHaveBeenCalledTimes(1)
+    expect(turning.end.mock.calls).toEqual([[true]])
     await handSets(screen.getByTestId('vibe-amount'), 250)
     expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 1 })
     await handSets(screen.getByTestId('vibe-amount'), -5)

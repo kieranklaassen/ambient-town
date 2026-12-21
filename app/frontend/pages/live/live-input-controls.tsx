@@ -11,6 +11,7 @@ import { Slider } from '@/pro'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { useListFade } from './list-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
+import type { ControlHeld } from './mixer'
 import type { SecondInputSource } from './second-input-controls'
 import { readingText } from './signal-flow'
 import type { InputDevice } from './use-live-input'
@@ -75,6 +76,7 @@ export interface LiveInputControlsProps {
   onMonitorChange: (monitor: boolean) => void
   onLevelChange: (level: number) => void
   onPanChange: (pan: number) => void
+  onHeld?: ControlHeld
   onMeasure: () => void
   /** Left out, the panel shows the input as the browser gave it, with nothing to choose. */
   source?: LiveInputSource
@@ -271,6 +273,7 @@ export default function LiveInputControls({
   onMonitorChange,
   onLevelChange,
   onPanChange,
+  onHeld,
   onMeasure,
   source,
   second,
@@ -534,7 +537,9 @@ export default function LiveInputControls({
                 step={0.01}
                 usual={LEVEL.default}
                 disabled={!active}
+                onGrab={() => onHeld?.('input.level', true)}
                 onMove={onLevelChange}
+                onRelease={() => onHeld?.('input.level', false)}
                 data-testid="live-input-level"
                 {...infoProps(
                   LEVEL.label,
@@ -557,7 +562,9 @@ export default function LiveInputControls({
                 unit="pan"
                 panRange={PAN.max}
                 disabled={!active}
+                onGrab={() => onHeld?.('input.pan', true)}
                 onMove={onPanChange}
+                onRelease={() => onHeld?.('input.pan', false)}
                 data-testid="live-input-pan"
                 {...infoProps(PAN.label, infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.'))}
               />
