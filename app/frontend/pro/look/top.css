@@ -144,7 +144,20 @@
   position: static;
   inline-size: auto;
   block-size: auto;
+  overflow: visible;
   clip-path: none;
+}
+
+/* In a wide window the tuning has its name too: what is in the list says little to who has never set one. */
+@media (min-width: 1500px) {
+  .workstation-shell.sg-grid .al-topbar.al-fold .al-key-control__last > .lm-bar-group__name {
+    position: static;
+    margin-inline-start: 8px;
+    inline-size: auto;
+    block-size: auto;
+    overflow: visible;
+    clip-path: none;
+  }
 }
 
 /* The words of Loop and Record and the app's name are dropped where there is no room: the sign beside each says it. */
@@ -374,9 +387,9 @@
   display: none;
 }
 
-/* What stands as it always does is said quietly: the usual tuning, what Keep keeps unless it is told otherwise, Stop with nothing to stop. */
+/* What stands as it always does is said a step more quietly: the usual tuning, what Keep keeps unless it is told otherwise, Stop with nothing to stop. */
 .workstation-shell.sg-grid .al-topbar [data-usual]:not(:hover, :focus-visible) {
-  color: var(--pro-muted);
+  color: color-mix(in srgb, var(--pro-muted), var(--pro-text) 50%);
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-transport__keep:not([data-on]) {
@@ -490,8 +503,21 @@
   /* An empty line and not a black bar: what is lit in it is the output. */
   --lm-meter-track: var(--al-press-over);
 
+  display: flex;
+  align-items: center;
+  gap: 5px;
   inline-size: 51px;
   padding: 0;
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-topbar__meter > svg {
+  flex: none;
+}
+
+.workstation-shell.sg-grid .al-topbar__meter > .lm-meter {
+  flex: 1;
+  min-inline-size: 0;
 }
 
 .workstation-shell.sg-grid .al-topbar.al-fold .al-topbar__station {
@@ -607,6 +633,22 @@
     border-radius: var(--pro-radius) / calc(var(--pro-radius) + 6px);
     background-clip: padding-box;
   }
+
+  /* So is a list, one that stands in a frame of its own (`.al-fitted`) among them. */
+  .workstation-shell.sg-grid .al-top[data-menu='open'] .al-topbar .lm-bar-group .lm-dropdown {
+    block-size: var(--al-menu-row);
+    padding-inline: 10px 24px;
+    border-color: transparent;
+    border-width: 6px 0;
+    border-radius: var(--pro-radius) / calc(var(--pro-radius) + 6px);
+    background-clip: padding-box;
+    box-shadow: none;
+  }
+
+  .workstation-shell.sg-grid .al-top[data-menu='open'] .al-topbar .lm-bar-group .lm-dropdown:focus-visible {
+    outline: 0;
+    box-shadow: inset 0 0 0 1px var(--lm-focus);
+  }
 }
 
 /* The load and the memory are two cells of one button: each has its own room at its sides. */
@@ -697,6 +739,13 @@
 
 .workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-transport__loose > .lm-dropdown {
   margin-inline: 8px 4px;
+}
+
+.workstation-shell.sg-grid .al-top[data-menu] .al-topbar .al-transport__source-name {
+  align-self: center;
+  margin-inline: 8px 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
 }
 
 /* A list in the row that always shows is as low as the row, and has no edge there. */

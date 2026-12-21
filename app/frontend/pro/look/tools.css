@@ -109,11 +109,15 @@
   font-weight: 400;
 }
 
-/* A word a cell has only on More's line, where what it stood beside is not there to say it. */
+/* A word a cell has where there is room for it: Follow's in a row that has put nothing away or is wide enough for the
+   tools' keys, since in any other it would push a cell behind More, and each on More's line, where what it stood beside
+   is not there to say it. */
 .workstation-shell.sg-grid .al-more-word {
   display: none;
 }
 
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-away]) [data-follow] > .al-more-word,
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-shows~='keys'] [data-follow] > .al-more-word,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-away~='3'] [data-rank='3'] > .al-more-word,
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-away~='7'] [data-rank='7'] > .al-more-word {
   display: inline;
@@ -166,17 +170,18 @@
   text-align: center;
 }
 
+.workstation-shell.sg-grid .al-toolbar.al-fold:not([data-away]) [data-follow],
+.workstation-shell.sg-grid .al-toolbar.al-fold[data-shows~='keys'] [data-follow],
 .workstation-shell.sg-grid .al-toolbar.al-fold[data-open][data-away~='7'] [data-rank='7'] {
   gap: 6px;
   inline-size: auto;
   padding-inline: 8px;
 }
 
-/* The tool in hand is the one filled thing of the row: how tall the stroke is stands lifted, on a segment that is
-   lifted already. */
+/* The tool in hand is the one thing of the row in the whole accent. How tall the stroke is, is in a part of it. */
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on,
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on:is(:hover, :active):not(:disabled) {
-  background: color-mix(in srgb, transparent, var(--pro-text) 12%);
+  background: color-mix(in srgb, transparent, var(--al-accent-fill) 18%);
   color: var(--pro-text);
 }
 
@@ -187,10 +192,10 @@
   color: var(--pro-on-mute);
 }
 
-/* A value nobody has touched is quiet: what is in full ink was set. */
+/* A value nobody has touched is a step quieter than one that was set, and is read as easily. */
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .lm-dropdown[data-usual]:not(:hover, :focus-visible),
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) .al-named[data-usual] .al-field:not(:hover, :focus) {
-  color: var(--pro-muted);
+  color: color-mix(in srgb, var(--pro-muted), var(--pro-text) 50%);
 }
 
 /* ---- The tools ---- */
@@ -426,10 +431,6 @@
 .workstation-shell.sg-grid :is(.al-toolbar, .al-strokebar) [aria-haspopup].al-cell--on:hover:not(:disabled) {
   background: var(--pro-accent-soft);
   color: var(--al-on-soft);
-}
-
-.workstation-shell.sg-grid .al-delete {
-  color: var(--pro-muted);
 }
 
 .workstation-shell.sg-grid .al-delete:hover:not(:disabled) {

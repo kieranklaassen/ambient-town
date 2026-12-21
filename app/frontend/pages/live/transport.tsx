@@ -648,6 +648,12 @@ export default function Transport({
           }
         >
           <KeepButton keep={keep} enabled={keepEnabled} onKeep={onKeep} worded={!menu} />
+          {/* The list stands apart from the sign there, so it says what it is a list for. */}
+          {menu && (
+            <span className="al-transport__source-name" aria-hidden="true">
+              Keep
+            </span>
+          )}
           <Dropdown
             label="Keep from"
             value={keep.source}
@@ -839,7 +845,7 @@ export function FollowCell({
         <path d="M1 5 H7 M4.5 2.5 L7 5 L4.5 7.5" />
         <path d="M10 1 V9" />
       </svg>
-      {/* Behind More of the row over the field the sign has its word beside it. */}
+      {/* Over the field the sign has its word beside it where there is room for it, and behind More. */}
       <span className="al-more-word">Follow</span>
     </button>
   )

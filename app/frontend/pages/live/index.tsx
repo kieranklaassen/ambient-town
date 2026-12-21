@@ -613,6 +613,10 @@ function OutputMeter({ live }: { live: boolean }) {
   } as const
   return (
     <div className="al-gap al-topbar__meter" data-rank={TOP_BAR_RANKS.meter} title={off?.text} {...infoProps('Output level', info)}>
+      {/* A line alone could be a slider: a loudspeaker says it is what comes out. */}
+      <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M0.5 3.5H2.5L5.5 1V9L2.5 6.5H0.5ZM7.5 3.5V6.5M9.5 2V8" />
+      </svg>
       {live ? <Meter {...shared} /> : <Meter {...shared} reading={SILENT_READING} />}
     </div>
   )

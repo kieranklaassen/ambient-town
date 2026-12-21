@@ -47,6 +47,7 @@ function given(sheet: string, selector: string, property: string): string {
 const ON_A_PRESSED_ROW = [
   ['panels.css', '.al-panel__choice--segment > .al-panel__option--on[data-neutral]'],
   ['panels.css', '.al-panel__choice--segment > .al-panel__option:hover:not(:disabled)'],
+  ['panels.css', '.al-panel__choice--segment > .al-panel__option--on'],
   ['tools.css', ':is(.al-toolbar, .al-strokebar) .al-sizes > .al-cell--on'],
 ] as const
 
