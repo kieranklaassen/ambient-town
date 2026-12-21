@@ -1758,9 +1758,9 @@
 
   The picture is as wide as the pane and 16 by 9, and it is what the tab is
   for. Under it the pane is as quiet as any other: how it is drawn, and the
-  three parts of the tab. In a low pane the picture gives up height, and then
-  what can be done without goes, so there is always a line of tiles, or a
-  visual and its knobs, under it.
+  three parts of the tab. In a low pane the picture gives up height, and in a
+  lower one the tiles scroll as one with what stands over them, so there is
+  always a line of tiles, or a visual and its knobs, under it.
 */
 .workstation-shell.sg-grid .al-vbrowser {
   display: flex;
@@ -2315,6 +2315,8 @@
 .workstation-shell.sg-grid .al-music__bars {
   display: flex;
   flex: 1 1 0;
+  min-inline-size: 0;
+  margin-inline-start: 8px;
   justify-content: flex-end;
   gap: 2px;
   block-size: 14px;
@@ -2403,7 +2405,9 @@
   line-height: 15px;
 }
 
+/* Its number is before the name here, which is cut and never put under it. */
 .workstation-shell.sg-grid .al-layer__words > .al-row__line {
+  flex-wrap: nowrap;
   gap: 6px;
   block-size: 16px;
   line-height: 16px;
@@ -2529,16 +2533,35 @@
   border-radius: var(--pro-radius);
 }
 
-/* A low pane is the list's: first what is said of the picked one goes, and then what can be done without. */
+/* A low pane is the list's: what is said of the picked one goes first. */
 @container visuals (max-height: 580px) {
   .workstation-shell.sg-grid .al-vbrowser :is(.al-foot-note, .al-list-foot:has(> .al-list-foot__line:only-child)) {
     display: none;
   }
 }
 
-@container visuals (max-height: 460px) {
-  .workstation-shell.sg-grid .al-vbehind {
-    display: none;
+/*
+  Lower still, Styles scrolls as one: the picture and what narrows the list go
+  up with it, so the list has all of the height but the foot's, where the
+  picked one stays with its presets and Add.
+*/
+@container visuals (max-height: 500px) {
+  .workstation-shell.sg-grid .al-vbrowser > .al-list:not([data-shares]) {
+    flex: none;
+    overflow: visible;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser > .al-list-foot {
+    position: sticky;
+    z-index: 3;
+    inset-block-end: 0;
+    /* A page drawn larger can leave part of a pixel under it, where the pictures would show. */
+    box-shadow: inset 0 1px 0 var(--pro-line), 0 2px 0 var(--pro-panel);
+  }
+
+  /* One brought into view stops clear of its group's head and of that foot. */
+  .workstation-shell.sg-grid .al-vbrowser [data-row-key] {
+    scroll-margin-block: 28px 120px;
   }
 }
 
@@ -2546,20 +2569,33 @@
   .workstation-shell.sg-grid .al-vpicture {
     max-block-size: 60px;
   }
-
-  .workstation-shell.sg-grid .al-vbrowser .al-strip-row {
-    display: none;
-  }
 }
 
 /*
-  On the lowest phones the picture goes too, since what is tried shows behind
-  the strokes, and the tab scrolls as one: what narrows the list goes up with
-  it, and the name of the picked one with Add stays at its foot.
+  On the lowest phones every part of the tab scrolls as one, and what can be
+  done without goes: the picture, since what is tried shows behind the
+  strokes, how strong it is there, and the strip of presets. The two cells
+  that show the picture larger stand beside the ones under it.
 */
 @container visuals (max-height: 330px) {
   .workstation-shell.sg-grid .al-vpicture {
+    aspect-ratio: auto;
+    block-size: 0;
+    overflow: visible;
+  }
+
+  .workstation-shell.sg-grid :is(.al-vpicture > :not(.al-vover), .al-vbehind, .al-vbrowser .al-strip-row) {
     display: none;
+  }
+
+  .workstation-shell.sg-grid .al-vover {
+    inset-block-start: 4px;
+    inset-inline-end: var(--al-side);
+  }
+
+  .workstation-shell.sg-grid .al-vover__cell:not([aria-pressed='true'], :hover) {
+    background: transparent;
+    color: var(--pro-text);
   }
 
   .workstation-shell.sg-grid .al-vhead {
@@ -2567,11 +2603,15 @@
     padding-block: 4px;
   }
 
+  .workstation-shell.sg-grid .al-vhead > .al-vhead__row {
+    margin-inline-end: 54px;
+  }
+
   .workstation-shell.sg-grid .al-vbrowser > .al-head {
     padding-block-end: 4px;
   }
 
-  .workstation-shell.sg-grid .al-vbrowser > :is(.al-list, .al-list[data-shares], .al-vpicked) {
+  .workstation-shell.sg-grid .al-vbrowser > :is(.al-list[data-shares], .al-vpicked) {
     flex: none;
     max-block-size: none;
     overflow: visible;
@@ -2581,15 +2621,8 @@
     grid-template-columns: repeat(auto-fill, minmax(min(76px, 50% - 3px), 1fr));
   }
 
-  .workstation-shell.sg-grid .al-vbrowser > .al-list-foot {
-    position: sticky;
-    z-index: 3;
-    inset-block-end: 0;
-  }
-
-  /* One brought into view stops clear of its group's head and of that foot. */
   .workstation-shell.sg-grid .al-vbrowser [data-row-key] {
-    scroll-margin-block: 28px 40px;
+    scroll-margin-block-end: 72px;
   }
 }
 
@@ -2597,6 +2630,10 @@
 @container visuals (max-height: 260px) {
   .workstation-shell.sg-grid .al-vlook {
     display: none;
+  }
+
+  .workstation-shell.sg-grid .al-vbrowser [data-row-key] {
+    scroll-margin-block-end: 40px;
   }
 }
 
@@ -2624,9 +2661,27 @@
   On a phone held sideways the list comes before all else. What narrows it is
   on three lines: where there is room for one round cell beside the packs or
   the scopes, the kinds wait behind it until one is chosen. The preview's
-  volume comes with the first sound heard.
+  volume comes with the first sound heard. Of what is picked only its name and
+  what can be done with it stand under the list, which leaves both in sight.
 */
-@media (max-height: 480px) {
+@media (max-height: 480px) and (orientation: landscape) {
+  .workstation-shell.sg-grid .al-drawer > .al-list-foot > :is(.al-foot-note:not(.al-foot-note--alarm), .al-steps) {
+    display: none;
+  }
+
+  /* So the search field is whole over a list with its foot open. */
+  .workstation-shell.sg-grid .al-drawer > .al-browser__tabs > .al-cell {
+    block-size: 28px;
+  }
+
+  .workstation-shell.sg-grid .al-browser--low.al-drawer.workstation-region > .al-preview-volume {
+    padding-block: 1px;
+  }
+
+  .workstation-shell.sg-grid .al-drawer[data-mode='samples'] > .al-list-foot {
+    padding-block-end: 5px;
+  }
+
   .workstation-shell.sg-grid .al-drawer > .al-head {
     flex-flow: row wrap;
   }
@@ -2721,9 +2776,8 @@
   }
 }
 
-/* In a list too narrow for both, what stands beside a name goes and the name has the row. */
-@container (max-width: 190px) {
-  .workstation-shell.sg-grid .al-row :is(.al-row__length, .al-row__detail),
+/* In a list too narrow for both a sound's length goes, and its name has the row. */
+@container al-browser (max-width: 205px) {
   .workstation-shell.sg-grid .al-row > .al-row__length {
     display: none;
   }

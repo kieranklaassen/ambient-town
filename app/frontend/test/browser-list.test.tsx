@@ -379,6 +379,21 @@ describe('the page keys of a list that has the keys', () => {
     }
   })
 
+  it('takes a page as what is in sight where the list scrolls with what stands round it', () => {
+    const { list, press, at, restore } = rowsOf(60)
+    try {
+      // It is as tall as all its rows, and what holds it shows ten of them.
+      Object.defineProperty(list, 'clientHeight', { value: 1200, configurable: true })
+      Object.defineProperty(list.parentElement!, 'clientHeight', { value: 205, configurable: true })
+      for (const row of list.children) Object.defineProperty(row, 'offsetHeight', { value: 20, configurable: true })
+      press('Home')
+      press('PageDown')
+      expect(at()).toBe('row-9')
+    } finally {
+      restore()
+    }
+  })
+
   it('starts where Down and Up start while nothing is picked, and holds the keys in an empty list', () => {
     const first = rowsOf(35)
     try {

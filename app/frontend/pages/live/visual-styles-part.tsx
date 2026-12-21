@@ -461,7 +461,7 @@ export default function StylesPart({ control, looks, filter, onFilterChange, gro
       onDragEnd: () => onDragChange?.(null),
       onClick: (event: { detail: number }) => {
         doublePress.began(row, event.detail)
-        pressed.current = true
+        pressed.current = row.id !== currentId
         pick(row)
       },
       onDoubleClick: () => add(row),

@@ -885,7 +885,9 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd,
   function rowsAPage(): number {
     const list = container.current
     const row = (current === null ? undefined : rowElement(current)) ?? list?.querySelector<HTMLElement>('[data-row-key]')
-    const fit = list && row ? Math.floor(list.clientHeight / row.offsetHeight) : NaN
+    // A list that scrolls with what stands round it is as tall as all its rows: what holds it is the height in sight.
+    const inSight = list && Math.min(list.clientHeight, list.parentElement?.clientHeight || Infinity)
+    const fit = inSight && row ? Math.floor(inSight / row.offsetHeight) : NaN
     return Number.isFinite(fit) && fit > 0 ? Math.max(fit - 1, 1) : ROWS_A_PAGE
   }
 
