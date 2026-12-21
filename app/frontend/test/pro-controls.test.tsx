@@ -12,10 +12,10 @@ import { mapTargetFor } from '@/pages/live/map-targets'
 import { resetFocusedControl } from '@/pages/live/use-live-shortcuts'
 import * as pro from '@/pro'
 import { Fader, Knob, Slider } from '@/pro'
-import { inHand, PRO_TAGS } from '@/pro/inner'
+import { inHand, lastLetGo, PRO_TAGS } from '@/pro/inner'
 
 import { undescribedControls } from './info-coverage'
-import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
+import { clicks, drawn, handSets, numberHost, pulls, sliderPart, waits } from './pro-hand'
 
 afterEach(cleanup)
 
@@ -86,12 +86,130 @@ describe('a control of a number', () => {
     act(() => sliderPart(host).focus())
     fireEvent.pointerUp(host)
     await drawn()
-    // The tools' keys, the arrows and Delete are the piece's again.
+    // The tools' keys, the arrows and Space are the page's again. Delete is still about the control: see below.
     expect(document.activeElement).toBe(document.body)
     act(() => sliderPart(host).focus())
     fireEvent.keyUp(host, { key: 'Tab' })
     await drawn()
     expect(document.activeElement).toBe(host)
+  })
+
+  it('says on release whether the hand left another value than it found', async () => {
+    const released: boolean[] = []
+    function Held() {
+      const [value, setValue] = useState(40)
+      return <Slider {...depth} usual={50} value={value} data-testid="depth" onMove={setValue} onRelease={(changed) => released.push(changed)} />
+    }
+    render(<Held />)
+    await drawn()
+    const host = numberHost(screen.getByTestId('depth'))
+    // Given and let go of in one go, before the page has drawn it: typed, put back, set by a key.
+    await act(async () => host.change(70))
+    await act(async () => host.change(70))
+    await act(async () => host.reset())
+    expect(released.splice(0)).toEqual([true, false, true])
+    expect(host.value).toBe(50)
+
+    const letsGo = () => act(async () => void fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true }))
+    await act(async () => pulls(host, { x: -40 }))
+    await letsGo()
+    expect(released.splice(0)).toEqual([true])
+    await act(async () => host.change(50))
+    released.length = 0
+    // Called off, it is what it was. What the page drew on the way does not count.
+    await act(async () => pulls(host, { x: -40 }))
+    expect(host.value).not.toBe(50)
+    act(() => sliderPart(host).focus())
+    await act(async () => void fireEvent.keyDown(sliderPart(host), { key: 'Escape' }))
+    await letsGo()
+    expect(released).toEqual([false])
+    expect(host.value).toBe(50)
+  })
+
+  it('tells two quick clicks on its line as the one gesture they are, and then gives the keys back', async () => {
+    const lines: string[] = []
+    function Line() {
+      const [value, setValue] = useState(40)
+      return (
+        <Slider
+          {...depth}
+          usual={50}
+          value={value}
+          data-testid="depth"
+          onGrab={() => lines.push('grab')}
+          onMove={(next) => {
+            lines.push(`move ${next}`)
+            setValue(next)
+          }}
+          onRelease={(changed) => lines.push(`release ${changed}`)}
+        />
+      )
+    }
+    render(<Line />)
+    await drawn()
+    const host = screen.getByTestId('depth')
+    const at = clicks(host)
+    await waits(150)
+    // The first of them went to the place it was on. Nothing says yet that it is all there is.
+    expect(lines).toEqual(['grab', 'move 100'])
+    clicks(host, at)
+    await drawn()
+    expect(lines).toEqual(['grab', 'move 100', 'move 50', 'release true'])
+    await drawn()
+    expect(document.activeElement).toBe(document.body)
+
+    // One click alone is a gesture too, and its end comes by itself.
+    lines.length = 0
+    clicks(host)
+    await waits(150)
+    expect(document.activeElement).toBe(host)
+    await waits(400)
+    expect(lines).toEqual(['grab', 'move 100', 'release true'])
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('keeps the keys when a run of arrows on it ends', async () => {
+    const released = vi.fn()
+    render(<Slider {...depth} value={40} data-testid="depth" onMove={() => {}} onRelease={released} />)
+    await drawn()
+    const host = screen.getByTestId('depth')
+    act(() => sliderPart(host).focus())
+    fireEvent.keyDown(sliderPart(host), { key: 'ArrowLeft' })
+    fireEvent.keyUp(sliderPart(host), { key: 'ArrowLeft' })
+    await waits(600)
+    expect(released).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(host)
+  })
+
+  it('is still what Delete puts back after a pointer let go of it, until the next press or another key', async () => {
+    const done = vi.fn()
+    render(<Fader label="Level" value={-12} min={-60} max={6} step={0.1} usual={0} taper="db" data-testid="level" onDone={done} onMove={() => {}} />)
+    await drawn()
+    const host = screen.getByTestId('level')
+    const letsGo = async () => {
+      done.mockClear()
+      act(() => sliderPart(host).focus())
+      fireEvent.pointerUp(host)
+      await drawn()
+      expect(document.activeElement).toBe(document.body)
+      expect(lastLetGo()).toBe(host)
+    }
+    await letsGo()
+    for (const key of ['Delete', 'Backspace']) {
+      fireEvent.keyDown(document.body, { key })
+      await act(async () => expect(resetFocusedControl(), key).toBe(true))
+      expect(done, key).toHaveBeenLastCalledWith(0)
+    }
+    fireEvent.keyDown(document.body, { key: ' ' })
+    expect(lastLetGo()).toBeNull()
+    expect(resetFocusedControl()).toBe(false)
+    await letsGo()
+    fireEvent.pointerDown(document.body)
+    expect(lastLetGo()).toBeNull()
+    // One that has left the page is nothing to put back.
+    await letsGo()
+    cleanup()
+    expect(lastLetGo()).toBeNull()
   })
 
   it('gives the keys back with Enter and with Escape after a press opened its number', async () => {
@@ -118,6 +236,8 @@ describe('a control of a number', () => {
         fireEvent.keyDown(box as HTMLElement, { key })
         await drawn()
         expect(document.activeElement, `${id} ${key}`).toBe(document.body)
+        // That key was another one than Delete, which is then the piece's.
+        expect(lastLetGo(), `${id} ${key}`).toBeNull()
       }
     }
   })

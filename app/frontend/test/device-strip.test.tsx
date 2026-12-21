@@ -4769,6 +4769,23 @@ describe('The mix', () => {
     await waitFor(() => expect(fader(7, 'pan').getAttribute('aria-valuetext')).toBe('R 36'))
   })
 
+  it('has the very level it had when a move of its fader is called off, one between two of its tenths too', async () => {
+    const { live, channels } = await mixOf(RAIN)
+    live.arbiter.apply({ type: 'strip.set', owner: 'brush-7', param: 'level', value: 0.8 })
+    await live.whenRendered()
+    render(<Strip live={live} view="mix" mix={{ channels }} />)
+    const { strip } = live.brushTrack(7)!.track
+    const { score } = live.arbiter
+    await waitFor(() => expect(db(7)).toBe('−1.9 dB'))
+    pulls(part(7, 'fader'), { y: 40 })
+    await waitFor(() => expect(strip.level).toBeLessThan(0.8))
+    act(() => fader(7).focus())
+    fireEvent.keyDown(fader(7), { key: 'Escape' })
+    fireEvent.pointerUp(window, { pointerId: 1 })
+    await waitFor(() => expect(strip.level).toBe(0.8))
+    expect(live.arbiter.score).toEqual(score)
+  })
+
   it('lets go of a fader that leaves the page in the middle of a move, so nothing holds it for good', async () => {
     const { live, channels } = await mixOf(RAIN)
     const { rerender } = render(<Strip live={live} view="mix" mix={{ channels }} />)

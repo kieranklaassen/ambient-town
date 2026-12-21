@@ -1444,6 +1444,16 @@ function sameStrokes(a: readonly SampleRegion[], b: readonly SampleRegion[]): bo
   })
 }
 
+/** The piece's document. A strip or an effect ends its gestures on it, past the arrangement, which hears of each here. */
+class PieceDocument extends ScoreDocument {
+  onGestureEnd: (() => void) | null = null
+
+  override endGesture(): void {
+    super.endGesture()
+    this.onGestureEnd?.()
+  }
+}
+
 /**
  * The page's handle on the arrangement. Edits hand it the strokes as they
  * should be; it writes the difference to the document. A user's edit is an
@@ -1480,6 +1490,8 @@ export class Arrangement {
   private typing: { before: readonly number[] } | null = null
   /** The step `undoSince` took back for good, by its number: redo does not bring it back. */
   private takenBack: number | null = null
+  /** The last step made, where it is a gesture's that may still go on, with the piece as it was before it; see `leaveNoIdleStep`. */
+  private going: { seq: number; before: Score } | null = null
   /**
    * How many numbers the pieces before this one used up. The document numbers
    * a new piece's steps from one again, and whoever kept a step's number (the
@@ -1564,7 +1576,9 @@ export class Arrangement {
     // (`audio/device-versions.ts`), one saved while a pan took a sound in one channel down with the
     // sounds to listen for named (`audio/one-channel.ts`), and one saved with strokes on variants with
     // each on the audio it plays (`saved-variants.ts`).
-    this.document = new ScoreDocument(withVariantsHeld(withPanOfToday(withCurrentSettings(withCurrentIds(score)))))
+    const document = new PieceDocument(withVariantsHeld(withPanOfToday(withCurrentSettings(withCurrentIds(score)))))
+    this.document = document
+    document.onGestureEnd = () => this.leaveNoIdleStep()
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -1581,6 +1595,7 @@ export class Arrangement {
         if (!this.madeAgain) this.piecesBefore += 1
       }
       this.stepsOfThis = this.document.log.lastSeq
+      this.noteStep(change)
       // A change of tempo made here has set the field already (`setTempo`).
       // One another station made comes with its operation, and whoever else
       // hears of this change reads the field at the new tempo too.
@@ -1832,6 +1847,8 @@ export class Arrangement {
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     if (this.gesture) {
       this.document.apply(op, { gesture: this.gesture, label })
+      // A stroke carried out and back keeps its step: `leaveNoIdleStep` is for what a control turns.
+      this.going = null
       return
     }
     this.document.apply(op, { label })
@@ -1872,6 +1889,34 @@ export class Arrangement {
     this.owed = []
     if (owed.length > 0) this.land(owed, this.held)
     this.held.clear()
+  }
+
+  /** Keeps `going` at the step that is the last one made. */
+  private noteStep(change: ScoreChange): void {
+    if (change.kind !== 'apply') {
+      this.going = null
+      return
+    }
+    // What joined the step it follows, or is none, leaves it.
+    const { entry, previous } = change
+    if (!entry || this.document.history.peekUndo()?.seq !== entry.seq) return
+    this.going = entry.gesture === undefined ? null : { seq: entry.seq, before: previous }
+  }
+
+  /**
+   * A gesture has ended. One on a control that left the piece as it found it (a
+   * drag called off with Escape, or brought back to where it began) leaves no
+   * step: undo would do nothing there, and what was done before it would take a
+   * second press. On a remote the steps are the main station's.
+   */
+  private leaveNoIdleStep(): void {
+    const { going } = this
+    this.going = null
+    if (!going || this.main || this.document.history.peekUndo()?.seq !== going.seq) return
+    if (!sameJson(going.before as unknown as JsonValue, this.document.score as unknown as JsonValue)) return
+    // Set before the undo, as in `undoSince`: redo has nothing to bring back.
+    this.takenBack = this.stepsBefore + going.seq
+    this.document.undo()
   }
 
   /** Whether a gesture is open: a pointer is down, and what it commits is one undo step. */
@@ -2669,6 +2714,8 @@ export class Arrangement {
       this.main.undo()
       return true
     }
+    // One press, one step: the gesture it cuts short keeps its own, whatever that has come to, for this to take back.
+    this.going = null
     const held = this.suspendGesture()
     this.controlTurn = null
     this.tempoTurn = null
@@ -3075,6 +3122,7 @@ export class Arrangement {
     this.held.clear()
     this.owed = []
     this.takenBack = null
+    this.going = null
     this.tempoEdits = 0
     this.tempoTurn = null
     this.lengthBase = null

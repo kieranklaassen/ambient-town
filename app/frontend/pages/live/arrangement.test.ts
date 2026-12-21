@@ -731,6 +731,111 @@ describe('Arrangement', () => {
     expect(arrangement.strokes.map((item) => item.id)).toEqual(['a', 'c'])
   })
 
+  describe('a gesture that ends where it began', () => {
+    const pan = (arrangement: Arrangement, value: number, gesture: string) =>
+      arrangement.document.apply({ type: 'strip.set', owner: 'brush-7', param: 'pan', value }, { gesture, label: 'Pan' })
+
+    /** A strip's pan on its way and back again, as Escape puts it: the mixer ends its gestures on the document. */
+    function calledOff(arrangement: Arrangement, gesture = 'ui:pan#1') {
+      const from = track(arrangement.score, 7).strip.pan
+      for (const value of [-0.1, -0.26, from]) pan(arrangement, value, gesture)
+      arrangement.document.endGesture()
+    }
+
+    it('leaves no step, so the next undo takes back what was done before it', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      const { score } = arrangement
+      calledOff(arrangement)
+      expect(arrangement.score).toEqual(score)
+      expect(arrangement.undoSteps).toEqual(before)
+      expect(arrangement.snapshot).toMatchObject({ canUndo: true, canRedo: false })
+      expect(arrangement.undoLabel).toBe('Paint')
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.strokes).toEqual([])
+
+      // Nothing comes of a redo of it either, and what was undone after it comes back.
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.redo()).toBe(false)
+    })
+
+    it('leaves the step of one that came to something, however its end is said', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      pan(arrangement, -0.26, 'ui:pan#1')
+      arrangement.document.endGesture()
+      arrangement.document.endGesture()
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+      // Called off after it: only its own goes.
+      calledOff(arrangement, 'ui:pan#2')
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+      expect(track(arrangement.score, 7).strip.pan).toBe(-0.26)
+      arrangement.undo()
+      expect(track(arrangement.score, 7).strip.pan).toBe(0)
+      expect(arrangement.undoSteps).toEqual(before)
+    })
+
+    it('tells whoever shows the way back, and takes nothing at the end of a gesture nothing was done in', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      const before = arrangement.undoSteps
+      for (const value of [-0.26, 0]) pan(arrangement, value, 'ui:pan#1')
+      const heard = vi.fn()
+      arrangement.onChange(heard)
+      arrangement.document.endGesture()
+      expect(arrangement.undoSteps).toEqual(before)
+      expect(heard).toHaveBeenCalled()
+      arrangement.beginGesture()
+      arrangement.endGesture()
+      expect(arrangement.undoSteps).toEqual(before)
+    })
+
+    it('is for the controls: a stroke carried out and back keeps its step', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke({ startSec: 4 })], 'Paint')
+      const before = arrangement.undoSteps
+      arrangement.beginGesture()
+      for (const startSec of [5, 6, 4]) arrangement.commit([stroke({ startSec })], 'Move')
+      arrangement.endGesture()
+      expect(arrangement.strokes[0].startSec).toBe(4)
+      expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    })
+
+    it('takes back one step at each undo, whatever a step whose end nobody said has come to', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([stroke()], 'Paint')
+      // Set there and back with no hand on it: whoever counts the steps takes as many back.
+      pan(arrangement, -0.26, 'agent:pan')
+      pan(arrangement, 0, 'agent:pan')
+      const steps = arrangement.undoSteps.length
+      expect(arrangement.undo()).toBe(true)
+      expect(arrangement.undoSteps).toHaveLength(steps - 1)
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.redo()).toBe(true)
+      expect(arrangement.undoSteps).toHaveLength(steps)
+      expect(arrangement.undoSince(arrangement.undoSteps.slice(0, -1))).toBe(true)
+      expect(arrangement.strokes).toHaveLength(1)
+    })
+  })
+
+  it('takes a depth that was called off back for good, on a piece whose depth was never set too', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 12 })], 'Paint')
+    for (const set of [null, 0.6]) {
+      if (set !== null) arrangement.setDepth(set)
+      const { undoSteps: before, score } = arrangement
+      arrangement.beginTyping()
+      for (const depth of [0.9, 0.74, set ?? 1]) arrangement.setDepth(depth)
+      arrangement.endTyping(false)
+      expect(arrangement.score).toEqual(score)
+      expect(arrangement.undoSteps).toEqual(before)
+      expect(arrangement.snapshot.canRedo).toBe(false)
+    }
+  })
+
   it('undoes and redoes one edit at a time', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke()], 'Paint')

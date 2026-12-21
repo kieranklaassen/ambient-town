@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent } from 'react'
 
-import { proHost } from '../../pro/inner'
+import { lastLetGo, proHost } from '../../pro/inner'
 import {
   isTextEntryTarget,
   isTypingTarget,
@@ -84,23 +84,25 @@ export function useNumberFieldReturn(): void {
 }
 
 /**
- * Puts the knob, fader or dial the keys are on back to its default. Each of
- * them does that on a double-click, the kit's and the app's own alike, as one
- * step of undo, so the key hands it one. A slider with no default (the end of
- * the loop's brace) hears it and stays where it is. So does a switch of the
- * kit (a knob of two places): a double-click is two presses to it, and
- * nothing here puts it back. A knob, fader or slider of Pro UI is asked by
- * its own call: it takes no double-click a hand did not make. The kit takes Delete and Backspace on its own
- * knobs before the page hears them, and puts a switch back itself.
+ * Puts the knob, fader or dial the keys are on back to its default, or the
+ * control of Pro UI a pointer has just let go of. Each of them does that on a
+ * double-click, the kit's and the app's own alike, as one step of undo, so
+ * the key hands it one. A slider with no default (the end of the loop's
+ * brace) hears it and stays where it is. So does a switch of the kit (a knob
+ * of two places): a double-click is two presses to it, and nothing here puts
+ * it back. A knob, fader or slider of Pro UI is asked by its own call: it
+ * takes no double-click a hand did not make. The kit takes Delete and
+ * Backspace on its own knobs before the page hears them, and puts a switch
+ * back itself.
  */
 export function resetFocusedControl(): boolean {
   const control = sliderOf(document.activeElement)
-  if (!control) return false
-  const host = proHost(control)
+  const host = control ? proHost(control) : lastLetGo()
   if (host && 'reset' in host && typeof host.reset === 'function') {
     host.reset()
     return true
   }
+  if (!control) return false
   control.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
   return true
 }
@@ -217,7 +219,8 @@ export function useLiveShortcuts({
         overlayOpen,
         computerKeys,
         arrowsTaken: takesArrowKeys(event.target),
-        onSlider: sliderOf(event.target) !== null,
+        // A control of Pro UI gives the keys back to the page when a drag of it ends, and Delete is still about it.
+        onSlider: sliderOf(event.target) !== null || (event.target === document.body && lastLetGo() !== null),
         markerSelected,
         strokeSelected,
         strokeCopied: copied(),

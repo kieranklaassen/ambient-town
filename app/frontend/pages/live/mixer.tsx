@@ -415,6 +415,10 @@ function Strip({
   const testId = `mixer-strip-${id}`
   const stop = maxLevel === undefined ? FADER_MAX_DB : levelToFaderDb(maxLevel)
   const stops = maxLevel !== undefined && stop < FADER_MAX_DB
+  // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two. So where a hand
+  // took it, it is the level that was there: a move that is called off leaves nothing to undo.
+  const shownDb = Math.round(levelToFaderDb(level) * 10) / 10
+  const taken = useRef({ db: shownDb, level })
   // A press on the peak lets go of the meter's mark and lamp too: the meter is drawn anew.
   const resets = usePeakResets(peak)
   const meterProps = {
@@ -557,8 +561,7 @@ function Strip({
       <Fader
         label={`${name} level`}
         hideLabel
-        // A tenth of a dB is what a fader is read and set to; a level a session holds may lie between two.
-        value={Math.round(levelToFaderDb(level) * 10) / 10}
+        value={shownDb}
         min={FADER_MIN_DB}
         max={FADER_MAX_DB}
         step={0.1}
@@ -569,9 +572,12 @@ function Strip({
         marks={SCALE_MARKS}
         flat={flat}
         disabled={disabled}
-        onGrab={onLevelStart}
+        onGrab={() => {
+          taken.current = { db: shownDb, level }
+          onLevelStart?.()
+        }}
         // Where it stops short of the top it is held there by the level it is handed back.
-        onMove={(db) => onLevelChange(faderDbToLevel(Math.min(db, stop)))}
+        onMove={(db) => onLevelChange(db === taken.current.db ? taken.current.level : faderDbToLevel(Math.min(db, stop)))}
         onRelease={onLevelEnd}
         className="al-strip__fader"
         data-testid={`${testId}-fader`}

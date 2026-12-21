@@ -8746,7 +8746,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
-              onSliderGrab={endGesture}
               onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
               selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, keyShift)}`}` : null}
               vary={{

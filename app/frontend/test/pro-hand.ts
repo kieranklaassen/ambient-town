@@ -69,6 +69,25 @@ export function pulls(element: HTMLElement, by: { x?: number; y?: number }): voi
   fireEvent.pointerMove(window, pointer(x + (by.x ?? 0), y + (by.y ?? 0)))
 }
 
+/**
+ * A click of a mouse on the control, with all a browser makes of one: the press gives it the keyboard, and
+ * its coming up is heard on the control itself. On the line of a slider the value goes there; jsdom lays
+ * nothing out, so that is its far end. `at` is where, for a second click at the place of the first.
+ */
+export function clicks(element: HTMLElement, at = freshSpot()): { x: number; y: number } {
+  const part = pressable(element)
+  fireEvent.pointerDown(part, pointer(at.x, at.y))
+  act(() => part.focus())
+  fireEvent.pointerUp(part, pointer(at.x, at.y))
+  fireEvent.click(part, { detail: 1 })
+  return at
+}
+
+/** Real time goes by, for what the library or the page waits with. */
+export async function waits(ms: number): Promise<void> {
+  await act(async () => new Promise((resolve) => setTimeout(resolve, ms)))
+}
+
 /** A double click on the control, which puts it back to its usual value. */
 export async function doubleClicks(element: HTMLElement): Promise<void> {
   const part = pressable(element)

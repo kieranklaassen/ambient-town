@@ -50,7 +50,7 @@ import {
 import { shownAt } from '@/pro/bar-row'
 
 import { undescribedControls } from './info-coverage'
-import { drawn, handSets, numberHost, sliderPart } from './pro-hand'
+import { doubleClicks, drawn, handSets, numberHost, pulls, sliderPart } from './pro-hand'
 
 afterEach(cleanup)
 
@@ -1274,22 +1274,20 @@ describe('PaintToolbar depth', () => {
     expect(numberHost(screen.getByTestId('depth-field')).value).toBe(100)
   })
 
-  it('hands the depth on as a part of one, and says when a hand takes it so one drag is one undo step', async () => {
+  it('hands the depth on as a part of one, and says when a hand takes it and lets go so one drag is one undo step', async () => {
     const told: string[] = []
     toolbar({
       depth: 1,
       onDepthChange: (depth) => told.push(`depth ${depth}`),
-      onSliderGrab: () => told.push('grab'),
+      typing: { begin: () => told.push('begin'), end: (kept) => told.push(`end ${kept}`) },
     })
     await drawn()
     await handSets(screen.getByTestId('depth-field'), 40)
-    expect(told[0]).toBe('grab')
-    expect(told.at(-1)).toBe('depth 0.4')
-    expect(told.filter((line) => line === 'grab')).toHaveLength(1)
+    expect(told).toEqual(['begin', 'depth 0.4', 'end true'])
     // Past its ends it is taken as far as it goes.
+    told.length = 0
     await handSets(screen.getByTestId('depth-field'), -20)
-    expect(told.at(-1)).toBe('depth 0')
-    expect(told.filter((line) => line === 'grab')).toHaveLength(2)
+    expect(told).toEqual(['begin', 'depth 0', 'end true'])
   })
 
   it('says in the info view what the depth does to a stroke low on the field', () => {
@@ -1385,6 +1383,123 @@ describe('PaintToolbar, a number field set from elsewhere while it is typed in',
     expect(field('fade-in-field').value).toBe('1')
     outside({ stroke: { gainDb: -12 } })
     expect(field('level-field').value).toBe('-12')
+  })
+})
+
+// Held, each of them is a gesture on the piece as a drag on the field is: the strokes wait to age, and what anyone
+// else does meanwhile is a step of its own.
+describe('PaintToolbar, a hand on Depth and on the vibe’s amount', () => {
+  /** The toolbar over a real arrangement with one stroke and a vibe, as the page wires it. */
+  async function wired() {
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ row: 3 })], 'Paint stroke')
+    arrangement.setAge(1)
+    arrangement.setVibe({ id: 'tape', amount: 0.7 })
+    // The pass the stroke sits out for having just been laid.
+    arrangement.age()
+    const typing = { begin: () => arrangement.beginTyping(), end: (kept: boolean) => arrangement.endTyping(kept) }
+    function Wired() {
+      const [, draw] = useState(0)
+      useEffect(() => arrangement.onChange(() => draw((count) => count + 1)), [])
+      const { depth, vibe, age } = arrangement.snapshot
+      return (
+        <PaintToolbar
+          {...BARE}
+          depth={depth}
+          onDepthChange={(amount) => arrangement.setDepth(amount)}
+          vibe={vibe}
+          onVibeChange={(change) => arrangement.setVibe(change)}
+          age={age}
+          typing={typing}
+        />
+      )
+    }
+    const { unmount } = render(<Wired />)
+    await drawn()
+    const values = () => [arrangement.snapshot.depth, arrangement.snapshot.vibe.amount]
+    return { arrangement, values, unmount }
+  }
+  const letsGo = () => act(async () => void fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true }))
+
+  it.each(['depth-field', 'vibe-amount'])('%s holds the strokes where they are until it is let go of, and is one step', async (id) => {
+    const { arrangement, values } = await wired()
+    const [before, was, row] = [arrangement.undoSteps, values(), arrangement.strokes[0].row]
+    act(() => pulls(screen.getByTestId(id), { x: -40 }))
+    expect(values()).not.toEqual(was)
+    act(() => void arrangement.age())
+    expect(arrangement.strokes[0].row).toBe(row)
+    act(() => {
+      fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 0, clientY: 300 })
+    })
+    await letsGo()
+    // The pass that came round meanwhile lands now.
+    expect(arrangement.strokes[0].row).toBeGreaterThan(row)
+    expect(arrangement.gestureOpen).toBe(false)
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    act(() => void arrangement.undo())
+    expect(values()).toEqual(was)
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+
+  it.each(['depth-field', 'vibe-amount'])('%s leaves what lands under the hand a step of its own', async (id) => {
+    const { arrangement, values } = await wired()
+    const [before, was] = [arrangement.undoSteps, values()]
+    act(() => pulls(screen.getByTestId(id), { x: -40 }))
+    const held = values()
+    // A merge of strokes whose render is back, or a change an agent made ready.
+    act(() => arrangement.commitApart([...arrangement.strokes, stroke({ id: 'b', startSec: 20 })], 'Merge'))
+    act(() => {
+      fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 100000, clientY: 300 })
+    })
+    expect(values()).not.toEqual(held)
+    await letsGo()
+    expect(arrangement.undoSteps).toHaveLength(before.length + 3)
+    act(() => void arrangement.undo())
+    expect(values()).toEqual(held)
+    expect(arrangement.strokes).toHaveLength(2)
+    act(() => void arrangement.undo())
+    expect(values()).toEqual(held)
+    expect(arrangement.strokes).toHaveLength(1)
+    act(() => void arrangement.undo())
+    expect(values()).toEqual(was)
+  })
+
+  it.each(['depth-field', 'vibe-amount'])('%s keeps a value given in one go: typed, or put back by a double click', async (id) => {
+    const { arrangement, values } = await wired()
+    const [before, was] = [arrangement.undoSteps, values()]
+    await handSets(screen.getByTestId(id), 40)
+    expect(values()).toContain(0.4)
+    expect(arrangement.undoSteps).toHaveLength(before.length + 1)
+    await handSets(screen.getByTestId(id), 55)
+    expect(values()).toContain(0.55)
+    expect(arrangement.undoSteps).toHaveLength(before.length + 2)
+    await doubleClicks(screen.getByTestId(id))
+    // Where the double click puts each is where it stood here.
+    expect(values()).toEqual(was)
+    expect(arrangement.undoSteps).toHaveLength(before.length + 3)
+  })
+
+  it.each(['depth-field', 'vibe-amount'])('%s called off with Escape is as it was, with no step', async (id) => {
+    const { arrangement } = await wired()
+    const [before, score] = [arrangement.undoSteps, arrangement.score]
+    const host = screen.getByTestId(id)
+    act(() => pulls(host, { x: -40 }))
+    act(() => sliderPart(host).focus())
+    await act(async () => void fireEvent.keyDown(sliderPart(host), { key: 'Escape' }))
+    await letsGo()
+    expect(arrangement.score).toEqual(score)
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(arrangement.snapshot.canRedo).toBe(false)
+    expect(arrangement.gestureOpen).toBe(false)
+  })
+
+  it('closes the gesture of one taken off the page while it is held', async () => {
+    const { arrangement, unmount } = await wired()
+    act(() => pulls(screen.getByTestId('depth-field'), { x: -40 }))
+    expect(arrangement.gestureOpen).toBe(true)
+    unmount()
+    await letsGo()
+    expect(arrangement.gestureOpen).toBe(false)
   })
 })
 
@@ -1543,13 +1658,14 @@ describe('PaintToolbar vibe', () => {
     expect(off()).toBe(false)
   })
 
-  it('hands the amount on as a part of one, kept from 0 to 1, and says when a hand takes it', async () => {
-    const onSliderGrab = vi.fn()
-    const props = toolbar({ vibe: { id: 'tape', amount: 0.7 }, onSliderGrab })
+  it('hands the amount on as a part of one, kept from 0 to 1, and says when a hand takes it and lets go', async () => {
+    const typing = { begin: vi.fn(), end: vi.fn() }
+    const props = toolbar({ vibe: { id: 'tape', amount: 0.7 }, typing })
     await drawn()
     await handSets(screen.getByTestId('vibe-amount'), 40)
     expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 0.4 })
-    expect(onSliderGrab).toHaveBeenCalledTimes(1)
+    expect(typing.begin).toHaveBeenCalledTimes(1)
+    expect(typing.end.mock.calls).toEqual([[true]])
     await handSets(screen.getByTestId('vibe-amount'), 250)
     expect(props.onVibeChange).toHaveBeenLastCalledWith({ amount: 1 })
     await handSets(screen.getByTestId('vibe-amount'), -5)

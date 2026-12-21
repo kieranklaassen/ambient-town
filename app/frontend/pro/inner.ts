@@ -25,3 +25,30 @@ export function proHost(part: Element): HTMLElement | null {
   const root = part.getRootNode()
   return typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null
 }
+
+/** The control a pointer let go of last, for as long as that is the last thing done on the page. */
+let letGo: { host: HTMLElement; until: AbortController } | null = null
+
+/**
+ * A pointer let go of `host`, and the keyboard is the page's again. Delete is still about the control: a hand
+ * that has just moved it means that one. So it is remembered until the next press anywhere, or the next key
+ * but the two that put it back.
+ */
+export function wasLetGo(host: HTMLElement): void {
+  forgetLetGo()
+  const until = new AbortController()
+  letGo = { host, until }
+  const onTheWayDown = { capture: true, signal: until.signal }
+  window.addEventListener('pointerdown', forgetLetGo, onTheWayDown)
+  window.addEventListener('keydown', (event) => void (event.key !== 'Delete' && event.key !== 'Backspace' && forgetLetGo()), onTheWayDown)
+}
+
+function forgetLetGo(): void {
+  letGo?.until.abort()
+  letGo = null
+}
+
+/** The control a pointer has just let go of, or null when something else was done since, or it has left the page. */
+export function lastLetGo(): HTMLElement | null {
+  return letGo?.host.isConnected ? letGo.host : null
+}
