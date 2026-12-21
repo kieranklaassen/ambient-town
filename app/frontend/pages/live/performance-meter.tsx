@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import {
-  CPU_PRESSURES,
   PRESSURE_WORDS,
   cpuCell,
   formatBytes,
@@ -100,12 +99,11 @@ function PerformancePanel({
         className="al-load-lead"
         data-tone={cpu.tone}
         data-steps={measured ? undefined : ''}
-        {...infoProps(measured ? 'Load' : 'Computer', ofLoad)}
+        {...infoProps(measured ? 'Load' : 'CPU', ofLoad)}
       >
         <PanelReading
-          label={known && !measured ? 'Computer' : 'Load'}
+          label={known && !measured ? 'CPU' : 'Load'}
           value={measured && audio.load !== null ? formatShare(audio.load) : pressure ? PRESSURE_WORDS[pressure] : NONE}
-          detail={!measured && pressure ? `${CPU_PRESSURES.indexOf(pressure) + 1} of 4` : undefined}
           testId={known && !measured ? 'performance-pressure' : 'performance-load'}
         />
         {known && (

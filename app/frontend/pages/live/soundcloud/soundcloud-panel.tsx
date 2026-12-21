@@ -71,7 +71,6 @@ import {
 } from './track-text'
 import {
   COVER_SKIPPED,
-  FIRST_COVER,
   STAGE_WORDS,
   isRunning,
   type Soundcloud,
@@ -157,7 +156,6 @@ function CoverChoice<Value extends string>({
   name,
   values,
   words,
-  usual,
   chosen,
   onChoose,
   look,
@@ -165,8 +163,6 @@ function CoverChoice<Value extends string>({
   name: 'Style' | 'Ground' | 'Texture'
   values: readonly Value[]
   words: Record<Value, { label: string; info: string }>
-  /** The one a piece starts with. */
-  usual?: Value
   chosen: Value
   onChoose: (value: Value) => void
   look?: 'list'
@@ -181,8 +177,7 @@ function CoverChoice<Value extends string>({
         value,
         label: words[value].label,
         testId: `cover-${name.toLowerCase()}-${value}`,
-        // The accent is left to what was picked: the usual one, and none at all, are lifted and no more.
-        neutral: usual === value || value === 'none',
+        neutral: value === 'none',
         info: infoProps(
           `${name}: ${words[value].label}`,
           `${words[value].info}${chosen === value ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
@@ -227,7 +222,6 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
           name="Ground"
           values={COVER_GROUNDS}
           words={COVER_GROUND_WORDS}
-          usual={FIRST_COVER.ground}
           chosen={look.ground}
           onChoose={(ground) => setLook({ ground })}
         />
@@ -237,7 +231,6 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
           name="Texture"
           values={COVER_TEXTURES}
           words={COVER_TEXTURE_WORDS}
-          usual={FIRST_COVER.texture}
           chosen={look.texture}
           onChoose={(texture) => setLook({ texture })}
         />

@@ -268,10 +268,10 @@ describe('PerformanceMeter', () => {
     // The computer stands where the load would: a load that cannot be read has no row of its own.
     expect(screen.queryByTestId('performance-load')).toBeNull()
     expect(rowText('performance-dropouts')).toBe('Dropoutsnot counted')
-    expect(rowText('performance-pressure')).toBe('Computer2 of 4fair')
+    expect(rowText('performance-pressure')).toBe('CPUfair')
     // In the cell's own words, not the browser's.
     show({ ...UNMEASURED, pressure: 'nominal' })
-    expect(rowText('performance-pressure')).toBe('Computer1 of 4low')
+    expect(rowText('performance-pressure')).toBe('CPUlow')
     show({ ...UNMEASURED, pressure: 'fair' })
     // The devices are still listed with what they hold, without a load.
     expect(screen.getAllByTestId('performance-device')[0].textContent).toBe('hall-reverb × 232 MB')

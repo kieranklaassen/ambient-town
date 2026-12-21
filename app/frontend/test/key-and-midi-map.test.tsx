@@ -666,7 +666,7 @@ describe('the list of mappings', () => {
     expect(mark(first).textContent).toBe('…')
     // The sheet draws each by what it says here (`.al-map__source` in panels.css).
     expect(mark(first).dataset.stands).toBe('waiting')
-    expect(mark(second).textContent).toBe('—')
+    expect(mark(second).textContent).toBe('')
     expect(mark(second).dataset.stands).toBe('none')
   })
 

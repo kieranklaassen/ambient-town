@@ -330,7 +330,6 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
           options={BUFFER_CHOICES.map((buffer) => ({
             value: buffer,
             label: bufferLabel(buffer),
-            neutral: buffer === 'min',
             testId: `audio-buffer-${buffer}`,
             info: infoProps(buffer === 'min' ? 'Smallest buffer' : `Buffer ${buffer}`, bufferInfo(buffer, audio)),
           }))}
@@ -358,33 +357,33 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
           {note.text}
         </PanelStatus>
       ))}
-      {(restartWaits || output.namesHidden) && (
+      {restartWaits && (
         <PanelActionRow>
-          {restartWaits && (
-            <PanelAction
-              onClick={audio.onRestart}
-              data-testid="audio-restart"
-              {...infoProps(
-                'Start again',
-                'Starts the app again, so that audio opens on the output and the buffer chosen here. What is painted is kept, and the sound starts again with the next press.',
-              )}
-            >
-              Start again
-            </PanelAction>
-          )}
-          {output.namesHidden && (
-            <PanelAction
-              onClick={output.onShowNames}
-              data-testid="audio-show-names"
-              {...infoProps(
-                'Show device names',
-                'A browser lists audio devices by name only once it has been allowed the microphone, so this asks for it and lets it go again at once. Nothing is recorded. Where the page may not use the microphone, only the system output is offered.',
-              )}
-            >
-              Show device names
-            </PanelAction>
-          )}
+          <PanelAction
+            onClick={audio.onRestart}
+            data-testid="audio-restart"
+            {...infoProps(
+              'Start again',
+              'Starts the app again, so that audio opens on the output and the buffer chosen here. What is painted is kept, and the sound starts again with the next press.',
+            )}
+          >
+            Start again
+          </PanelAction>
         </PanelActionRow>
+      )}
+      {output.namesHidden && (
+        <PanelRow label="Device names" note="The browser shows them once it may use the microphone.">
+          <PanelAction
+            onClick={output.onShowNames}
+            data-testid="audio-show-names"
+            {...infoProps(
+              'Show device names',
+              'A browser lists audio devices by name only once it has been allowed the microphone, so this asks for it and lets it go again at once. Nothing is recorded. Where the page may not use the microphone, only the system output is offered.',
+            )}
+          >
+            Show device names
+          </PanelAction>
+        </PanelRow>
       )}
     </PanelGroup>
   )

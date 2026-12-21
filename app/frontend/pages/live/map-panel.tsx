@@ -83,13 +83,12 @@ export default function MapPanel({ model, kind, className = '', style, children 
           )}
         >
           <span className="al-panel__words">{label}</span>
-          {/* The mark of the row that waits for its key is read: it has the row's ink, not the dim of a row with nothing. */}
           <span
             className="al-map__source"
             data-stands={mapping ? 'mapped' : selected ? 'waiting' : 'none'}
             data-testid="map-row-source"
           >
-            {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : '—'}
+            {mapping ? shortSourceLabel(mapping.source) : selected ? '…' : ''}
           </span>
         </button>
         <PanelCross
@@ -133,7 +132,9 @@ export default function MapPanel({ model, kind, className = '', style, children 
         data-testid="map-hint"
       >
         {mapHint(kind, model.selected?.label ?? null, model.waiting, model.selected !== null && mapped.has(model.selected.key))}
-        <span>Shift and a click works a control as usual.</span>
+        <span>
+          <i className="al-map__dot" aria-hidden="true" />A dot marks what can be given {kind === 'key' ? 'a key' : 'a controller'}. Shift and a click works a control as usual.
+        </span>
         {kind === 'midi' && (
           <span>
             The controller has to be connected: Connect MIDI, in the sheet What plays the Keys. Set up inputs, in the Play block of the Keys, opens it.
@@ -143,14 +144,14 @@ export default function MapPanel({ model, kind, className = '', style, children 
       <div className="al-map__list">
         <PanelHeading aside={<span data-testid="map-count">{table.length}</span>}>Mapped</PanelHeading>
         {others.length === 0 ? (
-          <PanelStatus data-testid="map-empty">Nothing yet. Every control with a dot can be.</PanelStatus>
+          <PanelStatus data-testid="map-empty">Nothing yet.</PanelStatus>
         ) : (
           <ul data-testid="map-mapped">
             {others.map((mapping) => row(mapping.target, model.labelFor(mapping.target)))}
           </ul>
         )}
         <PanelHeading>Markers</PanelHeading>
-        <ul data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
+        <ul className="al-map__markers" data-testid="map-markers">{MARKER_TARGETS.map((item: MapTarget) => row(item.target, item.label))}</ul>
       </div>
       <div className="al-map__foot">
         {kind === 'key' && (

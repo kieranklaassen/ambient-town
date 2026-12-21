@@ -1305,7 +1305,7 @@ export default function SettingsMenu({
               />
             </PanelRow>
           )}
-          <PanelRow label="The field" note="Takes every stroke off. Undo brings them back.">
+          <PanelRow label="Strokes" note="Takes every one off the field. Undo brings them back.">
             <PanelAction
               onClick={() => run(onClear)}
               disabled={!canClear}

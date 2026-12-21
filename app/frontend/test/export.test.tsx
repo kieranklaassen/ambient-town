@@ -957,6 +957,11 @@ describe('ExportPanel', () => {
     const picture = screen.getByTestId('export-outline')
     expect(picture.getAttribute('data-lm-info')).toContain(shapeLine('one-shot'))
     expect(picture.querySelectorAll('line')).toHaveLength(2)
+    expect(picture.textContent).toBe('')
+    cleanup()
+    // Its three bands are named, each before its own.
+    panel({ settings: { ...settings, fadeIn: 'layers' } })
+    expect([...screen.getByTestId('export-outline').querySelectorAll('.al-outline__layers > span')].map((name) => name.textContent)).toEqual(['Top', 'Middle', 'Bottom'])
   })
 
   it('says on the panel only what is wrong with a loop: sounds that are apart where it ends', () => {

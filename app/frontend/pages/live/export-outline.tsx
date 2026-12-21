@@ -9,6 +9,8 @@ const WIDTH = 1000
 const HEIGHT = 24
 /** What a tail that rings out and a loop that starts over take of the width: neither has a length to draw. */
 const AFTER = 0.12
+/** The three layers of a piece that comes in by layer, as they are painted: the highest at the top. */
+const LAYERS = ['Top', 'Middle', 'Bottom']
 /** Between two layers that come in one after the other, in the picture's own height. */
 const LAYER_GAP = 1.5
 const STEPS = 12
@@ -84,8 +86,8 @@ export function exportOutline(
 
 /**
  * What an export will write, drawn: how it starts, its passes one after
- * another, and how it ends. The same in words is its name and its entry in
- * the info view.
+ * another, and how it ends. Where it comes in by layer each has its name
+ * before it. The same in words is its name and its entry in the info view.
  */
 export default function ExportOutlinePicture({
   settings,
@@ -97,6 +99,13 @@ export default function ExportOutlinePicture({
   const { body, after, joins } = exportOutline(settings)
   return (
     <div role="img" aria-label={words} className="al-outline" data-testid="export-outline" {...infoProps('The file', words)}>
+      {body.length === LAYERS.length && (
+        <span className="al-outline__layers" aria-hidden="true">
+          {LAYERS.map((layer) => (
+            <span key={layer}>{layer}</span>
+          ))}
+        </span>
+      )}
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
         {body.map((d, row) => (
           <path key={row} d={d} />

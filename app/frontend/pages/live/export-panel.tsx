@@ -177,7 +177,7 @@ function shapeInfo(shape: ExportSettings['shape']): string {
     return 'A file to play round and round. The piece is played through once first, so what rings on from the end lies under the start, and the file stops dead on the loop’s edge.'
   }
   if (shape === 'fade-out') {
-    return 'A file to play once, with an ending. Every pass is heard whole, then the piece plays on while the file is turned down slowly to silence, and ends there. Fade, below, sets how many seconds that takes.'
+    return 'A file to play once, with an ending. Every pass is heard whole, then the piece plays on while the file is turned down slowly to silence, and ends there. The seconds are set below.'
   }
   return `A file to play once. It starts on the first pass and the reverb and delays ring out after the last, for up to ${BOUNCE_TAIL_MAX_SEC} seconds, so it ends where the sound does.`
 }
@@ -512,10 +512,12 @@ export default function ExportPanel({
     clamp: (value: number) => number
     onSet: (value: number) => void
     label: string
+    /** What it counts, where its row does not say so. */
+    unit?: string
     testId: string
     info: InfoProps
   }) => (
-    <label {...field.info}>
+    <label className={field.unit ? 'al-panel__measured' : undefined} {...field.info}>
       <input
         type="number"
         min={field.min}
@@ -534,6 +536,7 @@ export default function ExportPanel({
         aria-label={field.label}
         data-testid={field.testId}
       />
+      {field.unit && <span aria-hidden="true">{field.unit}</span>}
     </label>
   )
 
@@ -621,7 +624,6 @@ export default function ExportPanel({
                   value,
                   label,
                   testId: `export-format-${value}`,
-                  neutral: value === 'wav',
                   info: infoProps(
                     label,
                     value === 'wav'
@@ -643,13 +645,12 @@ export default function ExportPanel({
                   value,
                   label,
                   testId: `export-shape-${value}`,
-                  neutral: value === 'one-shot',
                   info: infoProps(label, shapeInfo(value)),
                 }))}
               />
             </PanelRow>
             {settings.shape === 'fade-out' && (
-              <PanelRow label="Seconds of fade">
+              <PanelRow label="Fades out over">
                 <PanelStepper
                   aria-label="Fade"
                   less={{
@@ -675,7 +676,8 @@ export default function ExportPanel({
                     max: BOUNCE_FADE_MAX_SEC,
                     clamp: clampFadeSec,
                     onSet: (fadeSec) => onSettingsChange({ fadeSec }),
-                    label: 'Seconds of fade',
+                    label: 'Fades out over, in seconds',
+                    unit: 's',
                     testId: 'export-fade',
                     info: infoProps(
                       'Fade',
@@ -713,9 +715,9 @@ export default function ExportPanel({
               />
             </PanelRow>
             {fadesIn && (
-              <PanelRow label="Seconds to come in">
+              <PanelRow label="Comes in over">
                 <PanelStepper
-                  aria-label="Seconds to come in"
+                  aria-label="Fade in, in seconds"
                   less={{
                     label: 'Come in sooner',
                     testId: 'export-fade-in-shorter',
@@ -739,10 +741,11 @@ export default function ExportPanel({
                     max: FADE_IN_MAX_SEC,
                     clamp: clampFadeInSec,
                     onSet: (fadeInSec) => onSettingsChange({ fadeInSec }),
-                    label: 'Seconds to come in',
+                    label: 'Comes in over, in seconds',
+                    unit: 's',
                     testId: 'export-fade-in-sec',
                     info: infoProps(
-                      'Seconds to come in',
+                      'Comes in over',
                       `How many seconds the piece takes to come in, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}: the length of the one fade, or by layer the time until the last layer is all there. It is never longer than the passes of the file, and it adds nothing to the file’s length. ${NUMBER_DRAG_INFO}`,
                     ),
                   })}
