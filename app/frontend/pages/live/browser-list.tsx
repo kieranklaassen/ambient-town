@@ -19,9 +19,6 @@ export interface PreviewModeProps {
   onPreviewModeChange?: (on: boolean) => void
 }
 
-/** A picker's mark for the row that is loaded: an accent bar on its left edge over the soft accent. A row of the browser that is chosen is filled (`al-row--chosen`). */
-export const LOADED_ROW = 'bg-al-accent-soft shadow-[inset_2px_0_0_var(--color-al-accent)]'
-
 interface PlayCellProps {
   /** Sounding now: the cell shows stop. */
   playing: boolean
@@ -725,10 +722,10 @@ export function FooterTitle({ name, meta }: { name: string; meta?: string }) {
   )
 }
 
-/** One line on how the row sounds: two lines of it at most, the rest in its tooltip. */
-export function FooterNote({ children }: { children: string }) {
+/** One line on how the row sounds: two lines of it at most, the rest in its tooltip. An `alarm` says what went wrong. */
+export function FooterNote({ children, alarm = false, ...rest }: { children: string; alarm?: boolean; role?: 'status'; 'data-testid'?: string }) {
   return (
-    <p className="al-foot-note" title={children}>
+    <p className={alarm ? 'al-foot-note al-foot-note--alarm' : 'al-foot-note'} title={children} {...rest}>
       <span>{children}</span>
     </p>
   )

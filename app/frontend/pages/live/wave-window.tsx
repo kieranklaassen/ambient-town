@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { keyLine } from './info-keys'
-import { CloseSign, PanelChoice } from './panel-parts'
+import { PanelChoice, PanelClose } from './panel-parts'
 
 /** How much of the sound the wave shows across the window: 1 is all of it. */
 export const WAVE_ZOOMS = [1, 4, 16] as const
@@ -63,16 +63,12 @@ export function WaveWindow({ name, title, about, zoom, onZoom, zoomFor, closeSay
               info: infoProps(`Zoom ${times}×`, times === 1 ? 'Shows the whole sound across the window.' : `Shows the wave ${times} times as wide, ${zoomFor}; the wave then scrolls sideways.`),
             }))}
           />
-          <button
-            type="button"
+          <PanelClose
             onClick={onClose}
-            className="al-panel__close"
             aria-label="Close"
             data-testid={`${name}-close`}
             {...infoProps('Close', infoText(`Closes ${title}${closeSays}`, keyLine('overlay.dismiss')))}
-          >
-            <CloseSign />
-          </button>
+          />
         </div>
         {children}
       </div>

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { formatDuration, formatFileSize } from '../export-file'
-import { CloseSign, PanelAction, PanelActionRow, PanelGroup, PanelHeading, PanelItem, PanelList, PanelStatus, PanelSwitch } from '../panel-parts'
+import { PanelAction, PanelActionRow, PanelCross, PanelGroup, PanelHeading, PanelItem, PanelList, PanelStatus, PanelSwitch } from '../panel-parts'
 import { useTwoPresses } from '../use-two-presses'
 import type { KeptExport } from './server'
 import { KEEP_SIGNED_OUT, type KeepingFile, type KeptExports } from './use-kept-exports'
@@ -46,8 +46,8 @@ export function KeepingLines({ kept }: { kept: KeptExports }) {
         }
         on={kept.keeping && !signedOut}
         role="switch"
+        // What was chosen is still said while nobody is signed in and the row stands at Off.
         aria-checked={kept.keeping}
-        aria-pressed={undefined}
         aria-label="Keep exports in your account"
         disabled={signedOut}
         onClick={() => kept.setKeeping(!kept.keeping)}
@@ -239,9 +239,7 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
                 >
                   {saving ? `${Math.floor(saving.fraction * 100)}%` : 'Save'}
                 </PanelAction>
-                <PanelAction
-                  tone="bare"
-                  className="al-panel__action--sign"
+                <PanelCross
                   disabled={deleting !== null}
                   onClick={() =>
                     twoPresses.press(each.uid, () => {
@@ -262,9 +260,7 @@ export function KeptPage({ kept, shown, outputDeviceId = null }: { kept: KeptExp
                       'It asks for a second press, so one press takes nothing away.',
                     ),
                   )}
-                >
-                  <CloseSign />
-                </PanelAction>
+                />
               </PanelItem>
             )
           })}

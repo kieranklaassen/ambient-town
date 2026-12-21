@@ -1,12 +1,3 @@
-// What every panel of the page is made of: Settings, Export, File, Save,
-// Share, Publish and the small ones a cell opens. A panel is a title, groups
-// of rows under quiet headings, and a foot with its answers. The parts say
-// what a thing is and `pro/look/panels.css` says how it is drawn, so no panel
-// holds a size or a colour of its own.
-//
-// What a part does not name (a test id, the info view's entry, a title, what
-// a screen reader is told) is handed on to the element that takes it.
-
 import type { ComponentProps, ReactNode } from 'react'
 
 import { infoProps, infoText, type InfoProps } from '@kieranklaassen/live-mix/react'
@@ -18,7 +9,6 @@ type Marked = { 'data-testid'?: string } & Partial<ReturnType<typeof infoProps>>
 
 const classes = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ')
 
-/** What a panel is called, at its head. */
 export function PanelTitle({ children, className, ...rest }: ComponentProps<'h2'>) {
   return (
     <h2 className={classes('al-panel__title', className)} {...rest}>
@@ -27,12 +17,20 @@ export function PanelTitle({ children, className, ...rest }: ComponentProps<'h2'
   )
 }
 
-/** The cross that shuts a window. */
-export function CloseSign() {
+function CloseSign() {
   return (
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
       <path d="M2 2 10 10M10 2 2 10" />
     </svg>
+  )
+}
+
+/** The cross at a window's head. */
+export function PanelClose(props: Omit<ComponentProps<'button'>, 'children' | 'className' | 'type'>) {
+  return (
+    <button type="button" className="al-panel__close" {...props}>
+      <CloseSign />
+    </button>
   )
 }
 
@@ -55,16 +53,11 @@ export function PanelHeading({ children, aside, ...rest }: ComponentProps<'h3'> 
   )
 }
 
-/**
- * A row: its name at the left, its control at the right, and under the name a
- * quiet line where one helps. With `under` the control is below the name and
- * has the whole width.
- */
+/** A row: its name at the left, its control at the right, and under the name a quiet line where one helps. */
 export function PanelRow({
   label,
   note,
   info,
-  under = false,
   wide = false,
   className,
   children,
@@ -74,13 +67,12 @@ export function PanelRow({
   note?: ReactNode
   /** What the info view says of the name; the control has its own. */
   info?: InfoProps
-  under?: boolean
   /** Its control is a list or a field that holds a name: it is as wide as the others of its kind, one under another. */
   wide?: boolean
   children?: ReactNode
 }) {
   return (
-    <div className={classes('al-panel__row', under && 'al-panel__row--under', wide && 'al-panel__row--wide', className)} {...rest}>
+    <div className={classes('al-panel__row', wide && 'al-panel__row--wide', className)} {...rest}>
       <div className="al-panel__name">
         <span className="al-panel__label" {...info}>
           {label}
@@ -154,6 +146,7 @@ export function PanelSwitch({
   note,
   on,
   says,
+  role,
   ...rest
 }: Omit<ComponentProps<'button'>, 'children'> & {
   label: ReactNode
@@ -163,7 +156,7 @@ export function PanelSwitch({
   says?: ReactNode
 }) {
   return (
-    <button type="button" aria-pressed={on} className="al-panel__switch" {...rest}>
+    <button type="button" role={role} {...(role === 'switch' ? { 'aria-checked': on } : { 'aria-pressed': on })} className="al-panel__switch" {...rest}>
       <span className="al-panel__name">
         <span className="al-panel__label">{label}</span>
         {note !== undefined && note !== null && <span className="al-panel__note">{note}</span>}
@@ -188,6 +181,15 @@ export function PanelAction({ tone = 'quiet', type = 'button', className, childr
   )
 }
 
+/** The cross at the end of a row, which takes away what the row is about. */
+export function PanelCross(props: Omit<ComponentProps<'button'>, 'children' | 'className'>) {
+  return (
+    <PanelAction tone="bare" className="al-panel__action--sign" {...props}>
+      <CloseSign />
+    </PanelAction>
+  )
+}
+
 /**
  * A way out of the page, to a page of its own in a new tab. It is drawn as an
  * action beside others, or as a link that has a line of the panel to itself.
@@ -205,12 +207,10 @@ export function PanelWay({ look = 'link', children, ...rest }: Omit<ComponentPro
   )
 }
 
-/** The actions of a group, side by side under its rows. */
 export function PanelActionRow({ children }: { children: ReactNode }) {
   return <div className="al-panel__actions">{children}</div>
 }
 
-/** How a thing stands, and at the right end of the same row what is done about it. */
 export function PanelStands({ children }: { children: ReactNode }) {
   return <div className="al-panel__stands">{children}</div>
 }
@@ -265,12 +265,10 @@ export function PanelSelect({ children, className, ...rest }: ComponentProps<'se
   )
 }
 
-/** Fields of a form, one under another. */
 export function PanelFields({ children }: { children: ReactNode }) {
   return <div className="al-panel__fields">{children}</div>
 }
 
-/** A field and the button that does something with what is typed in it, in one row. */
 export function PanelEntry({ children, ...rest }: ComponentProps<'form'>) {
   return (
     <form className="al-panel__entry" {...rest}>
@@ -401,7 +399,6 @@ export function PanelReading({ label, value, detail, testId }: { label: ReactNod
   )
 }
 
-/** The other way to do what the panel does, under everything else in it. */
 export function PanelInstead({ children }: { children: ReactNode }) {
   return <div className="al-panel__instead">{children}</div>
 }
@@ -420,7 +417,6 @@ export function PanelProgress({ share, says, aside, ...rest }: Omit<ComponentPro
   )
 }
 
-/** The same thin line by itself, where what it is of is said above it. */
 export function PanelBar(props: Omit<ComponentProps<'progress'>, 'className'>) {
   return <progress className="al-panel__bar" {...props} />
 }
@@ -442,19 +438,15 @@ export function PanelActions({
   onCancel,
   disabled = false,
   submit = false,
-  tone = 'main',
   testId,
   children,
 }: {
   action: string
-  /** What the action does, for the info view. */
   info: string
   onAction?: () => void
   onCancel: () => void
   disabled?: boolean
-  /** The action submits the form it is in. */
   submit?: boolean
-  tone?: PanelTone
   testId: string
   /** The other answers, between the action and Cancel. */
   children?: ReactNode
@@ -463,7 +455,7 @@ export function PanelActions({
     <PanelFoot>
       <PanelAction
         type={submit ? 'submit' : 'button'}
-        tone={tone}
+        tone="main"
         onClick={onAction}
         disabled={disabled}
         data-testid={testId}

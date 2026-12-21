@@ -71,7 +71,7 @@ describe('the parts of a panel', () => {
       <>
         <PanelSwitch label="Click" on data-testid="pressed" {...infoProps('Click', 'A click on each beat.')} />
         <PanelSwitch label="Snap" on={false} data-testid="off" {...infoProps('Snap', 'Holds to the grid.')} />
-        <PanelSwitch label="Place" on role="switch" aria-checked aria-pressed={undefined} data-testid="checked" {...infoProps('Place', 'Lays it down.')} />
+        <PanelSwitch label="Place" on role="switch" data-testid="checked" {...infoProps('Place', 'Lays it down.')} />
       </>,
     )
     const says = (id: string) => screen.getByTestId(id).querySelector('.al-panel__says')?.textContent
@@ -107,23 +107,19 @@ describe('the parts of a panel', () => {
   })
 
   it('ask in the place of the row they are about, with the answer that does it first for the keyboard', () => {
-    const done = vi.fn()
-    const cancel = vi.fn()
     render(
       <PanelList>
         <PanelItem name="Dusk" note="Saved on Friday" />
         <li>
           <PanelAsk question="Delete Dawn?">
-            <button type="button" onClick={done}>
-              Delete
-            </button>
-            <button type="button" onClick={cancel}>
-              Cancel
-            </button>
+            <button type="button">Delete</button>
+            <button type="button">Cancel</button>
           </PanelAsk>
         </li>
       </PanelList>,
     )
+    // The whole question, and the answers after it.
+    expect(screen.getByText('Delete Dawn?').nextElementSibling?.textContent).toBe('Delete')
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Delete', 'Cancel'])
     // Drawn at the right end, where a panel's foot has the answer that does it.
     expect(rules.find(({ selector }) => selector.endsWith('.al-panel__ask > .al-panel__action:first-of-type'))?.body).toContain('order: 1;')

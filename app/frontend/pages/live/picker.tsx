@@ -13,13 +13,11 @@ import { createPortal } from 'react-dom'
 import { infoProps, infoText, type InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { keysLine } from './info-keys'
-import { matchRanges } from './pick-search'
 
 // What the bottom bar's two pickers share: the panel that opens upward from
 // a cell of the bar, its search row, the chips under it, the star that leads
-// a row, a name with the letters a search found drawn heavier, and the
-// one action at the foot. The effect picker and the instrument and preset
-// picker fill it with their own rows.
+// a row, and the one action at the foot. The effect picker and the instrument
+// and preset picker fill it with their own rows.
 
 /** Where a panel sits in the window, in pixels. */
 export interface PickerPlace {
@@ -776,25 +774,6 @@ export function StarCell({ on, onToggle, name, testId, className = '', info }: S
       </svg>
     </button>
   )
-}
-
-/** A name with the letters the search found a step heavier than the rest. */
-export function Highlight({ text, query }: { text: string; query: string }) {
-  const ranges = matchRanges(text, query)
-  if (ranges.length === 0) return <>{text}</>
-  const parts: ReactNode[] = []
-  let at = 0
-  for (const [start, end] of ranges) {
-    if (start > at) parts.push(text.slice(at, start))
-    parts.push(
-      <mark key={start} className="al-match">
-        {text.slice(start, end)}
-      </mark>,
-    )
-    at = end
-  }
-  if (at < text.length) parts.push(text.slice(at))
-  return <>{parts}</>
 }
 
 interface ActionCellProps {

@@ -5,10 +5,10 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import type { SaveState } from './arrangement-storage'
 import HeaderPanel from './header-panel'
 import {
-  CloseSign,
   PanelAction,
   PanelActions,
   PanelAsk,
+  PanelCross,
   PanelFields,
   PanelFoot,
   PanelHeading,
@@ -299,9 +299,7 @@ function SavedRow({
           Share
         </PanelAction>
       )}
-      <PanelAction
-        tone="bare"
-        className="al-panel__action--sign"
+      <PanelCross
         onClick={() => onAsk('delete')}
         disabled={disabled}
         aria-label={`Delete ${saved.name}`}
@@ -313,9 +311,7 @@ function SavedRow({
             people > 0 ? ` The ${peopleCount(people)} it is shared with ${people === 1 ? 'loses' : 'lose'} it too.` : ''
           }`,
         )}
-      >
-        <CloseSign />
-      </PanelAction>
+      />
     </PanelItem>
   )
 }

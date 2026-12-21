@@ -224,6 +224,9 @@ const TAP_INFO = infoText(
   'The presses of one tempo are one undo step. A pause of two seconds starts over.',
 )
 
+const TRIPLET_SAYS = 'Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.'
+const SNAP_SAYS = 'On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.'
+
 /** What the click is, for the info view. */
 export function clickInfo(on: boolean): string {
   return infoText(
@@ -322,7 +325,7 @@ export function GridMenu({ at, grid, onChange, onClose }: GridMenuProps) {
             on={grid.triplet}
             info={{
               title: 'Triplet grid',
-              text: infoText('Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.', keyLine('grid.triplet')),
+              text: infoText(TRIPLET_SAYS, keyLine('grid.triplet')),
             }}
             onPick={() => onChange({ ...grid, triplet: !grid.triplet })}
             testId="grid-triplet"
@@ -333,7 +336,7 @@ export function GridMenu({ at, grid, onChange, onClose }: GridMenuProps) {
             on={grid.snap}
             info={{
               title: 'Snap to grid',
-              text: infoText('On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.', keyLine('grid.snap')),
+              text: infoText(SNAP_SAYS, keyLine('grid.snap')),
             }}
             onPick={() => onChange({ ...grid, snap: !grid.snap })}
             testId="grid-snap"
@@ -465,20 +468,14 @@ export function TimeRows({ time }: { time: PieceTimeControls }) {
             on={time.grid.triplet}
             onClick={() => time.onGridChange({ ...time.grid, triplet: !time.grid.triplet })}
             data-testid="settings-grid-triplet"
-            {...infoProps(
-              'Triplet grid',
-              infoText('Three lines in the room of two: an eighth-note grid becomes eighth-note triplets. A grid of whole bars is left as it is.', keyLine('grid.triplet')),
-            )}
+            {...infoProps('Triplet grid', infoText(TRIPLET_SAYS, keyLine('grid.triplet')))}
           />
           <PanelSwitch
             label="Snap"
             on={time.grid.snap}
             onClick={() => time.onGridChange({ ...time.grid, snap: !time.grid.snap })}
             data-testid="settings-grid-snap"
-            {...infoProps(
-              'Snap to grid',
-              infoText('On, what is painted, dropped, moved or trimmed lands on the grid. Off, the lines stay and nothing lands on them.', keyLine('grid.snap')),
-            )}
+            {...infoProps('Snap to grid', infoText(SNAP_SAYS, keyLine('grid.snap')))}
           />
           <PanelSwitch
             label="Click"

@@ -12,7 +12,7 @@ import type { InfoProps } from '@kieranklaassen/live-mix/react'
 
 import { PlainAction } from '@kieranklaassen/live-mix/react'
 
-import { onlyShuts } from '@/pro/only-shuts'
+import { useShutByPressOutside } from '@/pro/only-shuts'
 
 import { PANEL_EDGE, panelBlock, panelLift } from './settings-menu'
 
@@ -148,17 +148,7 @@ export default function HeaderPanel({
     }
   }, [shown, showing])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      onlyShuts(event)
-      onOpenChange(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, onOpenChange])
+  useShutByPressOutside(open, panelRef, buttonRef, onOpenChange)
 
   // A control of the panel that is held while it works (the open window's switch, while the input is asked
   // for) loses the focus it had: the browser hands it to the page's body, and a key pressed then never passes

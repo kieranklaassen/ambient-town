@@ -5,9 +5,9 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { WINDOW_MOMENTS_MAX, WINDOW_MOMENT_MAX_SEC, WINDOW_STAND_OUT_DB } from '@/audio/window-listen'
 import HeaderPanel from './header-panel'
 import {
-  CloseSign,
   PanelAction,
   PanelActionRow,
+  PanelCross,
   PanelGroup,
   PanelHeading,
   PanelItem,
@@ -207,16 +207,12 @@ export default function OpenWindowCell({
                 >
                   Keep
                 </PanelAction>
-                <PanelAction
-                  tone="bare"
-                  className="al-panel__action--sign"
+                <PanelCross
                   aria-label={`Let the moment of ${clockTime(moment.atMs)} go`}
                   onClick={() => onDrop(moment.id)}
                   data-testid="open-window-drop"
                   {...infoProps('Let the moment go', 'Takes this moment off the list for good. Nothing brings it back.')}
-                >
-                  <CloseSign />
-                </PanelAction>
+                />
               </PanelItem>
             ))}
           </PanelList>

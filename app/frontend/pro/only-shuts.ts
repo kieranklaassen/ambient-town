@@ -6,6 +6,8 @@
 // is picked, or put the playhead somewhere else. On a control it is meant:
 // Play is pressed to play, whatever hangs open.
 
+import { useEffect, type RefObject } from 'react'
+
 /** Written on what a press of the hand paints on. */
 export const FIELD = '[data-painted-on]'
 
@@ -33,4 +35,24 @@ export function onlyShuts(event: PointerEvent): void {
   window.addEventListener('contextmenu', eat, how)
   // A press that ended as no click leaves the next one alone.
   window.addEventListener('pointerdown', () => eaten.abort(), how)
+}
+
+/** Shuts an open panel on a press that is neither in it nor on `cell`, the button it hangs from. */
+export function useShutByPressOutside(
+  open: boolean,
+  panel: RefObject<HTMLElement | null>,
+  cell: RefObject<HTMLElement | null>,
+  onOpenChange: (open: boolean) => void,
+): void {
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (panel.current?.contains(target) || cell.current?.contains(target)) return
+      onlyShuts(event)
+      onOpenChange(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [open, panel, cell, onOpenChange])
 }

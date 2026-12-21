@@ -14,7 +14,7 @@ import {
   type PerformanceMonitor,
   type PerformanceReading,
 } from '@/audio/performance'
-import { onlyShuts } from '@/pro/only-shuts'
+import { useShutByPressOutside } from '@/pro/only-shuts'
 import { PanelHeading, PanelReading, PanelStatus } from './panel-parts'
 import { panelBlock, panelLift, panelPlace, type PanelAnchor } from './settings-menu'
 
@@ -242,17 +242,7 @@ export default function PerformanceMeter({
     return () => window.removeEventListener('resize', place)
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null
-      if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return
-      onlyShuts(event)
-      onOpenChange(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [open, onOpenChange])
+  useShutByPressOutside(open, panelRef, buttonRef, onOpenChange)
 
   // A dropout is over in a moment; the cell keeps its mark long enough to be seen.
   const { dropouts } = reading.audio
