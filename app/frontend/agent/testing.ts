@@ -1051,9 +1051,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
   }
 
-  const noteRouter = new NoteRouter({
-    noteOn: (noteId) => log.push(`note on ${noteId}`),
-    noteOff: (noteId) => log.push(`note off ${noteId}`),
+  // A finger's note has a name of its own: the log has it by the key it was struck at.
+  const fingerKeys = new Map<number, number>()
+  const noteRouter: NoteRouter = new NoteRouter({
+    noteOn: (noteId) => {
+      const key = noteRouter.keyOf(noteId)
+      if (key !== null) fingerKeys.set(noteId, key)
+      log.push(`note on ${key ?? noteId}`)
+    },
+    noteOff: (noteId) => {
+      log.push(`note off ${fingerKeys.get(noteId) ?? noteId}`)
+      fingerKeys.delete(noteId)
+    },
+    noteFinger: (noteId, axis, value) => log.push(`${axis} ${fingerKeys.get(noteId) ?? noteId} ${Math.round(value * 100) / 100}`),
   })
   noteRouter.onLatchedChange(() => {
     page.latched = noteRouter.latched
