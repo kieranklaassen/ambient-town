@@ -243,6 +243,7 @@ import { backUpArrangement } from './arrangement-storage'
 import type { FingerTapAction } from './finger-taps'
 import { HAND_KINDS, Hand, brushSlot, type HandPick, type HandSound } from './focus-hand'
 import { lastOf, scatterHand, scatterLine } from './focus-scatter'
+import { readFocusBar, storeFocusBar } from './focus-bar'
 import FocusStrip, { FocusCell, type HandSlot } from './focus-strip'
 import HistoryControls from './history-controls'
 import { historyLine } from './history-line'
@@ -308,7 +309,7 @@ import SettingsMenu, { type SettingsSection } from './settings-menu'
 import { ladderOf, playOnceRead, soundTrack, trackSound, type MoveOptions } from './perform'
 import PerformDeck, { type CueLook } from './perform-deck'
 import { cueSampleId } from './perform-view'
-import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } from './perform-strip'
+import PerformStrip, { FocusBarTab, type FocusBar } from './perform-strip'
 import { SILENT_READING } from './signal-flow'
 import { type Brush, type SampleInfo } from './timeline'
 import ZoomedTimeline from './zoomed-timeline'
@@ -530,7 +531,10 @@ import { useWatchedFolder } from './use-watched-folder'
 import { EverySignIn } from './every-sign-in'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, browserIsLow, FOLDED_HEAD_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import PlayStrip from './glass/play-strip'
+import { useGlassHands, useGlassPlay } from './glass/use-glass'
+import { useMidiHands } from './use-midi-hands'
+import { barIsNarrow, browserIsLow, FOLDED_HEAD_ROWS, paneVars } from './workstation-layout'
 import '../../pro/look/index.css'
 
 interface LiveProps {
@@ -1060,10 +1064,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [sampleFaults, setSampleFaults] = useState<SampleFaults>(NO_FAULTS)
   // Focus mode: the field alone, with the hand under it. On where the screen is touched, until it is switched by hand.
   const focus = useFocusMode(browserStorage())
-  // Which of its two bars focus mode has under the field: the hand to draw with, or the perform bar.
-  const [focusBar, setFocusBar] = useState<FocusBar>(() =>
-    readStoredSwitch(browserStorage(), FOCUS_PERFORM_STORAGE_KEY) ? 'perform' : 'hand',
-  )
+  // Which of its bars focus mode has under the field: the hand to draw with, the perform bar, or the glass to play on.
+  const [focusBar, setFocusBar] = useState<FocusBar>(() => readFocusBar(browserStorage()))
   // It is where the drawing is done: the page that opens in it opens with the brush.
   const [tool, setTool] = useState<PaintTool>(() => (focus.on ? 'paint' : 'select'))
   // What the pointer is over on the field, for the status bar's hint line. Kept outside the page's state: a pointer that
@@ -1341,6 +1343,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         instrument: () => engineRef.current?.synth.device ?? null,
       }),
   )
+  // The glass is played through the same router, each finger with a voice of its own (docs/fingers.md).
+  const glassHands = useGlassHands(noteRouter, browserStorage())
   const [latch, setLatch] = useState(false)
   // The key itself is the arrangement's: saved with it, and the chords are in it.
   const [scaleOn, setScaleOn] = useState(false)
@@ -2734,18 +2738,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [started, sounds, library, proposed])
 
-  const noteOn = useCallback((noteId: number) => noteRouter.press('keys', noteId, null), [noteRouter])
+  const noteOn = useCallback((noteId: number) => void noteRouter.press('keys', noteId, null), [noteRouter])
   const noteOff = useCallback((noteId: number) => noteRouter.release('keys', noteId), [noteRouter])
-  const midiNoteOn = useCallback(
-    (noteId: number, _frequency: number, gain: number) => noteRouter.press('midi', noteId, gain),
-    [noteRouter],
-  )
-  const midiNoteOff = useCallback(
-    // A key whose keyboard was pulled ends now; no pedal holds it.
-    (noteId: number, gone = false) =>
-      gone ? noteRouter.cut('midi', noteId) : noteRouter.release('midi', noteId),
-    [noteRouter],
-  )
+  const midiHands = useMidiHands(noteRouter)
   // The pedal holds whatever the keys play, on screen and off.
   const midiSustain = useCallback((down: boolean) => noteRouter.pedal('midi', down), [noteRouter])
 
@@ -6431,11 +6426,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (!on) stopSample()
   }
 
-  /** Focus mode's bar: the hand to draw with, or the perform bar. Kept for the next visit. */
+  /** Focus mode's bar: the hand to draw with, the perform bar, or the glass. Kept for the next visit. */
   function changeFocusBar(bar: FocusBar) {
     setFocusBar(bar)
-    storeSwitch(browserStorage(), FOCUS_PERFORM_STORAGE_KEY, bar === 'perform')
-    if (bar === 'perform') stopSample()
+    storeFocusBar(browserStorage(), bar)
+    if (bar !== 'hand') stopSample()
   }
 
   // With Any, the stroke just drawn was one sound of the round: the next stroke is the next.
@@ -6465,6 +6460,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
+  const glassPlay = useGlassPlay({ glass: glassHands, live, instrumentId, scale, locked: scaleOn, latched })
+  const playedInstrument = {
+    instrumentId,
+    loadingId: instrumentLoadingId,
+    onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void changeInstrument(id, undefined, params),
+    pluginCount: pluginState?.plugins.length ?? 0,
+    preview: {
+      playingId: factory.preview.previewingId,
+      renderingId: factory.preview.renderingId,
+      play: factory.previewPreset,
+      stop: factory.preview.stop,
+    },
+  }
   // A note a maker writes is tuned as a key is, at the moment it sounds.
   useEffect(() => {
     if (live) live.keysTuning = () => noteRouter.tuning()
@@ -8629,7 +8637,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           fillsFoot={layout.focus && layout.deviceRows === 0}
           emptyLine={
             layout.focus
-              ? brush
+              ? focusBar === 'play'
+                ? // The glass lies over the middle of an empty field, and is what is said to begin with.
+                  ''
+                : brush
                 ? 'Draw anywhere. Each stroke is a sound of the hand'
                 : 'The hand is empty: Leave, and pick a sample as your brush'
               : undefined
@@ -8655,6 +8666,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 onLeave={() => {
                   // The whole app comes back on what was being played.
                   setStripView('perform')
+                  setFocusMode(false)
+                }}
+                notes={topBarNotes}
+                tab={<FocusBarTab bar={focusBar} onChange={changeFocusBar} />}
+                compact={layout.narrow}
+              />
+            ) : focusBar === 'play' ? (
+              <PlayStrip
+                {...glassPlay}
+                instrument={{ live, ...playedInstrument }}
+                playing={transport === 'playing'}
+                onPlay={() => handleShortcut('transport.spaceStop')}
+                latch={latch}
+                onLatchChange={setLatch}
+                onLeave={() => {
+                  // The whole app comes back on what was being played.
+                  showChain('instrument')
                   setFocusMode(false)
                 }}
                 notes={topBarNotes}
@@ -8701,12 +8729,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onSketchStop={stopSketch}
           sketchHeld={sketchFill.held}
           emptyNote={
-            <StartNote
-              start={start}
-              pressable={brush === null}
-              onAnother={() => arrangement.anotherStart({ plugins: startPlugins })}
-              onPlain={() => arrangement.plainStart()}
-            />
+            layout.focus && focusBar === 'play' ? null : (
+              <StartNote
+                start={start}
+                pressable={brush === null}
+                onAnother={() => arrangement.anotherStart({ plugins: startPlugins })}
+                onPlain={() => arrangement.plainStart()}
+              />
+            )
           }
           visuals={timelineVisuals}
           scheme={scheme}
@@ -9015,13 +9045,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}
-          onMidiNoteOn={midiNoteOn}
+          onMidiNoteOn={midiHands.onNoteOn}
           onNoteOff={noteOff}
-          onMidiNoteOff={midiNoteOff}
+          onMidiNoteOff={midiHands.onNoteOff}
+          onMidiHand={midiHands.onHand}
+          midiFingersFor={midiHands.fingersFor}
           onMidiSustain={midiSustain}
           onMidiKeep={midiKeep}
           onMidiLinkChange={setMidiLink}
           storage={browserStorage()}
+          glass={glassPlay}
           play={{
             latch,
             onLatchChange: setLatch,

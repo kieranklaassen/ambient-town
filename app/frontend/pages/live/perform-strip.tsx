@@ -43,8 +43,8 @@ import { useValue } from './value-store'
 // It is the same bar as the hand (`focus-strip.tsx`): the same rows, two
 // cells of the module tall, the same grounds and gaps.
 
-/** Which of its two bars focus mode shows under the field. */
-export type FocusBar = 'hand' | 'perform'
+/** Which of its bars focus mode shows under the field: `play` is the glass (`glass/play-strip.tsx`). */
+export type FocusBar = 'hand' | 'perform' | 'play'
 /** Kept between visits: `on` is the perform bar. */
 export const FOCUS_PERFORM_STORAGE_KEY = 'ambient-live.focus-perform'
 
@@ -465,7 +465,7 @@ interface FocusBarTabProps {
   onChange: (bar: FocusBar) => void
 }
 
-/** The switch between focus mode's two bars, on the bar's top edge at the right: Draw and Perform. */
+/** The switch between focus mode's bars, on the bar's top edge at the right: Draw, Perform and Play. */
 export function FocusBarTab({ bar, onChange }: FocusBarTabProps) {
   return (
     <div className="al-stage__tab" role="radiogroup" aria-label="Focus mode's bar" data-testid="focus-bar-tab">
@@ -477,6 +477,7 @@ export function FocusBarTab({ bar, onChange }: FocusBarTabProps) {
             'Perform',
             'The perform bar: scenes, the hand as cues, and the dials. A press on a stroke brings its sound in or takes it out, and nothing is drawn.',
           ],
+          ['play', 'Play', 'The glass: keys across the whole width, over the foot of the field, that every finger bends, presses and slides by itself.'],
         ] as const
       ).map(([id, label, text]) => (
         <button
@@ -487,7 +488,7 @@ export function FocusBarTab({ bar, onChange }: FocusBarTabProps) {
           onClick={() => onChange(id)}
           className={`al-cell ${bar === id ? 'al-cell--on' : ''}`}
           data-testid={`focus-bar-${id}`}
-          {...infoProps(label, infoText(text, keyLine('view.perform')))}
+          {...infoProps(label, infoText(text, id !== 'play' && keyLine('view.perform')))}
         >
           {label}
         </button>

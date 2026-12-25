@@ -740,23 +740,23 @@ describe('the perform bar on a narrow screen', () => {
   })
 })
 
-describe('the tab between the two bars of focus mode', () => {
+describe('the tab between the three bars of focus mode', () => {
   function tab(bar: FocusBar) {
     const onChange = vi.fn<(bar: FocusBar) => void>()
     const view = render(<FocusBarTab bar={bar} onChange={onChange} />)
     return { ...view, onChange }
   }
 
-  it('is a choice of two, Draw and Perform, and marks the bar that shows', () => {
+  it('is a choice of three, Draw, Perform and Play, and marks the bar that shows', () => {
     const { onChange, rerender } = tab('hand')
     const radios = within(screen.getByRole('radiogroup', { name: 'Focus mode\'s bar' })).getAllByRole('radio')
-    expect(radios).toEqual([screen.getByTestId('focus-bar-hand'), screen.getByTestId('focus-bar-perform')])
-    expect(radios.map((radio) => radio.textContent)).toEqual(['Draw', 'Perform'])
-    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    expect(radios).toEqual(['hand', 'perform', 'play'].map((id) => screen.getByTestId(`focus-bar-${id}`)))
+    expect(radios.map((radio) => radio.textContent)).toEqual(['Draw', 'Perform', 'Play'])
+    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false'])
     expect(radios[0].className).toContain('al-cell--on')
     expect(undescribedControls(document.body)).toEqual([])
     rerender(<FocusBarTab bar="perform" onChange={onChange} />)
-    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true'])
+    expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
     expect(radios[1].className).toContain('al-cell--on')
     expect(radios[0].className).not.toContain('al-cell--on')
   })
@@ -767,6 +767,8 @@ describe('the tab between the two bars of focus mode', () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith('perform')
     fireEvent.click(screen.getByTestId('focus-bar-hand'))
     expect(onChange).toHaveBeenLastCalledWith('hand')
+    fireEvent.click(screen.getByTestId('focus-bar-play'))
+    expect(onChange).toHaveBeenLastCalledWith('play')
   })
 
   it('says what each bar is for, and the key that goes between them', () => {

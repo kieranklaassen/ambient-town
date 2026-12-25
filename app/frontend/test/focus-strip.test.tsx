@@ -591,7 +591,7 @@ describe('the tab to the other bar of focus mode', () => {
     // The hand is still one choice of six: the tab is a choice of its own.
     const choices = (name: string) => screen.getByRole('radiogroup', { name }).querySelectorAll('[role=radio]')
     expect(choices('The hand')).toHaveLength(6)
-    expect(choices('Focus mode\'s bar')).toHaveLength(2)
+    expect(choices('Focus mode\'s bar')).toHaveLength(3)
   })
 
   it('adds nothing to a bar that is handed none', () => {

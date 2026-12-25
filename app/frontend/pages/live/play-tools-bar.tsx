@@ -1,6 +1,6 @@
 import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { Dropdown, Group, infoProps, infoText, Pill, PlainAction, Row, Tick } from '@kieranklaassen/live-mix/react'
-
+import type { ReactNode } from 'react'
 
 import { EQUAL_TUNING, NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
@@ -79,6 +79,8 @@ export interface PlayedFrom {
   /** The sheet is open. */
   open: boolean
   onSetUp: () => void
+  /** The switch of the glass in this chain. */
+  glass?: ReactNode
 }
 
 const GEAR = (
@@ -265,6 +267,7 @@ export default function PlayToolsBar({
                 Voice
               </Tick>
             )}
+            {from.glass}
             <PlainAction
               icon={GEAR}
               onClick={from.onSetUp}

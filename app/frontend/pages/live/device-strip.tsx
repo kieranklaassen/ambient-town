@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
 import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
@@ -26,6 +26,9 @@ import MixView, { MixActs, soundsOf, soundsText, type MixChannel, type MixProps 
 import { PeakWatch } from './peak-holds'
 import NotesBlock, { type NoteMakerTools } from './notes-block'
 import { PanelAction, PanelStands, PanelStatus } from './panel-parts'
+import GlassBlock from './glass/glass-block'
+import { GlassToggle } from './glass/glass-toggle'
+import type { GlassPlay } from './glass/use-glass'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
@@ -151,6 +154,9 @@ interface DeviceStripProps {
   onNoteOff: (noteId: number) => void
   /** `gone`: the key's keyboard went away with the key down. */
   onMidiNoteOff: (noteId: number, gone?: boolean) => void
+  /** A keyboard's wheel or pressure on a key that is down, and the way in for a controller of fingers. */
+  onMidiHand?: ComponentProps<typeof MidiControls>['onHand']
+  midiFingersFor?: ComponentProps<typeof MidiControls>['fingersFor']
   /** A MIDI keyboard's sustain pedal went down or came up. */
   onMidiSustain?: (down: boolean) => void
   /** The middle or the left pedal of a MIDI keyboard was pressed: Keep. */
@@ -161,6 +167,8 @@ interface DeviceStripProps {
   storage?: StorageLike | null
   /** Latch and scale lock: the Play block, between the keys and MIDI and the chords. */
   play: PlayTools
+  /** The glass, to stand in the Keys chain; left out, it is offered nowhere here. */
+  glass?: GlassPlay
   /** Generated chords, a note source in front of the instrument. */
   chords: ChordTools
   /** The note maker between the chords and the instrument; left out, the chain has no Notes block. */
@@ -405,11 +413,14 @@ export default function DeviceStrip({
   onMidiNoteOn,
   onNoteOff,
   onMidiNoteOff,
+  onMidiHand,
+  midiFingersFor,
   onMidiSustain,
   onMidiKeep,
   onMidiLinkChange,
   storage = null,
   play,
+  glass,
   chords,
   notes,
   surface,
@@ -775,9 +786,11 @@ export default function DeviceStrip({
                       push: push ? push.status.midi === 'on' : undefined,
                       open: inputsOpen,
                       onSetUp: () => setInputsOpen(true),
+                      glass: glass && <GlassToggle prefs={glass.prefs} testId="played-from-glass" />,
                     }}
                   />
                 </DeviceFrame>
+                {glass && <GlassBlock {...glass} />}
                 <ChordsPanel enabled={playable} {...chords} />
                 {notes && <NotesBlock {...notes} instruments={noteInstruments} />}
                 <InstrumentRack
@@ -934,6 +947,7 @@ export default function DeviceStrip({
                 shown={play.shown}
               />
             </div>
+            {glass && <GlassToggle prefs={glass.prefs} testId="inputs-glass" />}
             {!play.computerKeys && <PanelStatus>The cell left of Key Map lets the letters play.</PanelStatus>}
           </SheetPart>
           <SheetPart
@@ -951,6 +965,8 @@ export default function DeviceStrip({
               surface={surface}
               onNoteOn={onMidiNoteOn}
               onNoteOff={onMidiNoteOff}
+              onHand={onMidiHand}
+              fingersFor={midiFingersFor}
               onSustain={onMidiSustain}
               onKeep={onMidiKeep}
               storage={storage}

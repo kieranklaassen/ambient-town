@@ -1,0 +1,328 @@
+/*
+  The glass (`pages/live/glass/`): keys that are played with fingers, on one
+  canvas. Dark glass over what lies behind it, or pale glass in a light theme;
+  what lights it is drawn on the canvas (`glass-paint.ts`), and the two colours
+  it reads are said here: the ink it writes in, and the light of an instrument
+  that has no plate.
+*/
+.al-glass {
+  position: relative;
+  min-block-size: 0;
+  overflow: hidden;
+  cursor: pointer;
+  background: var(--al-glass-ground, color-mix(in srgb, var(--lm-bg), black 22%));
+  color: var(--lm-text);
+  font-family: var(--font-ui);
+}
+
+.al-glass,
+.al-glass__keys {
+  /* Every touch is a note: none scrolls, zooms, selects, or brings a menu up. */
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.al-glass__keys {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  color: var(--al-ch-keys, var(--lm-note));
+  pointer-events: none;
+}
+
+/* Pale glass: a shade under the paper, so that light on it is still light. */
+[data-pro-scheme='own-light'] .al-glass {
+  --al-glass-ground: color-mix(in srgb, var(--lm-bg), var(--lm-text) 7%);
+}
+
+[data-pro-scheme='own-light'] .al-glassbar__glass .al-glass {
+  --al-glass-ground: color-mix(in srgb, color-mix(in srgb, var(--lm-bg), var(--lm-text) 9%) 82%, transparent);
+}
+
+/* Over the field a light near the upper edge goes on past it, faintly. */
+.al-glass--spill {
+  overflow: visible;
+}
+
+.al-glass__keys--spill {
+  inset-block: -72px auto;
+  block-size: calc(100% + 72px);
+}
+
+/* ---- Focus mode: the glass over the foot of the field ---- */
+
+.al-glassbar__over {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.al-glassbar__edge {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.al-glassbar__glass {
+  /* The field is seen through it: its strokes and its playhead go on under the keys. */
+  --al-glass-ground: color-mix(in srgb, color-mix(in srgb, var(--lm-bg), black 30%) 80%, transparent);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  block-size: clamp(190px, 46dvh, 480px);
+  max-block-size: calc(100dvh - 150px);
+  pointer-events: auto;
+}
+
+.al-glassbar__glass > .al-glass {
+  flex: 1;
+}
+
+/* The upper edge of the glass: a line that catches the light, and is taken hold of. */
+.al-glassbar__handle {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  block-size: 1px;
+  background: color-mix(in srgb, var(--lm-text) 34%, transparent);
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.al-glassbar__handle::before {
+  position: absolute;
+  inset: -9px 0 -5px;
+  content: '';
+}
+
+.al-glassbar__handle::after {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-start: calc(50% - 18px);
+  inline-size: 36px;
+  block-size: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--lm-text) 55%, var(--lm-panel));
+  content: '';
+}
+
+.al-glassbar__handle:is(:hover, :focus-visible)::after {
+  background: var(--lm-accent);
+}
+
+.al-glassbar__handle:focus-visible {
+  outline: none;
+}
+
+/* ---- The bar under it ---- */
+
+.al-glassbar__what {
+  flex: 1 1 380px;
+}
+
+.al-glassbar__how {
+  flex: 0 1 auto;
+}
+
+.al-glassbar__set {
+  display: flex;
+  flex: none;
+}
+
+.al-glassbar__set + .al-glassbar__set,
+.al-glassbar__how > .al-hand__gap {
+  margin-inline-start: 4px;
+}
+
+.al-glassbar .al-glassbar__word {
+  flex: 0 0 auto;
+  min-inline-size: 52px;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+
+.al-glassbar__step {
+  flex: 0 0 40px;
+  padding: 0;
+  font-size: 16px;
+}
+
+.al-glassbar__value {
+  display: flex;
+  flex: 0 0 48px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--lm-panel);
+  line-height: 1;
+}
+
+.al-glassbar__value > small {
+  color: var(--lm-muted);
+  font-size: 10px;
+}
+
+.al-glassbar__value > output {
+  color: var(--lm-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* What is switched on or chosen keeps the bar's own sign for it. */
+.al-glassbar [aria-pressed='true'].al-cell--on,
+.al-glassbar [role='radio'].al-cell--on {
+  color: var(--lm-text);
+}
+
+/* The Instrument block of the Keys chain, laid along the bar: its two names side by side and the arrows after them. */
+.al-glassbar .al-inst {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  inline-size: auto;
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+}
+
+.al-glassbar .al-inst__head {
+  display: none;
+}
+
+.al-glassbar .al-inst__names {
+  flex: 1 1 0;
+  flex-direction: row;
+  min-inline-size: 0;
+}
+
+.al-glassbar .al-inst__name {
+  flex: 1 1 0;
+  padding-inline: 12px 8px;
+  border-inline-end: 1px solid var(--lm-bar);
+  background: var(--lm-panel);
+  font-size: 13px;
+}
+
+.al-glassbar .al-inst__name + .al-inst__name {
+  color: var(--lm-muted);
+  font-size: 12px;
+}
+
+.al-glassbar .al-inst__steps {
+  gap: 0;
+}
+
+.al-glassbar .al-inst__steps > span {
+  display: none;
+}
+
+.al-glassbar .al-inst__arrow {
+  inline-size: 36px;
+  block-size: 100%;
+  border-inline-end: 1px solid var(--lm-bar);
+  background: var(--lm-panel);
+}
+
+.al-glassbar :is(.al-inst__name, .al-inst__arrow):hover:not(:disabled) {
+  background: var(--lm-raised);
+}
+
+@container hand (width < 1000px) {
+  .al-glassbar__what,
+  .al-glassbar__how {
+    flex: 1 1 100%;
+  }
+
+  .al-glassbar__how > .al-glassbar__set {
+    flex: 1 1 auto;
+  }
+
+  .al-glassbar .al-glassbar__how .al-glassbar__word,
+  .al-glassbar__value {
+    flex-grow: 1;
+  }
+}
+
+/* ---- The Keys chain: the glass as a block ---- */
+
+/* Voice and Glass on one line, and the way to the sheet under them where the three do not fit. */
+.al-play__from > .al-play__ticks {
+  flex-wrap: wrap;
+}
+
+.al-glassblock {
+  inline-size: min(620px, 100cqi, 92vw);
+}
+
+.al-glassblock__in {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-block-size: 0;
+  block-size: 100%;
+}
+
+.al-glassblock .al-glass {
+  flex: 1;
+  border-radius: 3px;
+}
+
+.al-glassblock__how {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-glassblock__how .al-cell {
+  block-size: 28px;
+}
+
+.al-glassblock__how .al-glassbar__word {
+  flex: 1 0 auto;
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+
+.al-glassblock__how .al-glassbar__set:not(.al-glassbar__steps) {
+  flex: 1 0 auto;
+}
+
+.al-glassblock__how .al-glassbar__step {
+  flex-basis: 28px;
+}
+
+.al-glassblock__how .al-glassbar__value {
+  flex-basis: 44px;
+}
+
+.al-glassblock__quiet {
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .al-glassblock__how .al-cell {
+    block-size: 40px;
+  }
+
+  .al-glassblock__how .al-glassbar__step {
+    flex-basis: 40px;
+  }
+}

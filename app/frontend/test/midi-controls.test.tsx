@@ -98,6 +98,13 @@ function block(
       surface={surface}
       onNoteOn={(note, _frequency, gain) => played.push(`on ${note} ${gain.toFixed(2)}`)}
       onNoteOff={(note, gone) => played.push(gone ? `cut ${note}` : `off ${note}`)}
+      onHand={(note, axis, value) => played.push(`${axis} ${note} ${value.toFixed(2)}`)}
+      fingersFor={(source) => ({
+        play: (events) => {
+          for (const event of events) if (event.type !== 'move') played.push(event.type === 'down' ? `${source} finger on ${event.note}` : `${source} finger up`)
+        },
+        cut: () => played.push(`${source} let go`),
+      })}
       onSustain={(down) => played.push(down ? 'pedal down' : 'pedal up')}
       onKeep={() => played.push('keep')}
       storage={options.storage}
@@ -121,6 +128,48 @@ const pick = (value: string) =>
 const send = (from: FakePort, ...bytes: number[]) => act(() => from.onmidimessage?.({ data: new Uint8Array(bytes) }))
 /** Lets what a mount started (the permission check, the connection) run to its end. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
+describe('the hands on a MIDI port', () => {
+  it('bend what a keyboard holds with its wheel, and a key struck under a held wheel starts bent', async () => {
+    const keys = port('1', 'Keys')
+    midi([keys])
+    render(block())
+    await connect()
+    send(keys, 0x90, 60, 127)
+    send(keys, 0xe0, 127, 127)
+    send(keys, 0x90, 64, 127)
+    expect(played.filter((line) => line.startsWith('on'))).toEqual(['on 60 0.80', 'on 64 0.80'])
+    expect(played).toContain('bend 60 2.00')
+    expect(played[played.length - 1]).toBe('bend 64 2.00')
+  })
+
+  it('leave a wheel that is mapped to a control to it', async () => {
+    const keys = port('1', 'Keys')
+    midi([keys])
+    const surface = createLiveControlSurface(() => null, { storage: null })
+    surface.map({ source: { kind: 'pitchbend', channel: 1 }, target: { kind: 'action', id: 'freeze.hold' } })
+    render(block({ surface }))
+    await connect()
+    send(keys, 0x90, 60, 127)
+    send(keys, 0xe0, 127, 127)
+    expect(played.some((line) => line.startsWith('bend'))).toBe(false)
+  })
+
+  it('play finger by finger from a controller with a channel for each, and let go when it is pulled', async () => {
+    const fingers = port('7', 'Fingers')
+    const { unplug } = midi([fingers])
+    render(block())
+    await connect()
+    // The message by which it says its fingers have fifteen channels.
+    for (const [controller, value] of [[101, 0], [100, 6], [6, 15]]) send(fingers, 0xb0, controller, value)
+    send(fingers, 0x91, 60, 127)
+    send(fingers, 0x92, 60, 127)
+    send(fingers, 0x81, 60, 0)
+    expect(played).toEqual(['midi:7 finger on 60', 'midi:7 finger on 60', 'midi:7 finger up'])
+    unplug(fingers)
+    expect(played[played.length - 1]).toBe('midi:7 let go')
+  })
+})
 
 describe('a MIDI keyboard', () => {
   it('plays as soon as MIDI is connected, with every keyboard listened to', async () => {
