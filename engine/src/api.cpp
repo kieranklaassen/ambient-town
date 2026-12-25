@@ -45,6 +45,10 @@ void device_note_on(int note_id, float frequency, float gain) {
 
 void device_note_off(int note_id) { g_engine.note_off(note_id); }
 
+void device_note_finger(int note_id, int axis, float value) {
+  g_engine.note_finger(note_id, axis, value);
+}
+
 // --- instrument extras (app-local processor messages) -----------------------
 
 float* instrument_sample_buffer(void) { return g_engine.sample_data(); }

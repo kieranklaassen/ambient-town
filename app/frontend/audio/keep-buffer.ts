@@ -20,8 +20,9 @@
 //
 // Boundary rule (plan KTD-8 / R16): no Inertia, pages, or server state here.
 
-import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
+import type { FingerAxis, NoteFingers, PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
+import { FingerLines, cutFingers } from './finger-notes'
 import {
   KEEP_CROSS_SEC,
   KEEP_SECTION_GAP_SEC,
@@ -100,6 +101,8 @@ export interface KeptNote {
   durationSec: number
   /** 0..1. */
   gain: number
+  /** What the finger on it did, timed from its start (docs/fingers.md); left out for one that was only struck. */
+  fingers?: NoteFingers
 }
 
 /** One stroke's worth of a kept section. */
@@ -180,6 +183,8 @@ interface HeardNote {
   fromFrame: number
   /** One past its last frame; null while the key is down. */
   toFrame: number | null
+  /** Made with the first move of a finger on it. */
+  lines?: FingerLines
 }
 
 interface Keeping {
@@ -323,6 +328,18 @@ export class KeepBuffer {
       keeping.cutBy = 'note'
     }
     keeping.heard?.()
+  }
+
+  /** A finger bent, pressed or slid a note that sounds: it is remembered with it. */
+  noteFinger(id: number, axis: FingerAxis, value: number): void {
+    for (let index = this.notes.length - 1; index >= 0; index -= 1) {
+      const note = this.notes[index]!
+      if (note.id !== id) continue
+      if (note.toFrame !== null) return
+      note.lines ??= new FingerLines()
+      note.lines.add(axis, value, (this.frameNow() - note.fromFrame) / this.sampleRate)
+      return
+    }
   }
 
   /** The key of a note came up. */
@@ -751,11 +768,13 @@ export class KeepBuffer {
       const begin = Math.max(from, note.fromFrame)
       const end = Math.min(to, note.toFrame ?? now)
       if (end <= begin) continue
+      const fingers = cutFingers(note.lines?.get(), (begin - note.fromFrame) / this.sampleRate, (end - note.fromFrame) / this.sampleRate)
       inside.push({
         pitch: note.pitch,
         gain: note.gain,
         startSec: (begin - from) / this.sampleRate,
         durationSec: (end - begin) / this.sampleRate,
+        ...(fingers ? { fingers } : {}),
       })
     }
     return inside

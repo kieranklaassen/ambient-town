@@ -24,6 +24,8 @@ class Engine {
 
   void note_on(int note_id, float frequency, float gain);
   void note_off(int note_id);
+  // Moves a note that sounds: axis 0 bends it (semitones), 1 presses, 2 slides.
+  void note_finger(int note_id, int axis, float value);
   void set_param(Param param, float value);
 
   float* sample_data() { return sample_.data(); }

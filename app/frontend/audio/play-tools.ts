@@ -5,8 +5,10 @@
 // the chord player's notes go through it too, so everything that sounds on the
 // instrument is counted in one place.
 
+import type { FingerAxis } from '@kieranklaassen/live-mix'
 import { type KeyTuning, type KeyTuningId, isKitInstrument, tuneKey } from '@kieranklaassen/live-mix/dsp'
 
+import { FingerVoices, type Hand, tunedBend } from './finger-voices'
 import { midiToFrequency } from './midi'
 
 export const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'] as const
@@ -104,6 +106,8 @@ export const TUNED_NOTE_BASE = 1000
 export interface NoteSink {
   noteOn(noteId: number, frequency: number, gain: number | null, share: number): void
   noteOff(noteId: number): void
+  /** A finger bends, presses or slides a note that sounds (docs/fingers.md). The bend is in the piece's tuning by now. */
+  noteFinger?(noteId: number, axis: FingerAxis, value: number): void
   /**
    * What plays the notes now, where the sink can say; null while nothing
    * does. An instrument can be swapped a moment before the router is told
@@ -116,6 +120,8 @@ export interface NoteSink {
 export interface LatchedNote {
   note: number
   gain: number | null
+  /** How the finger lay on it when it lifted, where one did. */
+  hand?: Hand
 }
 
 /** What an instrument that left was holding and the next has yet to be given: latched notes, and the app's own (by `startedKey`). */
@@ -149,6 +155,8 @@ export class NoteRouter {
   private readonly started = new Map<string, { note: number; share: number }>()
   /** The pitch of each of the app's own notes that is not its id: a note between two keys. */
   private readonly tuned = new Map<number, number>()
+  /** What the fingers do to the notes, and which key each finger's own voice was struck at. */
+  private readonly fingers = new FingerVoices()
   /**
    * The pitch each key last started at, and the tuning and root it was tuned in: a key struck
    * again at a change of chord keeps it, while the piece is still in that tuning on that root.
@@ -219,7 +227,10 @@ export class NoteRouter {
   /** The latched notes with the gain each was played at (null: the instrument's key level), lowest first. */
   get latchedNotes(): readonly LatchedNote[] {
     return [...this.latchedGains]
-      .map(([note, gain]) => ({ note, gain }))
+      .map(([note, gain]) => {
+        const hand = this.fingers.handOf(note)
+        return { note, gain, ...(hand ? { hand } : {}) }
+      })
       .sort((a, b) => a.note - b.note)
   }
 
@@ -231,21 +242,55 @@ export class NoteRouter {
     }
   }
 
-  press(source: string, note: number, gain: number | null): void {
-    this.change(() => this.pressed(source, note, gain))
+  /**
+   * A key goes down. Answers the note that sounds for it, which `finger` then moves; null where the
+   * press let a latched note go. With `voice` (`FINGER_NOTE_BASE` and up) the press has a voice of its
+   * own, so a finger bends its note and no other of the same key; a latched note is its key's all the same.
+   */
+  press(source: string, note: number, gain: number | null, voice?: number, share = 1): number | null {
+    let sounds: number | null = null
+    this.change(() => {
+      sounds = this.pressed(source, note, gain, voice, share)
+    })
+    return sounds
   }
 
-  private pressed(source: string, note: number, gain: number | null): void {
+  /** Moves a note that sounds, by the name `press` answered. Nothing where it has ended. */
+  finger(note: number, axis: FingerAxis, value: number): void {
+    this.change(() => {
+      if (!this.holders.has(note)) return
+      this.fingers.moved(note, axis, value)
+      this.lay(note, axis, value)
+    })
+  }
+
+  /** The key a finger's own voice was struck at; null for any other note. */
+  keyOf(note: number): number | null {
+    return this.fingers.keyOf(note)
+  }
+
+  private lay(note: number, axis: FingerAxis, value: number): void {
+    const key = this.fingers.keyOf(note) ?? note
+    this.sink.noteFinger?.(note, axis, axis === 'bend' ? tunedBend(key, value, this.tuning()) : value)
+  }
+
+  private pressed(source: string, note: number, gain: number | null, voice?: number, share = 1): number | null {
     const sounding = snapToScale(note, this.lockValue)
     const key = `${source}:${note}`
     const stack = this.presses.get(key) ?? []
     this.presses.set(key, stack)
     if (!this.latchValue) {
-      stack.push(sounding)
+      const own = voice ?? sounding
+      stack.push(own)
       // A key struck again under the pedal sounds again, as on a piano.
       this.releaseSustained(sounding)
-      this.hold(sounding, gain)
-      return
+      for (const finger of this.fingers.on(sounding)) this.releaseSustained(finger)
+      if (voice !== undefined) {
+        this.fingers.begin(voice, sounding)
+        this.tuned.set(voice, this.pitchOf(sounding))
+      }
+      this.hold(own, gain, share)
+      return own
     }
     // With the latch on a press toggles its note and the release does nothing.
     // The key's own pitch comes first: a note latched before the scale moved
@@ -254,12 +299,14 @@ export class NoteRouter {
     const held = this.latchedGains.has(note) ? note : sounding
     if (this.latchedGains.has(held)) {
       this.latchedGains.delete(held)
-      if (!this.owed?.latched.delete(held)) this.drop(held)
+      if (this.owed?.latched.delete(held)) this.ended(held)
+      else this.drop(held)
     } else {
       this.latchedGains.set(sounding, gain)
-      this.hold(sounding, gain)
+      this.hold(sounding, gain, share)
     }
     this.notify()
+    return this.latchedGains.has(sounding) ? sounding : null
   }
 
   release(source: string, note: number): void {
@@ -313,7 +360,10 @@ export class NoteRouter {
     this.change(() => {
       const notes = [...this.latchedGains.keys()]
       this.latchedGains.clear()
-      for (const note of notes) if (!this.owed?.latched.delete(note)) this.drop(note)
+      for (const note of notes) {
+        if (this.owed?.latched.delete(note)) this.ended(note)
+        else this.drop(note)
+      }
     })
     this.notify()
   }
@@ -373,7 +423,9 @@ export class NoteRouter {
     if (!owed) return
     for (const note of owed.latched) {
       const gain = this.latchedGains.get(note)
-      if (gain !== undefined) this.hold(note, gain)
+      if (gain === undefined) continue
+      this.hold(note, gain)
+      for (const [axis, value] of Object.entries(this.fingers.handOf(note) ?? {})) this.lay(note, axis as FingerAxis, value)
     }
     for (const key of owed.started) {
       const begun = this.started.get(key)
@@ -400,6 +452,8 @@ export class NoteRouter {
   /** Forgets what the instrument that left was holding, and notes what the next is owed. */
   private forget(): void {
     this.presses.clear()
+    // A latched note keeps how its finger lay: the next instrument is told it with the note.
+    for (const note of this.holders.keys()) if (!this.latchedGains.has(note)) this.ended(note)
     this.holders.clear()
     this.sustained.clear()
     this.owed = { latched: new Set(this.latchedGains.keys()), started: new Set(this.started.keys()) }
@@ -434,10 +488,16 @@ export class NoteRouter {
     if (current === 0) return
     if (current === 1) {
       this.holders.delete(note)
+      this.ended(note)
       this.sink.noteOff(note)
       return
     }
     this.holders.set(note, current - 1)
+  }
+
+  /** Nothing is known of a finger once its note has ended. */
+  private ended(note: number): void {
+    if (this.fingers.end(note)) this.tuned.delete(note)
   }
 
   private notify(): void {

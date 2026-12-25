@@ -241,6 +241,30 @@ describe('KeepBuffer', () => {
     expect(ghost!.notes[0]!.durationSec).toBeCloseTo(1, 6)
   })
 
+  it('keeps what a finger did on a note with it, on the field and in what is kept', async () => {
+    const { buffer, advance, sound, ghosts } = rig()
+    advance(1)
+    sound(1, 3)
+    buffer.noteOn(7, 60, 0.5)
+    advance(1)
+    buffer.noteFinger(7, 'bend', 0)
+    advance(0.5)
+    buffer.noteFinger(7, 'bend', 2)
+    // No finger lies on this one, and none moves a note that has ended.
+    buffer.noteFinger(8, 'bend', 1)
+    advance(0.5)
+    buffer.noteOff(7)
+    buffer.noteFinger(7, 'bend', 5)
+    advance(1)
+    const bent = { bend: [[1, 0], [1.495, 0], [1.5, 2]] }
+    expect(ghosts()[0]!.notes[0]!.fingers).toEqual(bent)
+    const kept = await only(buffer)
+    expect(kept!.notes).toEqual([expect.objectContaining({ pitch: 60, fingers: bent })])
+    // One that was only struck says nothing of a finger.
+    buffer.noteOn(9, 62, 0.5)
+    expect(JSON.stringify(ghosts())).not.toContain('press')
+  })
+
   it('shows a note while its key is still down, up to now', () => {
     const { buffer, advance, sound, ghosts } = rig()
     sound(1, 3)

@@ -96,6 +96,7 @@ import {
   type Device,
   type DeviceRegistry,
   type Engine,
+  type FingerAxis,
   type EngineOptions,
   type GroupTrack,
   type InstrumentTrack,
@@ -127,6 +128,7 @@ import {
   isKitInstrument,
   registerStockWasmDevices,
   type KeyTuning,
+  WasmDevice,
   type WasmDeviceOptions,
   type ZoneMap,
   type ZonePlan,
@@ -838,6 +840,7 @@ export class LiveEngine {
     out: {
       noteOn: (noteId, frequency, gain, part) => this.instrumentNoteOn(noteId, frequency, gain, part),
       noteOff: (noteId, part) => this.instrumentNoteOff(noteId, part),
+      noteFinger: (noteId, axis, value) => this.instrumentNoteFinger(noteId, axis, value),
     },
   })
   // The instruments of the maker's voices that have one of their own, and the strip they play into.
@@ -847,6 +850,8 @@ export class LiveEngine {
   private makerPartsAsked = '{}'
   private makerPartsSettled: Promise<void> = Promise.resolve()
   private readonly makerTails = new Set<{ device: NoteDevice; timer: ReturnType<typeof setTimeout> }>()
+  /** The instrument that was last asked whether it hears fingers, and what it said. */
+  private fingersOf: { device: Device | null; hears: boolean } = { device: null, hears: false }
   /** The instrument the keys were on when they were last followed: another one has let go of what it held. */
   private makerInstrument: NoteDevice | null = null
 
@@ -1354,10 +1359,19 @@ export class LiveEngine {
     this.engine.transport.setRate(Math.min(MAX_SPEED, Math.max(MIN_SPEED, rate)))
   }
 
-  /** A key of the keys: into the piece's note maker where it has one, and else straight to the instrument. */
-  noteOn(noteId: number, frequency: number, gain = 0.5): void {
+  /**
+   * A key of the keys: into the piece's note maker where it has one, and else straight to the instrument.
+   * `key` is which key it is where the id does not say it: a finger's own voice (`finger-voices.ts`).
+   */
+  noteOn(noteId: number, frequency: number, gain = 0.5, key?: number): void {
     this.followInstrument()
-    this.keysMaker.noteOn(noteId, frequency, gain)
+    this.keysMaker.noteOn(noteId, frequency, gain, key)
+  }
+
+  /** A finger bends, presses or slides one note of the keys. Nothing where a note maker plays, or the instrument has no fingers. */
+  noteFinger(noteId: number, axis: FingerAxis, value: number): void {
+    this.followInstrument()
+    this.keysMaker.noteFinger(noteId, axis, value)
   }
 
   noteOff(noteId: number): void {
@@ -1379,6 +1393,29 @@ export class LiveEngine {
     const own = part === undefined ? undefined : this.makerParts.get(part)
     if (own) own.device.noteOn(noteId, frequency, gain)
     else this.synth.noteOn(noteId, frequency, gain)
+  }
+
+  /** Whether a finger on a key bends, presses and slides its note now: the instrument hears fingers, and no note maker writes the notes. */
+  get fingers(): boolean {
+    return !this.makerPlays && this.instrumentFingers
+  }
+
+  /** Whether what the keys are on hears fingers. A stock instrument takes the call whether it does or not, so its descriptor is asked. */
+  private get instrumentFingers(): boolean {
+    const { device } = this.synth
+    if (device !== this.fingersOf.device) {
+      const hears = device instanceof WasmDevice ? this.engine.devices.get(device.id)?.fingers === true : device.noteFinger !== undefined
+      this.fingersOf = { device, hears }
+    }
+    return this.fingersOf.hears
+  }
+
+  /** A finger on a note, past the note maker as `instrumentNoteOn` is. */
+  instrumentNoteFinger(noteId: number, axis: FingerAxis, value: number): void {
+    // An instrument that does not hear the finger did not bend: what is kept is what sounded.
+    if (!this.instrumentFingers) return
+    if (this.keepChannel === 'keys') this.keepBufferValue?.noteFinger(noteId, axis, value)
+    this.synth.noteFinger(noteId, axis, value)
   }
 
   instrumentNoteOff(noteId: number, part?: string): void {

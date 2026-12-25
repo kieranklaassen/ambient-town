@@ -1300,13 +1300,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const keysDown = useRef(new Map<number, number>())
   // The visuals see a note played on the keys (`use-visuals.ts`, made further down).
   const visualNote = useRef<(gain: number) => void>(() => {})
-  const [noteRouter] = useState(
+  const [noteRouter] = useState<NoteRouter>(
     () =>
       new NoteRouter({
         noteOn: (noteId, frequency, gain, share) => {
-          // A key is the key it is, wherever its tuning puts it; a sung note is the key nearest where it was sung.
+          // A key is the key it is, wherever its tuning puts it, and so is a finger's own voice; a sung note is the key nearest where it was sung.
           const exact = hzToMidi(frequency)
-          const played = noteId < TUNED_NOTE_BASE ? noteId : Math.round(exact)
+          const key = noteId < TUNED_NOTE_BASE ? noteId : noteRouter.keyOf(noteId)
+          const played = key ?? Math.round(exact)
           if (grainKey.current?.(played, exact)) {
             grainKeysDown.current.add(noteId)
             return
@@ -1318,7 +1319,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // A sung note has a name no key has: there it is the key nearest to where it was sung.
           if (remotePresses.noteOn(noteId >= TUNED_NOTE_BASE ? played : noteId, gain)) return
           const engine = engineRef.current
-          engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share)
+          engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share, key ?? undefined)
+        },
+        noteFinger: (noteId, axis, value) => {
+          // A key that sets the pitch of the grains is no note, and a bend on one is none.
+          if (grainKeysDown.current.has(noteId)) return
+          engineRef.current?.noteFinger(noteId, axis, value)
         },
         noteOff: (noteId) => {
           // A key that set the pitch of the grains played nothing: there is nothing to let go.

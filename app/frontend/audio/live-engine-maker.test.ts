@@ -112,6 +112,38 @@ describe('the keys through a note maker', () => {
     expect(log.splice(0)).toEqual([`pad on ${hz(65)} 0.50`])
   })
 
+  it('passes a finger on to an instrument that hears it, and to none while a maker writes the notes', async () => {
+    const { ctx, live } = await build()
+    // The app's own sine hears fingers, and its descriptor says so.
+    expect(live.fingers).toBe(true)
+    const log: string[] = []
+    register(live, ctx, 'pad', log)
+    await live.setInstrument('pad')
+    expect(live.fingers).toBe(false)
+    play(live, 65)
+    live.noteFinger(65, 'bend', 1)
+    expect(log.splice(0)).toEqual([`pad on ${hz(65)} 0.50`])
+
+    const heard: string[] = []
+    register(live, ctx, 'bender', log)
+    await live.setInstrument('bender')
+    ;(live.synth.device as unknown as { noteFinger: unknown }).noteFinger = (id: number, axis: string, value: number) =>
+      heard.push(`${id} ${axis} ${value}`)
+    play(live, 65)
+    live.noteFinger(65, 'bend', 1)
+    expect(live.fingers).toBe(true)
+    expect(heard.splice(0)).toEqual(['65 bend 1'])
+    live.noteOff(65)
+    live.setMaker(MIRROR, 'Notes')
+    expect(live.fingers).toBe(false)
+    // A finger's own voice brings its key, tuned or not: the maker mirrors the key.
+    log.splice(0)
+    live.noteOn(1_000_000_001, midiToFrequency(65.1), 0.5, 65)
+    live.noteFinger(1_000_000_001, 'bend', 1)
+    expect(log.splice(0).sort()).toEqual([`bender on ${hz(59)} 0.50`, `bender on ${hz(65)} 0.50`])
+    expect(heard).toEqual([])
+  })
+
   it('follows the piece\'s key, an undo, and a piece that is opened with one', async () => {
     const arrangement = new Arrangement()
     arrangement.setMaker(MIRROR, 'Notes')

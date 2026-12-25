@@ -37,6 +37,7 @@ export type InstrumentReply =
 export interface InstrumentExports extends DeviceExports {
   device_note_on: (noteId: number, frequency: number, gain: number) => void
   device_note_off: (noteId: number) => void
+  device_note_finger: (noteId: number, axis: number, value: number) => void
   instrument_sample_buffer: () => number
   instrument_sample_capacity_frames: () => number
   instrument_sample_loaded: (frames: number, channels: number) => void

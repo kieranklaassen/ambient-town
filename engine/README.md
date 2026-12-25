@@ -7,7 +7,7 @@ Mixing lives in the library, not here: the plate reverb that used to sum everyth
 ## Boundary rules
 
 - No browser-only, Rails, or Inertia dependencies in this directory. The core must compile unchanged for a native shell (JUCE/AUv3 for the eventual iPad app).
-- The UI talks to the instrument through the live-mix device ABI (`device_*`, see `node_modules/@kieranklaassen/live-mix/cpp/common/device_api.h`) plus the optional note exports (`device_note_on/off`) and this instrument's own sample-audition calls (`instrument_sample_*`), all in `src/api.cpp`; the engine never reads application state directly.
+- The UI talks to the instrument through the live-mix device ABI (`device_*`, see `node_modules/@kieranklaassen/live-mix/cpp/common/device_api.h`) plus the optional note exports (`device_note_on/off`, and `device_note_finger` for a finger that bends, presses and slides a note) and this instrument's own sample-audition calls (`instrument_sample_*`), all in `src/api.cpp`; the engine never reads application state directly.
 - Audio-thread code is allocation-free; denormals are flushed to zero in software (WASM has no hardware FTZ) — `dsp_util.h` is the library's copy.
 
 ## Layout

@@ -200,6 +200,83 @@ void test_input_bus_passes_through_and_clears() {
 
 }  // namespace
 
+// How often the wave goes up through nothing in a second: its pitch, in hertz.
+int crossings_in_a_second(ambient::Engine& engine) {
+  int crossings = 0;
+  float previous = 0.0f;
+  for (int rendered = 0; rendered < static_cast<int>(kSampleRate); rendered += kBlock) {
+    engine.process(kBlock);
+    for (int i = 0; i < kBlock; ++i) {
+      if (previous <= 0.0f && engine.out_left()[i] > 0.0f) ++crossings;
+      previous = engine.out_left()[i];
+    }
+  }
+  return crossings;
+}
+
+void test_finger_bends_presses_and_slides_its_own_note() {
+  ambient::Engine& engine = g_test_engine;
+  engine.init(kSampleRate);
+  engine.note_on(1, 440.0f, 0.3f);
+  engine.note_finger(1, 0, 12.0f);
+  render_seconds(engine, 0.2f);
+  EXPECT(std::abs(crossings_in_a_second(engine) - 880) <= 2, "a bend of an octave doubles the pitch");
+
+  float struck = 0.0f;
+  float pressed = 0.0f;
+  render_seconds(engine, 0.25f, &struck);
+  engine.note_finger(1, 1, 1.0f);
+  render_seconds(engine, 0.2f);
+  render_seconds(engine, 0.25f, &pressed);
+  EXPECT(std::fabs(pressed / struck - 2.0f) < 0.02f, "pressed all the way it is twice as loud");
+
+  engine.note_finger(1, 2, 1.0f);
+  render_seconds(engine, 0.2f);
+  const float bright = render_seconds(engine, 0.25f);
+  EXPECT(bright < 1.0f, "a slide to the far edge stays in bounds");
+  EXPECT(std::abs(crossings_in_a_second(engine) - 880) <= 2, "a slide keeps the pitch");
+  engine.note_off(1);
+
+  // Another note beside it is nobody's finger's, and the voice starts its next note at rest.
+  engine.init(kSampleRate);
+  engine.note_on(2, 440.0f, 0.3f);
+  engine.note_finger(9, 0, 12.0f);
+  render_seconds(engine, 0.05f);
+  EXPECT(std::abs(crossings_in_a_second(engine) - 440) <= 2, "a finger that is on no note moves none");
+  engine.note_finger(2, 0, 7.0f);
+  render_seconds(engine, 0.05f);
+  engine.note_on(2, 440.0f, 0.3f);
+  render_seconds(engine, 0.05f);
+  EXPECT(std::abs(crossings_in_a_second(engine) - 440) <= 2, "a note struck again starts unbent");
+}
+
+// A finger that moves in one step is smoothed: no sample jumps further than the tone itself does.
+void test_finger_has_no_click() {
+  ambient::Engine& engine = g_test_engine;
+  engine.init(kSampleRate);
+  engine.note_on(1, 220.0f, 0.4f);
+  render_seconds(engine, 0.1f);
+  float previous = 0.0f;
+  float steepest = 0.0f;
+  bool first = true;
+  for (int block = 0; block < 120; ++block) {
+    if (block % 10 == 0) {
+      const bool up = (block / 10) % 2 == 0;
+      engine.note_finger(1, 0, up ? 3.0f : -3.0f);
+      engine.note_finger(1, 1, up ? 1.0f : 0.0f);
+      engine.note_finger(1, 2, up ? 1.0f : 0.0f);
+    }
+    engine.process(kBlock);
+    for (int i = 0; i < kBlock; ++i) {
+      const float value = engine.out_left()[i];
+      if (!first) steepest = std::max(steepest, std::fabs(value - previous));
+      first = false;
+      previous = value;
+    }
+  }
+  EXPECT(steepest < 0.08f, "a finger that jumps makes no click");
+}
+
 int main() {
   test_sine_pitch_and_silence();
   test_attack_has_no_click();
@@ -207,6 +284,8 @@ int main() {
   test_stability_under_load();
   test_sample_playback();
   test_input_bus_passes_through_and_clears();
+  test_finger_bends_presses_and_slides_its_own_note();
+  test_finger_has_no_click();
 
   if (g_failures == 0) {
     std::printf("engine tests: all passed\n");

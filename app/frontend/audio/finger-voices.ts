@@ -1,0 +1,76 @@
+// What the router knows of the fingers on its notes (docs/fingers.md): the key a finger's own voice
+// was struck at, and how far each sounding note is bent, pressed and slid. Pure: no React, no
+// AudioContext.
+
+import type { FingerAxis } from '@kieranklaassen/live-mix'
+import { type KeyTuning, tuneKey } from '@kieranklaassen/live-mix/dsp'
+
+/**
+ * The first name of a note a finger plays as its own: past every key, every sung note and every note a
+ * maker writes. The engine counts its fingers up from 1, and base and finger together are still a whole
+ * number of 32 bits.
+ */
+export const FINGER_NOTE_BASE = 1_000_000_000
+
+/** How a finger lies on a note: only the axes it has moved. */
+export type Hand = Partial<Record<FingerAxis, number>>
+
+/** A key bent this far, in semitones, is no longer the note of its key. */
+const STILL_ITS_KEY = 0.5
+
+const KEY_MAX = 127
+
+/** Where a place between two keys sounds: on the line between what the tuning makes of either. */
+function tunedPlace(place: number, tuning: KeyTuning): number {
+  const at = Math.min(KEY_MAX, Math.max(0, place))
+  const below = Math.floor(at)
+  const low = tuneKey(below, tuning)
+  return below === at ? low : low + (tuneKey(Math.min(KEY_MAX, below + 1), tuning) - low) * (at - below)
+}
+
+/**
+ * How far a bend of so many keys moves the pitch: a finger that slides to the next key lands on that
+ * key's note in the piece's tuning, not on an equal step beside it. In equal temperament it is as it came.
+ */
+export function tunedBend(key: number, bend: number, tuning: KeyTuning): number {
+  if (bend === 0 || tuning.tuning === 'equal') return bend
+  const to = key + bend
+  // Past the last key there is no tuning to follow: the rest of the way is as it came.
+  const over = to - Math.min(KEY_MAX, Math.max(0, to))
+  return tunedPlace(to, tuning) - tunedPlace(key, tuning) + over
+}
+
+export class FingerVoices {
+  /** The key each finger's own voice was struck at. */
+  private readonly keys = new Map<number, number>()
+  private readonly hands = new Map<number, Hand>()
+
+  begin(voice: number, key: number): void {
+    this.keys.set(voice, key)
+  }
+
+  /** The key a finger's own voice was struck at; null for a note that is no finger's. */
+  keyOf(voice: number): number | null {
+    return this.keys.get(voice) ?? null
+  }
+
+  moved(note: number, axis: FingerAxis, value: number): void {
+    this.hands.set(note, { ...this.hands.get(note), [axis]: value })
+  }
+
+  /** How the finger lies on a note, or lay on it last; undefined for one that was only struck. */
+  handOf(note: number): Hand | undefined {
+    return this.hands.get(note)
+  }
+
+  /** The fingers' own voices that still sound the note of this key. */
+  on(key: number): number[] {
+    return [...this.keys].filter(([voice, at]) => at === key && Math.abs(this.hands.get(voice)?.bend ?? 0) < STILL_ITS_KEY).map(([voice]) => voice)
+  }
+
+  /** The note has ended. True for a finger's own voice. */
+  end(note: number): boolean {
+    this.hands.delete(note)
+    return this.keys.delete(note)
+  }
+}

@@ -24,6 +24,7 @@ exports=(
   device_process
   device_note_on
   device_note_off
+  device_note_finger
   instrument_sample_buffer
   instrument_sample_capacity_frames
   instrument_sample_loaded
