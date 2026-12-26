@@ -464,7 +464,9 @@ export const COUNTS = {
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 240,
+  toolsOver: 250,
+  /** The tunings the piece, or one instrument of it, can be in. */
+  tunings: 24,
 }
 
 const packs = PACKS.length + OWN_PACKS.length
@@ -659,7 +661,8 @@ export const SECTIONS: Section[] = [
         title: 'Key and chords',
         features: [
           { name: 'Key', text: 'One key for the piece: twelve notes and ten scales. The chords are in it, the scale lock snaps what you play to it, and the sounds follow it.' },
-          { name: 'Tuning', text: 'Nine tunings beside the key. Equal is the usual one. By ear tunes each new note pure against the chord that sounds, as a singer does; Just, Pythagorean and Meantone tune all twelve keys; Slendro, Pelog, Rast and Bayati bring a scale of their own.' },
+          { name: 'Tuning', text: `${n(COUNTS.tunings)} tunings, each with a picture of where its twelve keys lie, and a chord and a scale to hear it by before you take it. Equal is the usual one. The others are built of pure intervals, taken from the overtones, from old keyboards, from the gamelan, and from maqam and dastgah with their quarter tones.` },
+          { name: 'One instrument’s own', text: 'The keys, or any sound you paint, can have a tuning and a root of their own while the rest of the piece stays in its.' },
           { name: 'Chords', text: 'A loop of four chords plays the instrument by itself. A grid has the seven chords of the key in a ring of thirds, where neighbours share two of three notes.' },
           { name: 'Hold and Drift', text: 'Hold stays on one chord while you move by hand. Drift lets one chord wander each time the loop comes round, and the first stays home.' },
           { name: 'Feel, rhythm, notes', text: 'Three feels, five rhythms from sustained to offbeats, and six colours of chord from a triad to a ninth, for all four chords or for one.' },

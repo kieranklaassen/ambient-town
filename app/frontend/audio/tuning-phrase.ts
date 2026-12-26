@@ -77,6 +77,11 @@ const setKeys = (tuning: KeyTuningId): readonly number[] | undefined =>
 
 const stepsOf = (scale: ScaleId): readonly number[] => (SCALES.find(({ id }) => id === scale) ?? SCALES[0]).steps
 
+/** What a chord or a scale in a tuning goes by among everything that can be heard before it is taken. */
+export function tuningHeardId(ask: TuningPhraseAsk, plain: boolean): string {
+  return `tuning:${ask.heard}:${ask.tuning}@${ask.root}:${ask.scale}:${plain ? 'plain' : 'instrument'}`
+}
+
 /** The keys above the root a tuning's melody goes over: the ones it is laid on, else its own scale's, else the piece's. */
 export function tuningScale(tuning: KeyTuningId, scale: ScaleId): readonly number[] {
   return setKeys(tuning) ?? MELODY_KEYS[tuning] ?? stepsOf(KEY_TUNING_SCALES[tuning] ?? scale)

@@ -7082,6 +7082,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
     previewChain: factory.previewChain,
+    previewTuning: tuningPicks.hear,
     stopPreview: () => {
       factory.preview.stop()
       // A sound heard from Edit sounds plays through the same voice.

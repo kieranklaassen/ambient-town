@@ -10,10 +10,10 @@ import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
 import { KEYS_TUNED, instrumentOfSound, soundTuned, tunesInstrument, tunesSound, type OwnTuning, type OwnTunings } from '@/audio/own-tuning'
 import type { ScaleLock } from '@/audio/play-tools'
-import { hearsTunings } from '@/audio/tuning-phrase'
+import { hearsTunings, tuningHeardId, type TuningPhraseAsk } from '@/audio/tuning-phrase'
 
 import type { ActiveSound } from './device-strip'
-import { tuningHeardId, type TuningChoice, type TuningHearing, type TuningPick } from './tuning-picker'
+import type { TuningChoice, TuningHearing, TuningPick } from './tuning-picker'
 import type { Factory } from './use-factory'
 
 interface TuningChoicesInput {
@@ -39,6 +39,8 @@ export interface TuningChoices {
   keys: TuningChoice
   /** Null while no sound's chain can show. */
   sound: TuningChoice | null
+  /** Plays a phrase beside the piece on what is named, as the pickers do, and says what it is heard on: the plain tone where that is asked for, or where a tuning does not show on the instrument. */
+  hear: (ask: TuningPhraseAsk, on: 'plain' | 'keys' | number) => 'plain' | 'instrument'
 }
 
 const pickOf = (own: OwnTuning | undefined): TuningPick | null => (own ? { tuning: own.tuning, root: own.root ?? null } : null)
@@ -72,11 +74,16 @@ export function tuningChoices({
   const hosted = isNativeDeviceId(instrumentId)
   const keysDevice = live && hearsTunings(instrumentId, hosted) ? () => capturePatchDevice(live.synth.device) : null
 
+  /** The instrument of a painted sound, where a tuning can be heard on it. */
+  const soundDevice = (sampleId: number): (() => PatchDevice) | null => {
+    const instrument = instrumentOfSound(sampleId, made(sampleId))
+    return instrument && hearsTunings(instrument.deviceId, false) ? () => instrument : null
+  }
+
   const soundChoice = (): TuningChoice | null => {
     if (!sound) return null
     const recipe = made(sound.sampleId)
-    const instrument = instrumentOfSound(sound.sampleId, recipe)
-    const device = instrument && hearsTunings(instrument.deviceId, false) ? () => instrument : null
+    const device = soundDevice(sound.sampleId)
     const holder = soundTuned(sound.sampleId)
     const madeIn = recipe?.patch.tuning
     return {
@@ -111,5 +118,10 @@ export function tuningChoices({
       hearing: hearingOn(instrumentName, keysDevice),
     },
     sound: soundChoice(),
+    hear: (ask, on) => {
+      const device = on === 'plain' ? null : on === 'keys' ? keysDevice : soundDevice(on)
+      hearingOn('', device)?.play(ask, device === null)
+      return device ? 'instrument' : 'plain'
+    },
   }
 }

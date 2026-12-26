@@ -320,6 +320,10 @@ const PLAYING = {
   play_notes: MAIN,
   // The key is an edit to the piece; latch, the scale lock and the computer keys are this station's own switches.
   set_play_tools: HERE,
+  // The piece's tuning and those of one instrument are edits to it; a tuning that is heard before it is taken is heard where the sound is.
+  list_tunings: HERE,
+  set_tuning: HERE,
+  audition_tuning: MAIN,
   get_chords: HERE,
   // Two things. The chords as the piece keeps them are an edit. `playing` and `hold` are the chord player's, which is where the sound is: a call that gives either goes to the main station whole.
   set_chords: hereUnless((args) => field(args, 'playing') !== undefined || field(args, 'hold') !== undefined),

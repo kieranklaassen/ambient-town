@@ -43,11 +43,6 @@ import { needEngine } from './shared'
 const AGENT_INPUT = 'agent'
 const PHRASE_MAX_SEC = 120
 
-/** The tunings that bring a scale of their own, as the description says them: "slendro (major-pentatonic), ...". */
-const TUNED_SCALES = Object.entries(KEY_TUNING_SCALES)
-  .map(([tuning, scale]) => `${tuning} (${scale})`)
-  .join(', ')
-
 const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, maximum: 127 })
 
 /**
@@ -324,7 +319,7 @@ export const playingTools: AgentTool[] = [
   {
     name: 'set_play_tools',
     title: 'Latch, scale lock, the key and tuning',
-    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. tuning is what the keys are tuned in, above the root (${KEY_TUNINGS.join(', ')}); ${TUNED_SCALES} set that scale too. It is saved and undone like the key, and given with root or scale the three are one undo step. A kit is never tuned, and hosted plug-ins and the Felt piano play the nearest key. computerKeys is the person's own switch (the N key; the usual key for it is M, which is the mixer here): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
+    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. tuning is what the piece is tuned in (list_tunings says what each does; set_tuning gives it another root, or one instrument its own); one laid on a scale sets that scale too. It is saved and undone like the key, and given with root or scale the three are one undo step. computerKeys is the person's own switch (the N key; the usual key for it is M, which is the mixer here): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
     area: 'playing',
     input: object({
       latch: boolean('Hold notes after release.'),
@@ -332,7 +327,7 @@ export const playingTools: AgentTool[] = [
       computerKeys: boolean('The person\'s computer keyboard plays notes (true) or its letters are shortcuts (false).'),
       root: integer('The key: 0 (C) to 11 (B).', { minimum: 0, maximum: 11 }),
       scale: choice('The scale.', SCALES.map((scale) => scale.id)),
-      tuning: choice('The tuning of the keys, above the root.', KEY_TUNINGS),
+      tuning: choice('The tuning of the piece.', KEY_TUNINGS),
     }),
     run: async (
       args: { latch?: boolean; scaleLock?: boolean; computerKeys?: boolean; root?: number; scale?: ScaleId; tuning?: KeyTuningId },

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
 import { isKitInstrument, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import { clampTapeSpeed } from '@/audio/tape'
 import { followHeldActions } from '@/pages/live/map-holds'
@@ -70,7 +71,7 @@ import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } fro
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
-import { KEYS_TUNED, soundTunedAs, tunedAs, tuningsOf } from '@/audio/own-tuning'
+import { KEYS_TUNED, instrumentOfSound, soundTunedAs, tunedAs, tuningsOf } from '@/audio/own-tuning'
 import { EQUAL_TUNING, NoteRouter, keysTuning, pieceTuning } from '@/audio/play-tools'
 import { chordRootOf } from '@/audio/chord-engine'
 import { chordParameters } from '@/audio/chords'
@@ -78,6 +79,7 @@ import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { beatSecAt, defaultGrid, loopLengthAt, setFieldGrid } from '@/audio/tempo'
+import { hearsTunings, tuningHeardId } from '@/audio/tuning-phrase'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
 import { GlassPrefsStore } from '@/pages/live/glass/glass-prefs'
@@ -2438,6 +2440,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     previewChain: (chain) => {
       page.previewingId = chain.id
+    },
+    previewTuning: (ask, on) => {
+      const instrumentId = on === 'plain' ? undefined : on === 'keys' ? page.instrumentId : instrumentOfSound(on, made.sound(on))?.deviceId
+      const heard = instrumentId !== undefined && hearsTunings(instrumentId, isNativeDeviceId(instrumentId))
+      page.previewingId = tuningHeardId(ask, !heard)
+      return heard ? 'instrument' : 'plain'
     },
     stopPreview: () => {
       page.previewingId = null

@@ -10,7 +10,7 @@ import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'rea
 
 import type { Tunes } from '@/audio/own-tuning'
 import { NOTE_NAMES, type ScaleLock } from '@/audio/play-tools'
-import { tuningSteps, type TuningHeard, type TuningPhraseAsk } from '@/audio/tuning-phrase'
+import { tuningHeardId, tuningSteps, type TuningHeard, type TuningPhraseAsk } from '@/audio/tuning-phrase'
 
 import { Matched, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
@@ -46,11 +46,6 @@ export interface TuningHearing {
   /** Has one ready before it is asked for. */
   warm: (ask: TuningPhraseAsk, plain: boolean) => void
   stop: () => void
-}
-
-/** What a chord or a scale in a tuning goes by among everything that can be heard before it is taken. */
-export function tuningHeardId(ask: TuningPhraseAsk, plain: boolean): string {
-  return `tuning:${ask.heard}:${ask.tuning}@${ask.root}:${ask.scale}:${plain ? 'plain' : 'instrument'}`
 }
 
 export interface TuningPickerProps {
@@ -565,12 +560,12 @@ export default function TuningPicker({
                         {...infoProps(
                           'Root',
                           infoText(
-                            `The note the tuning is built on: the picture starts there, and chords near it are the purest. ${own ? 'The piece’s, on top, goes along with the root the piece is tuned on.' : 'The key, on top, goes along with the key of the piece.'}`,
+                            `The note the tuning is built on: the picture starts there, and chords near it are the purest. ${own ? 'The piece, on top, goes along with the root the piece is tuned on.' : 'The key, on top, goes along with the key of the piece.'}`,
                             'It is taken with the tuning.',
                           ),
                         )}
                       >
-                        <option value="">{own ? `${rootWords(homeRoot)}, the piece’s` : `${rootWords(homeRoot)}, the key`}</option>
+                        <option value="">{own ? `${rootWords(homeRoot)}, the piece` : `${rootWords(homeRoot)}, the key`}</option>
                         {NOTE_NAMES.map((note, value) => (
                           <option key={note} value={value}>
                             {note}

@@ -39,6 +39,7 @@ import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
 import type { OwnTuning } from '@/audio/own-tuning'
+import type { TuningPhraseAsk } from '@/audio/tuning-phrase'
 import type { PerformanceReading } from '@/audio/performance'
 import type { StartPlugin } from '@/audio/piece-start'
 import type { FieldGrid } from '@/audio/tempo'
@@ -1208,6 +1209,12 @@ export interface AgentHost {
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
   previewPreset(preset: PresetPatch): void
   previewChain(chain: ChainPatch): void
+  /**
+   * Plays a chord or a scale in a tuning beside the piece, as the list of tunings does: on the plain tone, on
+   * the Keys' instrument or on a painted sound's, by its id. Answers what it is heard on: a tuning does not
+   * show on every instrument, and there it is the plain tone.
+   */
+  previewTuning(ask: TuningPhraseAsk, on: 'plain' | 'keys' | number): 'plain' | 'instrument'
   stopPreview(): void
   setControl(id: LiveControlId, value: number): void
 

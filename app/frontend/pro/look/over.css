@@ -1521,7 +1521,12 @@
 
   .workstation-shell.sg-grid .al-tuning__root {
     flex: 1;
+    gap: 4px;
     min-inline-size: 0;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__root > span {
+    padding-inline: 2px 0;
   }
 
   .workstation-shell.sg-grid .al-tuning__plain {
@@ -1739,6 +1744,47 @@
 
   .workstation-shell.sg-grid .al-pick__detail {
     padding-block: 6px 8px;
+  }
+
+  /* A tuning keeps its picture and what it is heard by: they stand on one line with the root, and the tick beside the name. */
+  .workstation-shell.sg-grid .al-tuning__detail {
+    position: relative;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__title {
+    padding-inline-end: 110px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__plain {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 10px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__picture {
+    align-self: center;
+    inline-size: min(100%, 262px);
+    margin-block-start: 0;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__choose {
+    display: flex;
+    flex: none;
+    gap: 6px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__root {
+    flex: 1;
+    gap: 4px;
+    min-inline-size: 0;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__root > span {
+    padding-inline: 2px 0;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__fine {
+    display: none;
   }
 
   /* The instruments' presets are a list, and the height is theirs: the star and the action share the line under it. Which instrument they are of is told by the row that is lit beside them and by the action. */

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-514 things a person can do: 501 an agent can do too, through 249 tools, and 13 only a person can.
+517 things a person can do: 504 an agent can do too, through 252 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -988,7 +988,10 @@ message.
 | Make the glass taller or lower in focus mode | Focus mode, Play: the handle over the glass, dragged or moved with the arrow keys | `set_glass` | With heightPx. |
 | Latch; scale lock, key and scale | Keys tab, Play: Key, and the ticks Latch and Keep to the scale | `set_play_tools` |  |
 | Set the key of the piece | Top bar, Key, after the transport; Keys tab, Play: the same two fields | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
-| Set the tuning of the piece | Top bar, Key: the field after the scale (behind More in a narrower window); Keys tab, Play: the same field | `set_play_tools` | With tuning, above the root. Slendro, Pelog, Rast and Bayati set their own scale in the same undo step. What the agent hears names each tone by the key whose tuned pitch is nearest it. An undo step. |
+| Set the tuning of the piece, and the note it is built on | Top bar, Key: the cell after the scale (behind More in a narrower window), which opens the list of tunings; Keys tab, Play: the same cell | `set_play_tools`, `set_tuning` | set_play_tools with tuning takes one in the same step as a key; set_tuning with of "piece" also sets its root. One that is laid on a scale sets the scale in the same undo step. What the agent hears names each tone by the key whose tuned pitch is nearest it. An undo step. |
+| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | Keys tab, Instrument: Tuning, under the presets; the chain of a painted sound: the Tuning block at its head. As the piece, on top of the list, gives it up | `set_tuning`, `list_tunings` | With of "keys", or "sound" and soundId; tuning as-piece gives it up. Drums and what has no notes have no tuning to set, and what plays whole keys says so. An undo step. |
+| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | The list of tunings: the search, the column of kinds, the shape at a row's end, and the picture beside the list | `list_tunings` | The list as it is searched is the person's view. The agent reads the cents of every key. |
+| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | The list of tunings: the play cell on a row; Chord, Scale and Plain tone beside the list | `audition_tuning`, `stop_audition` | It plays beside the piece, at the preview volume, and no take or recording has it. The agent cannot hear it. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Status bar, the keyboard cell left of Key Map (behind More of the top bar in a window under 960 px of a piece read by BPM, in the menu on a small screen); N | `set_play_tools` | The usual key for it is M: M is the mixer here. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Keys tab, Chords: the four cards, and the row of swaps under them | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Keys tab, Chords: Play the loop in its head, and the pickers along its foot; the notes of one chord in the row under the cards | `set_chords` |  |
@@ -1399,6 +1402,9 @@ message.
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |
 | `generate_chords` | Generate new chords |  |
+| `list_tunings` | List the tunings, and what is in which | reads only |
+| `set_tuning` | Tune the piece, or one instrument alone |  |
+| `audition_tuning` | Play a chord or a scale in a tuning | needs audio |
 | `set_glass` | The glass the instrument is played on |  |
 | `list_note_makers` | List the note makers | reads only |
 | `set_note_maker` | Put a note maker in front of the instrument |  |
