@@ -39,6 +39,7 @@ import { chordMoves } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
 import { defaultLiveControls, liveControl, liveControlsOf } from '@/audio/live-controls'
+import { KEYS_TUNED, soundTuned } from '@/audio/own-tuning'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
 import { takeSampleId } from '@/audio/takes'
@@ -6247,6 +6248,57 @@ describe('the tuning the keys play in', () => {
     expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'major' })
     arrangement.setTuning('bayati')
     expect(arrangement.snapshot.key).toEqual({ root: 2, scale: 'minor' })
+  })
+
+  it('is set on a root of its own, in one step, and on the key\'s again', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 9, scale: 'dorian' })
+    arrangement.setTuning('rast')
+    arrangement.setKey({ root: 9, scale: 'dorian' })
+    arrangement.setTuning('rast', undefined, 2)
+    expect(arrangement.score.meta?.tuning).toEqual({ name: 'rast', root: 2 })
+    // A root alone is no pick of the tuning: the scale is where it was put since.
+    expect(arrangement.snapshot).toMatchObject({ tuningRoot: 2, key: { root: 9, scale: 'dorian' } })
+    // Another tuning stays on that root.
+    arrangement.setTuning('just')
+    expect(arrangement.score.meta?.tuning).toEqual({ name: 'just', root: 2 })
+    arrangement.setTuning('just', undefined, null)
+    expect(arrangement.score.meta?.tuning).toEqual({ name: 'just' })
+    arrangement.undo()
+    expect(arrangement.snapshot.tuningRoot).toBe(2)
+    // Equal has no root.
+    arrangement.setTuning('equal', undefined, 4)
+    expect(arrangement.score.meta).not.toHaveProperty('tuning')
+  })
+
+  it('has tunings of their own beside it, each set and taken back in one step', () => {
+    const arrangement = new Arrangement()
+    arrangement.setKey({ root: 0, scale: 'minor' })
+    const saved = arrangement.serialize()
+    expect(arrangement.snapshot.ownTunings).toEqual({})
+    arrangement.setOwnTuning(KEYS_TUNED, { tuning: 'slendro' })
+    // The key stays where it is: it is the piece's, and this is not.
+    expect(arrangement.snapshot).toMatchObject({ tuning: 'equal', key: { root: 0, scale: 'minor' } })
+    arrangement.setOwnTuning(soundTuned(7), { tuning: 'equal', root: 3 })
+    expect(arrangement.score.meta?.tunings).toEqual({ synth: { name: 'slendro' }, 'brush-7': { name: 'equal', root: 3 } })
+    const opened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(opened.snapshot.ownTunings).toEqual({ synth: { tuning: 'slendro' }, 'brush-7': { tuning: 'equal', root: 3 } })
+    arrangement.undo()
+    expect(arrangement.snapshot.ownTunings).toEqual({ synth: { tuning: 'slendro' } })
+    // The same again is no step.
+    arrangement.setOwnTuning(KEYS_TUNED, { tuning: 'slendro' })
+    arrangement.setOwnTuning(KEYS_TUNED, null)
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('leaves alone an own tuning that a later build wrote and this one does not know', () => {
+    const arrangement = new Arrangement()
+    const saved = JSON.parse(arrangement.serialize())
+    saved.meta.tunings = { synth: { name: 'nineteen-equal', root: 4 }, 'brush-7': { name: 'just' } }
+    const opened = new Arrangement(parseScore(JSON.stringify(saved)))
+    expect(opened.snapshot.ownTunings).toEqual({ 'brush-7': { tuning: 'just' } })
+    opened.setOwnTuning(soundTuned(7), null)
+    expect(opened.score.meta?.tunings).toEqual({ synth: { name: 'nineteen-equal', root: 4 } })
   })
 
   it('keeps its tuning when another scale is picked under it', () => {

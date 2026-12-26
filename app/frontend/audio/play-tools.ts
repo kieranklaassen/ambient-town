@@ -82,15 +82,16 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
 export const EQUAL_TUNING: KeyTuning = { tuning: 'equal', root: 0 }
 
 /**
- * What the keys are tuned against now: the piece's tuning on its root, and the root of the chord the
- * loop plays (null with no chord playing). A kit's keys pick drums, so a kit is never tuned.
+ * What the keys are tuned against now: their tuning on its root (`tunedAs`: their own, or the piece's),
+ * and the root of the chord the loop plays (null with no chord playing). A kit's keys pick drums, so a
+ * kit is never tuned.
  */
-export function keysTuning(instrumentId: string, tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
-  return isKitInstrument(instrumentId) ? EQUAL_TUNING : pieceTuning(tuning, root, chordRoot)
+export function keysTuning(instrumentId: string, keys: KeyTuning, chordRoot: number | null): KeyTuning {
+  return isKitInstrument(instrumentId) ? EQUAL_TUNING : pieceTuning(keys, chordRoot)
 }
 
-/** The piece's tuning on its root, against the root of the chord the loop plays, whatever is under the keys. */
-export function pieceTuning(tuning: KeyTuningId, root: number, chordRoot: number | null): KeyTuning {
+/** A tuning on its root, against the root of the chord the loop plays, whatever is under the keys. */
+export function pieceTuning({ tuning, root }: KeyTuning, chordRoot: number | null): KeyTuning {
   return { tuning, root, chordRoot: chordRoot ?? undefined }
 }
 
@@ -162,8 +163,10 @@ export class NoteRouter {
    * again at a change of chord keeps it, while the piece is still in that tuning on that root.
    */
   private readonly sounded = new Map<number, { pitch: number; tuning: KeyTuningId; root: number }>()
+  /** The pitch every sounding note started at, which a finger bends it from. */
+  private readonly pitches = new Map<number, number>()
   /**
-   * What a key is tuned against when its voice starts: the piece's tuning,
+   * What a key is tuned against when its voice starts: the Keys' tuning,
    * its root and the chord that sounds. A held voice keeps its pitch.
    */
   tuning: () => KeyTuning = () => EQUAL_TUNING
@@ -271,7 +274,9 @@ export class NoteRouter {
 
   private lay(note: number, axis: FingerAxis, value: number): void {
     const key = this.fingers.keyOf(note) ?? note
-    this.sink.noteFinger?.(note, axis, axis === 'bend' ? tunedBend(key, value, this.tuning()) : value)
+    // A note between two keys is on no key of the tuning: it bends by what it is told.
+    const tuned = axis === 'bend' && key < TUNED_NOTE_BASE
+    this.sink.noteFinger?.(note, axis, tuned ? tunedBend(key, value, this.tuning(), this.pitches.get(note)) : value)
   }
 
   private pressed(source: string, note: number, gain: number | null, voice?: number, share = 1): number | null {
@@ -468,6 +473,7 @@ export class NoteRouter {
       const { tuning, root } = this.tuning()
       this.sounded.set(note, { pitch, tuning, root })
     }
+    this.pitches.set(note, pitch)
     this.sink.noteOn(note, midiToFrequency(pitch), gain, share)
   }
 
@@ -497,6 +503,7 @@ export class NoteRouter {
 
   /** Nothing is known of a finger once its note has ended. */
   private ended(note: number): void {
+    this.pitches.delete(note)
     if (this.fingers.end(note)) this.tuned.delete(note)
   }
 

@@ -70,6 +70,7 @@ import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } fro
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
+import { KEYS_TUNED, soundTunedAs, tunedAs, tuningsOf } from '@/audio/own-tuning'
 import { EQUAL_TUNING, NoteRouter, keysTuning, pieceTuning } from '@/audio/play-tools'
 import { chordRootOf } from '@/audio/chord-engine'
 import { chordParameters } from '@/audio/chords'
@@ -1079,7 +1080,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // As on the page: each key is tuned against the root of the chord the loop plays.
   const loopChordRoot = () =>
     page.chordsPlaying && page.chordStep >= 0 ? chordRootOf(chordParameters(page.chords, page.scale, page.chordHold), page.chordStep) : null
-  noteRouter.tuning = () => keysTuning(page.instrumentId, arrangement.snapshot.tuning, page.scale.root, loopChordRoot())
+  noteRouter.tuning = () => keysTuning(page.instrumentId, tunedAs(tuningsOf(arrangement.document.score), KEYS_TUNED), loopChordRoot())
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
@@ -2487,17 +2488,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.setKey(scale)
       relock()
     },
-    setTuning: (tuning, key) => {
-      arrangement.setTuning(tuning, key)
+    setTuning: (tuning, key, root) => {
+      arrangement.setTuning(tuning, key, root)
       relock()
     },
+    setOwnTuning: (holder, own) => arrangement.setOwnTuning(holder, own),
     setNoteMaker: (maker, label) => arrangement.setMaker(maker, label),
     keyTuning: () => noteRouter.tuning(),
     // Here no factory sound is rendered in a tuning: one plays as written.
     soundTuning: (sampleId) => {
-      const { tuning } = arrangement.snapshot
-      if (sampleId === undefined) return pieceTuning(tuning, page.scale.root, loopChordRoot())
-      const plain = { tuning, root: page.scale.root }
+      const tunings = tuningsOf(arrangement.document.score)
+      if (sampleId === undefined) return pieceTuning(tunings.piece, loopChordRoot())
+      const plain = soundTunedAs(tunings, sampleId)
       const recipe = made.sound(sampleId)
       if (recipe) return madeKeyTuning(recipe, plain) ?? plain
       return factorySample(sampleId) ? EQUAL_TUNING : plain

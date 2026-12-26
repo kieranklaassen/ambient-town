@@ -21,6 +21,7 @@ import {
 } from './factory'
 import { madeKeyTuning, renderMadeSound } from './made-render'
 import type { MadeSound } from './made-sounds'
+import type { TunedAs } from './own-tuning'
 import { renderTrial } from './patch-meter'
 
 /** Audio a job plays or processes, with the name it goes by in the job's key. */
@@ -139,13 +140,13 @@ export function soundJob(
 
 /**
  * The job that renders a made sound with the piece in `piece` (its tuning and
- * its root). The tuning goes with it only where the recipe plays notes that
+ * its root, or the ones the piece has for this sound alone). The tuning goes with it only where the recipe plays notes that
  * it changes (`madeKeyTuning`): effects alone, a kit, or weather with no pitch
  * in it render as they would under Equal, under the key they always had.
  */
 export function madeJob(
   recipe: MadeSound,
-  piece: KeyTuning | undefined,
+  piece: TunedAs | undefined,
   source?: JobAudio,
 ): Extract<RenderJob, { kind: 'made' }> {
   const tuned = jobTuning(madeKeyTuning(recipe, piece))
@@ -192,9 +193,15 @@ function recipeStamp(recipe: MadeSound): string {
   return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
 }
 
-/** What of a patch its trial reads: its devices, and the category its phrase goes by. Its name and description are not heard. */
+/** What of a patch its trial reads: its devices, the category its phrase goes by and a tuning of its own. Its name and description are not heard. */
 function trialStamp(patch: Patch): string {
-  return stampOf({ instrument: patch.instrument, effects: patch.effects, category: patch.category, ...(patch.maker ? { maker: patch.maker } : {}) })
+  return stampOf({
+    instrument: patch.instrument,
+    effects: patch.effects,
+    category: patch.category,
+    ...(patch.maker ? { maker: patch.maker } : {}),
+    ...(patch.tuning ? { tuning: patch.tuning } : {}),
+  })
 }
 
 /**

@@ -128,6 +128,7 @@ import {
   desktopMetricsSource,
   watchBrowserPressure,
 } from '@/audio/performance'
+import { KEYS_TUNED, soundTunedAs, tunedAs, tuningsOf, type PieceTunings } from '@/audio/own-tuning'
 import { EQUAL_TUNING, NoteRouter, TUNED_NOTE_BASE, keysTuning, pieceTuning } from '@/audio/play-tools'
 import { hzToMidi } from '@/audio/pitch'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
@@ -773,6 +774,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     bars,
     time: pieceTime,
     tuning,
+    tuningRoot,
+    ownTunings,
     maker: noteMaker,
     vibe,
     start,
@@ -981,6 +984,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
   const sampleLoadingRef = useRef<SampleLoading | null>(null)
+  // What the piece is tuned to and on which root, and what has a tuning of its own (docs/tuning.md).
+  const tunings = useMemo<PieceTunings>(
+    () => ({ piece: { tuning, root: tuningRoot ?? scale.root }, own: ownTunings }),
+    [tuning, tuningRoot, scale.root, ownTunings],
+  )
   const generate = useGenerate(
     scale,
     madeLibrary.sounds,
@@ -991,7 +999,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         ?.renders()
         ?.audio(soundJob(sound, shift, tempo, keyTuning), 'now', signal),
     bpm,
-    tuning,
+    tunings,
   )
   const factoryItems = generate.factoryItems
   const bankItems = generate.bankItems
@@ -1365,7 +1373,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Each voice is tuned as it starts, against the chord the loop plays at that moment. Assigned as the
   // render happens, so a key pressed right after a change of tuning hears it.
   const chordRootRef = useRef<() => number | null>(() => null)
-  noteRouter.tuning = () => keysTuning(instrumentId, tuning, scale.root, chordRootRef.current())
+  noteRouter.tuning = () => keysTuning(instrumentId, tunedAs(tunings, KEYS_TUNED), chordRootRef.current())
   // Generated chords play the same instrument through the same router, in the
   // scale bar's key, and in time with the timeline while it runs. The loop is
   // the arrangement's, so a chord swapped is saved and undone like a stroke.
@@ -3261,8 +3269,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The ones that keep time are rendered at the tempo of the piece, and follow that too.
     factoryTempo: generate.tempo,
     factoryTempoOf: generate.renderedTempo,
-    // They and the made sounds that play notes are rendered in the piece's tuning, on its root, and follow that as well.
-    tuning: { tuning, root: scale.root },
+    // They and the made sounds that play notes are rendered in the piece's tuning or their own, and follow that as well.
+    tunings,
     factoryTuningOf: generate.renderedTuning,
   })
   sampleLoadingRef.current = sampleLoading
@@ -6908,9 +6916,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       if (!renders) return null
       // What it is made from is named by the audio now loaded, so the render is kept under what it really played.
       const from = source && recipe.source !== null ? { key: sampleLoading.audioKey(recipe.source), audio: source } : null
-      // In the piece's tuning as it is now, as the loader renders it, so the two are one render.
-      const piece = { tuning: arrangement.snapshot.tuning, root: arrangement.snapshot.key.root }
-      return renders.audio(madeJob(recipe, piece, from ?? undefined), 'now')
+      // In its tuning as the piece has it now, as the loader renders it, so the two are one render.
+      const tuned = soundTunedAs(tuningsOf(arrangement.document.score), recipe.sampleId)
+      return renders.audio(madeJob(recipe, tuned, from ?? undefined), 'now')
     },
     renderTrial: (patch, feed) => {
       const renders = sampleLoading.renders()
@@ -7083,13 +7091,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setLatch,
     setScaleOn,
     setScale: (next) => arrangement.setKey(next),
-    setTuning: (next, key) => arrangement.setTuning(next, key),
+    setTuning: (next, key, root) => arrangement.setTuning(next, key, root),
+    setOwnTuning: (holder, own) => arrangement.setOwnTuning(holder, own),
     setNoteMaker: (maker, label) => arrangement.setMaker(maker, label),
     keyTuning: () => noteRouter.tuning(),
     soundTuning: (sampleId) => {
-      const piece = pieceTuning(tuning, scale.root, chordRootRef.current())
-      if (sampleId === undefined) return piece
-      const plain = { tuning, root: scale.root }
+      if (sampleId === undefined) return pieceTuning(tunings.piece, chordRootRef.current())
+      const plain = soundTunedAs(tunings, sampleId)
       const recipe = made.sound(sampleId)
       if (recipe) return madeKeyTuning(recipe, plain) ?? plain
       return factorySample(sampleId) ? (generate.renderedTuning(sampleId) ?? EQUAL_TUNING) : plain

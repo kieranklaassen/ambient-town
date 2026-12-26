@@ -22,6 +22,7 @@ import { createAudioTestHost } from '@/agent/testing-engine'
 import { PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { soundTuned, tuningsOf, type OwnTuning } from '@/audio/own-tuning'
 import type { ScaleLock } from '@/audio/play-tools'
 import { renderJobKey, soundJob } from '@/audio/render-jobs'
 import { FACTORY_SAMPLE_ITEMS, factorySampleItems } from '@/pages/live/factory-browser'
@@ -582,8 +583,8 @@ describe('useGenerate', () => {
       const { host, engine } = await createAudioTestHost()
       const page = () => host
       const hook = renderHook(
-        ({ lock, tuning }) => useGenerate(lock, host.made.snapshot.sounds, page, renderer, undefined, tuning),
-        { initialProps: { lock: C_MAJOR, tuning: 'equal' as KeyTuningId } },
+        ({ lock }) => useGenerate(lock, host.made.snapshot.sounds, page, renderer, undefined, tuningsOf(host.arrangement.score)),
+        { initialProps: { lock: C_MAJOR } },
       )
       /** The piece goes to another key, or another tuning, as the header sets them. */
       const set = (lock: ScaleLock, tuning: KeyTuningId) => {
@@ -591,7 +592,7 @@ describe('useGenerate', () => {
           host.arrangement.setKey(lock)
           host.arrangement.setTuning(tuning)
         })
-        hook.rerender({ lock, tuning })
+        hook.rerender({ lock })
       }
       return { host, engine, hook, set }
     }
@@ -628,6 +629,43 @@ describe('useGenerate', () => {
         expect(renderer.mock.calls[2][4]).toBeUndefined()
         expect(keyOf(renderer.mock.calls[2])).toBe(equalKey)
         await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toBeUndefined())
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders one factory sound again when it is given a tuning of its own, and leaves the others where they are', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { host, engine, hook, set } = await mounted(renderer)
+      const own = (sampleId: number, tuning: OwnTuning | null) => {
+        act(() => host.arrangement.setOwnTuning(soundTuned(sampleId), tuning))
+        hook.rerender({ lock: host.arrangement.snapshot.key })
+      }
+      const other = FACTORY_SAMPLES.find((sample) => sample.id !== LOW_DRONE.id && !sample.sound.kit && sample.sound.bpm === undefined)!
+      try {
+        set(C_MAJOR, 'equal')
+        await engine.adoptSample(LOW_DRONE.id, loaded())
+        await engine.adoptSample(other.id, loaded())
+        act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+        act(() => hook.result.current.noteFactoryRender(other.id, 0))
+        own(LOW_DRONE.id, { tuning: 'overtones' })
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'overtones', root: 0 }))
+        expect(renderer.mock.calls.map(([sound, , , , keyTuning]) => [sound.id, keyTuning])).toEqual([
+          [LOW_DRONE.sound.id, { tuning: 'overtones', root: 0 }],
+        ])
+        // The piece moves to another tuning: the other sound follows it and this one stays in its own.
+        set(C_MAJOR, 'just')
+        await waitFor(() => expect(hook.result.current.renderedTuning(other.id)).toEqual({ tuning: 'just', root: 0 }))
+        await moment()
+        expect(renderer).toHaveBeenCalledTimes(2)
+        // Its own taken away, it is in the piece's.
+        own(LOW_DRONE.id, null)
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'just', root: 0 }))
+        // A root of its own moves it alone.
+        own(LOW_DRONE.id, { tuning: 'just', root: 7 })
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'just', root: 7 }))
+        expect(renderer).toHaveBeenCalledTimes(4)
       } finally {
         hook.unmount()
         await engine.close()
@@ -745,6 +783,44 @@ describe('useGenerate', () => {
         await waitFor(() => expect(engine.sample(first.sampleId)?.durationSec).toBe(0.075))
         expect(renderMade.mock.calls.map(([recipe]) => recipe.sampleId)).toEqual([first.sampleId, second.sampleId, first.sampleId])
         expect(engine.sample(second.sampleId)?.durationSec).toBe(0.1)
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders a made sound again when it is given a tuning of its own, and not when it stays in its patch\'s', async () => {
+      const { host, engine, hook, set } = await mounted()
+      try {
+        const id = host.made.claimSampleId()
+        const recipe: MadeSound = {
+          sampleId: id,
+          name: 'Hand pad',
+          kind: 'pad',
+          description: '',
+          patch: { ...PRESETS[0], tuning: 'blue' },
+          notes: [{ atSec: 0, durSec: 0.4, note: 64 }],
+          source: null,
+          durationSec: 0.5,
+          skipSec: 0,
+          loopCrossfadeSec: 0,
+          fadeOutSec: 0.05,
+          peakDb: -6,
+        }
+        act(() => host.made.saveSound(recipe))
+        await engine.adoptSample(id, loaded())
+        const renderMade = vi.fn(async () => rendered())
+        Object.assign(host, { renderMade })
+        // Its patch says Blue, so the piece's tuning is nothing to it.
+        set(C_MAJOR, 'just')
+        await moment()
+        expect(renderMade).not.toHaveBeenCalled()
+        expect(host.soundTuning(id)).toMatchObject({ tuning: 'blue', root: 0 })
+        // What the piece says for this sound goes before its patch.
+        act(() => host.arrangement.setOwnTuning(soundTuned(id), { tuning: 'equal' }))
+        hook.rerender({ lock: C_MAJOR })
+        await waitFor(() => expect(renderMade).toHaveBeenCalledTimes(1))
+        expect(host.soundTuning(id)).toMatchObject({ tuning: 'equal' })
       } finally {
         hook.unmount()
         await engine.close()

@@ -158,9 +158,11 @@ import {
   timeOf,
   timeOps,
   MAKER_META,
+  TUNINGS_META,
   TUNING_META,
   tuningEntry,
   tuningFrom,
+  tuningRootFrom,
   type PieceTime,
   tempoOps,
   type SoundSpec,
@@ -196,6 +198,7 @@ import {
   type StartOpsOptions,
 } from '@/audio/piece-start'
 import { makerEntry, makerFrom, sameMaker } from '@/audio/note-maker'
+import { ownTuningsFrom, sameOwnTuning, withOwnTuning, type OwnTuning, type OwnTunings } from '@/audio/own-tuning'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
 import { isTakeSampleId } from '@/audio/takes'
@@ -1181,8 +1184,12 @@ export interface ArrangementSnapshot {
   bpm: number
   /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
   time: PieceTime
-  /** The tuning the piece's keys play in, set above the root of `key` (live-mix's `tuneKey`). */
+  /** The tuning the piece's keys play in (live-mix's `tuneKey`), set above the root of `key` or `tuningRoot`. */
   tuning: KeyTuningId
+  /** The root the tuning is set on where that is not the key's, as a pitch class; null where it follows the key. */
+  tuningRoot: number | null
+  /** The tunings of their own, by the track that has one (`audio/own-tuning.ts`): the Keys', and painted sounds'. */
+  ownTunings: OwnTunings
   /** The note maker in front of the instrument (`audio/note-maker.ts`); null for none. */
   maker: PatchMaker | null
   /** The vibe of the piece: which one, and how much of it. */
@@ -1555,6 +1562,7 @@ export class Arrangement {
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
   private readonly tuningEntry = new MetaEntry(TUNING_META, tuningFrom)
+  private readonly ownTuningsEntry = new MetaEntry(TUNINGS_META, ownTuningsFrom)
   private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
   private readonly makerEntry = new MetaEntry(MAKER_META, makerFrom)
   private readonly startEntry = new MetaEntry(START_META, readStart)
@@ -1672,6 +1680,8 @@ export class Arrangement {
       bars: barsOf(score),
       time: this.timeEntry.of(score) ?? timeOf(score),
       tuning: this.tuningEntry.of(score),
+      tuningRoot: tuningRootFrom(score.meta?.[TUNING_META]),
+      ownTunings: this.ownTuningsEntry.of(score),
       maker: this.makerEntry.of(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
@@ -1701,6 +1711,8 @@ export class Arrangement {
       previous.bars === next.bars &&
       previous.time === next.time &&
       previous.tuning === next.tuning &&
+      previous.tuningRoot === next.tuningRoot &&
+      previous.ownTunings === next.ownTunings &&
       previous.maker === next.maker &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
@@ -2216,16 +2228,34 @@ export class Arrangement {
    * The tuning the keys play in: an undo step. A gamelan or maqam tuning
    * puts the key in the scale it is laid on in the same step, on the same
    * root; another scale picked afterwards leaves the tuning as it is. A key
-   * given beside it is set in the same step instead.
+   * given beside it is set in the same step instead, and so is a `root` for
+   * the tuning alone, null being the key's. Left out, it stays on the root it
+   * is on. Equal has no root, and forgets the one there was.
    */
-  setTuning(tuning: KeyTuningId, key?: ScaleLock): void {
+  setTuning(tuning: KeyTuningId, key?: ScaleLock, root?: number | null): void {
     const score = this.document.score
     const patch: JsonObject = {}
-    if (this.tuningEntry.of(score) !== tuning) patch[TUNING_META] = tuningEntry(tuning)
+    const on = tuningRootFrom(score.meta?.[TUNING_META])
+    const setOn = tuning === 'equal' ? null : root === undefined ? on : root
+    if (this.tuningEntry.of(score) !== tuning || on !== setOn) patch[TUNING_META] = tuningEntry(tuning, setOn)
     const now = this.keyEntry.of(score)
-    const next = key ?? { root: now.root, scale: KEY_TUNING_SCALES[tuning] ?? now.scale }
+    // A root alone is no pick of the tuning: the scale that stands since then is left.
+    const picked = root === undefined || this.tuningEntry.of(score) !== tuning
+    const next = key ?? { root: now.root, scale: (picked ? KEY_TUNING_SCALES[tuning] : undefined) ?? now.scale }
     if (next.root !== now.root || next.scale !== now.scale) patch[KEY_META] = { root: next.root, scale: next.scale }
     if (Object.keys(patch).length > 0) this.step({ type: 'score.setMeta', patch }, 'Change tuning')
+  }
+
+  /**
+   * The tuning the Keys' instrument or one painted sound has for itself
+   * (`holder` is `KEYS_TUNED` or `soundTuned(id)`), or with null the piece's
+   * again: an undo step. The key and its scale stay as they are.
+   */
+  setOwnTuning(holder: string, tuning: OwnTuning | null): void {
+    const score = this.document.score
+    if (sameOwnTuning(this.ownTuningsEntry.of(score)[holder], tuning)) return
+    const entry = withOwnTuning(score.meta?.[TUNINGS_META], holder, tuning)
+    this.step({ type: 'score.setMeta', patch: { [TUNINGS_META]: entry } }, tuning ? 'Give a tuning of its own' : "Follow the piece's tuning")
   }
 
   /**

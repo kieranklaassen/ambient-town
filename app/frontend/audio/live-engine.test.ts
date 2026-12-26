@@ -3808,6 +3808,40 @@ describe('LiveEngine presets', () => {
     await live.close()
   })
 
+  it('brings a preset’s own tuning in the same step, and lets it go with the preset; one given by hand stays', async () => {
+    const { ctx, live } = await build()
+    registerRecorded(live, ctx, 'pad', 'instrument')
+    registerRecorded(live, ctx, 'bell', 'instrument')
+    const tunings = () => live.document.score.meta?.tunings
+    const tuned: Patch = { ...preset('gong', { deviceId: 'pad' }), tuning: 'pelog' }
+    await live.loadPreset(tuned)
+    expect(tunings()).toEqual({ synth: { name: 'pelog', preset: true } })
+    expect(live.ownKeysTuning).toBe('pelog')
+    live.document.undo()
+    await live.whenRendered()
+    expect(tunings()).toBeUndefined()
+
+    await live.loadPreset(tuned)
+    await live.loadPreset(preset('plain', { deviceId: 'pad' }))
+    expect(tunings()).toBeUndefined()
+    // So does another instrument picked by itself, as one step.
+    await live.loadPreset(tuned)
+    await live.setInstrument('bell')
+    expect(tunings()).toBeUndefined()
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.instrumentId).toBe('pad')
+    expect(tunings()).toEqual({ synth: { name: 'pelog', preset: true } })
+
+    // Given by hand, it is the Keys' and not the preset's.
+    live.document.apply({ type: 'score.setMeta', patch: { tunings: { synth: { name: 'blue', root: 4 } } } })
+    live.document.endGesture()
+    await live.loadPreset(preset('plain', { deviceId: 'pad' }))
+    await live.setInstrument('bell')
+    expect(tunings()).toEqual({ synth: { name: 'blue', root: 4 } })
+    await live.close()
+  })
+
   it('changes nothing when a preset’s effect or instrument fails to load', async () => {
     const { ctx, live } = await build()
     registerRecorded(live, ctx, 'pad', 'instrument')

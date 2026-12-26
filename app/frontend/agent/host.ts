@@ -38,6 +38,7 @@ import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
+import type { OwnTuning } from '@/audio/own-tuning'
 import type { PerformanceReading } from '@/audio/performance'
 import type { StartPlugin } from '@/audio/piece-start'
 import type { FieldGrid } from '@/audio/tempo'
@@ -1231,23 +1232,29 @@ export interface AgentHost {
   setScale(scale: ScaleLock): void
   /**
    * The tuning the keys play in (`arrangement.snapshot.tuning`), as the
-   * picker beside the key sets it: an undo step. Slendro, Pelog, Rast and
-   * Bayati set the key's scale in the same step; a key given beside it is
-   * set in that step instead.
+   * picker beside the key sets it: an undo step. One that is laid on a scale
+   * (`KEY_TUNING_SCALES`) sets the key's in the same step; a key given beside
+   * it is set in that step instead, and so is the root the tuning is set on
+   * where that is not the key's (null: the key's again).
    */
-  setTuning(tuning: KeyTuningId, key?: ScaleLock): void
+  setTuning(tuning: KeyTuningId, key?: ScaleLock, root?: number | null): void
+  /**
+   * The tuning the Keys (`KEYS_TUNED`) or one painted sound (`soundTuned`)
+   * has for itself, or null for the piece's again: an undo step.
+   */
+  setOwnTuning(holder: string, own: OwnTuning | null): void
   /** The note maker in front of the Keys' instrument, or none (`arrangement.snapshot.maker`), as the Notes block sets it: an undo step. */
   setNoteMaker(maker: PatchMaker | null, label: string): void
   /**
-   * What a key is tuned against now, as the note router has it: the piece's
-   * tuning on its root, against the root of the chord the loop plays; Equal
+   * What a key is tuned against now, as the note router has it: the Keys' own
+   * tuning or the piece's, on its root, against the root of the chord the loop plays; Equal
    * while a kit is under the keys. What listening to the keys judges pitch by.
    */
   keyTuning(): KeyTuning
   /**
    * What the rest of what sounds is judged by. With no sound, the piece's
    * tuning on its root against the chord the loop plays, whatever is under
-   * the keys. For one sound, the tuning its audio was rendered in: a factory
+   * the keys. For one sound, its own or the piece's, as its audio was rendered in: a factory
    * sound under By ear against its own chord, a generated one against the
    * chord it was generated on, one never rendered (an upload, a take, a
    * factory sound still in Equal) as it is.

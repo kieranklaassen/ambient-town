@@ -10,6 +10,7 @@ import { PRESETS } from './factory'
 import { FACTORY_SAMPLES, factorySample, soundChordRoot, variantSampleId } from './factory-sounds'
 import { generatedRecipe } from './generated-sounds'
 import { madeSoundUrl, type MadeSound } from './made-sounds'
+import type { TunedAs } from './own-tuning'
 import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 import { MemoryRenderStore } from './render-store'
@@ -105,6 +106,8 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     shift: 0,
     tempo: 120,
     tuning: { tuning: 'equal', root: 0 } as KeyTuning,
+    /** The sounds that have a tuning of their own. */
+    own: new Map<number, TunedAs>(),
   }
   /** The shift each factory sound in the engine was rendered at, as the page keeps it. */
   const shifts = new Map<number, number>()
@@ -133,7 +136,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     }),
     factoryTempo: () => state.tempo,
     factoryTempoOf: (sampleId: number) => tempos.get(sampleId),
-    tuning: () => state.tuning,
+    tuning: (sampleId: number) => state.own.get(sampleId) ?? state.tuning,
     factoryTuningOf: (sampleId: number) => tunings.get(sampleId),
   } satisfies SampleLoaderHost
   const loader = new SampleLoader(host, { budgetBytes })
@@ -1567,6 +1570,21 @@ describe('SampleLoader', () => {
       const chain = run.mock.calls.map(([job]) => job).find((job) => job.kind === 'made' && job.recipe.sampleId === CHAIN)!
       expect(chain).not.toHaveProperty('keyTuning')
       expect((chain as Extract<RenderJob, { kind: 'made' }>).source?.key).toMatch(/:just@9$/)
+    })
+
+    it('renders one sound in the tuning it has for itself, and what is made of it from that', async () => {
+      const { loader, run, state, recipe, made } = setup()
+      state.tuning = JUST_IN_A
+      state.own.set(pad.id, { tuning: 'pelog', root: 2, own: true })
+      made.set(PITCHED, { ...withNotes(recipe(PITCHED, null)), patch: { ...PRESETS[0], tuning: 'blue' } })
+      await loader.load(pad.id, pad.url)
+      await loader.load(PITCHED, madeSoundUrl(PITCHED))
+      expect(run.mock.calls[0][0]).toMatchObject({ kind: 'sound', keyTuning: { tuning: 'pelog', root: 2 } })
+      expect(loader.audioKey(pad.id)).toMatch(/:0:pelog@2$/)
+      // A patch's own tuning, on the root of the piece, until the piece says one for the sound.
+      expect(run.mock.calls[1][0]).toMatchObject({ kind: 'made', keyTuning: { tuning: 'blue', root: 9 } })
+      state.own.set(PITCHED, { tuning: 'equal', root: 9, own: true })
+      expect(loader.audioKey(PITCHED)).toBe(renderJobKey({ kind: 'made', recipe: made.get(PITCHED)! }))
     })
 
     it('renders it again when the tuning moves while it renders: what is taken in is in the tuning of now', async () => {

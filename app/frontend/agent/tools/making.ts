@@ -25,6 +25,7 @@ import {
   madeSoundUrl,
   type MadeSound,
 } from '@/audio/made-sounds'
+import { soundTunedAs, tuningsOf } from '@/audio/own-tuning'
 import { knownLook } from '@/audio/sound-look'
 import { madeRecipeAt, madeWayTakesOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { fittedEffectPreset } from '@/pages/live/saved-effect-presets'
@@ -215,10 +216,10 @@ function soundThere(host: AgentHost, soundId: number): boolean {
   )
 }
 
-/** A recipe's audio, in the piece's tuning: rendered off the page's own thread where the page can, here where it cannot. */
+/** A recipe's audio, in the piece's tuning or the one it has there for itself: rendered off the page's own thread where the page can, here where it cannot. */
 export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> {
-  const piece = { tuning: host.arrangement.snapshot.tuning, root: host.state().scale.root }
-  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source, keyTuning: madeKeyTuning(recipe, piece) })
+  const keyTuning = () => madeKeyTuning(recipe, soundTunedAs(tuningsOf(host.arrangement.document.score), recipe.sampleId))
+  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source, keyTuning: keyTuning() })
 }
 
 /**

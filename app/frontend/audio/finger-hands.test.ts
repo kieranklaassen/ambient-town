@@ -1,5 +1,5 @@
 import type { FingerEvent } from '@kieranklaassen/live-mix'
-import { tuneKey, type KeyTuning } from '@kieranklaassen/live-mix/dsp'
+import { KEY_TUNINGS, tuneKey, type KeyTuning } from '@kieranklaassen/live-mix/dsp'
 import { describe, expect, it } from 'vitest'
 
 import { FingerHands } from './finger-hands'
@@ -135,5 +135,27 @@ describe('tunedBend', () => {
     expect(tunedBend(60, 0.5, tuning)).toBeCloseTo(step / 2, 9)
     expect(tunedBend(127, 3, tuning)).toBeCloseTo(3, 9)
     expect(midiToFrequency(69)).toBe(440)
+  })
+
+  it('sets out from the pitch the note was struck at, and is on the tuning of now a key further on', () => {
+    const tuning: KeyTuning = { tuning: 'just', root: 0 }
+    const struck = 64
+    // Nothing jumps as the finger begins to move, and the next key is where the tuning has it.
+    expect(tunedBend(64, 0.001, tuning, struck)).toBeCloseTo(0.001, 2)
+    expect(struck + tunedBend(64, 1, tuning, struck)).toBeCloseTo(tuneKey(65, tuning), 9)
+    expect(struck + tunedBend(64, -4, tuning, struck)).toBeCloseTo(tuneKey(60, tuning), 9)
+    // Back in Equal under a note that was struck in Just, the same.
+    expect(tuneKey(64, tuning) + tunedBend(64, 2, { tuning: 'equal', root: 0 }, tuneKey(64, tuning))).toBeCloseTo(66, 9)
+  })
+
+  it('settles on the tuned key in every tuning there is, from every key', () => {
+    for (const tuning of KEY_TUNINGS) {
+      for (let key = 60; key < 72; key += 1) {
+        const context: KeyTuning = { tuning, root: 2 }
+        for (const steps of [-7, -2, -1, 1, 3, 5]) {
+          expect(tuneKey(key, context) + tunedBend(key, steps, context)).toBeCloseTo(tuneKey(key + steps, context), 9)
+        }
+      }
+    }
   })
 })

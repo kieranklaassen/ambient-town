@@ -128,6 +128,7 @@ import {
   isKitInstrument,
   registerStockWasmDevices,
   type KeyTuning,
+  type KeyTuningId,
   WasmDevice,
   type WasmDeviceOptions,
   type ZoneMap,
@@ -149,6 +150,7 @@ import {
   INSTRUMENT_META,
   KEY_META,
   MAKER_META,
+  TUNINGS_META,
   SYNTH_TRACK,
   addedEffectIndex,
   brushLaneId,
@@ -217,6 +219,7 @@ import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpac
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { Metronome } from './metronome'
 import { KeysMaker, makerEntry, makerFrom, makerKeyOf, makerLevelScale, sameMaker } from './note-maker'
+import { KEYS_TUNED, ownTuningsFrom, sameOwnTuning, withOwnTuning } from './own-tuning'
 import { EQUAL_TUNING, scaleLockFrom } from './play-tools'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
@@ -1648,21 +1651,19 @@ export class LiveEngine {
     if (!playing || (idAlone && playing.deviceId === id)) return false
     const name = this.engine.devices.describe(id).name
     const label = `Play ${name}`
-    const applied = this.write(
-      {
-        type: 'device.replace',
-        id: playing.id,
-        device: {
-          id: freshDeviceId(this.document.score, id),
-          deviceId: id,
-          params: { ...params },
-          bypass: false,
-          ...(state === undefined ? {} : { state }),
-        },
+    const replace: Operation = {
+      type: 'device.replace',
+      id: playing.id,
+      device: {
+        id: freshDeviceId(this.document.score, id),
+        deviceId: id,
+        params: { ...params },
+        bypass: false,
+        ...(state === undefined ? {} : { state }),
       },
-      label,
-      author,
-    )
+    }
+    const tuning = this.presetTuningOps()
+    const applied = this.write(tuning.length > 0 ? { type: 'batch', label, ops: [replace, ...tuning] } : replace, label, author)
     if (!applied) return false
     await this.instrumentLoaded()
     return true
@@ -1790,6 +1791,7 @@ export class LiveEngine {
             device: { id: freshDeviceId(this.document.score, ZONE_INSTRUMENT), deviceId: ZONE_INSTRUMENT, params: { ...params }, bypass: false },
           },
           { type: 'score.setMeta', patch: { [INSTRUMENT_META]: { id: instrument.id, name: instrument.name } } },
+          ...this.presetTuningOps(),
         ],
       },
       label,
@@ -1868,6 +1870,7 @@ export class LiveEngine {
     // A preset is what plays the notes whole: one with no note maker takes out the one that was there.
     const maker = makerFrom(preset.maker)
     if (!sameMaker(maker, this.maker)) ops.push({ type: 'score.setMeta', patch: { [MAKER_META]: makerEntry(maker) } })
+    ops.push(...this.presetTuningOps(preset.tuning))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     if (!applied) {
       await this.whenRendered()
@@ -1875,6 +1878,24 @@ export class LiveEngine {
     }
     await this.instrumentLoaded()
     return swapped ? 'swapped' : 'updated'
+  }
+
+  /**
+   * What of the Keys' tuning goes with a change of what they play. A preset
+   * with a tuning of its own brings it, and it goes again with the preset. One
+   * the person gave the Keys stays through every preset that has none.
+   */
+  private presetTuningOps(tuning?: KeyTuningId): Operation[] {
+    const entry = this.document.score.meta?.[TUNINGS_META]
+    const was = ownTuningsFrom(entry)[KEYS_TUNED]
+    const next = tuning ? { tuning, preset: true as const } : was?.preset ? null : was
+    if (sameOwnTuning(was, next)) return []
+    return [{ type: 'score.setMeta', patch: { [TUNINGS_META]: withOwnTuning(entry, KEYS_TUNED, next ?? null) } }]
+  }
+
+  /** The tuning the Keys have for themselves, or none: what a preset made of them carries. */
+  get ownKeysTuning(): KeyTuningId | undefined {
+    return ownTuningsFrom(this.document.score.meta?.[TUNINGS_META])[KEYS_TUNED]?.tuning
   }
 
   /**

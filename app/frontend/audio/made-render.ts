@@ -22,6 +22,7 @@ import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { describeFactoryDevice, sinePhrase, type FactoryRenderContext } from './factory'
 import type { MadeSound } from './made-sounds'
 import { inheritedKey, ownKey } from './own-key'
+import type { TunedAs } from './own-tuning'
 
 /** True for a patch whose instrument plays a sample: its recipe needs a `source`. */
 export function playsSample(patch: Pick<Patch, 'instrument'>): boolean {
@@ -160,14 +161,19 @@ export function generatedChordRoot(recipe: MadeSound): number | null {
  * or weather with no pitch in it). Under By ear a generated sound is tuned
  * against its own chord; a sound made by hand has none to name, and is tuned
  * against the root of the piece.
+ *
+ * A patch can say a tuning of its own (`Patch.tuning`), and is then in that
+ * one, on the root of `piece`, unless the piece says one for this very sound
+ * (`TunedAs.own`), which goes before it.
  */
-export function madeKeyTuning(recipe: MadeSound, piece: KeyTuning | undefined): KeyTuning | undefined {
-  if (!piece || piece.tuning === 'equal') return undefined
+export function madeKeyTuning(recipe: MadeSound, piece: TunedAs | undefined): KeyTuning | undefined {
+  const tuning = (piece?.own ? piece.tuning : (recipe.patch.tuning ?? piece?.tuning)) ?? 'equal'
+  if (tuning === 'equal') return undefined
   const { instrument } = recipe.patch
   if (!instrument || isKitInstrument(instrument.deviceId) || recipe.notes.length === 0) return undefined
   if (recipe.generated && !recipe.generated.pitched) return undefined
-  const plain = { tuning: piece.tuning, root: piece.root }
-  if (piece.tuning !== 'by-ear') return plain
+  const plain = { tuning, root: piece?.root ?? 0 }
+  if (tuning !== 'by-ear') return plain
   const chordRoot = generatedChordRoot(recipe)
   return chordRoot === null ? plain : { ...plain, chordRoot }
 }
@@ -182,7 +188,8 @@ function sameNotes(a: readonly PhraseNote[], b: readonly PhraseNote[]): boolean 
  */
 export function renderMadeSound(sound: MadeSound, context: MadeRenderContext): Promise<PlanarAudio> {
   const { source, keyTuning, ...render } = context
-  const { patch } = sound
+  // Which tuning it is in has been settled (`madeKeyTuning`): its own is not laid on it once more.
+  const patch = sound.patch.tuning === undefined ? sound.patch : { ...sound.patch, tuning: undefined }
   const shape = {
     ...render,
     describe: describeFactoryDevice,

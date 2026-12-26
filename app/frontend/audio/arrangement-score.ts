@@ -31,6 +31,8 @@
 //   meta   reverb                where an earlier build kept the master reverb's knobs; its mix is 0 once the plate is in the chain
 //   meta   mix                   that the piece holds the Master fader's own level
 //   transport.seed               what everything left to chance is drawn from
+//   meta   tuning                the tuning of the piece, and its root where that is not the key's
+//   meta   tunings               the tunings of their own, by the track that has one (`own-tuning.ts`)
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
 //   meta   realign               how long before the piece comes round to the same place
 //   meta   kept                  settings a device was saved with that this build's device has not
@@ -199,11 +201,20 @@ export const LENGTH_META = 'length'
 export const TIME_META = 'time'
 /**
  * The entry that holds the piece's tuning: `{ name }`, one of live-mix's
- * `KEY_TUNINGS`. A piece in Equal, which is every piece saved before there
+ * `KEY_TUNINGS`, with a `root` (a pitch class) where it is set on another
+ * than the key's. A piece in Equal, which is every piece saved before there
  * was a choice, has no entry at all, and a build from before then reads a
  * piece that has one in Equal. `docs/tuning.md` says what each tuning does.
  */
 export const TUNING_META = 'tuning'
+/**
+ * The entry that holds the tunings of their own: by the track that has one
+ * (`synth`, `brush-<id>`), `{ name, root }` as the piece's is. What is not in
+ * it plays in the piece's tuning, and a piece where everything does has no
+ * entry (`own-tuning.ts`). A build from before there were any keeps the entry
+ * and plays everything in the piece's.
+ */
+export const TUNINGS_META = 'tunings'
 /**
  * The entry that holds the note maker in front of the instrument (a
  * live-mix `PatchMaker` without its key, which is the piece's own). A piece
@@ -634,9 +645,15 @@ export function tuningFrom(entry: JsonValue | undefined): KeyTuningId {
   return isKeyTuningId(name) ? name : 'equal'
 }
 
-/** The tuning a tuning should be saved as: the entry, or null for Equal, which has none. */
-export function tuningEntry(tuning: KeyTuningId): JsonObject | null {
-  return tuning === 'equal' ? null : { name: tuning }
+/** The root a tuning entry says for itself, as a pitch class: null for none, which is the root it follows. */
+export function tuningRootFrom(entry: JsonValue | undefined): number | null {
+  const root = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry.root : undefined
+  return typeof root === 'number' && Number.isInteger(root) && root >= 0 && root <= 11 ? root : null
+}
+
+/** The tuning a tuning should be saved as: the entry, or null for Equal, which has none. `root` is the one it is set on where that is not the key's. */
+export function tuningEntry(tuning: KeyTuningId, root: number | null = null): JsonObject | null {
+  return tuning === 'equal' ? null : { name: tuning, ...(root === null ? {} : { root }) }
 }
 
 /** How many beats (quarter notes) a bar of the document's piece is. */

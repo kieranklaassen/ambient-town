@@ -20,6 +20,7 @@ import { strokeAudio } from '@/audio/way-takes'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LIVE_ENGINE_OPTIONS, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId, madeSoundUrl } from '@/audio/made-sounds'
+import { soundTunedAs, tuningsOf } from '@/audio/own-tuning'
 import { createRenderRunner } from '@/audio/render-pool'
 import { NullRenderStore } from '@/audio/render-store'
 import { Renders } from '@/audio/renders'
@@ -246,6 +247,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
       return isTakeSampleId(sampleId) ? takeUrl(sampleId) : null
     }
     const shift = factoryShift(arrangement.snapshot.key)
+    const tunings = tuningsOf(arrangement.score)
     const deviceMemory = (navigator as { deviceMemory?: number }).deviceMemory
     const loader = new SampleLoader(
       {
@@ -267,6 +269,8 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
         // A drum loop or a pulse is played at the tempo the piece was saved at.
         factoryTempo: () => arrangement.bpm,
         factoryTempoOf: () => undefined,
+        // In the piece's tuning, or in the one a sound has for itself, as the page it was made on renders it.
+        tuning: (sampleId) => soundTunedAs(tunings, sampleId),
       },
       { budgetBytes: predictedBudgetBytes(deviceMemory) },
     )

@@ -30,14 +30,21 @@ function tunedPlace(place: number, tuning: KeyTuning): number {
 
 /**
  * How far a bend of so many keys moves the pitch: a finger that slides to the next key lands on that
- * key's note in the piece's tuning, not on an equal step beside it. In equal temperament it is as it came.
+ * key's note in the tuning, not on an equal step beside it. In equal temperament it is as it came.
+ *
+ * `struck` is the pitch the note sounds at unbent, where that is not what the tuning makes of its key now:
+ * under By ear the chord has changed since, or the tuning was. The bend sets out from there and is on the
+ * tuning's own line a key further on, so a note never jumps as a finger begins to move, and one that
+ * settles is in tune.
  */
-export function tunedBend(key: number, bend: number, tuning: KeyTuning): number {
-  if (bend === 0 || tuning.tuning === 'equal') return bend
+export function tunedBend(key: number, bend: number, tuning: KeyTuning, struck?: number): number {
+  if (bend === 0) return 0
   const to = key + bend
   // Past the last key there is no tuning to follow: the rest of the way is as it came.
   const over = to - Math.min(KEY_MAX, Math.max(0, to))
-  return tunedPlace(to, tuning) - tunedPlace(key, tuning) + over
+  const from = tunedPlace(key, tuning)
+  const off = struck === undefined ? 0 : struck - from
+  return (tuning.tuning === 'equal' ? bend : tunedPlace(to, tuning) - from + over) - off * Math.min(1, Math.abs(bend))
 }
 
 export class FingerVoices {

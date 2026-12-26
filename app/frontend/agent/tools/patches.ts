@@ -9,6 +9,7 @@ import {
   CHAIN_PREVIEW_INPUT_SECONDS,
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
+  type KeyTuningId,
 } from '@kieranklaassen/live-mix/dsp'
 
 import { masterChainPinned } from '@/audio/arrangement-score'
@@ -84,6 +85,7 @@ function describePatch(entry: PatchEntry) {
     description: patch.description,
     ...(patch.instrument ? { instrument: patch.instrument.deviceId } : {}),
     ...(patch.maker ? { noteMaker: patch.maker.makerId } : {}),
+    ...(patch.tuning ? { tuning: patch.tuning } : {}),
     effects: patch.effects.map((effect) => effect.deviceId),
     ...(entry.pack ? { pack: entry.pack } : {}),
     ...(entry.direction ? { direction: entry.direction } : {}),
@@ -637,12 +639,14 @@ export const patchTools: AgentTool[] = [
       let instrument = args.instrument
       let effects = args.effects
       let maker: PatchMaker | null = null
+      let tuning: KeyTuningId | undefined
       if (!instrument) {
         const engine = needEngine(host)
         instrument = capturePatchDevice(engine.synth.device)
         effects ??= engine.effectHost('instrument')!.host.inserts.map(capturePatchDevice)
         // What stands in front of the instrument is of the sound as it is: captured with it.
         maker = engine.maker
+        tuning = engine.ownKeysTuning
       }
       if (findDeviceDescriptor(host, instrument.deviceId).category !== 'instrument') {
         fail(`"${instrument.deviceId}" is an effect. A preset needs an instrument; an effects-only patch is saved with save_chain.`)
@@ -654,6 +658,7 @@ export const patchTools: AgentTool[] = [
         description: args.description ?? (args.id ? host.made.preset(args.id)?.description : undefined) ?? '',
         instrument,
         ...(maker ? { maker } : {}),
+        ...(tuning ? { tuning } : {}),
         effects: effects ?? [],
       })
       const measured = await measuredToKeep(host, tried, 'preset', args.soundId)
