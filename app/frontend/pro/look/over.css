@@ -1294,7 +1294,8 @@
   color: inherit;
 }
 
-.workstation-shell.sg-grid .al-pick__row--cursor > .al-tuning-mark :is(.al-tuning-mark__line, .al-tuning-mark__step[data-off]) {
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-tuning-mark .al-tuning-mark__line,
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-tuning-mark .al-tuning-mark__step[data-off] {
   stroke: color-mix(in srgb, currentColor 40%, transparent);
 }
 
@@ -1391,7 +1392,8 @@
   fill: var(--pro-edge);
 }
 
-.workstation-shell.sg-grid .al-tuning-picture__key[data-off] > :is(.al-tuning-picture__cap, .al-tuning-picture__name) {
+.workstation-shell.sg-grid .al-tuning-picture__key[data-off] > .al-tuning-picture__cap,
+.workstation-shell.sg-grid .al-tuning-picture__key[data-off] > .al-tuning-picture__name {
   opacity: 0.4;
 }
 
@@ -1692,7 +1694,8 @@
     --al-part: 44px;
   }
 
-  .workstation-shell.sg-grid .al-tuning__detail :is(.al-tuning__plain, .al-pick__action) {
+  .workstation-shell.sg-grid .al-tuning__detail .al-tuning__plain,
+  .workstation-shell.sg-grid .al-tuning__detail .al-pick__action {
     block-size: 44px;
   }
 
@@ -1703,7 +1706,8 @@
   /* A phone's page is drawn a quarter larger, so 36 px is a finger's 45 there. */
   @container (max-width: 479px) {
     .workstation-shell.sg-grid .al-tuning__row,
-    .workstation-shell.sg-grid .al-tuning__detail :is(.al-tuning__plain, .al-pick__action),
+    .workstation-shell.sg-grid .al-tuning__detail .al-tuning__plain,
+    .workstation-shell.sg-grid .al-tuning__detail .al-pick__action,
     .workstation-shell.sg-grid .al-pick__body--tuning > .al-pick__rail > .al-pick-chip {
       block-size: 36px;
     }
