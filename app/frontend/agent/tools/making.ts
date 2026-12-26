@@ -360,7 +360,7 @@ export const makingTools: AgentTool[] = [
     name: 'list_devices',
     title: 'List instruments and effects',
     description:
-      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. An instrument of the app\'s own says its family, the group of the Presets list most of its presets are in (pad, keys, bass, bell, string, plucked, wind, voice, organ, drone, texture, drum): the picker lists the instruments under it, so family "drum" is the kits, and the group\'s own name ("drums") is taken for it too. A plug-in instrument has none here; the picker lists those together under Plug-ins. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
+      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. An instrument of the app\'s own says its family, the group of the Presets list most of its presets are in (pad, keys, bass, bell, string, plucked, wind, voice, organ, drone, texture, drum): the picker lists the instruments under it, so family "drum" is drums, and the group\'s own name ("drums") is taken for it too. A plug-in instrument has none here; the picker lists those together under Plug-ins. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
     area: 'making',
     input: object({
       category: choice(
@@ -368,7 +368,7 @@ export const makingTools: AgentTool[] = [
         DEVICE_CATEGORIES.map((category) => category.id),
       ),
       family: choice(
-        'Only the instruments of this family, as the instrument picker groups them: "drum" for the kits, "bass" for the basses. A family is taken by its id or by its group\'s name, so "drum" and "drums" are the same.',
+        'Only the instruments of this family, as the instrument picker groups them: "drum" for drums, "bass" for the basses. A family is taken by its id or by its group\'s name, so "drum" and "drums" are the same.',
         INSTRUMENT_FAMILY_NAMES,
       ),
       query: string('Only devices whose name, description or what they are asked for by (binaural, brainwave, theta, sleep) has every one of these words.'),

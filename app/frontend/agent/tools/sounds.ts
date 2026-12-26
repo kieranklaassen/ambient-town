@@ -168,7 +168,7 @@ export const soundTools: AgentTool[] = [
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
       kind: choice('Only sounds of this kind.', SOUND_KINDS),
-      family: choice('Only the factory sounds of this family: the basses, what is played on a drum kit (loops, fills and single hits), or the glitch loops. "drum" is taken for drums, as list_devices names the kits\' family.', SOUND_FAMILY_NAMES),
+      family: choice('Only the factory sounds of this family: the basses, what is played on a drum kit (loops, fills and single hits), or the glitch loops. "drum" is taken for drums, as list_devices names the family.', SOUND_FAMILY_NAMES),
       pack: string(`Only the factory sounds of this pack, by its id from list_packs; "${FACTORY_BANK}" for the factory sounds that belong to no pack.`),
       query: string('Only sounds whose name or description has every one of these words.'),
       tag: string(`Only the local sounds whose file has this tag: a colour (${TAG_COLOURS.join(', ')}) or a tag\'s name.`),

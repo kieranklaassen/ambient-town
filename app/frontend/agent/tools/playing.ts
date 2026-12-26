@@ -282,7 +282,7 @@ export const playingTools: AgentTool[] = [
     name: 'bend_note',
     title: 'Bend, press or slide a held note',
     description:
-      'Moves a note you hold with note_on, as a finger that stays on its key does: bend in semitones off the note, press how hard it lies on it, slide where on the key it is. It stays so until it is moved again or let go. Give what changes. An instrument without fingers plays on as it was (heard false): get_device says which have them. To play a phrase whose notes bend as they sound, give play_notes fingers instead.',
+      'Moves a note you hold with note_on, as a finger that stays on its key does: bend in semitones off the note, press how hard it lies on it, slide where on the key it is. It stays so until it is moved again or let go. Give what changes. An instrument without fingers plays on as it was (heard false): list_devices marks those that have them. To play a phrase whose notes bend as they sound, give play_notes fingers instead.',
     area: 'playing',
     input: object(
       {

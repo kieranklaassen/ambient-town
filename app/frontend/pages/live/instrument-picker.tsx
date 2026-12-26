@@ -1109,7 +1109,7 @@ function LoadedBlock({
             testId="sound-search"
             info={infoProps(
               'Search',
-              'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the kits, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
+              'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the drums, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
             )}
             countInfo={infoProps(
               'Count',
