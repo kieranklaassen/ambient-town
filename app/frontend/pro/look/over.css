@@ -1495,7 +1495,7 @@
     border-inline-start: 0;
   }
 
-  .workstation-shell.sg-grid .al-pick__detail:not(.al-tuning__detail) > :not(:first-child, :last-child),
+  .workstation-shell.sg-grid :where(.al-pick__body:not(.al-pick__body--tuning)) > .al-pick__detail > :not(:first-child, :last-child),
   .workstation-shell.sg-grid .al-pick__does > :not(.al-pick__action) {
     display: none;
   }

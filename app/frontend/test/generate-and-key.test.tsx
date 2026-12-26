@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
+import { KEY_TUNINGS, KEY_TUNING_LABELS, KEY_TUNING_NOTES, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { findInfo } from '@kieranklaassen/live-mix/react'
 
 import { runTool } from '@/agent/run'
@@ -35,6 +35,7 @@ import SampleBrowser, {
 import { FOLLOWED_WAIT_MS, TEMPO_SETTLE_MS, useGenerate, type FactoryRenderer } from '@/pages/live/use-generate'
 
 import { undescribedControls } from './info-coverage'
+import { pieceTuningChoice } from './tuning-choice'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
@@ -49,7 +50,7 @@ describe('KeyControl', () => {
 
   it('shows the key of the piece and sets its root and its scale, each leaving the other', () => {
     const onScaleChange = vi.fn()
-    const { container } = render(<KeyControl scale={E_MINOR} onScaleChange={onScaleChange} tuning="equal" onTuningChange={vi.fn()} />)
+    const { container } = render(<KeyControl scale={E_MINOR} onScaleChange={onScaleChange} tuning={pieceTuningChoice()} />)
     expect(undescribedControls(container)).toEqual([])
     expect(screen.getByTestId('master-key').textContent).toContain('Key')
     expect(select('master-key-root').value).toBe('4')
@@ -65,62 +66,56 @@ describe('KeyControl', () => {
     expect(select('master-key-root').getAttribute('data-lm-info')).not.toBeNull()
   })
 
-  it('picks the tuning of the piece after the scale, from the nine in their order, and says what the one picked suits', () => {
-    const onTuningChange = vi.fn()
-    const props = { scale: E_MINOR, onScaleChange: vi.fn(), onTuningChange }
-    const { container, rerender } = render(<KeyControl {...props} tuning="equal" />)
-    const picker = select('master-key-tuning')
-    const text = () => findInfo(picker, container)?.entry.text ?? ''
+  it('picks the tuning of the piece after the scale, from all there are, and says what one hears in the one picked', () => {
+    const onPick = vi.fn()
+    const props = { scale: E_MINOR, onScaleChange: vi.fn() }
+    const choice = (tuning: KeyTuningId, root: number | null = null) => pieceTuningChoice(tuning, { root, scale: E_MINOR, onPick })
+    const { container, rerender } = render(<KeyControl {...props} tuning={choice('equal')} />)
+    const cell = screen.getByTestId('master-key-tuning')
+    const text = () => findInfo(cell, container)?.entry.text ?? ''
     // In a group of its own after the scale's: it goes behind the bar's More before the key does.
-    expect(select('master-key-scale').compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(picker.closest('[data-rank]')).not.toBe(select('master-key-scale').closest('[data-rank]'))
-    expect([...picker.options].map((option) => option.value)).toEqual([...KEY_TUNINGS])
-    expect([...picker.options].map((option) => option.textContent)).toEqual([
-      'Equal',
-      'By ear',
-      'Just',
-      'Pythagorean',
-      'Meantone',
-      'Slendro',
-      'Pelog',
-      'Rast',
-      'Bayati',
-    ])
-    expect(picker.value).toBe('equal')
-    expect(findInfo(picker, container)?.entry.title).toBe('Tuning')
-    expect(text()).toContain('A at 440')
-    expect(text()).toContain('Slendro, Pelog, Rast and Bayati each set the scale')
-    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(select('master-key-scale').compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cell.closest('[data-rank]')).not.toBe(select('master-key-scale').closest('[data-rank]'))
+    expect(cell.textContent).toContain('Equal')
+    expect(findInfo(cell, container)?.entry.title).toBe('Tuning')
+    expect(text()).toContain(KEY_TUNING_NOTES.equal.about)
     expect(undescribedControls(container)).toEqual([])
 
-    fireEvent.change(picker, { target: { value: 'just' } })
-    expect(onTuningChange).toHaveBeenLastCalledWith('just')
-    fireEvent.change(picker, { target: { value: 'slendro' } })
-    expect(onTuningChange).toHaveBeenLastCalledWith('slendro')
+    fireEvent.click(cell)
+    const list = screen.getByTestId('master-key-tuning-list')
+    const listed = [...list.querySelectorAll('[role="option"] .al-pick__name')].map((name) => name.textContent)
+    expect([...listed].sort()).toEqual(KEY_TUNINGS.map((id) => KEY_TUNING_LABELS[id]).sort())
+    expect(undescribedControls(document.body)).toEqual([])
+    fireEvent.doubleClick(screen.getByTestId('master-key-tuning-row-just'))
+    expect(onPick).toHaveBeenLastCalledWith({ tuning: 'just', root: null })
+    fireEvent.click(cell)
+    fireEvent.doubleClick(screen.getByTestId('master-key-tuning-row-slendro'))
+    expect(onPick).toHaveBeenLastCalledWith({ tuning: 'slendro', root: null })
 
-    // The page hands the pick back: what the entry says follows it.
-    rerender(<KeyControl {...props} tuning="by-ear" />)
-    expect(picker.value).toBe('by-ear')
-    expect(text()).toContain('the root never moves')
-    rerender(<KeyControl {...props} tuning="pelog" />)
-    expect(text()).toContain('sets the scale to Minor')
-    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    // The page hands the pick back: the cell and what its entry says follow it.
+    rerender(<KeyControl {...props} tuning={choice('by-ear')} />)
+    expect(cell.textContent).toContain('By ear')
+    expect(text()).toContain(KEY_TUNING_NOTES['by-ear'].about)
+    rerender(<KeyControl {...props} tuning={choice('pelog', 2)} />)
+    expect(cell.textContent).toContain('Pelog on D')
     expect(undescribedControls(container)).toEqual([])
   })
 
   it('has the name that shows behind each list, which makes the list as wide as it, so its arrow stands beside its name and not beside the next', () => {
-    const props = { onScaleChange: vi.fn(), onTuningChange: vi.fn() }
+    const props = { onScaleChange: vi.fn() }
     const behind = (testId: string) => {
       const name = select(testId).previousElementSibling!
       // It is for the eye's room alone: the list itself says what is chosen.
       expect(name.getAttribute('aria-hidden')).toBe('true')
       return name.textContent
     }
-    const letters = () => ['master-key-root', 'master-key-scale', 'master-key-tuning'].map(behind)
-    const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning="equal" />)
-    expect(letters()).toEqual(['E', 'Minor', 'Equal'])
-    rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning="pythagorean" />)
-    expect(letters()).toEqual(['E', 'Major pentatonic', 'Pythagorean'])
+    const letters = () => ['master-key-root', 'master-key-scale'].map(behind)
+    const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning={pieceTuningChoice()} />)
+    expect(letters()).toEqual(['E', 'Minor'])
+    rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning={pieceTuningChoice('pythagorean')} />)
+    expect(letters()).toEqual(['E', 'Major pentatonic'])
+    // The tuning opens a list of its own and is as wide as its name by itself.
+    expect(screen.getByTestId('master-key-tuning').textContent).toBe('Pythagorean')
   })
 })
 

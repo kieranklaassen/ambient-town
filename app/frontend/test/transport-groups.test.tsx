@@ -14,6 +14,8 @@ import { createPlayheadStore } from '@/pages/live/playhead-store'
 import { TOP_BAR_RANKS } from '@/pages/live/top-bar-ranks'
 import Transport, { type LinkCell } from '@/pages/live/transport'
 import { createValueStore } from '@/pages/live/value-store'
+
+import { pieceTuningChoice } from './tuning-choice'
 import { undescribedControls } from './info-coverage'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
@@ -62,7 +64,7 @@ function renderBar(menu = false) {
         onLinkToggle={vi.fn()}
         menu={menu}
       />
-      <KeyControl scale={{ root: 0, scale: 'major' }} onScaleChange={vi.fn()} tuning="equal" onTuningChange={vi.fn()} />
+      <KeyControl scale={{ root: 0, scale: 'major' }} onScaleChange={vi.fn()} tuning={pieceTuningChoice()} />
     </>,
   )
 }

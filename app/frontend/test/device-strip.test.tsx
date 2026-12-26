@@ -16,7 +16,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor, type ModulatedDevice } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import type { ProKnob } from '@kieranklaassen/live-mix/pro-ui'
-import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type KeyTuningId, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { KEY_TUNING_NOTES, KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { DEVICE_SKINS, findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
@@ -89,7 +89,10 @@ import {
   type StripView,
 } from '@/pages/live/workstation-layout'
 
+import type { TuningChoice, TuningPick } from '@/pages/live/tuning-picker'
+
 import { undescribedControls } from './info-coverage'
+import { pieceTuningChoice } from './tuning-choice'
 import { doubleClicks, drawn, handSets, pulls, sliderPart } from './pro-hand'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -257,9 +260,14 @@ function Strip({
   mixShown,
   voice,
   onTuningChange = () => {},
+  keysTuning,
+  soundTuning,
 }: {
   /** Collects what the tuning picker sets, as the page hands it to the arrangement. */
-  onTuningChange?: (tuning: KeyTuningId) => void
+  onTuningChange?: (next: TuningPick) => void
+  /** The tunings of the Keys' instrument and of the painted sound alone, as the page hands them over; left out, their chains have none to choose. */
+  keysTuning?: TuningChoice
+  soundTuning?: TuningChoice
   /** The voice as a thing that plays the Keys, as the page hands it over; left out, a page with no Sing to offer. */
   voice?: PlayVoice
   /** What is left to chance about a stroke, as the page hands it over; left out, a painted sound's chain starts at its effects. */
@@ -329,7 +337,7 @@ function Strip({
   const [latch, setLatch] = useState(false)
   const [scaleOn, setScaleOn] = useState(false)
   const [scale, setScale] = useState<ScaleLock>(DEFAULT_SCALE_LOCK)
-  const [tuning, setTuning] = useState<KeyTuningId>('equal')
+  const [tuning, setTuning] = useState<TuningPick>({ tuning: 'equal', root: null })
   const [latched, setLatched] = useState<readonly number[]>([])
   const [computerKeys, setComputerKeys] = useState(true)
   useEffect(() => router.onLatchedChange(() => setLatched(router.latched)), [router])
@@ -414,11 +422,14 @@ function Strip({
           unlocked: isKitInstrument(instrumentId),
           scale,
           onScaleChange: setScale,
-          tuning,
-          onTuningChange: (next) => {
-            setTuning(next)
-            onTuningChange(next)
-          },
+          tuning: pieceTuningChoice(tuning.tuning, {
+            root: tuning.root,
+            scale,
+            onPick: (next) => {
+              setTuning(next)
+              onTuningChange(next)
+            },
+          }),
           latched,
           computerKeys,
           voice,
@@ -429,6 +440,8 @@ function Strip({
         instrumentId={instrumentId}
         instrumentLoadingId={loadingId}
         instrumentError={error}
+        keysTuning={keysTuning}
+        soundTuning={soundTuning}
         onInstrumentChange={onInstrumentChange}
         sound={sound}
         plugins={plugins}
@@ -1491,30 +1504,46 @@ describe('Playing tools on the keyboard', () => {
     expect(wide()).toBe('260')
   })
 
-  it('picks the tuning beside the key and scale, from the nine in their order, and says what the one picked suits', () => {
+  it('picks the tuning beside the key and scale, from all there are, and says what one hears in the one picked', () => {
     const onTuningChange = vi.fn()
     const { container } = render(<Strip enabled onTuningChange={onTuningChange} />)
-    const picker = screen.getByTestId<HTMLSelectElement>('scale-tuning')
-    const text = () => findInfo(picker, document.body)?.entry.text ?? ''
+    const cell = screen.getByTestId('scale-tuning')
+    const text = () => findInfo(cell, document.body)?.entry.text ?? ''
     // On the line under the key and the scale.
     const rows = screen.getByTestId('scale-name').closest('.al-play__rows')!
-    expect(rows.contains(picker)).toBe(true)
-    expect(screen.getByTestId('scale-name').compareDocumentPosition(picker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(picker.value).toBe('equal')
-    expect(infoOf(picker)).toBe('Tuning')
-    expect(text()).toContain('A at 440')
-    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(rows.contains(cell)).toBe(true)
+    expect(screen.getByTestId('scale-name').compareDocumentPosition(cell)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(cell.textContent).toContain('Equal')
+    expect(infoOf(cell)).toBe('Tuning')
     expect(undescribedControls(container)).toEqual([])
 
-    fireEvent.change(picker, { target: { value: 'just' } })
-    expect(onTuningChange).toHaveBeenLastCalledWith('just')
-    expect(picker.value).toBe('just')
-    expect(text()).toContain('drones and held chords')
-    fireEvent.change(picker, { target: { value: 'slendro' } })
-    expect(onTuningChange).toHaveBeenLastCalledWith('slendro')
-    expect(text()).toContain('sets the scale to Major pentatonic')
-    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    const take = (tuning: string) => {
+      fireEvent.click(cell)
+      fireEvent.click(screen.getByTestId(`scale-tuning-row-${tuning}`))
+      expect(undescribedControls(document.body)).toEqual([])
+      fireEvent.click(screen.getByTestId('scale-tuning-take'))
+    }
+    take('just')
+    expect(onTuningChange).toHaveBeenLastCalledWith({ tuning: 'just', root: null })
+    expect(cell.textContent).toContain('Just')
+    expect(text()).toContain(KEY_TUNING_NOTES.just.about)
+    take('slendro')
+    expect(onTuningChange).toHaveBeenLastCalledWith({ tuning: 'slendro', root: null })
+    expect(text()).toContain(KEY_TUNING_NOTES.slendro.about)
     expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('has the tuning of the instrument alone in its block, under the presets', () => {
+    const onPick = vi.fn()
+    const own: TuningChoice = { ...pieceTuningChoice('just'), of: 'Sine', picked: null, onPick }
+    const { container } = render(<Strip enabled keysTuning={own} />)
+    const cell = screen.getByTestId('keys-tuning')
+    expect(cell.closest('[data-testid="device-instrument"]')).not.toBeNull()
+    expect(cell.textContent).toContain('As the piece')
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(cell)
+    fireEvent.doubleClick(screen.getByTestId('keys-tuning-row-rast'))
+    expect(onPick).toHaveBeenCalledExactlyOnceWith({ tuning: 'rast', root: null })
   })
 
   it('names in the Play block what plays the Keys now: the computer keys lit while they play', () => {
