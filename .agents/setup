@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb to build and test ambient-town: Ruby from .ruby-version,
+# Node 22, and what the Rails app, the plug-in host and the desktop test need.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n== %s (%s)\n' "$1" "$(date +%T)"; }
+
+step "System packages"
+packages=(xvfb xauth cmake ninja-build pkg-config libvips libyaml-dev libsqlite3-dev
+  libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 libasound2 libxss1
+  libasound2-dev libfreetype-dev libfontconfig1-dev libcurl4-openssl-dev libx11-dev
+  libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libxi-dev
+  libxrender-dev libgl1-mesa-dev libegl-dev)
+missing=()
+for p in "${packages[@]}"; do
+  dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || missing+=("$p")
+done
+if [ ${#missing[@]} -gt 0 ]; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+fi
+
+step "mise, Ruby and Node 22"
+if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
+  curl --compressed -fsSL https://mise.run | sh
+fi
+[ ! -x "$HOME/.local/bin/mise" ] || sudo ln -sf "$HOME/.local/bin/mise" /usr/local/bin/mise
+mise settings set ruby.compile false
+mise use -g "ruby@$(cat .ruby-version)" node@22
+
+# Plain `ruby`, `bin/rails` and `node` must find these versions in later shells,
+# ahead of the orb's own Node.
+shims="$HOME/.local/share/mise/shims"
+touch "$HOME/.profile" "$HOME/.bashrc"
+for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.bash_profile"; do
+  [ -f "$profile" ] || continue
+  grep -Fq "$shims" "$profile" || printf '\nexport PATH="%s:$PATH"\n' "$shims" >> "$profile"
+done
+export PATH="$shims:$PATH"
+
+step "Gems"
+bundle check >/dev/null || BUNDLE_FROZEN=true bundle install
+
+# `npm ci` deletes and reinstalls everything each time, about a minute here.
+# The mark is inside the folder it speaks for, so a broken install has none.
+fingerprint() { { node -v; cat "$@"; } | sha256sum | cut -d' ' -f1; }
+current() { [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
+
+step "npm packages"
+want=$(fingerprint package.json package-lock.json script/install-js)
+if ! current node_modules/.orb-setup "$want"; then
+  script/install-js --prefer-offline --no-audit --no-fund
+  echo "$want" > node_modules/.orb-setup
+fi
+
+step "Desktop packages and Electron"
+want=$(fingerprint desktop/package.json desktop/package-lock.json)
+if ! current desktop/node_modules/.orb-setup "$want"; then
+  npm --prefix desktop ci --prefer-offline --no-audit --no-fund
+  echo "$want" > desktop/node_modules/.orb-setup
+fi
+node desktop/node_modules/electron/install.js
+
+step "Development database"
+bin/rails db:prepare
+
+step "Done"
