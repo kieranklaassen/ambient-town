@@ -81,7 +81,7 @@ describe('set_tuning', () => {
     const host = createTestHost()
     await call(host, 'add_strokes', { strokes: [{ soundId: TUNED.id, startSec: 0 }] })
     const { sound } = await call(host, 'set_tuning', { of: 'sound', soundId: TUNED.id, tuning: 'rast', root: 2 })
-    expect(sound).toMatchObject({ soundId: TUNED.id, own: true, tuning: 'rast', rootName: 'D' })
+    expect(sound).toMatchObject({ soundId: TUNED.id, name: TUNED.name, own: true, tuningName: 'Rast', tuning: 'rast', rootName: 'D' })
     expect(own(host)).toEqual({ [soundTuned(TUNED.id)]: { tuning: 'rast', root: 2 } })
     expect((await call(host, 'list_tunings', { soundId: TUNED.id })).sound).toMatchObject({ own: true, tuning: 'rast' })
     expect((await call(host, 'list_tunings')).soundsWithTheirOwn).toMatchObject([{ soundId: TUNED.id, tuning: 'rast' }])
@@ -118,7 +118,7 @@ describe('audition_tuning', () => {
   it('plays a chord or a scale beside the piece on what is asked for, says where it is heard on a plain tone, and sets nothing', async () => {
     const { host, engine } = await createAudioTestHost()
     try {
-      expect(await call(host, 'audition_tuning', { tuning: 'just' })).toEqual({ playing: 'chord', tuning: 'just', name: 'Just', root: 0, rootName: 'C', heardOn: 'the instrument on Keys' })
+      expect(await call(host, 'audition_tuning', { tuning: 'just' })).toEqual({ playing: 'chord', tuning: 'just', tuningName: 'Just', root: 0, rootName: 'C', heardOn: 'the instrument on Keys' })
       expect(host.state().previewingId).toBe('tuning:chord:just@0:major:instrument')
       expect(await call(host, 'audition_tuning', { tuning: 'rast', heard: 'scale', root: 2, on: 'plain' })).toMatchObject({ playing: 'scale', rootName: 'D', heardOn: 'a plain tone' })
       expect(host.state().previewingId).toBe('tuning:scale:rast@2:major:plain')

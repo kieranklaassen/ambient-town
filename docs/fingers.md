@@ -3,8 +3,9 @@
 A key says one thing when it is struck: how hard. A finger that stays on it says more, and three things of it
 are heard while the note sounds, each for that note alone:
 
-- **Bend**: along the keys. In semitones off the note, and in the tuning of the piece: a bend of one key
-  lands on the pitch the tuning gives that key.
+- **Bend**: along the keys. In semitones off the note, and in the tuning the keys are in, their own or the
+  piece's ([tuning](tuning.md)): it starts from the tuned pitch of the note, and a bend of one key lands on
+  the pitch the tuning gives that key.
 - **Press**: how hard, or how flat, the finger lies. 0 to 1.
 - **Slide**: up and down the key. 0 to 1, resting at 0.5.
 

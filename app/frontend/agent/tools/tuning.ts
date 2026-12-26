@@ -24,7 +24,7 @@ const ROOT: JsonSchema = { type: ['integer', 'null'], minimum: 0, maximum: 11 }
 
 const described = (tuning: KeyTuningId, root: number) => ({
   tuning,
-  name: KEY_TUNING_LABELS[tuning],
+  tuningName: KEY_TUNING_LABELS[tuning],
   // Equal is the same from every note.
   ...(tuning === 'equal' ? {} : { root, rootName: NOTE_NAMES[root] }),
 })

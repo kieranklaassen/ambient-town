@@ -1322,7 +1322,7 @@
 
 .workstation-shell.sg-grid .al-tuning-picture text {
   fill: var(--pro-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   text-anchor: middle;
   user-select: none;

@@ -3521,6 +3521,19 @@
   padding-block-start: 0;
 }
 
+/* A finger's height for the cell that opens the list, in a bar that has the room: 44 px, which is 36 on a phone, whose page is drawn a quarter larger. */
+@media (pointer: coarse) {
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-own-tuning {
+    --al-part: 44px;
+  }
+
+  @media (max-width: 479px) {
+    .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-own-tuning {
+      --al-part: 36px;
+    }
+  }
+}
+
 /* The head of the block says it already. */
 .workstation-shell.sg-grid .al-tuning-block .al-own-tuning__name {
   display: none;
