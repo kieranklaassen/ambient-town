@@ -52,7 +52,7 @@ welcome:
         measure: the number before and after, measured the same way
       checked_by: repository
       open_to:
-        team: human looks, 3 days
+        team: auto-merge
         anyone: human looks, 7 days
 
     dependencies:
@@ -63,7 +63,31 @@ welcome:
           shows: all checks pass
       checked_by: repository
       open_to:
-        team: human looks, 3 days
+        team: auto-merge
+
+    main-branch:
+      about: repairs for a check that fails on main
+      must:
+        tests:
+          run: npm run check && npm test && bin/rails test && bin/rubocop && bin/bundler-audit
+          shows: all checks pass
+        proof: the check that failed on main passes
+      checked_by: repository
+      open_to:
+        team: auto-merge
+        anyone: human looks, 7 days
+
+    refactoring:
+      about: simpler code that does the same thing
+      must:
+        tests:
+          run: npm run check && npm test && bin/rails test && bin/rubocop
+          shows: all checks pass
+        reason: which future change it makes easier
+      checked_by: repository
+      open_to:
+        team: auto-merge
+        anyone: human looks, 7 days
 
   not_listed: refused
 

@@ -1,0 +1,49 @@
+autonomous_profile: hands-off
+autonomous_motions: [main-red, stack, climb]
+autonomous_trusted_authors: ['dependabot[bot]']
+autonomous_babysit_authors: ['dependabot[bot]']
+autonomous_landing: direct
+autonomous_ci: ignored
+autonomous_merge_method: merge
+autonomous_rules:
+  - Only make speed improvements, refactors and repairs of a check that fails on main, where AFG finds the work itself. The only dependency work is Dependabot's open pull requests and moving the live-mix pin. Leave other branches, pull requests and issues alone.
+  - Change one area at a time and name the existing tests that cover its behavior.
+  - For a refactor, explain which future change in a frequently edited area becomes easier, and why. Fewer lines are not required.
+  - For speed work, measure the same representative workload repeatedly before and after. Report both results and land only gains larger than the baseline variation.
+  - Preserve behavior, public names, UI, sound and audio timing, agent tools and stored sessions. Add no features.
+  - Move the live-mix pin in package.json and package-lock.json only to a commit on live-mix's main branch, which may be its newest commit, in a commit of its own that changes nothing else, with the desktop app check passing. Make engine, kit and plug-in host changes in live-mix, not here.
+autonomous_landing_steps:
+  - Fetch main just before landing and bring it into the branch if it moved.
+  - Land with a merge commit onto main; commit nothing to main directly.
+  - Write each commit subject as a plain sentence about what the app does now, with no feat: or fix: in front.
+  - Keep the rules in AGENTS.md, including agent-native coverage, info entries for every control, and docs that say what ran and where.
+  - Require independent review of the tested commit before landing it on the default branch.
+autonomous_judges:
+  - 'test/**'
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+  - '**/*.test.mjs'
+  - 'desktop/test/**'
+  - 'engine/test/**'
+  - '.rubocop.yml'
+  - 'tsconfig*.json'
+  - 'vitest.config.ts'
+  - 'config/ci.rb'
+  - 'config/bundler-audit.yml'
+  - 'script/test-engine'
+  - 'script/install-js'
+autonomous_checks:
+  - run: mise exec -- sh -ec "bundle check || BUNDLE_FROZEN=true bundle install"
+  - run: mise exec -- script/install-js --prefer-offline --no-audit --no-fund
+  - run: mise exec -- npm run check
+  - run: mise exec -- npm test -- --maxWorkers=2
+  - run: mise exec -- bin/rails db:test:prepare test
+  - run: mise exec -- env RAILS_ENV=test bin/rails db:seed:replant
+  - run: mise exec -- bin/rubocop
+  - run: mise exec -- bin/brakeman --quiet --no-pager --exit-on-warn --exit-on-error
+  - run: mise exec -- bin/bundler-audit check --update
+  - run: script/test-engine
+    paths: 'engine/** package.json package-lock.json'
+  - run: mise exec -- sh -ec "npm --prefix desktop ci --no-audit --no-fund && node node_modules/@kieranklaassen/live-mix/native/host/build.mjs --out desktop/build/host --test-plugins && npm run standalone && AMBIENT_LIVE_REQUIRE_DESKTOP=1 xvfb-run -a -s \"-screen 0 1920x1080x24\" npm run desktop:test"
+    paths: 'app/frontend/** standalone/** desktop/** engine/** package.json package-lock.json vite.*.ts'
+  - run: mise exec -- npm run standalone
