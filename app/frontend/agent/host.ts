@@ -42,6 +42,7 @@ import type { PerformanceReading } from '@/audio/performance'
 import type { StartPlugin } from '@/audio/piece-start'
 import type { FieldGrid } from '@/audio/tempo'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
+import type { TakeNote } from '@/audio/take-notes'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { AgentKeyStatus } from './desktop'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -50,6 +51,7 @@ import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
 import type { ExportSettings } from '@/pages/live/export-settings'
 import type { Hand } from '@/pages/live/focus-hand'
+import type { GlassPrefsStore } from '@/pages/live/glass/glass-prefs'
 import type { MoveOptions, PerformRig } from '@/pages/live/perform'
 import type { RemotePaint } from '@/pages/live/remote-sounds'
 import type { FocusBar } from '@/pages/live/perform-strip'
@@ -125,6 +127,8 @@ export interface SoundEntry extends SampleItem {
   description?: string
   /** The pack a factory sound is from, by its id; left out for the bank's own. */
   pack?: string
+  /** What was played in a kept take of the keys (audio/take-notes.ts). */
+  notes?: readonly TakeNote[]
 }
 
 /** Ableton Link as the page shows it: in the desktop app only, `absent` in a browser tab. */
@@ -226,7 +230,7 @@ export interface AgentPageState {
     on: boolean
     fullScreen: boolean
     canFullScreen: boolean
-    /** Which bar focus mode has under the field: the hand to draw with, or the perform bar. */
+    /** Which bar focus mode has under the field: the hand to draw with, the perform bar, or the glass to play on. */
     bar: FocusBar
   }
   /**
@@ -846,6 +850,8 @@ export interface AgentHost {
   readonly sketches: Sketches
   /** The hand: the five sounds focus mode draws with. Read after `settle()`, it knows the sounds as the page lists them. */
   readonly hand: Hand
+  /** How the glass is laid and played: this browser's choices (`pages/live/glass/glass-prefs.ts`). */
+  readonly glass: Pick<GlassPrefsStore, 'get' | 'change'>
   /**
    * The performance: scenes, the sounds that are in, three dials and cues,
    * played on top of the piece and never written to it. The set it plays is
@@ -951,7 +957,7 @@ export interface AgentHost {
    * promise waits for that.
    */
   setFocus(on: boolean): void | Promise<void>
-  /** Which bar focus mode has under the field: Draw and Perform on the bar's top edge. Kept for when the mode is next on. */
+  /** Which bar focus mode has under the field: Draw, Play and Perform on the bar's top edge. Kept for when the mode is next on. */
   setFocusBar(bar: FocusBar): void
   /**
    * Asks for the whole screen, or gives it back. False where the browser

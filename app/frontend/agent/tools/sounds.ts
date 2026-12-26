@@ -230,7 +230,7 @@ export const soundTools: AgentTool[] = [
     name: 'get_sound',
     title: 'Read a sound',
     description:
-      'Everything about one sound: where it is from, its kind and length, its strokes, and for a made sound the recipe it is rendered from (patch, notes, source), which update_sound can change. With analyze (audio must be running) the sound is decoded or rendered and measured: detected kind, number of hits, tempo of a beat, whether it loops cleanly, peak and average level, and its spectrum and stereo as listen gives them. spectrum.tones are its pitches, each with its note and cents off, in the piece\'s tuning: how to tell what a sample is tuned to. That is the sound by itself; listen measures it in the piece.',
+      'Everything about one sound: where it is from, its kind and length, its strokes, and for a made sound the recipe it is rendered from (patch, notes, source), which update_sound can change. A take kept from the keys has its notes (played), as create_sound takes them. With analyze (audio must be running) the sound is decoded or rendered and measured: detected kind, number of hits, tempo of a beat, whether it loops cleanly, peak and average level, and its spectrum and stereo as listen gives them. spectrum.tones are its pitches, each with its note and cents off in the piece\'s tuning: what a sample is tuned to. listen measures it in the piece.',
     area: 'sounds',
     input: object(
       {
@@ -256,6 +256,7 @@ export const soundTools: AgentTool[] = [
           peakDb: recipe.peakDb,
         }
       }
+      if (sound.notes) out.played = sound.notes
       if (args.analyze) {
         needEngine(host)
         const loaded =

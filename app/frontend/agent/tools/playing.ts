@@ -3,6 +3,7 @@
 // chord loop, which is the arrangement's: a chord swapped here is saved and
 // undone like a stroke moved.
 
+import { FINGER_AXES, FINGER_BEND_MAX, type FingerAxis, type JsonSchema } from '@kieranklaassen/live-mix'
 import { KEY_TUNINGS, KEY_TUNING_SCALES, isKitInstrument, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import {
@@ -35,6 +36,7 @@ import {
   object,
   type AgentTool,
 } from '../tool'
+import { FINGERS, FINGERS_BRIEF, pressAlong, withFingers } from './finger-notes'
 import { needEngine } from './shared'
 
 /** The router keeps each input's presses apart by this name, as it does for the keys and MIDI. */
@@ -55,6 +57,10 @@ const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, max
  */
 interface Hands {
   down: Map<number, Set<symbol>>
+  /** The note that sounds for each that is down, as the router names it: the scale lock and the latch may make it another. */
+  sounds: Map<number, number>
+  /** The notes of a phrase with a finger on them: how to let go of each. */
+  bent: Set<() => void>
   timers: Set<ReturnType<typeof setTimeout>>
 }
 
@@ -63,7 +69,7 @@ const hands = new WeakMap<NoteRouter, Hands>()
 function handsOn(router: NoteRouter): Hands {
   let own = hands.get(router)
   if (!own) {
-    own = { down: new Map(), timers: new Set() }
+    own = { down: new Map(), sounds: new Map(), bent: new Set(), timers: new Set() }
     hands.set(router, own)
   }
   // An instrument that was swapped let go of the keys that were down, the agent's too: those are held no longer.
@@ -78,7 +84,9 @@ function press(router: NoteRouter, note: number, gain: number | null): symbol {
   if (presses.size > 0) router.release(AGENT_INPUT, note)
   const pressed = Symbol(note)
   own.down.set(note, presses.add(pressed))
-  router.press(AGENT_INPUT, note, gain)
+  const sounds = router.press(AGENT_INPUT, note, gain)
+  if (sounds === null) own.sounds.delete(note)
+  else own.sounds.set(note, sounds)
   return pressed
 }
 
@@ -97,7 +105,9 @@ export function releaseAgentNotes(router: NoteRouter): number {
   const own = handsOn(router)
   for (const timer of own.timers) clearTimeout(timer)
   own.timers.clear()
-  const held = own.down.size
+  const held = own.down.size + own.bent.size
+  for (const letGo of own.bent) letGo()
+  own.bent.clear()
   for (const note of [...own.down.keys()]) release(router, note)
   return held
 }
@@ -108,22 +118,30 @@ export interface PhraseNote {
   atSec?: number
   durSec: number
   gain?: number
+  /** What the finger on it does, as it was given (`fingersFrom`). */
+  fingers?: unknown
 }
 
 /** What a phrase is given as: play_notes takes it, and so does whatever plays one to listen to it. */
-export const PHRASE_NOTES = list(
-  'The phrase.',
-  object(
-    {
-      note: MIDI_NOTE,
-      atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
-      durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
-      gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
-    },
-    ['note', 'durSec'],
-  ),
-  { minItems: 1, maxItems: 256 },
-)
+const phraseNotes = (fingers: JsonSchema) =>
+  list(
+    'The phrase.',
+    object(
+      {
+        note: MIDI_NOTE,
+        atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
+        durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
+        gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
+        fingers,
+      },
+      ['note', 'durSec'],
+    ),
+    { minItems: 1, maxItems: 256 },
+  )
+
+export const PHRASE_NOTES = phraseNotes(FINGERS)
+/** The same, for a tool the model is sent with every message. */
+export const PHRASE_NOTES_BRIEF = phraseNotes(FINGERS_BRIEF)
 
 /**
  * Plays a phrase on the instrument in real time, and answers at once with
@@ -132,7 +150,7 @@ export const PHRASE_NOTES = list(
 export function playPhrase(router: NoteRouter, notes: readonly PhraseNote[]): number {
   const own = handsOn(router)
   let lengthSec = 0
-  for (const { note, atSec = 0, durSec, gain } of notes) {
+  for (const { note, atSec = 0, durSec, gain, fingers } of withFingers(notes)) {
     const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
     lengthSec = Math.max(lengthSec, endSec)
     const at = (seconds: number, act: () => void) => {
@@ -142,15 +160,22 @@ export function playPhrase(router: NoteRouter, notes: readonly PhraseNote[]): nu
       }, seconds * 1000)
       own.timers.add(timer)
     }
-    let pressed: symbol | undefined
+    let letGo = () => {}
     const start = () => {
-      pressed = press(router, note, gain ?? null)
+      if (!fingers) {
+        const pressed = press(router, note, gain ?? null)
+        letGo = () => release(router, note, pressed)
+        return
+      }
+      const lift = pressAlong(router, AGENT_INPUT, note, gain ?? null, fingers)
+      own.bent.add(lift)
+      letGo = () => {
+        if (own.bent.delete(lift)) lift()
+      }
     }
     if (atSec === 0) start()
     else at(atSec, start)
-    at(endSec, () => {
-      if (pressed) release(router, note, pressed)
-    })
+    at(endSec, () => letGo())
   }
   return lengthSec
 }
@@ -256,6 +281,32 @@ export const playingTools: AgentTool[] = [
       if (args.notes) for (const note of args.notes) release(host.noteRouter, note)
       await host.settle()
       return { released, holding: [...handsOn(host.noteRouter).down.keys()].sort((a, b) => a - b), ...describePlayTools(host) }
+    },
+  },
+  {
+    name: 'bend_note',
+    title: 'Bend, press or slide a held note',
+    description:
+      'Moves a note you hold with note_on, as a finger that stays on its key does: bend in semitones off the note, press how hard it lies on it, slide where on the key it is. It stays so until it is moved again or let go. Give what changes. An instrument without fingers plays on as it was (heard false): Sine has them. To play a phrase whose notes bend as they sound, give play_notes fingers instead.',
+    area: 'playing',
+    input: object(
+      {
+        note: MIDI_NOTE,
+        bend: number('Semitones off the note; 0 is the note itself.', { minimum: -FINGER_BEND_MAX, maximum: FINGER_BEND_MAX }),
+        press: number('How hard the finger lies on it, 0 to 1.', { minimum: 0, maximum: 1 }),
+        slide: number('Where on the key it is, 0 to 1; 0.5 is where it rests.', { minimum: 0, maximum: 1 }),
+      },
+      ['note'],
+    ),
+    needsAudio: true,
+    run: (args: { note: number } & Partial<Record<FingerAxis, number>>, host) => {
+      const engine = needEngine(host)
+      const own = handsOn(host.noteRouter)
+      if (!own.down.has(args.note)) fail(`You do not hold note ${args.note}: hold it with note_on first.`)
+      if (FINGER_AXES.every((axis) => args[axis] === undefined)) fail('Give bend, press or slide.')
+      const sounds = own.sounds.get(args.note)
+      if (sounds !== undefined) for (const axis of FINGER_AXES) if (args[axis] !== undefined) host.noteRouter.finger(sounds, axis, args[axis])
+      return { note: args.note, heard: engine.fingers }
     },
   },
   {

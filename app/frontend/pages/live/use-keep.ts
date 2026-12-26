@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
+import { sameFingers } from '@/audio/finger-notes'
 import type { KeepBuffer, KeepGhost, KeptNote, KeptPhrase } from '@/audio/keep-buffer'
 import { loopFromSec, loopToSec, pieceSecOf, playedLoop } from '@/audio/loop-brace'
 import { KEEP_CROSS_SEC } from '@/audio/keep-plan'
@@ -12,6 +13,7 @@ import {
   type LiveEngine,
   type LoadedSample,
 } from '@/audio/live-engine'
+import { takeNotes } from '@/audio/take-notes'
 import { compactTake, type TakeSummary } from '@/audio/take-store'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
@@ -308,7 +310,7 @@ function sameNotes(a: readonly KeptNote[], b: readonly KeptNote[]): boolean {
     a.length === b.length &&
     a.every((note, index) => {
       const other = b[index]!
-      return note.pitch === other.pitch && note.startSec === other.startSec && note.durationSec === other.durationSec && note.gain === other.gain
+      return note.pitch === other.pitch && note.startSec === other.startSec && note.durationSec === other.durationSec && note.gain === other.gain && sameFingers(note.fingers, other.fingers)
     })
   )
 }
@@ -689,6 +691,7 @@ export function useKeep(options: UseKeepOptions) {
           takeIds.current.delete(sampleId)
           throw failure
         })
+        const played = takeNotes(phrase.notes)
         const swapped = left()
         if (swapped) {
           // No take is made for the session that left either.
@@ -703,6 +706,7 @@ export function useKeep(options: UseKeepOptions) {
             channelCount: stored.channels.length,
             sampleRate: stored.sampleRate,
             createdAt: Date.now(),
+            ...(played ? { notes: played } : {}),
           },
           stored,
           loaded,

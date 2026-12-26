@@ -79,6 +79,7 @@ import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { beatSecAt, defaultGrid, loopLengthAt, setFieldGrid } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
+import { GlassPrefsStore } from '@/pages/live/glass/glass-prefs'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
 import { lastOf, scatterHand } from '@/pages/live/focus-scatter'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
@@ -608,6 +609,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const sketches = new Sketches()
   // Always the same hand: its lots are drawn by this seed.
   const hand = new Hand(null, () => 7)
+  const glass = new GlassPrefsStore(null)
   // The performance follows the arrangement as the page's does; with no engine a move stands at once.
   const perform = new PerformRig(arrangement.snapshot.perform, {
     bpm: () => arrangement.bpm,
@@ -1594,6 +1596,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     surface,
     keySurface,
     noteRouter,
+    glass,
     plugins: options.plugins ?? null,
     startPlugins: () => options.startPlugins ?? [],
     picks: createPickPrefs(null),

@@ -1326,7 +1326,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         noteFinger: (noteId, axis, value) => {
           // A key that sets the pitch of the grains is no note, and a bend on one is none.
           if (grainKeysDown.current.has(noteId)) return
-          engineRef.current?.noteFinger(noteId, axis, value)
+          // On a remote the note is the main station's, under its key.
+          if (remotePresses.remotely()) remotePresses.noteFinger(keysDown.current.get(noteId) ?? noteId, axis, value)
+          else engineRef.current?.noteFinger(noteId, axis, value)
         },
         noteOff: (noteId) => {
           // A key that set the pitch of the grains played nothing: there is nothing to let go.
@@ -6878,6 +6880,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     surface,
     keySurface,
     noteRouter,
+    glass: glassHands.prefs,
     plugins: pluginHost,
     startPlugins: () => startPlugins,
     picks: pickPrefs(),

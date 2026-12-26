@@ -108,6 +108,17 @@ export function fingersFrom(value: unknown): NoteFingers | undefined {
   return kept(lines)
 }
 
+/** Whether what a stored note has for its fingers is lines at all: a sound with anything else in it is not one of ours. */
+export function areFingers(value: unknown): value is NoteFingers {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  return Object.values(value).every(
+    (points) =>
+      Array.isArray(points) &&
+      points.length <= FINGER_POINTS_MAX &&
+      points.every((point) => Array.isArray(point) && point.length === 2 && point.every((part) => typeof part === 'number' && Number.isFinite(part))),
+  )
+}
+
 /** Two notes' lines that are the same. */
 export const sameFingers = (a: NoteFingers | undefined, b: NoteFingers | undefined): boolean =>
   a === b || JSON.stringify(inAxes(a)) === JSON.stringify(inAxes(b))

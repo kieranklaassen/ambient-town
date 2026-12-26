@@ -42,6 +42,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
+import { FINGERS_BRIEF, withFingers } from './finger-notes'
 import { describeSound } from './sounds'
 import {
   AUDIO_OFF,
@@ -65,9 +66,10 @@ const NOTE = object(
       minimum: 0,
       maximum: 127,
     }),
-    atSec: number('When the note starts, in seconds from the start of the render.', { minimum: 0 }),
+    atSec: number('Its start, in seconds of the render.', { minimum: 0 }),
     durSec: number('How long it is held; its release rings on after.', { exclusiveMinimum: 0 }),
     gain: number('Velocity, 0 to 1 (default 0.8).', { minimum: 0, maximum: 1 }),
+    fingers: FINGERS_BRIEF,
   },
   ['note', 'atSec', 'durSec'],
 )
@@ -83,11 +85,11 @@ const RECIPE = {
       'The instrument that plays the notes. Leave out both this and presetId to make an effect-processed version of sourceSoundId instead.',
   },
   effects: list(
-    'Effects in signal order: after the instrument (after the preset\'s own, with presetId), or the whole chain when processing sourceSoundId.',
+    'Effects in signal order: after the instrument (after the preset\'s own, with presetId), or alone over sourceSoundId.',
     PATCH_DEVICE,
     { maxItems: 12 },
   ),
-  notes: list('What the instrument plays.', NOTE, { maxItems: MADE_SOUND_MAX_NOTES }),
+  notes: list('What the instrument plays; fingers as in play_notes.', NOTE, { maxItems: MADE_SOUND_MAX_NOTES }),
   sourceSoundId: {
     ...SOUND_ID,
     description:
@@ -98,13 +100,13 @@ const RECIPE = {
     maximum: MADE_SOUND_MAX_SEC,
   }),
   loop: boolean(
-    'Make it repeat without a seam (for pads, drones, textures): a stroke longer than the sound then loops cleanly.',
+    'Repeat without a seam: a stroke longer than the sound loops cleanly.',
   ),
   loopCrossfadeSec: number('With loop: seconds of crossfade over the seam (default a quarter of the length, at most 2).', {
     minimum: 0.05,
     maximum: 10,
   }),
-  skipSec: number('Seconds rendered and dropped before the sound starts, so it begins with the attack over and the reverb full.', {
+  skipSec: number('Seconds rendered and dropped first, so the sound begins with the attack over and the reverb full.', {
     minimum: 0,
     maximum: 30,
   }),
@@ -442,7 +444,7 @@ export const makingTools: AgentTool[] = [
     name: 'create_sound',
     title: 'Make a sound',
     description:
-      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser under Made. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). A sample instrument such as the granular synth plays sourceSoundId. For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. The result says what was rendered: detected kind, hits, level, length. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
+      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser under Made. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
     area: 'making',
     input: object(
       {
@@ -464,7 +466,7 @@ export const makingTools: AgentTool[] = [
         kind: 'texture',
         description: args.description ?? '',
         patch,
-        notes: args.notes ?? [],
+        notes: withFingers(args.notes ?? []),
         source: args.sourceSoundId ?? null,
         durationSec: args.durationSec,
         skipSec: args.skipSec ?? 0,
@@ -517,7 +519,7 @@ export const makingTools: AgentTool[] = [
         name,
         description: args.description ?? current.description,
         patch,
-        notes: args.notes ?? current.notes,
+        notes: args.notes ? withFingers(args.notes) : current.notes,
         source: args.sourceSoundId ?? current.source,
         durationSec,
         skipSec: args.skipSec ?? current.skipSec,

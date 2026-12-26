@@ -8,6 +8,7 @@ import type { AgentTool, ToolArea } from '../tool'
 import { deviceTools } from './devices'
 import { findingTools } from './finding'
 import { generatingTools } from './generating'
+import { glassTools } from './glass'
 import { handTools } from './hand'
 import { ioTools } from './io'
 import { keptExportTools } from './kept-exports'
@@ -63,6 +64,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...instrumentTools,
   ...walkTools,
   ...playingTools,
+  ...glassTools,
   ...noteMakerTools,
   ...performTools,
   ...ioTools,

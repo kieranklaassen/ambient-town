@@ -314,6 +314,9 @@ const PLAYING = {
   note_on: MAIN,
   // Lets go of keys: sent however late, and never refused.
   note_off: MAIN,
+  bend_note: MAIN,
+  // How the glass is laid is this browser's own.
+  set_glass: HERE,
   play_notes: MAIN,
   // The key is an edit to the piece; latch, the scale lock and the computer keys are this station's own switches.
   set_play_tools: HERE,

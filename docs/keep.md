@@ -20,7 +20,9 @@ last 32 seconds.
 
 **Pressing a section.** With the select tool, anywhere on the ghost. With any
 other tool, the small corner at its top left (the field under the rest of the
-ghost is still there to paint on). The section becomes a take, `Keys 1`,
+ghost is still there to paint on). A take of the keys keeps the notes it was
+played with beside its sound, bends and all (`docs/fingers.md`). The section
+becomes a take, `Keys 1`,
 `Input 2` and so on after the channel it was played on, with its stroke where
 the ghost was. The other ghosts stay.
 

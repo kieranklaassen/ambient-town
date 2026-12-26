@@ -1328,6 +1328,17 @@ describe('opening a session that uses takes', () => {
     expect(account.calls).toEqual([])
   })
 
+  it('brings what was played in a take with it, and only where it is notes', async () => {
+    const notes = [{ note: 60, atSec: 0, durSec: 1, gain: 0.5, fingers: { bend: [[0, 0], [0.5, 2]] } }]
+    for (const [said, kept] of [[notes, notes], ['notes', undefined]] as const) {
+      const { shelf, summaries } = memoryTakeShelf([])
+      const account = takeAccount({ 'uid-a': wav(0.25) })
+      await fetchTakes(account, shelf, [{ ...savedTake(1, 'uid-a'), notes: said }])
+      const [take] = [...summaries.values()]
+      expect(take?.notes).toEqual(kept)
+    }
+  })
+
   it('fetches a take recorded elsewhere and keeps it under an id that is free here', async () => {
     // This browser has a Take 1 of its own.
     const { shelf, summaries, audio } = memoryTakeShelf([{ number: 1, audio: tone(0.9) }])

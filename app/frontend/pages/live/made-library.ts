@@ -9,6 +9,7 @@ import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
 import { currentDeviceId, withCurrentPatchIds } from '@/audio/device-ids'
 import { stampedPatch, withCurrentPatchSettings, withCurrentPresetSettings } from '@/audio/device-versions'
 import type { ChainPatch, PresetPatch } from '@/audio/factory'
+import { areFingers } from '@/audio/finger-notes'
 import { instrumentName, isMadeInstrument, withEditedSounds, type MadeInstrument, type SoundEdit } from '@/audio/made-instruments'
 import {
   MADE_SAMPLE_ID_BASE,
@@ -84,7 +85,8 @@ function isNote(value: unknown): boolean {
     isNumber(note.atSec) &&
     isNumber(note.durSec) &&
     isNumber(note.note) &&
-    (note.gain === undefined || isNumber(note.gain))
+    (note.gain === undefined || isNumber(note.gain)) &&
+    (note.fingers === undefined || areFingers(note.fingers))
   )
 }
 

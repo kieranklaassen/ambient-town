@@ -66,6 +66,7 @@
 import {
   ParamLane,
   ScoreDocument,
+  FINGER_AXES,
   canHoldRender,
   clipSourceOnPass,
   defaultStrip,
@@ -1159,8 +1160,10 @@ export async function scheduleNotes(
   const send = (group: readonly NoteEvent[]) => (): Promise<void> => {
     for (const event of group) {
       // Past the note maker: what it writes was written when the notes were planned.
-      if (event.on) offline.instrumentNoteOn(event.noteId, event.frequency, event.gain, event.part)
-      else offline.instrumentNoteOff(event.noteId, event.part)
+      if (event.on) {
+        offline.instrumentNoteOn(event.noteId, event.frequency, event.gain, event.part)
+        for (const axis of FINGER_AXES) if (event.hand?.[axis] !== undefined) offline.instrumentNoteFinger(event.noteId, axis, event.hand[axis])
+      } else offline.instrumentNoteOff(event.noteId, event.part)
     }
     return offline.notesDelivered()
   }

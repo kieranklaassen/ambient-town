@@ -33,11 +33,12 @@ connected (`map-panel.tsx`). From then on:
   the block connects once audio runs, provided the browser hands MIDI over
   without asking again; while the keyboard picked last time is unplugged
   every input plays, and its name stays kept.
-- **The wheels are for mapping.** The mod wheel, pitch bend, aftertouch and
-  any knob or fader can drive a control through MIDI Map mode (below). Pitch bend
-  does not bend the notes: the instruments take a pitch when a note starts
-  and have no way to move it afterwards. That needs work in the instruments
-  and is not built.
+- **The wheels are for mapping, or for the notes.** The mod wheel, pitch bend,
+  aftertouch and any knob or fader can drive a control through MIDI Map mode
+  (below). A pitch bend that is mapped to nothing bends the notes that sound,
+  by up to two semitones, and aftertouch presses them, where the instrument
+  hears fingers. A controller that gives each finger a channel of its own is
+  read finger by finger (`docs/fingers.md`).
 - An Ableton Push connected in its own block (`docs/push.md`) leaves this
   list while it is.
 

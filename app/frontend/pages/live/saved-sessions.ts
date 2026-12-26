@@ -40,6 +40,7 @@ import {
 } from '@/audio/arrangement-score'
 import { isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { takeNotesFrom } from '@/audio/take-notes'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
@@ -873,9 +874,10 @@ export async function fetchTakes(
     let here = await shelf.withUid(take.uid)
     if (here === null) {
       const audio = await takeAudio(server, take.uid)
-      const { sampleId: _sampleId, ...summary } = take
+      const { sampleId: _sampleId, notes: said, ...summary } = take
+      const notes = takeNotesFrom(said)
       here = audio
-        ? await shelf.adopt({ ...summary, sampleRate: audio.sampleRate, channelCount: audio.channels.length }, audio)
+        ? await shelf.adopt({ ...summary, ...(notes ? { notes } : {}), sampleRate: audio.sampleRate, channelCount: audio.channels.length }, audio)
         : await shelf.reserve()
     }
     moved.set(take.sampleId, here)

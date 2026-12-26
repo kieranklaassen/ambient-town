@@ -147,6 +147,7 @@ const SENT_ON: Record<string, unknown> = {
   audition_instrument: { instrument: 'none' },
   audition_effect_preset: { deviceId: 'tape-echo', preset: 'none' },
   note_on: { notes: [60] },
+  bend_note: { note: 60, bend: 1 },
   play_notes: { notes: [{ note: 60, atSec: 0, durSec: 0.1 }] },
   play_stroke_pass: { strokeId: 'none' },
 }

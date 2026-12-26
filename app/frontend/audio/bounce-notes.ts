@@ -5,12 +5,13 @@
 // they do live, so a chord note and a latched note of one pitch share a
 // voice, and each note takes the level the page would give it. Pure.
 
-import type { MakerKey, PatchMaker } from '@kieranklaassen/live-mix'
+import { FINGER_AXES, type MakerKey, type PatchMaker } from '@kieranklaassen/live-mix'
 import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { createChordEngine, roundOf } from './chord-player'
 import type { ChordParameters } from './chord-engine'
 import { CHORD_BEAT_SEC, chordShare } from './chords'
+import type { Hand } from './finger-voices'
 import { madeKeyNotes, makerLevelScale, type PlayedKeyNote } from './note-maker'
 import { EQUAL_TUNING, NoteRouter, type LatchedNote } from './play-tools'
 
@@ -51,6 +52,8 @@ export interface NoteEvent {
   /** Hz and level of a note-on; unused on a note-off. */
   frequency: number
   gain: number
+  /** How a finger lay on a note the latch holds: it is held so. */
+  hand?: Hand
   /** The voice of the note maker that plays it, where that has an instrument of its own. */
   part?: string
 }
@@ -97,6 +100,10 @@ export function planNotes(
       events.push(event)
       if (made) tunings.set(event, router.tuning())
     },
+    noteFinger: (noteId, axis, value) => {
+      const struck = events.find((event) => event.on && event.noteId === noteId)
+      if (struck) struck.hand = { ...struck.hand, [axis]: value }
+    },
     noteOff: (noteId) => events.push({ timeSec: clock, on: false, noteId, frequency: 0, gain: 0 }),
   })
   const tuning = notes.tuning ?? EQUAL_TUNING
@@ -104,7 +111,10 @@ export function planNotes(
   let chordRoot: number | null = null
   router.tuning = () => ({ ...tuning, chordRoot: chordRoot ?? undefined })
   router.latch = true
-  for (const { note, gain } of notes.held) router.press('latch', note, gain)
+  for (const { note, gain, hand } of notes.held) {
+    router.press('latch', note, gain)
+    for (const axis of FINGER_AXES) if (hand?.[axis] !== undefined) router.finger(note, axis, hand[axis])
+  }
 
   const lead = Math.min(Math.max(0, leadSec), lengthSec)
   const endSec = lead + lengthSec

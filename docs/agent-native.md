@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-511 things a person can do: 498 an agent can do too, through 247 tools, and 13 only a person can.
+514 things a person can do: 501 an agent can do too, through 249 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -982,7 +982,10 @@ message.
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Play notes | Keys tab, Play, Set up inputs: the keys in the sheet; the computer keyboard | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
+| Play notes | Keys tab, Play, Set up inputs: the keys in the sheet; the computer keyboard; the glass | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
+| Bend, press and slide a note with the finger that holds it | The glass, in the Keys chain and under Play in focus mode; a controller with a channel for each finger; the pads of a Push | `bend_note`, `play_notes` | bend_note moves a note held with note_on; play_notes and create_sound take a whole line for each note, under fingers. A finger that settles onto a note, and one that presses by moving up its key, are the hand's: the agent names the bend and the press outright. |
+| Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | Keys tab, Play: Glass, and the row over the glass; focus mode, Play: the same row; Set up inputs: Glass beside the keys | `set_glass` | Kept in this browser. No undo step. |
+| Make the glass taller or lower in focus mode | Focus mode, Play: the handle over the glass, dragged or moved with the arrow keys | `set_glass` | With heightPx. |
 | Latch; scale lock, key and scale | Keys tab, Play: Key, and the ticks Latch and Keep to the scale | `set_play_tools` |  |
 | Set the key of the piece | Top bar, Key, after the transport; Keys tab, Play: the same two fields | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
 | Set the tuning of the piece | Top bar, Key: the field after the scale (behind More in a narrower window); Keys tab, Play: the same field | `set_play_tools` | With tuning, above the root. Slendro, Pelog, Rast and Bayati set their own scale in the same undo step. What the agent hears names each tone by the key whose tuned pitch is nearest it. An undo step. |
@@ -1000,7 +1003,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Show the perform deck in the bottom bar, and go back to the mix | Status bar, Perform; Shift+P; Find; Mix at the start of the deck's head | `set_layout` | With stripView "perform", which also opens a folded bar; "mix" goes back. What is being performed goes on as it is while the deck is put away. |
-| In focus mode, swap the hand for the perform bar, and back | Focus mode, Draw and Perform on the top edge of the bar under the field; Shift+P | `set_layout` | With focusBar. The perform bar has the scenes, the hand's five sounds as cues, the dials and Reset; each is the tool of its row here. |
+| In focus mode, swap the hand for the glass or the perform bar, and back | Focus mode, Draw, Play and Perform on the top edge of the bar under the field; Shift+P | `set_layout` | With focusBar. The perform bar has the scenes, the hand's five sounds as cues, the dials and Reset; each is the tool of its row here. |
 | See the scenes, the sounds that are in, the dials, the cues and where the performance stands | The perform deck: the live set the piece is performed with, and the line in its head | `get_perform` | A performance rides on top of the piece and is never written to it. get_state says in a line whether the piece is being performed. |
 | Go to a scene on the next line, and call off one that waits | Perform deck, a scene's pad; the scenes of focus mode's perform bar; a key or a pad mapped to its place | `go_to_scene` | A piece that stands still starts playing. now goes at once; cancel calls off the scene that waits, as a second press does. No undo step. |
 | Bring a sound in, or take a sound out, without touching its fader | Perform deck, Sounds in, a sound's cell; in focus mode with the perform bar, a press on a stroke of the sound on the field | `set_sound_in` | All of the sound's strokes go with it, and the keys are a sound too. level puts it somewhere between. The mix stays as composed and it is no undo step. |
@@ -1389,12 +1392,14 @@ message.
 | --- | --- | --- |
 | `note_on` | Hold notes | needs audio |
 | `note_off` | Release notes |  |
+| `bend_note` | Bend, press or slide a held note | needs audio |
 | `play_notes` | Play a phrase | needs audio |
 | `set_play_tools` | Latch, scale lock, the key and tuning |  |
 | `get_chords` | Read the chords | reads only |
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |
 | `generate_chords` | Generate new chords |  |
+| `set_glass` | The glass the instrument is played on |  |
 | `list_note_makers` | List the note makers | reads only |
 | `set_note_maker` | Put a note maker in front of the instrument |  |
 
