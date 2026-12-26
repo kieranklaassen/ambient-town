@@ -175,7 +175,7 @@ describe('the phrase an instrument’s preset is heard on', () => {
   const phraseOf = (id: string) => presetPhrase(devicePresetPatch({ id, name: id }, 'Any')).notes
 
   it('joins its notes for a voice that slides from key to key, inside the range it is played in', () => {
-    for (const [id, low, high] of [['solo-cello', 36, 60], ['ribbon', 48, 76], ['fingertip', 48, 76]] as const) {
+    for (const [id, low, high] of [['solo-cello', 36, 60], ['solo-viola', 48, 76], ['solo-violin', 55, 84], ['double-bass', 28, 50], ['ribbon', 48, 76], ['fingertip', 48, 76]] as const) {
       const notes = phraseOf(id)
       expect(notes.length, id).toBeGreaterThan(2)
       notes.forEach((note, index) => {

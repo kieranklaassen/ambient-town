@@ -9,8 +9,8 @@ of the engine is in every list by itself, and the tables below are where it is t
 
 **An instrument is filed where most of its presets are** (`audio/families.ts`): Pads, Keys, Bass and on to
 Drums, the groups the Presets list has. A few are filed by hand (`FILED_BY_HAND`), where a count of presets
-puts a thing where nobody looks for it: Three Waves with the basses, Two Gates with the plucked, and Solo
-Cello with the strings, which holds before the bank has a preset of it.
+puts a thing where nobody looks for it: Three Waves with the basses, Two Gates with the plucked, String
+Section, Solo Violin, Solo Viola and Solo Cello with the strings, and Double Bass with the basses.
 
 **An effect** is listed by its kind, which the engine says.
 
@@ -28,6 +28,8 @@ thing. The words are shown nowhere, and none is a product's or a maker's.
 | Typed | Found, among others |
 | --- | --- |
 | cello, bow | Solo Cello, Bow |
+| violin, viola, double bass | Solo Violin, Solo Viola, Double Bass |
+| orchestra | String Section, Chamber Strings |
 | glass | Glass, Setting Glass, Fingertip |
 | ribbon | Ribbon |
 | organ | Flame Organ, Glow Organ, Reed Organ |
@@ -46,10 +48,11 @@ line does not say what it is gets its words here, and `device-words.test.ts` hol
 - **A bass lies an octave lower.** Under an instrument of the Bass family the computer's keys and the glass
   begin an octave lower than under any other (`playsLow`), and the octave buttons go on from there. A keyboard
   plugged in plays the keys it has.
-- **Voices that play one note.** Three Waves, Step Line, Ribbon, Fingertip and Solo Cello slide or join where
+- **Voices that join.** Three Waves, Step Line, Ribbon, Fingertip, String Section and the four with one bow
+  (Solo Violin, Solo Viola, Solo Cello, Double Bass) slide or join where
   a key goes down while another is held. The app hands them the keys as they are pressed, and joining is the
   instrument's own.
-- **Fingers.** The Sine and the nine instruments of this round hear a finger that stays on its key: bend, press
+- **Fingers.** The Sine and thirteen instruments hear a finger that stays on its key: bend, press
   and slide, for that note alone ([fingers](fingers.md)). `hearsFingers` (`audio/hears-fingers.ts`) reads it
   from what the engine says of each, the glass goes by it, and an agent sees `fingers` in `get_device`.
 - **A preset is heard on notes that show it.** Before one is taken it is played on a phrase. A bass gets a bass

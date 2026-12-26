@@ -14,8 +14,8 @@ They come from the glass on the screen, from a MIDI controller that gives each f
 (`FingerHands`, `audio/finger-hands.ts`), so the scale lock, the latch, the sustain pedal, the tuning, Keep and
 the lit keys hold for a finger as they do for a key.
 
-**Which instruments hear it.** The built-in **Sine** does: press swells it, and slide colours it with overtones. Nine more do,
-each in its own way: **Ensemble Poly**, **Three Waves**, **Step Line**, **Fingertip**, **Solo Cello**, **Two Gates**, **Ribbon**,
+**Which instruments hear it.** The built-in **Sine** does: press swells it, and slide colours it with overtones. Thirteen more do,
+each in its own way: **Ensemble Poly**, **Three Waves**, **Step Line**, **Fingertip**, **Solo Cello**, **Solo Viola**, **Solo Violin**, **Double Bass**, **String Section**, **Two Gates**, **Ribbon**,
 **Glow Organ** and **Struck Filters**. Each says so itself, and an agent sees `fingers` in what `get_device` answers. An instrument
 that has no fingers plays the note as it was struck, and the glass says so in one line. With a note maker on
 (`docs/note-makers.md`) the maker writes the notes, and none of them is under a finger. A kit is struck.

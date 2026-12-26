@@ -84,8 +84,13 @@ export const FILED_BY_HAND: Readonly<Record<string, string>> = {
   'three-waves': 'bass',
   // Struck through gates that close like the skin of a hand drum.
   'two-gates': 'plucked',
-  // A bowed string, whatever the bank has of it.
+  // The bowed strings, whatever the bank has of them.
   'solo-cello': 'string',
+  'solo-viola': 'string',
+  'solo-violin': 'string',
+  'string-section': 'string',
+  // Bowed as well, and the lowest there is.
+  'double-bass': 'bass',
 }
 
 const familyByInstrument = familiesOf(PRESETS)
