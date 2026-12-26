@@ -9,6 +9,7 @@ import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { deviceWords, wordsAnswer } from '@/audio/device-words'
+import { hearsFingers } from '@/audio/hears-fingers'
 import { INSTRUMENT_FAMILY_NAMES, instrumentFamily, instrumentFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import {
@@ -376,6 +377,12 @@ export const makingTools: AgentTool[] = [
     run: (args: { category?: string; family?: string; query?: string }, host) => {
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const family = args.family === undefined ? undefined : instrumentFamilyNamed(args.family)
+      // The ones named by the words lead, then the ones asked for by them, then what only says them of itself.
+      const place = (device: { id: string; name: string }): number => {
+        const name = `${device.id} ${device.name}`.toLowerCase()
+        const asked = deviceWords(device.id)
+        return words.every((word) => name.includes(word)) ? 0 : words.every((word) => name.includes(word) || wordsAnswer(asked, word)) ? 1 : 2
+      }
       const devices = listDevices(host)
         .filter((device) => !args.category || device.category === args.category)
         .filter((device) => !family || (device.category === 'instrument' && instrumentFamily(device.id)?.id === family.id))
@@ -384,6 +391,7 @@ export const makingTools: AgentTool[] = [
           const asked = deviceWords(device.id)
           return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
+        .sort((a, b) => place(a) - place(b))
         .map((device) => ({
           deviceId: device.id,
           name: device.name,
@@ -393,6 +401,7 @@ export const makingTools: AgentTool[] = [
           parameters: Object.keys(device.params).length,
           presets: Object.keys(device.presets ?? {}),
           ...(playsSample({ instrument: { deviceId: device.id } }) ? { playsSample: true } : {}),
+          ...(hearsFingers(device.id) ? { fingers: true } : {}),
           // A made sound is rendered from the devices the app can run offline; the rest go on channels only.
           ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
           ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
@@ -417,6 +426,8 @@ export const makingTools: AgentTool[] = [
         name: device.name,
         category: device.category,
         description: device.description ?? '',
+        // A finger on a note bends it, presses it and slides on it: the lines of play_notes and create_sound are heard.
+        ...(hearsFingers(device.id) ? { fingers: true } : {}),
         parameters: Object.entries(device.params).map(([name, spec]) => ({
           name,
           min: spec.min,

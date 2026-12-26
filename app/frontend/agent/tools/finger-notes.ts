@@ -15,7 +15,7 @@ const LINE: JsonSchema = { type: 'array', items: { type: 'array' } }
 export const FINGERS: JsonSchema = {
   ...object({ bend: LINE, press: LINE, slide: LINE }),
   description:
-    'What the finger on it does: bend in semitones off its note, press 0 to 1, slide 0 to 1 (rests at 0.5), each a line of points [seconds from the note\'s start, value]. Instruments without fingers (Sine has them) play the note plain.',
+    'What the finger on it does: bend in semitones off its note, press 0 to 1, slide 0 to 1 (rests at 0.5), each a line of points [seconds from the note\'s start, value]. An instrument without fingers plays the note plain: get_device says which have them.',
 }
 
 /** The same for the tools the model is sent with every message, whose size is held: the list it is in says where the lines are told of. */

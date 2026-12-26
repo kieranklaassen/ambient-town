@@ -62,6 +62,16 @@ describe('the keys on a glass', () => {
     }
   })
 
+  it('lie an octave lower for a bass, and still on the root', () => {
+    for (const size of SCREENS) {
+      const plain = glassSheet(size, prefs('scale'), piece).all
+      const low = glassSheet(size, prefs('scale'), { ...piece, low: true }).all
+      expect(plain[0].note - low[0].note).toBe(12)
+      expect(low[0].root).toBe(true)
+      expect(low[0].note).toBeGreaterThanOrEqual(19)
+    }
+  })
+
   it('move by octaves, and one past what there is to play is none', () => {
     const at = (octave: number) => glassSheet(SCREENS[0], prefs('scale', null, octave), piece).all
     expect(at(1)[0].note - at(0)[0].note).toBe(12)

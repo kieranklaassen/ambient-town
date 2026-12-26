@@ -59,6 +59,8 @@ export interface GlassPiece {
   locked: boolean
   /** The keys are drums: no scale and no root. */
   kit: boolean
+  /** A bass is played: the keys lie an octave lower. */
+  low?: boolean
 }
 
 const count = (px: number, each: number) => Math.max(1, Math.floor(px / each))
@@ -68,7 +70,7 @@ const pitchClass = (note: number) => ((note % 12) + 12) % 12
 export const glassNoteName = (note: number): string => `${NOTE_NAMES[pitchClass(note)]}${Math.floor(note / 12) - 1}`
 
 export function glassSheet({ width, height }: GlassSize, prefs: Pick<GlassPrefs, 'layout' | 'octave' | 'rows'>, piece: GlassPiece): GlassSheet {
-  const { scale, kit } = piece
+  const { scale, kit, low = false } = piece
   // A kit has no scale to lay its drums by.
   const layout = kit && prefs.layout === 'scale' ? 'semitones' : prefs.layout
   const columns = Math.min(count(width, KEY_MIN_PX), Math.max(1, Math.round(width / (width < NARROW_PX ? KEY_NARROW_PX : KEY_PX)[layout])))
@@ -82,7 +84,8 @@ export function glassSheet({ width, height }: GlassSize, prefs: Pick<GlassPrefs,
       ...(layout === 'scale' ? { root: scale.root, steps: SCALES.find(({ id }) => id === scale.scale)?.steps ?? [] } : {}),
     })
   let start = kit ? KIT_LOWEST : LOWEST + pitchClass(scale.root - LOWEST)
-  if (!kit && (start + from(start).noteAt(rows - 1, columns - 1)) / 2 > MIDDLE) start -= 12
+  if (!kit && low) start -= 12
+  if (!kit && (start + from(start).noteAt(rows - 1, columns - 1)) / 2 > MIDDLE - (low ? 12 : 0)) start -= 12
   const laid = from(start + 12 * prefs.octave)
   // With every note snapped to the scale, a finger that slides hears the notes the keys would play.
   const keys: GlassKeys =

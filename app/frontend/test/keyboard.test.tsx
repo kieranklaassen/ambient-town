@@ -42,6 +42,22 @@ describe('Keyboard under fingers', () => {
     expect(onNoteOff.mock.calls.map(([note]) => note)).toEqual([48, 55])
   })
 
+  it('lies an octave lower for a bass, and Z and X move it from there', () => {
+    const onNoteOn = vi.fn()
+    const { rerender } = render(<Keyboard enabled low onNoteOn={onNoteOn} onNoteOff={() => {}} />)
+    const press = () => {
+      fireEvent.keyDown(window, { key: 'a', code: 'KeyA' })
+      fireEvent.keyUp(window, { key: 'a', code: 'KeyA' })
+    }
+    press()
+    fireEvent.keyDown(window, { key: 'x', code: 'KeyX' })
+    press()
+    // Another instrument under the same keys: only the octave the person asked for is left.
+    rerender(<Keyboard enabled onNoteOn={onNoteOn} onNoteOff={() => {}} />)
+    press()
+    expect(onNoteOn.mock.calls.map(([note]) => note)).toEqual([36, 48, 60])
+  })
+
   it('plays F from the computer\'s F, and nothing from Shift+F: that is full screen', () => {
     const onNoteOn = vi.fn()
     render(<Keyboard enabled onNoteOn={onNoteOn} onNoteOff={() => {}} />)

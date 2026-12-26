@@ -86,6 +86,7 @@ describe('list_devices', () => {
       category: 'instrument',
       family: 'pad',
       description: 'Pure tones: the built-in sine voices.',
+      fingers: true,
       parameters: 1,
       presets: [],
     })
@@ -100,9 +101,11 @@ describe('list_devices', () => {
       ['club-kit', 'drum'],
       ['drum-kit', 'drum'],
       ['glitch-kit', 'drum'],
+      // No kit, and a drum all the same: one drum, tuned to the key.
+      ['struck-filters', 'drum'],
     ])
     expect((await ok(host, 'list_devices', { family: 'drum', category: 'delay' })).total).toBe(0)
-    // The family is taken by its group's name as well: "drums" is the same three kits, and their rows still say the id.
+    // The family is taken by its group's name as well: "drums" is the same four, and their rows still say the id.
     expect((await ok(host, 'list_devices', { family: 'drums' })).devices).toEqual(kits.devices)
     expect((await ok(host, 'list_devices', { family: 'pads' })).devices).toEqual((await ok(host, 'list_devices', { family: 'pad' })).devices)
     expect(await refused(host, 'list_devices', { family: 'beat' })).toContain('family')
@@ -237,6 +240,7 @@ describe('get_device', () => {
       name: 'Sine',
       category: 'instrument',
       description: 'Pure tones: the built-in sine voices.',
+      fingers: true,
       parameters: [{ name: 'gain', min: 0, max: 2, default: 1 }],
       presets: {},
     })

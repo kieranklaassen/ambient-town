@@ -49,11 +49,11 @@ export default function GlassSurface({ hands, prefs, piece, skin, latched, name,
     }
   }, [hands, prefs])
 
-  const { kit, locked } = piece
+  const { kit, locked, low } = piece
   const { root, scale } = piece.scale
   useEffect(() => {
-    stage.current?.set({ prefs: chosen, piece: { kit, locked, scale: { root, scale } }, skin })
-  }, [hands, prefs, chosen, kit, locked, root, scale, skin])
+    stage.current?.set({ prefs: chosen, piece: { kit, locked, low, scale: { root, scale } }, skin })
+  }, [hands, prefs, chosen, kit, locked, low, root, scale, skin])
   useEffect(() => stage.current?.stand(latched), [hands, prefs, latched])
 
   return (

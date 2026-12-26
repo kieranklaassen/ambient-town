@@ -4,9 +4,9 @@
 // went by the kind of sound alone, where every drum loop, glitch loop and
 // bass line was a "Beat loop" among a hundred. Both are worked out here from
 // what the bank already says, so a new instrument or sound is filed with no
-// list to keep: an instrument goes where most of its presets are, and a
-// sound played on a kit or on a bass goes with the drums, the glitches or
-// the basses before it goes by its kind.
+// list to keep: an instrument goes where most of its presets are, but for the
+// few in `FILED_BY_HAND`, and a sound played on a kit or on a bass goes with
+// the drums, the glitches or the basses before it goes by its kind.
 
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import { FACTORY_PRESET_CATEGORIES, type FactoryPreset, type FactorySound } from '@kieranklaassen/live-mix/dsp'
@@ -73,13 +73,29 @@ function familiesOf(presets: readonly FactoryPreset[]): Map<string, InstrumentFa
   return families
 }
 
+/**
+ * The instruments a count of their presets files where nobody looks for them.
+ * A synthesizer that can be anything has presets everywhere, and one more of
+ * a brass line than of a bass is no reason to list it with the winds. Each is
+ * filed by what it is.
+ */
+export const FILED_BY_HAND: Readonly<Record<string, string>> = {
+  // One voice of three oscillators, for basses and leads.
+  'three-waves': 'bass',
+  // Struck through gates that close like the skin of a hand drum.
+  'two-gates': 'plucked',
+  // A bowed string, whatever the bank has of it.
+  'solo-cello': 'string',
+}
+
 const familyByInstrument = familiesOf(PRESETS)
+for (const [deviceId, family] of Object.entries(FILED_BY_HAND)) familyByInstrument.set(deviceId, familiesById.get(family)!)
 
 /**
  * The family an instrument is listed under: where most of its presets in the
- * bank are, which is where the Presets list has most of them too. Undefined
- * for an instrument the bank has no preset of: a plug-in, or one this build
- * does not know.
+ * bank are, which is where the Presets list has most of them too, or where
+ * `FILED_BY_HAND` has it. Undefined for an instrument the bank has no preset
+ * of and nobody filed: a plug-in, or one this build does not know.
  */
 export function instrumentFamily(deviceId: string): InstrumentFamily | undefined {
   return familyByInstrument.get(deviceId)
@@ -201,4 +217,9 @@ export function soundFamily(sampleId: number): SoundFamily | undefined {
   const family = familyOfSound(sound)
   familyBySample.set(of, family)
   return family
+}
+
+/** An instrument of the Bass family: the keys of the computer and the glass are offered an octave lower for it. */
+export function playsLow(instrumentId: string): boolean {
+  return instrumentFamily(instrumentId)?.id === 'bass'
 }

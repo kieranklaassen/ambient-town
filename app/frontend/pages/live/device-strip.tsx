@@ -4,6 +4,7 @@ import { parsePushPortName, type ControlSurface, type StorageLike } from '@kiera
 import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
+import { playsLow } from '@/audio/families'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
@@ -943,7 +944,7 @@ export default function DeviceStrip({
             {...infoProps(
               'Keyboard',
               infoText(
-                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
+                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. A bass lies an octave lower than the rest. Two more keys move the row an octave down or up.',
                 keysLine('Z / X'),
               ),
             )}
@@ -958,6 +959,7 @@ export default function DeviceStrip({
                 lock={play.scaleOn && !play.unlocked ? play.scale : null}
                 latched={play.latched}
                 shown={play.shown}
+                low={playsLow(instrumentId)}
               />
             </div>
             {glass && <GlassToggle prefs={glass.prefs} testId="inputs-glass" />}

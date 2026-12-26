@@ -147,6 +147,8 @@ export interface InstrumentRow {
   byName: boolean
   /** It was found by its family and not by its own name: its name does not have every word typed. */
   byFamily?: boolean
+  /** It was found by a word it is asked for by and goes by nowhere ("mixer", "acid"): under the ones named so, and under a family. */
+  byWord?: boolean
   /** How many of its presets the search found. */
   found: number
   /** It answers the search, by its name or by a preset. */
@@ -255,9 +257,11 @@ export function soundResults({
 
   const answers = filtered.map((instrument, index) => {
     const found = searching ? foundIn(instrument).length : presetsOf(instrument).length
-    const byFamily = searching && !named.has(instrument.id) && inFamily.has(instrument.id)
+    const inName = words.every((word) => instrument.name.toLowerCase().includes(word))
+    const byFamily = searching && !inName && inFamily.has(instrument.id)
     const byName = named.has(instrument.id) || byFamily
-    return { instrument, byName, ...(byFamily ? { byFamily } : {}), found, match: searching ? byName || found > 0 : true, index }
+    const byWord = searching && !inName && !byFamily && named.has(instrument.id)
+    return { instrument, byName, ...(byFamily ? { byFamily } : {}), ...(byWord ? { byWord } : {}), found, match: searching ? byName || found > 0 : true, index }
   })
   const families = new Map<string, number>()
   for (const { instrument, match } of answers) {
@@ -265,17 +269,18 @@ export function soundResults({
   }
   const rows = answers.filter(({ instrument }) => family === null || familyOf(instrument).id === family)
   const listed = rows.map(({ instrument }) => instrument)
-  // With a search: by name first, then by family, then the ones with the most presets found (of two
-  // alike, the one that is playing), each in the list's own order, and the rest in it too. With none:
-  // family by family, as the heads over them read.
+  // With a search: by name first, then by family, then by what else they are asked for by ("strings" is
+  // the strings, and then the synthesizer that plays them), then the ones with the most presets found
+  // (of two alike, the one that is playing), each in the list's own order, and the rest in it too. With
+  // none: family by family, as the heads over them read.
   const rank = (row: (typeof rows)[number]) =>
-    !searching ? 0 : !row.match ? 3 : row.byName ? (row.byFamily ? 1 : 0) : 2
+    !searching ? 0 : !row.match ? 4 : row.byName ? (row.byFamily ? 1 : row.byWord ? 2 : 0) : 3
   const playing = (row: (typeof rows)[number]) => Number(row.instrument.id === loadedId)
   const left = [...rows].sort(
     (a, b) =>
       rank(a) - rank(b) ||
       (searching
-        ? rank(a) === 2
+        ? rank(a) === 3
           ? b.found - a.found || playing(b) - playing(a)
           : 0
         : familyPlace(a.instrument.family) - familyPlace(b.instrument.family)) ||

@@ -36,6 +36,7 @@ const sameKeys = (a: GlassSetting | null, b: GlassSetting) =>
   a.prefs.rows === b.prefs.rows &&
   a.prefs.settle === b.prefs.settle &&
   a.piece.kit === b.piece.kit &&
+  a.piece.low === b.piece.low &&
   a.piece.locked === b.piece.locked &&
   a.piece.scale.root === b.piece.scale.root &&
   a.piece.scale.scale === b.piece.scale.scale

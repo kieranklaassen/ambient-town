@@ -5,12 +5,12 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { FACTORY_PRESET_CATEGORIES, KIT_INSTRUMENTS, STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { FACTORY_PRESET_CATEGORIES, KIT_INSTRUMENTS, isKitInstrument, STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { PRESETS } from './factory'
 import { FACTORY_SAMPLES, variantSampleId } from './factory-sounds'
-import { INSTRUMENT_FAMILIES, INSTRUMENT_FAMILY_NAMES, SOUND_FAMILIES, SOUND_FAMILY_INFO, SOUND_FAMILY_NAMES, familyAnswers, familyOfSound, instrumentFamily, instrumentFamilyNamed, soundFamily, soundFamilyNamed } from './families'
+import { FILED_BY_HAND, INSTRUMENT_FAMILIES, INSTRUMENT_FAMILY_NAMES, SOUND_FAMILIES, SOUND_FAMILY_INFO, SOUND_FAMILY_NAMES, familyAnswers, familyOfSound, instrumentFamily, instrumentFamilyNamed, soundFamily, soundFamilyNamed } from './families'
 
 const STOCK_INSTRUMENTS = STOCK_WASM_DEVICES.filter((device) => device.category === 'instrument').map((device) => device.id)
 const presetsById = new Map(PRESETS.map((preset) => [preset.id, preset]))
@@ -26,8 +26,9 @@ describe('instrumentFamily', () => {
     }
   })
 
-  it('files an instrument where most of its presets are', () => {
+  it('files an instrument where most of its presets are, but for the few it files by what they are', () => {
     for (const id of STOCK_INSTRUMENTS) {
+      if (FILED_BY_HAND[id]) continue
       const family = instrumentFamily(id)!
       const own = PRESETS.filter((preset) => preset.instrument.deviceId === id)
       const inFamily = own.filter((preset) => preset.category === family.id).length
@@ -37,14 +38,28 @@ describe('instrumentFamily', () => {
     }
   })
 
+  it('files by hand only instruments the library ships, each in a group of the bank', () => {
+    expect(Object.keys(FILED_BY_HAND).sort()).toEqual(['solo-cello', 'three-waves', 'two-gates'])
+    for (const [id, family] of Object.entries(FILED_BY_HAND)) {
+      expect(STOCK_INSTRUMENTS, id).toContain(id)
+      expect(instrumentFamily(id)?.id, id).toBe(family)
+    }
+    // A bowed string is with the strings, and a voice for bass lines and leads with the basses.
+    expect(instrumentFamily('solo-cello')).toMatchObject({ label: 'Strings' })
+    expect(instrumentFamily('three-waves')).toMatchObject({ label: 'Bass' })
+    expect(instrumentFamily('two-gates')).toMatchObject({ label: 'Plucked' })
+  })
+
   it('has every kit under Drums, and the instruments named for a bass under Bass', () => {
     expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
     for (const id of KIT_INSTRUMENTS) expect(instrumentFamily(id), id).toMatchObject({ id: 'drum', label: 'Drums' })
     const basses = STOCK_INSTRUMENTS.filter((id) => id.endsWith('-bass'))
     expect(basses.length).toBeGreaterThan(0)
     for (const id of basses) expect(instrumentFamily(id), id).toMatchObject({ id: 'bass', label: 'Bass' })
-    // The drums are the kits and nothing else.
-    expect(STOCK_INSTRUMENTS.filter((id) => instrumentFamily(id)?.id === 'drum').sort()).toEqual([...KIT_INSTRUMENTS].sort())
+    // The drums are the kits, and the one instrument whose keys are one drum at every pitch: it is a drum
+    // to whoever looks for one, and no kit, so its keys are tuned and held to the scale as any other's are.
+    expect(isKitInstrument('struck-filters')).toBe(false)
+    expect(STOCK_INSTRUMENTS.filter((id) => instrumentFamily(id)?.id === 'drum').sort()).toEqual([...KIT_INSTRUMENTS, 'struck-filters'].sort())
   })
 
   it('has none for an instrument the bank has no preset of', () => {

@@ -1,4 +1,4 @@
-// The words the beat and breath devices are found by, held to every list a
+// The words devices are found by beside their names, held to every list a
 // person or the agent searches: the instrument picker, the effect picker, the
 // Chains list, the Presets list, and the agent's lists of devices and patches.
 
@@ -17,7 +17,7 @@ import { patchSearchable } from '@/pages/live/patch-browser'
 import { searchScore } from '@/pages/live/pick-search'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 
-import { DEVICES_WITH_WORDS, deviceWords, devicesWords, patchWords } from './device-words'
+import { BEAT_AND_BREATH_DEVICES, DEVICES_WITH_WORDS, deviceWords, devicesWords, patchWords } from './device-words'
 import { PRESETS } from './factory'
 
 const INSTRUMENTS = ['binaural', 'isochronic', 'coloured-noise', 'breath-pacer', 'still-point', 'twin-bars']
@@ -34,9 +34,9 @@ async function ok(host: AgentHost, name: string, args: unknown = {}): Promise<Re
 }
 
 describe('deviceWords', () => {
-  it('has words for the nine devices of the family and for no device the engine lacks', () => {
+  it('has words for the nine devices of the beat and breath family, and for no device the engine lacks', () => {
     const shipped = new Set(STOCK_WASM_DEVICES.map((device) => device.id))
-    expect([...DEVICES_WITH_WORDS].sort()).toEqual([...INSTRUMENTS, ...EFFECTS].sort())
+    expect([...BEAT_AND_BREATH_DEVICES].sort()).toEqual([...INSTRUMENTS, ...EFFECTS].sort())
     for (const id of DEVICES_WITH_WORDS) expect(shipped.has(id), id).toBe(true)
     expect(deviceWords('hall-reverb')).toEqual([])
     expect(deviceWords('constructor')).toEqual([])
@@ -64,12 +64,12 @@ describe('a word typed', () => {
     const ids = async (query: string) => (await ok(host, 'list_devices', { query })).devices.map((device: Result) => device.deviceId)
     expect((await ids('brain')).sort()).toEqual([...INSTRUMENTS, ...EFFECTS].sort())
     for (const typed of ['rain', 'wave', 'train', 'eta']) {
-      for (const id of await ids(typed)) expect(DEVICES_WITH_WORDS, `${typed} found ${id}`).not.toContain(id)
+      for (const id of await ids(typed)) expect(BEAT_AND_BREATH_DEVICES, `${typed} found ${id}`).not.toContain(id)
     }
     const rows = effectRows(STOCK_WASM_DEVICES.filter(isInsertDevice))
     const wave = findEffects(rows, 'wave')
     for (const row of [...wave.named, ...wave.deep.map((entry) => entry.row)]) {
-      if (!DEVICES_WITH_WORDS.includes(row.id)) continue
+      if (!BEAT_AND_BREATH_DEVICES.includes(row.id)) continue
       // Found by a preset or control of its own that has the word, never by a hidden one.
       expect([...row.controls, ...row.presets].some((name) => name.toLowerCase().includes('wave')), row.id).toBe(true)
     }
@@ -92,8 +92,40 @@ describe('the instrument picker', () => {
     expect(found('breathing')).toEqual(['breath-pacer'])
   })
 
-  it('still finds only the kits by beat', () => {
-    expect(found('beat').sort()).toEqual(['club-kit', 'drum-kit', 'glitch-kit'])
+  it('still finds only the drums by beat', () => {
+    expect(found('beat').sort()).toEqual(['club-kit', 'drum-kit', 'glitch-kit', 'struck-filters'])
+  })
+
+  it('finds an instrument by what it is, with the right one near the top', () => {
+    // What is typed, and what has to stand among the first three.
+    const asked: readonly [string, readonly string[]][] = [
+      ['cello', ['solo-cello', 'bowed-string']],
+      ['violin', ['bowed-string', 'solo-cello']],
+      ['ribbon', ['ribbon']],
+      ['organ', ['glow-organ']],
+      ['glass', ['fm-glass', 'fingertip']],
+      ['acid', ['acid-bass', 'step-line']],
+      ['acid line', ['acid-bass', 'step-line']],
+      ['bongo', ['struck-filters', 'two-gates']],
+      ['kick', ['club-kit', 'drum-kit', 'struck-filters']],
+      ['drum machine', ['struck-filters']],
+      ['sequencer', ['step-line', 'two-gates']],
+      ['arpeggio', ['ensemble-poly', 'step-line']],
+      ['poly', ['ensemble-poly']],
+    ]
+    for (const [typed, ids] of asked) for (const id of ids) expect(found(typed).slice(0, 3), typed).toContain(id)
+    expect(found('monosynth')).toEqual(expect.arrayContaining(['three-waves', 'ladder-bass', 'ribbon']))
+    expect(found('bow')).toEqual(expect.arrayContaining(['bowed-string', 'solo-cello', 'fingertip']))
+  })
+
+  it('puts the ones named by a word first, then its family, then the ones only asked for by it', () => {
+    // "strings" is the family, and what the ensemble makes of it comes after every string.
+    const strings = found('strings')
+    expect(strings[0]).toBe('chamber-strings')
+    expect(strings.at(-1)).toBe('ensemble-poly')
+    expect(strings.indexOf('solo-cello')).toBeLessThan(strings.indexOf('ensemble-poly'))
+    // "percussion" is the drums, then the pair of plucked voices that can be a hand drum.
+    expect(found('percussion')).toEqual(['club-kit', 'drum-kit', 'glitch-kit', 'struck-filters', 'two-gates'])
   })
 })
 
@@ -105,6 +137,17 @@ describe('the effect picker', () => {
     expect(named('brainwave').sort()).toEqual([...EFFECTS].sort())
     expect(named('gamma').sort()).toEqual([...EFFECTS].sort())
     expect(named('binaural')).toEqual(expect.arrayContaining(EFFECTS))
+  })
+
+  it('finds every desk by what a desk is called, and nothing else', () => {
+    const DESKS = ['broadcast-desk', 'cassette-desk', 'channel-strip', 'club-mixer', 'glue-desk', 'iron-desk', 'punch-desk', 'valve-desk']
+    const named = (query: string) => findEffects(rows, query).named.map((row) => row.id)
+    for (const typed of ['console', 'mixer', 'desk', 'preamp', 'summing']) expect(named(typed).sort(), typed).toEqual(DESKS)
+    expect(named('mixer')[0]).toBe('club-mixer')
+    expect(named('channel strip')).toEqual(['channel-strip'])
+    expect(named('tape echo')).toEqual(['tape-echo', 'two-echoes'])
+    expect(named('isolator')).toEqual(['club-mixer'])
+    expect(named('cassette')).toEqual(['cassette-desk'])
   })
 })
 
@@ -142,6 +185,10 @@ describe('the agent’s lists', () => {
     const host = createTestHost()
     const ids = async (query: string) => (await ok(host, 'list_devices', { query })).devices.map((device: Result) => device.deviceId)
     expect((await ids('brainwave')).sort()).toEqual([...INSTRUMENTS, ...EFFECTS].sort())
+    // By what it is, and the one named so first.
+    expect((await ids('cello')).slice(0, 2)).toEqual(['solo-cello', 'bowed-string'])
+    expect((await ids('tape echo')).slice(0, 2)).toEqual(['tape-echo', 'two-echoes'])
+    expect(await ids('mixer')).toEqual(expect.arrayContaining(['club-mixer', 'iron-desk', 'channel-strip']))
     expect((await ids('theta')).sort()).toEqual(['band-pulse', 'binaural', 'ear-shift', 'isochronic', 'twin-bars', 'winding-down'])
   })
 

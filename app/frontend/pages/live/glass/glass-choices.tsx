@@ -111,7 +111,7 @@ export function GlassPlaceChoice({ prefs, laid }: GlassChoicesProps) {
         onMore={octave < GLASS_OCTAVES ? () => prefs.change({ octave: octave + 1 }) : null}
         less={['Octave down', 'Moves every key of the glass down an octave.']}
         more={['Octave up', 'Moves every key of the glass up an octave.']}
-        text="How many octaves the keys of the glass are moved from where they lie by themselves, which is in the middle of what an instrument plays."
+        text="How many octaves the keys of the glass are moved from where they lie by themselves, which is in the middle of what an instrument plays, and an octave lower for a bass."
       />
       <Steps
         id="rows"
