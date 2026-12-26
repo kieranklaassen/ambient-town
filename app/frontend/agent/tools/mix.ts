@@ -49,6 +49,7 @@ import {
   round,
   type AgentTool,
 } from '../tool'
+import { describeDesk } from './desk'
 import { CHANNEL_ARGUMENTS, SOUND_ID, findSound, needEngine, resolveChannel, samePiece } from './shared'
 
 const [LEVEL_MIN, LEVEL_MAX] = STRIP_PARAM_RANGES.level
@@ -243,7 +244,7 @@ export const mixTools: AgentTool[] = [
     name: 'get_mix',
     title: 'Read the mix',
     description:
-      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects (a sound merged into another\'s channel says playsThrough and reads that channel\'s strip, and the channel says which sounds it carries); mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; on the master, while the limiter\'s Auto gain is on, autoGainDb: how many dB it is turning the mix up by right now (it finds that from the sound and then holds it, so read it after the piece has played; it starts finding again when another piece is opened, and after an audition that moved it while the piece stood still); the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips). Every strip and the master also say peakDb once anything has sounded: the highest peak the channel has reached since it was last reset, in dBFS (0 is full scale: the channel clipped), which is the number under the meter of the strip; reset_peaks lets it go.',
+      'The mixer as the Mix view shows it: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects (a sound merged into another\'s channel says playsThrough and reads that channel\'s strip, and the channel says which sounds it carries); mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; on the master, while the limiter\'s Auto gain is on, autoGainDb: how many dB it is turning the mix up by right now (it finds that from the sound and then holds it, so read it after the piece has played; it starts finding again when another piece is opened, and after an audition that moved it while the piece stood still); the desk the mix is on, if any; the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips). Every strip and the master also say peakDb once anything has sounded: the highest peak the channel has reached since it was last reset, in dBFS (0 is full scale: the channel clipped), which is the number under the meter of the strip; reset_peaks lets it go.',
     area: 'mix',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -259,10 +260,13 @@ export const mixTools: AgentTool[] = [
         Promise.all(describeFixedStrips(host).map((strip) => withReductions(engine, strip, strip.channel))),
         withReductions(engine, { ...heldPeak('master'), tools: stripToolStates(engine, 'master') }, 'master'),
       ])
+      const desk = describeDesk(host)
       return {
         sounds,
         channels,
         master,
+        // The desk all of them stand on: set_desk picks it. A mix is on none until it is put on one.
+        ...(desk ? { desk } : {}),
         controls: describeControls(host),
         outputPeak: round(engine.outputLevel(), 3),
       }

@@ -12,7 +12,7 @@
 // channel it feeds. Past that the render is bare: the bus all painted sound
 // runs through, the Master's fader, the plate, the vibe's medium and the
 // Master's effects are left out, since the merged stroke plays through all
-// of them again. The room the strokes send into is the piece's.
+// of them again. So is a channel's strip of the desk the mix is on. The room the strokes send into is the piece's.
 //
 // A mute or a solo is not in the audio: they say what is listened to now,
 // and a merged stroke has what its parts play.
@@ -42,6 +42,7 @@ import {
   playedVariants,
   trimToSound,
   type BrushState,
+  type DeviceState,
   type MixState,
   type StripState,
 } from './bounce'
@@ -94,6 +95,11 @@ function heard(strip: StripState): StripState {
   return { ...strip, mute: false, solo: false }
 }
 
+/** A channel's effects without the strip of the desk the mix is on: the take gets a channel, and its strip with it. */
+function offTheDesk(effects: readonly DeviceState[]): DeviceState[] {
+  return effects.filter((effect) => !effect.desk)
+}
+
 /**
  * The mix a merge renders, cut from the mix the engine plays (`captureMix`):
  * only the sounds of the merge, each with the clips and the lane the merge
@@ -118,7 +124,7 @@ export function mergeMix(
       automation: sound.automation.map((point) => ({ ...point })),
       // What a sound is turned up by as it comes in is its track's own, whatever strip it plays through.
       strip: through === 'nothing' ? { ...NOTHING_SET, inputGain: brush.strip.inputGain } : heard(brush.strip),
-      effects: through === 'nothing' ? [] : brush.effects,
+      effects: through === 'nothing' ? [] : offTheDesk(brush.effects),
       ...(through === 'channel' && brush.channel !== undefined ? { channel: brush.channel } : {}),
     }
   })
@@ -135,7 +141,7 @@ export function mergeMix(
     brushes,
     channels: (playing.channels ?? [])
       .filter((channel) => fed.has(channel.sampleId))
-      .map((channel) => ({ ...channel, strip: heard(channel.strip) })),
+      .map((channel) => ({ ...channel, strip: heard(channel.strip), effects: offTheDesk(channel.effects) })),
   }
 }
 

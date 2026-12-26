@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-517 things a person can do: 504 an agent can do too, through 252 tools, and 13 only a person can.
+519 things a person can do: 506 an agent can do too, through 253 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -906,6 +906,8 @@ message.
 | Reset the highest peak a strip holds, or every strip's | Mix tab, the peak number under a strip's meter (on the Master at its head), or a click on the meter; Reset peaks at the end of the tabs while the Mix shows | `reset_peaks`, `get_mix` | get_mix reads the peak as peakDb. The peaks are the page's own: not saved with the piece and not an undo step. |
 | Merge two channels of the mix into one | Mix tab, the name of a strip dragged onto another; Find, Merge | `merge_channels`, `get_mix` | The strokes of the first sound play through the second one's strip from then on, at that strip's level, pan, mute and solo. One chain of effects is kept: the one of the channel that has effects, and with effects on both the person is asked, the agent says which with keep. One undo step. |
 | Split a merged sound off its channel again | Mix tab, the +N at the head of a merged strip, Split; Find, Split | `split_channel`, `get_mix` | The sound gets a strip of its own at the channel's level, pan, mute and solo, so it is as loud as it was, without the effects: those stay with the channel. One undo step. |
+| Put the mix on a desk or take it off, turn how much of the desk there is and its hiss, and hold it against the desk before | Mix tab, the Desk cell at the end of the tabs: a front, Amount, Hiss, Compare; Compare beside the cell; Find, Mix on | `set_desk`, `get_mix` | Every channel ends in a strip of the desk and the Master begins with its sum. A desk with its values in one call is one undo step; Compare pressed to and fro is one, and none once it is back. The state of the mix names the desk it is on. |
+| Take one channel off the desk of the mix, and put it back | A channel's chain, Take off and Put back beside the desk's plate; the panel of the Desk cell, Put back | `set_desk`, `remove_effect`, `get_channel` | onDesk false or true with a channel. Where a chain is read, the strip is marked deskOfTheMix; taken out as any effect is, it leaves the channel off the desk as well. |
 | Take solo off every strip | Mix tab, Clear beside how many are soloed, at the end of the tabs | `set_sound_mix`, `set_channel_mix` |  |
 | Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mix tab, EQ and Comp on a strip, and Limit on the Master | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain, with Auto gain turning a quiet mix up to its ceiling (update_effect sets autoGain, 0 is off; get_mix reads autoGainDb); add_effect and load_chain put what they add in front of it. A tool whose device cannot be made is refused with a sentence that says so; the cell a person pressed says the same in its title and the info view until a press of it goes through. |
 | Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | Master tab (Master in the list Chain of, or the arrow at the foot of the Master strip): Master gain, and the reverb a new piece has first among the effects; the fader of the Master strip | `set_control` | Saved with the piece; a turn of a fader or a knob is one undo step. The reverb is one of the Master's effects, so the effect tools reach it too; where it was removed, reverb mix above 0 puts it back. |
@@ -1352,6 +1354,7 @@ message.
 | `reset_peaks` | Reset the peak numbers of the mix | needs audio |
 | `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
+| `set_desk` | Put the mix on a desk | needs audio |
 | `listen` | Listen to the piece or a channel | needs audio |
 | `render_audio_preview` | Render a preview to hear | reads only, needs audio |
 

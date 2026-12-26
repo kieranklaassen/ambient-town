@@ -273,6 +273,7 @@ const MIX = {
   // Which sounds share a strip is the mix as much as a strip's level is.
   merge_channels: refuse('mixer'),
   split_channel: refuse('mixer'),
+  set_desk: refuse('mixer'),
   set_strip_tools: refuse('mixer'),
   set_control: refuse('mixer'),
   get_channel: MAIN,
@@ -711,6 +712,7 @@ const FIND_CHOICES: ReadonlyMap<string, PressRow> = new Map(
     realign: stands('set_realign'),
     time: stands('set_time'),
     brush: stands('set_brush'),
+    desk: stands('set_desk'),
   }),
 )
 

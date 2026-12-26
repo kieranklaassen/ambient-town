@@ -11,6 +11,11 @@
 // that has changed and the number has not. A station with another number is
 // listed and never paired with, and the lower number is the older build, the
 // one to reload or update (`roster.ts`).
+//
+// What came in under a number that no released build had yet is part of what
+// that number means. Under 12 that is also the desk of the mix: the strips of
+// a desk in the chains (`audio/desk-strip.ts`), and `score.meta.desk`, which
+// keeps the desk before. A build without them paints a new sound with no strip.
 
 /** Raised whenever a message between stations, an operation on the piece, or what a build writes into a piece changes. */
 export const STATION_COMPAT = 12

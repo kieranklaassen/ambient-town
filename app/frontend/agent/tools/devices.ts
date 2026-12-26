@@ -147,6 +147,7 @@ export function describeEffects(engine: LiveEngine, target: EffectHost) {
       index,
       deviceId: device.id,
       name: describeFactoryDevice(device.id)?.name ?? engine.engine.devices.get(device.id)?.name ?? device.id,
+      ...(engine.isDeskStrip(device) ? { deskOfTheMix: true } : {}),
       bypass: scored?.bypass ?? device.bypass,
       params: paramValues(device),
       ...lfosOf(engine, id),
@@ -830,6 +831,9 @@ export const deviceTools: AgentTool[] = [
       const resolved = await resolveChannel(host, args)
       const { target } = resolved
       const old = effectAt(target, args.index)
+      if (engine.isDeskStrip(old)) {
+        fail(`"${old.id}" is this channel's strip of the desk the mix is on, so it is not swapped by itself. set_desk puts the mix on another desk, or takes this channel off it.`)
+      }
       const effect = withSavedPreset(host, {
         // An id the effect had before it was renamed puts the effect in under the id of today.
         deviceId: currentDeviceId(args.deviceId),

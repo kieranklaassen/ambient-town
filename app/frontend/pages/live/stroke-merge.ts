@@ -74,6 +74,7 @@ import {
   channelOf,
   soundStripOwner,
 } from '@/audio/arrangement-score'
+import { isLaidDesk } from '@/audio/desk-strip'
 import type { MergeSound, MergeThrough } from '@/audio/merge-render'
 
 import { mergeOps } from './channel-merge'
@@ -151,9 +152,13 @@ export interface MergeInput {
   channelsOf: (stroke: SampleRegion) => number | null
 }
 
-/** A strip that does nothing to a sound but turn it up or down: in the middle, with no effect that is on. */
+/**
+ * A strip that does nothing to a sound but turn it up or down: in the middle,
+ * with no effect that is on. Its strip of the desk the mix is on does not
+ * count: it is not in the audio, and the merged stroke's channel has one.
+ */
 function onlyALevel(strip: ScoreStrip, trim?: string): boolean {
-  return strip.pan === 0 && strip.inserts.every((device) => device.id === trim || device.bypass)
+  return strip.pan === 0 && strip.inserts.every((device) => device.id === trim || device.bypass || isLaidDesk(device))
 }
 
 /**

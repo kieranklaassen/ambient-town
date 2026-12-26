@@ -122,6 +122,7 @@ import {
 import { type KeyTuningId, PLATE_REVERB_PARAMS, isKeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { VISUALS_META, visualsFromJson } from '@kieranklaassen/live-mix/visuals'
 
+import { deskStripIndex, deskSumsAhead, laidDesk } from './desk-strip'
 import { currentDeviceId } from './device-ids'
 import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
 import { SINE_GAIN } from './key-gain'
@@ -521,11 +522,13 @@ export function masterReverb(score: Score, params: ReverbValues = PLATE_DEFAULTS
  * front: its plate, while that is the first thing there. The plate is the
  * piece's own room, and a chain is what comes after it, as it was while the
  * engine kept the plate itself. Moved from the head, it is one of the effects
- * a chain replaces.
+ * a chain replaces. The sum of the desk the mix is on stands in front of both
+ * and is no part of a chain either (`desk-strip.ts`).
  */
 export function masterChainPinned(score: Score): number {
   const plate = masterReverbOf(score)
-  return plate && score.master.inserts[0] === plate ? 1 : 0
+  const ahead = deskSumsAhead(score)
+  return plate && score.master.inserts[ahead] === plate ? ahead + 1 : ahead
 }
 
 /** One knob of the plate held to its range; anything that is no number is the plate's default. */
@@ -570,7 +573,7 @@ function carriedReverbOps(score: Score): Operation[] {
   if (entry === undefined && masterReverbOf(score)) return []
   const kept: JsonObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
   return [
-    { type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, earlier), index: 0 },
+    { type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, earlier), index: deskSumsAhead(score) },
     { type: 'score.setMeta', patch: { [REVERB_META]: { ...kept, mix: 0 } } },
   ]
 }
@@ -609,10 +612,11 @@ export function masterLimiterOf(score: Score): ScoreDevice | null {
 /**
  * Where an effect added to a chain goes when nobody says where: the end, and
  * on the master in front of the limiter when that is the last thing there, so
- * the ceiling stays after whatever is added. Undefined is the end.
+ * the ceiling stays after whatever is added. On a channel whose chain ends in
+ * the strip of the desk the mix is on, in front of that. Undefined is the end.
  */
 export function addedEffectIndex(score: Score, owner: string): number | undefined {
-  if (owner !== MASTER_OWNER) return undefined
+  if (owner !== MASTER_OWNER) return deskStripIndex(score, owner)
   const last = score.master.inserts.length - 1
   return last >= 0 && score.master.inserts[last].deviceId === MASTER_LIMITER ? last : undefined
 }
@@ -775,6 +779,8 @@ export function madeInstrumentEntry(instrument: MadeInstrumentRef): JsonObject {
  * gain of the one that was on goes over to it unless the chain says what its
  * own is: how far the mix is turned up is the piece's, and a chain made
  * without a word on it would drop the piece by all that had been added.
+ * The strip of the desk the mix is on stays as well, after the chain on a
+ * channel, and in front of it on the master, where it is one of the `pinned`.
  * `named` is the settings a device of a chain names, its preset's among them;
  * left out, only the ones written on the device itself count.
  */
@@ -788,7 +794,8 @@ export function chainOps(
   // The chain's devices take ids nothing has and nothing in the piece still names.
   const ops = withFreeDeviceIds(score, patchEffectOps(score, owner, chain, { pinned }))
   const limiter = owner === MASTER_OWNER ? masterLimiterOf(score) : null
-  if (!limiter) return ops
+  const strip = laidDesk(score, owner)
+  if (!limiter) return strip ? beforeWhatStays(ops, strip.id, pinned) : ops
   const own = chain.effects.map((effect) => effect.deviceId).lastIndexOf(MASTER_LIMITER)
   if (own >= 0) {
     const autoGain = limiter.bypass ? 0 : (named(limiter)[LIMITER_AUTO_GAIN] ?? 0)
@@ -801,10 +808,14 @@ export function chainOps(
         : op,
     )
   }
-  // Everything but the limiter comes off, and the chain goes in front of it in order.
+  return beforeWhatStays(ops, limiter.id, pinned)
+}
+
+/** Everything but the device `stays` comes off, and the chain goes in front of it in order. */
+function beforeWhatStays(ops: readonly Operation[], stays: string, pinned: number): Operation[] {
   let added = 0
   return ops.flatMap((op): Operation[] => {
-    if (op.type === 'device.remove') return op.id === limiter.id ? [] : [op]
+    if (op.type === 'device.remove') return op.id === stays ? [] : [op]
     if (op.type === 'device.add') return [{ ...op, index: pinned + added++ }]
     return [op]
   })
@@ -813,7 +824,7 @@ export function chainOps(
 /**
  * The edits that add a chain's effects to `owner` after the effects it has, in
  * the chain's order, each where an effect added alone would go: at the end,
- * and on the master in front of the limiter while that is the last thing
+ * in front of the strip of a desk while that is last, and on the master in front of the limiter while that is the last thing
  * there. Nothing comes off. On such a master a chain that ends in a limiter
  * of the master's kind (`MASTER_LIMITER`) is added without it: the piece's
  * stays the ceiling, with the Auto gain it has, and a second one behind it

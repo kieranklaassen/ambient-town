@@ -194,6 +194,8 @@ import {
   type SinkContext,
 } from './audio-output'
 import { decodeAudioFile } from './audio-file'
+import { DeskChanges } from './desk-seam'
+import { isLaidDesk } from './desk-strip'
 import { FoundLevel, type ListeningLimiter } from './found-level'
 import { closeMicrophone, preferPlaybackSession } from './audio-session'
 import { INPUT_MODE_RAMP_SEC, InputFormat, type InputMode } from './input-format'
@@ -859,6 +861,9 @@ export class LiveEngine {
   /** The instrument the keys were on when they were last followed: another one has let go of what it held. */
   private makerInstrument: NoteDevice | null = null
 
+  /** What a change of desks goes through; null on an engine that renders to a file. */
+  private readonly desks: DeskChanges | null
+
   private constructor(
     context: AudioContext,
     engine: Engine,
@@ -869,7 +874,9 @@ export class LiveEngine {
     vibeStage: VibeStage,
     toneStage: ToneStage,
     audition: InstrumentDevice,
+    desks: DeskChanges | null = null,
   ) {
+    this.desks = desks
     this.context = context
     this.engine = engine
     this.document = document
@@ -1012,6 +1019,9 @@ export class LiveEngine {
     // The sine core is an instrument like the library's: an arrangement names it.
     if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
+    // A change of desks is not heard as one: the mix dips for it, and a strip that comes by itself crosses over from the sound as it was (`desk-seam.ts`).
+    const desks = DeskChanges.of(context, engine.master)
+    desks?.register(engine.devices)
     // Whatever plug-in the arrangement names and nothing above brought: a
     // stand-in, so the arrangement plays and keeps the plug-in's settings.
     registerMissingNativeDevices(document.score, engine.devices)
@@ -1052,11 +1062,20 @@ export class LiveEngine {
     try {
       // The app fetches and decodes samples itself (it wants their peaks and
       // kind for the field), so the renderer is told not to.
-      const renderer = loadScore(engine, played, {
+      const follows: ScoreRenderer[] = []
+      const shown = desks?.follow(played, async () => {
+        // The renderer takes a change up in the turn after it is told of it.
+        await Promise.resolve()
+        await follows[0]?.whenIdle()
+        // The rest of what a render brings that touches the master's chain, while nothing of it is heard.
+        live?.putMasterInOrder()
+      })
+      const renderer = loadScore(engine, shown ?? played, {
         instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
         resolveSource: () => undefined,
         onError: didNotRender,
       })
+      follows.push(renderer)
       await renderer.whenIdle()
       while (loaded) await bringUpLoaded(renderer)
 
@@ -1070,6 +1089,7 @@ export class LiveEngine {
         vibeStage,
         toneStage,
         audition,
+        desks,
       )
       if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
       if (devices.ears) live.earDevices = devices.ears
@@ -1095,6 +1115,7 @@ export class LiveEngine {
       if (live) live.dispose()
       else {
         audition.dispose()
+        desks?.dispose()
         vibeStage.dispose()
         toneStage.dispose()
         engine.dispose()
@@ -1123,6 +1144,8 @@ export class LiveEngine {
   /** Resolves once the graph reflects every change made to the document so far. */
   async whenRendered(): Promise<void> {
     await Promise.resolve()
+    // A change of desks waits for the way out to close before the graph is told of it.
+    await this.desks?.whenChanged()
     await this.renderer.whenIdle()
   }
 
@@ -1139,14 +1162,20 @@ export class LiveEngine {
     }
   }
 
+  /** What a render leaves to do on the master. */
+  private putMasterInOrder(): void {
+    // A plate, or the sum of a desk, that came or went leaves the stages out of place.
+    this.placeStages()
+    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
+    this.writeSpace(this.spaceOnGraph)
+  }
+
   private async announceRender(): Promise<void> {
     await this.whenRendered()
     // Closed while the graph caught up: there is nothing left to tell of.
     if (this.renderer.isDisposed) return
-    // Ahead of whoever taps the master's chain below: a plate that came or went leaves the stages out of place.
-    this.placeStages()
-    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
-    this.writeSpace(this.spaceOnGraph)
+    // Ahead of whoever taps the master's chain below.
+    this.putMasterInOrder()
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
@@ -2050,10 +2079,25 @@ export class LiveEngine {
     throw new Error('The effects of the channel kept changing, so it could not be listened to.')
   }
 
-  /** The registry ids of a channel's effects in signal order, after what the app pins there. */
-  effectIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+  /**
+   * True for the strip or the sum of the desk the mix is on (`desks.ts`): it
+   * stands in a channel's chain as an effect does, and nobody chose it for
+   * that channel.
+   */
+  isDeskStrip(device: Device): boolean {
+    const id = this.arbiter.deviceIdFor(device)
+    return id !== undefined && isLaidDesk({ id })
+  }
+
+  /** The effects a person has on a channel, in signal order: after what the app pins there, and without the desk's strip. */
+  ownEffects(channel: EffectChannel, sampleId: number | null = null): readonly Device[] {
     const target = this.effectHost(channel, sampleId)
-    return target ? target.host.inserts.slice(target.pinned).map((device) => device.id) : []
+    return target ? target.host.inserts.slice(target.pinned).filter((device) => !this.isDeskStrip(device)) : []
+  }
+
+  /** The registry ids of a channel's effects in signal order (`ownEffects`). */
+  effectIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+    return this.ownEffects(channel, sampleId).map((device) => device.id)
   }
 
   /**
@@ -2063,9 +2107,7 @@ export class LiveEngine {
    * ones that were there.
    */
   effectDeviceIds(channel: EffectChannel, sampleId: number | null = null): string[] {
-    const target = this.effectHost(channel, sampleId)
-    if (!target) return []
-    return target.host.inserts.slice(target.pinned).map((device) => this.arbiter.deviceIdFor(device) ?? '')
+    return this.ownEffects(channel, sampleId).map((device) => this.arbiter.deviceIdFor(device) ?? '')
   }
 
   /**
@@ -2379,15 +2421,21 @@ export class LiveEngine {
     }
   }
 
+  /** The sum of the desk the mix is on while it is the first thing on the master; null otherwise. */
+  private deskSum(): Device | null {
+    const first = this.masterEffects.inserts[0]
+    return first && this.isDeskStrip(first) ? first : null
+  }
+
   /**
    * Puts the vibe's stage and the Tone filter where they belong among the
-   * master's inserts: right behind its plate, or first where it has none,
-   * and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
+   * master's inserts: right behind its plate, or first where it has none
+   * (behind the sum of a desk, which makes one mix of the channels), and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
    * adds at its end and a plate that came after them stands behind them.
    */
   private placeStages(): void {
     const master = this.engine.master
-    const plate = this.stagesBehind ?? this.masterPlate()
+    const plate = this.stagesBehind ?? this.masterPlate() ?? this.deskSum()
     placeInserts(
       master,
       stagedOrder(master.inserts, [this.vibeStage, this.toneStage], plate, (device) => device.id === MASTER_LIMITER),
@@ -3891,6 +3939,7 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.desks?.dispose()
     this.keysMaker.dispose()
     this.makerPartsPick += 1
     for (const { device } of this.makerParts.values()) device.dispose()

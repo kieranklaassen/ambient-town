@@ -413,6 +413,9 @@ function MasterEffectsContext({ live, children }: { live: LiveEngine; children: 
   )
 }
 
+/** How many frames the desk's strip is looked for in a chain that was just opened. */
+const DESK_LOOKS = 30
+
 export default function DeviceStrip({
   enabled,
   playable = enabled,
@@ -495,6 +498,8 @@ export default function DeviceStrip({
   useEdgeScroll(chainBar)
   // An effect that joins the chain, or is moved along it, is brought into the bar.
   useRevealAdded(chainBar, live?.document ?? null)
+  // How often the desk's own strip in a chain was asked for.
+  const [deskAsked, setDeskAsked] = useState(0)
   // The chain the bar's sideways scroll belongs to: another one coming up starts from its left.
   const scrolledChain = useRef<string | null>(null)
   const view = shownView ?? ownView
@@ -587,6 +592,11 @@ export default function DeviceStrip({
       show(id)
       setView('chain')
     },
+    onOpenDesk: (id: DeviceChannel) => {
+      show(id)
+      setView('chain')
+      setDeskAsked((times) => times + 1)
+    },
   }
   const place: BarPlace = view === 'mix' ? 'mix' : shown
   const sounds = soundsOf(mix.channels)
@@ -633,6 +643,22 @@ export default function DeviceStrip({
     if (scrolledChain.current !== null && chainBar.current) chainBar.current.scrollLeft = 0
     scrolledChain.current = here
   }, [view, here])
+  // The edge of a strip was pressed: its chain goes to where the desk stands in it, once it is drawn.
+  useEffect(() => {
+    if (deskAsked === 0) return
+    let frame = 0
+    let tries = 0
+    const go = () => {
+      const zone = chainBar.current?.querySelector<HTMLElement>('[data-desk-at]')
+      const at = zone
+        ? zone.querySelectorAll<HTMLElement>('.lm-chain__item')[Number(zone.dataset.deskAt)]
+        : chainBar.current?.querySelector<HTMLElement>('.al-desk-seat[data-off]')
+      if (at) at.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+      else if ((tries += 1) < DESK_LOOKS) frame = requestAnimationFrame(go)
+    }
+    frame = requestAnimationFrame(go)
+    return () => cancelAnimationFrame(frame)
+  }, [deskAsked])
   // A sound with nothing on the field has no strip in the Mix, and so none beside its chain.
   const hasStrip = shown !== 'sound' || mix.channels.some((entry) => entry.sampleId === sound?.sampleId)
   const tallInput = rows >= TALL_INPUT_ROWS

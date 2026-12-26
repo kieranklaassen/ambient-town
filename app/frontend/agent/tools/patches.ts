@@ -643,7 +643,7 @@ export const patchTools: AgentTool[] = [
       if (!instrument) {
         const engine = needEngine(host)
         instrument = capturePatchDevice(engine.synth.device)
-        effects ??= engine.effectHost('instrument')!.host.inserts.map(capturePatchDevice)
+        effects ??= engine.ownEffects('instrument').map(capturePatchDevice)
         // What stands in front of the instrument is of the sound as it is: captured with it.
         maker = engine.maker
         tuning = engine.ownKeysTuning
@@ -712,7 +712,12 @@ export const patchTools: AgentTool[] = [
         // On the master a chain is what comes behind the plate while that is the first thing there, as
         // load_chain leaves it standing: captured with it, a chain loaded back would put a second plate behind the first.
         const kept = args.channel === 'master' ? masterChainPinned(needEngine(host).arbiter.score) : 0
-        effects = target.host.inserts.slice(target.pinned + kept).map(capturePatchDevice)
+        // The strip of a desk the mix is on is the mix's, and is in no chain.
+        const engine = needEngine(host)
+        effects = target.host.inserts
+          .slice(target.pinned + kept)
+          .filter((device) => !engine.isDeskStrip(device))
+          .map(capturePatchDevice)
         if (effects.length === 0) {
           fail(
             kept > 0

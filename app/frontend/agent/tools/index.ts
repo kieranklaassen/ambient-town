@@ -5,6 +5,7 @@
 // work takes and finds the rest with `find_tools` (`../window-tools.ts`).
 
 import type { AgentTool, ToolArea } from '../tool'
+import { deskTools } from './desk'
 import { deviceTools } from './devices'
 import { findingTools } from './finding'
 import { generatingTools } from './generating'
@@ -59,6 +60,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...handTools,
   ...visualTools,
   ...mixTools,
+  ...deskTools,
   ...listeningTools,
   ...previewTools,
   ...deviceTools,

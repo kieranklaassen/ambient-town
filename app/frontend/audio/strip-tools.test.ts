@@ -8,8 +8,10 @@ import { AGENT_AUTHOR, LOCAL_AUTHOR, findStripHost, patchDeviceParams } from '@k
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
 import { createAudioTestHost, standIn, type StandIn } from '@/agent/testing-engine'
+import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { INPUT_TRACK, MASTER_REVERB_DEVICE, SYNTH_TRACK, masterLimiterOf } from './arrangement-score'
+import { desksHere } from './desks'
 import { FACTORY_SAMPLES, isBassSound, type FactorySample } from './factory-sounds'
 import { brushTrackName, type EffectChannel, type LiveEngine } from './live-engine'
 import {
@@ -160,6 +162,27 @@ describe('setStripTool on a painted sound', () => {
     // The device in the graph was made with them.
     const device = findStripTool(engine.effectHost('sound', RAIN.id)!, stripTool('eq'))!
     expect(device.getParam('lowCut')).toBe(scored.params.lowCut)
+  })
+
+  it('goes in front of the strip of the desk the mix is on, the EQ ahead of the compressor', async () => {
+    const made = await audio()
+    await withTrack(made)
+    const { engine, host } = made
+    const [desk] = desksHere()
+    standIn(engine, made.context, desk)
+    host.arrangement.commit(
+      [createSampleRegion({ sampleId: RAIN.id, name: RAIN.name, url: RAIN.url, startSec: 0, sourceDurationSec: 10 })],
+      'Paint',
+    )
+    host.arrangement.setDesk(desk)
+    await engine.whenRendered()
+    const chain = () => findStripHost(engine.arbiter.score, brushTrackName(RAIN.id))!.strip.inserts.map((device) => device.deviceId)
+    expect(chain().at(-1)).toBe(desk)
+    await setStripTool(engine, { channel: 'sound', sampleId: RAIN.id, tool: 'comp', on: true })
+    await setStripTool(engine, { channel: 'sound', sampleId: RAIN.id, tool: 'eq', on: true })
+    expect(chain().slice(-3)).toEqual(['ambient-eq', 'ambient-comp', desk])
+    // The strip is none of the channel's own effects.
+    expect(engine.effectIds('sound', RAIN.id)).toEqual(['ambient-eq', 'ambient-comp'])
   })
 
   it('starts a bass line\'s EQ from Drone though its kind is melodic: which sound it is reaches the settings', async () => {

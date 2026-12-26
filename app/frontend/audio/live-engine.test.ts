@@ -52,6 +52,7 @@ import {
   type MockAudioContext,
   type MockAudioNode,
   type MockAudioWorkletNode,
+  type MockGainNode,
 } from '@kieranklaassen/live-mix/testing'
 import {
   PLATE_REVERB_PARAMS,
@@ -85,6 +86,7 @@ import { UnreadableAudio } from './audio-file'
 import { openMicrophone } from './audio-session'
 import { captureMix } from './bounce'
 import { timelineSeconds } from './chord-player'
+import { deskOps, desksHere, type DeskId } from './desks'
 import { SINE_GAIN } from './key-gain'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
 import { NoteRouter } from './play-tools'
@@ -5211,6 +5213,39 @@ describe('LiveEngine and the master’s plate', () => {
     owner: 'master',
     device: { id: 'echo-1', deviceId: 'echo', params: {}, bypass: false },
     index,
+  })
+
+  it('has its stages in their place again before a change of desks lets the mix be heard', async () => {
+    const { ctx, live } = await build()
+    ;(ctx as { state: string }).state = 'running'
+    for (const desk of desksHere()) standInFor(live.engine.devices, desk)
+    const [first, second] = desksHere()
+    const master = live.engine.master
+    const change = async (desk: DeskId | null) => {
+      live.document.apply({ type: 'batch', ops: deskOps(live.document.score, desk) })
+      await live.whenRendered()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    await change(first)
+    // The switch both gates hang on: what the master's chain is the moment it is let go.
+    const source = ctx.sources.find((node) => node.loop && node.buffer?.length === 128)!
+    const gate = [...source.outputs][0] as MockGainNode
+    const chains: string[][] = []
+    const named = () => master.inserts.map((device) => device.id)
+    const set = gate.gain.setValueAtTime.bind(gate.gain)
+    gate.gain.setValueAtTime = (...args) => {
+      if (args[0] === 0) chains.push(named())
+      return set(...args)
+    }
+    for (const desk of [second, null, first]) {
+      await change(desk)
+      expect(chains.at(-1)).toEqual(named())
+      expect(wiredThrough(live)).toBe(true)
+      expect(named()[0]).toBe(desk ?? MASTER_REVERB_DEVICE)
+      expect(master.inserts.indexOf(live.vibeStage)).toBe(master.inserts.indexOf(plateOf(live)) + 1)
+    }
+    expect(chains).toHaveLength(3)
+    await live.close()
   })
 
   it('stands its two stages right behind the plate wherever the piece has it, and first on a master without one', async () => {
