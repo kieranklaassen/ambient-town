@@ -1,29 +1,15 @@
 // The glass, drawn on one canvas: keys as hairlines with their names, and a light under each finger. What
-// does not move is drawn once, onto sheets of its own, and laid down whole at each frame: the keys, the
-// same keys lit, and the light itself. So a frame is a few pictures for each finger and nothing more.
+// does not move is drawn once, onto sheets of its own, and laid down whole at each frame: the keys, and
+// the light itself. So a frame is a few pictures for each finger, all on the one canvas: a second canvas,
+// drawn on and then laid down within a frame, would have the browser finish the first drawing each time.
 
 import type { GlassFinger } from '@kieranklaassen/live-mix'
 
 import { type Rgb, mixed, rgba } from './glass-colour'
 import type { GlassKey, GlassSheet } from './glass-layout'
+import { GlassGrid, type GlassLook, type GlassSizes, LIGHT_PX, drawKeys, drawLight } from './glass-still'
 
-export interface GlassSizes {
-  width: number
-  height: number
-  /** How far the canvas goes on over the glass: light falls there, and nothing else is drawn. */
-  spill: number
-  ratio: number
-}
-
-export interface GlassLook {
-  ink: Rgb
-  /** The light of the sound. */
-  light: Rgb
-  dark: boolean
-  font: string
-  /** The person asked for less motion: a light is there or it is not. */
-  calm: boolean
-}
+export type { GlassLook, GlassSizes }
 
 /** How long a light goes on once its finger is off, and how long a place it was at shows. */
 const FADE_MS = 420
@@ -35,8 +21,6 @@ const TRAIL_EVERY_MS = 24
 const TRAIL_STEP_PX = 9
 const TRAIL_MOST = 22
 const WHITE: Rgb = [255, 255, 255]
-/** The light's own picture, across; it is drawn at every size. */
-const LIGHT_PX = 256
 /** How far a light is thrown, unpressed and pressed all the way, in px. */
 const THROW_PX = 74
 const THROW_PRESSED_PX = 92
@@ -64,29 +48,17 @@ interface Lit {
 
 const eased = (share: number) => share * share * (3 - 2 * share)
 
-function sheetOf(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(width))
-  canvas.height = Math.max(1, Math.round(height))
-  const context = canvas.getContext('2d')
-  return context ? [canvas, context] : null
-}
-
 export class GlassPainter {
   private readonly context: CanvasRenderingContext2D | null
-  private sheet: GlassSheet | null = null
+  private grid: GlassGrid | null = null
   private look: GlassLook | null = null
-  private width = 0
-  private height = 0
   private spill = 0
   private ratio = 1
-  /** The keys at rest, the same lines lit, the light, its white heart, the ring round it where lines are lit, and a place to cut the lit lines to the light. */
+  /** The keys at rest, the light, its white heart, and the ring round it where the lines between keys are lit. */
   private rest: HTMLCanvasElement | null = null
-  private lines: HTMLCanvasElement | null = null
   private light: HTMLCanvasElement | null = null
   private heart: HTMLCanvasElement | null = null
   private around: HTMLCanvasElement | null = null
-  private cut: [HTMLCanvasElement, CanvasRenderingContext2D] | null = null
   private readonly lit = new Map<number, Lit>()
   /** The notes something holds with no finger here. */
   private standing: ReadonlySet<number> = new Set()
@@ -97,23 +69,21 @@ export class GlassPainter {
 
   /** Another sheet of keys, another size or another look: everything that stands still is drawn anew. */
   lay(sheet: GlassSheet, { width, height, spill, ratio }: GlassSizes, look: GlassLook): void {
-    this.sheet = sheet
+    this.grid = new GlassGrid(sheet, { width, height, ratio })
     this.look = look
-    this.width = width
-    this.height = height
     this.spill = spill
     this.ratio = ratio
     const [across, down] = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round((height + spill) * ratio))]
     if (this.canvas.width !== across) this.canvas.width = across
     if (this.canvas.height !== down) this.canvas.height = down
     this.lit.clear()
-    this.rest = this.drawKeys(look.ink, look)
-    this.lines = this.drawLines(mixed(look.light, WHITE, look.dark ? 0.45 : 0.7), 0.95)
+    this.rest = drawKeys(this.grid, look)
     this.light = drawLight(look.light)
     this.heart = drawLight(look.dark ? mixed(look.light, WHITE, 0.8) : mixed(look.light, WHITE, 0.94))
-    this.around = drawLight(WHITE, (out) => Math.exp(-4.2 * out * out) * (1 - out ** 6) * (1 - 0.86 * Math.exp(-26 * out * out)))
-    const throwPx = 2 * (THROW_PX + THROW_PRESSED_PX) * ratio
-    this.cut = sheetOf(throwPx, throwPx)
+    this.around = drawLight(
+      mixed(look.light, WHITE, look.dark ? 0.45 : 0.7),
+      (out) => 0.95 * Math.exp(-4.2 * out * out) * (1 - out ** 6) * (1 - 0.86 * Math.exp(-26 * out * out)),
+    )
   }
 
   stand(notes: Iterable<number>): void {
@@ -133,7 +103,7 @@ export class GlassPainter {
     context.drawImage(rest, 0, down)
     context.setTransform(this.ratio, 0, 0, this.ratio, 0, down)
     this.soften(context)
-    for (const key of this.sheet?.all ?? []) if (this.standing.has(key.note)) this.drawKey(context, look, key, 0.5)
+    for (const key of this.grid?.sheet.all ?? []) if (this.standing.has(key.note)) this.drawKey(context, look, key, 0.5)
     if (look.dark) context.globalCompositeOperation = 'lighter'
     for (const lit of this.lit.values()) this.drawLit(context, look, lit, timeMs)
     if (down > 0 && this.lit.size > 0) this.fadeSpill(context, down)
@@ -148,7 +118,7 @@ export class GlassPainter {
       there.add(finger)
       let lit = this.lit.get(finger)
       if (!lit) {
-        const key = this.sheet?.all[row * (this.sheet?.columns ?? 0) + column]
+        const key = this.grid?.sheet.all[row * this.grid.sheet.columns + column]
         lit = { x, y, press, slide, bend, key, sinceMs: timeMs, goneMs: null, trail: [] }
         this.lit.set(finger, lit)
       }
@@ -165,8 +135,8 @@ export class GlassPainter {
   }
 
   private drawLit(context: CanvasRenderingContext2D, look: GlassLook, lit: Lit, timeMs: number): void {
-    const { light, heart, lines, around, cut } = this
-    if (!light || !heart || !lines || !around || !cut) return
+    const { light, heart, around } = this
+    if (!light || !heart || !around) return
     const { x, y, press, slide } = lit
     const left = lit.goneMs === null ? 1 : 1 - eased(Math.min(1, (timeMs - lit.goneMs) / FADE_MS))
     const flash = look.calm ? 0 : Math.max(0, 1 - (timeMs - lit.sinceMs) / FLASH_MS) ** 2
@@ -193,28 +163,22 @@ export class GlassPainter {
     context.drawImage(heart, -core, -core, 2 * core, 2 * core)
     context.restore()
 
-    this.drawEdges(context, x, y, thrown * 1.05, Math.min(1, left * (0.5 + 0.35 * press)), lines, around, cut)
+    this.drawEdges(context, x, y, thrown * 1.05, Math.min(1, left * (0.5 + 0.35 * press)), around)
   }
 
-  /** The hairlines a light falls on are lit by it, and go out where it does. */
-  private drawEdges(
-    context: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    reach: number,
-    alpha: number,
-    lines: HTMLCanvasElement,
-    around: HTMLCanvasElement,
-    [cut, into]: [HTMLCanvasElement, CanvasRenderingContext2D],
-  ): void {
-    const side = Math.min(cut.width, Math.round(2 * reach * this.ratio))
-    const [from, top] = [Math.round(x * this.ratio - side / 2), Math.round(y * this.ratio - side / 2)]
-    into.globalCompositeOperation = 'copy'
-    into.drawImage(lines, from, top, side, side, 0, 0, side, side)
-    into.globalCompositeOperation = 'destination-in'
-    into.drawImage(around, 0, 0, side, side)
+  /** The hairlines a light falls on are lit by it, and go out where it does: each is a slice of the ring's picture, a hair wide, laid along the line. */
+  private drawEdges(context: CanvasRenderingContext2D, x: number, y: number, reach: number, alpha: number, around: HTMLCanvasElement): void {
+    if (!this.grid) return
+    const { upright, level } = this.grid
+    const hair = this.grid.hair / this.ratio
+    const slice = (away: number) => Math.min(LIGHT_PX - 1, Math.max(0, Math.floor(((away + reach) / (2 * reach)) * LIGHT_PX)))
     context.globalAlpha = alpha
-    context.drawImage(cut, 0, 0, side, side, from / this.ratio, top / this.ratio, side / this.ratio, side / this.ratio)
+    for (const at of upright) {
+      if (Math.abs(at - x) < reach) context.drawImage(around, slice(at - x), 0, 1, LIGHT_PX, at, y - reach, hair, 2 * reach)
+    }
+    for (const at of level) {
+      if (Math.abs(at - y) < reach) context.drawImage(around, 0, slice(at - y), LIGHT_PX, 1, x - reach, at, 2 * reach, hair)
+    }
   }
 
   /** The hairlines give way under a finger: a light that lines run through is a light behind a grid. */
@@ -267,79 +231,10 @@ export class GlassPainter {
   }
 
   private drawKey(context: CanvasRenderingContext2D, look: GlassLook, key: GlassKey, share: number): void {
-    const [left, top, width, height] = this.boxOf(key)
+    if (!this.grid) return
+    const [left, top, width, height] = this.grid.boxOf(key)
     context.globalAlpha = share * (look.dark ? 0.13 : 0.2)
     context.fillStyle = rgba(look.light, 1)
     context.fillRect(left + 0.5, top + 0.5, width - 1, height - 1)
   }
-
-  // What stands still ------------------------------------------------------------------------
-
-  /** A key's box, on whole pixels of the screen, so a hairline is one. */
-  private boxOf({ row, column }: Pick<GlassKey, 'row' | 'column'>): [left: number, top: number, width: number, height: number] {
-    const { columns, rows } = this.sheet!
-    const snap = (px: number) => Math.round(px * this.ratio) / this.ratio
-    const left = snap((column / columns) * this.width)
-    const top = snap(((rows - 1 - row) / rows) * this.height)
-    return [left, top, snap(((column + 1) / columns) * this.width) - left, snap(((rows - row) / rows) * this.height) - top]
-  }
-
-  private drawKeys(ink: Rgb, look: GlassLook): HTMLCanvasElement | null {
-    const made = sheetOf(this.width * this.ratio, this.height * this.ratio)
-    if (!made || !this.sheet) return null
-    const [canvas, context] = made
-    context.scale(this.ratio, this.ratio)
-    for (const key of this.sheet.all) {
-      const [left, top, width, height] = this.boxOf(key)
-      if (key.root) {
-        context.fillStyle = rgba(ink, look.dark ? 0.055 : 0.06)
-        context.fillRect(left, top, width, height)
-      } else if (key.outside || key.none) {
-        context.fillStyle = look.dark ? 'rgb(0 0 0 / 0.24)' : rgba(ink, 0.09)
-        context.fillRect(left, top, width, height)
-      }
-    }
-    const lines = this.drawLines(ink, look.dark ? 0.17 : 0.24)
-    context.setTransform(1, 0, 0, 1, 0, 0)
-    if (lines) context.drawImage(lines, 0, 0)
-    context.scale(this.ratio, this.ratio)
-    context.textBaseline = 'top'
-    for (const key of this.sheet.all) {
-      if (!key.name) continue
-      const [left, top, width] = this.boxOf(key)
-      context.font = `${key.root ? 500 : 400} ${width < 50 ? 11 : 12}px ${look.font}`
-      context.fillStyle = rgba(ink, key.root ? 0.96 : 0.6)
-      context.fillText(key.name, left + (width < 50 ? 6 : 8), top + 8)
-    }
-    return canvas
-  }
-
-  /** Every line between two keys, one pixel of the screen wide; none round the outside, where the glass ends by itself. */
-  private drawLines(colour: Rgb, alpha: number): HTMLCanvasElement | null {
-    const made = sheetOf(this.width * this.ratio, this.height * this.ratio)
-    if (!made || !this.sheet) return null
-    const [canvas, context] = made
-    const { columns, rows } = this.sheet
-    context.fillStyle = rgba(colour, alpha)
-    const hair = Math.max(1, Math.round(this.ratio / 2))
-    for (let column = 1; column < columns; column += 1) context.fillRect(Math.round((column / columns) * canvas.width), 0, hair, canvas.height)
-    for (let row = 1; row < rows; row += 1) context.fillRect(0, Math.round((row / rows) * canvas.height), canvas.width, hair)
-    return canvas
-  }
-}
-
-/** A light with no edge: bright in the middle and gone at its rim, as light under glass is. */
-function drawLight(colour: Rgb, shine = (out: number) => Math.exp(-4.2 * out * out) * (1 - out ** 6)): HTMLCanvasElement | null {
-  const made = sheetOf(LIGHT_PX, LIGHT_PX)
-  if (!made) return null
-  const [canvas, context] = made
-  const middle = LIGHT_PX / 2
-  const light = context.createRadialGradient(middle, middle, 0, middle, middle, middle)
-  for (let step = 0; step <= 16; step += 1) {
-    const out = step / 16
-    light.addColorStop(out, rgba(colour, shine(out)))
-  }
-  context.fillStyle = light
-  context.fillRect(0, 0, LIGHT_PX, LIGHT_PX)
-  return canvas
 }
