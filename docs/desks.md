@@ -193,5 +193,9 @@ the strip is marked `deskOfTheMix`; `update_effect` turns its knobs, and
   were taken, so levels and costs can move a little.
 
 Not tried: a person listening, real speakers, a phone or a tablet in the hand,
-Firefox and Safari, the Mac app, two stations over a real line, and a piece
-opened in a real older build (tests stand in for one).
+Firefox and Safari, the Mac app, and two stations over a real line.
+
+A piece on a desk was opened on the production build from before (pairing
+number 11) on 26 December 2026 and saved there: the desk and every chain came
+back as they were. A sound painted there is off the desk when the piece comes
+back.

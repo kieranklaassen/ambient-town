@@ -236,8 +236,12 @@ all twenty-four built into `node_modules`:
 Not tried since: anyone listening, by ear, to a tuning or to how a preview sits
 beside a playing piece; a phone, a tablet, a Mac or the Mac app; MIDI, a Push
 or a hosted plug-in with an instrument's own tuning, which go through the note
-router the tests cover; a piece saved now on a real older build; two stations
-with it.
+router the tests cover; two stations with it.
+
+A piece with a tuning of its own for the piece, the Keys and one sound was
+opened on the production build from before (pairing number 11) on 26 December
+2026, and saved there untouched and again after more work. `meta.tunings` came
+back as it was both times.
 
 In a Linux container, on 30 October 2026:
 
