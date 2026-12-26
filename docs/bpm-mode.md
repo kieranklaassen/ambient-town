@@ -207,4 +207,7 @@ The tempo is where it always was, in the score's tempo map.
   agent's tools answer about strokes and markers) still say seconds.
 - The devices do not know the tempo: a delay's time and an LFO's rate are in
   milliseconds and hertz, not note values. That is the engine's to give
-  (`live-mix`).
+  (`live-mix`). Four instruments have a clock in beats a minute, and those the
+  app keeps with the tempo
+  ([instruments](instruments.md#a-clock-of-its-own)). Their rows start with
+  the first key that is held, and not with the bar.

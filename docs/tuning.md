@@ -125,7 +125,8 @@ What does not change:
 - **Uploads, takes and the live input** play as they were recorded, as they
   already do on a change of key.
 - **The drum kits.** Their keys pick drums, not pitches, so a kit is never
-  tuned, on the keys or in a render.
+  tuned, on the keys or in a render. Struck Filters is no kit: it is one drum
+  tuned to every key, and a tuning holds for it.
 - **Hosted plug-ins, the Felt piano and Thesis** take whole keys only, so they
   play the nearest key. Teaching them a tuning would take per-note pitch bend or a
   tuning standard in the plug-in host, which is not built.

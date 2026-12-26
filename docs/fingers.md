@@ -14,7 +14,9 @@ They come from the glass on the screen, from a MIDI controller that gives each f
 (`FingerHands`, `audio/finger-hands.ts`), so the scale lock, the latch, the sustain pedal, the tuning, Keep and
 the lit keys hold for a finger as they do for a key.
 
-**Which instruments hear it.** The built-in **Sine** does: press swells it, and slide colours it with overtones. An instrument
+**Which instruments hear it.** The built-in **Sine** does: press swells it, and slide colours it with overtones. Nine more do,
+each in its own way: **Ensemble Poly**, **Three Waves**, **Step Line**, **Fingertip**, **Solo Cello**, **Two Gates**, **Ribbon**,
+**Glow Organ** and **Struck Filters**. Each says so itself, and an agent sees `fingers` in what `get_device` answers. An instrument
 that has no fingers plays the note as it was struck, and the glass says so in one line. With a note maker on
 (`docs/note-makers.md`) the maker writes the notes, and none of them is under a finger. A kit is struck.
 
@@ -65,6 +67,21 @@ the bend. With less motion asked for, there is no trail and no fade.
 - **A Push** is asked for a channel for each pad. A Push 3 says bend, slide and pressure for each; a Push 2
   has pressure alone. Chords and Field on the pads are as they were (`docs/push.md`).
 
+## How loud the Sine is
+
+A finger that presses swells its note, so chords on the glass are louder than chords on keys. With the Sine's
+Gain at 1, where it used to stand, one note struck by hand came to −8.0 dB under full scale on the Keys' strip and
+three went past it. Gain is now 0.2 in a new piece, when the Sine is picked and in its presets.
+
+| | Gain 1 | Gain 0.2 |
+| --- | --- | --- |
+| The measuring phrase, loudest moment | −4.4 dB | −18.3 dB |
+| The same, peak | +5.4 dB | −8.6 dB |
+| Three notes struck as hard as a keyboard strikes, then pressed all the way, peak | past full scale | 0.96 of it |
+
+The middle of all the instruments on that phrase is −23.7 dB with a peak of −11.3, so the Sine is still among the
+louder ones. The knob's own default is 1 as it was, so a piece from before, which says no Gain, sounds as it did.
+
 ## What is kept
 
 What the fingers did is a line for each note and axis: `[seconds from the note's start, value]`, thinned to the
@@ -74,7 +91,7 @@ points that say it.
   fingers (`TakeSummary.notes`, `audio/take-notes.ts`), for a section of up to 256 notes. They go with the take
   into a saved session, a session file and the account.
 - **A made sound** may have `fingers` on its notes, and is rendered with them. So an agent can read a take
-  (`get_sound`, `played`) and make the phrase again on Sine, or change it (`create_sound`).
+  (`get_sound`, `played`) and make the phrase again on an instrument that hears fingers, or change it (`create_sound`).
 - **A latched note** stays as its finger lay when it lifted, and an export holds it so.
 
 A piece from before opens as it did: it has none of this. An earlier build that opens a newer piece leaves the
@@ -103,6 +120,10 @@ moves a note held with `note_on`. `play_notes` and `create_sound` take `fingers`
   the middle case and 1.4 to 2.1 ms on average, over 640 frames of each layout, twice, in that Chromium on four
   cores with a load of fifteen from other work. One frame in ten took 2 to 5 ms there. It was not measured on a
   quiet machine, and what the screen's own chip does with the drawing was not measured: there was none.
+
+- **The nine instruments that hear fingers beside the Sine** were each slid on the glass in the same Chromium, and
+  the pitch that came out followed the finger ([instruments](instruments.md#what-has-been-checked-and-where)).
+  What a press and a slide up the key do on them was not measured in the app.
 
 **Never tried**: a real iPad or iPhone, Safari, or any real touch screen; a real MPE controller; a real Push,
 of either kind. How a finger's size reads there, how soon a note is heard, and how the light runs at 120
