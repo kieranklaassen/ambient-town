@@ -189,6 +189,7 @@
 .al-glassbar .al-inst {
   display: flex;
   flex: 1 1 0;
+  flex-direction: row;
   align-items: stretch;
   inline-size: auto;
   min-inline-size: 0;
@@ -324,5 +325,20 @@
 
   .al-glassblock__how .al-glassbar__step {
     flex-basis: 40px;
+  }
+}
+
+/* In a window that is no wider than its cells the two names share what is left by how long each is, so neither is cut while the other has room. */
+@container hand (width < 1200px) {
+  .al-glassbar .al-inst__name {
+    flex: 1 1 auto;
+    padding-inline: 8px 6px;
+  }
+}
+
+/* On a phone the names have the line to themselves: the presets are gone through in the list the second one opens. */
+@container hand (width < 480px) {
+  .al-glassbar .al-inst__steps {
+    display: none;
   }
 }
