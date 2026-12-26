@@ -179,6 +179,7 @@ describe('the routes of a station in control mode', () => {
       ['set_sound_mix', 'mixer'],
       ['set_channel_mix', 'mixer'],
       ['reset_peaks', 'mixer'],
+      ['set_desk', 'mixer'],
       ['set_instrument', 'chain'],
       ['add_effect', 'chain'],
       ['load_preset', 'chain'],
@@ -411,6 +412,7 @@ describe('a command of Find on a station in control mode', () => {
         { sampleId: 9, name: 'Choir', merged: [] },
       ],
       activeChannel: 7,
+      desk: { state: { desk: null }, desks: ['iron-desk'], onPick: nothing, onCompare: nothing },
     }
   }
 
@@ -419,7 +421,7 @@ describe('a command of Find on a station in control mode', () => {
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
     expect(commands).toEqual(
-      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords', 'loop.whole']),
+      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'desk.none', 'desk.iron-desk', 'desk.compare', 'panel.publish', 'stroke.chords', 'loop.whole']),
     )
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
@@ -470,6 +472,8 @@ describe('a command of Find on a station in control mode', () => {
       ['mix.merge', 'refuse'],
       ['mix.merge.7.9', 'refuse'],
       ['mix.split.9', 'refuse'],
+      ['desk.iron-desk', 'refuse'],
+      ['desk.compare', 'refuse'],
     ]
     expect(commands.filter(([id, route]) => where(findRoute(id)) !== route).map(([id]) => id)).toEqual([])
     expect(reason(findRoute('hand.new'))).toBe('sounds')
