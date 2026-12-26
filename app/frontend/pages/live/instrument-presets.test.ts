@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { ParamSpec, Preset } from '@kieranklaassen/live-mix'
 import { KIT_INSTRUMENTS, previewPhrase, type FactoryPresetCategory } from '@kieranklaassen/live-mix/dsp'
 
+import { presetPhrase } from '@/audio/factory'
+
 import {
   atDefaults,
   currentPreset,
@@ -166,6 +168,32 @@ describe('devicePresetPatch', () => {
     // The bank has a phrase for the group, and it lies where a bass is played: under the pad's chord.
     const notes = (category: FactoryPresetCategory) => previewPhrase({ category }).notes.map((note) => note.note)
     expect(Math.max(...notes('bass'))).toBeLessThan(Math.min(...notes('pad')))
+  })
+})
+
+describe('the phrase an instrument’s preset is heard on', () => {
+  const phraseOf = (id: string) => presetPhrase(devicePresetPatch({ id, name: id }, 'Any')).notes
+
+  it('joins its notes for a voice that slides from key to key, inside the range it is played in', () => {
+    for (const [id, low, high] of [['solo-cello', 36, 60], ['ribbon', 48, 76], ['fingertip', 48, 76]] as const) {
+      const notes = phraseOf(id)
+      expect(notes.length, id).toBeGreaterThan(2)
+      notes.forEach((note, index) => {
+        expect(note.note, id).toBeGreaterThanOrEqual(low)
+        expect(note.note, id).toBeLessThanOrEqual(high)
+        const next = notes[index + 1]
+        if (next) expect(note.atSec + note.durSec, id).toBeGreaterThan(next.atSec)
+      })
+    }
+    // A voice for bass lines plays one.
+    expect(phraseOf('three-waves')).toEqual(previewPhrase({ category: 'bass' }).notes)
+    expect(phraseOf('step-line')).toEqual(previewPhrase({ category: 'bass' }).notes)
+  })
+
+  it('plays a tuned drum on a few keys far apart, and not a kit’s twelve neighbours', () => {
+    const keys = [...new Set(phraseOf('struck-filters').map((note) => note.note))].sort((a, b) => a - b)
+    expect(keys[0]).toBe(36)
+    keys.slice(1).forEach((key, index) => expect(key - keys[index]).toBeGreaterThanOrEqual(5))
   })
 })
 
