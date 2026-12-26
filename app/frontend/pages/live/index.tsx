@@ -39,6 +39,7 @@ import { visualLabel } from '@kieranklaassen/live-mix/visuals'
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
+import { desksHere } from '@/audio/desks'
 import { GENERATED_KIND_LABELS, factoryShift } from '@/audio/generated-sounds'
 import {
   BEATS_PER_BAR,
@@ -139,6 +140,7 @@ import { AppUpdateNote, useAppUpdateNote } from './app-update-note'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
+import { DeskContext, type DeskTools } from './desk-tools'
 import DeviceStrip, { type ActiveSound } from './device-strip'
 import { exportedFile, saveBlob, saveCover, summarizeExport, type ExportResult } from './export-file'
 import ExportPanel, { type ExportPage } from './export-panel'
@@ -775,6 +777,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     tuning,
     maker: noteMaker,
     vibe,
+    desk: mixDesk,
     start,
     perform: performSet,
     instrument: namedInstrument,
@@ -5265,6 +5268,21 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const beginGesture = useCallback(() => arrangement.beginGesture(), [arrangement])
   const endGesture = useCallback(() => arrangement.endGesture(), [arrangement])
 
+  // The desk the mix is on, as the mixer, its strips and the chains show it (`desk-tools.ts`).
+  const deskTools = useMemo<DeskTools>(
+    () => ({
+      state: mixDesk,
+      desks: desksHere(),
+      onPick: (next) => void arrangement.setDesk(next),
+      onValue: (value, to) => arrangement.setDeskValue(value, to),
+      onHeld: (held) => (held ? beginGesture() : endGesture()),
+      onCompare: () => void arrangement.compareDesk(),
+      onTakeOff: (owner) => void arrangement.takeOffDesk(owner),
+      onPutBack: (owners) => void arrangement.putBackOnDesk(owners),
+    }),
+    [arrangement, mixDesk, beginGesture, endGesture],
+  )
+
   // A figure typed into a field of the selected stroke is one undo step from its first key until the field is left.
   // On a remote a figure given up with Escape is taken back by the main station, while it is still that station's last step.
   const takeBackTyped = remotePresses.takeBack
@@ -5915,6 +5933,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     activeChannel: activeSound?.sampleId ?? null,
     onMergeChannels: (from, into) => void requestMerge(from, into),
     onSplitChannel: splitChannel,
+    desk: stationNotes.off ? undefined : deskTools,
   })
 
   // A sample being dragged out of the browser: the field draws it as the stroke it will be.
@@ -8936,6 +8955,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             />
           </PerformDeck>
         )}
+        <DeskContext.Provider value={deskTools}>
         <DeviceStrip
           // Put away in focus mode (until M brings the mixer up) and under the perform deck, and still there: what plays through it goes on playing.
           className={`relative sg-col-1 sg-span-edge sg-row-1 sg-rows-1${
@@ -9303,6 +9323,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onPointerUp={endDrag}
           />
         </DeviceStrip>
+        </DeskContext.Provider>
         {layout.statusRows > 0 && (
           <HintedStatusBar
             className="sg-col-1 sg-span-edge sg-row-1 sg-rows-1"

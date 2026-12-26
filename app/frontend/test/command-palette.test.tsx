@@ -11,6 +11,7 @@ import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { deskName, deskWord, desksHere } from '@/audio/desks'
 import { PLACE } from '@/lib/place'
 import CommandPalette, { noteFound } from '@/pages/live/command-palette'
 import { shortcutLabel, type ShortcutAction } from '@/pages/live/keymap'
@@ -666,6 +667,30 @@ describe('usePaletteCommands', () => {
     }
   }
   const byTitle = (list: readonly PaletteCommand[], title: string) => list.find((entry) => entry.title === title)!
+
+  it('has a row for each desk, for none and for the one before, and finds a desk by its word', () => {
+    const onPick = vi.fn()
+    const onCompare = vi.fn()
+    const [first, second] = desksHere()
+    const desk = { state: { desk: first as string | null, last: undefined as string | null | undefined }, desks: desksHere(), onPick, onCompare }
+    const { result, rerender } = renderHook((over: Partial<PaletteActions>) => usePaletteCommands(actions(over)), { initialProps: { desk } })
+    const rows = () => result.current.filter((entry) => entry.id.startsWith('desk.'))
+    expect(rows().map((entry) => entry.id)).toEqual(['desk.none', ...desksHere().map((id) => `desk.${id}`), 'desk.compare'])
+    // The one it is on, and a comparison with nothing before it, cannot be picked.
+    expect(rows().filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual([`desk.${first}`, 'desk.compare'])
+    expect(searchPalette(deskWord(second), result.current, [])[0]).toMatchObject({ kind: 'command', command: { id: `desk.${second}` } })
+    rows().find((entry) => entry.id === `desk.${second}`)!.run()
+    rows()[0].run()
+    expect(onPick.mock.calls).toEqual([[second], [null]])
+    rerender({ desk: { ...desk, state: { desk: second, last: first } } })
+    const compare = rows().at(-1)!
+    expect(compare).toMatchObject({ title: `Compare with ${deskName(first)}`, disabled: false })
+    compare.run()
+    expect(onCompare).toHaveBeenCalledOnce()
+    // Where the mix is not worked there are none.
+    rerender({})
+    expect(rows()).toEqual([])
+  })
 
   it('lists the shortcuts, then each choice of the settings as a row of its own', () => {
     const { result } = renderHook(() => usePaletteCommands(actions()))

@@ -62,6 +62,7 @@ import EffectPresets, {
   effectPresetPreviewId,
   type EffectPreview,
 } from './effect-presets'
+import { DeskSeat } from './desk-panel'
 import { keyLine, keysLine } from './info-keys'
 import { useKnobLfo } from './knob-lfo-menu'
 import { shortcutLabel } from './keymap'
@@ -387,18 +388,19 @@ function pluginFormat(row: EffectRow): string {
 /**
  * The effects on any chain of the piece that is open, by registry id: the
  * keys', every sound's, the mic's and the master's, after what the app pins
- * there itself.
+ * there itself and without the strips of the desk the mix is on.
  */
 export function effectsInPiece(live: LiveEngine | null): ReadonlySet<string> {
   if (!live) return new Set()
+  const ownIds = (devices: readonly Device[]) => devices.filter((device) => !live.isDeskStrip(device)).map((device) => device.id)
   return new Set([
     ...live.effectIds('instrument'),
     ...live.effectIds('input'),
     ...live.effectIds('master'),
     ...live
       .brushTracks()
-      .flatMap((brush) => brush.track.strip.inserts.slice(BRUSH_PINNED_INSERTS).map((device) => device.id)),
-    ...live.channelBuses().flatMap(({ bus }) => bus.strip.inserts.map((device) => device.id)),
+      .flatMap((brush) => ownIds(brush.track.strip.inserts.slice(BRUSH_PINNED_INSERTS))),
+    ...live.channelBuses().flatMap(({ bus }) => ownIds(bus.strip.inserts)),
   ])
 }
 
@@ -747,13 +749,16 @@ function AddEffect({
   const last = shownInserts[shownInserts.length - 1]
   const lastName = last ? (registry?.get(last.id)?.name ?? last.id) : after
   // On the master an effect goes in front of the limiter while that is last (`addedEffectIndex`).
+  // On a channel it goes in front of the strip of the desk the mix is on, in the same way.
+  const beforeDesk = last !== undefined && live?.isDeskStrip(last) === true && channel !== 'master'
   const beforeLimiter = channel === 'master' && last?.id === MASTER_LIMITER
-  const place = beforeLimiter ? 'before' : 'after'
+  const beforeLast = beforeLimiter || beforeDesk
+  const place = beforeLast ? 'before' : 'after'
   // The same in the words of the info view: short for a row, whole for the cell that adds.
-  const landing = beforeLimiter
-    ? `the ${channelLabel} chain, in front of its limiter`
+  const landing = beforeLast
+    ? `the ${channelLabel} chain, in front of its ${beforeDesk ? "desk's strip" : 'limiter'}`
     : `the end of the ${channelLabel} chain`
-  const landingAt = beforeLimiter
+  const landingAt = beforeLast
     ? `the ${channelLabel} chain, in front of ${lastName}, which stays the last thing the sound passes`
     : `the end of the ${channelLabel} chain${lastName ? `, after ${lastName}` : ''}`
   // Aimed at an effect, the picker swaps: its words say so, and the place is that effect's.
@@ -765,7 +770,7 @@ function AddEffect({
   const addsChain = adds && mode === 'chain'
   // One line over the path says where what is picked in the list goes, or what is held over the place. An empty chain needs none: the two buttons on the path say it.
   const caption = adds
-    ? { title: 'Where it lands', says: beforeLimiter ? `The ${mode} lands before ${lastName}.` : `The ${mode} lands here.` }
+    ? { title: 'Where it lands', says: beforeLast ? `The ${mode} lands before ${lastName}.` : `The ${mode} lands here.` }
     : receiving
       ? { title: 'Let go here', says: 'Let go to add it here.' }
       : null
@@ -907,7 +912,7 @@ function AddEffect({
       data-testid={`${testId}-block`}
       {...infoProps(
         'End of the chain',
-        beforeLimiter
+        beforeLast
           ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here goes in front of ${lastName}, which stays the last thing the sound passes, and is heard on ${HEARD_ON[channel]}.`
           : last
             ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here is the last the sound passes, and is heard on ${HEARD_ON[channel]}.`
@@ -936,7 +941,7 @@ function AddEffect({
             {...infoProps(
               caption.title,
               adds
-                ? beforeLimiter
+                ? beforeLast
                   ? `The ${mode} picked in the list goes to ${landingAt}.`
                   : `Marks the place the ${mode} picked in the list goes to: ${landingAt}.`
                 : `The effect held over this place is added to ${landingAt} when it is let go.`,
@@ -1255,7 +1260,7 @@ function AddEffect({
                             : inChain
                               ? target
                                 ? `Already in the ${channelLabel} chain. A double-click ${puts} as well.`
-                                : `Already in the ${channelLabel} chain. A double-click adds a second one ${beforeLimiter ? 'in front of the limiter' : 'at the end'}.`
+                                : `Already in the ${channelLabel} chain. A double-click adds a second one ${beforeLast ? (beforeDesk ? "in front of the desk's strip" : 'in front of the limiter') : 'at the end'}.`
                               : selected
                                 ? `Shown on the right. A double-click ${puts}.`
                                 : `A click shows it on the right, a double-click ${puts}.`,
@@ -1771,8 +1776,11 @@ export default function EffectChain({
   const upright = useUprightPlates()
 
   const shown = inserts.slice(skip)
-  // The master's limiter stays the last thing the mix passes: what is let go after it lands in front of it.
-  const limited = channel === 'master' && shown[shown.length - 1]?.id === MASTER_LIMITER
+  const last = shown[shown.length - 1]
+  const fromDesk = (device: Device) => live?.isDeskStrip(device) === true
+  // The master's limiter stays the last thing the mix passes, and a channel's strip of the desk the last its
+  // sound does: what is let go after either lands in front of it.
+  const limited = last !== undefined && (channel === 'master' ? last.id === MASTER_LIMITER : fromDesk(last))
 
   /** Where a drag at this point would land. Over the Add effect cell, or with no effect in the chain, that is where the cell adds. */
   function placeOf(event: DragEvent<HTMLDivElement>): DropAt {
@@ -1860,6 +1868,8 @@ export default function EffectChain({
       }}
       onContextMenu={knobLfo.onContextMenu}
       data-receiving={receiving || undefined}
+      // Where the desk's own strip stands among the effects shown.
+      data-desk-at={shown.some(fromDesk) ? shown.findIndex(fromDesk) : undefined}
       data-testid={`${testId}-zone`}
       inert={inert}
     >
@@ -1882,15 +1892,18 @@ export default function EffectChain({
         )}
         deviceActions={(device, index) => (
           <>
-            <SwapCell
-              name={registry?.get(device.id)?.name ?? device.id}
-              channelLabel={channelLabel}
-              open={swapping === device}
-              disabled={!registry}
-              limiter={channel === 'master' && device.id === MASTER_LIMITER}
-              onPress={(cell) => picker.current?.swap(device, cell)}
-              testId={`${testId}-swap-${index}`}
-            />
+            {/* The desk is changed for the whole mix, in the Mix: its strip in one chain is not swapped for another effect. */}
+            {!fromDesk(device) && (
+              <SwapCell
+                name={registry?.get(device.id)?.name ?? device.id}
+                channelLabel={channelLabel}
+                open={swapping === device}
+                disabled={!registry}
+                limiter={channel === 'master' && device.id === MASTER_LIMITER}
+                onPress={(cell) => picker.current?.swap(device, cell)}
+                testId={`${testId}-swap-${index}`}
+              />
+            )}
             <SavePresetCell
               device={device}
               registry={registry}
@@ -1906,6 +1919,12 @@ export default function EffectChain({
         showAdd={false}
         className="shrink-0"
         data-testid={testId}
+      />
+      <DeskSeat
+        owner={channel === 'master' ? MASTER_OWNER : host.name}
+        channelLabel={channelLabel}
+        sum={channel === 'master'}
+        testId={`${testId}-desk`}
       />
       <AddEffect
         handle={picker}

@@ -1193,6 +1193,15 @@
   its fader stays level with the rest.
 */
 @container al-strips (max-height: 259px) {
+  /* The desk's line stays, and its name goes. */
+  .workstation-shell.sg-grid .al-strip .al-strip__desk {
+    block-size: 8px;
+  }
+
+  .workstation-shell.sg-grid .al-strip .al-strip__desk > span {
+    display: none;
+  }
+
   .workstation-shell.sg-grid .al-strip__foot {
     display: flex;
     gap: 4px;
@@ -1243,6 +1252,16 @@
 }
 
 @container al-strips (max-height: 202px) {
+  /* With no line to spare the desk's lies along the foot, to be seen and not pressed: the chain has the way to it. */
+  .workstation-shell.sg-grid .al-strip .al-strip__desk {
+    position: absolute;
+    inset-block-end: 0;
+    block-size: 2px;
+    margin: 0;
+    background-size: 100% 2px;
+    pointer-events: none;
+  }
+
   /* The dial and two switches as wide as they are high. */
   .workstation-shell.sg-grid .al-strip:not([data-flat]) {
     --al-strip-least: 104px;
@@ -3597,3 +3616,364 @@
   }
 }
 
+
+/*
+  ---- The desk of the mix (`desk-panel.tsx`) ----
+
+  A desk wears the colour of its plate wherever it is named: a small chip of
+  it in the tabs' row, an edge under every strip that stands on it, and its
+  front in the panel, where the desks stand side by side.
+*/
+.workstation-shell.sg-grid .al-desk-chip {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 14px;
+  block-size: 9px;
+  border: 1px solid color-mix(in srgb, var(--pro-text) 40%, transparent);
+  border-radius: 2px;
+}
+
+.workstation-shell.sg-grid .al-desk-chip[data-none] {
+  border-style: dashed;
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__end > :is(.al-bar-tabs__desk, .al-bar-tabs__compare) {
+  background: var(--al-press);
+  color: var(--al-press-muted);
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__desk:not([data-none]) {
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__end > :is(.al-bar-tabs__desk, .al-bar-tabs__compare):hover:not(:disabled),
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__desk[aria-expanded='true'] {
+  background: var(--al-press-over);
+  color: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-bar-tabs__desk-short {
+  display: none;
+}
+
+@container al-bar-tabs (max-width: 759px) {
+  .workstation-shell.sg-grid .al-bar-tabs__compare > span {
+    display: none;
+  }
+}
+
+/* A phone: the chip says which desk by its colour, and Compare is in the panel. */
+@container al-bar-tabs (max-width: 599px) {
+  .workstation-shell.sg-grid .al-bar-tabs__compare,
+  .workstation-shell.sg-grid .al-bar-tabs__desk-name {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-bar-tabs__desk-short {
+    display: block;
+  }
+}
+
+/* The four places keep their whole names beside it, and go without their signs. */
+@container al-bar-tabs (max-width: 379px) {
+  .workstation-shell.sg-grid .al-bar-tabs:has(.al-bar-tabs__desk) .al-bar-tab__sign {
+    display: none;
+  }
+
+  .workstation-shell.sg-grid .al-bar-tabs__end:has(.al-bar-tabs__soloed) :is(.al-bar-tabs__reset, .al-bar-tabs__desk-short) {
+    display: none;
+  }
+}
+
+/* ---- Its panel ---- */
+
+.workstation-shell.sg-grid .al-desk-panel {
+  max-block-size: calc(100dvh - 16px);
+  overflow: hidden auto;
+  padding-block-end: 10px;
+}
+
+.workstation-shell.sg-grid .al-desk-panel:focus {
+  outline: 0;
+}
+
+.workstation-shell.sg-grid .al-desk-panel__count {
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-weight: 400;
+}
+
+.workstation-shell.sg-grid .al-desk-fronts {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(var(--al-desk-fronts, 4), minmax(0, 1fr));
+  gap: 6px;
+  padding-inline: 12px;
+}
+
+/* A desk from the front: its word at the head, what it does drawn under it, and its name at the foot. */
+.workstation-shell.sg-grid .al-desk-front {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  row-gap: 7px;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  block-size: 84px;
+  margin: 0;
+  padding: 8px 9px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--al-desk, var(--al-press));
+  color: var(--al-desk-ink, var(--pro-text));
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-desk-front[data-none] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pro-edge);
+  color: var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-desk-front__word {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-desk-front__drawn {
+  inline-size: 100%;
+  block-size: 26px;
+  align-self: center;
+}
+
+.workstation-shell.sg-grid .al-desk-front__name {
+  overflow: hidden;
+  font-size: var(--pro-hint-size);
+  line-height: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one in use stands in a ring, with air between the two, so that it is seen on every plate. */
+.workstation-shell.sg-grid .al-desk-front[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--pro-raised), 0 0 0 4px var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-desk-front:hover:not([aria-pressed='true']) {
+  box-shadow: 0 0 0 1px var(--pro-raised), 0 0 0 2px var(--pro-muted);
+}
+
+.workstation-shell.sg-grid .al-desk-front:focus-visible {
+  outline: 2px solid var(--pro-accent);
+  outline-offset: 4px;
+}
+
+.workstation-shell.sg-grid :is(.al-desk-panel__says, .al-desk-panel__note) {
+  flex: none;
+  box-sizing: border-box;
+  min-block-size: 32px;
+  margin: 10px 0 0;
+  padding-inline: 12px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-desk-panel__says > b {
+  color: var(--pro-text);
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-desk-panel__note {
+  min-block-size: 0;
+  margin-block-start: 2px;
+  color: var(--pro-warn);
+}
+
+.workstation-shell.sg-grid .al-desk-panel__values {
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 20px;
+  margin-block-start: 6px;
+  padding-inline: 12px;
+}
+
+.workstation-shell.sg-grid .al-desk-panel__off {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-start: 8px;
+  padding-inline: 12px;
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid :is(.al-desk-panel__off, .al-desk-seat) > .al-cell {
+  flex: none;
+  block-size: var(--pro-row);
+  padding-inline: 10px;
+  border: 0;
+  background: var(--al-press);
+  color: var(--pro-text);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid :is(.al-desk-panel__off, .al-desk-seat) > .al-cell:hover:not(:disabled) {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-desk-compare {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  block-size: 30px;
+  margin: 10px 12px 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--pro-radius);
+  background: var(--al-press);
+  color: var(--pro-text);
+  font: inherit;
+  font-size: var(--pro-text-size);
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-desk-compare > b {
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-desk-compare:hover:not(:disabled) {
+  background: var(--al-press-over);
+}
+
+.workstation-shell.sg-grid .al-desk-compare:disabled {
+  color: var(--pro-off);
+  cursor: default;
+}
+
+/* Where a finger presses, and on a phone, the two values stand under each other. */
+@media (pointer: coarse) {
+  .workstation-shell.sg-grid .al-desk-panel {
+    --pro-row: 44px;
+  }
+
+  .workstation-shell.sg-grid .al-desk-compare {
+    block-size: 44px;
+  }
+}
+
+@media (max-width: 479px) {
+  .workstation-shell.sg-grid .al-desk-fronts {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+
+  .workstation-shell.sg-grid .al-desk-front {
+    block-size: 96px;
+    padding-inline: 7px;
+  }
+
+  /* No name is cut: one of two words stands on two lines. */
+  .workstation-shell.sg-grid .al-desk-front__name {
+    white-space: normal;
+  }
+
+  .workstation-shell.sg-grid .al-desk-panel__values {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---- The edge of a strip ---- */
+
+/*
+  Strip after strip it is one line in the desk's colour under the whole mix,
+  as thick as the one of each sound's over its head. The desk's name is over
+  it once, at the Master. All of its height is the press.
+*/
+.workstation-shell.sg-grid .al-strip__desk {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  /* Over the line between two strips. */
+  inline-size: calc(100% + 1px);
+  block-size: 16px;
+  margin: 2px 0 -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(var(--al-desk, var(--pro-muted)), var(--al-desk, var(--pro-muted))) 0 100% / 100% 3px no-repeat;
+  color: var(--pro-muted);
+  font: 400 var(--pro-hint-size) / 13px var(--pro-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.workstation-shell.sg-grid .al-strip__desk:hover:not(:disabled) {
+  background-size: 100% 7px;
+}
+
+.workstation-shell.sg-grid .al-strip__desk:hover:not(:disabled) > span {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-strip__desk:focus-visible {
+  outline: 2px solid var(--pro-accent);
+  outline-offset: -2px;
+}
+
+/* A channel that is off the desk is a gap in the line. */
+.workstation-shell.sg-grid .al-strip__desk[data-off] {
+  background: repeating-linear-gradient(90deg, var(--al-desk, var(--pro-muted)) 0 2px, transparent 2px 8px) 0 100% / 100% 3px no-repeat;
+}
+
+.workstation-shell.sg-grid .al-strip--side > .al-strip__desk {
+  inline-size: 100%;
+  margin-block-end: -8px;
+}
+
+/* ---- In a chain ---- */
+
+/* The path of the sound runs on through it: what the desk is to this channel stands over the line, and the way off it under. */
+.workstation-shell.sg-grid .al-desk-seat {
+  display: grid;
+  flex: none;
+  grid-template-rows: 1fr 1fr;
+  row-gap: 18px;
+  justify-items: start;
+  inline-size: 146px;
+  box-sizing: border-box;
+  padding-inline: 14px;
+  background: linear-gradient(var(--al-path), var(--al-path)) 0 50% / 100% 2px no-repeat;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-desk-seat__says {
+  align-self: end;
+  margin: 0;
+}
+
+.workstation-shell.sg-grid .al-desk-seat__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-end: 4px;
+  color: var(--pro-text);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .workstation-shell.sg-grid .al-desk-seat {
+    --pro-row: 44px;
+  }
+}
