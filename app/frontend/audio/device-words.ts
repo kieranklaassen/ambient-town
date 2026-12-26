@@ -72,7 +72,7 @@ const WHAT_IT_IS: Readonly<Record<string, readonly string[]>> = {
   'solo-viola': ['bow', 'violin', 'cello', 'solo', 'pizzicato'],
   'solo-violin': ['bow', 'fiddle', 'viola', 'cello', 'solo', 'pizzicato'],
   'step-line': [...LINE, 'acid', 'squelch', 'sequencer', 'steps', 'arpeggio', 'arpeggiator'],
-  'string-section': ['orchestra', 'orchestral', 'ensemble', 'violins', 'violas', 'cellos', 'basses', 'bow', 'pizzicato', 'staccato', 'spiccato', 'tremolo'],
+  'string-section': ['orchestra', 'orchestral', 'ensemble', 'violins', 'violas', 'cellos', 'bow', 'pizzicato', 'staccato', 'spiccato', 'tremolo'],
   'struck-filters': [...KIT, 'drums', 'electronic', 'analog', 'analogue', 'bongos', 'congas', 'clave', 'woodblock', 'resonator'],
   'three-waves': [...LINE, 'oscillators'],
   'two-gates': [...SYNTH, 'bongos', 'congas', 'percussion', 'folding', 'wavefolder', 'sequencer', 'steps'],

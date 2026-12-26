@@ -104,7 +104,6 @@ describe('the instrument picker', () => {
       ['viola', ['solo-viola']],
       ['double bass', ['double-bass']],
       ['orchestra', ['string-section']],
-      ['pizzicato', ['string-section', 'solo-violin']],
       ['ribbon', ['ribbon']],
       ['organ', ['glow-organ']],
       ['glass', ['fm-glass', 'fingertip']],
@@ -119,6 +118,8 @@ describe('the instrument picker', () => {
     ]
     for (const [typed, ids] of asked) for (const id of ids) expect(found(typed).slice(0, 3), typed).toContain(id)
     expect(found('monosynth')).toEqual(expect.arrayContaining(['three-waves', 'ladder-bass', 'ribbon']))
+    // Five of them can be plucked, and none has more right to the word than another.
+    expect(found('pizzicato').sort()).toEqual(['double-bass', 'solo-cello', 'solo-viola', 'solo-violin', 'string-section'])
     expect(found('bow')).toEqual(expect.arrayContaining(['bowed-string', 'solo-cello', 'solo-violin', 'solo-viola', 'double-bass', 'string-section', 'fingertip']))
   })
 
