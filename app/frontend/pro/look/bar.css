@@ -3703,7 +3703,8 @@
   border-style: dashed;
 }
 
-.workstation-shell.sg-grid .al-bar-tabs__end > :is(.al-bar-tabs__desk, .al-bar-tabs__compare) {
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__desk,
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__compare {
   background: var(--al-press);
   color: var(--al-press-muted);
 }
@@ -3712,7 +3713,8 @@
   color: var(--pro-text);
 }
 
-.workstation-shell.sg-grid .al-bar-tabs__end > :is(.al-bar-tabs__desk, .al-bar-tabs__compare):hover:not(:disabled),
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__desk:hover:not(:disabled),
+.workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__compare:hover:not(:disabled),
 .workstation-shell.sg-grid .al-bar-tabs__end > .al-bar-tabs__desk[aria-expanded='true'] {
   background: var(--al-press-over);
   color: var(--pro-text);
@@ -3746,7 +3748,8 @@
     display: none;
   }
 
-  .workstation-shell.sg-grid .al-bar-tabs__end:has(.al-bar-tabs__soloed) :is(.al-bar-tabs__reset, .al-bar-tabs__desk-short) {
+  .workstation-shell.sg-grid .al-bar-tabs__end:has(.al-bar-tabs__soloed) .al-bar-tabs__reset,
+  .workstation-shell.sg-grid .al-bar-tabs__end:has(.al-bar-tabs__soloed) .al-bar-tabs__desk-short {
     display: none;
   }
 }
@@ -3837,7 +3840,8 @@
   outline-offset: 4px;
 }
 
-.workstation-shell.sg-grid :is(.al-desk-panel__says, .al-desk-panel__note) {
+.workstation-shell.sg-grid .al-desk-panel__says,
+.workstation-shell.sg-grid .al-desk-panel__note {
   flex: none;
   box-sizing: border-box;
   min-block-size: 32px;
