@@ -75,6 +75,7 @@ import {
   resolveChannel,
   type ChannelTarget,
 } from './shared'
+import { clockParamOf, paramsWithClock } from '@/audio/own-clock'
 import { inheritedKey, ownKey } from '@/audio/own-key'
 
 const EFFECT_INDEX = integer('Which effect: its place in the chain, 0 first (see get_channel).', {
@@ -439,7 +440,11 @@ export const deviceTools: AgentTool[] = [
       checkInstrument(host, settings)
       const descriptor = findDeviceDescriptor(host, engine.instrumentId)
       // A preset names every value it sets; without one only what was given changes.
-      const values = args.preset !== undefined ? patchDeviceParams(descriptor, settings) : (args.params ?? {})
+      // The clock of a row of steps stays with the piece's, unless a value for it was given.
+      const clock = clockParamOf(descriptor.params)
+      const named = args.preset === undefined ? {} : patchDeviceParams(descriptor, settings)
+      const timed = clock !== undefined && args.params?.[clock] === undefined ? paramsWithClock(engine.document.score, descriptor, named) : named
+      const values = args.preset !== undefined ? timed : (args.params ?? {})
       if (Object.keys(values).length === 0) fail('Give params, a preset, or both.')
       // The instrument is the arrangement's, so its knobs are written there.
       const id = engine.arbiter.deviceIdFor(device)

@@ -7,6 +7,8 @@ import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 import { deviceWords } from '@/audio/device-words'
 import { INSTRUMENT_FAMILIES, familyAnswers, instrumentFamily, type InstrumentFamily } from '@/audio/families'
 import type { PresetPatch } from '@/audio/factory'
+import { clockAt, clockParamOf, withoutClock } from '@/audio/own-clock'
+import { TEMPO_BPM, TIME_BASE } from '@/audio/tempo'
 import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
 import { Matched, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
@@ -671,16 +673,25 @@ function LoadedBlock({
 
   // The preset picked last, for telling two presets apart that fit the knobs at once.
   const [last, setLast] = useState<{ deviceId: string; preset: string } | null>(null)
-  const on = currentPreset(d.presets, d.values, device.params, last?.deviceId === device.id ? last.preset : null)
+  // A row of steps runs at the piece's tempo, whatever its preset was made at: it is on that preset all the same.
+  const told = withoutClock(device.params)
+  const on = currentPreset(d.presets, d.values, told, last?.deviceId === device.id ? last.preset : null)
   const onAt = on ? d.presets.findIndex((preset) => preset.name === on.name) : -1
   // An instrument that is not here has no presets to be on: the block shows the one the piece keeps for it.
   const presetLabel = notHere
     ? (notHere.preset ?? NOT_IN_THIS_BUILD)
-    : (on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, device.params) ? 'Default' : 'No preset'))
+    : (on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, told) ? 'Default' : 'No preset'))
 
   function applyPreset(preset: string) {
     // The call the panel's own preset list made: through the arrangement where the instrument is in it.
-    d.applyPreset(preset)
+    // One with a clock of its own keeps it with the piece's: the preset's other knobs are what is asked for.
+    const clock = clockParamOf(device.params)
+    const descriptor = clock === undefined ? undefined : registry?.get(device.id)
+    if (clock !== undefined && descriptor && TIME_BASE === 'bpm') {
+      const found = resolvePreset(descriptor, preset)
+      const params = presetParams(descriptor, found)
+      d.applyPreset({ ...found, params: { ...params, [clock]: clockAt(TEMPO_BPM, params[clock], device.params[clock]) } })
+    } else d.applyPreset(preset)
     setLast({ deviceId: device.id, preset })
     prefs.noteRecent(presetKey(device.id, preset))
   }

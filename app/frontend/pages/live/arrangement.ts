@@ -169,6 +169,7 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
+import { describeFactoryDevice } from '@/audio/factory'
 import { isFactorySampleId, keepsTime, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
 import { isWayTakeSampleId, knowWayTake, strokeAudio, wayTakeBaseOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { withCurrentIds } from '@/audio/device-ids'
@@ -198,6 +199,7 @@ import {
   type StartOpsOptions,
 } from '@/audio/piece-start'
 import { makerEntry, makerFrom, sameMaker } from '@/audio/note-maker'
+import { clockOps } from '@/audio/own-clock'
 import { ownTuningsFrom, sameOwnTuning, withOwnTuning, type OwnTuning, type OwnTunings } from '@/audio/own-tuning'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
@@ -2354,6 +2356,8 @@ export class Arrangement {
     }))
     const ops = [
       ...tempoOps(score, next),
+      // What the keys play may have a clock of its own that goes with the piece's.
+      ...clockOps(score, next, describeFactoryDevice),
       // The length each sound that keeps time will have once it is rendered at the new tempo: its strokes
       // repeat it by that length, and are written against it below. The render says it to the sample.
       ...timedSourceOps(score, stretch),

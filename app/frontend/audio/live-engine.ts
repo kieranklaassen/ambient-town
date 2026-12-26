@@ -219,6 +219,7 @@ import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpac
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { Metronome } from './metronome'
 import { KeysMaker, makerEntry, makerFrom, makerKeyOf, makerLevelScale, sameMaker } from './note-maker'
+import { paramsWithClock } from './own-clock'
 import { KEYS_TUNED, ownTuningsFrom, sameOwnTuning, withOwnTuning } from './own-tuning'
 import { EQUAL_TUNING, scaleLockFrom } from './play-tools'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
@@ -1658,7 +1659,8 @@ export class LiveEngine {
       device: {
         id: freshDeviceId(this.document.score, id),
         deviceId: id,
-        params: starts,
+        // One with a clock of its own starts with the piece's.
+        params: paramsWithClock(this.document.score, descriptor, starts),
         bypass: false,
         ...(state === undefined ? {} : { state }),
       },
@@ -1867,7 +1869,14 @@ export class LiveEngine {
     if (pick !== this.instrumentPick) return 'superseded'
     const swapped = instrumentOf(this.document.score)?.deviceId !== settings.deviceId
     const label = `Load ${preset.name}`
-    const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, preset))
+    const params = paramsWithClock(
+      this.document.score,
+      this.engine.devices.describe(settings.deviceId),
+      settings.params ?? {},
+      settings.preset,
+    )
+    const timed = { ...preset, instrument: { ...settings, params } }
+    const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, timed))
     // A preset is what plays the notes whole: one with no note maker takes out the one that was there.
     const maker = makerFrom(preset.maker)
     if (!sameMaker(maker, this.maker)) ops.push({ type: 'score.setMeta', patch: { [MAKER_META]: makerEntry(maker) } })
