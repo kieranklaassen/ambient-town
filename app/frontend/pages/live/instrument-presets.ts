@@ -59,6 +59,9 @@ const slidingLine = (low: number): Phrase => ({
 const PRESET_PHRASES: Readonly<Record<string, FactoryPhraseName | Phrase>> = {
   'three-waves': 'bass',
   'solo-cello': slidingLine(43),
+  'solo-viola': slidingLine(55),
+  'solo-violin': slidingLine(62),
+  'double-bass': slidingLine(33),
   ribbon: slidingLine(55),
   fingertip: slidingLine(55),
   'struck-filters': {

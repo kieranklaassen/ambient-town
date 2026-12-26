@@ -39,13 +39,14 @@ describe('instrumentFamily', () => {
   })
 
   it('files by hand only instruments the library ships, each in a group of the bank', () => {
-    expect(Object.keys(FILED_BY_HAND).sort()).toEqual(['solo-cello', 'three-waves', 'two-gates'])
+    expect(Object.keys(FILED_BY_HAND).sort()).toEqual(['double-bass', 'solo-cello', 'solo-viola', 'solo-violin', 'string-section', 'three-waves', 'two-gates'])
     for (const [id, family] of Object.entries(FILED_BY_HAND)) {
       expect(STOCK_INSTRUMENTS, id).toContain(id)
       expect(instrumentFamily(id)?.id, id).toBe(family)
     }
     // A bowed string is with the strings, and a voice for bass lines and leads with the basses.
-    expect(instrumentFamily('solo-cello')).toMatchObject({ label: 'Strings' })
+    for (const id of ['solo-cello', 'solo-viola', 'solo-violin', 'string-section']) expect(instrumentFamily(id), id).toMatchObject({ label: 'Strings' })
+    expect(instrumentFamily('double-bass')).toMatchObject({ label: 'Bass' })
     expect(instrumentFamily('three-waves')).toMatchObject({ label: 'Bass' })
     expect(instrumentFamily('two-gates')).toMatchObject({ label: 'Plucked' })
   })
