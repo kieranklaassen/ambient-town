@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 
 import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@kieranklaassen/live-mix'
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
@@ -409,6 +409,8 @@ interface InstrumentBlockProps {
    * keeps for it, or null when it names none.
    */
   notHere?: { preset: string | null } | null
+  /** What stands under the presets: the tuning of what plays here. */
+  tuning?: ReactNode
 }
 
 /**
@@ -431,6 +433,7 @@ export default function InstrumentBlock(props: InstrumentBlockProps) {
         chainOff?.info ??
         'Sound is off, so there is no instrument to change yet. Sound turns on with your first click on the page.'
       }
+      tuning={props.tuning}
     />
   )
 }
@@ -452,6 +455,8 @@ interface BlockViewProps {
   offInfo?: string
   /** The instrument is not in this build: the preset is the one the piece keeps, shown dim, and there is none to step to. */
   notHere?: boolean
+  /** The tuning of what plays here, under the presets. */
+  tuning?: ReactNode
 }
 
 function BlockView({
@@ -467,6 +472,7 @@ function BlockView({
   onStep,
   offInfo,
   notHere = false,
+  tuning,
 }: BlockViewProps) {
   // What the cells and the count say of an instrument that is not here.
   const keptInfo = `${name} is not in this build, so its presets are not here to step through. The piece keeps the instrument as it came, and a build that has it plays it again.`
@@ -587,6 +593,7 @@ function BlockView({
           <ChevronRight />
         </button>
       </div>
+      {tuning}
     </section>
   )
 }
@@ -654,6 +661,7 @@ function LoadedBlock({
   channelLabel = 'Keys',
   preview = null,
   notHere = null,
+  tuning,
 }: InstrumentBlockProps & { device: Device }) {
   const d = useDevice(device, registry ? { registry } : {})
   const { starred, recent, prefs } = usePickPrefs()
@@ -1025,6 +1033,7 @@ function LoadedBlock({
         panelId={panelId}
         canStep={!notHere && d.presets.length > 0}
         notHere={notHere !== null}
+        tuning={tuning}
         channelLabel={channelLabel}
         onOpen={openFrom}
         onStep={(delta) => {

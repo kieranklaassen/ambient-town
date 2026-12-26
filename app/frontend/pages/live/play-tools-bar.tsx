@@ -1,10 +1,9 @@
-import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { Dropdown, Group, infoProps, infoText, Pill, PlainAction, Row, Tick } from '@kieranklaassen/live-mix/react'
 import type { ReactNode } from 'react'
 
-import { EQUAL_TUNING, NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
+import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
-import { tuningInfo } from './tuning-info'
+import TuningPicker, { type TuningChoice } from './tuning-picker'
 import type { VoiceTakes } from './use-sing'
 
 /** The playing tools' state, as the page holds it and the strip's Play block shows it. */
@@ -18,9 +17,8 @@ export interface PlayTools {
   /** Kept while the lock is off: the generated chords are in this key either way. */
   scale: ScaleLock
   onScaleChange: (scale: ScaleLock) => void
-  /** The piece's tuning: where each key of the scale sounds. */
-  tuning: KeyTuningId
-  onTuningChange: (tuning: KeyTuningId) => void
+  /** The piece's tuning, where each key of the scale sounds, and how one is chosen. */
+  tuning: TuningChoice
   /** The notes the latch is holding. */
   latched: readonly number[]
   /** The computer's keys play notes; off, its letters are shortcuts. Its switch is in the status bar. */
@@ -107,7 +105,6 @@ export default function PlayToolsBar({
   scale,
   onScaleChange,
   tuning,
-  onTuningChange,
   computerKeys,
   voice,
   from,
@@ -156,22 +153,7 @@ export default function PlayToolsBar({
             </Dropdown>
           </Row>
           <Row name="Tuning">
-            <Dropdown
-              label="Tuning"
-              title="Tuning of the keys and of the chords"
-              value={tuning}
-              onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
-              className="al-play__tuning"
-              data-usual={tuning === EQUAL_TUNING.tuning ? '' : undefined}
-              data-testid="scale-tuning"
-              {...infoProps('Tuning', tuningInfo(tuning))}
-            >
-              {KEY_TUNINGS.map((id) => (
-                <option key={id} value={id}>
-                  {KEY_TUNING_LABELS[id]}
-                </option>
-              ))}
-            </Dropdown>
+            <TuningPicker {...tuning} look="mark" className="al-play__tuning" testId="scale-tuning" />
           </Row>
         </div>
         <div className="al-play__line al-play__ticks">

@@ -1258,6 +1258,228 @@
 }
 
 /*
+  ---- Tunings (`tuning-picker.tsx`) ----
+
+  The list has the shape of each tuning at its row's end, and the pane the
+  picture: twelve stems from the line of Equal, each key's name on its cap.
+*/
+.workstation-shell.sg-grid .al-tuning-mark {
+  flex: none;
+  overflow: visible;
+  color: var(--pro-accent);
+}
+
+.workstation-shell.sg-grid .al-tuning-mark__line {
+  fill: none;
+  stroke: var(--pro-edge);
+  stroke-width: 1;
+}
+
+.workstation-shell.sg-grid .al-tuning-mark__step {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.workstation-shell.sg-grid .al-tuning-mark__step[data-off] {
+  stroke: var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-tuning__row {
+  padding-inline-end: 8px;
+}
+
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-tuning-mark {
+  color: inherit;
+}
+
+.workstation-shell.sg-grid .al-pick__row--cursor > .al-tuning-mark :is(.al-tuning-mark__line, .al-tuning-mark__step[data-off]) {
+  stroke: color-mix(in srgb, currentColor 40%, transparent);
+}
+
+.workstation-shell.sg-grid .al-tuning__detail {
+  flex-basis: 310px;
+}
+
+.workstation-shell.sg-grid .al-tuning__title {
+  flex-basis: 30px;
+  margin: 0;
+  font-weight: 500;
+}
+
+.workstation-shell.sg-grid .al-tuning__picture {
+  flex: none;
+  margin-block-start: 6px;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  touch-action: pan-y;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture text {
+  fill: var(--pro-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+  user-select: none;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__scale > text {
+  text-anchor: end;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__scale > path {
+  fill: none;
+  stroke: var(--pro-edge);
+  stroke-width: 1;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__scale > path[data-fine] {
+  stroke: var(--pro-line);
+  stroke-dasharray: 2 3;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__column {
+  fill: transparent;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__stem {
+  fill: none;
+  stroke: var(--pro-accent);
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__dot {
+  fill: var(--pro-accent);
+  stroke: var(--pro-panel);
+  stroke-width: 1.5;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__cap {
+  fill: var(--color-al-key-white);
+  stroke: var(--pro-line);
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-black] > .al-tuning-picture__cap {
+  fill: var(--color-al-key-black);
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key > .al-tuning-picture__name {
+  fill: var(--color-al-key-black);
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-black] > .al-tuning-picture__name {
+  fill: var(--color-al-key-white);
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-root] > .al-tuning-picture__name {
+  font-weight: 600;
+}
+
+/* A key the tuning is not laid on: there to be played, and no tone of its own. */
+.workstation-shell.sg-grid .al-tuning-picture__key[data-off] > .al-tuning-picture__stem {
+  stroke: var(--pro-edge);
+  stroke-width: 1;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-off] > .al-tuning-picture__dot {
+  fill: var(--pro-edge);
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-off] > :is(.al-tuning-picture__cap, .al-tuning-picture__name) {
+  opacity: 0.4;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key:hover > .al-tuning-picture__column {
+  fill: var(--pro-quiet-over);
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-lit] > .al-tuning-picture__cap {
+  fill: var(--al-accent-fill);
+  stroke: none;
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-lit] > .al-tuning-picture__name {
+  fill: var(--pro-on-accent);
+  opacity: 1;
+}
+
+.workstation-shell.sg-grid .al-tuning-picture__key[data-lit] > .al-tuning-picture__cents {
+  fill: var(--pro-text);
+}
+
+.workstation-shell.sg-grid .al-tuning__told {
+  overflow: hidden;
+  margin: 4px 0 0;
+  padding-inline: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-tuning__says {
+  flex: 0 1 auto;
+  min-block-size: 38px;
+  margin: 8px 0 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.workstation-shell.sg-grid .al-tuning__choose {
+  display: contents;
+}
+
+.workstation-shell.sg-grid .al-tuning__hears,
+.workstation-shell.sg-grid .al-tuning__root {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 10px;
+}
+
+.workstation-shell.sg-grid .al-tuning__hear[aria-pressed='true'] {
+  background: var(--pro-accent-soft);
+  color: var(--al-on-soft);
+}
+
+.workstation-shell.sg-grid .al-tuning__plain {
+  margin-inline-start: auto;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-tuning__root > span {
+  flex: none;
+  padding-inline: 4px 6px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+}
+
+.workstation-shell.sg-grid .al-tuning__root > .lm-dropdown {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.workstation-shell.sg-grid .al-tuning__fine {
+  flex: none;
+  margin: 8px 0 0;
+  padding-inline: 4px;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 17px;
+}
+
+/*
   On a phone a panel is as wide as the window: the list has the width, and
   what the row is comes down to its name and its action under the list. A
   finger's rows are taller, and the star is always there to press.
@@ -1273,7 +1495,7 @@
     border-inline-start: 0;
   }
 
-  .workstation-shell.sg-grid .al-pick__detail > :not(:first-child, :last-child),
+  .workstation-shell.sg-grid .al-pick__detail:not(.al-tuning__detail) > :not(:first-child, :last-child),
   .workstation-shell.sg-grid .al-pick__does > :not(.al-pick__action) {
     display: none;
   }
@@ -1281,6 +1503,40 @@
   /* The action of a preset leaves out the instrument, which the head of the pane names. */
   .workstation-shell.sg-grid .al-pick__action .al-pick__of {
     display: none;
+  }
+
+  /* A tuning is chosen by its picture and by ear, on a phone too: the pane stays whole under the list, which keeps the height that is left. */
+  .workstation-shell.sg-grid .al-tuning__detail {
+    position: relative;
+    flex-basis: auto;
+    max-block-size: 72%;
+  }
+
+  /* What is heard and the root share a line, and the tick stands beside the name: the height is the list's. */
+  .workstation-shell.sg-grid .al-tuning__choose {
+    display: flex;
+    flex: none;
+    gap: 6px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__root {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__plain {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 10px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__title {
+    padding-inline-end: 110px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__picture {
+    align-self: center;
+    inline-size: min(100%, 330px);
   }
 
   /* The instruments keep their presets beside them, under the row of families: a preset is picked there and nowhere else. */
@@ -1415,6 +1671,47 @@
 
   .workstation-shell.sg-grid .al-pick__action {
     block-size: 40px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__row {
+    block-size: 44px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__row > [data-row-play] {
+    flex-basis: 44px;
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__detail {
+    --al-part: 44px;
+  }
+
+  .workstation-shell.sg-grid .al-tuning__detail :is(.al-tuning__plain, .al-pick__action) {
+    block-size: 44px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--tuning > .al-pick__rail > .al-pick-chip {
+    block-size: 44px;
+  }
+
+  /* A phone's page is drawn a quarter larger, so 36 px is a finger's 45 there. */
+  @container (max-width: 479px) {
+    .workstation-shell.sg-grid .al-tuning__row,
+    .workstation-shell.sg-grid .al-tuning__detail :is(.al-tuning__plain, .al-pick__action),
+    .workstation-shell.sg-grid .al-pick__body--tuning > .al-pick__rail > .al-pick-chip {
+      block-size: 36px;
+    }
+
+    .workstation-shell.sg-grid .al-tuning__row > [data-row-play] {
+      flex-basis: 36px;
+      inline-size: 36px;
+      block-size: 36px;
+    }
+
+    .workstation-shell.sg-grid .al-tuning__detail {
+      --al-part: 36px;
+    }
   }
 }
 

@@ -12,7 +12,7 @@
 //
 // Pure: no React, no AudioContext, so the player and a test ask it too.
 
-import type { JsonObject, JsonValue, Score } from '@kieranklaassen/live-mix'
+import type { JsonObject, JsonValue, PatchDevice, Score } from '@kieranklaassen/live-mix'
 import {
   type FactorySound,
   type KeyTuning,
@@ -160,11 +160,22 @@ const WEATHER: readonly string[] = ['atmosphere', 'outdoors']
 
 function tunesFactorySound(sound: FactorySound): Tunes {
   if (sound.kit) return 'drums'
-  // One made from another sound's audio is tuned as far as that one is.
-  const from = sound.source === undefined ? undefined : factorySound(sound.source)
-  if (from) return tunesFactorySound(from)
-  const patch = typeof sound.patch === 'string' ? factoryPreset(sound.patch) : sound.patch
-  const instrument = patch?.instrument?.deviceId
+  const instrument = factoryInstrument(sound)?.deviceId
   if (instrument === undefined || WEATHER.includes(instrument)) return 'none'
   return tunesInstrument(instrument, false)
+}
+
+/** The instrument a sound of the bank is played on. One made from another sound's audio is played on that one's. */
+function factoryInstrument(sound: FactorySound): PatchDevice | undefined {
+  const from = sound.source === undefined ? undefined : factorySound(sound.source)
+  if (from) return factoryInstrument(from)
+  const patch = typeof sound.patch === 'string' ? factoryPreset(sound.patch) : sound.patch
+  return patch?.instrument
+}
+
+/** The instrument a painted sound is played on, where it is played on one: `made` is its recipe where it was made in the app. */
+export function instrumentOfSound(sampleId: number, made: MadeSound | undefined): PatchDevice | undefined {
+  if (made) return made.patch.instrument
+  const sound = factorySample(sampleId)?.sound
+  return sound && factoryInstrument(sound)
 }

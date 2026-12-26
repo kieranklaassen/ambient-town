@@ -38,6 +38,8 @@ interface PickerPlaceInput {
   viewport: { width: number; height: number }
   /** Which edge of the cell the panel lines up with. */
   align: 'start' | 'end'
+  /** The foot of a cell the panel hangs under, for one in a bar at the top of the window; `barTop` is not read then. */
+  under?: number
 }
 
 /** How large a picker with a column of kinds, a list and a pane beside it is: the effects', the chains' and the instruments' are one size. */
@@ -52,12 +54,15 @@ export const PICKER_PHONE_WIDTH = 480
 /** What is left of the page between a panel and the window's edge, in px: its round corners stand clear of it. */
 export const PICKER_EDGE = 8
 
+/** Between a cell and the panel that hangs under it, in px. */
+const UNDER_GAP = 4
+
 /**
  * The panel's place above the bar: lined up with its cell and kept whole
  * inside the window. Where the bar leaves less room above it than the panel
  * is tall, the panel starts at the window's top and covers part of the bar.
  */
-export function pickerPlace({ anchor, barTop, size, viewport, align }: PickerPlaceInput): PickerPlace {
+export function pickerPlace({ anchor, barTop, size, viewport, align, under }: PickerPlaceInput): PickerPlace {
   // On a phone every panel is as wide as the window, the narrow ones too: none hangs off its cell with a strip of the page beside it.
   const phone = viewport.width < PICKER_PHONE_WIDTH
   const edge = phone ? 0 : PICKER_EDGE
@@ -66,7 +71,7 @@ export function pickerPlace({ anchor, barTop, size, viewport, align }: PickerPla
   const wanted = align === 'end' ? anchor.right - width : anchor.left
   return {
     left: Math.round(Math.max(edge, Math.min(wanted, viewport.width - edge - width))),
-    top: Math.round(Math.max(edge, Math.min(barTop - height, viewport.height - edge - height))),
+    top: Math.round(Math.max(edge, Math.min(under === undefined ? barTop - height : under + UNDER_GAP, viewport.height - edge - height))),
     width,
     height,
   }
@@ -171,8 +176,8 @@ interface PickerPanelProps {
   width: number
   height: number
   align?: 'start' | 'end'
-  /** What it stands on: the bar its cell is in, or the cell itself, for a cell of a pane as high as the window. */
-  over?: 'bar' | 'cell'
+  /** What it stands on: the bar its cell is in, or the cell itself, for a cell of a pane as high as the window. `under` hangs it below its cell, for one in the top bar. */
+  over?: 'bar' | 'cell' | 'under'
   /** The search field: focused on open, and where typing anywhere in the panel lands. */
   searchRef: RefObject<HTMLInputElement | null>
   /** A character typed with the focus elsewhere in the panel: it goes on the end of the query. */
@@ -274,6 +279,7 @@ export function PickerPanel({
           height: document.documentElement.clientHeight || height,
         },
         align,
+        under: over === 'under' ? cell.bottom : undefined,
       })
       // Measured more often than it moves: the panel is drawn again only when its place is another.
       setPlace((was) =>

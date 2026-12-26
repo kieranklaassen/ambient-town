@@ -3480,6 +3480,58 @@
   inline-size: 28px;
 }
 
+/* ---- A tuning: the cell that shows one, and the tuning of one instrument alone ---- */
+
+.workstation-shell.sg-grid .al-tuning-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.workstation-shell.sg-grid .al-tuning-cell__name {
+  min-inline-size: 0;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+
+.workstation-shell.sg-grid .al-chain .al-own-tuning {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px 0;
+}
+
+.workstation-shell.sg-grid .al-own-tuning__name,
+.workstation-shell.sg-grid .al-own-tuning__note {
+  margin: 0;
+  color: var(--pro-muted);
+  font-size: var(--pro-label-size);
+  line-height: 16px;
+}
+
+.workstation-shell.sg-grid .al-tuning-block {
+  inline-size: 148px;
+}
+
+.workstation-shell.sg-grid .al-tuning-block .al-own-tuning {
+  padding-block-start: 0;
+}
+
+/* The head of the block says it already. */
+.workstation-shell.sg-grid .al-tuning-block .al-own-tuning__name {
+  display: none;
+}
+
+.workstation-shell.sg-grid .al-tuning-block__mark {
+  inline-size: calc(100% - 24px);
+  block-size: auto;
+  margin: 10px 12px 0;
+}
+
 /*
   ---- Under a finger ----
 
@@ -3495,6 +3547,7 @@
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-chords,
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-notes,
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-inst,
+  .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-tuning-block,
   .workstation-shell.sg-grid .al-bar-view:not([data-low]) .al-master-in {
     --al-part: 32px;
   }

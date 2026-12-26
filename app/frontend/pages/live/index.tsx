@@ -386,6 +386,8 @@ import { pressSwapCell } from './effect-picker'
 import { effectPresetPatch } from './effect-presets'
 import { devicePresetPatch } from './instrument-presets'
 import { useSampleLoader, type SampleLoading } from './use-sample-loader'
+import { playedName } from './glass/played-instrument'
+import { tuningChoices } from './tuning-choices'
 import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
@@ -6484,6 +6486,21 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       stop: factory.preview.stop,
     },
   }
+  // Where a tuning is chosen: the piece's in the top bar and the Play block, and that of one instrument alone where it is.
+  const tuningPicks = tuningChoices({
+    tuning,
+    tuningRoot,
+    own: ownTunings,
+    scale,
+    live,
+    instrumentId,
+    instrumentName: playedName(live, instrumentId),
+    sound: activeSound,
+    made: (sampleId) => made.sound(sampleId),
+    factory,
+    setTuning: (next) => arrangement.setTuning(next.tuning, undefined, next.root),
+    setOwnTuning: (holder, own) => arrangement.setOwnTuning(holder, own),
+  })
   // A note a maker writes is tuned as a key is, at the moment it sounds.
   useEffect(() => {
     if (live) live.keysTuning = () => noteRouter.tuning()
@@ -8228,8 +8245,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           <KeyControl
             scale={scale}
             onScaleChange={(next) => arrangement.setKey(next)}
-            tuning={tuning}
-            onTuningChange={(next) => arrangement.setTuning(next)}
+            tuning={tuningPicks.piece}
           />
           <span className="al-topbar__room" aria-hidden="true" />
           <div className="al-topbar__end">
@@ -8971,6 +8987,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           live={live}
           onSoundNeeded={needSound}
           randomize={randomize}
+          keysTuning={tuningPicks.keys}
+          soundTuning={tuningPicks.sound}
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
@@ -9075,8 +9093,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             unlocked: isKitInstrument(instrumentId),
             scale,
             onScaleChange: (next) => arrangement.setKey(next),
-            tuning,
-            onTuningChange: (next) => arrangement.setTuning(next),
+            tuning: tuningPicks.piece,
             latched,
             computerKeys,
             shown: promptShown ? prompt.keys : undefined,

@@ -33,6 +33,8 @@ import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-too
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
 import type { RandomizeTools } from './randomize'
+import TuningBlock from './tuning-block'
+import type { TuningChoice } from './tuning-picker'
 import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
 import MasterControls, { type MasterSettings } from './master-controls'
@@ -205,6 +207,9 @@ interface DeviceStripProps {
    * effects. Left out, the chain starts at its effects.
    */
   randomize?: RandomizeTools
+  /** The tuning of the Keys' instrument alone, and of the painted sound whose chain shows; left out, neither can be chosen here. */
+  keysTuning?: TuningChoice | null
+  soundTuning?: TuningChoice | null
   /**
    * The channel whose devices show, when the page keeps it (the browser's
    * chains load onto it); left out, the strip keeps its own.
@@ -316,6 +321,7 @@ function SoundChain({
   sound,
   onSoundNeeded,
   randomize,
+  tuning,
   squareRandomize,
   channelLabel,
   preview,
@@ -326,6 +332,8 @@ function SoundChain({
   onSoundNeeded?: (sound: ActiveSound) => void
   /** What is left to chance about the sound's strokes: the block the chain starts with. */
   randomize?: RandomizeTools
+  /** The tuning of the sound, where it plays notes: the block after that one. */
+  tuning?: TuningChoice | null
   /** The bar has the rows for that block's square form. */
   squareRandomize: boolean
   /** The channel as the person knows it. */
@@ -351,6 +359,7 @@ function SoundChain({
   return (
     <>
       {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
+      {tuning && <TuningBlock choice={tuning} />}
       {track && (
         <EffectChain
           key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
@@ -439,6 +448,8 @@ export default function DeviceStrip({
   soundKind = null,
   onSoundNeeded,
   randomize,
+  keysTuning = null,
+  soundTuning = null,
   channel: shownChannel,
   onChannelChange,
   chainAsked = 0,
@@ -804,6 +815,7 @@ export default function DeviceStrip({
                   pluginCount={pluginCount}
                   channelLabel={CHANNEL_LABELS.instrument}
                   preview={presetPreview}
+                  tuning={keysTuning}
                   effectPreview={effectPreview}
                 />
                 {out('instrument')}
@@ -818,6 +830,7 @@ export default function DeviceStrip({
                   sound={sound}
                   onSoundNeeded={onSoundNeeded}
                   randomize={randomize}
+                  tuning={soundTuning}
                   squareRandomize={squareRandomize}
                   channelLabel={sound.name}
                   preview={effectPreview}
