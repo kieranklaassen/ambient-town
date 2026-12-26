@@ -162,11 +162,12 @@ export const SINE_DISPLAY = plateDisplay({
         line((x) => gain * voices.reduce((sum, voice) => sum + wave(voice, x), 0)),
         { colour: colours.accent, width: 1.5 },
       )
-      // The notes by name, lowest first.
+      // The notes by name, lowest first. They stand at the right: every wave starts at nothing on the left,
+      // so the sum of a chord is at its tallest near there and would run through them.
       const names = [...voices]
         .sort((a, b) => a.frequency - b.frequency)
         .map((voice) => pitchName(voice.frequency))
-      text(frame, names.join(' '), picture.x + 2, picture.y + 8, { alpha: INK.text })
+      text(frame, names.join(' '), picture.x + picture.w - 2, picture.y + 8, { alpha: INK.text, align: 'right' })
     }
 
     levelFoot(frame, foot, outShare(frame))
