@@ -1502,6 +1502,30 @@
     display: none;
   }
 
+  /* What is typed has the field: beside the two lists there is room for it or for the count, and the lists count by their heads. */
+  .workstation-shell.sg-grid .al-pick__modes ~ .al-pick__search .al-pick__count {
+    display: none;
+  }
+
+  /* The pane beside the instruments is as narrow as a name is long, so the name on its plate is a little smaller and the action is its words. */
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__title {
+    gap: 4px;
+    padding-inline-start: 0;
+    font-size: 14px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__title > .al-pick__on-plate {
+    padding-inline: 7px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__action {
+    padding-inline: 10px;
+  }
+
+  .workstation-shell.sg-grid .al-pick__body--two .al-pick__action > [aria-hidden] {
+    display: none;
+  }
+
   /* The action of a preset leaves out the instrument, which the head of the pane names. */
   .workstation-shell.sg-grid .al-pick__action .al-pick__of {
     display: none;
