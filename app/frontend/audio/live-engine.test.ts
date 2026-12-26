@@ -85,6 +85,7 @@ import { UnreadableAudio } from './audio-file'
 import { openMicrophone } from './audio-session'
 import { captureMix } from './bounce'
 import { timelineSeconds } from './chord-player'
+import { SINE_GAIN } from './key-gain'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
 import { NoteRouter } from './play-tools'
 import { describeAudio, withLook, type SoundLook } from './sound-look'
@@ -280,7 +281,7 @@ describe('LiveEngine graph', () => {
     expect(instrumentOf(live.document.score)).toEqual({
       id: 'sine-1',
       deviceId: BUILT_IN_INSTRUMENT,
-      params: {},
+      params: { gain: SINE_GAIN },
       bypass: false,
     })
     // master fader → plate → the vibe's stage → the Tone stage of a performance (post-fader inserts) → the limiter every piece starts with → analyser meter → destination
@@ -3800,11 +3801,10 @@ describe('LiveEngine presets', () => {
     expect(live.synth.strip.inserts).toEqual([])
     expect(core.getParam('gain')).toBe(1)
 
-    // Picked in the instrument list after a preset, the sine is the plain one again.
-    await live.loadPreset(sine)
+    // Picked in the instrument list after a preset, the sine is the one a new piece starts on, at its level.
     await live.setInstrument('pad')
     await live.setInstrument(BUILT_IN_INSTRUMENT)
-    expect(live.synth.device.getParam('gain')).toBe(1)
+    expect(live.synth.device.getParam('gain')).toBeCloseTo(SINE_GAIN, 6)
     await live.close()
   })
 

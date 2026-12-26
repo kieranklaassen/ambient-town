@@ -17,6 +17,7 @@ import {
 } from '@kieranklaassen/live-mix/testing'
 
 import { INPUT_TRACK, SYNTH_TRACK } from '@/audio/arrangement-score'
+import { SINE_GAIN } from '@/audio/key-gain'
 import { PluginHost } from '@/audio/plugin-host'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 
@@ -139,7 +140,7 @@ describe('get_channel', () => {
     })
     expect(await ok(host, 'get_channel', { channel: 'instrument' })).toEqual({
       channel: 'instrument',
-      instrument: { deviceId: 'sine', params: { gain: 1 } },
+      instrument: { deviceId: 'sine', params: { gain: SINE_GAIN } },
       effects: [],
       undoable: true,
     })
@@ -1023,7 +1024,7 @@ describe('set_instrument', () => {
     await ok(host, 'undo')
     expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument).toEqual({
       deviceId: 'sine',
-      params: { gain: 1 },
+      params: { gain: SINE_GAIN },
     })
     expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
     await ok(host, 'redo')
@@ -1088,7 +1089,7 @@ describe('set_instrument', () => {
 
     // Back on the sine, which is on its defaults again.
     expect(await ok(host, 'set_instrument', { deviceId: 'sine' })).toEqual({
-      instrument: { deviceId: 'sine', name: 'Sine', params: { gain: 1 } },
+      instrument: { deviceId: 'sine', name: 'Sine', params: { gain: SINE_GAIN } },
     })
     expect(host.page.instrumentId).toBe('sine')
     expect(await chainOf(host, { channel: 'instrument' })).toEqual(['tape-echo'])
@@ -1205,7 +1206,7 @@ describe('set_instrument_params', () => {
     expect(await refused(host, 'set_instrument_params', { params: { gain: 'loud' } })).toBe(
       'Those arguments do not fit set_instrument_params: params.gain expected number, got string.',
     )
-    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument.params).toEqual({ gain: 1 })
+    expect((await ok(host, 'get_channel', { channel: 'instrument' })).instrument.params).toEqual({ gain: SINE_GAIN })
 
     // The parameters are the playing instrument's, not the one before it.
     await ok(host, 'set_instrument', { deviceId: 'string-machine' })

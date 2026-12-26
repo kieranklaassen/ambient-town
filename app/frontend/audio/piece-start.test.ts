@@ -639,6 +639,16 @@ describe('isUntouchedStart', () => {
     expect(isUntouchedStart(startedScore(start({ space: PLUGIN_SPACE, plugin: VALHALLA })))).toBe(true)
   })
 
+  it('is true for a start of a build from before the Sine was given a level, and false once its Gain was turned', () => {
+    const kept = parseScore(serializeScore(startedScore(start())))
+    const synth = kept.tracks.find((track) => track.kind === 'instrument')!
+    if (synth.kind !== 'instrument') throw new Error('no instrument')
+    synth.device.params = {}
+    expect(isUntouchedStart(kept)).toBe(true)
+    synth.device.params = { gain: 1.2 }
+    expect(isUntouchedStart(kept)).toBe(false)
+  })
+
   it('is false once anything was changed, and for a piece with no start', () => {
     const score = startedScore(start())
     const [reverb, eq] = score.master.inserts

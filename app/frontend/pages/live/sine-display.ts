@@ -33,8 +33,14 @@ const DRAWN_FROM = 0.001
 
 /** How much time the display is wide: at 10 ms the A at 440 Hz is a little over four waves. */
 export const SINE_WINDOW_SEC = 0.01
-/** The top and bottom edges: a note played full with Gain at its top. */
+/** The top and bottom edges with Gain at its top: a note played full. */
 export const SINE_EDGE = 2
+/** With Gain down the picture comes nearer, or what a few keys make at the level of a new piece would be a line. */
+const NEARER = 0.75
+/** How much of full scale stands between the middle and an edge at a Gain. */
+export function sineEdge(gain: number): number {
+  return SINE_EDGE * Math.min(1, Math.max(0.05, gain)) ** NEARER
+}
 /** What is drawn while nothing sounds: middle C at the level the keys play at. */
 const REST_HZ = 261.6255653
 const REST_GAIN = 0.5
@@ -103,7 +109,7 @@ export const SINE_DISPLAY = plateDisplay({
   columns: 1,
   params: ['gain'],
   live: { signal: true, notes: true },
-  info: 'A hundredth of a second of what the Sine makes: each note as its own wave, as long as its pitch and as tall as it is loud, and in the accent their sum as Gain sends it out. The dashed lines are full scale. The waves are drawn from the left edge, not where each one stands in the sound.',
+  info: 'A hundredth of a second of what the Sine makes: each note as its own wave, as long as its pitch and as tall as it is loud, and in the accent their sum as Gain sends it out. The dashed lines are full scale: they come in from the edges as Gain goes up. The waves are drawn from the left edge, not where each one stands in the sound.',
   draw(frame) {
     const { ctx, colours } = frame
     const box = ground(frame)
@@ -111,8 +117,9 @@ export const SINE_DISPLAY = plateDisplay({
     const picture = { x: box.x, y: box.y, w: box.w, h: box.h - foot.h - 3 }
     const middle = picture.y + picture.h / 2
     const half = picture.h / 2 - 1
-    const yOf = (value: number): number =>
-      middle - (Math.max(-SINE_EDGE, Math.min(SINE_EDGE, value)) / SINE_EDGE) * half
+    const gain = frame.value('gain')
+    const top = sineEdge(gain)
+    const yOf = (value: number): number => middle - (Math.max(-top, Math.min(top, value)) / top) * half
 
     // The scale: nothing in the middle, full scale as a dashed line each way.
     ctx.strokeStyle = colours.ink
@@ -124,7 +131,7 @@ export const SINE_DISPLAY = plateDisplay({
     ctx.stroke()
     ctx.globalAlpha = INK.grid
     ctx.setLineDash([2, 3])
-    for (const edge of [1, -1]) {
+    for (const edge of top >= 1 ? [1, -1] : []) {
       ctx.beginPath()
       ctx.moveTo(picture.x, crisp(yOf(edge)))
       ctx.lineTo(picture.x + picture.w, crisp(yOf(edge)))
@@ -133,7 +140,6 @@ export const SINE_DISPLAY = plateDisplay({
     ctx.setLineDash([])
     ctx.globalAlpha = 1
 
-    const gain = frame.value('gain')
     const voices = frame.powered ? sineVoices(frame.notes) : []
     const wave = (voice: SineVoice, x: number): number =>
       voice.level * Math.sin(2 * Math.PI * voice.frequency * SINE_WINDOW_SEC * (x / picture.w))

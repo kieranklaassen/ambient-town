@@ -609,8 +609,15 @@ export function isUntouchedStart(score: Score): boolean {
   // Where a build from before the plate was an effect kept its knobs: left in the piece for
   // that build to read (`carriedReverbOps`), and no setting of this one.
   const meta = { ...current.meta, [REVERB_META]: fresh.meta?.[REVERB_META] }
+  // The Sine of a start kept by a build from before it was given a level of its own says none.
+  const tracks = current.tracks.map((track, index) => {
+    const now = fresh.tracks[index]
+    if (track.kind !== 'instrument' || now?.kind !== 'instrument') return track
+    if (track.device.deviceId !== now.device.deviceId || Object.keys(track.device.params).length > 0) return track
+    return { ...track, device: { ...track.device, params: now.device.params } }
+  })
   // The name is not the piece: a session can be named before anything is on it.
-  return sameJson({ ...current, name: fresh.name, meta, master: { ...current.master, inserts } }, fresh)
+  return sameJson({ ...current, name: fresh.name, meta, tracks, master: { ...current.master, inserts } }, fresh)
 }
 
 /**

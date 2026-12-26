@@ -32,7 +32,7 @@ import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { currentDeviceId } from './device-ids'
 import { packChainById, packPresetById } from './factory-packs'
 import { SINE_DESCRIPTOR } from './instrument'
-import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
+import { INSTRUMENT_KEY_GAIN, SINE_GAIN, SINE_KEY_GAIN } from './key-gain'
 
 // The sine core ---------------------------------------------------------------
 
@@ -60,16 +60,9 @@ export function instrumentName(deviceId: string): string {
   return describeFactoryDevice(deviceId)?.name ?? deviceId
 }
 
-/**
- * The sine core's level in a preset. At its default a held chord sums past
- * full scale; here five keys peak near -8 dBFS, about where the library's
- * presets sit, so a preset is as loud as the one before it in the list.
- */
-export const SINE_PRESET_GAIN = 0.2
-
 const SINE: FactoryPreset['instrument'] = {
   deviceId: BUILT_IN_INSTRUMENT,
-  params: { gain: SINE_PRESET_GAIN },
+  params: { gain: SINE_GAIN },
 }
 
 /**

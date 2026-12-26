@@ -289,16 +289,16 @@ describe('the device page', () => {
     const { push, host, engine, script } = await rig()
     const device = engine.synth.device
     // A gain from 0 to 2 is a range and not three settings: it reads to two places and moves with the encoder.
-    expect(script.render()?.cells[0]).toMatchObject({ label: 'Gain', value: '1.00', bar: 0.5 })
+    expect(script.render()?.cells[0]).toMatchObject({ label: 'Gain', value: '0.20', bar: 0.1 })
     push.turn('track1', PUSH_STEPS_PER_RANGE / 10)
     // The instrument is the arrangement's: the knob is written there, and rendered from it.
     await engine.whenRendered()
-    expect(device.getParam('gain')).toBeCloseTo(1.2, 5)
-    expect(script.render()?.cells[0]).toMatchObject({ value: '1.20' })
-    expect(script.render()?.cells[0]?.bar).toBeCloseTo(0.6, 5)
+    expect(device.getParam('gain')).toBeCloseTo(0.4, 5)
+    expect(script.render()?.cells[0]).toMatchObject({ value: '0.40' })
+    expect(script.render()?.cells[0]?.bar).toBeCloseTo(0.2, 5)
     host.arrangement.undo()
     await engine.whenRendered()
-    expect(device.getParam('gain')).toBe(1)
+    expect(device.getParam('gain')).toBeCloseTo(0.2, 5)
   })
 
   it('turns a knob that counts in whole steps, as its panel does: an effect\'s repeats', async () => {

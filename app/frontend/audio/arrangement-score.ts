@@ -124,6 +124,7 @@ import { VISUALS_META, visualsFromJson } from '@kieranklaassen/live-mix/visuals'
 
 import { currentDeviceId } from './device-ids'
 import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
+import { SINE_GAIN } from './key-gain'
 import { isLocalFileUrl } from './local-file-url'
 import {
   DEFAULT_BARS,
@@ -442,7 +443,8 @@ export function withFreeDeviceIds(score: Score, ops: readonly Operation[]): Oper
   })
 }
 
-function synthTrack(score: Score): ScoreInstrumentTrack {
+/** The track the keys play, on the Sine: at the level of a new piece, or with nothing said of it. */
+function synthTrack(score: Score, params: Readonly<Record<string, number>> = { gain: SINE_GAIN }): ScoreInstrumentTrack {
   return {
     kind: 'instrument',
     id: SYNTH_TRACK,
@@ -452,7 +454,7 @@ function synthTrack(score: Score): ScoreInstrumentTrack {
     device: {
       id: freshDeviceId(score, BUILT_IN_INSTRUMENT),
       deviceId: BUILT_IN_INSTRUMENT,
-      params: {},
+      params: { ...params },
       bypass: false,
     },
   }
@@ -885,7 +887,8 @@ export function upgradeOps(score: Score): Operation[] {
   const ops: Operation[] = []
   const synth = findTrack(score, SYNTH_TRACK)
   if (!synth) {
-    ops.push({ type: 'track.add', track: synthTrack(score), index: 0 })
+    // The keys were the Sine as it came, before a piece said what they play: it stays as loud as it was.
+    ops.push({ type: 'track.add', track: synthTrack(score, {}), index: 0 })
   }
   // After the synth track, which a document without one has just been given first.
   ops.push(...mixUpgradeOps(score, synth ? score.tracks.indexOf(synth) + 1 : 1))

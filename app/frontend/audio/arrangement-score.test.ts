@@ -77,6 +77,7 @@ import {
   withFreeDeviceIds,
   type PieceTime,
 } from './arrangement-score'
+import { SINE_GAIN } from './key-gain'
 import { DEFAULT_SIGNATURE, setFieldTime, type TimeBase, type TimeSignature } from './tempo'
 import { standInForUnknown } from './unknown-devices'
 
@@ -170,7 +171,8 @@ describe('arrangement score', () => {
         kind: 'instrument',
         id: SYNTH_TRACK,
         destination: { kind: 'master' },
-        device: { id: 'sine-1', deviceId: BUILT_IN_INSTRUMENT, params: {}, bypass: false },
+        // At its own level: three notes pressed all the way in stay under full scale.
+        device: { id: 'sine-1', deviceId: BUILT_IN_INSTRUMENT, params: { gain: SINE_GAIN }, bypass: false },
       }),
       // The live input, beside it: a strip of its own and no effects yet.
       { kind: 'live', id: INPUT_TRACK, name: 'Live input', destination: { kind: 'master' }, strip: defaultStrip() },

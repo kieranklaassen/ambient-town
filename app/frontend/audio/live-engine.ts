@@ -212,7 +212,7 @@ import {
   type StandInPlace,
   type TakeBridge,
 } from './loop-recorder'
-import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
+import { INSTRUMENT_KEY_GAIN, SINE_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { reverbOf, type ReverbParam } from './live-controls'
 import { placeInserts, stagedOrder, withMaster, withoutStages } from './master-stages'
 import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpace } from './space-dial'
@@ -1649,15 +1649,16 @@ export class LiveEngine {
     if (pick !== this.instrumentPick) return false
     const playing = instrumentOf(this.document.score)
     if (!playing || (idAlone && playing.deviceId === id)) return false
-    const name = this.engine.devices.describe(id).name
-    const label = `Play ${name}`
+    const descriptor = this.engine.devices.describe(id)
+    const label = `Play ${descriptor.name}`
+    const starts = { ...(id === BUILT_IN_INSTRUMENT ? { gain: SINE_GAIN } : {}), ...params }
     const replace: Operation = {
       type: 'device.replace',
       id: playing.id,
       device: {
         id: freshDeviceId(this.document.score, id),
         deviceId: id,
-        params: { ...params },
+        params: starts,
         bypass: false,
         ...(state === undefined ? {} : { state }),
       },

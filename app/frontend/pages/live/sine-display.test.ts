@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { DisplayFrame, DisplayNote } from '@kieranklaassen/live-mix/react'
 
+import { SINE_GAIN } from '@/audio/key-gain'
 import type { ProcessorMessage } from '@/audio/messages'
 // Registers the processor with the shimmed `registerProcessor`.
 import '@/audio/instrument-processor'
@@ -18,6 +19,7 @@ import {
   SINE_EDGE,
   SINE_SKIN,
   SINE_VOICES,
+  sineEdge,
   sineEnvelope,
   sineVoices,
 } from './sine-display'
@@ -295,6 +297,22 @@ describe('the Sine’s display', () => {
     }
     // (The one note is drawn every half pixel and so stops a hair short of its own top.)
     expect(swing(over.accent[0]) - swing(full.accent[0])).toBeLessThan(0.01)
+  })
+
+  it('comes nearer as Gain goes down, so the level of a new piece is no thin line and turning it up is still seen', () => {
+    // At the level a new piece has, one note as the keys play it.
+    const drawn = swing(draw([note(1, 440, 0.5, 1)], SINE_GAIN).accent[0])
+    const flat = swing(draw([note(1, 440, 0.5, 1)], SINE_EDGE).accent[0]) * (SINE_GAIN / SINE_EDGE)
+    expect(drawn).toBeGreaterThan(3 * flat)
+    let last = 0
+    for (const gain of [0.02, 0.05, 0.1, 0.2, 0.5, 1, 1.5, 2]) {
+      const tall = swing(draw([note(1, 440, 0.5, 1)], gain).accent[0])
+      expect(tall, `Gain ${gain}`).toBeGreaterThan(last)
+      last = tall
+    }
+    // From Gain 1 up the picture stands still and the wave alone grows.
+    expect(sineEdge(1)).toBe(SINE_EDGE)
+    expect(sineEdge(2)).toBe(SINE_EDGE)
   })
 
   it('stands still while the instrument is off: the one wave, whatever was played', () => {
