@@ -344,6 +344,7 @@ export const INSTRUMENTS = [
   'Coloured Noise',
   'Common Air',
   'Deep Roots',
+  'Double Bass',
   'Drone',
   'Droplets',
   'Drum Kit',
@@ -391,6 +392,8 @@ export const INSTRUMENTS = [
   'Singing Sand',
   'Slow Accord',
   'Solo Cello',
+  'Solo Viola',
+  'Solo Violin',
   'Spun Wire',
   'Staircase',
   'Standing Water',
@@ -398,6 +401,7 @@ export const INSTRUMENTS = [
   'Still Point',
   'String Bass',
   'String Machine',
+  'String Section',
   'Struck Filters',
   'Sub Bass',
   'Tanpura',
@@ -659,7 +663,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings and a solo cello, plucked strings, winds and brass, voices, organs, drones, seven basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, one drum tuned to every key, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static. Six more are beats, pulses, noise and breath: a pair of tones a few hertz apart, one to each ear, a tone switched on and off, noise from white to brown, a swell to breathe with.' },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, a string section of forty and its four soloists, plucked strings, winds and brass, voices, organs, drones, eight basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, one drum tuned to every key, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static. Six more are beats, pulses, noise and breath: a pair of tones a few hertz apart, one to each ear, a tone switched on and off, noise from white to brown, a swell to breathe with.' },
           { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in twelve groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },
