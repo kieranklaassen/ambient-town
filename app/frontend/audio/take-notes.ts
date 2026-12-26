@@ -3,7 +3,7 @@
 // its own on any instrument (create_sound). In the form an instrument is sent a phrase in (docs/fingers.md).
 
 import type { NoteFingers } from '@kieranklaassen/live-mix'
-import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
+import { type KeyTuning, type PhraseNote, tuneKey } from '@kieranklaassen/live-mix/dsp'
 
 import { fingersFrom } from './finger-notes'
 import type { KeptNote } from './keep-buffer'
@@ -22,11 +22,34 @@ const near = (value: number) => Math.round(value * 1e3) / 1e3
 const written = (fingers: NoteFingers): NoteFingers =>
   Object.fromEntries(Object.entries(fingers).map(([axis, line]) => [axis, line.map(([sec, value]) => [at(sec), near(value)])]))
 
-/** The notes of a kept section as its take keeps them; undefined where none was struck, or more than a sound is made of. */
-export function takeNotes(notes: readonly KeptNote[]): readonly TakeNote[] | undefined {
+/** Two pitches nearer than this, in keys, are one: what is written of a note is to a thousandth. */
+const SAME_PITCH = 0.0015
+
+/**
+ * The key a pitch is in a tuning, or the pitch itself where no key sounds there (a sung note, or one struck
+ * before the tuning was changed). Written as its key, a phrase made again is tuned once and sounds as it was
+ * played; written as its pitch, a tuning would be laid over a tuning. Under By ear any chord may have been
+ * the one that sounded.
+ */
+function keyAt(pitch: number, tuning: KeyTuning | undefined): number {
+  if (!tuning || tuning.tuning === 'equal') return pitch
+  const chords = tuning.tuning === 'by-ear' ? Array.from({ length: 12 }, (_, chordRoot) => ({ ...tuning, chordRoot })) : [tuning]
+  const near = Math.round(pitch)
+  // No tuning puts a key further from its place than this.
+  for (const key of [near, near - 1, near + 1, near - 2, near + 2]) {
+    if (key >= 0 && key <= 127 && chords.some((context) => Math.abs(tuneKey(key, context) - pitch) < SAME_PITCH)) return key
+  }
+  return pitch
+}
+
+/**
+ * The notes of a kept section as its take keeps them, played in `tuning`; undefined where none was struck, or
+ * more than a sound is made of.
+ */
+export function takeNotes(notes: readonly KeptNote[], tuning?: KeyTuning): readonly TakeNote[] | undefined {
   if (notes.length === 0 || notes.length > MADE_SOUND_MAX_NOTES) return undefined
   return notes.map(({ pitch, startSec, durationSec, gain, fingers }) => ({
-    note: near(pitch),
+    note: near(keyAt(pitch, tuning)),
     atSec: at(startSec),
     durSec: Math.max(0.001, at(durationSec)),
     gain: near(Math.min(1, Math.max(0, gain))),

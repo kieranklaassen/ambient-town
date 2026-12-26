@@ -2924,6 +2924,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     pickBrush,
     // Notes a sung line played were struck a moment after they were sung: they land where they were sung.
     earlierSec: (from) => singEarlier.current(from),
+    keysTuning: () => noteRouter.tuning(),
   })
   // The voice's knobs are set up further down, with the maps: what Sing hears reaches them through a ref.
   const voiceSend = useRef<(source: VoiceSource, value: number) => void>(() => {})

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
+import type { KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import { sameFingers } from '@/audio/finger-notes'
 import type { KeepBuffer, KeepGhost, KeptNote, KeptPhrase } from '@/audio/keep-buffer'
@@ -457,6 +458,8 @@ interface UseKeepOptions {
    * Left out, a section lands where it sounded.
    */
   earlierSec?: (from: KeepChannel) => number
+  /** What the keys are tuned against now: a take's notes are written as the keys that were struck. Left out, Equal. */
+  keysTuning?: () => KeyTuning
 }
 
 /**
@@ -691,7 +694,7 @@ export function useKeep(options: UseKeepOptions) {
           takeIds.current.delete(sampleId)
           throw failure
         })
-        const played = takeNotes(phrase.notes)
+        const played = takeNotes(phrase.notes, optionsRef.current.keysTuning?.())
         const swapped = left()
         if (swapped) {
           // No take is made for the session that left either.
