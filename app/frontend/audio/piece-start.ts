@@ -60,6 +60,7 @@ import {
   takenDeviceIds,
   type ReverbValues,
 } from './arrangement-score'
+import { deskSumsAhead } from './desk-strip'
 import { reverbOf } from './live-controls'
 import { withCurrentSettings } from './device-versions'
 import { withPanOfToday } from './one-channel'
@@ -373,7 +374,7 @@ export function startDeviceOf(score: Score): ScoreDevice | null {
 /**
  * The edits that leave the master with its plate on these knobs: turned
  * where the piece has one (and switched on), put first in the chain where it
- * has none. Nothing for a plate that stands so already, and nothing where
+ * has none (behind the sum of a desk). Nothing for a plate that stands so already, and nothing where
  * another device has the plate's id: a plate under any other id would not be
  * the master's own, and the next start would add one more.
  */
@@ -381,7 +382,7 @@ function plateOps(score: Score, knobs: ReverbValues): Operation[] {
   const plate = masterReverbOf(score)
   if (!plate) {
     if (masterReverbIdHeld(score)) return []
-    return [{ type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, knobs), index: 0 }]
+    return [{ type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, knobs), index: deskSumsAhead(score) }]
   }
   const ops: Operation[] = []
   const stands = reverbOf(score)
@@ -472,8 +473,8 @@ export function startOps(score: Score, start: PieceStart, options: StartOpsOptio
     const space = startSpace(start.space)
     const knobs = { ...PLATE_DEFAULTS, ...(space ? spaceParams(space, start.size) : {}) }
     const plated = plateOps(score, knobs)
-    // A plate put back is first in the chain.
-    if (plated.some((op) => op.type === 'device.add')) chain.unshift(MASTER_REVERB_DEVICE)
+    // A plate put back is first in the chain, behind the sum of a desk the mix is on.
+    if (plated.some((op) => op.type === 'device.add')) chain.splice(deskSumsAhead(score), 0, MASTER_REVERB_DEVICE)
     ops.push(...plated)
   }
 

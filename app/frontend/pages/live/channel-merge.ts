@@ -61,6 +61,7 @@ import {
   soundMeta,
   takenDeviceIds,
 } from '@/audio/arrangement-score'
+import { deskStripIndex, isLaidDesk } from '@/audio/desk-strip'
 
 /** Which of the two chains of effects a merge keeps: the one of the channel that stays, or of the one merged into it. */
 export type KeptChain = 'into' | 'from'
@@ -90,16 +91,21 @@ function audioTrack(score: Score, sampleId: number): ScoreAudioTrack | null {
   return track?.kind === 'audio' ? track : null
 }
 
-/** The effects on a sound's own track, in signal order: everything but its level trim. */
+/** The effects on a sound's own track, in signal order: everything but its level trim and the strip of a desk. */
 function trackEffects(score: Score, sampleId: number): readonly ScoreDevice[] {
   const trim = brushTrimId(sampleId)
-  return audioTrack(score, sampleId)?.strip.inserts.filter((device) => device.id !== trim) ?? []
+  return audioTrack(score, sampleId)?.strip.inserts.filter((device) => device.id !== trim && !isLaidDesk(device)) ?? []
 }
 
-/** The effects of the channel a sound plays through, in signal order: its bus's, or its own track's. */
+/**
+ * The effects of the channel a sound plays through, in signal order: its
+ * bus's, or its own track's. The strip of the desk the mix is on is none of
+ * them: every channel has one, so it is no chain to keep or to give up, and
+ * whoever merges or splits the channel gives it its own (`followDeskOps`).
+ */
 export function channelEffects(score: Score, sampleId: number): readonly ScoreDevice[] {
   const group = channelGroupOf(score, sampleId)
-  return group ? group.strip.inserts : trackEffects(score, channelOf(score, sampleId))
+  return group ? group.strip.inserts.filter((device) => !isLaidDesk(device)) : trackEffects(score, channelOf(score, sampleId))
 }
 
 /**
@@ -278,7 +284,11 @@ export function mergeOps(score: Score, from: number, into: number, keep: KeptCha
     if (keep === 'from') {
       for (const device of stayingEffects) ops.push({ type: 'device.remove', id: device.id })
       const moved = movedChain(score, goingEffects, taken)
-      for (const device of moved.devices) ops.push({ type: 'device.add', owner: bus, device })
+      // A bus that ends in the strip of a desk has the chain in front of it.
+      const strips = deskStripIndex(score, bus) === undefined ? 0 : 1
+      moved.devices.forEach((device, index) =>
+        ops.push({ type: 'device.add', owner: bus, device, ...(strips > 0 ? { index } : {}) }),
+      )
       after.push(...moved.after)
     }
   } else {
@@ -346,7 +356,7 @@ export function splitOps(score: Score, sampleId: number): ChannelSplit | null {
   }
   if (dissolve) {
     const taken = takenDeviceIds(score)
-    const moved = movedChain(score, bus.strip.inserts, taken)
+    const moved = movedChain(score, channelEffects(score, channel), taken)
     ops.push(...stripOps(own.id, own.strip, withoutBus(own.strip, bus.strip)))
     for (const device of moved.devices) ops.push({ type: 'device.add', owner: own.id, device })
     ops.push(...moved.after)

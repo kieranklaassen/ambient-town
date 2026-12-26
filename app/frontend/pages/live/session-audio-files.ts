@@ -28,6 +28,7 @@
 import {
   PERFORM_META_KEY,
   decodeWav,
+  deskDeviceId,
   planarFromAudioBuffer,
   readWavInfo,
   type PlanarAudio,
@@ -473,6 +474,9 @@ function soundsAsTakes(score: unknown, takes: ReadonlyMap<number, number>): unkn
     names.set(brushLaneId(from), brushLaneId(to))
     // The bus of a merged channel is named after the sound whose channel it is (`channel-merge.ts`).
     names.set(channelGroupName(from), channelGroupName(to))
+    // The strip a desk has on either goes by the name of the channel it is on (`audio/desks.ts`).
+    names.set(deskDeviceId(brushTrackName(from)), deskDeviceId(brushTrackName(to)))
+    names.set(deskDeviceId(channelGroupName(from)), deskDeviceId(channelGroupName(to)))
   }
   const renamed = (value: unknown, key?: string): unknown => {
     if (typeof value === 'string') {

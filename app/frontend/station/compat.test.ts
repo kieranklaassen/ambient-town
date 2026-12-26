@@ -13,6 +13,7 @@ import { addVisual, emptyVisualSet } from '@kieranklaassen/live-mix/visuals'
 
 import { BEATS_META, INSTRUMENT_META, instrumentOf } from '@/audio/arrangement-score'
 import { DEFAULT_CHORDS } from '@/audio/chords'
+import { desksHere } from '@/audio/desks'
 import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { drawStart, hostedStart } from '@/audio/piece-start'
@@ -94,6 +95,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       beats: ['(clip id)'],
       chords: ['colours', 'degrees', 'drift', 'feel', 'length', 'octave', 'rhythm'],
       depth: ['amount'],
+      desk: ['last'],
       deviceVersions: ['compressor', 'filter'],
       instrument: ['edits', 'id', 'name'],
       key: ['root', 'scale'],
@@ -182,6 +184,10 @@ function fullPiece(): Score {
   arrangement.setMarkers([{ id: 'marker', sec: 2, name: 'Verse' }], 'Marker')
   arrangement.setPerform({ ...emptyPerformSet(), cues: [{ id: 'cue', name: 'Hit', sample: '7' }] }, 'Cues')
   arrangement.setVibe({ id: 'tape', amount: 0.4 })
+  // On a second desk, so that the piece has the one before it to be held against.
+  const [first, second] = desksHere()
+  arrangement.setDesk(first)
+  arrangement.setDesk(second)
   // One visual, linked to a stroke: the entry with every word it has.
   arrangement.setVisuals(addVisual(emptyVisualSet(), 'dot-globe', { stroke: 'every' }).set, 'Add visual')
   // The keys play a made instrument, and the piece keeps an edit of its own for one of its sounds, with every word an edit has.

@@ -20,6 +20,7 @@
 import {
   PERFORM_META_KEY,
   decodeWav,
+  deskDeviceId,
   parseScore,
   sameJson,
   wavBlob,
@@ -631,6 +632,9 @@ export function renumberSounds(score: unknown, ids: ReadonlyMap<number, number>)
     names.set(brushLaneId(from), brushLaneId(to))
     // The bus of a merged channel is named after the sound whose channel it is (`channel-merge.ts`).
     names.set(channelGroupName(from), channelGroupName(to))
+    // The strip a desk has on either goes by the name of the channel it is on (`audio/desks.ts`).
+    names.set(deskDeviceId(brushTrackName(from)), deskDeviceId(brushTrackName(to)))
+    names.set(deskDeviceId(channelGroupName(from)), deskDeviceId(channelGroupName(to)))
     if (isMadeSampleId(from)) names.set(madeSoundUrl(from), madeSoundUrl(to))
     if (isTakeSampleId(from)) names.set(takeUrl(from), takeUrl(to))
   }

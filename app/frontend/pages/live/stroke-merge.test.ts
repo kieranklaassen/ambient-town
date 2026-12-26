@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { validateScore, type Score, type ScoreAudioTrack, type ScoreDevice } from '@kieranklaassen/live-mix'
 
+import { isLaidDesk } from '@/audio/desk-strip'
+import { desksHere } from '@/audio/desks'
 import { Arrangement } from './arrangement'
 import { strokePlace } from './paint-depth'
 import { automationDb, regionToClip } from './regions-to-clips'
@@ -314,6 +316,13 @@ describe('strokes of two sounds', () => {
     const bypassed = arrangement()
     effect(bypassed, 'brush-7', { id: 'fx', deviceId: 'lowpass', bypass: true })
     expect(made(bypassed).place).toBe('kept')
+  })
+
+  it('takes the strip of the desk the mix is on for no effect: it is not in the audio, and the merged stroke has its own', () => {
+    const field = arrangement()
+    field.setDesk(desksHere()[0])
+    expect(track(field.score, RAIN).strip.inserts.filter(isLaidDesk)).toHaveLength(1)
+    expect(made(field)).toMatchObject({ place: 'kept', channel: 'printed', tail: false })
   })
 
   it('pans one channel and two by different laws, so prints a place off the middle that has both', () => {

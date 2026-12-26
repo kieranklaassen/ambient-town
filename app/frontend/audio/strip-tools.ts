@@ -36,6 +36,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, freshDeviceId, soundStripOwner } from './arrangement-score'
+import { deskStripIndex } from './desk-strip'
 import { isBassSound } from './factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from './live-engine'
 
@@ -288,6 +289,7 @@ export async function setStripTools(
     const inserts = scoreInserts(live.arbiter.score, owner)
     // The chain as it will stand after the edits before this one.
     const chain = inserts.map((device) => device.deviceId)
+    const endsInDesk = deskStripIndex(live.arbiter.score, owner) !== undefined
     const ops: Operation[] = []
     const labels: string[] = []
     // The tools this call adds, each under the id the arrangement will know it by.
@@ -302,7 +304,9 @@ export async function setStripTools(
         continue
       }
       const later = laterTools(channel, tool)
-      const before = chain.findIndex((deviceId) => later.includes(deviceId))
+      const behind = chain.findIndex((deviceId) => later.includes(deviceId))
+      // In front of the strip of a desk the mix is on, which ends the channel's chain.
+      const before = behind >= 0 || !endsInDesk ? behind : chain.length - 1
       chain.splice(before >= 0 ? before : chain.length, 0, tool.deviceId)
       const id = freshDeviceId(live.arbiter.score, tool.deviceId)
       added.push({ id, tool })
