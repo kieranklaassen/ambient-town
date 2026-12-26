@@ -1063,6 +1063,8 @@ export class LiveEngine {
         // The renderer takes a change up in the turn after it is told of it.
         await Promise.resolve()
         await follows[0]?.whenIdle()
+        // The rest of what a render brings that touches the master's chain, while nothing of it is heard.
+        live?.putMasterInOrder()
       })
       const renderer = loadScore(engine, shown ?? played, {
         instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
@@ -1156,14 +1158,20 @@ export class LiveEngine {
     }
   }
 
+  /** What a render leaves to do on the master. */
+  private putMasterInOrder(): void {
+    // A plate, or the sum of a desk, that came or went leaves the stages out of place.
+    this.placeStages()
+    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
+    this.writeSpace(this.spaceOnGraph)
+  }
+
   private async announceRender(): Promise<void> {
     await this.whenRendered()
     // Closed while the graph caught up: there is nothing left to tell of.
     if (this.renderer.isDisposed) return
-    // Ahead of whoever taps the master's chain below: a plate that came or went leaves the stages out of place.
-    this.placeStages()
-    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
-    this.writeSpace(this.spaceOnGraph)
+    // Ahead of whoever taps the master's chain below.
+    this.putMasterInOrder()
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
