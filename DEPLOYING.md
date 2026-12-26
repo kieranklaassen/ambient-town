@@ -2,7 +2,7 @@
 
 The production image runs Rails behind Thruster in one container, with Solid
 Queue inside Puma. The Vite bundle is built into the image. The SQLite
-databases and the uploaded samples live on one Docker volume. Kamal 2.12 routes
+databases and the uploaded samples live on one Docker volume. Kamal 2.13 routes
 traffic only after Rails answers `/up`, and kamal-proxy gets the Let's Encrypt
 certificate, so the app can share a server with other Kamal apps.
 
@@ -121,6 +121,13 @@ set +a
 
 bin/kamal deploy
 ```
+
+Kamal 2.13 needs kamal-proxy v0.10.5 or newer. On a server whose proxy is
+older, `bin/kamal deploy` stops and says the proxy is too old. Run
+`bin/kamal proxy reboot` once, then deploy again. The reboot restarts the proxy
+every app on that server shares, so each of them is out of reach for a moment.
+This is from Kamal's release notes and its code; it has not been run on the
+server.
 
 After deployment, check that Rails booted and that a visitor gets nothing the
 server keeps:
