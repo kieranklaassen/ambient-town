@@ -5,12 +5,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { DESK_PLACE, allDevices, type Device, type DeviceDescriptor, type DeviceRegistry, type Score } from '@kieranklaassen/live-mix'
-import { asAudioContext, createMockContext, type MockAudioContext, type MockGainNode } from '@kieranklaassen/live-mix/testing'
+import { asAudioContext, createMockContext, type MockAudioContext, type MockAudioNode, type MockGainNode } from '@kieranklaassen/live-mix/testing'
 
 import { Arrangement } from '@/pages/live/arrangement'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
-import { DESK_RIDE, DIP_CLOSE_SEC, DIP_OPEN_SEC, DeskChanges, SEAM_CROSS_SEC, changesDesk } from './desk-seam'
+import { DeskChanges, GATE_SEC, SEAM_CROSS_SEC, changesDesk } from './desk-seam'
 import { isLaidDesk } from './desk-strip'
 import { desksHere, mixDeskOf } from './desks'
 import { brushTrackName } from './live-engine'
@@ -63,33 +63,28 @@ describe('what counts as a change of desks', () => {
   })
 })
 
-/** An engine as far as a change of desks goes: its master's way out, and one strip of its mix. */
+/** An engine as far as a change of desks goes: its master's fader and its way out. */
 function rig() {
   const mock = createMockContext()
   ;(mock as { state: string }).state = 'running'
   const context = asAudioContext(mock)
   const speakers = mock.createGain()
+  const fader = mock.createGain()
   const routes: unknown[] = []
-  const rides: [value: number, at: number | undefined][] = []
   const changes = new DeskChanges(context, {
-    master: {
-      destinationNode: speakers as unknown as AudioNode,
-      connectTo: (destination) => void routes.push(destination),
-    },
-    strips: () => [
-      {
-        setRide: (value, options) => {
-          expect(options?.layer).toBe(DESK_RIDE)
-          rides.push([value, options?.at])
-        },
-      },
-    ],
+    gain: fader.gain as unknown as AudioParam,
+    targetLevel: 0.8,
+    destinationNode: speakers as unknown as AudioNode,
+    connectTo: (destination) => void routes.push(destination),
   })
-  return { mock, context, changes, speakers, routes, rides }
+  /** The switch both gates hang on, once there is one: when it was thrown, and to what. */
+  const thrown = () => {
+    const [source] = mock.sources
+    const [gate] = source ? ([...source.outputs] as MockGainNode[]) : []
+    return gate?.gain.events.filter((event) => event.method === 'setValueAtTime').map((event) => event.args) ?? []
+  }
+  return { mock, context, changes, speakers, fader, routes, thrown }
 }
-
-/** How far ahead of the page's clock a move of a gain begins, at the least the audio thread's own lead. */
-const LEAD_SEC = 0.012
 
 const settled = async (turns = 20) => {
   for (let turn = 0; turn < turns; turn++) await new Promise((resolve) => setTimeout(resolve, 1))
@@ -109,7 +104,7 @@ describe('the way out', () => {
   })
 
   it('closes, lets the renderer have the piece, and opens once the graph stands', async () => {
-    const { mock, changes, routes, rides } = rig()
+    const { mock, changes, routes, thrown, fader } = rig()
     const it_ = town()
     let stand = () => {}
     const shown = changes.follow(it_.document, () => new Promise<void>((resolve) => (stand = resolve)))
@@ -121,26 +116,38 @@ describe('the way out', () => {
     // The page has the desk at once; the graph has not been told yet.
     expect(shown.score).toBe(before)
     await settled()
-    const dip = routes[0] as MockGainNode
     expect(told).toBe(0)
-    // Nothing goes on into the master either, where the plate would ring with the cut.
-    expect(rides).toEqual([[0, 2 + LEAD_SEC]])
+    expect(thrown()).toEqual([[1, 2]])
+    // One signal moves both: what is under the way out, and the fader the channels come together in, where the plate behind it would ring with the cut.
+    const [source] = mock.sources
+    expect(source.loop).toBe(true)
+    expect([...source.buffer!.getChannelData(0)].every((value) => value === -1)).toBe(true)
+    const [slope] = mock.filters
+    expect(slope.type).toBe('lowpass')
+    const into = (node: MockAudioNode) => node.connectCalls.calls.map(([to]) => to)
+    const driven = into(slope)
+    expect(driven).toContain((routes[0] as MockGainNode).gain)
+    const level = driven.find((node) => node !== (routes[0] as MockGainNode).gain) as MockGainNode
+    expect(level.gain.value).toBe(0.8)
+    expect(into(level)).toEqual([fader.gain])
     // What is done meanwhile goes with it, in one telling.
     it_.setDeskValue('amount', 1.5)
-    mock.currentTime = 2 + LEAD_SEC + DIP_CLOSE_SEC + 0.001
+    mock.currentTime = 2 + GATE_SEC + 0.001
     await settled()
     expect(told).toBe(1)
     expect(shown.score).toBe(it_.document.score)
-    expect(dip.gain.events.map((event) => event.args.slice(0, 2))).toContainEqual([0, 2 + LEAD_SEC + DIP_CLOSE_SEC])
-    const closed = dip.gain.events.length
     await settled()
-    expect(dip.gain.events.length).toBe(closed)
+    expect(thrown()).toEqual([[1, 2]])
     mock.currentTime = 3
     stand()
+    await settled()
+    // The audio thread has to have the graph as it is now before anything is heard of it.
+    expect(thrown()).toHaveLength(1)
+    mock.currentTime = 3.02
     await changes.whenChanged()
-    const last = dip.gain.events[dip.gain.events.length - 1]
-    expect([last.method, ...last.args]).toEqual(['linearRampToValueAtTime', 1, 3 + LEAD_SEC + DIP_OPEN_SEC])
-    expect(rides).toEqual([[0, 2 + LEAD_SEC], [1, 3 + LEAD_SEC]])
+    expect(thrown()).toEqual([[1, 2], [0, 3.02]])
+    // The next change goes through the same two.
+    expect(routes).toHaveLength(1)
   })
 
   it('tells of another piece that was opened meanwhile as one', async () => {
@@ -187,13 +194,12 @@ describe('the way out', () => {
   })
 
   it('opens again after a render that failed', async () => {
-    const { changes, routes, mock } = rig()
+    const { changes, thrown } = rig()
     const it_ = town()
     changes.follow(it_.document, () => Promise.reject(new Error('no such device'))).onChange(() => {})
     it_.setDesk(FIRST)
     await changes.whenChanged().catch(() => {})
-    const dip = routes[0] as MockGainNode
-    expect(dip.gain.events[dip.gain.events.length - 1].args).toEqual([1, mock.currentTime + LEAD_SEC + DIP_OPEN_SEC])
+    expect(thrown().map(([value]) => value)).toEqual([1, 0])
   })
 })
 
@@ -250,8 +256,8 @@ describe('a strip that is new', () => {
     run()
     await settled()
     expect(wet.gain.events.map((event) => event.args)).toEqual([
-      [0, 5 + LEAD_SEC],
-      [1, 5 + LEAD_SEC + SEAM_CROSS_SEC],
+      [0, expect.closeTo(5.06)],
+      [1, expect.closeTo(5.06 + SEAM_CROSS_SEC)],
     ])
     strip.dispose()
     expect(made[0].disposed).toBe(true)
@@ -259,7 +265,7 @@ describe('a strip that is new', () => {
   })
 
   it('is made and runs before the gates close, and the graph takes it as it is asked for then', async () => {
-    const { mock, context, changes, rides } = rig()
+    const { mock, context, changes, thrown } = rig()
     const { made, registry, make } = strips(mock, context)
     changes.register(registry)
     const it_ = town()
@@ -274,7 +280,7 @@ describe('a strip that is new', () => {
     it_.setDesk(FIRST)
     await settled()
     // One at a time, and nothing is closed while they start.
-    expect([made.length, rides.length]).toEqual([1, 0])
+    expect([made.length, thrown().length]).toEqual([1, 0])
     it_.setDeskValue('amount', 1.75)
     for (let turn = 0; turn < 4; turn++) {
       made[made.length - 1].run()
@@ -318,7 +324,7 @@ describe('a strip that is new', () => {
     expect((plain as unknown as { node: unknown }).node).toBeDefined()
     expect(mock.gains.length).toBe(gains)
     const render = { startRendering: () => {} } as unknown as BaseAudioContext
-    expect(DeskChanges.of(render, { master: { destinationNode: null as never, connectTo: () => {} }, strips: () => [] })).toBeNull()
+    expect(DeskChanges.of(render, { gain: null as never, targetLevel: 1, destinationNode: null as never, connectTo: () => {} })).toBeNull()
   })
 })
 

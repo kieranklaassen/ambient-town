@@ -1016,13 +1016,7 @@ export class LiveEngine {
     if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
     // A change of desks is not heard as one: the mix dips for it, and a strip that comes by itself crosses over from the sound as it was (`desk-seam.ts`).
-    const desks = DeskChanges.of(context, {
-      master: engine.master,
-      strips: () =>
-        [engine.tracks, engine.stretchTracks, engine.instruments, engine.liveInputs, engine.groups].flatMap((hosts) =>
-          hosts.map((host) => host.strip),
-        ),
-    })
+    const desks = DeskChanges.of(context, engine.master)
     desks?.register(engine.devices)
     // Whatever plug-in the arrangement names and nothing above brought: a
     // stand-in, so the arrangement plays and keeps the plug-in's settings.

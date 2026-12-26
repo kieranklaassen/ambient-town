@@ -12,11 +12,10 @@
 //
 //   made first    the new strips are made and started while the old desk
 //                 plays on. Nothing is heard of it.
-//   two gates     then close over a few milliseconds: a ride of its own on
-//                 every strip of the mix, so that nothing goes on into the
-//                 master, and the way out behind it. The first is for what
-//                 rings: an effect that is cut off in the middle of a sound
-//                 rings with the cut, and is heard to when the way out opens.
+//   two gates     then close over a few milliseconds: the way into the master
+//                 and the way out behind it. The first is for what rings: a
+//                 plate that is cut off in the middle of a sound rings with
+//                 the cut, and is heard to when the way out opens.
 //   the graph     is told of the piece, and takes the strips that wait. Both
 //                 gates open once it stands.
 //
@@ -36,7 +35,6 @@ import {
   allDevices,
   findStripHost,
   MASTER_OWNER,
-  type ChannelStrip,
   type Device,
   type DeviceDescriptor,
   type DeviceRegistry,
@@ -49,16 +47,19 @@ import { isLaidDesk } from './desk-strip'
 import { handing } from './master-stages'
 
 /** How long the two gates take to close before the graph is changed, and to open after. */
-export const DIP_CLOSE_SEC = 0.016
-export const DIP_OPEN_SEC = 0.02
-/** The ride a change of desks has on every strip, apart from any other's. */
-export const DESK_RIDE = 'desk'
+export const GATE_SEC = 0.02
+/** How long the audio thread has to take in the graph as it was changed, before anything is heard of it: it does so between two blocks, and not always the next two. */
+const TAKEN_IN_SEC = 0.014
+/** The gates move at the pace of a filter that settles without swinging over: this fast, it is within 0.0002 of its end after `GATE_SEC`. */
+const GATE_HZ = 90
+/** When a crossover starts, from the page's clock: it runs behind the audio thread, further where the machine is short of time. */
+const CROSS_LEAD_SEC = 0.06
 /** How long a strip that came by itself takes to cross over from the sound as it is, once it runs. */
 export const SEAM_CROSS_SEC = 0.03
 /** A strip whose module never says that it runs is heard after this long all the same. */
 const READY_WITHIN_MS = 1500
-/** The way out is not waited for longer than this: a context that stands still never closes it. */
-const CLOSE_WITHIN_MS = 120
+/** The clock is waited for as long as it moves: one that has stood still for this long never gets there. */
+const STILL_FOR_MS = 120
 
 type Timers = Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>
 
@@ -84,16 +85,6 @@ function whenRunning(device: Started, timers: Timers): Promise<void> {
     port.addEventListener('message', heard as EventListener)
     port.start?.()
   })
-}
-
-/**
- * When a move of a gain can start: the page reads the clock behind the audio
- * thread by a buffer or two, and a move that begins in what is made already
- * begins with a step.
- */
-function soon(context: BaseAudioContext): number {
-  const { baseLatency = 0 } = context as Partial<AudioContext>
-  return context.currentTime + Math.min(0.05, Math.max(0.012, 2 * baseLatency))
 }
 
 /** Which strip of a mix a device of a desk is: the sum, a group or a channel, by its number. */
@@ -151,7 +142,7 @@ function seamed<D extends Device>(device: D, context: BaseAudioContext, timers: 
   let disposed = false
   void whenRunning(device, timers).then(() => {
     if (disposed) return
-    const now = soon(context)
+    const now = context.currentTime + CROSS_LEAD_SEC
     wet.gain.setValueAtTime(0, now)
     wet.gain.linearRampToValueAtTime(1, now + SEAM_CROSS_SEC)
     past.gain.setValueAtTime(1, now)
@@ -160,7 +151,7 @@ function seamed<D extends Device>(device: D, context: BaseAudioContext, timers: 
       if (disposed) return
       into.disconnect(past)
       past.disconnect()
-    }, SEAM_CROSS_SEC * 1000 + 100)
+    }, (CROSS_LEAD_SEC + SEAM_CROSS_SEC) * 1000 + 100)
   })
 
   const own = {
@@ -223,20 +214,72 @@ export function changesDesk(before: Score, after: Score): boolean {
   return false
 }
 
-/** What the way out is put into: the engine's master. */
-interface WayOut {
+/** What a change of desks needs of an engine: its master, the fader its channels come together in and the way out. */
+export interface ChangingMaster {
+  /** The first node of the master, ahead of everything on it. */
+  readonly gain: AudioParam
+  /** Where that fader is set to. */
+  readonly targetLevel: number
   readonly destinationNode: AudioNode
   connectTo(destination: AudioNode): void
 }
 
-/** A strip of the mix as far as the gate on it goes. */
-export type RiddenStrip = Pick<ChannelStrip, 'setRide'>
+/**
+ * The two gates of a change, moved as one. What moves them is a signal, not a
+ * ramp on the clock: the page reads the clock behind the audio thread, and on
+ * a machine that is short of time so far behind that a ramp is over before
+ * the audio thread hears of it, which is a step and a click. Here a switch is
+ * thrown whenever it is, and a filter behind it makes the step into a slope.
+ */
+class Gates {
+  private readonly source: AudioBufferSourceNode
+  private readonly thrown: GainNode
+  private readonly slope: BiquadFilterNode
+  /** As much as the master's fader is up: taken from it, nothing goes in. */
+  private readonly fader: GainNode
+  private readonly out: GainNode
 
-/** What a change of desks needs of an engine. */
-export interface ChangingMix {
-  readonly master: WayOut
-  /** Every strip the engine has now. */
-  strips(): Iterable<RiddenStrip>
+  constructor(
+    private readonly context: BaseAudioContext,
+    private readonly master: ChangingMaster,
+  ) {
+    const buffer = context.createBuffer(1, 128, context.sampleRate)
+    buffer.getChannelData(0).fill(-1)
+    this.source = context.createBufferSource()
+    this.source.buffer = buffer
+    this.source.loop = true
+    this.thrown = context.createGain()
+    this.thrown.gain.value = 0
+    this.slope = context.createBiquadFilter()
+    this.slope.type = 'lowpass'
+    this.slope.frequency.value = GATE_HZ
+    // In dB, and critically damped: it comes to its end and does not swing over.
+    this.slope.Q.value = 20 * Math.log10(0.5)
+    this.fader = context.createGain()
+    this.out = context.createGain()
+    this.source.connect(this.thrown)
+    this.thrown.connect(this.slope)
+    this.slope.connect(this.fader)
+    this.fader.connect(master.gain)
+    this.slope.connect(this.out.gain)
+    this.source.start()
+    this.out.connect(master.destinationNode)
+    master.connectTo(this.out)
+  }
+
+  close(): void {
+    this.fader.gain.value = this.master.targetLevel
+    this.thrown.gain.setValueAtTime(1, this.context.currentTime)
+  }
+
+  open(): void {
+    this.thrown.gain.setValueAtTime(0, this.context.currentTime)
+  }
+
+  dispose(): void {
+    this.source.stop()
+    for (const node of [this.source, this.thrown, this.slope, this.fader, this.out]) node.disconnect()
+  }
 }
 
 /**
@@ -248,30 +291,20 @@ export class DeskChanges {
   private readonly waiting = new Waiting()
   /** How each desk's device is made, with no seam round it. */
   private readonly make = new Map<string, DeviceDescriptor['create']>()
-  /** The gain the way out closes by: made at the first change, so an engine whose mix stays where it is has none. */
-  private dip: GainNode | null = null
+  /** Made at the first change, so an engine whose mix stays where it is has none. */
+  private gates: Gates | null = null
   private changing: Promise<void> | null = null
   private disposed = false
 
   constructor(
     private readonly context: AudioContext,
-    private readonly mix: ChangingMix,
+    private readonly master: ChangingMaster,
     private readonly timers: Timers = globalThis,
   ) {}
 
   /** None for a render: what it renders does not change under it. */
-  static of(context: BaseAudioContext, mix: ChangingMix): DeskChanges | null {
-    return isRender(context) ? null : new DeskChanges(context as AudioContext, mix)
-  }
-
-  private wayOut(): AudioParam {
-    if (!this.dip) {
-      const to = this.mix.master.destinationNode
-      this.dip = this.context.createGain()
-      this.dip.connect(to)
-      this.mix.master.connectTo(this.dip)
-    }
-    return this.dip.gain
+  static of(context: BaseAudioContext, master: ChangingMaster): DeskChanges | null {
+    return isRender(context) ? null : new DeskChanges(context as AudioContext, master)
   }
 
   /** Has the desks' strips made with a seam on this engine's context. A render makes them from the same registry, as they are. */
@@ -319,21 +352,15 @@ export class DeskChanges {
   private async change(before: Score, piece: () => Score, pass: () => void, rendered: () => Promise<void>): Promise<void> {
     try {
       await this.makeReady(before, piece)
-      const gain = this.wayOut()
-      const from = soon(this.context)
-      gain.cancelScheduledValues(from)
-      gain.setValueAtTime(1, from)
-      gain.linearRampToValueAtTime(0, from + DIP_CLOSE_SEC)
-      for (const strip of this.mix.strips()) strip.setRide(0, { layer: DESK_RIDE, at: from, timeConstant: DIP_CLOSE_SEC / 8 })
-      await this.until(from + DIP_CLOSE_SEC)
+      const gates = (this.gates ??= new Gates(this.context, this.master))
+      gates.close()
+      await this.until(this.context.currentTime + GATE_SEC)
       try {
         pass()
         await rendered()
       } finally {
-        const at = soon(this.context)
-        gain.setValueAtTime(0, at)
-        gain.linearRampToValueAtTime(1, at + DIP_OPEN_SEC)
-        for (const strip of this.mix.strips()) strip.setRide(1, { layer: DESK_RIDE, at, timeConstant: DIP_OPEN_SEC / 4 })
+        await this.until(this.context.currentTime + TAKEN_IN_SEC)
+        if (!this.disposed) gates.open()
       }
     } finally {
       this.waiting.clear()
@@ -368,18 +395,23 @@ export class DeskChanges {
     }
   }
 
-  /** Waits for the context's clock, and no longer than `CLOSE_WITHIN_MS`. */
+  /** Waits for the context's clock, unless it stands still. A machine that is short of time has a slow one. */
   private async until(time: number): Promise<void> {
-    const started = Date.now()
-    while (this.context.currentTime <= time && Date.now() - started < CLOSE_WITHIN_MS && !this.disposed) {
+    let moved = Date.now()
+    let last = this.context.currentTime
+    while (last < time && Date.now() - moved < STILL_FOR_MS && !this.disposed) {
       await new Promise<void>((resolve) => void this.timers.setTimeout(resolve, 3))
+      const now = this.context.currentTime
+      if (now > last) moved = Date.now()
+      last = now
     }
   }
 
   dispose(): void {
     this.disposed = true
     this.waiting.clear()
-    this.dip?.disconnect()
+    this.gates?.dispose()
+    this.gates = null
   }
 }
 
