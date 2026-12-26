@@ -1999,7 +1999,12 @@ describe('PresetBrowser and ChainBrowser', () => {
   })
 
   it('marks a chain with every channel it is on, whichever one Onto shows', () => {
-    const [first, second, third] = CHAINS
+    // Three the list draws as it opens. It draws its first rows alone, and onto a sound the tapes and the textures
+    // lead: how far down the bank's own first chains are goes by how many chains stand in front of them.
+    chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound')
+    const drawn = screen.getAllByTestId('chain-row').map((item) => item.dataset.patchId!)
+    const [first, second, third] = drawn.map((id) => CHAINS.find((chain) => chain.id === id)!)
+    cleanup()
     chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound', {
       instrument: first.id,
       master: first.id,
