@@ -18,7 +18,8 @@ import {
 import type { LiveEngine } from '@/audio/live-engine'
 import { soundKindLabel } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
-import { effectsText, listed, soundsOf, soundsText, strokesText, type MixChannel } from './mixer'
+import { listed } from './listed'
+import { effectsText, ownEffects, soundsOf, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
 
 /** The browser's Samples list, as the Sound place points to it while no sound is in hand. */
@@ -72,7 +73,7 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
   const names = [channel.name, ...merged.map((sound) => sound.name)]
   const hue = `var(--lm-brush-${channel.colour})`
   // The first insert of a sound's own track is the strokes' level trim, not an effect.
-  const effects = s.inserts.length - channel.pinned
+  const effects = ownEffects(live, s.inserts, channel.pinned).length
   const peaks = live.sample(channel.sampleId)?.peaks ?? null
   return (
     <Card

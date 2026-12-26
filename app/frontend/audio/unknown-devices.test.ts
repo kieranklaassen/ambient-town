@@ -4,6 +4,7 @@ import { DeviceRegistry, ScoreDocument, hasPreset, validateScore, type DeviceDes
 import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
 import { BUILT_IN_INSTRUMENT, INPUT_TRACK, SYNTH_TRACK, createArrangementScore, instrumentOf, repairOps, soundOps } from './arrangement-score'
+import { SINE_DESCRIPTOR } from './instrument'
 import {
   isUnknownDevice,
   isUnknownPreset,
@@ -177,7 +178,8 @@ describe('standing in for what a piece names that this build lacks', () => {
 
   it('keeps a preset the sine core is named with, though the core itself is never stood in for', () => {
     const devices = registry()
-    devices.register(known(BUILT_IN_INSTRUMENT, 'Sine', { category: 'instrument', presets: {} }))
+    // The knobs of the real one, since a new piece says where its Gain stands.
+    devices.register(known(BUILT_IN_INSTRUMENT, 'Sine', { category: 'instrument', presets: {}, params: SINE_DESCRIPTOR.params }))
     const document = new ScoreDocument(createArrangementScore())
     const sine = instrumentOf(document.score)!
     document.apply({ type: 'device.replace', id: sine.id, device: { ...sine, preset: 'Of a later build' } })

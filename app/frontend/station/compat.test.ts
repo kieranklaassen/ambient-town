@@ -11,10 +11,12 @@ import {
 import { WAYS } from '@kieranklaassen/live-mix/dsp'
 import { addVisual, emptyVisualSet } from '@kieranklaassen/live-mix/visuals'
 
-import { BEATS_META, INSTRUMENT_META, instrumentOf } from '@/audio/arrangement-score'
+import { BEATS_META, INSTRUMENT_META, TUNINGS_META, instrumentOf } from '@/audio/arrangement-score'
 import { DEFAULT_CHORDS } from '@/audio/chords'
+import { desksHere } from '@/audio/desks'
 import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
+import { KEYS_TUNED } from '@/audio/own-tuning'
 import { drawStart, hostedStart } from '@/audio/piece-start'
 import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, setFieldBars, setFieldTempo, setFieldTime } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
@@ -57,7 +59,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 11,
+  compat: 12,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -94,6 +96,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       beats: ['(clip id)'],
       chords: ['colours', 'degrees', 'drift', 'feel', 'length', 'octave', 'rhythm'],
       depth: ['amount'],
+      desk: ['last'],
       deviceVersions: ['compressor', 'filter'],
       instrument: ['edits', 'id', 'name'],
       key: ['root', 'scale'],
@@ -108,7 +111,8 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       reverb: ['mix'],
       start: ['device', 'key', 'plugin', 'seed', 'size', 'space'],
       time: ['beats', 'by', 'unit'],
-      tuning: ['name'],
+      tuning: ['name', 'root'],
+      tunings: ['name', 'preset', 'root'],
       vibe: ['amount', 'id'],
       visuals: ['grain', 'list', 'palette'],
     },
@@ -169,7 +173,9 @@ function fullPiece(): Score {
     'Paint',
   )
   arrangement.setKey({ root: 2, scale: 'dorian' })
-  arrangement.setTuning('just')
+  // On a root of its own, and beside it a tuning of the Keys' own, on another, as a preset brings one.
+  arrangement.setTuning('just', undefined, 7)
+  arrangement.setOwnTuning(KEYS_TUNED, { tuning: 'blue', root: 9, preset: true })
   // A note maker with every word it can have.
   arrangement.setMaker(
     { makerId: 'mirror-on-d', preset: 'Upside down', params: { level: 0.5 }, parts: { mirror: { deviceId: 'choir' } }, bypass: true },
@@ -182,6 +188,10 @@ function fullPiece(): Score {
   arrangement.setMarkers([{ id: 'marker', sec: 2, name: 'Verse' }], 'Marker')
   arrangement.setPerform({ ...emptyPerformSet(), cues: [{ id: 'cue', name: 'Hit', sample: '7' }] }, 'Cues')
   arrangement.setVibe({ id: 'tape', amount: 0.4 })
+  // On a second desk, so that the piece has the one before it to be held against.
+  const [first, second] = desksHere()
+  arrangement.setDesk(first)
+  arrangement.setDesk(second)
   // One visual, linked to a stroke: the entry with every word it has.
   arrangement.setVisuals(addVisual(emptyVisualSet(), 'dot-globe', { stroke: 'every' }).set, 'Add visual')
   // The keys play a made instrument, and the piece keeps an edit of its own for one of its sounds, with every word an edit has.
@@ -232,8 +242,11 @@ function fingerprint(): Fingerprint {
   const meta = Object.fromEntries(
     Object.entries(score.meta ?? {})
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      // The beats are kept by clip id: a map, whose keys are the fixture's own.
-      .map(([entry, value]) => [entry, entry === BEATS_META ? ['(clip id)'] : keys([value])]),
+      // The beats are kept by clip id, and the tunings of their own by track: maps, whose keys are the fixture's own.
+      .map(([entry, value]) => [
+        entry,
+        entry === BEATS_META ? ['(clip id)'] : entry === TUNINGS_META ? keys(Object.values(object(value))) : keys([value]),
+      ]),
   )
   return {
     kinds: [...MESSAGE_KINDS],

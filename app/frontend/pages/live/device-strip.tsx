@@ -1,9 +1,10 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
 import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
+import { playsLow } from '@/audio/families'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
@@ -26,10 +27,15 @@ import MixView, { MixActs, soundsOf, soundsText, type MixChannel, type MixProps 
 import { PeakWatch } from './peak-holds'
 import NotesBlock, { type NoteMakerTools } from './notes-block'
 import { PanelAction, PanelStands, PanelStatus } from './panel-parts'
+import GlassBlock from './glass/glass-block'
+import { GlassToggle } from './glass/glass-toggle'
+import type { GlassPlay } from './glass/use-glass'
 import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
 import type { RandomizeTools } from './randomize'
+import TuningBlock from './tuning-block'
+import type { TuningChoice } from './tuning-picker'
 import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
 import MasterControls, { type MasterSettings } from './master-controls'
@@ -151,6 +157,9 @@ interface DeviceStripProps {
   onNoteOff: (noteId: number) => void
   /** `gone`: the key's keyboard went away with the key down. */
   onMidiNoteOff: (noteId: number, gone?: boolean) => void
+  /** A keyboard's wheel or pressure on a key that is down, and the way in for a controller of fingers. */
+  onMidiHand?: ComponentProps<typeof MidiControls>['onHand']
+  midiFingersFor?: ComponentProps<typeof MidiControls>['fingersFor']
   /** A MIDI keyboard's sustain pedal went down or came up. */
   onMidiSustain?: (down: boolean) => void
   /** The middle or the left pedal of a MIDI keyboard was pressed: Keep. */
@@ -161,6 +170,8 @@ interface DeviceStripProps {
   storage?: StorageLike | null
   /** Latch and scale lock: the Play block, between the keys and MIDI and the chords. */
   play: PlayTools
+  /** The glass, to stand in the Keys chain; left out, it is offered nowhere here. */
+  glass?: GlassPlay
   /** Generated chords, a note source in front of the instrument. */
   chords: ChordTools
   /** The note maker between the chords and the instrument; left out, the chain has no Notes block. */
@@ -197,6 +208,9 @@ interface DeviceStripProps {
    * effects. Left out, the chain starts at its effects.
    */
   randomize?: RandomizeTools
+  /** The tuning of the Keys' instrument alone, and of the painted sound whose chain shows; left out, neither can be chosen here. */
+  keysTuning?: TuningChoice | null
+  soundTuning?: TuningChoice | null
   /**
    * The channel whose devices show, when the page keeps it (the browser's
    * chains load onto it); left out, the strip keeps its own.
@@ -308,6 +322,7 @@ function SoundChain({
   sound,
   onSoundNeeded,
   randomize,
+  tuning,
   squareRandomize,
   channelLabel,
   preview,
@@ -318,6 +333,8 @@ function SoundChain({
   onSoundNeeded?: (sound: ActiveSound) => void
   /** What is left to chance about the sound's strokes: the block the chain starts with. */
   randomize?: RandomizeTools
+  /** The tuning of the sound, where it plays notes: the block after that one. */
+  tuning?: TuningChoice | null
   /** The bar has the rows for that block's square form. */
   squareRandomize: boolean
   /** The channel as the person knows it. */
@@ -343,6 +360,7 @@ function SoundChain({
   return (
     <>
       {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
+      {tuning && <TuningBlock choice={tuning} />}
       {track && (
         <EffectChain
           key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
@@ -395,6 +413,9 @@ function MasterEffectsContext({ live, children }: { live: LiveEngine; children: 
   )
 }
 
+/** How many frames the desk's strip is looked for in a chain that was just opened. */
+const DESK_LOOKS = 30
+
 export default function DeviceStrip({
   enabled,
   playable = enabled,
@@ -405,11 +426,14 @@ export default function DeviceStrip({
   onMidiNoteOn,
   onNoteOff,
   onMidiNoteOff,
+  onMidiHand,
+  midiFingersFor,
   onMidiSustain,
   onMidiKeep,
   onMidiLinkChange,
   storage = null,
   play,
+  glass,
   chords,
   notes,
   surface,
@@ -428,6 +452,8 @@ export default function DeviceStrip({
   soundKind = null,
   onSoundNeeded,
   randomize,
+  keysTuning = null,
+  soundTuning = null,
   channel: shownChannel,
   onChannelChange,
   chainAsked = 0,
@@ -472,6 +498,8 @@ export default function DeviceStrip({
   useEdgeScroll(chainBar)
   // An effect that joins the chain, or is moved along it, is brought into the bar.
   useRevealAdded(chainBar, live?.document ?? null)
+  // How often the desk's own strip in a chain was asked for.
+  const [deskAsked, setDeskAsked] = useState(0)
   // The chain the bar's sideways scroll belongs to: another one coming up starts from its left.
   const scrolledChain = useRef<string | null>(null)
   const view = shownView ?? ownView
@@ -564,6 +592,11 @@ export default function DeviceStrip({
       show(id)
       setView('chain')
     },
+    onOpenDesk: (id: DeviceChannel) => {
+      show(id)
+      setView('chain')
+      setDeskAsked((times) => times + 1)
+    },
   }
   const place: BarPlace = view === 'mix' ? 'mix' : shown
   const sounds = soundsOf(mix.channels)
@@ -610,6 +643,22 @@ export default function DeviceStrip({
     if (scrolledChain.current !== null && chainBar.current) chainBar.current.scrollLeft = 0
     scrolledChain.current = here
   }, [view, here])
+  // The edge of a strip was pressed: its chain goes to where the desk stands in it, once it is drawn.
+  useEffect(() => {
+    if (deskAsked === 0) return
+    let frame = 0
+    let tries = 0
+    const go = () => {
+      const zone = chainBar.current?.querySelector<HTMLElement>('[data-desk-at]')
+      const at = zone
+        ? zone.querySelectorAll<HTMLElement>('.lm-chain__item')[Number(zone.dataset.deskAt)]
+        : chainBar.current?.querySelector<HTMLElement>('.al-desk-seat[data-off]')
+      if (at) at.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+      else if ((tries += 1) < DESK_LOOKS) frame = requestAnimationFrame(go)
+    }
+    frame = requestAnimationFrame(go)
+    return () => cancelAnimationFrame(frame)
+  }, [deskAsked])
   // A sound with nothing on the field has no strip in the Mix, and so none beside its chain.
   const hasStrip = shown !== 'sound' || mix.channels.some((entry) => entry.sampleId === sound?.sampleId)
   const tallInput = rows >= TALL_INPUT_ROWS
@@ -775,9 +824,11 @@ export default function DeviceStrip({
                       push: push ? push.status.midi === 'on' : undefined,
                       open: inputsOpen,
                       onSetUp: () => setInputsOpen(true),
+                      glass: glass && <GlassToggle prefs={glass.prefs} testId="played-from-glass" />,
                     }}
                   />
                 </DeviceFrame>
+                {glass && <GlassBlock {...glass} />}
                 <ChordsPanel enabled={playable} {...chords} />
                 {notes && <NotesBlock {...notes} instruments={noteInstruments} />}
                 <InstrumentRack
@@ -791,6 +842,7 @@ export default function DeviceStrip({
                   pluginCount={pluginCount}
                   channelLabel={CHANNEL_LABELS.instrument}
                   preview={presetPreview}
+                  tuning={keysTuning}
                   effectPreview={effectPreview}
                 />
                 {out('instrument')}
@@ -805,6 +857,7 @@ export default function DeviceStrip({
                   sound={sound}
                   onSoundNeeded={onSoundNeeded}
                   randomize={randomize}
+                  tuning={soundTuning}
                   squareRandomize={squareRandomize}
                   channelLabel={sound.name}
                   preview={effectPreview}
@@ -917,7 +970,7 @@ export default function DeviceStrip({
             {...infoProps(
               'Keyboard',
               infoText(
-                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
+                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. A bass lies an octave lower than the rest. Two more keys move the row an octave down or up.',
                 keysLine('Z / X'),
               ),
             )}
@@ -932,8 +985,10 @@ export default function DeviceStrip({
                 lock={play.scaleOn && !play.unlocked ? play.scale : null}
                 latched={play.latched}
                 shown={play.shown}
+                low={playsLow(instrumentId)}
               />
             </div>
+            {glass && <GlassToggle prefs={glass.prefs} testId="inputs-glass" />}
             {!play.computerKeys && <PanelStatus>The cell left of Key Map lets the letters play.</PanelStatus>}
           </SheetPart>
           <SheetPart
@@ -951,6 +1006,8 @@ export default function DeviceStrip({
               surface={surface}
               onNoteOn={onMidiNoteOn}
               onNoteOff={onMidiNoteOff}
+              onHand={onMidiHand}
+              fingersFor={midiFingersFor}
               onSustain={onMidiSustain}
               onKeep={onMidiKeep}
               storage={storage}

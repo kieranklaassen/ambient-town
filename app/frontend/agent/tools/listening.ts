@@ -36,7 +36,7 @@ import { LOOP_LENGTH_SEC, MAX_LOOP_LENGTH_SEC, TEMPO_BPM } from '@/audio/tempo'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, number, object, round, type AgentTool } from '../tool'
-import { PHRASE_NOTES, playPhrase, type PhraseNote } from './playing'
+import { PHRASE_NOTES_BRIEF, playPhrase, type PhraseNote } from './playing'
 import { AUDIO_HELD, SOUND_ID, findSound, loopBraceOf, needEngine, waitUntil, withinLoop } from './shared'
 
 const DEFAULT_SECONDS = 4
@@ -487,7 +487,7 @@ export const listeningTools: AgentTool[] = [
         minimum: 0,
         maximum: MAX_LOOP_LENGTH_SEC,
       }),
-      notes: { ...PHRASE_NOTES, description: 'A phrase to play on the keys while listening, as play_notes takes it. With no channel given it listens to "instrument".' },
+      notes: { ...PHRASE_NOTES_BRIEF, description: 'A phrase to play on the keys while listening, as play_notes takes it. With no channel given it listens to "instrument".' },
     }),
     needsAudio: true,
     run: async (args: ListenArgs, host) => {

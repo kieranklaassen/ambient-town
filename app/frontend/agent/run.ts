@@ -155,9 +155,9 @@ function forAnotherStation(outcome: ToolOutcome): ToolOutcome {
     : { ok: false, error: reworded(outcome.error, FOR_ANOTHER_STATION) as string }
 }
 
-/** A key pressed or let go on another station: it sounds now, with the presets and sounds there are. */
+/** A key pressed, moved or let go on another station: it sounds now, with the presets and sounds there are. */
 function isKey(name: string, context: ToolContext): boolean {
-  return context.caller === 'station' && (name === 'note_on' || name === 'note_off')
+  return context.caller === 'station' && (name === 'note_on' || name === 'note_off' || name === 'bend_note')
 }
 
 async function attempt(

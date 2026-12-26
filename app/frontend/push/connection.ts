@@ -326,7 +326,7 @@ export class PushConnection implements PushControl {
         this.replyTimeoutMs === undefined ? ports : { ...ports, replyTimeoutMs: this.replyTimeoutMs },
       )
       opening = device
-      await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true } })
+      await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true }, aftertouch: 'mpe' })
       if (attempt !== this.attempt) {
         opening = null
         await device.close()

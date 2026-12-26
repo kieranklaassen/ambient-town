@@ -87,7 +87,7 @@ export async function createPushRig(
   const ports = findPushPorts(push.midiAccess())
   if (!ports) throw new Error('no Push among the ports')
   const device = new PushDevice({ ...ports, replyTimeoutMs: 20 })
-  await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true } })
+  await device.open({ colors: PUSH_LED_COLORS, touchStrip: { hostLeds: true }, aftertouch: 'mpe' })
   const stored: PushSettings[] = []
   const clock = { ms: 0 }
   const script = new PushScript(

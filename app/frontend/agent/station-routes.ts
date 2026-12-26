@@ -273,6 +273,7 @@ const MIX = {
   // Which sounds share a strip is the mix as much as a strip's level is.
   merge_channels: refuse('mixer'),
   split_channel: refuse('mixer'),
+  set_desk: refuse('mixer'),
   set_strip_tools: refuse('mixer'),
   set_control: refuse('mixer'),
   get_channel: MAIN,
@@ -314,9 +315,16 @@ const PLAYING = {
   note_on: MAIN,
   // Lets go of keys: sent however late, and never refused.
   note_off: MAIN,
+  bend_note: MAIN,
+  // How the glass is laid is this browser's own.
+  set_glass: HERE,
   play_notes: MAIN,
   // The key is an edit to the piece; latch, the scale lock and the computer keys are this station's own switches.
   set_play_tools: HERE,
+  // The piece's tuning and those of one instrument are edits to it; a tuning that is heard before it is taken is heard where the sound is.
+  list_tunings: HERE,
+  set_tuning: HERE,
+  audition_tuning: MAIN,
   get_chords: HERE,
   // Two things. The chords as the piece keeps them are an edit. `playing` and `hold` are the chord player's, which is where the sound is: a call that gives either goes to the main station whole.
   set_chords: hereUnless((args) => field(args, 'playing') !== undefined || field(args, 'hold') !== undefined),
@@ -704,6 +712,7 @@ const FIND_CHOICES: ReadonlyMap<string, PressRow> = new Map(
     realign: stands('set_realign'),
     time: stands('set_time'),
     brush: stands('set_brush'),
+    desk: stands('set_desk'),
   }),
 )
 

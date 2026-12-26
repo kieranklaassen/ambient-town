@@ -890,7 +890,7 @@ export function ChainPanel({
               >
                 {adds < cursor.patch.effects.length
                   ? `Adds ${effects(adds)} ${place} ${lastName}; the Master keeps its own limiter.`
-                  : beforeLimiter
+                  : place === 'before'
                     ? `Adds ${effects(adds)} before ${lastName}.`
                     : `Adds ${effects(adds)}${lastName ? ' after the ones here' : ''}.`}
               </p>

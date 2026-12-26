@@ -266,7 +266,7 @@ describe('the instruments under their families', () => {
     expect(pickFamilies(ALL)).toEqual([{ id: 'other', label: 'Other' }, expect.objectContaining({ id: PLUGIN_FAMILY.id, label: 'Plug-ins' })])
   })
 
-  it('lists them family by family in the bank’s order, the sine first and the kits under Drums', () => {
+  it('lists them family by family in the bank’s order, the sine first and the drums last', () => {
     const sections = instrumentSections(results('').left, false)
     expect(sections.map((section) => section.label)).toEqual([
       'Pads', 'Keys', 'Bass', 'Bells', 'Strings', 'Plucked', 'Wind', 'Voices', 'Organs', 'Drones', 'Textures', 'Drums',
@@ -274,7 +274,7 @@ describe('the instruments under their families', () => {
     expect(sections.reduce((count, section) => count + section.rows.length, 0)).toBe(listed.length)
     expect(sections[0].rows[0].instrument.id).toBe('sine')
     const drums = sections.find((section) => section.key === 'drum')!
-    expect(names(drums.rows)).toEqual(['Club Kit', 'Drum Kit', 'Glitch Kit'])
+    expect(names(drums.rows)).toEqual(['Club Kit', 'Drum Kit', 'Glitch Kit', 'Struck Filters'])
     // Inside a family the order is the list's own: by name.
     for (const section of sections) {
       const rest = names(section.rows).filter((name) => name !== 'Sine')
@@ -285,21 +285,24 @@ describe('the instruments under their families', () => {
     expect(sections.flatMap((section) => section.rows)).toEqual(results('').left)
   })
 
-  it('finds the kits by drums and by beat, which neither is named', () => {
+  it('finds the drums by drums and by beat, which none is named', () => {
     for (const typed of ['drums', 'beat', 'percussion', 'DRUMS']) {
       const found = results(typed)
-      const matched = found.left.filter((row) => row.match && row.byName)
-      expect(names(matched), typed).toEqual(['Club Kit', 'Drum Kit', 'Glitch Kit'])
+      const matched = found.left.filter((row) => row.match && row.byFamily)
+      expect(names(matched), typed).toEqual(['Club Kit', 'Drum Kit', 'Glitch Kit', 'Struck Filters'])
       expect(found.shown?.id, typed).toBe('club-kit')
-      expect(found.instrumentCount, typed).toBe(3)
+      // Percussion is asked of one more, which is a hand drum when it is set so: after them.
+      const byWord = found.left.filter((row) => row.byWord)
+      expect(names(byWord), typed).toEqual(typed === 'percussion' ? ['Two Gates'] : [])
+      expect(found.instrumentCount, typed).toBe(4 + byWord.length)
     }
-    // "drum" is in two names too: the ones named so lead the two found by their family alone.
+    // "drum" is in two names too: the ones named so lead the three found by their family alone.
     const drum = results('drum')
-    expect(names(drum.left.slice(0, 4))).toEqual(['Drum Kit', 'Night Drum', 'Club Kit', 'Glitch Kit'])
-    expect(drum.left.slice(0, 4).map((row) => row.byFamily)).toEqual([undefined, undefined, true, true])
+    expect(names(drum.left.slice(0, 5))).toEqual(['Drum Kit', 'Night Drum', 'Club Kit', 'Glitch Kit', 'Struck Filters'])
+    expect(drum.left.slice(0, 5).map((row) => row.byFamily)).toEqual([undefined, undefined, true, true, true])
     const [match, rest] = instrumentSections(drum.left, true)
     expect([match.key, rest.key]).toEqual(['match', 'rest'])
-    expect(names(match.rows).slice(0, 4)).toEqual(['Drum Kit', 'Night Drum', 'Club Kit', 'Glitch Kit'])
+    expect(names(match.rows).slice(0, 5)).toEqual(['Drum Kit', 'Night Drum', 'Club Kit', 'Glitch Kit', 'Struck Filters'])
   })
 
   it('finds a family’s instruments after the ones named by the word, each in the list’s own order', () => {

@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
+import { KEY_TUNINGS, KEY_TUNING_LABELS, KEY_TUNING_NOTES, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { findInfo } from '@kieranklaassen/live-mix/react'
 
 import { runTool } from '@/agent/run'
@@ -22,6 +22,7 @@ import { createAudioTestHost } from '@/agent/testing-engine'
 import { PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { soundTuned, tuningsOf, type OwnTuning } from '@/audio/own-tuning'
 import type { ScaleLock } from '@/audio/play-tools'
 import { renderJobKey, soundJob } from '@/audio/render-jobs'
 import { FACTORY_SAMPLE_ITEMS, factorySampleItems } from '@/pages/live/factory-browser'
@@ -34,6 +35,7 @@ import SampleBrowser, {
 import { FOLLOWED_WAIT_MS, TEMPO_SETTLE_MS, useGenerate, type FactoryRenderer } from '@/pages/live/use-generate'
 
 import { undescribedControls } from './info-coverage'
+import { pieceTuningChoice } from './tuning-choice'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
@@ -48,7 +50,7 @@ describe('KeyControl', () => {
 
   it('shows the key of the piece and sets its root and its scale, each leaving the other', () => {
     const onScaleChange = vi.fn()
-    const { container } = render(<KeyControl scale={E_MINOR} onScaleChange={onScaleChange} tuning="equal" onTuningChange={vi.fn()} />)
+    const { container } = render(<KeyControl scale={E_MINOR} onScaleChange={onScaleChange} tuning={pieceTuningChoice()} />)
     expect(undescribedControls(container)).toEqual([])
     expect(screen.getByTestId('master-key').textContent).toContain('Key')
     expect(select('master-key-root').value).toBe('4')
@@ -64,62 +66,56 @@ describe('KeyControl', () => {
     expect(select('master-key-root').getAttribute('data-lm-info')).not.toBeNull()
   })
 
-  it('picks the tuning of the piece after the scale, from the nine in their order, and says what the one picked suits', () => {
-    const onTuningChange = vi.fn()
-    const props = { scale: E_MINOR, onScaleChange: vi.fn(), onTuningChange }
-    const { container, rerender } = render(<KeyControl {...props} tuning="equal" />)
-    const picker = select('master-key-tuning')
-    const text = () => findInfo(picker, container)?.entry.text ?? ''
+  it('picks the tuning of the piece after the scale, from all there are, and says what one hears in the one picked', () => {
+    const onPick = vi.fn()
+    const props = { scale: E_MINOR, onScaleChange: vi.fn() }
+    const choice = (tuning: KeyTuningId, root: number | null = null) => pieceTuningChoice(tuning, { root, scale: E_MINOR, onPick })
+    const { container, rerender } = render(<KeyControl {...props} tuning={choice('equal')} />)
+    const cell = screen.getByTestId('master-key-tuning')
+    const text = () => findInfo(cell, container)?.entry.text ?? ''
     // In a group of its own after the scale's: it goes behind the bar's More before the key does.
-    expect(select('master-key-scale').compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(picker.closest('[data-rank]')).not.toBe(select('master-key-scale').closest('[data-rank]'))
-    expect([...picker.options].map((option) => option.value)).toEqual([...KEY_TUNINGS])
-    expect([...picker.options].map((option) => option.textContent)).toEqual([
-      'Equal',
-      'By ear',
-      'Just',
-      'Pythagorean',
-      'Meantone',
-      'Slendro',
-      'Pelog',
-      'Rast',
-      'Bayati',
-    ])
-    expect(picker.value).toBe('equal')
-    expect(findInfo(picker, container)?.entry.title).toBe('Tuning')
-    expect(text()).toContain('A at 440')
-    expect(text()).toContain('Slendro, Pelog, Rast and Bayati each set the scale')
-    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    expect(select('master-key-scale').compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cell.closest('[data-rank]')).not.toBe(select('master-key-scale').closest('[data-rank]'))
+    expect(cell.textContent).toContain('Equal')
+    expect(findInfo(cell, container)?.entry.title).toBe('Tuning')
+    expect(text()).toContain(KEY_TUNING_NOTES.equal.about)
     expect(undescribedControls(container)).toEqual([])
 
-    fireEvent.change(picker, { target: { value: 'just' } })
-    expect(onTuningChange).toHaveBeenLastCalledWith('just')
-    fireEvent.change(picker, { target: { value: 'slendro' } })
-    expect(onTuningChange).toHaveBeenLastCalledWith('slendro')
+    fireEvent.click(cell)
+    const list = screen.getByTestId('master-key-tuning-list')
+    const listed = [...list.querySelectorAll('[role="option"] .al-pick__name')].map((name) => name.textContent)
+    expect([...listed].sort()).toEqual(KEY_TUNINGS.map((id) => KEY_TUNING_LABELS[id]).sort())
+    expect(undescribedControls(document.body)).toEqual([])
+    fireEvent.doubleClick(screen.getByTestId('master-key-tuning-row-just'))
+    expect(onPick).toHaveBeenLastCalledWith({ tuning: 'just', root: null })
+    fireEvent.click(cell)
+    fireEvent.doubleClick(screen.getByTestId('master-key-tuning-row-slendro'))
+    expect(onPick).toHaveBeenLastCalledWith({ tuning: 'slendro', root: null })
 
-    // The page hands the pick back: what the entry says follows it.
-    rerender(<KeyControl {...props} tuning="by-ear" />)
-    expect(picker.value).toBe('by-ear')
-    expect(text()).toContain('the root never moves')
-    rerender(<KeyControl {...props} tuning="pelog" />)
-    expect(text()).toContain('sets the scale to Minor')
-    expect(text()).toContain('hosted plug-ins and the Felt piano play the nearest key')
+    // The page hands the pick back: the cell and what its entry says follow it.
+    rerender(<KeyControl {...props} tuning={choice('by-ear')} />)
+    expect(cell.textContent).toContain('By ear')
+    expect(text()).toContain(KEY_TUNING_NOTES['by-ear'].about)
+    rerender(<KeyControl {...props} tuning={choice('pelog', 2)} />)
+    expect(cell.textContent).toContain('Pelog on D')
     expect(undescribedControls(container)).toEqual([])
   })
 
   it('has the name that shows behind each list, which makes the list as wide as it, so its arrow stands beside its name and not beside the next', () => {
-    const props = { onScaleChange: vi.fn(), onTuningChange: vi.fn() }
+    const props = { onScaleChange: vi.fn() }
     const behind = (testId: string) => {
       const name = select(testId).previousElementSibling!
       // It is for the eye's room alone: the list itself says what is chosen.
       expect(name.getAttribute('aria-hidden')).toBe('true')
       return name.textContent
     }
-    const letters = () => ['master-key-root', 'master-key-scale', 'master-key-tuning'].map(behind)
-    const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning="equal" />)
-    expect(letters()).toEqual(['E', 'Minor', 'Equal'])
-    rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning="pythagorean" />)
-    expect(letters()).toEqual(['E', 'Major pentatonic', 'Pythagorean'])
+    const letters = () => ['master-key-root', 'master-key-scale'].map(behind)
+    const { rerender } = render(<KeyControl {...props} scale={E_MINOR} tuning={pieceTuningChoice()} />)
+    expect(letters()).toEqual(['E', 'Minor'])
+    rerender(<KeyControl {...props} scale={{ root: 4, scale: 'major-pentatonic' }} tuning={pieceTuningChoice('pythagorean')} />)
+    expect(letters()).toEqual(['E', 'Major pentatonic'])
+    // The tuning opens a list of its own and is as wide as its name by itself.
+    expect(screen.getByTestId('master-key-tuning').textContent).toBe('Pythagorean')
   })
 })
 
@@ -582,8 +578,8 @@ describe('useGenerate', () => {
       const { host, engine } = await createAudioTestHost()
       const page = () => host
       const hook = renderHook(
-        ({ lock, tuning }) => useGenerate(lock, host.made.snapshot.sounds, page, renderer, undefined, tuning),
-        { initialProps: { lock: C_MAJOR, tuning: 'equal' as KeyTuningId } },
+        ({ lock }) => useGenerate(lock, host.made.snapshot.sounds, page, renderer, undefined, tuningsOf(host.arrangement.score)),
+        { initialProps: { lock: C_MAJOR } },
       )
       /** The piece goes to another key, or another tuning, as the header sets them. */
       const set = (lock: ScaleLock, tuning: KeyTuningId) => {
@@ -591,7 +587,7 @@ describe('useGenerate', () => {
           host.arrangement.setKey(lock)
           host.arrangement.setTuning(tuning)
         })
-        hook.rerender({ lock, tuning })
+        hook.rerender({ lock })
       }
       return { host, engine, hook, set }
     }
@@ -628,6 +624,43 @@ describe('useGenerate', () => {
         expect(renderer.mock.calls[2][4]).toBeUndefined()
         expect(keyOf(renderer.mock.calls[2])).toBe(equalKey)
         await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toBeUndefined())
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders one factory sound again when it is given a tuning of its own, and leaves the others where they are', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { host, engine, hook, set } = await mounted(renderer)
+      const own = (sampleId: number, tuning: OwnTuning | null) => {
+        act(() => host.arrangement.setOwnTuning(soundTuned(sampleId), tuning))
+        hook.rerender({ lock: host.arrangement.snapshot.key })
+      }
+      const other = FACTORY_SAMPLES.find((sample) => sample.id !== LOW_DRONE.id && !sample.sound.kit && sample.sound.bpm === undefined)!
+      try {
+        set(C_MAJOR, 'equal')
+        await engine.adoptSample(LOW_DRONE.id, loaded())
+        await engine.adoptSample(other.id, loaded())
+        act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+        act(() => hook.result.current.noteFactoryRender(other.id, 0))
+        own(LOW_DRONE.id, { tuning: 'overtones' })
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'overtones', root: 0 }))
+        expect(renderer.mock.calls.map(([sound, , , , keyTuning]) => [sound.id, keyTuning])).toEqual([
+          [LOW_DRONE.sound.id, { tuning: 'overtones', root: 0 }],
+        ])
+        // The piece moves to another tuning: the other sound follows it and this one stays in its own.
+        set(C_MAJOR, 'just')
+        await waitFor(() => expect(hook.result.current.renderedTuning(other.id)).toEqual({ tuning: 'just', root: 0 }))
+        await moment()
+        expect(renderer).toHaveBeenCalledTimes(2)
+        // Its own taken away, it is in the piece's.
+        own(LOW_DRONE.id, null)
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'just', root: 0 }))
+        // A root of its own moves it alone.
+        own(LOW_DRONE.id, { tuning: 'just', root: 7 })
+        await waitFor(() => expect(hook.result.current.renderedTuning(LOW_DRONE.id)).toEqual({ tuning: 'just', root: 7 }))
+        expect(renderer).toHaveBeenCalledTimes(4)
       } finally {
         hook.unmount()
         await engine.close()
@@ -745,6 +778,44 @@ describe('useGenerate', () => {
         await waitFor(() => expect(engine.sample(first.sampleId)?.durationSec).toBe(0.075))
         expect(renderMade.mock.calls.map(([recipe]) => recipe.sampleId)).toEqual([first.sampleId, second.sampleId, first.sampleId])
         expect(engine.sample(second.sampleId)?.durationSec).toBe(0.1)
+      } finally {
+        hook.unmount()
+        await engine.close()
+      }
+    })
+
+    it('renders a made sound again when it is given a tuning of its own, and not when it stays in its patch\'s', async () => {
+      const { host, engine, hook, set } = await mounted()
+      try {
+        const id = host.made.claimSampleId()
+        const recipe: MadeSound = {
+          sampleId: id,
+          name: 'Hand pad',
+          kind: 'pad',
+          description: '',
+          patch: { ...PRESETS[0], tuning: 'blue' },
+          notes: [{ atSec: 0, durSec: 0.4, note: 64 }],
+          source: null,
+          durationSec: 0.5,
+          skipSec: 0,
+          loopCrossfadeSec: 0,
+          fadeOutSec: 0.05,
+          peakDb: -6,
+        }
+        act(() => host.made.saveSound(recipe))
+        await engine.adoptSample(id, loaded())
+        const renderMade = vi.fn(async () => rendered())
+        Object.assign(host, { renderMade })
+        // Its patch says Blue, so the piece's tuning is nothing to it.
+        set(C_MAJOR, 'just')
+        await moment()
+        expect(renderMade).not.toHaveBeenCalled()
+        expect(host.soundTuning(id)).toMatchObject({ tuning: 'blue', root: 0 })
+        // What the piece says for this sound goes before its patch.
+        act(() => host.arrangement.setOwnTuning(soundTuned(id), { tuning: 'equal' }))
+        hook.rerender({ lock: C_MAJOR })
+        await waitFor(() => expect(renderMade).toHaveBeenCalledTimes(1))
+        expect(host.soundTuning(id)).toMatchObject({ tuning: 'equal' })
       } finally {
         hook.unmount()
         await engine.close()

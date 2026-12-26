@@ -5,9 +5,11 @@
 // work takes and finds the rest with `find_tools` (`../window-tools.ts`).
 
 import type { AgentTool, ToolArea } from '../tool'
+import { deskTools } from './desk'
 import { deviceTools } from './devices'
 import { findingTools } from './finding'
 import { generatingTools } from './generating'
+import { glassTools } from './glass'
 import { handTools } from './hand'
 import { ioTools } from './io'
 import { keptExportTools } from './kept-exports'
@@ -37,6 +39,7 @@ import { soundcloudTools } from './soundcloud'
 import { soundTools } from './sounds'
 import { strokeTools } from './strokes'
 import { transportTools } from './transport'
+import { tuningTools } from './tuning'
 import { visualTools } from './visuals'
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
@@ -57,12 +60,15 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...handTools,
   ...visualTools,
   ...mixTools,
+  ...deskTools,
   ...listeningTools,
   ...previewTools,
   ...deviceTools,
   ...instrumentTools,
   ...walkTools,
   ...playingTools,
+  ...tuningTools,
+  ...glassTools,
   ...noteMakerTools,
   ...performTools,
   ...ioTools,

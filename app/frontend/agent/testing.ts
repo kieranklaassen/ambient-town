@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
 import { isKitInstrument, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 
 import { clampTapeSpeed } from '@/audio/tape'
 import { followHeldActions } from '@/pages/live/map-holds'
@@ -70,6 +71,7 @@ import { PULL_NOTHING_KEPT, PULL_NO_MOMENT, PULL_NO_SOUND, type PullMoment } fro
 import { SAMPLE_COVERED, SAMPLE_NOTHING, type MadeOutcome } from '@/pages/live/use-sample-instrument'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { EMPTY_PERFORMANCE, type PerformanceReading } from '@/audio/performance'
+import { KEYS_TUNED, instrumentOfSound, soundTunedAs, tunedAs, tuningsOf } from '@/audio/own-tuning'
 import { EQUAL_TUNING, NoteRouter, keysTuning, pieceTuning } from '@/audio/play-tools'
 import { chordRootOf } from '@/audio/chord-engine'
 import { chordParameters } from '@/audio/chords'
@@ -77,8 +79,10 @@ import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
 import { beatSecAt, defaultGrid, loopLengthAt, setFieldGrid } from '@/audio/tempo'
+import { hearsTunings, tuningHeardId } from '@/audio/tuning-phrase'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
+import { GlassPrefsStore } from '@/pages/live/glass/glass-prefs'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
 import { lastOf, scatterHand } from '@/pages/live/focus-scatter'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
@@ -608,6 +612,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const sketches = new Sketches()
   // Always the same hand: its lots are drawn by this seed.
   const hand = new Hand(null, () => 7)
+  const glass = new GlassPrefsStore(null)
   // The performance follows the arrangement as the page's does; with no engine a move stands at once.
   const perform = new PerformRig(arrangement.snapshot.perform, {
     bpm: () => arrangement.bpm,
@@ -1051,9 +1056,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
   }
 
-  const noteRouter = new NoteRouter({
-    noteOn: (noteId) => log.push(`note on ${noteId}`),
-    noteOff: (noteId) => log.push(`note off ${noteId}`),
+  // A finger's note has a name of its own: the log has it by the key it was struck at.
+  const fingerKeys = new Map<number, number>()
+  const noteRouter: NoteRouter = new NoteRouter({
+    noteOn: (noteId) => {
+      const key = noteRouter.keyOf(noteId)
+      if (key !== null) fingerKeys.set(noteId, key)
+      log.push(`note on ${key ?? noteId}`)
+    },
+    noteOff: (noteId) => {
+      log.push(`note off ${fingerKeys.get(noteId) ?? noteId}`)
+      fingerKeys.delete(noteId)
+    },
+    noteFinger: (noteId, axis, value) => log.push(`${axis} ${fingerKeys.get(noteId) ?? noteId} ${Math.round(value * 100) / 100}`),
   })
   noteRouter.onLatchedChange(() => {
     page.latched = noteRouter.latched
@@ -1067,7 +1082,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // As on the page: each key is tuned against the root of the chord the loop plays.
   const loopChordRoot = () =>
     page.chordsPlaying && page.chordStep >= 0 ? chordRootOf(chordParameters(page.chords, page.scale, page.chordHold), page.chordStep) : null
-  noteRouter.tuning = () => keysTuning(page.instrumentId, arrangement.snapshot.tuning, page.scale.root, loopChordRoot())
+  noteRouter.tuning = () => keysTuning(page.instrumentId, tunedAs(tuningsOf(arrangement.document.score), KEYS_TUNED), loopChordRoot())
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
@@ -1584,6 +1599,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     surface,
     keySurface,
     noteRouter,
+    glass,
     plugins: options.plugins ?? null,
     startPlugins: () => options.startPlugins ?? [],
     picks: createPickPrefs(null),
@@ -2425,6 +2441,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     previewChain: (chain) => {
       page.previewingId = chain.id
     },
+    previewTuning: (ask, on) => {
+      const instrumentId = on === 'plain' ? undefined : on === 'keys' ? page.instrumentId : instrumentOfSound(on, made.sound(on))?.deviceId
+      const heard = instrumentId !== undefined && hearsTunings(instrumentId, isNativeDeviceId(instrumentId))
+      page.previewingId = tuningHeardId(ask, !heard)
+      return heard ? 'instrument' : 'plain'
+    },
     stopPreview: () => {
       page.previewingId = null
     },
@@ -2474,17 +2496,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       arrangement.setKey(scale)
       relock()
     },
-    setTuning: (tuning, key) => {
-      arrangement.setTuning(tuning, key)
+    setTuning: (tuning, key, root) => {
+      arrangement.setTuning(tuning, key, root)
       relock()
     },
+    setOwnTuning: (holder, own) => arrangement.setOwnTuning(holder, own),
     setNoteMaker: (maker, label) => arrangement.setMaker(maker, label),
     keyTuning: () => noteRouter.tuning(),
     // Here no factory sound is rendered in a tuning: one plays as written.
     soundTuning: (sampleId) => {
-      const { tuning } = arrangement.snapshot
-      if (sampleId === undefined) return pieceTuning(tuning, page.scale.root, loopChordRoot())
-      const plain = { tuning, root: page.scale.root }
+      const tunings = tuningsOf(arrangement.document.score)
+      if (sampleId === undefined) return pieceTuning(tunings.piece, loopChordRoot())
+      const plain = soundTunedAs(tunings, sampleId)
       const recipe = made.sound(sampleId)
       if (recipe) return madeKeyTuning(recipe, plain) ?? plain
       return factorySample(sampleId) ? EQUAL_TUNING : plain

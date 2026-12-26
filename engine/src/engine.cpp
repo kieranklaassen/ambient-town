@@ -54,6 +54,12 @@ void Engine::note_off(int note_id) {
   }
 }
 
+void Engine::note_finger(int note_id, int axis, float value) {
+  if (SineVoice* voice = find_voice(note_id)) {
+    voice->finger(axis, value);
+  }
+}
+
 void Engine::set_param(Param param, float value) {
   switch (param) {
     case Param::kGain:

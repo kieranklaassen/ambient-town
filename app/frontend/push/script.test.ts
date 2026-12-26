@@ -103,6 +103,34 @@ describe('the pads as notes', () => {
     expect(stored.at(-1)).toMatchObject({ layout: 'chromatic', octave: 1 })
   })
 
+  it('press, bend and slide the note of the finger on them, and no other', async () => {
+    const { push, host } = await rig()
+    push.hitPad(0, 0, 100)
+    push.hitPad(0, 2, 100)
+    push.pressPad(0, 2, 1)
+    // A pad to the right in the key of the piece is a step of its scale.
+    push.bendPad(0, 0, 1)
+    push.slidePad(0, 0, 1)
+    expect(host.log.slice(0, 2)).toEqual(['note on 36', 'note on 40'])
+    expect(host.log).toContain('press 40 1')
+    expect(host.log).toContain('bend 36 2')
+    expect(host.log).toContain('slide 36 1')
+    expect(host.log.some((line) => line.startsWith('press 36') || line.startsWith('bend 40'))).toBe(false)
+    push.releasePad(0, 0)
+    push.releasePad(0, 2)
+    expect(host.log.filter((line) => line.startsWith('note off'))).toEqual(['note off 36', 'note off 40'])
+  })
+
+  it('say nothing of a finger where they are the field, chords or the performance', async () => {
+    const { push, host, script } = await rig()
+    script.set({ pads: 'field' })
+    push.hitPad(7, 7, 100)
+    push.pressPad(7, 7, 1)
+    push.bendPad(7, 7, 1)
+    push.releasePad(7, 7)
+    expect(host.log.filter((line) => /^(note|press|bend|slide)/.test(line))).toEqual([])
+  })
+
   it('end the note a pad began, though the pads changed under the finger', async () => {
     const { push, host } = await rig()
     push.hitPad(0, 0)
@@ -261,16 +289,16 @@ describe('the device page', () => {
     const { push, host, engine, script } = await rig()
     const device = engine.synth.device
     // A gain from 0 to 2 is a range and not three settings: it reads to two places and moves with the encoder.
-    expect(script.render()?.cells[0]).toMatchObject({ label: 'Gain', value: '1.00', bar: 0.5 })
+    expect(script.render()?.cells[0]).toMatchObject({ label: 'Gain', value: '0.20', bar: 0.1 })
     push.turn('track1', PUSH_STEPS_PER_RANGE / 10)
     // The instrument is the arrangement's: the knob is written there, and rendered from it.
     await engine.whenRendered()
-    expect(device.getParam('gain')).toBeCloseTo(1.2, 5)
-    expect(script.render()?.cells[0]).toMatchObject({ value: '1.20' })
-    expect(script.render()?.cells[0]?.bar).toBeCloseTo(0.6, 5)
+    expect(device.getParam('gain')).toBeCloseTo(0.4, 5)
+    expect(script.render()?.cells[0]).toMatchObject({ value: '0.40' })
+    expect(script.render()?.cells[0]?.bar).toBeCloseTo(0.2, 5)
     host.arrangement.undo()
     await engine.whenRendered()
-    expect(device.getParam('gain')).toBe(1)
+    expect(device.getParam('gain')).toBeCloseTo(0.2, 5)
   })
 
   it('turns a knob that counts in whole steps, as its panel does: an effect\'s repeats', async () => {

@@ -10,6 +10,8 @@ import type { SampleItem } from './sample-library'
 /** A recorded take as the browser lists it: a sample like any other, with its length known. */
 export interface TakeItem extends SampleItem {
   durationSec: number
+  /** What was played in it, for a kept take of the keys. */
+  notes?: TakeSummary['notes']
 }
 
 function takeItem(summary: TakeSummary): TakeItem {
@@ -18,6 +20,7 @@ function takeItem(summary: TakeSummary): TakeItem {
     name: summary.name,
     url: takeUrl(summary.id),
     durationSec: summary.durationSec,
+    ...(summary.notes ? { notes: summary.notes } : {}),
   }
 }
 

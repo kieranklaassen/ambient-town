@@ -18,7 +18,7 @@ import {
 
 // C3 to D#4 at offset 0 — low enough to sit in ambient-pad territory. The
 // keys are the familiar layout: the home row from A to L and the row
-// above it, with Z/X for the octave.
+// above it, with Z/X for the octave. A bass is offered an octave lower.
 const KEYS = COMPUTER_KEYS
 
 /**
@@ -43,6 +43,8 @@ interface KeyboardProps {
   latched?: readonly number[]
   /** Notes a prompt suggests (`use-prompt.ts`): each one's key is marked. A mark is not a press: nothing sounds. */
   shown?: readonly number[]
+  /** The instrument is a bass (`playsLow`): the keys lie an octave lower by themselves, and Z and X move them from there. */
+  low?: boolean
 }
 
 /**
@@ -77,9 +79,11 @@ export default function Keyboard({
   lock = null,
   latched = [],
   shown = [],
+  low = false,
 }: KeyboardProps) {
   const heldBySource = useRef<Map<string, number>>(new Map())
-  const [octaveOffset, setOctaveOffset] = useState(0)
+  const [moved, setOctaveOffset] = useState(0)
+  const octaveOffset = low ? shiftKeyboardOctave(moved, -1) : moved
   const octaveOffsetRef = useRef(octaveOffset)
   octaveOffsetRef.current = octaveOffset
 

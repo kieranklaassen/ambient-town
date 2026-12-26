@@ -33,7 +33,9 @@ export function describeHand(host: AgentHost) {
     ? 'Focus mode is off, so the person does not see the hand and their brush is not the hand\'s: set_layout with focus true shows it. The hand can be read, dealt and thrown meanwhile.'
     : bar === 'perform'
       ? 'The perform bar is up in place of the hand, so the person does not see the hand: set_layout with focusBar "hand" shows it. While the perform bar is up a press on a stroke takes its sound out or brings it back. The hand can be read, dealt and thrown meanwhile, and its five sounds are the cues of the perform bar (play_cue with soundId).'
-      : null
+      : bar === 'play'
+        ? 'The glass is up in place of the hand, so the person does not see the hand: set_layout with focusBar "hand" shows it. The hand can be read, dealt and thrown meanwhile.'
+        : null
   return {
     focusMode: focus,
     // The brush of focus mode: one slot's sound, or `any`, each stroke the next sound of a round drawn by lot.

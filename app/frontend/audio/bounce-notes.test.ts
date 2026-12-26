@@ -62,6 +62,15 @@ describe('planNotes', () => {
     ])
   })
 
+  it('holds a latched note as its finger lay on it, the bend in the piece’s tuning', () => {
+    const hand = { bend: 2, press: 0.6 }
+    const [on, off] = planNotes({ held: [{ note: 48, gain: null, hand }], chords: null }, 32, KEY_GAIN)
+    expect(on).toMatchObject({ on: true, noteId: 48, hand })
+    expect(off).toMatchObject({ on: false, noteId: 48 })
+    // Untouched, it is the event it always was.
+    expect(planNotes({ held: [{ note: 48, gain: null }], chords: null }, 32, KEY_GAIN)[0]).not.toHaveProperty('hand')
+  })
+
   it('plays the chords from the first one, on the timeline’s half-second beat', () => {
     const p = parameters()
     const chords = voiceChords(p)

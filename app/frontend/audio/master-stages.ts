@@ -9,7 +9,8 @@
 // whole mix with its reverb is what goes onto the tape, the record or the
 // radio. The plate used to be built into the engine in that place; now it is
 // an effect of the chain, and the stages stand right behind it wherever it
-// is, and at the head of a master that has no plate. They do not follow it
+// is, and at the head of a master that has no plate (behind the sum of the
+// desk the mix is on, `desks.ts`, where it is on one). They do not follow it
 // past the master's limiter: a plate moved behind that leaves them in front
 // of it, so the medium is never what leaves the page unlimited.
 //

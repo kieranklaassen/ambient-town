@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
 
 import {
   findStripHost,
+  MASTER_OWNER,
   type ChannelStrip,
   type Device,
   type MasterBus,
@@ -49,6 +50,7 @@ import {
 } from '@kieranklaassen/live-mix/react'
 import type { ProFader } from '@kieranklaassen/live-mix/pro-ui'
 
+import { INPUT_TRACK, SYNTH_TRACK } from '@/audio/arrangement-score'
 import type { LiveControlId } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { StripToolId } from '@/audio/strip-tools'
@@ -59,9 +61,11 @@ import { KeysIcon, SIGN, SpeakerIcon } from './channel-signs'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
 import { soundKindLabel } from './family-hue'
+import { DeskCell, DeskEdge } from './desk-panel'
 import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
 import { dbText, shownDb, useLevelInDb } from './level-slider'
+import { listed } from './listed'
 import { DEFAULT_MASTER_SETTINGS } from './master-controls'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
 import { ChevronDown } from './picker'
@@ -190,6 +194,15 @@ export function platesOf(inserts: readonly Device[]): (string | null)[] {
   })
 }
 
+/**
+ * The effects of a chain as its strip counts them: what the person has on the
+ * channel, without what the app pins there and without the strip of the desk
+ * the whole mix is on, which the edge of the strip shows (`DeskEdge`).
+ */
+export function ownEffects(live: LiveEngine | null, inserts: readonly Device[], pinned = 0): readonly Device[] {
+  return inserts.slice(pinned).filter((device) => !live?.isDeskStrip(device))
+}
+
 export function effectsText(count: number): string {
   if (count <= 0) return 'No effects'
   return count === 1 ? '1 effect' : `${count} effects`
@@ -204,11 +217,6 @@ export function soundsText(count: number): string {
   return count === 1 ? '1 sound' : `${count} sounds`
 }
 
-/** Names as a sentence lists them: "Rain", "Rain and Wind", "Rain, Wind and Bells". */
-export function listed(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? ''
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-}
 
 /** A turn back to the start: what Reset peaks is drawn as where the tabs' row has no room for the words. */
 function ResetIcon() {
@@ -319,6 +327,10 @@ interface StripProps {
   /** The plate colour of each effect that has a look of its own, in chain order; null for one that has none. */
   plates?: readonly (string | null)[]
   onOpenChain: () => void
+  /** Whose strip it is in the piece: the desk of the mix has a place on it by this name. */
+  owner: string
+  /** Opens the chain where the desk's own strip stands in it. */
+  onOpenDesk: () => void
   info: StripInfo
 }
 
@@ -453,6 +465,8 @@ function Strip({
   effects,
   plates,
   onOpenChain,
+  owner,
+  onOpenDesk,
   info,
 }: StripProps) {
   const side = useContext(SideContext)
@@ -771,6 +785,7 @@ function Strip({
           </button>
         )}
       </div>
+      <DeskEdge owner={owner} name={name} named={wide} disabled={disabled} onOpen={onOpenDesk} testId={`${testId}-desk`} />
     </section>
   )
 }
@@ -813,6 +828,7 @@ function useInHand(owner: string): Set<'level' | 'pan'> {
 interface SoundStripActs {
   select: (sampleId: number) => void
   openChain: (sampleId: number) => void
+  openDesk: (sampleId: number) => void
   takeName: (sampleId: number, event: ReactPointerEvent<HTMLElement>) => void
   showMerged: (sampleId: number) => void
 }
@@ -826,6 +842,7 @@ function useStableActs(acts: SoundStripActs): SoundStripActs {
   return useState<SoundStripActs>(() => ({
     select: (sampleId) => latest.current.select(sampleId),
     openChain: (sampleId) => latest.current.openChain(sampleId),
+    openDesk: (sampleId) => latest.current.openDesk(sampleId),
     takeName: (sampleId, event) => latest.current.takeName(sampleId, event),
     showMerged: (sampleId) => latest.current.showMerged(sampleId),
   }))[0]
@@ -865,6 +882,8 @@ const SoundStrip = memo(function SoundStrip({
   const meter = useStripMeter(channel.strip)
   const merged = channel.merged ?? []
   const names = [channel.name, ...merged.map((sound) => sound.name)]
+  // The first insert is the strokes' own level trim, not an effect.
+  const effects = ownEffects(live, s.inserts, channel.pinned)
   return (
     <Strip
       id={String(channel.sampleId)}
@@ -920,10 +939,11 @@ const SoundStrip = memo(function SoundStrip({
         s.release('level')
       }}
       meter={meter}
-      // The first insert is the strokes' own level trim, not an effect.
-      effects={s.inserts.length - channel.pinned}
-      plates={platesOf(s.inserts.slice(channel.pinned))}
+      effects={effects.length}
+      plates={platesOf(effects)}
       onOpenChain={() => acts.openChain(channel.sampleId)}
+      owner={channel.strip.name}
+      onOpenDesk={() => acts.openDesk(channel.sampleId)}
       info={{
         strip: infoProps(
           'Sound strip',
@@ -1035,13 +1055,15 @@ function MasterReading({ master }: { master: MasterBus | null }) {
  * effect of the chain, it is the Vibe of the paint toolbar.
  */
 function MasterEffects({
+  live,
   master,
   children,
 }: {
+  live: LiveEngine
   master: MasterBus
   children: (count: number, plates: readonly (string | null)[]) => ReactNode
 }) {
-  const inserts = useInserts(master)
+  const inserts = ownEffects(live, useInserts(master))
   return <>{children(inserts.length, platesOf(inserts))}</>
 }
 
@@ -1056,6 +1078,8 @@ interface MixViewProps extends MixProps {
   meters: { keys: MeterSource | null; mic: MeterSource | null }
   /** Shows a channel as a chain; for a sound, that sound's. */
   onOpenChain: (channel: DeviceChannel, sampleId?: number) => void
+  /** The same, brought to where the desk's own strip stands in that chain. */
+  onOpenDesk: (channel: DeviceChannel, sampleId?: number) => void
   /**
    * Draws one channel's strip in place of the mix: what stands at the left of
    * its chain. A sound is the one with `sampleId`; without a strip of its own
@@ -1084,6 +1108,7 @@ export default function MixView({
   master,
   meters,
   onOpenChain,
+  onOpenDesk,
   side,
   merging: handed,
   rows = Infinity,
@@ -1116,6 +1141,10 @@ export default function MixView({
       if (!side) onSelect(sampleId)
       onOpenChain('sound', sampleId)
     },
+    openDesk: (sampleId) => {
+      if (!side) onSelect(sampleId)
+      onOpenDesk('sound', sampleId)
+    },
     takeName: (sampleId, event) => carry.onPointerDown(sampleId)(event),
     showMerged: setListOf,
   })
@@ -1132,7 +1161,7 @@ export default function MixView({
   const partOf = (sampleId: number, part: string) =>
     stripsElement?.querySelector<HTMLElement>(`[data-channel="${sampleId}"] ${part}`) ?? null
   const askSide = (channel: MixChannel): MergeAskSide => {
-    const effects = channel.strip.inserts.slice(channel.pinned)
+    const effects = ownEffects(live, channel.strip.inserts, channel.pinned)
     return {
       sampleId: channel.sampleId,
       name: channel.name,
@@ -1174,9 +1203,11 @@ export default function MixView({
       onLevelEnd={handOn('synth.level').onEnd}
       maxLevel={maxLevel}
       meter={meters.keys}
-      effects={s?.inserts.length ?? 0}
-      plates={s ? platesOf(s.inserts) : undefined}
+      effects={s ? ownEffects(live, s.inserts).length : 0}
+      plates={s ? platesOf(ownEffects(live, s.inserts)) : undefined}
       onOpenChain={() => onOpenChain('instrument')}
+      owner={SYNTH_TRACK}
+      onOpenDesk={() => onOpenDesk('instrument')}
       info={{
         strip: infoProps(
           'Keys strip',
@@ -1241,9 +1272,11 @@ export default function MixView({
       onLevelEnd={handOn('input.level').onEnd}
       maxLevel={maxLevel}
       meter={meters.mic}
-      effects={s?.inserts.length ?? 0}
-      plates={s ? platesOf(s.inserts) : undefined}
+      effects={s ? ownEffects(live, s.inserts).length : 0}
+      plates={s ? platesOf(ownEffects(live, s.inserts)) : undefined}
       onOpenChain={() => onOpenChain('input')}
+      owner={INPUT_TRACK}
+      onOpenDesk={() => onOpenDesk('input')}
       info={{
         strip: infoProps(
           'Mic strip',
@@ -1329,6 +1362,8 @@ export default function MixView({
       effects={effects}
       plates={plates}
       onOpenChain={() => onOpenChain('master')}
+      owner={MASTER_OWNER}
+      onOpenDesk={() => onOpenDesk('master')}
       info={{
         strip: infoProps(
           'Master strip',
@@ -1365,7 +1400,7 @@ export default function MixView({
           {side.channel === 'input' &&
             (live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null))}
           {side.channel === 'master' &&
-            (live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0))}
+            (live ? <MasterEffects live={live} master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0))}
         </HeightContext>
       </SideContext>
     )
@@ -1427,7 +1462,7 @@ export default function MixView({
             channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>
           )}
         </div>
-        {live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0)}
+        {live ? <MasterEffects live={live} master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0)}
         {carriedChannel &&
           createPortal(
             // The name in hand, under the pointer: what is carried, and where it would go.
@@ -1585,6 +1620,7 @@ export function MixActs({
           <span>Reset peaks</span>
         </button>
       )}
+      {shows && <DeskCell channels={channels} />}
     </>
   )
 }

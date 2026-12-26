@@ -1,4 +1,4 @@
-import { FACTORY_PRESETS, isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+import { FACTORY_PRESETS, isKitInstrument, type FactoryPhraseName, type Phrase } from '@kieranklaassen/live-mix/dsp'
 
 import type { PresetPatch } from '@/audio/factory'
 
@@ -40,11 +40,53 @@ export function isBassInstrument(deviceId: string): boolean {
   return bassInstruments.has(deviceId)
 }
 
+/** One slow line that never lets go before the next note: what a voice that slides from key to key is for. `low` is its lowest key. */
+const slidingLine = (low: number): Phrase => ({
+  notes: [
+    { atSec: 0, durSec: 1.7, note: low },
+    { atSec: 1.5, durSec: 1.6, note: low + 7 },
+    { atSec: 2.9, durSec: 1.3, note: low + 10, gain: 0.7 },
+    { atSec: 4, durSec: 1.8, note: low + 3, gain: 0.7 },
+  ],
+})
+
+/**
+ * What the instruments are heard on that none of the phrases of the families
+ * shows: a voice that slides plays a line that joins, in the range it is
+ * played in, and a drum that is tuned plays few keys far apart, where a kit's
+ * beat would run twelve half steps of one drum up and down.
+ */
+const PRESET_PHRASES: Readonly<Record<string, FactoryPhraseName | Phrase>> = {
+  'three-waves': 'bass',
+  'solo-cello': slidingLine(43),
+  ribbon: slidingLine(55),
+  fingertip: slidingLine(55),
+  'struck-filters': {
+    notes: [
+      { atSec: 0, durSec: 0.1, note: 36, gain: 1 },
+      { atSec: 0.5, durSec: 0.1, note: 60, gain: 0.6 },
+      { atSec: 1, durSec: 0.1, note: 48 },
+      { atSec: 1.25, durSec: 0.1, note: 60, gain: 0.4 },
+      { atSec: 1.5, durSec: 0.1, note: 55, gain: 0.6 },
+      { atSec: 2, durSec: 0.1, note: 36, gain: 1 },
+      { atSec: 2.75, durSec: 0.1, note: 36, gain: 0.6 },
+      { atSec: 3, durSec: 0.1, note: 48 },
+      { atSec: 3.5, durSec: 0.1, note: 72, gain: 0.6 },
+      { atSec: 3.75, durSec: 0.1, note: 67, gain: 0.5 },
+      { atSec: 4, durSec: 0.1, note: 36, gain: 1 },
+    ],
+  },
+}
+
 /**
  * An instrument on one of its own presets, with no effects, as a patch: what
  * the preview renders to let a preset be heard before it is loaded.
  */
-export function devicePresetPatch(device: { id: string; name: string }, preset: string): PresetPatch {
+export function devicePresetPatch(
+  device: { id: string; name: string },
+  preset: string,
+): PresetPatch & { preview?: FactoryPhraseName | Phrase } {
+  const phrase = PRESET_PHRASES[device.id]
   return {
     id: presetPreviewId(device.id, preset),
     name: `${device.name} · ${preset}`,
@@ -56,6 +98,7 @@ export function devicePresetPatch(device: { id: string; name: string }, preset: 
     description: '',
     instrument: { deviceId: device.id, preset },
     effects: [],
+    ...(phrase === undefined ? {} : { preview: phrase }),
   }
 }
 

@@ -20,14 +20,17 @@ const library = vi.hoisted(() => ({ asked: 0, offline: false }))
 const loader = vi.hoisted(() => ({
   asked: [] as [number, string][],
   /** What the piece told the loader to do when a sound's audio is in the engine. */
+  /** The tuning it renders a sound's notes in. */
+  tuning: null as ((sampleId: number) => { tuning: string; root: number }) | null,
   loaded: null as ((sampleId: number, sample: { buffer: { numberOfChannels: number } }, asked: boolean) => void) | null,
 }))
 
 vi.mock('@/audio/sample-loader', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/audio/sample-loader')>()),
   SampleLoader: class {
-    constructor(host: { loaded: NonNullable<typeof loader.loaded> }) {
+    constructor(host: { loaded: NonNullable<typeof loader.loaded>; tuning: NonNullable<typeof loader.tuning> }) {
       loader.loaded = host.loaded
+      loader.tuning = host.tuning
     }
     load(sampleId: number, url: string) {
       loader.asked.push([sampleId, url])
@@ -158,9 +161,14 @@ describe('the audio a piece loads for its strokes', () => {
      * Saves a piece of these strokes to a file as the app does, and opens the file. With `flatBefore` it is a
      * piece saved with its Depth at 0 by a build from before a piece said which pan its levels are written for.
      */
-    const save = async (strokes: ReturnType<typeof stroke>[], flatBefore = false) => {
+    const save = async (
+      strokes: ReturnType<typeof stroke>[],
+      flatBefore = false,
+      also: (arrangement: InstanceType<typeof Arrangement>) => void = () => {},
+    ) => {
       const arrangement = new Arrangement()
       arrangement.commit(strokes, 'Paint')
+      also(arrangement)
       if (flatBefore) arrangement.setDepth(0)
       let saved = arrangement.serialize()
       if (flatBefore) {
@@ -207,6 +215,20 @@ describe('the audio a piece loads for its strokes', () => {
     loader.loaded?.(7, { buffer: { numberOfChannels: 1 } }, true)
     expect(today.piece.arrangement.soundLevel(7)).toBe(1)
     await today.piece.close()
+  })
+
+  it('has each sound rendered in the tuning of the piece, or in the one it has there for itself', async () => {
+    const { save, openFile, rain } = await player()
+    const { piece } = await openFile(
+      await save([rain('a', 0)], false, (arrangement) => {
+        arrangement.setKey({ root: 9, scale: 'minor' })
+        arrangement.setTuning('just')
+        arrangement.setOwnTuning('brush-8', { tuning: 'overtones', root: 2 })
+      }),
+    )
+    expect(loader.tuning?.(7)).toMatchObject({ tuning: 'just', root: 9 })
+    expect(loader.tuning?.(8)).toMatchObject({ tuning: 'overtones', root: 2 })
+    await piece.close()
   })
 
   it('loads the audio of every chord a stroke takes in turn, not only the one it starts on', async () => {

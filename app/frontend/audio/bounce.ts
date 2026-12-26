@@ -66,6 +66,7 @@
 import {
   ParamLane,
   ScoreDocument,
+  FINGER_AXES,
   canHoldRender,
   clipSourceOnPass,
   defaultStrip,
@@ -174,6 +175,8 @@ export interface DeviceState {
    * the top of the clock, so the same piece exports the same every time.
    */
   modulations?: Record<string, ParamModulation>
+  /** A channel's strip of the desk the mix is on (`desks.ts`): in a bounce as it is live, and left out of a merge of strokes. */
+  desk?: true
 }
 
 export interface StripState {
@@ -357,13 +360,14 @@ function effectsOf(
   pinned: number,
   states: PluginStates = NO_STATES,
   moved: Moved = UNMOVED,
+  laid: (device: Device) => boolean = () => false,
 ): DeviceState[] {
   return inserts
     .slice(pinned)
     .filter(
       (device) => !device.bypass && !isAlignmentDelay(device) && !isMissingNativeDevice(device),
     )
-    .map((device) => deviceState(device, states, moved))
+    .map((device) => ({ ...deviceState(device, states, moved), ...(laid(device) ? { desk: true as const } : {}) }))
 }
 
 /**
@@ -478,14 +482,14 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         ...(missing.length > 0 ? { missing } : {}),
         automation: (scored ? scored.breakpoints : automation.breakpoints).map((point) => ({ ...point })),
         strip: stripState(track.strip),
-        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved),
+        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved, (device) => live.isDeskStrip(device)),
         ...(channel?.shared ? { channel: channel.channel } : {}),
       }
     }),
     channels: live.channelBuses().map(({ sampleId, bus }) => ({
       sampleId,
       strip: stripState(bus.strip),
-      effects: effectsOf(bus.strip.inserts, 0, states, moved),
+      effects: effectsOf(bus.strip.inserts, 0, states, moved, (device) => live.isDeskStrip(device)),
     })),
     instrument: instrumentState(live, states, moved),
     seed: seedOf(live.document.score),
@@ -1159,8 +1163,10 @@ export async function scheduleNotes(
   const send = (group: readonly NoteEvent[]) => (): Promise<void> => {
     for (const event of group) {
       // Past the note maker: what it writes was written when the notes were planned.
-      if (event.on) offline.instrumentNoteOn(event.noteId, event.frequency, event.gain, event.part)
-      else offline.instrumentNoteOff(event.noteId, event.part)
+      if (event.on) {
+        offline.instrumentNoteOn(event.noteId, event.frequency, event.gain, event.part)
+        for (const axis of FINGER_AXES) if (event.hand?.[axis] !== undefined) offline.instrumentNoteFinger(event.noteId, axis, event.hand[axis])
+      } else offline.instrumentNoteOff(event.noteId, event.part)
     }
     return offline.notesDelivered()
   }

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-511 things a person can do: 498 an agent can do too, through 247 tools, and 13 only a person can.
+519 things a person can do: 506 an agent can do too, through 253 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -906,6 +906,8 @@ message.
 | Reset the highest peak a strip holds, or every strip's | Mix tab, the peak number under a strip's meter (on the Master at its head), or a click on the meter; Reset peaks at the end of the tabs while the Mix shows | `reset_peaks`, `get_mix` | get_mix reads the peak as peakDb. The peaks are the page's own: not saved with the piece and not an undo step. |
 | Merge two channels of the mix into one | Mix tab, the name of a strip dragged onto another; Find, Merge | `merge_channels`, `get_mix` | The strokes of the first sound play through the second one's strip from then on, at that strip's level, pan, mute and solo. One chain of effects is kept: the one of the channel that has effects, and with effects on both the person is asked, the agent says which with keep. One undo step. |
 | Split a merged sound off its channel again | Mix tab, the +N at the head of a merged strip, Split; Find, Split | `split_channel`, `get_mix` | The sound gets a strip of its own at the channel's level, pan, mute and solo, so it is as loud as it was, without the effects: those stay with the channel. One undo step. |
+| Put the mix on a desk or take it off, turn how much of the desk there is and its hiss, and hold it against the desk before | Mix tab, the Desk cell at the end of the tabs: a front, Amount, Hiss, Compare; Compare beside the cell; Find, Mix on | `set_desk`, `get_mix` | Every channel ends in a strip of the desk and the Master begins with its sum. A desk with its values in one call is one undo step; Compare pressed to and fro is one, and none once it is back. The state of the mix names the desk it is on. |
+| Take one channel off the desk of the mix, and put it back | A channel's chain, Take off and Put back beside the desk's plate; the panel of the Desk cell, Put back | `set_desk`, `remove_effect`, `get_channel` | onDesk false or true with a channel. Where a chain is read, the strip is marked deskOfTheMix; taken out as any effect is, it leaves the channel off the desk as well. |
 | Take solo off every strip | Mix tab, Clear beside how many are soloed, at the end of the tabs | `set_sound_mix`, `set_channel_mix` |  |
 | Switch a strip's ambient EQ and compressor, and the master's limiter, on and off | Mix tab, EQ and Comp on a strip, and Limit on the Master | `set_strip_tools` | Each is an effect in the channel's chain once added: update_effect turns its knobs, and get_mix says how many dB it is taking off. The master's limiter is there and on in every piece from the start, last in its chain, with Auto gain turning a quiet mix up to its ceiling (update_effect sets autoGain, 0 is off; get_mix reads autoGainDb); add_effect and load_chain put what they add in front of it. A tool whose device cannot be made is refused with a sentence that says so; the cell a person pressed says the same in its title and the info view until a press of it goes through. |
 | Set the Master's reverb (its mix, decay, damping and pre-delay) and gain | Master tab (Master in the list Chain of, or the arrow at the foot of the Master strip): Master gain, and the reverb a new piece has first among the effects; the fader of the Master strip | `set_control` | Saved with the piece; a turn of a fader or a knob is one undo step. The reverb is one of the Master's effects, so the effect tools reach it too; where it was removed, reverb mix above 0 puts it back. |
@@ -946,7 +948,7 @@ message.
 | Add a whole chain to a sound, the Keys, the Mic or the Master, after the effects it has | Sound, Keys, Mic and Master tabs, Add chain at the end of the chain: a row on the Chains side of its list, Return or a double-click, or Shift+Return to add it and keep the list open; the recent chains named after it | `add_chain` | Its effects go in after the ones there, in the chain's order, and nothing comes off: one undo step takes the whole chain back. On the master, while its limiter is last, they go in front of it and a chain that ends in an Ambient Limiter of its own, the kind the master keeps, is added without it; a limiter of another kind is one of its effects and goes in with them. load_chain is the browser's Load onto, which puts the chain in the place of what is there. |
 | Go between the effects and the chains in the list at the end of a chain; search the chains and narrow them | The list of Add effect or Add chain: Effects and Chains at its head; on the Chains side the search, All, Recent, Starred, the tick that puts what fits the channel first, and the column of groups | `list_patches`, `get_patch`, `get_picks` | Which side is up, the search and the chips are the person's view. The agent lists the chains with list_patches (type "chain", query, category, pack), reads one with get_patch, and what was picked lately with get_picks. |
 | Hear a chain from the list at the end of a chain before adding it | The Chains side of the list: the play cell beside the picked chain's count of effects | `audition_patch`, `stop_audition` | The same eight seconds the browser's Chains list plays. The agent cannot hear it; measure_patch reads it. |
-| Open a picker, search it and narrow it with its chips | Add effect at the end of a chain; Keys tab, Instrument, its name. In each, chips under the search and a column of kinds or families beside the list | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. The instrument picker lists the instruments under their families (Pads to Drums) and finds a family by its name: list_devices gives each instrument its family and takes family, so "drum" is the kits; "drums" is taken for it as well, and list_sounds takes "drum" for its drums. |
+| Open a picker, search it and narrow it with its chips | Add effect at the end of a chain; Keys tab, Instrument, its name. In each, chips under the search and a column of kinds or families beside the list | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. The instrument picker lists the instruments under their families (Pads to Drums) and finds a family by its name: list_devices gives each instrument its family and takes family, so "drum" is the kits and the one drum tuned to every key; "drums" is taken for it as well, and list_sounds takes "drum" for its drums. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, bypass it | Effect panel; a switch among the knobs (Off and On, or one of two) goes over at a press, or at Enter with the keys on it | `update_effect` |  |
 | Put an LFO on a knob of an effect, so the knob's value swings by itself | A right-click on the knob (or the menu key with the keys on it): Add LFO. Its settings open at once | `set_knob_lfo` | A modulation, in the modular way: a slow sine at first. One LFO a knob, on any number of knobs. Saved with the piece and in an export; one undo step. The app's own effects take one; a plug-in and the plain filter, EQ, compressor and delay do not yet, and the menu and the tool say so. |
@@ -982,10 +984,16 @@ message.
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Play notes | Keys tab, Play, Set up inputs: the keys in the sheet; the computer keyboard | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
+| Play notes | Keys tab, Play, Set up inputs: the keys in the sheet; the computer keyboard; the glass | `note_on`, `note_off`, `play_notes` | The agent names MIDI notes outright, so the keyboard's octave shift (Z, X) has no use for it. |
+| Bend, press and slide a note with the finger that holds it | The glass, in the Keys chain and under Play in focus mode; a controller with a channel for each finger; the pads of a Push | `bend_note`, `play_notes` | bend_note moves a note held with note_on; play_notes and create_sound take a whole line for each note, under fingers. A finger that settles onto a note, and one that presses by moving up its key, are the hand's: the agent names the bend and the press outright. |
+| Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | Keys tab, Play: Glass, and the row over the glass; focus mode, Play: the same row; Set up inputs: Glass beside the keys | `set_glass` | Kept in this browser. No undo step. |
+| Make the glass taller or lower in focus mode | Focus mode, Play: the handle over the glass, dragged or moved with the arrow keys | `set_glass` | With heightPx. |
 | Latch; scale lock, key and scale | Keys tab, Play: Key, and the ticks Latch and Keep to the scale | `set_play_tools` |  |
 | Set the key of the piece | Top bar, Key, after the transport; Keys tab, Play: the same two fields | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
-| Set the tuning of the piece | Top bar, Key: the field after the scale (behind More in a narrower window); Keys tab, Play: the same field | `set_play_tools` | With tuning, above the root. Slendro, Pelog, Rast and Bayati set their own scale in the same undo step. What the agent hears names each tone by the key whose tuned pitch is nearest it. An undo step. |
+| Set the tuning of the piece, and the note it is built on | Top bar, Key: the cell after the scale (behind More in a narrower window), which opens the list of tunings; Keys tab, Play: the same cell | `set_play_tools`, `set_tuning` | set_play_tools with tuning takes one in the same step as a key; set_tuning with of "piece" also sets its root. One that is laid on a scale sets the scale in the same undo step. What the agent hears names each tone by the key whose tuned pitch is nearest it. An undo step. |
+| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | Keys tab, Instrument: Tuning, under the presets; the chain of a painted sound: the Tuning block at its head. As the piece, on top of the list, gives it up | `set_tuning`, `list_tunings` | With of "keys", or "sound" and soundId; tuning as-piece gives it up. Drums and what has no notes have no tuning to set, and what plays whole keys says so. An undo step. |
+| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | The list of tunings: the search, the column of kinds, the shape at a row's end, and the picture beside the list | `list_tunings` | The list as it is searched is the person's view. The agent reads the cents of every key. |
+| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | The list of tunings: the play cell on a row; Chord, Scale and Plain tone beside the list | `audition_tuning`, `stop_audition` | It plays beside the piece, at the preview volume, and no take or recording has it. The agent cannot hear it. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Status bar, the keyboard cell left of Key Map (behind More of the top bar in a window under 960 px of a piece read by BPM, in the menu on a small screen); N | `set_play_tools` | The usual key for it is M: M is the mixer here. The agent's notes are MIDI numbers and play either way. |
 | Read the chord loop and what each place could take | Keys tab, Chords: the four cards, and the row of swaps under them | `get_chords` |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Keys tab, Chords: Play the loop in its head, and the pickers along its foot; the notes of one chord in the row under the cards | `set_chords` |  |
@@ -1000,7 +1008,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Show the perform deck in the bottom bar, and go back to the mix | Status bar, Perform; Shift+P; Find; Mix at the start of the deck's head | `set_layout` | With stripView "perform", which also opens a folded bar; "mix" goes back. What is being performed goes on as it is while the deck is put away. |
-| In focus mode, swap the hand for the perform bar, and back | Focus mode, Draw and Perform on the top edge of the bar under the field; Shift+P | `set_layout` | With focusBar. The perform bar has the scenes, the hand's five sounds as cues, the dials and Reset; each is the tool of its row here. |
+| In focus mode, swap the hand for the glass or the perform bar, and back | Focus mode, Draw, Play and Perform on the top edge of the bar under the field; Shift+P | `set_layout` | With focusBar. The perform bar has the scenes, the hand's five sounds as cues, the dials and Reset; each is the tool of its row here. |
 | See the scenes, the sounds that are in, the dials, the cues and where the performance stands | The perform deck: the live set the piece is performed with, and the line in its head | `get_perform` | A performance rides on top of the piece and is never written to it. get_state says in a line whether the piece is being performed. |
 | Go to a scene on the next line, and call off one that waits | Perform deck, a scene's pad; the scenes of focus mode's perform bar; a key or a pad mapped to its place | `go_to_scene` | A piece that stands still starts playing. now goes at once; cancel calls off the scene that waits, as a second press does. No undo step. |
 | Bring a sound in, or take a sound out, without touching its fader | Perform deck, Sounds in, a sound's cell; in focus mode with the perform bar, a press on a stroke of the sound on the field | `set_sound_in` | All of the sound's strokes go with it, and the keys are a sound too. level puts it somewhere between. The mix stays as composed and it is no undo step. |
@@ -1346,6 +1354,7 @@ message.
 | `reset_peaks` | Reset the peak numbers of the mix | needs audio |
 | `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
+| `set_desk` | Put the mix on a desk | needs audio |
 | `listen` | Listen to the piece or a channel | needs audio |
 | `render_audio_preview` | Render a preview to hear | reads only, needs audio |
 
@@ -1389,12 +1398,17 @@ message.
 | --- | --- | --- |
 | `note_on` | Hold notes | needs audio |
 | `note_off` | Release notes |  |
+| `bend_note` | Bend, press or slide a held note | needs audio |
 | `play_notes` | Play a phrase | needs audio |
 | `set_play_tools` | Latch, scale lock, the key and tuning |  |
 | `get_chords` | Read the chords | reads only |
 | `set_chords` | Set up the chords |  |
 | `swap_chord` | Swap one chord |  |
 | `generate_chords` | Generate new chords |  |
+| `list_tunings` | List the tunings, and what is in which | reads only |
+| `set_tuning` | Tune the piece, or one instrument alone |  |
+| `audition_tuning` | Play a chord or a scale in a tuning | needs audio |
+| `set_glass` | The glass the instrument is played on |  |
 | `list_note_makers` | List the note makers | reads only |
 | `set_note_maker` | Put a note maker in front of the instrument |  |
 

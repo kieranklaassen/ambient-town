@@ -38,10 +38,13 @@ import type { LiveControlId, LiveControlValues } from '@/audio/live-controls'
 import type { LinkAudioState } from '@/audio/link-sync'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
+import type { OwnTuning } from '@/audio/own-tuning'
+import type { TuningPhraseAsk } from '@/audio/tuning-phrase'
 import type { PerformanceReading } from '@/audio/performance'
 import type { StartPlugin } from '@/audio/piece-start'
 import type { FieldGrid } from '@/audio/tempo'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
+import type { TakeNote } from '@/audio/take-notes'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { AgentKeyStatus } from './desktop'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -50,6 +53,7 @@ import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import type { ExportNote, ExportSummary } from '@/pages/live/export-file'
 import type { ExportSettings } from '@/pages/live/export-settings'
 import type { Hand } from '@/pages/live/focus-hand'
+import type { GlassPrefsStore } from '@/pages/live/glass/glass-prefs'
 import type { MoveOptions, PerformRig } from '@/pages/live/perform'
 import type { RemotePaint } from '@/pages/live/remote-sounds'
 import type { FocusBar } from '@/pages/live/perform-strip'
@@ -125,6 +129,8 @@ export interface SoundEntry extends SampleItem {
   description?: string
   /** The pack a factory sound is from, by its id; left out for the bank's own. */
   pack?: string
+  /** What was played in a kept take of the keys (audio/take-notes.ts). */
+  notes?: readonly TakeNote[]
 }
 
 /** Ableton Link as the page shows it: in the desktop app only, `absent` in a browser tab. */
@@ -226,7 +232,7 @@ export interface AgentPageState {
     on: boolean
     fullScreen: boolean
     canFullScreen: boolean
-    /** Which bar focus mode has under the field: the hand to draw with, or the perform bar. */
+    /** Which bar focus mode has under the field: the hand to draw with, the perform bar, or the glass to play on. */
     bar: FocusBar
   }
   /**
@@ -846,6 +852,8 @@ export interface AgentHost {
   readonly sketches: Sketches
   /** The hand: the five sounds focus mode draws with. Read after `settle()`, it knows the sounds as the page lists them. */
   readonly hand: Hand
+  /** How the glass is laid and played: this browser's choices (`pages/live/glass/glass-prefs.ts`). */
+  readonly glass: Pick<GlassPrefsStore, 'get' | 'change'>
   /**
    * The performance: scenes, the sounds that are in, three dials and cues,
    * played on top of the piece and never written to it. The set it plays is
@@ -951,7 +959,7 @@ export interface AgentHost {
    * promise waits for that.
    */
   setFocus(on: boolean): void | Promise<void>
-  /** Which bar focus mode has under the field: Draw and Perform on the bar's top edge. Kept for when the mode is next on. */
+  /** Which bar focus mode has under the field: Draw, Play and Perform on the bar's top edge. Kept for when the mode is next on. */
   setFocusBar(bar: FocusBar): void
   /**
    * Asks for the whole screen, or gives it back. False where the browser
@@ -1201,6 +1209,12 @@ export interface AgentHost {
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
   previewPreset(preset: PresetPatch): void
   previewChain(chain: ChainPatch): void
+  /**
+   * Plays a chord or a scale in a tuning beside the piece, as the list of tunings does: on the plain tone, on
+   * the Keys' instrument or on a painted sound's, by its id. Answers what it is heard on: a tuning does not
+   * show on every instrument, and there it is the plain tone.
+   */
+  previewTuning(ask: TuningPhraseAsk, on: 'plain' | 'keys' | number): 'plain' | 'instrument'
   stopPreview(): void
   setControl(id: LiveControlId, value: number): void
 
@@ -1225,23 +1239,29 @@ export interface AgentHost {
   setScale(scale: ScaleLock): void
   /**
    * The tuning the keys play in (`arrangement.snapshot.tuning`), as the
-   * picker beside the key sets it: an undo step. Slendro, Pelog, Rast and
-   * Bayati set the key's scale in the same step; a key given beside it is
-   * set in that step instead.
+   * picker beside the key sets it: an undo step. One that is laid on a scale
+   * (`KEY_TUNING_SCALES`) sets the key's in the same step; a key given beside
+   * it is set in that step instead, and so is the root the tuning is set on
+   * where that is not the key's (null: the key's again).
    */
-  setTuning(tuning: KeyTuningId, key?: ScaleLock): void
+  setTuning(tuning: KeyTuningId, key?: ScaleLock, root?: number | null): void
+  /**
+   * The tuning the Keys (`KEYS_TUNED`) or one painted sound (`soundTuned`)
+   * has for itself, or null for the piece's again: an undo step.
+   */
+  setOwnTuning(holder: string, own: OwnTuning | null): void
   /** The note maker in front of the Keys' instrument, or none (`arrangement.snapshot.maker`), as the Notes block sets it: an undo step. */
   setNoteMaker(maker: PatchMaker | null, label: string): void
   /**
-   * What a key is tuned against now, as the note router has it: the piece's
-   * tuning on its root, against the root of the chord the loop plays; Equal
+   * What a key is tuned against now, as the note router has it: the Keys' own
+   * tuning or the piece's, on its root, against the root of the chord the loop plays; Equal
    * while a kit is under the keys. What listening to the keys judges pitch by.
    */
   keyTuning(): KeyTuning
   /**
    * What the rest of what sounds is judged by. With no sound, the piece's
    * tuning on its root against the chord the loop plays, whatever is under
-   * the keys. For one sound, the tuning its audio was rendered in: a factory
+   * the keys. For one sound, its own or the piece's, as its audio was rendered in: a factory
    * sound under By ear against its own chord, a generated one against the
    * chord it was generated on, one never rendered (an upload, a take, a
    * factory sound still in Equal) as it is.

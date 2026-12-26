@@ -93,6 +93,10 @@ move the pads; **Accent** plays every pad at full level. How hard a pad is
 hit is its level. Pads go through the same router as the keys, so **latch**
 and **scale lock** apply.
 
+A finger that stays on a pad goes on being heard, where the instrument hears
+fingers: how hard it lies is the press of its note, and on a Push 3 it bends
+and slides it too (`docs/fingers.md`).
+
 **Note** again (Chords): the top four rows are the chord loop, one row for
 each of its four places, with the key's seven chords across in the ring of
 thirds the Chords panel uses. A pad puts that chord in that place. The
@@ -407,6 +411,8 @@ Not checked:
   the dim green of the scene buttons next to Play's green, or a dim sound
   colour next to a dark pad; nobody has felt a cue pad under a finger or
   Energy under one on the strip.
+- A finger that rests on a pad: the pressure of a Push 2, and the bend, slide
+  and pressure of a Push 3, are read from messages made by hand.
 - Push 3 in particular: its port names, its extra buttons and the jog wheel
   are from other drivers, not from Ableton.
 - The LED colours. They are picked by number; how they look on the pads next

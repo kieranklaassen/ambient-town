@@ -96,6 +96,7 @@ import {
   type Device,
   type DeviceRegistry,
   type Engine,
+  type FingerAxis,
   type EngineOptions,
   type GroupTrack,
   type InstrumentTrack,
@@ -127,6 +128,8 @@ import {
   isKitInstrument,
   registerStockWasmDevices,
   type KeyTuning,
+  type KeyTuningId,
+  WasmDevice,
   type WasmDeviceOptions,
   type ZoneMap,
   type ZonePlan,
@@ -147,6 +150,7 @@ import {
   INSTRUMENT_META,
   KEY_META,
   MAKER_META,
+  TUNINGS_META,
   SYNTH_TRACK,
   addedEffectIndex,
   brushLaneId,
@@ -190,6 +194,8 @@ import {
   type SinkContext,
 } from './audio-output'
 import { decodeAudioFile } from './audio-file'
+import { DeskChanges } from './desk-seam'
+import { isLaidDesk } from './desk-strip'
 import { FoundLevel, type ListeningLimiter } from './found-level'
 import { closeMicrophone, preferPlaybackSession } from './audio-session'
 import { INPUT_MODE_RAMP_SEC, InputFormat, type InputMode } from './input-format'
@@ -208,13 +214,15 @@ import {
   type StandInPlace,
   type TakeBridge,
 } from './loop-recorder'
-import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
+import { INSTRUMENT_KEY_GAIN, SINE_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { reverbOf, type ReverbParam } from './live-controls'
 import { placeInserts, stagedOrder, withMaster, withoutStages } from './master-stages'
 import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpace } from './space-dial'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { Metronome } from './metronome'
 import { KeysMaker, makerEntry, makerFrom, makerKeyOf, makerLevelScale, sameMaker } from './note-maker'
+import { paramsWithClock } from './own-clock'
+import { KEYS_TUNED, ownTuningsFrom, sameOwnTuning, withOwnTuning } from './own-tuning'
 import { EQUAL_TUNING, scaleLockFrom } from './play-tools'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
@@ -838,6 +846,7 @@ export class LiveEngine {
     out: {
       noteOn: (noteId, frequency, gain, part) => this.instrumentNoteOn(noteId, frequency, gain, part),
       noteOff: (noteId, part) => this.instrumentNoteOff(noteId, part),
+      noteFinger: (noteId, axis, value) => this.instrumentNoteFinger(noteId, axis, value),
     },
   })
   // The instruments of the maker's voices that have one of their own, and the strip they play into.
@@ -847,8 +856,13 @@ export class LiveEngine {
   private makerPartsAsked = '{}'
   private makerPartsSettled: Promise<void> = Promise.resolve()
   private readonly makerTails = new Set<{ device: NoteDevice; timer: ReturnType<typeof setTimeout> }>()
+  /** The instrument that was last asked whether it hears fingers, and what it said. */
+  private fingersOf: { device: Device | null; hears: boolean } = { device: null, hears: false }
   /** The instrument the keys were on when they were last followed: another one has let go of what it held. */
   private makerInstrument: NoteDevice | null = null
+
+  /** What a change of desks goes through; null on an engine that renders to a file. */
+  private readonly desks: DeskChanges | null
 
   private constructor(
     context: AudioContext,
@@ -860,7 +874,9 @@ export class LiveEngine {
     vibeStage: VibeStage,
     toneStage: ToneStage,
     audition: InstrumentDevice,
+    desks: DeskChanges | null = null,
   ) {
+    this.desks = desks
     this.context = context
     this.engine = engine
     this.document = document
@@ -1003,6 +1019,9 @@ export class LiveEngine {
     // The sine core is an instrument like the library's: an arrangement names it.
     if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
+    // A change of desks is not heard as one: the mix dips for it, and a strip that comes by itself crosses over from the sound as it was (`desk-seam.ts`).
+    const desks = DeskChanges.of(context, engine.master)
+    desks?.register(engine.devices)
     // Whatever plug-in the arrangement names and nothing above brought: a
     // stand-in, so the arrangement plays and keeps the plug-in's settings.
     registerMissingNativeDevices(document.score, engine.devices)
@@ -1043,11 +1062,20 @@ export class LiveEngine {
     try {
       // The app fetches and decodes samples itself (it wants their peaks and
       // kind for the field), so the renderer is told not to.
-      const renderer = loadScore(engine, played, {
+      const follows: ScoreRenderer[] = []
+      const shown = desks?.follow(played, async () => {
+        // The renderer takes a change up in the turn after it is told of it.
+        await Promise.resolve()
+        await follows[0]?.whenIdle()
+        // The rest of what a render brings that touches the master's chain, while nothing of it is heard.
+        live?.putMasterInOrder()
+      })
+      const renderer = loadScore(engine, shown ?? played, {
         instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
         resolveSource: () => undefined,
         onError: didNotRender,
       })
+      follows.push(renderer)
       await renderer.whenIdle()
       while (loaded) await bringUpLoaded(renderer)
 
@@ -1061,6 +1089,7 @@ export class LiveEngine {
         vibeStage,
         toneStage,
         audition,
+        desks,
       )
       if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
       if (devices.ears) live.earDevices = devices.ears
@@ -1086,6 +1115,7 @@ export class LiveEngine {
       if (live) live.dispose()
       else {
         audition.dispose()
+        desks?.dispose()
         vibeStage.dispose()
         toneStage.dispose()
         engine.dispose()
@@ -1114,6 +1144,8 @@ export class LiveEngine {
   /** Resolves once the graph reflects every change made to the document so far. */
   async whenRendered(): Promise<void> {
     await Promise.resolve()
+    // A change of desks waits for the way out to close before the graph is told of it.
+    await this.desks?.whenChanged()
     await this.renderer.whenIdle()
   }
 
@@ -1130,14 +1162,20 @@ export class LiveEngine {
     }
   }
 
+  /** What a render leaves to do on the master. */
+  private putMasterInOrder(): void {
+    // A plate, or the sum of a desk, that came or went leaves the stages out of place.
+    this.placeStages()
+    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
+    this.writeSpace(this.spaceOnGraph)
+  }
+
   private async announceRender(): Promise<void> {
     await this.whenRendered()
     // Closed while the graph caught up: there is nothing left to tell of.
     if (this.renderer.isDisposed) return
-    // Ahead of whoever taps the master's chain below: a plate that came or went leaves the stages out of place.
-    this.placeStages()
-    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
-    this.writeSpace(this.spaceOnGraph)
+    // Ahead of whoever taps the master's chain below.
+    this.putMasterInOrder()
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
@@ -1354,10 +1392,19 @@ export class LiveEngine {
     this.engine.transport.setRate(Math.min(MAX_SPEED, Math.max(MIN_SPEED, rate)))
   }
 
-  /** A key of the keys: into the piece's note maker where it has one, and else straight to the instrument. */
-  noteOn(noteId: number, frequency: number, gain = 0.5): void {
+  /**
+   * A key of the keys: into the piece's note maker where it has one, and else straight to the instrument.
+   * `key` is which key it is where the id does not say it: a finger's own voice (`finger-voices.ts`).
+   */
+  noteOn(noteId: number, frequency: number, gain = 0.5, key?: number): void {
     this.followInstrument()
-    this.keysMaker.noteOn(noteId, frequency, gain)
+    this.keysMaker.noteOn(noteId, frequency, gain, key)
+  }
+
+  /** A finger bends, presses or slides one note of the keys. Nothing where a note maker plays, or the instrument has no fingers. */
+  noteFinger(noteId: number, axis: FingerAxis, value: number): void {
+    this.followInstrument()
+    this.keysMaker.noteFinger(noteId, axis, value)
   }
 
   noteOff(noteId: number): void {
@@ -1379,6 +1426,29 @@ export class LiveEngine {
     const own = part === undefined ? undefined : this.makerParts.get(part)
     if (own) own.device.noteOn(noteId, frequency, gain)
     else this.synth.noteOn(noteId, frequency, gain)
+  }
+
+  /** Whether a finger on a key bends, presses and slides its note now: the instrument hears fingers, and no note maker writes the notes. */
+  get fingers(): boolean {
+    return !this.makerPlays && this.instrumentFingers
+  }
+
+  /** Whether what the keys are on hears fingers. A stock instrument takes the call whether it does or not, so its descriptor is asked. */
+  private get instrumentFingers(): boolean {
+    const { device } = this.synth
+    if (device !== this.fingersOf.device) {
+      const hears = device instanceof WasmDevice ? this.engine.devices.get(device.id)?.fingers === true : device.noteFinger !== undefined
+      this.fingersOf = { device, hears }
+    }
+    return this.fingersOf.hears
+  }
+
+  /** A finger on a note, past the note maker as `instrumentNoteOn` is. */
+  instrumentNoteFinger(noteId: number, axis: FingerAxis, value: number): void {
+    // An instrument that does not hear the finger did not bend: what is kept is what sounded.
+    if (!this.instrumentFingers) return
+    if (this.keepChannel === 'keys') this.keepBufferValue?.noteFinger(noteId, axis, value)
+    this.synth.noteFinger(noteId, axis, value)
   }
 
   instrumentNoteOff(noteId: number, part?: string): void {
@@ -1609,23 +1679,23 @@ export class LiveEngine {
     if (pick !== this.instrumentPick) return false
     const playing = instrumentOf(this.document.score)
     if (!playing || (idAlone && playing.deviceId === id)) return false
-    const name = this.engine.devices.describe(id).name
-    const label = `Play ${name}`
-    const applied = this.write(
-      {
-        type: 'device.replace',
-        id: playing.id,
-        device: {
-          id: freshDeviceId(this.document.score, id),
-          deviceId: id,
-          params: { ...params },
-          bypass: false,
-          ...(state === undefined ? {} : { state }),
-        },
+    const descriptor = this.engine.devices.describe(id)
+    const label = `Play ${descriptor.name}`
+    const starts = { ...(id === BUILT_IN_INSTRUMENT ? { gain: SINE_GAIN } : {}), ...params }
+    const replace: Operation = {
+      type: 'device.replace',
+      id: playing.id,
+      device: {
+        id: freshDeviceId(this.document.score, id),
+        deviceId: id,
+        // One with a clock of its own starts with the piece's.
+        params: paramsWithClock(this.document.score, descriptor, starts),
+        bypass: false,
+        ...(state === undefined ? {} : { state }),
       },
-      label,
-      author,
-    )
+    }
+    const tuning = this.presetTuningOps()
+    const applied = this.write(tuning.length > 0 ? { type: 'batch', label, ops: [replace, ...tuning] } : replace, label, author)
     if (!applied) return false
     await this.instrumentLoaded()
     return true
@@ -1753,6 +1823,7 @@ export class LiveEngine {
             device: { id: freshDeviceId(this.document.score, ZONE_INSTRUMENT), deviceId: ZONE_INSTRUMENT, params: { ...params }, bypass: false },
           },
           { type: 'score.setMeta', patch: { [INSTRUMENT_META]: { id: instrument.id, name: instrument.name } } },
+          ...this.presetTuningOps(),
         ],
       },
       label,
@@ -1827,10 +1898,18 @@ export class LiveEngine {
     if (pick !== this.instrumentPick) return 'superseded'
     const swapped = instrumentOf(this.document.score)?.deviceId !== settings.deviceId
     const label = `Load ${preset.name}`
-    const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, preset))
+    const params = paramsWithClock(
+      this.document.score,
+      this.engine.devices.describe(settings.deviceId),
+      settings.params ?? {},
+      settings.preset,
+    )
+    const timed = { ...preset, instrument: { ...settings, params } }
+    const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, timed))
     // A preset is what plays the notes whole: one with no note maker takes out the one that was there.
     const maker = makerFrom(preset.maker)
     if (!sameMaker(maker, this.maker)) ops.push({ type: 'score.setMeta', patch: { [MAKER_META]: makerEntry(maker) } })
+    ops.push(...this.presetTuningOps(preset.tuning))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     if (!applied) {
       await this.whenRendered()
@@ -1838,6 +1917,24 @@ export class LiveEngine {
     }
     await this.instrumentLoaded()
     return swapped ? 'swapped' : 'updated'
+  }
+
+  /**
+   * What of the Keys' tuning goes with a change of what they play. A preset
+   * with a tuning of its own brings it, and it goes again with the preset. One
+   * the person gave the Keys stays through every preset that has none.
+   */
+  private presetTuningOps(tuning?: KeyTuningId): Operation[] {
+    const entry = this.document.score.meta?.[TUNINGS_META]
+    const was = ownTuningsFrom(entry)[KEYS_TUNED]
+    const next = tuning ? { tuning, preset: true as const } : was?.preset ? null : was
+    if (sameOwnTuning(was, next)) return []
+    return [{ type: 'score.setMeta', patch: { [TUNINGS_META]: withOwnTuning(entry, KEYS_TUNED, next ?? null) } }]
+  }
+
+  /** The tuning the Keys have for themselves, or none: what a preset made of them carries. */
+  get ownKeysTuning(): KeyTuningId | undefined {
+    return ownTuningsFrom(this.document.score.meta?.[TUNINGS_META])[KEYS_TUNED]?.tuning
   }
 
   /**
@@ -1982,10 +2079,25 @@ export class LiveEngine {
     throw new Error('The effects of the channel kept changing, so it could not be listened to.')
   }
 
-  /** The registry ids of a channel's effects in signal order, after what the app pins there. */
-  effectIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+  /**
+   * True for the strip or the sum of the desk the mix is on (`desks.ts`): it
+   * stands in a channel's chain as an effect does, and nobody chose it for
+   * that channel.
+   */
+  isDeskStrip(device: Device): boolean {
+    const id = this.arbiter.deviceIdFor(device)
+    return id !== undefined && isLaidDesk({ id })
+  }
+
+  /** The effects a person has on a channel, in signal order: after what the app pins there, and without the desk's strip. */
+  ownEffects(channel: EffectChannel, sampleId: number | null = null): readonly Device[] {
     const target = this.effectHost(channel, sampleId)
-    return target ? target.host.inserts.slice(target.pinned).map((device) => device.id) : []
+    return target ? target.host.inserts.slice(target.pinned).filter((device) => !this.isDeskStrip(device)) : []
+  }
+
+  /** The registry ids of a channel's effects in signal order (`ownEffects`). */
+  effectIds(channel: EffectChannel, sampleId: number | null = null): string[] {
+    return this.ownEffects(channel, sampleId).map((device) => device.id)
   }
 
   /**
@@ -1995,9 +2107,7 @@ export class LiveEngine {
    * ones that were there.
    */
   effectDeviceIds(channel: EffectChannel, sampleId: number | null = null): string[] {
-    const target = this.effectHost(channel, sampleId)
-    if (!target) return []
-    return target.host.inserts.slice(target.pinned).map((device) => this.arbiter.deviceIdFor(device) ?? '')
+    return this.ownEffects(channel, sampleId).map((device) => this.arbiter.deviceIdFor(device) ?? '')
   }
 
   /**
@@ -2311,15 +2421,21 @@ export class LiveEngine {
     }
   }
 
+  /** The sum of the desk the mix is on while it is the first thing on the master; null otherwise. */
+  private deskSum(): Device | null {
+    const first = this.masterEffects.inserts[0]
+    return first && this.isDeskStrip(first) ? first : null
+  }
+
   /**
    * Puts the vibe's stage and the Tone filter where they belong among the
-   * master's inserts: right behind its plate, or first where it has none,
-   * and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
+   * master's inserts: right behind its plate, or first where it has none
+   * (behind the sum of a desk, which makes one mix of the channels), and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
    * adds at its end and a plate that came after them stands behind them.
    */
   private placeStages(): void {
     const master = this.engine.master
-    const plate = this.stagesBehind ?? this.masterPlate()
+    const plate = this.stagesBehind ?? this.masterPlate() ?? this.deskSum()
     placeInserts(
       master,
       stagedOrder(master.inserts, [this.vibeStage, this.toneStage], plate, (device) => device.id === MASTER_LIMITER),
@@ -3823,6 +3939,7 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.desks?.dispose()
     this.keysMaker.dispose()
     this.makerPartsPick += 1
     for (const { device } of this.makerParts.values()) device.dispose()

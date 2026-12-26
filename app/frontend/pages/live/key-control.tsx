@@ -1,11 +1,10 @@
-import { KEY_TUNING_LABELS, KEY_TUNINGS, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 import { BarGroup, Dropdown, infoProps } from '@kieranklaassen/live-mix/react'
 import type { ReactNode } from 'react'
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
 import { TOP_BAR_RANKS } from './top-bar-ranks'
-import { tuningInfo } from './tuning-info'
+import TuningPicker, { type TuningChoice } from './tuning-picker'
 
 /**
  * A list as wide as the name that shows in it, and not as its longest: the name stands behind it too,
@@ -24,8 +23,8 @@ function Fitted({ name, children }: { name: string; children: ReactNode }) {
 interface KeyControlProps {
   scale: ScaleLock
   onScaleChange: (scale: ScaleLock) => void
-  tuning: KeyTuningId
-  onTuningChange: (tuning: KeyTuningId) => void
+  /** The piece's tuning, and how one is chosen. */
+  tuning: TuningChoice
 }
 
 const REACH =
@@ -34,10 +33,10 @@ const REACH =
 /**
  * The key of the piece, in the header: the one key the chords are in, the
  * scale lock snaps to, new sounds are generated in and the factory sounds
- * are moved to, and the tuning its keys sound in. The same three fields as
- * the Play block of the bottom bar.
+ * are moved to, and the tuning its keys sound in, which opens the list of
+ * tunings. The same three fields as the Play block of the bottom bar.
  */
-export default function KeyControl({ scale, onScaleChange, tuning, onTuningChange }: KeyControlProps) {
+export default function KeyControl({ scale, onScaleChange, tuning }: KeyControlProps) {
   return (
     // Three lists that are one frame under the pointer (`look/top.css`); each group goes behind More by itself.
     <div className="al-key-control al-quiet-group" title={`The key of the piece. ${REACH}`} data-testid="master-key">
@@ -74,23 +73,7 @@ export default function KeyControl({ scale, onScaleChange, tuning, onTuningChang
         </Fitted>
       </BarGroup>
       <BarGroup low name="Tuning" className="al-says-itself al-key-control__last" data-rank={TOP_BAR_RANKS.tuning}>
-        <Fitted name={KEY_TUNING_LABELS[tuning]}>
-          <Dropdown
-            label="Tuning of the piece"
-            value={tuning}
-            onChange={(event) => onTuningChange(event.target.value as KeyTuningId)}
-            // The usual tuning is said quietly; any other is something this piece has.
-            data-usual={tuning === 'equal' || undefined}
-            data-testid="master-key-tuning"
-            {...infoProps('Tuning', tuningInfo(tuning))}
-          >
-            {KEY_TUNINGS.map((id) => (
-              <option key={id} value={id}>
-                {KEY_TUNING_LABELS[id]}
-              </option>
-            ))}
-          </Dropdown>
-        </Fitted>
+        <TuningPicker {...tuning} hangs="under" testId="master-key-tuning" />
       </BarGroup>
     </div>
   )

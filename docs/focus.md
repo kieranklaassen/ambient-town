@@ -68,10 +68,16 @@ words.
 ## The perform bar
 
 The foot has a second bar: **Perform**. A small tab over the right end of
-the bar picks between **Draw** (the hand) and **Perform**, and Shift+P swaps
-them. The perform bar plays the piece instead of adding to it: scenes to go
+the bar picks between **Draw** (the hand), **Perform** and **Play** (the glass,
+below), and Shift+P goes to Perform and back to the hand. The perform bar plays the piece instead of adding to it: scenes to go
 to, the hand's five sounds as cues on the beat, three dials, and a press on
 a stroke takes its sound out and brings it back. See `docs/perform.md`.
+
+## The glass
+
+**Play** puts the glass under the field: a surface to play the instrument on
+with up to ten fingers, each of which bends, presses and slides its own note.
+A row under it has the instrument and how the keys lie. See `docs/fingers.md`.
 
 ## The mixer
 

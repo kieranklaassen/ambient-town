@@ -13,6 +13,7 @@ import {
   makerParams,
   type JsonObject,
   type JsonValue,
+  type FingerAxis,
   type MadeEvent,
   type MakerKey,
   type MakerTimer,
@@ -127,6 +128,7 @@ export const MADE_NOTE_BASE = 100_000
 export interface MadeNoteOut {
   noteOn(noteId: number, frequency: number, gain: number, part?: string): void
   noteOff(noteId: number, part?: string): void
+  noteFinger?(noteId: number, axis: FingerAxis, value: number): void
 }
 
 /** The notes of one instrument, with a maker in front of it. Handed the same notes in the same order, a player writes the same ones. */
@@ -221,11 +223,13 @@ export class KeysMaker {
   /**
    * A key, under the id it came with and at the pitch it was tuned to. The
    * id of a key is its note; one of a note between two keys is a name no key
-   * has (`TUNED_NOTE_BASE`), so its pitch is read off the frequency.
+   * has (`TUNED_NOTE_BASE`), so its pitch is read off the frequency. A
+   * finger's own voice is named past every key too, and brings the `key` it
+   * was struck at.
    */
-  noteOn(noteId: number, frequency: number, gain: number): void {
+  noteOn(noteId: number, frequency: number, gain: number, key?: number): void {
     if (this.pressed.has(noteId)) this.noteOff(noteId)
-    const note = noteId < TUNED_NOTE_BASE ? noteId : hzToMidi(frequency)
+    const note = key ?? (noteId < TUNED_NOTE_BASE ? noteId : hzToMidi(frequency))
     const press: Press = { note, frequency, gain, route: this.player ? 'maker' : 'straight' }
     this.pressed.set(noteId, press)
     this.begin(noteId, press)
@@ -240,6 +244,11 @@ export class KeysMaker {
     }
     this.pressed.delete(noteId)
     this.finish(noteId, press)
+  }
+
+  /** A finger moves a note that went straight to the instrument. What a maker writes has no finger on it: its notes are not the hand's. */
+  noteFinger(noteId: number, axis: FingerAxis, value: number): void {
+    if (this.pressed.get(noteId)?.route === 'straight') this.options.out.noteFinger?.(noteId, axis, value)
   }
 
   /** The instrument let go of everything it held (it was swapped): what was down is forgotten, and nothing the maker wrote goes on. */

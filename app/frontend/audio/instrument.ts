@@ -122,6 +122,8 @@ export const SINE_DESCRIPTOR: WasmDeviceDescriptor<InstrumentParams> = {
     category: 'instrument',
     description: 'Pure tones: the built-in sine voices.',
   }),
+  // Its bend is the pitch, its press swells the voice, its slide colours it (engine/src/sine_voice.h).
+  fingers: true,
   create: (context, options) =>
     createInstrument(context, {
       ...loading.get(context),

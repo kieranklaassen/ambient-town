@@ -10,6 +10,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { CHAIN_PACKS, loadPackChains, loadPacks, PACKS, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { SINE_GAIN } from '@/audio/key-gain'
 import type { LiveEngine } from '@/audio/live-engine'
 import { MADE_LIBRARY_KEY } from '@/pages/live/made-library'
 
@@ -1245,7 +1246,7 @@ describe('load_preset', () => {
     // The whole preset is one undo step: the knobs and the effects it replaced come back.
     await ok(host, 'undo')
     const before = await ok(host, 'get_channel', { channel: 'instrument' })
-    expect(before.instrument).toEqual({ deviceId: 'sine', params: { gain: 1 } })
+    expect(before.instrument).toEqual({ deviceId: 'sine', params: { gain: SINE_GAIN } })
     expect(before.effects.map((effect: Result) => effect.deviceId)).toEqual(['tape-echo'])
   })
 

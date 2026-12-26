@@ -30,6 +30,7 @@ import {
   type PushEncoder,
   type PushEvent,
   type PushLed,
+  type PushPadLayoutOptions,
   type PushPadPitch,
   type PushTouch,
 } from '@kieranklaassen/live-mix'
@@ -38,7 +39,6 @@ import type { AgentHost } from '@/agent/host'
 import { chordRing } from '@/audio/chords'
 import { liveControl } from '@/audio/live-controls'
 import { loopSpanSec, loopToSec } from '@/audio/loop-brace'
-import { velocityToGain } from '@/audio/midi'
 import { spaceName } from '@/audio/piece-start'
 import { clampTapeSpeed } from '@/audio/tape'
 import { NOTE_NAMES, SCALES } from '@/audio/play-tools'
@@ -90,6 +90,7 @@ import {
   type PushScreen,
   type PushSettings,
 } from './model'
+import { PadFingers } from './pad-fingers'
 import { PushPages, placeText, tempoText, type PushHands, type Soft, type View } from './pages'
 import type { PerformLight } from './perform'
 
@@ -279,7 +280,7 @@ export class PushScript {
   /** When each held button went down. */
   private readonly heldSince = new Map<PushButton, number>()
   /** Pad (row × 8 + column) to the note its press started, so its release ends that note. */
-  private readonly heldPads = new Map<number, number>()
+  private readonly pads = new PadFingers(PUSH_NOTE_SOURCE)
   private readonly touched = new Map<number, PushParam | null>()
   /** One per touch of a parameter: every write of that touch is one undo step. */
   private readonly gestures = new Map<string, number>()
@@ -360,8 +361,7 @@ export class PushScript {
     this.unsubscribe()
     this.pages.perform.dispose()
     const page = this.host.page()
-    if (page) for (const index of [...this.heldPads.keys()]) this.releasePad(page, index)
-    this.heldPads.clear()
+    this.pads.release()
     // A pedal that was down when the device went holds nothing any more.
     if (page && this.pedalDown) page.noteRouter.pedal(PUSH_NOTE_SOURCE, false)
     this.pedalDown = false
@@ -411,6 +411,11 @@ export class PushScript {
       case 'pad':
         this.pad(page, event.row, event.column, event.on, event.velocity)
         return
+      case 'pad-pressure':
+      case 'pad-bend':
+      case 'pad-slide':
+        this.pads.move(event)
+        return
       case 'button':
         this.button(page, event.button, event.down)
         return
@@ -459,23 +464,26 @@ export class PushScript {
     }
   }
 
-  private layout(page: AgentHost): (PushPadPitch | null)[] {
+  private layoutOptions(page: AgentHost): PushPadLayoutOptions {
     const { scale } = page.state()
     const steps = SCALES.find((entry) => entry.id === scale.scale)?.steps ?? SCALES[0].steps
-    return pushPadPitches({
+    return {
       layout: this.settingsValue.layout,
       root: scale.root,
       steps,
       octave: this.settingsValue.octave,
       // With the chord grid on the top half, the notes keep the bottom four rows.
       rows: this.settingsValue.pads === 'chords' ? 4 : 8,
-    })
+    }
+  }
+
+  private layout(page: AgentHost): (PushPadPitch | null)[] {
+    return pushPadPitches(this.layoutOptions(page))
   }
 
   private pad(page: AgentHost, row: number, column: number, on: boolean, velocity: number): void {
-    const index = row * 8 + column
     // A release always ends the note its press began, whatever the pads have become since.
-    this.releasePad(page, index)
+    this.pads.lift(row, column)
     if (!on) return
     const { pads } = this.settingsValue
     if (this.help) {
@@ -486,7 +494,7 @@ export class PushScript {
             ? this.pages.perform.padHelp(page, row)
             : pads === 'chords' && row >= 4
               ? 'A pad of the chord grid: puts that chord in that place of the loop. The eighth pad of a row picks the place'
-              : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud',
+              : 'A pad plays its note on the instrument, in the key of the piece. How hard it is hit is how loud, and a finger that stays on it presses its note, or bends and slides it where the device feels that',
       )
       return
     }
@@ -508,21 +516,7 @@ export class PushScript {
       else chords.onPick(slot)
       return
     }
-    const pitch = this.layout(page)[index]
-    if (!pitch) return
-    this.heldPads.set(index, pitch.note)
-    page.noteRouter.press(
-      PUSH_NOTE_SOURCE,
-      pitch.note,
-      velocityToGain(this.settingsValue.accent ? 127 : velocity),
-    )
-  }
-
-  private releasePad(page: AgentHost, index: number): void {
-    const note = this.heldPads.get(index)
-    if (note === undefined) return
-    this.heldPads.delete(index)
-    page.noteRouter.release(PUSH_NOTE_SOURCE, note)
+    this.pads.strike(page.noteRouter, this.layoutOptions(page), row, column, this.settingsValue.accent ? 127 : velocity)
   }
 
   // The field on the pads -------------------------------------------------------------
@@ -1794,7 +1788,7 @@ export class PushScript {
     }
     const state = page.state()
     const layout = this.layout(page)
-    const sounding = new Set<number>([...this.heldPads.values(), ...state.latched])
+    const sounding = new Set<number>([...this.pads.keys, ...state.latched])
     const chords = this.settingsValue.pads === 'chords' ? this.host.chords() : null
     const ring = chords ? chordRing(chords.setup.feel) : []
     for (let row = 0; row < 8; row += 1) {

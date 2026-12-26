@@ -100,6 +100,9 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       case 'note-off':
         engine.device_note_off(message.noteId)
         break
+      case 'note-finger':
+        engine.device_note_finger(message.noteId, message.axis, message.value)
+        break
       case 'load-sample': {
         // Copying into the WASM heap allocates a view; this runs in the
         // message handler between render quanta, never inside process().

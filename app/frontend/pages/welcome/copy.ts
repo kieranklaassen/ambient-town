@@ -350,14 +350,17 @@ export const INSTRUMENTS = [
   'Dry Brush',
   'Dusk',
   'Ember',
+  'Ensemble Poly',
   'Feedback',
   'Felt Piano',
+  'Fingertip',
   'Flame Organ',
   'Flock',
   'Flute',
   'FM Bass',
   'Glass',
   'Glitch Kit',
+  'Glow Organ',
   'Graft',
   'Grain',
   'Guitar',
@@ -378,6 +381,7 @@ export const INSTRUMENTS = [
   'Reed Organ',
   'Returning Wave',
   'Rewind',
+  'Ribbon',
   'Ridge Lines',
   'Ringing Order',
   'Rose Window',
@@ -386,20 +390,25 @@ export const INSTRUMENTS = [
   'Shortwave',
   'Singing Sand',
   'Slow Accord',
+  'Solo Cello',
   'Spun Wire',
   'Staircase',
   'Standing Water',
+  'Step Line',
   'Still Point',
   'String Bass',
   'String Machine',
+  'Struck Filters',
   'Sub Bass',
   'Tanpura',
   'Tape Orchestra',
   'Thesis',
+  'Three Waves',
   'Tierce Bells',
   'Tine',
   'Turned Time',
   'Twin Bars',
+  'Two Gates',
   'Undervoice',
   'Unsung Voice',
   'Walking Voices',
@@ -420,7 +429,7 @@ export const EFFECTS: NameList[] = [
   },
   {
     title: 'Delay',
-    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Prism', 'Skipping Stone'],
+    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Prism', 'Skipping Stone', 'Two Echoes'],
   },
   {
     title: 'Texture',
@@ -429,9 +438,9 @@ export const EFFECTS: NameList[] = [
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter', 'Size', 'Stops', 'Warp'] },
   { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Band Pulse', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring', 'Winding Down'] },
   { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Imprint', 'Overtone Singer', 'Scale Filter'] },
-  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell', 'Lift', 'Reveal', 'Gate'] },
+  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Channel Strip', 'Swell', 'Lift', 'Reveal', 'Gate'] },
   { title: 'Voice repair', names: ['De-hum', 'De-click', 'De-plosive', 'De-noise', 'De-reverb', 'De-ess'] },
-  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator', 'Howl'] },
+  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator', 'Howl', 'Broadcast Desk', 'Cassette Desk', 'Club Mixer', 'Glue Desk', 'Iron Desk', 'Punch Desk', 'Valve Desk'] },
   { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Around', 'Distance', 'Ear Shift', 'Spread'] },
 ]
 
@@ -453,18 +462,20 @@ export const COUNTS = {
   /** The packs that have sounds and effect chains beside their presets. */
   wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1913,
+  bankPresets: 2093,
   /** Effect chains in the bank. */
-  bankChains: 385,
+  bankChains: 439,
   /** The presets the effects have between them. */
-  effectPresets: 1643,
+  effectPresets: 1787,
   /** The effects whose display has points to drag. */
-  dragged: 107,
+  dragged: 116,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 240,
+  toolsOver: 250,
+  /** The tunings the piece, or one instrument of it, can be in. */
+  tunings: 24,
 }
 
 const packs = PACKS.length + OWN_PACKS.length
@@ -648,7 +659,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static. Six more are beats, pulses, noise and breath: a pair of tones a few hertz apart, one to each ear, a tone switched on and off, noise from white to brown, a swell to breathe with.' },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings and a solo cello, plucked strings, winds and brass, voices, organs, drones, seven basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, one drum tuned to every key, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static. Six more are beats, pulses, noise and breath: a pair of tones a few hertz apart, one to each ear, a tone switched on and off, noise from white to brown, a swell to breathe with.' },
           { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in twelve groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },
@@ -659,7 +670,8 @@ export const SECTIONS: Section[] = [
         title: 'Key and chords',
         features: [
           { name: 'Key', text: 'One key for the piece: twelve notes and ten scales. The chords are in it, the scale lock snaps what you play to it, and the sounds follow it.' },
-          { name: 'Tuning', text: 'Nine tunings beside the key. Equal is the usual one. By ear tunes each new note pure against the chord that sounds, as a singer does; Just, Pythagorean and Meantone tune all twelve keys; Slendro, Pelog, Rast and Bayati bring a scale of their own.' },
+          { name: 'Tuning', text: `${n(COUNTS.tunings)} tunings, each with a picture of where its twelve keys lie, and a chord and a scale to hear it by before you take it. Equal is the usual one. The others are built of pure intervals, taken from the overtones, from old keyboards, from the gamelan, and from maqam and dastgah with their quarter tones.` },
+          { name: 'One instrument’s own', text: 'The keys, or any sound you paint, can have a tuning and a root of their own while the rest of the piece stays in its.' },
           { name: 'Chords', text: 'A loop of four chords plays the instrument by itself. A grid has the seven chords of the key in a ring of thirds, where neighbours share two of three notes.' },
           { name: 'Hold and Drift', text: 'Hold stays on one chord while you move by hand. Drift lets one chord wander each time the loop comes round, and the first stays home.' },
           { name: 'Feel, rhythm, notes', text: 'Three feels, five rhythms from sustained to offbeats, and six colours of chord from a triad to a ninth, for all four chords or for one.' },

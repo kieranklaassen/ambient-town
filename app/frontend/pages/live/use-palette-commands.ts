@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react'
 
 import type { PlateLook } from '@kieranklaassen/live-mix/react'
 
+import { deskName, deskWord } from '@/audio/desks'
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
 import {
   GRID_STEPS,
@@ -22,6 +23,7 @@ import { VIBES } from '@/audio/vibes'
 import { PLACE } from '@/lib/place'
 import type { StationChoice } from '@/station/station-storage'
 
+import type { DeskTools } from './desk-tools'
 import type { ShortcutAction } from './keymap'
 import { LOOP_WHOLE_COMMAND } from './loop-selection'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
@@ -116,6 +118,39 @@ export interface PaletteActions {
   onMergeChannels?: (from: number, into: number) => void
   /** Gives a merged sound a strip of its own again. */
   onSplitChannel?: (sampleId: number) => void
+  /** The desks the mix can stand on, and the one before that Compare goes back to. Left out where the mix is not worked: no rows. */
+  desk?: PaletteDesk
+}
+
+/** The desk of the mix as Find has it. */
+export type PaletteDesk = Pick<DeskTools, 'desks' | 'onPick' | 'onCompare'> & { state: Pick<DeskTools['state'], 'desk' | 'last'> }
+
+/** A row for each desk and for none, and one that changes places with the desk before. */
+export function deskCommands(desk: PaletteDesk, now: () => PaletteDesk | undefined): PaletteCommand[] {
+  const group = 'Mix'
+  const words = 'desk mixer console colour character sum analog warm'
+  const { last } = desk.state
+  return [
+    ...[null, ...desk.desks].map((which) => ({
+      id: `desk.${which ?? 'none'}`,
+      title:
+        which === null
+          ? 'Mix on no desk'
+          : `Mix on ${deskName(which)}: ${deskWord(which).toLowerCase()}`,
+      group,
+      words,
+      disabled: which === desk.state.desk,
+      run: () => now()?.onPick(which),
+    })),
+    {
+      id: 'desk.compare',
+      title: last === undefined ? 'Compare desks: pick another one first' : `Compare with ${last === null ? 'no desk' : deskName(last)}`,
+      group,
+      words: `${words} against before last hold`,
+      disabled: last === undefined || (last !== null && !desk.desks.some((one) => one === last)),
+      run: () => now()?.onCompare(),
+    },
+  ]
 }
 
 /** A piece's time as Find reads it. */
@@ -362,6 +397,8 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const soundInHand = actions.soundInHand !== null
   const activeChannel = actions.activeChannel ?? null
   const channels = actions.channels === undefined ? null : channelsKey(actions.channels)
+  // What the desks' rows are made of, as one value to compare.
+  const desk = actions.desk === undefined ? null : JSON.stringify([actions.desk.state.desk, actions.desk.state.last ?? null, actions.desk.state.last === undefined])
 
   return useMemo(() => {
     const now = () => latest.current
@@ -632,7 +669,8 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
             (from, into) => now().onMergeChannels?.(from, into),
             (sampleId) => now().onSplitChannel?.(sampleId),
           )
-    const own = [...settings, ...station, ...mix].map((command) => ({
+    const desks = latest.current.desk === undefined ? [] : deskCommands(latest.current.desk, () => now().desk)
+    const own = [...settings, ...station, ...mix, ...desks].map((command) => ({
       ...command,
       run: () => {
         if (!now().refused?.(command.id)) command.run()
@@ -640,5 +678,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, braced, strokeSelected, oneStrokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, soundInHand, activeChannel, channels])
+  }, [loopEnabled, braced, strokeSelected, oneStrokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, soundInHand, activeChannel, channels, desk])
 }

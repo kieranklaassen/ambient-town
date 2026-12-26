@@ -10,6 +10,8 @@
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
+import type { TakeNote } from './take-notes'
+
 export const TAKE_DATABASE = 'ambient-live-takes'
 export const TAKE_DATABASE_VERSION = 1
 const SUMMARIES = 'takes'
@@ -31,6 +33,8 @@ export interface TakeSummary {
    * account (see saved-sessions.ts), and kept from then on.
    */
   uid?: string
+  /** What was played in it, for a take of the keys that was kept (take-notes.ts): with the bends, presses and slides of its fingers. */
+  notes?: readonly TakeNote[]
 }
 
 /** A uid for a take: a UUID, also where the page is not a secure context and the browser hands none out. */

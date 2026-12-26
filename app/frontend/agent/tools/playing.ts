@@ -3,6 +3,7 @@
 // chord loop, which is the arrangement's: a chord swapped here is saved and
 // undone like a stroke moved.
 
+import { FINGER_AXES, FINGER_BEND_MAX, type FingerAxis, type JsonSchema } from '@kieranklaassen/live-mix'
 import { KEY_TUNINGS, KEY_TUNING_SCALES, isKitInstrument, type KeyTuningId } from '@kieranklaassen/live-mix/dsp'
 
 import {
@@ -35,16 +36,12 @@ import {
   object,
   type AgentTool,
 } from '../tool'
+import { FINGERS, FINGERS_BRIEF, pressAlong, withFingers } from './finger-notes'
 import { needEngine } from './shared'
 
 /** The router keeps each input's presses apart by this name, as it does for the keys and MIDI. */
 const AGENT_INPUT = 'agent'
 const PHRASE_MAX_SEC = 120
-
-/** The tunings that bring a scale of their own, as the description says them: "slendro (major-pentatonic), ...". */
-const TUNED_SCALES = Object.entries(KEY_TUNING_SCALES)
-  .map(([tuning, scale]) => `${tuning} (${scale})`)
-  .join(', ')
 
 const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, maximum: 127 })
 
@@ -55,6 +52,10 @@ const MIDI_NOTE = integer('MIDI note number: 60 is middle C.', { minimum: 0, max
  */
 interface Hands {
   down: Map<number, Set<symbol>>
+  /** The note that sounds for each that is down, as the router names it: the scale lock and the latch may make it another. */
+  sounds: Map<number, number>
+  /** The notes of a phrase with a finger on them: how to let go of each. */
+  bent: Set<() => void>
   timers: Set<ReturnType<typeof setTimeout>>
 }
 
@@ -63,7 +64,7 @@ const hands = new WeakMap<NoteRouter, Hands>()
 function handsOn(router: NoteRouter): Hands {
   let own = hands.get(router)
   if (!own) {
-    own = { down: new Map(), timers: new Set() }
+    own = { down: new Map(), sounds: new Map(), bent: new Set(), timers: new Set() }
     hands.set(router, own)
   }
   // An instrument that was swapped let go of the keys that were down, the agent's too: those are held no longer.
@@ -78,7 +79,9 @@ function press(router: NoteRouter, note: number, gain: number | null): symbol {
   if (presses.size > 0) router.release(AGENT_INPUT, note)
   const pressed = Symbol(note)
   own.down.set(note, presses.add(pressed))
-  router.press(AGENT_INPUT, note, gain)
+  const sounds = router.press(AGENT_INPUT, note, gain)
+  if (sounds === null) own.sounds.delete(note)
+  else own.sounds.set(note, sounds)
   return pressed
 }
 
@@ -97,7 +100,9 @@ export function releaseAgentNotes(router: NoteRouter): number {
   const own = handsOn(router)
   for (const timer of own.timers) clearTimeout(timer)
   own.timers.clear()
-  const held = own.down.size
+  const held = own.down.size + own.bent.size
+  for (const letGo of own.bent) letGo()
+  own.bent.clear()
   for (const note of [...own.down.keys()]) release(router, note)
   return held
 }
@@ -108,22 +113,30 @@ export interface PhraseNote {
   atSec?: number
   durSec: number
   gain?: number
+  /** What the finger on it does, as it was given (`fingersFrom`). */
+  fingers?: unknown
 }
 
 /** What a phrase is given as: play_notes takes it, and so does whatever plays one to listen to it. */
-export const PHRASE_NOTES = list(
-  'The phrase.',
-  object(
-    {
-      note: MIDI_NOTE,
-      atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
-      durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
-      gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
-    },
-    ['note', 'durSec'],
-  ),
-  { minItems: 1, maxItems: 256 },
-)
+const phraseNotes = (fingers: JsonSchema) =>
+  list(
+    'The phrase.',
+    object(
+      {
+        note: MIDI_NOTE,
+        atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
+        durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
+        gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
+        fingers,
+      },
+      ['note', 'durSec'],
+    ),
+    { minItems: 1, maxItems: 256 },
+  )
+
+export const PHRASE_NOTES = phraseNotes(FINGERS)
+/** The same, for a tool the model is sent with every message. */
+export const PHRASE_NOTES_BRIEF = phraseNotes(FINGERS_BRIEF)
 
 /**
  * Plays a phrase on the instrument in real time, and answers at once with
@@ -132,7 +145,7 @@ export const PHRASE_NOTES = list(
 export function playPhrase(router: NoteRouter, notes: readonly PhraseNote[]): number {
   const own = handsOn(router)
   let lengthSec = 0
-  for (const { note, atSec = 0, durSec, gain } of notes) {
+  for (const { note, atSec = 0, durSec, gain, fingers } of withFingers(notes)) {
     const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
     lengthSec = Math.max(lengthSec, endSec)
     const at = (seconds: number, act: () => void) => {
@@ -142,15 +155,22 @@ export function playPhrase(router: NoteRouter, notes: readonly PhraseNote[]): nu
       }, seconds * 1000)
       own.timers.add(timer)
     }
-    let pressed: symbol | undefined
+    let letGo = () => {}
     const start = () => {
-      pressed = press(router, note, gain ?? null)
+      if (!fingers) {
+        const pressed = press(router, note, gain ?? null)
+        letGo = () => release(router, note, pressed)
+        return
+      }
+      const lift = pressAlong(router, AGENT_INPUT, note, gain ?? null, fingers)
+      own.bent.add(lift)
+      letGo = () => {
+        if (own.bent.delete(lift)) lift()
+      }
     }
     if (atSec === 0) start()
     else at(atSec, start)
-    at(endSec, () => {
-      if (pressed) release(router, note, pressed)
-    })
+    at(endSec, () => letGo())
   }
   return lengthSec
 }
@@ -259,6 +279,32 @@ export const playingTools: AgentTool[] = [
     },
   },
   {
+    name: 'bend_note',
+    title: 'Bend, press or slide a held note',
+    description:
+      'Moves a note you hold with note_on, as a finger that stays on its key does: bend in semitones off the note, press how hard it lies on it, slide where on the key it is. It stays so until it is moved again or let go. Give what changes. An instrument without fingers plays on as it was (heard false): list_devices marks those that have them. To play a phrase whose notes bend as they sound, give play_notes fingers instead.',
+    area: 'playing',
+    input: object(
+      {
+        note: MIDI_NOTE,
+        bend: number('Semitones off the note; 0 is the note itself.', { minimum: -FINGER_BEND_MAX, maximum: FINGER_BEND_MAX }),
+        press: number('How hard the finger lies on it, 0 to 1.', { minimum: 0, maximum: 1 }),
+        slide: number('Where on the key it is, 0 to 1; 0.5 is where it rests.', { minimum: 0, maximum: 1 }),
+      },
+      ['note'],
+    ),
+    needsAudio: true,
+    run: (args: { note: number } & Partial<Record<FingerAxis, number>>, host) => {
+      const engine = needEngine(host)
+      const own = handsOn(host.noteRouter)
+      if (!own.down.has(args.note)) fail(`You do not hold note ${args.note}: hold it with note_on first.`)
+      if (FINGER_AXES.every((axis) => args[axis] === undefined)) fail('Give bend, press or slide.')
+      const sounds = own.sounds.get(args.note)
+      if (sounds !== undefined) for (const axis of FINGER_AXES) if (args[axis] !== undefined) host.noteRouter.finger(sounds, axis, args[axis])
+      return { note: args.note, heard: engine.fingers }
+    },
+  },
+  {
     name: 'play_notes',
     title: 'Play a phrase',
     description: `Plays a phrase on the instrument in real time: each note starts atSec seconds from now and is held for durSec. Returns at once, while the phrase plays; note_off stops it. Up to ${PHRASE_MAX_SEC} seconds. It is a live performance: heard now, in an export only if still held, and not on the timeline until it is kept. keep_played, called once the phrase has ended, lays what was just played on the timeline as audio; create_sound makes a phrase a sound from its notes instead.`,
@@ -273,7 +319,7 @@ export const playingTools: AgentTool[] = [
   {
     name: 'set_play_tools',
     title: 'Latch, scale lock, the key and tuning',
-    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. tuning is what the keys are tuned in, above the root (${KEY_TUNINGS.join(', ')}); ${TUNED_SCALES} set that scale too. It is saved and undone like the key, and given with root or scale the three are one undo step. A kit is never tuned, and hosted plug-ins and the Felt piano play the nearest key. computerKeys is the person's own switch (the N key; the usual key for it is M, which is the mixer here): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
+    description: `The switches above the keyboard, and the key. latch: notes keep sounding after their key is let go, until the latch is turned off. scaleLock: keys, MIDI and your notes are snapped to the key. root and scale set the key itself, the key of the piece (root 0 = C to 11 = B; scales: ${SCALES.map((scale) => scale.id).join(', ')}): the chords are always in it, generated sounds are made again in it and the factory sounds are rendered and named there a moment after (list_sounds then gives their new names; uploads and takes stay as they are), it is saved with the arrangement, and changing it is an undo step. tuning is what the piece is tuned in (list_tunings says what each does; set_tuning gives it another root, or one instrument its own); one laid on a scale sets that scale too. It is saved and undone like the key, and given with root or scale the three are one undo step. computerKeys is the person's own switch (the N key; the usual key for it is M, which is the mixer here): on, the letters of their computer keyboard play notes; off, those letters are shortcuts (A the automate tool, S solo, W the whole loop). It changes nothing about your notes.`,
     area: 'playing',
     input: object({
       latch: boolean('Hold notes after release.'),
@@ -281,7 +327,7 @@ export const playingTools: AgentTool[] = [
       computerKeys: boolean('The person\'s computer keyboard plays notes (true) or its letters are shortcuts (false).'),
       root: integer('The key: 0 (C) to 11 (B).', { minimum: 0, maximum: 11 }),
       scale: choice('The scale.', SCALES.map((scale) => scale.id)),
-      tuning: choice('The tuning of the keys, above the root.', KEY_TUNINGS),
+      tuning: choice('The tuning of the piece.', KEY_TUNINGS),
     }),
     run: async (
       args: { latch?: boolean; scaleLock?: boolean; computerKeys?: boolean; root?: number; scale?: ScaleId; tuning?: KeyTuningId },

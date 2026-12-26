@@ -8,6 +8,7 @@ import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from 
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { renderJobKey, runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
 import type { Renders } from '@/audio/renders'
+import type { TuningPhraseAsk } from '@/audio/tuning-phrase'
 import type { Urgency } from '@/audio/warmer'
 import type { ActiveSound, DeviceChannel } from './device-strip'
 import { useFactoryPreview, type FactoryPreview, type PreviewRequest } from './use-factory-preview'
@@ -71,6 +72,10 @@ export interface Factory {
   /** Has a preset's or a chain's preview ready before Play is pressed (see `FactoryPreview.warm`). */
   warmPreset: (preset: PresetPatch, urgency: Exclude<Urgency, 'now'>) => void
   warmChain: (chain: ChainPatch, urgency: Exclude<Urgency, 'now'>) => void
+  /** Plays a chord or a scale in a tuning beside the piece, on an instrument or, with none, on the plain tone. */
+  previewTuning: (id: string, ask: TuningPhraseAsk, instrument: PatchDevice | null) => void
+  /** Has one ready before it is asked for. */
+  warmTuning: (id: string, ask: TuningPhraseAsk, instrument: PatchDevice | null) => void
   /** The instrument was picked by hand: no preset is the loaded one any more. */
   clearPreset: () => void
 }
@@ -343,6 +348,20 @@ export function useFactory({
     })
   }
 
+  /** A chord or a scale in a tuning, on `instrument` or on the plain tone. */
+  function tuningRequest(id: string, ask: TuningPhraseAsk, instrument: PatchDevice | null): PreviewRequest {
+    return request(id, id, { kind: 'tuning', ask, ...(instrument ? { instrument } : {}) })
+  }
+
+  function previewTuning(id: string, ask: TuningPhraseAsk, instrument: PatchDevice | null) {
+    setError(null)
+    void preview.play(tuningRequest(id, ask, instrument))
+  }
+
+  function warmTuning(id: string, ask: TuningPhraseAsk, instrument: PatchDevice | null) {
+    preview.warm?.(tuningRequest(id, ask, instrument), 'near')
+  }
+
   function previewPreset(preset: PresetPatch) {
     const asked = presetRequest(preset)
     if (!asked) return
@@ -405,6 +424,8 @@ export function useFactory({
     previewChain,
     warmPreset,
     warmChain,
+    previewTuning,
+    warmTuning,
     clearPreset,
   }
 }

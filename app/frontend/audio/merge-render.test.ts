@@ -31,6 +31,7 @@ import { mergeOps } from '@/pages/live/channel-merge'
 
 import { MASTER_LIMITER, MASTER_REVERB_DEVICE, brushTrackName, soundOps } from './arrangement-score'
 import { BOUNCE_TAIL_MAX_SEC, captureMix } from './bounce'
+import { deskOps, desksHere } from './desks'
 import { type LiveEngine, type LiveEngineDeviceOptions } from './live-engine'
 import {
   MERGE_EASE_SEC,
@@ -222,6 +223,25 @@ describe('the mix a merge renders', () => {
     expect(mix.brushes[0].strip).toEqual({ inputGain: 1, level: 0.4, pan: -0.5, mute: false, solo: false })
     expect(mix.brushes[1].strip).toMatchObject({ mute: false, solo: false })
     expect(mix.brushes[0].effects.map((each) => each.id)).toEqual(['filter'])
+  })
+
+  it('leaves out each channel\'s strip of the desk the mix is on, which a bounce has', async () => {
+    const { live } = await build()
+    for (const desk of desksHere()) standInFor(live.engine.devices, desk)
+    await arrange(live)
+    await edit(live, ...mergeOps(live.document.score, 7, 8, 'into'))
+    await edit(live, ...deskOps(live.document.score, desksHere()[0]))
+    const playing = captureMix(live)
+    const strips = [...playing.brushes, ...(playing.channels ?? [])].flatMap((each) => each.effects.filter((effect) => effect.desk))
+    // One on the bus the two sounds share, and one on the sound that has a channel of its own.
+    expect(strips.map((effect) => effect.id)).toEqual([desksHere()[0], desksHere()[0]])
+    const mix = mergeMix(
+      playing,
+      { sounds: [sound(7, clip('a', 7)), sound(8, clip('c', 8, 2)), sound(9, clip('d', 9, 1))], through: 'channel' },
+      audioOf(live),
+    )
+    expect(mix.brushes.map((each) => each.effects)).toEqual([[], [], []])
+    expect(mix.channels?.map((each) => each.effects)).toEqual([[]])
   })
 
   it('renders the bus of a merged channel only where the whole channel is printed', async () => {

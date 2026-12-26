@@ -357,6 +357,18 @@ describe('storage', () => {
     expect(new MadeLibrary(storage).snapshot.presets).toEqual([])
   })
 
+  it('keeps what the fingers did on the notes of a sound, and reads no sound whose lines are no lines', () => {
+    const { storage } = memoryStorage()
+    const played = {
+      ...sound(MADE_SAMPLE_ID_BASE, 'Bent'),
+      notes: [{ note: 60, atSec: 0, durSec: 1, fingers: { bend: [[0, 0], [0.5, 2]], press: [[0, 0.3]] } as const }],
+    }
+    new MadeLibrary(storage).saveSound(played)
+    expect(new MadeLibrary(storage).snapshot.sounds).toEqual([played])
+    expect(isMadeSound({ ...played, notes: [{ ...played.notes[0], fingers: { bend: [[0]] } }] })).toBe(false)
+    expect(isMadeSound({ ...played, notes: [{ ...played.notes[0], fingers: 'up' }] })).toBe(false)
+  })
+
   it('goes on working when storage refuses a write, and says nothing was saved', () => {
     let full = true
     const { storage, items } = memoryStorage()

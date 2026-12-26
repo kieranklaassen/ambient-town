@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { CONVOLVER_REVERB_DESCRIPTOR, NODE_DEVICES } from '@kieranklaassen/live-mix'
-import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { KEY_TUNINGS, STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { PLATE_FACES, isInsertDevice } from '@kieranklaassen/live-mix/react'
 
 import { coverageCounts } from '@/agent/coverage'
@@ -103,6 +103,10 @@ describe('the numbers on the landing page', () => {
     const presets = APP_EFFECTS.reduce((sum, device) => sum + Object.keys(device.presets ?? {}).length, 0)
     expect(COUNTS.effectPresets, where('effectPresets')).toBe(presets)
     expect(COUNTS.dragged, where('dragged')).toBe(APP_EFFECTS.filter((device) => PLATE_FACES[device.id]?.display?.handles).length)
+  })
+
+  it('counts the tunings the engine has', () => {
+    expect(COUNTS.tunings, where('tunings')).toBe(KEY_TUNINGS.length)
   })
 
   // A tool comes with nearly every change to the app, so the page counts them in tens and

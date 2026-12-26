@@ -20,6 +20,7 @@
 import {
   PERFORM_META_KEY,
   decodeWav,
+  deskDeviceId,
   parseScore,
   sameJson,
   wavBlob,
@@ -40,6 +41,7 @@ import {
 } from '@/audio/arrangement-score'
 import { isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { takeNotesFrom } from '@/audio/take-notes'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
 
@@ -630,6 +632,9 @@ export function renumberSounds(score: unknown, ids: ReadonlyMap<number, number>)
     names.set(brushLaneId(from), brushLaneId(to))
     // The bus of a merged channel is named after the sound whose channel it is (`channel-merge.ts`).
     names.set(channelGroupName(from), channelGroupName(to))
+    // The strip a desk has on either goes by the name of the channel it is on (`audio/desks.ts`).
+    names.set(deskDeviceId(brushTrackName(from)), deskDeviceId(brushTrackName(to)))
+    names.set(deskDeviceId(channelGroupName(from)), deskDeviceId(channelGroupName(to)))
     if (isMadeSampleId(from)) names.set(madeSoundUrl(from), madeSoundUrl(to))
     if (isTakeSampleId(from)) names.set(takeUrl(from), takeUrl(to))
   }
@@ -873,9 +878,10 @@ export async function fetchTakes(
     let here = await shelf.withUid(take.uid)
     if (here === null) {
       const audio = await takeAudio(server, take.uid)
-      const { sampleId: _sampleId, ...summary } = take
+      const { sampleId: _sampleId, notes: said, ...summary } = take
+      const notes = takeNotesFrom(said)
       here = audio
-        ? await shelf.adopt({ ...summary, sampleRate: audio.sampleRate, channelCount: audio.channels.length }, audio)
+        ? await shelf.adopt({ ...summary, ...(notes ? { notes } : {}), sampleRate: audio.sampleRate, channelCount: audio.channels.length }, audio)
         : await shelf.reserve()
     }
     moved.set(take.sampleId, here)

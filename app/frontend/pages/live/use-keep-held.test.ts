@@ -261,6 +261,15 @@ describe('everything played', () => {
     expect(keep.ghosts.get()).toHaveLength(2)
   })
 
+  it('keeps the notes of a take of the keys with it, and what the fingers did on them', async () => {
+    const { hook, buffer, onTake } = await keeping()
+    const fingers = { bend: [[0, 0], [0.3, 1]] } as const
+    const phrase = await buffer.keep()
+    buffer.keepAll.mockResolvedValue([{ ...phrase, notes: [{ pitch: 60, startSec: 0.5, durationSec: 1, gain: 0.6, fingers }] }] as never)
+    await act(async () => void (await hook.result.current.keep()))
+    expect(onTake.mock.calls[0]![0].notes).toEqual([{ note: 60, atSec: 0.5, durSec: 1, gain: 0.6, fingers }])
+  })
+
   it('keeps everything from both, the keys as Keys and the input as Input, in one step', async () => {
     const { hook, buffer, inputBuffer, commit, onTake } = await keeping({ source: 'played', inputOn: true })
     let outcome: Awaited<ReturnType<typeof hook.result.current.keep>> | undefined

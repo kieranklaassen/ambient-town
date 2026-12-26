@@ -16,6 +16,8 @@ import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import InstrumentBlock, { type PresetPreview } from './instrument-picker'
 import { INSTRUMENT_SKINS } from './instrument-skins'
+import { OwnTuning } from './tuning-block'
+import type { TuningChoice } from './tuning-picker'
 import { useUprightPlates } from './upright-plates'
 import { useRenderCount } from './use-render-count'
 
@@ -80,6 +82,8 @@ interface InstrumentRackProps {
   channelLabel?: string
   /** Hearing a preset before it is loaded; left out, the picker's preset rows have no play cell. */
   preview?: PresetPreview | null
+  /** The tuning of the instrument alone, chosen in its block; left out, the block has none. */
+  tuning?: TuningChoice | null
   /** The same for an effect's own presets. */
   effectPreview?: EffectPreview | null
 }
@@ -98,6 +102,7 @@ export default function InstrumentRack({
   pluginCount = 0,
   channelLabel = 'Keys',
   preview = null,
+  tuning = null,
   effectPreview = null,
 }: InstrumentRackProps) {
   // Once there is an engine its registry is the list: the library's
@@ -137,6 +142,7 @@ export default function InstrumentRack({
         channelLabel={channelLabel}
         preview={preview}
         notHere={notHere}
+        tuning={tuning && <OwnTuning choice={tuning} testId="keys-tuning" />}
       />
       {live && device ? (
         <>

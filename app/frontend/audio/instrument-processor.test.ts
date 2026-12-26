@@ -207,4 +207,15 @@ describe('the instrument processor', () => {
       expect(run(under, 4).every((frame) => frame === 0)).toBe(true)
     })
   })
+
+  it('moves a note under a finger, and leaves a note no finger has moved as it was', () => {
+    const plain = construct()
+    const bent = construct()
+    for (const processor of [plain, bent]) processor.port.receive({ type: 'note-on', noteId: 1_000_000_001, frequency: 220, gain: 0.5 })
+    expect(run(bent, 4)).toEqual(run(plain, 4))
+    bent.port.receive({ type: 'note-finger', noteId: 7, axis: 0, value: 12 })
+    expect(run(bent, 4)).toEqual(run(plain, 4))
+    bent.port.receive({ type: 'note-finger', noteId: 1_000_000_001, axis: 0, value: 12 })
+    expect(run(bent, 4)).not.toEqual(run(plain, 4))
+  })
 })

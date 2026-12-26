@@ -6,6 +6,7 @@ import {
   isMapped,
   isWebMidiSupported,
   type ControlSurface,
+  type FingerAxis,
   type MidiAccessLike,
   type MidiMessage,
   type MidiPortInfo,
@@ -13,7 +14,9 @@ import {
 } from '@kieranklaassen/live-mix'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import type { FingerHands } from '@/audio/finger-hands'
 import { midiToFrequency, velocityToGain } from '@/audio/midi'
+import { MidiFingers } from '@/audio/midi-fingers'
 
 import { PanelAction, PanelSelect, PanelStands, PanelStatus } from './panel-parts'
 
@@ -50,6 +53,10 @@ interface MidiControlsProps {
   onNoteOn: (noteId: number, frequency: number, gain: number) => void
   /** `gone`: the key's keyboard is no longer listened to, so its note ends now, whatever a pedal holds. */
   onNoteOff: (noteId: number, gone?: boolean) => void
+  /** A keyboard's wheel bent a key that is down, or its pressure pressed it. */
+  onHand?: (noteId: number, axis: FingerAxis, value: number) => void
+  /** The way in for a controller that gives each finger a channel of its own; `source` names the port. Left out, one plays as a keyboard. */
+  fingersFor?: (source: string) => Pick<FingerHands, 'play' | 'cut'>
   /** The sustain pedal (controller 64) went down or came up; one mapped to a control is that control instead. */
   onSustain?: (down: boolean) => void
   /**
@@ -188,6 +195,8 @@ export default function MidiControls({
   surface,
   onNoteOn,
   onNoteOff,
+  onHand,
+  fingersFor,
   onSustain,
   onKeep,
   storage = null,
@@ -206,9 +215,13 @@ export default function MidiControls({
   const portRef = useRef<AttachedPort | null>(null)
   /** Per port, so two keyboards on one pitch, or with a pedal each, do not end each other's. */
   const holdsRef = useRef<Map<string, PortHolds>>(new Map())
+  /** What the hands on each port do past striking keys; kept while the port is away, for what it is stays known. */
+  const fingersRef = useRef<Map<string, MidiFingers>>(new Map())
   const surfaceRef = useRef(surface)
   const onNoteOnRef = useRef(onNoteOn)
   const onNoteOffRef = useRef(onNoteOff)
+  const onHandRef = useRef(onHand)
+  const fingersForRef = useRef(fingersFor)
   const onSustainRef = useRef(onSustain)
   const onKeepRef = useRef(onKeep)
   /** The choice as the handlers below read it; `selectedId` is the same value for the picker. */
@@ -225,9 +238,11 @@ export default function MidiControls({
     surfaceRef.current = surface
     onNoteOnRef.current = onNoteOn
     onNoteOffRef.current = onNoteOff
+    onHandRef.current = onHand
+    fingersForRef.current = fingersFor
     onSustainRef.current = onSustain
     onKeepRef.current = onKeep
-  }, [surface, onNoteOn, onNoteOff, onSustain, onKeep])
+  }, [surface, onNoteOn, onNoteOff, onHand, fingersFor, onSustain, onKeep])
 
   // Those that are listened to: every one with All inputs, the picked one while it is there, none with None.
   const playing =
@@ -248,6 +263,7 @@ export default function MidiControls({
   const releaseHeld = useCallback(
     (keep: readonly string[] = []) => {
       const pedalWas = pedalDown()
+      for (const [id, fingers] of fingersRef.current) if (!keep.includes(id)) fingers.release()
       for (const [id, held] of holdsRef.current) {
         if (keep.includes(id)) continue
         // Nobody can lift these keys any more: they end, even under another keyboard's pedal.
@@ -275,6 +291,28 @@ export default function MidiControls({
     [storage],
   )
 
+  // A mapped message — or one an armed learn is about to bind — is a control, not a key or a wheel.
+  const isTaken = useCallback((message: MidiMessage) => {
+    const { learning, table } = surfaceRef.current
+    return learning !== null || controlEventsFromMidi(message).some((event) => isMapped(table, event))
+  }, [])
+
+  // What fingers do to the notes, from the port's bytes: this is told of them before `handleMessage` is.
+  const handleBytes = useCallback(
+    (data: ArrayLike<number>, port: MidiPortInfo | null) => {
+      const id = port?.id ?? ''
+      let fingers = fingersRef.current.get(id)
+      if (!fingers) {
+        const hands = fingersForRef.current?.(`midi:${id}`)
+        if (!hands) return
+        fingers = new MidiFingers({ hands, onHand: (note, axis, value) => onHandRef.current?.(note, axis, value), taken: isTaken })
+        fingersRef.current.set(id, fingers)
+      }
+      fingers.read(data)
+    },
+    [isTaken],
+  )
+
   // Notes for the synth. Control events reach the surface through
   // `surface.connect`, which fires after this for the same message.
   const handleMessage = useCallback(
@@ -290,12 +328,10 @@ export default function MidiControls({
       }
       switch (message.type) {
         case 'note-on': {
-          // A mapped note — or one an armed learn is about to bind — is a control, not a key.
-          const current = surfaceRef.current
-          const taken =
-            current.learning !== null ||
-            controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
-          if (taken) return
+          if (isTaken(message)) return
+          const fingers = fingersRef.current.get(id)
+          // Each finger has its own channel there: its notes were played with what it does.
+          if (fingers?.own) return
           // A note-on for a key this port already holds is no second press.
           const held = holds()
           if (held.notes.has(message.note)) return
@@ -305,6 +341,7 @@ export default function MidiControls({
             midiToFrequency(message.note),
             velocityToGain(message.velocity),
           )
+          fingers?.struck(message.note)
           return
         }
         case 'note-off':
@@ -316,11 +353,7 @@ export default function MidiControls({
           const keeps = KEEP_CONTROLLERS.includes(message.controller)
           if (message.controller !== SUSTAIN_CONTROLLER && !keeps) return
           // A pedal mapped to a control, or about to be, is that control and not the sustain.
-          const current = surfaceRef.current
-          const taken =
-            current.learning !== null ||
-            controlEventsFromMidi(message).some((event) => isMapped(current.table, event))
-          if (taken) {
+          if (isTaken(message)) {
             // A sustain that was down when it became a control's no longer says when it comes up: it lets go now.
             const held = holdsRef.current.get(id)
             if (held?.pedal && !keeps) {
@@ -352,7 +385,7 @@ export default function MidiControls({
         }
       }
     },
-    [pedalDown],
+    [isTaken, pedalDown],
   )
 
   const detachInput = useCallback(
@@ -380,6 +413,7 @@ export default function MidiControls({
       const input = new MidiInput({ requestAccess: () => Promise.resolve(bridge), ports: ids })
       const disconnect = surfaceRef.current.connect(input)
       const unsubscribe = input.onMessage(handleMessage)
+      const unread = input.onBytes(handleBytes)
       let ready = false
       const opened = input.open().then(() => {
         ready = true
@@ -388,6 +422,7 @@ export default function MidiControls({
         selection,
         ids,
         detach: () => {
+          unread()
           unsubscribe()
           disconnect()
           // Closing lets go of the ports' handlers, so it has to come before the
@@ -399,7 +434,7 @@ export default function MidiControls({
       }
       return true
     },
-    [detachInput, handleMessage],
+    [detachInput, handleBytes, handleMessage],
   )
 
   /** Listens to what `selection` names among the inputs there are; false when that one port is not there. */

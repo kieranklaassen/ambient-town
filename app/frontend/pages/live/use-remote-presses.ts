@@ -20,6 +20,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import type { FingerAxis } from '@kieranklaassen/live-mix'
+
 import type { SoundEntry } from '@/agent/host'
 import type { RoutedTool } from '@/agent/station-routes'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
@@ -81,6 +83,8 @@ export interface PressOptions {
   latest?: string
   /** It only lets go of something held (a key, an audition, the tape): sent at once and said nothing of, since `commands.ts` keeps it for a line that is down. */
   letGo?: boolean
+  /** Nothing is said of it when it does not happen: a finger that moves on a key, whose press has said so. */
+  quiet?: boolean
 }
 
 /** How a step just made is taken back. */
@@ -126,6 +130,8 @@ export interface RemotePresses {
   noteOn: (note: number, gain: number | null) => boolean
   /** The key comes up. True for a key that went to the main station, whatever this station is by now. */
   noteOff: (note: number) => boolean
+  /** A finger moves on a key that is down on the main station. Of a run of them the newest is sent. */
+  noteFinger: (note: number, axis: FingerAxis, value: number) => void
   /** A sound is auditioned on the main station: resolves whether that station took it, which it says once the sound plays. Null where this station plays. */
   audition: (soundId: number) => Promise<boolean> | null
   /**
@@ -155,6 +161,8 @@ interface Press {
   answered?: (outcome: CallOutcome | null) => void
 }
 
+const fingerRun = (note: number) => `finger ${note}`
+
 /** The presses of one page, outside React: read where something is pressed, not where it is drawn. */
 class Presses {
   /** The page's station, as it was last shown. Its snapshot is read live. */
@@ -162,6 +170,8 @@ class Presses {
   private depth = 0
   /** The keys that went to the main station and have not come up. */
   private readonly notes = new Set<number>()
+  /** How the finger lies on each of them: a move that waits its turn may be left out for a newer one, so each says all of it. */
+  private readonly hands = new Map<number, Partial<Record<FingerAxis, number>>>()
   private auditioning = false
   /** The runs that have a press on its way, each with the one that waits behind it. */
   private readonly runs = new Map<string, { next: Press | null }>()
@@ -214,8 +224,18 @@ class Presses {
 
   readonly noteOff = (note: number): boolean => {
     if (!this.notes.delete(note)) return false
+    this.hands.delete(note)
+    const run = this.runs.get(fingerRun(note))
+    if (run) run.next = null
     void this.fire('note_off', { notes: [note] }, { letGo: true })
     return true
+  }
+
+  readonly noteFinger = (note: number, axis: FingerAxis, value: number): void => {
+    if (!this.notes.has(note)) return
+    const hand = { ...this.hands.get(note), [axis]: value }
+    this.hands.set(note, hand)
+    this.send('bend_note', { note, ...hand }, { latest: fingerRun(note), quiet: true })
   }
 
   readonly audition = (soundId: number): Promise<boolean> | null => {
@@ -285,7 +305,7 @@ class Presses {
     const name = otherMain(snapshot)?.name ?? null
     if (!snapshot || !remote) {
       // The field holds the main station's piece and there is nothing to send with: the station is on its way in, or out.
-      if (!options.letGo) this.say(pressRefusedLine(name))
+      if (!options.letGo && !options.quiet) this.say(pressRefusedLine(name))
       return Promise.resolve(null)
     }
     const why = this.standing(snapshot)
@@ -294,7 +314,7 @@ class Presses {
     // Sent all the same: the main station answers it once its audio runs, or refuses it.
     if (waits) this.say(mainAudioNote(audio.status, name, audio.error).text)
     return remote.commands.call(tool, args).then((outcome) => {
-      if (!outcome.ok && !options.letGo && !waits) this.say(why ?? (options.key ? keyRefusedLine(name) : pressRefusedLine(name)))
+      if (!outcome.ok && !options.letGo && !options.quiet && !waits) this.say(why ?? (options.key ? keyRefusedLine(name) : pressRefusedLine(name)))
       return outcome
     })
   }
@@ -393,6 +413,7 @@ export function useRemotePresses(options: RemotePressesOptions): RemotePresses {
     answer: presses.answer,
     noteOn: presses.noteOn,
     noteOff: presses.noteOff,
+    noteFinger: presses.noteFinger,
     audition: presses.audition,
     auditionPass: presses.auditionPass,
     stopAudition: presses.stopAudition,

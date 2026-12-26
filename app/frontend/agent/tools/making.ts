@@ -9,6 +9,7 @@ import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { deviceWords, wordsAnswer } from '@/audio/device-words'
+import { hearsFingers } from '@/audio/hears-fingers'
 import { INSTRUMENT_FAMILY_NAMES, instrumentFamily, instrumentFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import {
@@ -25,6 +26,7 @@ import {
   madeSoundUrl,
   type MadeSound,
 } from '@/audio/made-sounds'
+import { soundTunedAs, tuningsOf } from '@/audio/own-tuning'
 import { knownLook } from '@/audio/sound-look'
 import { madeRecipeAt, madeWayTakesOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { fittedEffectPreset } from '@/pages/live/saved-effect-presets'
@@ -42,6 +44,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
+import { FINGERS_BRIEF, withFingers } from './finger-notes'
 import { describeSound } from './sounds'
 import {
   AUDIO_OFF,
@@ -65,9 +68,10 @@ const NOTE = object(
       minimum: 0,
       maximum: 127,
     }),
-    atSec: number('When the note starts, in seconds from the start of the render.', { minimum: 0 }),
+    atSec: number('Its start, in seconds of the render.', { minimum: 0 }),
     durSec: number('How long it is held; its release rings on after.', { exclusiveMinimum: 0 }),
     gain: number('Velocity, 0 to 1 (default 0.8).', { minimum: 0, maximum: 1 }),
+    fingers: FINGERS_BRIEF,
   },
   ['note', 'atSec', 'durSec'],
 )
@@ -83,11 +87,11 @@ const RECIPE = {
       'The instrument that plays the notes. Leave out both this and presetId to make an effect-processed version of sourceSoundId instead.',
   },
   effects: list(
-    'Effects in signal order: after the instrument (after the preset\'s own, with presetId), or the whole chain when processing sourceSoundId.',
+    'Effects in signal order: after the instrument (after the preset\'s own, with presetId), or alone over sourceSoundId.',
     PATCH_DEVICE,
     { maxItems: 12 },
   ),
-  notes: list('What the instrument plays.', NOTE, { maxItems: MADE_SOUND_MAX_NOTES }),
+  notes: list('What the instrument plays; fingers as in play_notes.', NOTE, { maxItems: MADE_SOUND_MAX_NOTES }),
   sourceSoundId: {
     ...SOUND_ID,
     description:
@@ -98,13 +102,13 @@ const RECIPE = {
     maximum: MADE_SOUND_MAX_SEC,
   }),
   loop: boolean(
-    'Make it repeat without a seam (for pads, drones, textures): a stroke longer than the sound then loops cleanly.',
+    'Repeat without a seam: a stroke longer than the sound loops cleanly.',
   ),
   loopCrossfadeSec: number('With loop: seconds of crossfade over the seam (default a quarter of the length, at most 2).', {
     minimum: 0.05,
     maximum: 10,
   }),
-  skipSec: number('Seconds rendered and dropped before the sound starts, so it begins with the attack over and the reverb full.', {
+  skipSec: number('Seconds rendered and dropped first, so the sound begins with the attack over and the reverb full.', {
     minimum: 0,
     maximum: 30,
   }),
@@ -213,10 +217,10 @@ function soundThere(host: AgentHost, soundId: number): boolean {
   )
 }
 
-/** A recipe's audio, in the piece's tuning: rendered off the page's own thread where the page can, here where it cannot. */
+/** A recipe's audio, in the piece's tuning or the one it has there for itself: rendered off the page's own thread where the page can, here where it cannot. */
 export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: PlanarAudio): Promise<PlanarAudio> {
-  const piece = { tuning: host.arrangement.snapshot.tuning, root: host.state().scale.root }
-  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source, keyTuning: madeKeyTuning(recipe, piece) })
+  const keyTuning = () => madeKeyTuning(recipe, soundTunedAs(tuningsOf(host.arrangement.document.score), recipe.sampleId))
+  return host.renderMade?.(recipe, source) ?? renderMadeSound(recipe, { ...host.renderContext(), source, keyTuning: keyTuning() })
 }
 
 /**
@@ -356,7 +360,7 @@ export const makingTools: AgentTool[] = [
     name: 'list_devices',
     title: 'List instruments and effects',
     description:
-      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. An instrument of the app\'s own says its family, the group of the Presets list most of its presets are in (pad, keys, bass, bell, string, plucked, wind, voice, organ, drone, texture, drum): the picker lists the instruments under it, so family "drum" is the kits, and the group\'s own name ("drums") is taken for it too. A plug-in instrument has none here; the picker lists those together under Plug-ins. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
+      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. An instrument of the app\'s own says its family, the group of the Presets list most of its presets are in (pad, keys, bass, bell, string, plucked, wind, voice, organ, drone, texture, drum): the picker lists the instruments under it, so family "drum" is drums, and the group\'s own name ("drums") is taken for it too. A plug-in instrument has none here; the picker lists those together under Plug-ins. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
     area: 'making',
     input: object({
       category: choice(
@@ -364,7 +368,7 @@ export const makingTools: AgentTool[] = [
         DEVICE_CATEGORIES.map((category) => category.id),
       ),
       family: choice(
-        'Only the instruments of this family, as the instrument picker groups them: "drum" for the kits, "bass" for the basses. A family is taken by its id or by its group\'s name, so "drum" and "drums" are the same.',
+        'Only the instruments of this family, as the instrument picker groups them: "drum" for drums, "bass" for the basses. A family is taken by its id or by its group\'s name, so "drum" and "drums" are the same.',
         INSTRUMENT_FAMILY_NAMES,
       ),
       query: string('Only devices whose name, description or what they are asked for by (binaural, brainwave, theta, sleep) has every one of these words.'),
@@ -373,6 +377,12 @@ export const makingTools: AgentTool[] = [
     run: (args: { category?: string; family?: string; query?: string }, host) => {
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const family = args.family === undefined ? undefined : instrumentFamilyNamed(args.family)
+      // The ones named by the words lead, then the ones asked for by them, then what only says them of itself.
+      const place = (device: { id: string; name: string }): number => {
+        const name = `${device.id} ${device.name}`.toLowerCase()
+        const asked = deviceWords(device.id)
+        return words.every((word) => name.includes(word)) ? 0 : words.every((word) => name.includes(word) || wordsAnswer(asked, word)) ? 1 : 2
+      }
       const devices = listDevices(host)
         .filter((device) => !args.category || device.category === args.category)
         .filter((device) => !family || (device.category === 'instrument' && instrumentFamily(device.id)?.id === family.id))
@@ -381,6 +391,7 @@ export const makingTools: AgentTool[] = [
           const asked = deviceWords(device.id)
           return words.every((word) => text.includes(word) || wordsAnswer(asked, word))
         })
+        .sort((a, b) => place(a) - place(b))
         .map((device) => ({
           deviceId: device.id,
           name: device.name,
@@ -390,6 +401,7 @@ export const makingTools: AgentTool[] = [
           parameters: Object.keys(device.params).length,
           presets: Object.keys(device.presets ?? {}),
           ...(playsSample({ instrument: { deviceId: device.id } }) ? { playsSample: true } : {}),
+          ...(hearsFingers(device.id) ? { fingers: true } : {}),
           // A made sound is rendered from the devices the app can run offline; the rest go on channels only.
           ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
           ...(isChannelOnly(device) ? { channelsOnly: true } : {}),
@@ -414,6 +426,8 @@ export const makingTools: AgentTool[] = [
         name: device.name,
         category: device.category,
         description: device.description ?? '',
+        // A finger on a note bends it, presses it and slides on it: the lines of play_notes and create_sound are heard.
+        ...(hearsFingers(device.id) ? { fingers: true } : {}),
         parameters: Object.entries(device.params).map(([name, spec]) => ({
           name,
           min: spec.min,
@@ -442,7 +456,7 @@ export const makingTools: AgentTool[] = [
     name: 'create_sound',
     title: 'Make a sound',
     description:
-      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser under Made. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). A sample instrument such as the granular synth plays sourceSoundId. For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. The result says what was rendered: detected kind, hits, level, length. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
+      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser under Made. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
     area: 'making',
     input: object(
       {
@@ -464,7 +478,7 @@ export const makingTools: AgentTool[] = [
         kind: 'texture',
         description: args.description ?? '',
         patch,
-        notes: args.notes ?? [],
+        notes: withFingers(args.notes ?? []),
         source: args.sourceSoundId ?? null,
         durationSec: args.durationSec,
         skipSec: args.skipSec ?? 0,
@@ -517,7 +531,7 @@ export const makingTools: AgentTool[] = [
         name,
         description: args.description ?? current.description,
         patch,
-        notes: args.notes ?? current.notes,
+        notes: args.notes ? withFingers(args.notes) : current.notes,
         source: args.sourceSoundId ?? current.source,
         durationSec,
         skipSec: args.skipSec ?? current.skipSec,

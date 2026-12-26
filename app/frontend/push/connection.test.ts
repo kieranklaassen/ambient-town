@@ -153,7 +153,7 @@ describe('connecting a Push', () => {
     host.state = state
     await connection.connect()
     expect(connection.status()).toMatchObject({ midi: 'on', error: null })
-    expect(push.aftertouchMode).toBe('poly')
+    expect(push.aftertouchMode).toBe('mpe')
     expect(push.pad(0, 0).color).not.toBe(0)
   })
 

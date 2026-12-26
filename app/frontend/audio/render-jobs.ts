@@ -7,7 +7,7 @@
 // (plan KTD-8 / R16): this module imports nothing from Inertia, pages, or
 // server state, and nothing that needs a window: it also runs in a worker.
 
-import type { Patch, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { Patch, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import { FACTORY_SOUNDS, type FactorySound, type KeyTuning } from '@kieranklaassen/live-mix/dsp'
 
 import {
@@ -21,7 +21,9 @@ import {
 } from './factory'
 import { madeKeyTuning, renderMadeSound } from './made-render'
 import type { MadeSound } from './made-sounds'
+import type { TunedAs } from './own-tuning'
 import { renderTrial } from './patch-meter'
+import { phraseInstrument, renderTuningPhrase, tuningPhrase, type TuningPhraseAsk } from './tuning-phrase'
 
 /** Audio a job plays or processes, with the name it goes by in the job's key. */
 export interface JobAudio {
@@ -56,6 +58,8 @@ export type RenderJob =
    * chain is fed in place of the dry electric piano.
    */
   | { kind: 'trial'; patch: Patch; feed?: JobAudio }
+  /** A tuning to hear before it is taken: a chord or a scale in it, on `instrument` or on a plain tone (tuning-phrase.ts). */
+  | { kind: 'tuning'; ask: TuningPhraseAsk; instrument?: PatchDevice }
 
 const soundsById = new Map(FACTORY_SOUNDS.map((sound) => [sound.id, sound]))
 
@@ -139,13 +143,13 @@ export function soundJob(
 
 /**
  * The job that renders a made sound with the piece in `piece` (its tuning and
- * its root). The tuning goes with it only where the recipe plays notes that
+ * its root, or the ones the piece has for this sound alone). The tuning goes with it only where the recipe plays notes that
  * it changes (`madeKeyTuning`): effects alone, a kit, or weather with no pitch
  * in it render as they would under Equal, under the key they always had.
  */
 export function madeJob(
   recipe: MadeSound,
-  piece: KeyTuning | undefined,
+  piece: TunedAs | undefined,
   source?: JobAudio,
 ): Extract<RenderJob, { kind: 'made' }> {
   const tuned = jobTuning(madeKeyTuning(recipe, piece))
@@ -192,9 +196,15 @@ function recipeStamp(recipe: MadeSound): string {
   return stampOf({ devices, notes, durationSec, skipSec, loopCrossfadeSec, fadeOutSec, peakDb })
 }
 
-/** What of a patch its trial reads: its devices, and the category its phrase goes by. Its name and description are not heard. */
+/** What of a patch its trial reads: its devices, the category its phrase goes by and a tuning of its own. Its name and description are not heard. */
 function trialStamp(patch: Patch): string {
-  return stampOf({ instrument: patch.instrument, effects: patch.effects, category: patch.category, ...(patch.maker ? { maker: patch.maker } : {}) })
+  return stampOf({
+    instrument: patch.instrument,
+    effects: patch.effects,
+    category: patch.category,
+    ...(patch.maker ? { maker: patch.maker } : {}),
+    ...(patch.tuning ? { tuning: patch.tuning } : {}),
+  })
 }
 
 /**
@@ -224,6 +234,9 @@ export function renderJobKey(job: RenderJob): string | null {
     case 'trial':
       if (job.feed && job.feed.key === null) return null
       return `trial:${trialStamp(job.patch)}:${job.feed?.key ?? 'none'}`
+    case 'tuning':
+      // By the pitches it plays and not by the tuning's name: two that play the same are one render.
+      return `tuning:${stampOf([tuningPhrase(job.ask), job.instrument ? phraseInstrument(job.instrument, job.ask.heard) : null])}`
   }
 }
 
@@ -261,6 +274,8 @@ function startRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<
         context,
         job.patch.instrument ? { sample: job.feed?.audio } : { input: job.feed?.audio },
       )
+    case 'tuning':
+      return renderTuningPhrase(job.ask, job.instrument ?? null, context)
   }
 }
 
@@ -301,6 +316,7 @@ export function compactJob(job: RenderJob): RenderJob {
   }
   switch (job.kind) {
     case 'sound':
+    case 'tuning':
       return job
     case 'preset': {
       const sample = compact(job.sample)

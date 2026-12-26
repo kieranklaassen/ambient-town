@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 
 import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@kieranklaassen/live-mix'
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
@@ -7,6 +7,8 @@ import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 import { deviceWords } from '@/audio/device-words'
 import { INSTRUMENT_FAMILIES, familyAnswers, instrumentFamily, type InstrumentFamily } from '@/audio/families'
 import type { PresetPatch } from '@/audio/factory'
+import { clockAt, clockParamOf, withoutClock } from '@/audio/own-clock'
+import { TEMPO_BPM, TIME_BASE } from '@/audio/tempo'
 import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
 import { Matched, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
@@ -145,6 +147,8 @@ export interface InstrumentRow {
   byName: boolean
   /** It was found by its family and not by its own name: its name does not have every word typed. */
   byFamily?: boolean
+  /** It was found by a word it is asked for by and goes by nowhere ("mixer", "acid"): under the ones named so, and under a family. */
+  byWord?: boolean
   /** How many of its presets the search found. */
   found: number
   /** It answers the search, by its name or by a preset. */
@@ -253,9 +257,11 @@ export function soundResults({
 
   const answers = filtered.map((instrument, index) => {
     const found = searching ? foundIn(instrument).length : presetsOf(instrument).length
-    const byFamily = searching && !named.has(instrument.id) && inFamily.has(instrument.id)
+    const inName = words.every((word) => instrument.name.toLowerCase().includes(word))
+    const byFamily = searching && !inName && inFamily.has(instrument.id)
     const byName = named.has(instrument.id) || byFamily
-    return { instrument, byName, ...(byFamily ? { byFamily } : {}), found, match: searching ? byName || found > 0 : true, index }
+    const byWord = searching && !inName && !byFamily && named.has(instrument.id)
+    return { instrument, byName, ...(byFamily ? { byFamily } : {}), ...(byWord ? { byWord } : {}), found, match: searching ? byName || found > 0 : true, index }
   })
   const families = new Map<string, number>()
   for (const { instrument, match } of answers) {
@@ -263,17 +269,18 @@ export function soundResults({
   }
   const rows = answers.filter(({ instrument }) => family === null || familyOf(instrument).id === family)
   const listed = rows.map(({ instrument }) => instrument)
-  // With a search: by name first, then by family, then the ones with the most presets found (of two
-  // alike, the one that is playing), each in the list's own order, and the rest in it too. With none:
-  // family by family, as the heads over them read.
+  // With a search: by name first, then by family, then by what else they are asked for by ("strings" is
+  // the strings, and then the synthesizer that plays them), then the ones with the most presets found
+  // (of two alike, the one that is playing), each in the list's own order, and the rest in it too. With
+  // none: family by family, as the heads over them read.
   const rank = (row: (typeof rows)[number]) =>
-    !searching ? 0 : !row.match ? 3 : row.byName ? (row.byFamily ? 1 : 0) : 2
+    !searching ? 0 : !row.match ? 4 : row.byName ? (row.byFamily ? 1 : row.byWord ? 2 : 0) : 3
   const playing = (row: (typeof rows)[number]) => Number(row.instrument.id === loadedId)
   const left = [...rows].sort(
     (a, b) =>
       rank(a) - rank(b) ||
       (searching
-        ? rank(a) === 2
+        ? rank(a) === 3
           ? b.found - a.found || playing(b) - playing(a)
           : 0
         : familyPlace(a.instrument.family) - familyPlace(b.instrument.family)) ||
@@ -409,6 +416,8 @@ interface InstrumentBlockProps {
    * keeps for it, or null when it names none.
    */
   notHere?: { preset: string | null } | null
+  /** What stands under the presets: the tuning of what plays here. */
+  tuning?: ReactNode
 }
 
 /**
@@ -431,6 +440,7 @@ export default function InstrumentBlock(props: InstrumentBlockProps) {
         chainOff?.info ??
         'Sound is off, so there is no instrument to change yet. Sound turns on with your first click on the page.'
       }
+      tuning={props.tuning}
     />
   )
 }
@@ -452,6 +462,8 @@ interface BlockViewProps {
   offInfo?: string
   /** The instrument is not in this build: the preset is the one the piece keeps, shown dim, and there is none to step to. */
   notHere?: boolean
+  /** The tuning of what plays here, under the presets. */
+  tuning?: ReactNode
 }
 
 function BlockView({
@@ -467,6 +479,7 @@ function BlockView({
   onStep,
   offInfo,
   notHere = false,
+  tuning,
 }: BlockViewProps) {
   // What the cells and the count say of an instrument that is not here.
   const keptInfo = `${name} is not in this build, so its presets are not here to step through. The piece keeps the instrument as it came, and a build that has it plays it again.`
@@ -587,6 +600,7 @@ function BlockView({
           <ChevronRight />
         </button>
       </div>
+      {tuning}
     </section>
   )
 }
@@ -654,6 +668,7 @@ function LoadedBlock({
   channelLabel = 'Keys',
   preview = null,
   notHere = null,
+  tuning,
 }: InstrumentBlockProps & { device: Device }) {
   const d = useDevice(device, registry ? { registry } : {})
   const { starred, recent, prefs } = usePickPrefs()
@@ -663,16 +678,25 @@ function LoadedBlock({
 
   // The preset picked last, for telling two presets apart that fit the knobs at once.
   const [last, setLast] = useState<{ deviceId: string; preset: string } | null>(null)
-  const on = currentPreset(d.presets, d.values, device.params, last?.deviceId === device.id ? last.preset : null)
+  // A row of steps runs at the piece's tempo, whatever its preset was made at: it is on that preset all the same.
+  const told = withoutClock(device.params)
+  const on = currentPreset(d.presets, d.values, told, last?.deviceId === device.id ? last.preset : null)
   const onAt = on ? d.presets.findIndex((preset) => preset.name === on.name) : -1
   // An instrument that is not here has no presets to be on: the block shows the one the piece keeps for it.
   const presetLabel = notHere
     ? (notHere.preset ?? NOT_IN_THIS_BUILD)
-    : (on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, device.params) ? 'Default' : 'No preset'))
+    : (on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, told) ? 'Default' : 'No preset'))
 
   function applyPreset(preset: string) {
     // The call the panel's own preset list made: through the arrangement where the instrument is in it.
-    d.applyPreset(preset)
+    // One with a clock of its own keeps it with the piece's: the preset's other knobs are what is asked for.
+    const clock = clockParamOf(device.params)
+    const descriptor = clock === undefined ? undefined : registry?.get(device.id)
+    if (clock !== undefined && descriptor && TIME_BASE === 'bpm') {
+      const found = resolvePreset(descriptor, preset)
+      const params = presetParams(descriptor, found)
+      d.applyPreset({ ...found, params: { ...params, [clock]: clockAt(TEMPO_BPM, params[clock], device.params[clock]) } })
+    } else d.applyPreset(preset)
     setLast({ deviceId: device.id, preset })
     prefs.noteRecent(presetKey(device.id, preset))
   }
@@ -1025,6 +1049,7 @@ function LoadedBlock({
         panelId={panelId}
         canStep={!notHere && d.presets.length > 0}
         notHere={notHere !== null}
+        tuning={tuning}
         channelLabel={channelLabel}
         onOpen={openFrom}
         onStep={(delta) => {
@@ -1084,7 +1109,7 @@ function LoadedBlock({
             testId="sound-search"
             info={infoProps(
               'Search',
-              'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the kits, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
+              'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the drums, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
             )}
             countInfo={infoProps(
               'Count',

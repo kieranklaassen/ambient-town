@@ -39,6 +39,7 @@ import type { LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import { CHANNEL_FITS, effectRows } from '@/pages/live/effect-picker'
 import { currentPreset } from '@/pages/live/instrument-presets'
+import { paramsWithClock, withoutClock } from '@/audio/own-clock'
 import { ownKey } from '@/audio/own-key'
 
 export interface PushParam {
@@ -134,13 +135,16 @@ function devicePresets(engine: LiveEngine, device: Device): PushPresets | null {
   const values = () => Object.fromEntries(Object.keys(device.params).map((name) => [name, device.getParam(name)]))
   return {
     names: () => presets.map((preset) => preset.name),
-    current: () => currentPreset(presets, values(), device.params)?.name ?? null,
+    current: () => currentPreset(presets, values(), withoutClock(device.params))?.name ?? null,
     load: (name) => {
       const preset = presets.find((entry) => entry.name === name)
       if (!preset) return
       // A preset lists only what it changes; what it leaves out goes back to where the device starts it.
-      const params = Object.fromEntries(
-        Object.entries(presetParams(descriptor, preset)).filter(([param]) => ownKey(device.params, param)),
+      // A clock of its own stays with the piece's.
+      const params = paramsWithClock(
+        engine.document.score,
+        descriptor,
+        Object.fromEntries(Object.entries(presetParams(descriptor, preset)).filter(([param]) => ownKey(device.params, param))),
       )
       const id = engine.arbiter.deviceIdFor(device)
       if (id === undefined) {

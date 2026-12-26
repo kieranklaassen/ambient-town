@@ -29,7 +29,6 @@ import {
   PreviewCache,
   SINE_DESCRIPTOR,
   SINE_PRESETS,
-  SINE_PRESET_GAIN,
   chainById,
   describeFactoryDevice,
   instrumentName,
@@ -48,6 +47,7 @@ import {
   factorySoundUrl,
   isFactoryUrl,
 } from './factory-sounds'
+import { SINE_GAIN } from './key-gain'
 import { BUILT_IN_INSTRUMENT, SINE_KEY_GAIN } from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -140,7 +140,7 @@ describe('the preset and chain lists', () => {
       expect(preset.name.length).toBeLessThanOrEqual(24)
       expect(preset.description).toMatch(/^[A-Z].{24,}\.$/)
       expect(preset.instrument.deviceId).toBe(BUILT_IN_INSTRUMENT)
-      expect(preset.instrument.params).toEqual({ gain: SINE_PRESET_GAIN })
+      expect(preset.instrument.params).toEqual({ gain: SINE_GAIN })
       expect(preset.effects.length).toBeGreaterThanOrEqual(1)
       expect(preset.effects.length).toBeLessThanOrEqual(4)
       expect(validatePatch(preset, registry)).toEqual([])

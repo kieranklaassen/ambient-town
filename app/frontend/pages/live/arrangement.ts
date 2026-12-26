@@ -158,17 +158,38 @@ import {
   timeOf,
   timeOps,
   MAKER_META,
+  TUNINGS_META,
   TUNING_META,
   tuningEntry,
   tuningFrom,
+  tuningRootFrom,
   type PieceTime,
   tempoOps,
   type SoundSpec,
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
+import { describeFactoryDevice } from '@/audio/factory'
 import { isFactorySampleId, keepsTime, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
 import { isWayTakeSampleId, knowWayTake, strokeAudio, wayTakeBaseOf, wayTakeUrlOf } from '@/audio/way-takes'
+import {
+  DESK_META,
+  clampDeskAmount,
+  clampDeskHiss,
+  compareOps,
+  deskName,
+  deskOps,
+  deskValueOps,
+  evenDeskOps,
+  followDeskOps,
+  isOnDesk,
+  mixDeskOf,
+  putBackOps,
+  renamedStripOps,
+  takeOffOps,
+  type DeskId,
+  type MixDesk,
+} from '@/audio/desks'
 import { withCurrentIds } from '@/audio/device-ids'
 import { withCurrentSettings } from '@/audio/device-versions'
 import { heardOps, unheardSounds, withPanOfToday } from '@/audio/one-channel'
@@ -196,6 +217,8 @@ import {
   type StartOpsOptions,
 } from '@/audio/piece-start'
 import { makerEntry, makerFrom, sameMaker } from '@/audio/note-maker'
+import { clockOps } from '@/audio/own-clock'
+import { ownTuningsFrom, sameOwnTuning, withOwnTuning, type OwnTuning, type OwnTunings } from '@/audio/own-tuning'
 import { scaleLockFrom, type ScaleLock } from '@/audio/play-tools'
 import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan } from '@/audio/realign'
 import { isTakeSampleId } from '@/audio/takes'
@@ -1181,12 +1204,18 @@ export interface ArrangementSnapshot {
   bpm: number
   /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
   time: PieceTime
-  /** The tuning the piece's keys play in, set above the root of `key` (live-mix's `tuneKey`). */
+  /** The tuning the piece's keys play in (live-mix's `tuneKey`), set above the root of `key` or `tuningRoot`. */
   tuning: KeyTuningId
+  /** The root the tuning is set on where that is not the key's, as a pitch class; null where it follows the key. */
+  tuningRoot: number | null
+  /** The tunings of their own, by the track that has one (`audio/own-tuning.ts`): the Keys', and painted sounds'. */
+  ownTunings: OwnTunings
   /** The note maker in front of the instrument (`audio/note-maker.ts`); null for none. */
   maker: PatchMaker | null
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
+  /** The desk the mix is on, how much of it, and which channels are off it. */
+  desk: MixDesk
   /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
   start: PieceStart | null
   /** What there is to perform the piece with: its scenes and cues, and how they are played (`perform.ts`). */
@@ -1390,6 +1419,8 @@ function keptThroughTempoOps(was: Score, now: Score): Operation[] {
 const DEPTH_GESTURE = 'depth'
 /** The gesture changes of the vibe's amount share when no other one is open. */
 const VIBE_AMOUNT_GESTURE = 'vibe-amount'
+/** The gesture presses of Compare share while nothing else is done between them. */
+const DESK_COMPARE_GESTURE = 'desk-compare'
 
 /** True when nothing a person can change on a stroke differs between the two. */
 function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
@@ -1555,7 +1586,11 @@ export class Arrangement {
   private snapshotScore: Score | null = null
   private readonly keyEntry = new MetaEntry(KEY_META, scaleLockFrom)
   private readonly tuningEntry = new MetaEntry(TUNING_META, tuningFrom)
+  private readonly ownTuningsEntry = new MetaEntry(TUNINGS_META, ownTuningsFrom)
   private readonly vibeEntry = new MetaEntry(VIBE_META, readVibe)
+  /** What the piece kept of its desks when the first press of Compare found it; see `compareDesk`. */
+  private compared: JsonValue | null = null
+  private readonly deskEntry = new ScoreEntry((score: Score) => mixDeskOf(score))
   private readonly makerEntry = new MetaEntry(MAKER_META, makerFrom)
   private readonly startEntry = new MetaEntry(START_META, readStart)
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
@@ -1620,6 +1655,7 @@ export class Arrangement {
     setPlayedLoop(this.bracePlays ? playedBraceOf(this.document.score) : null)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
+    this.amend(renamedStripOps(this.document.score), 'Desk')
     this.tidy()
     this.settle()
   }
@@ -1665,6 +1701,7 @@ export class Arrangement {
       markers: this.markersEntry.of(score),
       bpm: tempoOf(score),
       vibe: this.vibeEntry.of(score),
+      desk: this.deskEntry.of(score) ?? mixDeskOf(score),
       start: this.startEntry.of(score),
       perform: this.performEntry.of(score),
       visuals: this.visualsEntry.of(score),
@@ -1672,6 +1709,8 @@ export class Arrangement {
       bars: barsOf(score),
       time: this.timeEntry.of(score) ?? timeOf(score),
       tuning: this.tuningEntry.of(score),
+      tuningRoot: tuningRootFrom(score.meta?.[TUNING_META]),
+      ownTunings: this.ownTuningsEntry.of(score),
       maker: this.makerEntry.of(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
@@ -1694,6 +1733,7 @@ export class Arrangement {
       previous.markers === next.markers &&
       previous.bpm === next.bpm &&
       previous.vibe === next.vibe &&
+      previous.desk === next.desk &&
       previous.start === next.start &&
       previous.perform === next.perform &&
       previous.visuals === next.visuals &&
@@ -1701,6 +1741,8 @@ export class Arrangement {
       previous.bars === next.bars &&
       previous.time === next.time &&
       previous.tuning === next.tuning &&
+      previous.tuningRoot === next.tuningRoot &&
+      previous.ownTunings === next.ownTunings &&
       previous.maker === next.maker &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
@@ -1819,9 +1861,21 @@ export class Arrangement {
     this.lengthBase = null
     const made = edit(this.document.score)
     const done = some(made)
-    if (made && done) this.step({ type: 'batch', ops: made.ops, label: made.label }, made.label)
+    if (made && done) this.step({ type: 'batch', ops: this.withDesk(made.ops), label: made.label }, made.label)
     this.resumeGesture(held)
     return done
+  }
+
+  /**
+   * An edit with what it owes the desk the mix is on: a strip for a channel it
+   * brings in, none left where one goes (`followDeskOps`). In the same step,
+   * so one undo takes back both. A remote leaves it to the main station,
+   * which does it as the edit comes in (`applyFrom`).
+   */
+  private withDesk(ops: Operation[]): Operation[] {
+    const { score } = this.document
+    if (this.main || !isOnDesk(score)) return ops
+    return [...ops, ...followDeskOps(score, applyOperation(score, { type: 'batch', ops }))]
   }
 
   /**
@@ -1851,7 +1905,7 @@ export class Arrangement {
     // where the piece plays. A remote leaves them in: that they aged away was the
     // main station's to write, and so is taking them out.
     const sweep = this.main ? [] : sweepOps(score, beatsFor(score, next, undefined, tempoOf(score)))
-    const ops = [...changes, ...sweep]
+    const ops = this.withDesk([...changes, ...sweep])
     const op: Operation = ops.length === 1 ? ops[0] : { type: 'batch', ops, label }
     if (this.gesture) {
       this.document.apply(op, { gesture: this.gesture, label })
@@ -2216,16 +2270,34 @@ export class Arrangement {
    * The tuning the keys play in: an undo step. A gamelan or maqam tuning
    * puts the key in the scale it is laid on in the same step, on the same
    * root; another scale picked afterwards leaves the tuning as it is. A key
-   * given beside it is set in the same step instead.
+   * given beside it is set in the same step instead, and so is a `root` for
+   * the tuning alone, null being the key's. Left out, it stays on the root it
+   * is on. Equal has no root, and forgets the one there was.
    */
-  setTuning(tuning: KeyTuningId, key?: ScaleLock): void {
+  setTuning(tuning: KeyTuningId, key?: ScaleLock, root?: number | null): void {
     const score = this.document.score
     const patch: JsonObject = {}
-    if (this.tuningEntry.of(score) !== tuning) patch[TUNING_META] = tuningEntry(tuning)
+    const on = tuningRootFrom(score.meta?.[TUNING_META])
+    const setOn = tuning === 'equal' ? null : root === undefined ? on : root
+    if (this.tuningEntry.of(score) !== tuning || on !== setOn) patch[TUNING_META] = tuningEntry(tuning, setOn)
     const now = this.keyEntry.of(score)
-    const next = key ?? { root: now.root, scale: KEY_TUNING_SCALES[tuning] ?? now.scale }
+    // A root alone is no pick of the tuning: the scale that stands since then is left.
+    const picked = root === undefined || this.tuningEntry.of(score) !== tuning
+    const next = key ?? { root: now.root, scale: (picked ? KEY_TUNING_SCALES[tuning] : undefined) ?? now.scale }
     if (next.root !== now.root || next.scale !== now.scale) patch[KEY_META] = { root: next.root, scale: next.scale }
     if (Object.keys(patch).length > 0) this.step({ type: 'score.setMeta', patch }, 'Change tuning')
+  }
+
+  /**
+   * The tuning the Keys' instrument or one painted sound has for itself
+   * (`holder` is `KEYS_TUNED` or `soundTuned(id)`), or with null the piece's
+   * again: an undo step. The key and its scale stay as they are.
+   */
+  setOwnTuning(holder: string, tuning: OwnTuning | null): void {
+    const score = this.document.score
+    if (sameOwnTuning(this.ownTuningsEntry.of(score)[holder], tuning)) return
+    const entry = withOwnTuning(score.meta?.[TUNINGS_META], holder, tuning)
+    this.step({ type: 'score.setMeta', patch: { [TUNINGS_META]: entry } }, tuning ? 'Give a tuning of its own' : "Follow the piece's tuning")
   }
 
   /**
@@ -2324,6 +2396,8 @@ export class Arrangement {
     }))
     const ops = [
       ...tempoOps(score, next),
+      // What the keys play may have a clock of its own that goes with the piece's.
+      ...clockOps(score, next, describeFactoryDevice),
       // The length each sound that keeps time will have once it is rendered at the new tempo: its strokes
       // repeat it by that length, and are written against it below. The render says it to the sample.
       ...timedSourceOps(score, stretch),
@@ -2682,6 +2756,73 @@ export class Arrangement {
   }
 
   /**
+   * Puts the mix on a desk (`audio/desks.ts`), or with null on none: a strip
+   * for each channel, and the sum on the master. One undo step. How much of
+   * the desk there is and its hiss go along to the next one unless they are
+   * given. False, with nothing changed, for the desk the mix is on already.
+   */
+  setDesk(desk: DeskId | null, values: { amount?: number; hiss?: number } = {}): boolean {
+    const ops = deskOps(this.document.score, desk, values)
+    if (ops.length === 0) return false
+    this.lay(ops, desk === null ? 'Take the mix off its desk' : `Mix on ${deskName(desk)}`)
+    return true
+  }
+
+  /**
+   * How much of the desk there is, or how much it hisses, on every strip and
+   * the sum alike. Changes of one that follow one another with no other edit
+   * between them undo together, like the vibe's amount.
+   */
+  setDeskValue(value: 'amount' | 'hiss', to: number): void {
+    const ops = deskValueOps(this.document.score, { [value]: value === 'amount' ? clampDeskAmount(to) : clampDeskHiss(to) })
+    if (ops.length === 0) return
+    const label = value === 'amount' ? 'Change how much of the desk' : "Change the desk's hiss"
+    this.document.apply({ type: 'batch', ops, label }, { gesture: this.gesture ?? `desk-${value}`, label })
+  }
+
+  /**
+   * Holds the desk the mix is on against the one it was on before: the two
+   * change places, each as it stood. Pressed again and again it is one undo
+   * step, and none once it is back where it began. False where there is no
+   * other, or it is one this build cannot play.
+   */
+  compareDesk(): boolean {
+    const ops = compareOps(this.document.score)
+    if (ops.length === 0) return false
+    const label = 'Compare desks'
+    const gesture = this.gesture ?? DESK_COMPARE_GESTURE
+    const back = this.gesture === null && this.compared !== null && this.document.history.peekUndo()?.gesture === gesture
+    if (!back) this.compared = this.document.score.meta?.[DESK_META] ?? null
+    this.document.apply({ type: 'batch', ops, label }, { gesture, label })
+    // Back where the first press found it: the step comes to nothing, and is not left to be undone.
+    if (back && sameJson(this.compared, this.document.score.meta?.[DESK_META] ?? null)) {
+      this.compared = null
+      this.document.endGesture()
+    }
+    return true
+  }
+
+  /** Takes one channel off the desk the mix is on, or the desk's sum off the master. One undo step. */
+  takeOffDesk(owner: string): boolean {
+    const ops = takeOffOps(this.document.score, owner)
+    if (ops.length === 0) return false
+    this.lay(ops, 'Take a channel off the desk')
+    return true
+  }
+
+  /** Puts channels that are off the desk back on it: every one, or the ones named. One undo step. */
+  putBackOnDesk(owners?: readonly string[]): boolean {
+    const ops = putBackOps(this.document.score, owners)
+    if (ops.length === 0) return false
+    this.lay(ops, 'Put back on the desk')
+    return true
+  }
+
+  private lay(ops: Operation[], label: string): void {
+    this.step(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
+  }
+
+  /**
    * Puts the piece on a start (`audio/piece-start.ts`): its space in place of
    * the one the last start gave it, the Master's EQ and compressor where it
    * has none, and, unless only the space is asked for, its key and seed. One
@@ -2982,6 +3123,7 @@ export class Arrangement {
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     // A piece from before the document kept the mix gets its strips now, before anything is turned.
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
+    this.amend(renamedStripOps(this.document.score), 'Desk')
     this.tidy()
     this.settle()
     // A sound of it whose audio the page has already is not loaded again, and is heard here.
@@ -3106,7 +3248,8 @@ export class Arrangement {
    * them in, and with only remotes painting nobody else would take them out.
    * That is an entry of its own in the same step, after the edit and whatever
    * put it right, so the edit is still what the remote sent and one undo
-   * takes both back.
+   * takes both back. What the edit owes the desk the mix is on goes in the
+   * same way (`followDeskOps`).
    *
    * An edit made on a piece that was `behind` this one is put right in three
    * ways. The remote's whole map of beats would drop what landed here
@@ -3151,6 +3294,15 @@ export class Arrangement {
       if (sweep.length > 0) {
         const op: Operation = sweep.length === 1 ? sweep[0] : { type: 'batch', ops: sweep, label: 'Clear aged strokes' }
         this.arrive(op, { author, gesture: step, label })
+      }
+    }
+    if (entry && step !== null) {
+      // The desk the mix is on follows the edit, as `withDesk` has it follow one made here.
+      const owed = isOnDesk(score) ? followDeskOps(score, this.document.score) : []
+      const uneven = how.behind ? evenDeskOps(this.document.score) : []
+      const ops = owed.length > 0 ? owed : uneven
+      if (ops.length > 0) {
+        this.arrive({ type: 'batch', ops, label: 'Desk' }, { author, gesture: step, label })
       }
     }
     const strokes = this.strokes
