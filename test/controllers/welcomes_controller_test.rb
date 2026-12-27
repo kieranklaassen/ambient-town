@@ -181,6 +181,33 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     silent&.close
   end
 
+  test "it goes out for the browser to render when the rendering cannot be read" do
+    asked = rendering(answer: '{"head":[') do
+      get welcome_path
+
+      assert_response :success
+      assert_select "div#app:not([data-server-rendered])"
+    end
+
+    assert_equal "welcome/show", asked.sole["component"]
+  end
+
+  test "it goes out for the browser to render when the rendering cannot be kept" do
+    full = ActiveSupport::Cache::MemoryStore.new
+    def full.fetch(...) = super.then { raise ActiveRecord::StatementInvalid, "database or disk is full" }
+
+    asked = keeping_renderings(full) do
+      rendering do
+        get welcome_path
+
+        assert_response :success
+        assert_select "div#app:not([data-server-rendered])"
+      end
+    end
+
+    assert_equal "welcome/show", asked.sole["component"]
+  end
+
   test "an address written another way is sent to the page's own, and nothing is rendered for it" do
     asked = rendering do
       get welcome_path
@@ -235,8 +262,8 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
   private
     # Stands in for the Node process: answers each page it is asked to render with RENDERED,
     # and with WAY_TO_THE_MAC_APP after it for a page that was handed one, and returns the
-    # pages it was asked for.
-    def rendering
+    # pages it was asked for. Given an answer, it says that instead, as it is.
+    def rendering(answer: nil)
       asked = []
       server = TCPServer.new("127.0.0.1", 0)
       answering = Thread.new do
@@ -248,8 +275,8 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
           length = header[/content-length: (\d+)/i, 1].to_i
           body << client.readpartial(65_536) while body.bytesize < length
           asked << JSON.parse(body)
-          answer = { head: [], body: RENDERED + (asked.last.dig("props", "macApp") ? WAY_TO_THE_MAC_APP : "") }.to_json
-          client.write "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{answer.bytesize}\r\nConnection: close\r\n\r\n#{answer}"
+          said = answer || { head: [], body: RENDERED + (asked.last.dig("props", "macApp") ? WAY_TO_THE_MAC_APP : "") }.to_json
+          client.write "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{said.bytesize}\r\nConnection: close\r\n\r\n#{said}"
           client.close
         end
       rescue IOError
@@ -283,8 +310,8 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
 
     # As production is set: there is a cache to keep a rendering in. The test environment has none.
-    def keeping_renderings
-      held, Rails.cache = Rails.cache, ActiveSupport::Cache::MemoryStore.new
+    def keeping_renderings(store = ActiveSupport::Cache::MemoryStore.new)
+      held, Rails.cache = Rails.cache, store
       yield
     ensure
       Rails.cache = held
