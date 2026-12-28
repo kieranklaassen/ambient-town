@@ -1,11 +1,12 @@
 // The library's packs as the workstation uses them: a hundred presets each
 // that share one idea, on the shelf it belongs to, and effect chains in the
 // same idea for a pack that has them. A pack of the last shelf is one
-// instrument's own presets, five hundred in ten directions. Their names come with the page;
-// their presets and their chains are thousands of entries the page does not
-// need to start, so each of the two is a script of its own, fetched once the
-// page is up and kept from then on. Until they have arrived the lists show the
-// bank alone. The packs' sounds are a third such script (factory-sounds.ts).
+// instrument's own presets, five hundred or 250 in ten directions. Their names
+// come with the page; their presets and their chains are thousands of entries
+// the page does not need to start, so each of the two is a script of its own,
+// fetched once the page is up and kept from then on. Until they have arrived
+// the lists show the bank alone. The packs' sounds are a third such script
+// (factory-sounds.ts).
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server state.
 

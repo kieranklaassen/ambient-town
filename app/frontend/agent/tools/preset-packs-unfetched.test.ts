@@ -58,8 +58,15 @@ describe('the packs’ presets when they could not be fetched', () => {
 
   it('list_packs marks each pack whose presets are not here, beside the number it holds', async () => {
     const host = createTestHost()
-    const { packs } = await call(host, 'list_packs', { limit: 200 })
-    expect(packs.map((pack: Row) => pack.presets)).toEqual(PACKS.map((pack) => pack.count))
-    expect(packs.every((pack: Row) => pack.fetched === false)).toBe(true)
+    // An answer holds as many packs as fit in it: the rest are read on from where it stopped.
+    const packs: Row[] = []
+    for (let total = Infinity; packs.length < total;) {
+      const page = await call(host, 'list_packs', { limit: 200, offset: packs.length })
+      expect(page.packs.length).toBeGreaterThan(0)
+      packs.push(...page.packs)
+      total = page.total
+    }
+    expect(packs.map((pack) => pack.presets)).toEqual(PACKS.map((pack) => pack.count))
+    expect(packs.every((pack) => pack.fetched === false)).toBe(true)
   })
 })

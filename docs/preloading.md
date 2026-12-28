@@ -275,8 +275,9 @@ and draws a row again only when what it shows has changed.
 
 ## The instruments' own packs
 
-Twenty-five instruments have a pack of their own: five hundred presets in ten
-directions of fifty (`FactoryPack.instrument` and `directions`, and
+Thirty instruments have a pack of their own: twenty-five of five hundred
+presets, and the five bowed strings of 250 each, in ten directions of as many
+each (`FactoryPack.instrument`, `count` and `directions`, and
 `FactoryPreset.direction`). They stand in the Presets list's Pack bar on the
 shelf of the instruments, and inside one of them the groups and the kinds over
 the list are its directions in place of the bank's categories. They are
@@ -291,6 +292,13 @@ every pack listed; the page's heap was 250 to 310 MB after ten seconds. One
 preset of each of the twenty-five was loaded and two keys held there: each
 sounded, and nothing was logged. Not tried: a phone, the Mac app, a Push, and
 an ear.
+
+The five packs of the bowed strings came on 27 December 2026, and with them the
+list holds 28,423 presets. In headless Chromium on the standalone build, each of
+the five was picked in the Pack bar and listed its 250 under their ten
+directions, a search found one of its presets, and that preset was loaded and
+sounded with two keys held. Nothing was logged. The times above were not taken
+again.
 
 ## Variants of a factory sound
 

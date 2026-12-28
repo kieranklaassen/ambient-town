@@ -319,6 +319,9 @@ export const OWN_PACKS = [
   'Singing Sand',
 ]
 
+/** The bowed strings, whose own packs are smaller and share their ten directions. */
+export const STRING_PACKS = ['String Section', 'Solo Violin', 'Solo Viola', 'Solo Cello', 'Double Bass']
+
 export const INSTRUMENTS = [
   'Sine',
   'Acid Bass',
@@ -463,6 +466,8 @@ export const COUNTS = {
   inAPack: 100,
   /** What an instrument's own pack holds, in ten directions. */
   inAnOwnPack: 500,
+  /** What the own pack of a bowed string holds. */
+  inAStringPack: 250,
   /** The packs that have sounds and effect chains beside their presets. */
   wholePacks: 25,
   /** Presets in the bank: an instrument with its settings and its effects. */
@@ -482,11 +487,15 @@ export const COUNTS = {
   tunings: 24,
 }
 
-const packs = PACKS.length + OWN_PACKS.length
+const packs = PACKS.length + OWN_PACKS.length + STRING_PACKS.length
 const instruments = INSTRUMENTS.length
 const effects = EFFECTS.reduce((sum, list) => sum + list.names.length, 0)
 const sounds = COUNTS.bankSounds + COUNTS.wholePacks * COUNTS.inAPack
-const presets = COUNTS.bankPresets + PACKS.length * COUNTS.inAPack + OWN_PACKS.length * COUNTS.inAnOwnPack
+const presets =
+  COUNTS.bankPresets +
+  PACKS.length * COUNTS.inAPack +
+  OWN_PACKS.length * COUNTS.inAnOwnPack +
+  STRING_PACKS.length * COUNTS.inAStringPack
 const chains = COUNTS.bankChains + COUNTS.wholePacks * COUNTS.inAPack
 
 /** A count as the page writes it: 2,600. Written one way on the server and in the browser. */
@@ -613,7 +622,7 @@ export const SECTIONS: Section[] = [
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
           { name: 'Sounds that keep time', text: 'Drum loops, glitches, pulses, chord riffs and bass lines are played at the tempo of the piece, and so are the fills and rises that end on a bar line. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
-          { name: 'Packs', text: `A pack is one idea in ${COUNTS.inAPack} presets. ${COUNTS.wholePacks} are scenes, with ${COUNTS.inAPack} sounds to paint with and ${COUNTS.inAPack} effect chains beside them. The rest are about one thing in harmony, melody, time or playing, and each is heard on phrases that show it. ${OWN_PACKS.length} instruments have a pack of their own: ${COUNTS.inAnOwnPack} presets in ten directions.` },
+          { name: 'Packs', text: `A pack is one idea in ${COUNTS.inAPack} presets. ${COUNTS.wholePacks} are scenes, with ${COUNTS.inAPack} sounds to paint with and ${COUNTS.inAPack} effect chains beside them. The rest are about one thing in harmony, melody, time or playing, and each is heard on phrases that show it. ${OWN_PACKS.length} instruments have a pack of their own: ${COUNTS.inAnOwnPack} presets in ten directions. The bowed strings have ${COUNTS.inAStringPack} each, in ten ambient styles.` },
         ],
       },
       {
@@ -645,6 +654,7 @@ export const SECTIONS: Section[] = [
     lists: [
       { title: `${PACKS.length} packs of one idea`, names: PACKS },
       { title: `${OWN_PACKS.length} packs of one instrument`, names: OWN_PACKS },
+      { title: `${STRING_PACKS.length} packs of one bowed string`, names: STRING_PACKS },
     ],
   },
   {
