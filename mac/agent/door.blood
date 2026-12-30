@@ -8,6 +8,7 @@ struct Client {
     session: str = ""
     batch: Batch = Batch {}
     waiting: u64 = 0
+    wav: str = ""
     ping: u64 = 0
     began: bool = false
     deadline: u64
@@ -101,6 +102,7 @@ fn Client.advance(mut c: Client, mut d: Door, now: u64) needs { std.sys.Fs, std.
         }
         if d.window.output.len() > 8_388_608 { c.batch.reply(outcome("The queue is full.", true)); continue }
         c.waiting = d.next
+        c.wav = ""
         d.next += 1
         c.deadline = now + 900_000_000_000
         if c.ping == 0 { c.ping = now + 15_000_000_000 }
@@ -183,6 +185,23 @@ fn Door.control(mut d: Door, id: u64, args: std.json.Value) needs { std.os.Libc,
     d.window.output.push_str("{\"to\":$id,\"state\":$state}\n")
 }
 
+/// The window sends short blocks so other calls can pass between them.
+fn Client.receive_answer(mut c: Client, reply: std.json.Value) -> bool {
+    if field(reply, "wav").as_str() is .Some(block) {
+        c.wav.push(block)
+        return false
+    }
+    let result = field(reply, "result")
+    if c.wav.is_empty() || flag(result, "isError") { c.batch.reply(result.encode()) }
+    else {
+        let info = field(result, "content").at(0) ?? .Null
+        c.batch.reply("{\"content\":[${info.encode()},{\"type\":\"audio\",\"mimeType\":\"audio/wav\",\"data\":\"${c.wav}\"}],\"isError\":false}")
+    }
+    c.wav = ""
+    c.waiting = 0
+    true
+}
+
 fn serve(mut d: Door) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.Clock, System } {
     let clients: Vec<Client> = []
     loop {
@@ -198,9 +217,7 @@ fn serve(mut d: Door) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.sys.C
             let id = field(reply, "call").as_u64() ?? 0
             for i in 0..clients.len() {
                 if id == 0 || clients[i].waiting != id || now >= clients[i].deadline { continue }
-                clients[i].waiting = 0
-                clients[i].batch.reply(field(reply, "result").encode())
-                clients[i].advance(mut d, now)
+                if clients[i].receive_answer(reply) { clients[i].advance(mut d, now) }
             }
         }
         let i = clients.len()

@@ -2,7 +2,7 @@
 namespace town.agent
 
 fn cannot_edit(why: str) -> town.piece.Refused { .DoesNotFit { why: why.clone() } }
-priv fn rounded(n: f64) -> f64 { (n * 1000.0).round() / 1000.0 }
+fn rounded(n: f64) -> f64 { (n * 1000.0).round() / 1000.0 }
 fn hundredths(n: f64) -> f64 { (n * 100.0).round() / 100.0 }
 
 priv fn within(score: town.score.Score, args: std.json.Value, key: str) fails { town.piece.Refused } {
@@ -76,6 +76,16 @@ priv fn index_of(all: Vec<town.piece.Stroke>, id: str) -> u64 fails { town.piece
 
 fn arrangement(mut c: Call, score: town.score.Score, serial: u64, mut offers: Offers) -> town.score.Edit fails { town.piece.Refused } {
     let same = town.score.Edit { operations: [], label: "" }
+    if c.name == "set_loop" {
+        let edit = town.piece.loop_on(score, flag(c.args, "enabled"))?
+        if edit.operations.is_empty() { return same }
+        // The lengths of the lanes follow the new switch, not the old one.
+        let after = score.clone()
+        let history = town.piece.History.new()
+        history.does(mut after, edit.clone())?
+        edit.operations.append_move(town.piece.settle(after)?)
+        return edit
+    }
     if c.name == "list_proposals" { c.body = offers.listing(score, ""); return same }
     if c.name == "resolve_proposals" { return offers.resolve(mut c, score, serial)? }
     if c.name == "set_depth" { return town.piece.depth(score, number(c.args, "amount", 1.0))? }
