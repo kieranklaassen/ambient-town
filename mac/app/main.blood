@@ -715,7 +715,19 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         }
         .Ports(m) => { asks.by = .Ports; let c = ui.Cmds.new<town.ports.Msg>(); town.ports.on(mut s.ports, s.town, move m, mut asks, mut c, bench); pass(mut cmds, move c) { move m => Msg.Ports(move m) } }
         .Plugins(m) => { asks.by = .Plugins; let c = ui.Cmds.new<town.plugins.Msg>(); town.plugins.on(mut s.plugins, s.town, move m, mut asks, mut c, plugs); pass(mut cmds, move c) { move m => Msg.Plugins(move m) } }
-        .Takes(m) => { asks.by = .Takes; let c = ui.Cmds.new<town.takes.Msg>(); town.takes.on(mut s.takes, s.town, move m, mut asks, mut c, taking); pass(mut cmds, move c) { move m => Msg.Takes(move m) } }
+        .Takes(m) => {
+            asks.by = .Takes
+            let c = ui.Cmds.new<town.takes.Msg>()
+            town.takes.on(mut s.takes, s.town, move m, mut asks, mut c, taking)
+            if town.takes.prepared(mut s.takes, s.town) is .Some((id, sheet, frames)) && !s.town.remote {
+                try {
+                    s.engine.zone(id, move sheet, move frames)?
+                    s.engine.show(s.town.piece.session.score, s.town.catalog)
+                    s.town.silent = s.engine.silent(s.town.piece.session.score)
+                } catch { _ => { s.town.info = .Some(("Instrument", "The sampler could not load this recording.")) } }
+            }
+            pass(mut cmds, move c) { move m => Msg.Takes(move m) }
+        }
         .Play(m) => { asks.by = .Play; let c = ui.Cmds.new<town.play.Msg>(); town.play.on(mut s.play, s.town, move m, mut asks, mut c); pass(mut cmds, move c) { move m => Msg.Play(move m) } }
         .KeepLocal => if s.keep_pending {
             if s.history.is_moving() { cmds.after(std.time.millis(750), .KeepLocal) }
@@ -854,6 +866,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
         s.town.redo = label(s.history.forth)
         cmds.send(Msg.Library(.Changed))
         cmds.send(Msg.Plugins(.Changed))
+        if !s.history.is_moving() { cmds.send(Msg.Takes(.Changed)) }
         if !s.town.proposals.is_empty() { cmds.send(Msg.Agent(.Changed)) }
     }
 }

@@ -17,6 +17,7 @@ pub enum Msg {
     /// A block of what `Ask.Listen` named.
     // All that was heard since the last look.
     Heard(Vec<town.desk.Heard>)
+    Changed
     Poll
 }
 
@@ -216,6 +217,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Press { part, tool, with } => { s.buttons.insert(out.ask(.Have { part, tool, with }), true) }
         .OpenInstrument(paths) => files = .Some(move paths)
         .Begin => restore(mut s)
+        .Changed => {}
         .Poll => {
             s.polling = false
             // Input can answer before Look reports the device. Only count
