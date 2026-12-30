@@ -9,20 +9,46 @@ priv struct State {
     behind: u32 = 0u32
     history: i32 = 0i32
     title: str = ""
+    parts: bool = false
+    turns: u64 = 0
+    count: u64 = 0
+    off: bool = false
 }
 
 priv fn info(title: str) -> town.pro.Info { town.pro.Info { title: title.clone(), text: "A menu test." } }
 
 priv fn draw(s: State, mut v: ui.View<Msg>) {
     let l = town.pro.Look.own()
+    let shown = s.menu.at(s.turns)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("town", ui.Box { h: .Fill }) { mut v =>
-            town.pro.menu_button(mut v, "actions", "Actions", s.menu, info("Actions"), l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
+            town.pro.menu_button(mut v, "actions", "Actions", shown, info("Actions"), l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
             v.button("below", "Below", .Behind)
             v.key(.Delete, ui.Mods {}, .Behind)
         }
         v.on_input { move e => if e.kind is .Key { .. } || e.kind is .Text { .. } { .Send(Msg.Behind) } else { .Pass } }
-        town.pro.menu(mut v, "actions", s.menu, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+        town.pro.menu(mut v, "actions", shown, "Actions", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
+            if s.parts {
+                rows.fold("fold", "Fold", "", true, info("Fold")) { mut rows =>
+                    if s.picks.len() == 1 { rows.choice("new", "New", true, info("New")) }
+                    rows.cells("", "") { mut r =>
+                        r.cell("a", "A", info("A"))
+                        r.cell("b", "B", info("B"), town.pro.MenuCell { off: true })
+                        r.cell("c", "C", info("C"), town.pro.MenuCell { off: s.off })
+                        r.cell("d", "D", info("D"), town.pro.MenuCell { shuts: true })
+                    }
+                    if s.count > 0 {
+                        rows.cells("", "") { mut r =>
+                            for i in 0u64..s.count { r.cell("$i", "$i", info("$i"), town.pro.MenuCell { width: .Fixed(40.0) }) }
+                        }
+                        rows.note("aaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbb cccccccccccccccccccccccc", info("Note"))
+                    }
+                    rows.choice("end", "End", false, info("End"))
+                }
+                rows.group(true)
+                rows.head("Sound", "Pad")
+                return
+            }
             rows.item("copy", "Copy", info("Copy"), "⌘C")
             rows.item("merge", "Merge", info("Merge"), "", true)
             rows.group(true)
@@ -36,7 +62,7 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Menu(e) => {
-            s.menu.take(e)
+            s.menu.take(e, s.turns)
             match move e {
                 .Walk { info, .. } => s.title = move info.title
                 .Pick { id, choice: _ } => s.picks.push(move id)
@@ -189,4 +215,117 @@ test "another menu replaces this one; window blur and resize dismiss it" {
     m.take(.Open { key: "first", x: 10.0, y: 20.0 })
     m.take(.Window(ui.WindowInfo { w: 400.0, ..window }))
     assert !m.walk.open
+}
+
+test "folds remember clicks, skip shut contents and reopen at the next window turn" {
+    let s = State { parts: true, turns: 2 }
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    s.menu.take(.Open { key: "actions", x: 100.0, y: 50.0 }, s.turns)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 120.0, y: 65.0 })
+    step(mut w, mut s, mut sh, .Up { x: 120.0, y: 65.0 })
+    assert s.menu.folds.contains("fold") && !s.menu.ring
+    step(mut w, mut s, mut sh, .Key { key: .Right })
+    let panel = ui.key("window").child("actions").child("place").child("panel")
+    let heading = panel.child("rows").child("row").index(0)
+    assert s.title == "A" && w.focused() == heading && w.focus_visible()
+    let .Some(ix) = w.slab.shown.find(heading) else { assert false; return }
+    let style = w.slab.shown.style[ix]
+    assert style.bg == .Some(ui.Color.clear()) && style.pressed_bg == style.bg && style.border_w == 0.0
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.menu.folds.contains("fold") && s.picks.len() == 2 && s.picks[0] == "a" && s.picks[1] == "a"
+    for title in ["C", "D", "End", "Fold"] {
+        step(mut w, mut s, mut sh, .Key { key: .Right })
+        assert s.title == title
+    }
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    assert s.title == "Fold" && !s.menu.folds.contains("fold")
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    step(mut w, mut s, mut sh, .Key { key: .Left })
+    assert s.title == "End" && s.menu.ring
+    let trigger = ui.key("window").child("town").child("actions")
+    for n in [3u64, 4] {
+        s.turns = n
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let .Some(node) = w.a11y.node(trigger) else { assert false; return }
+        assert (node.flags & ui.EXPANDED) == 0u8 && w.rect_of(panel) == .None
+    }
+    step(mut w, mut s, mut sh, .Down { x: 10.0, y: 10.0 })
+    step(mut w, mut s, mut sh, .Up { x: 10.0, y: 10.0 })
+    // Blood omits the trigger behind a modal from the accessibility tree.
+    let .Some(node) = w.a11y.node(panel) else { assert false; return }
+    assert (node.flags & ui.EXPANDED) != 0u8 && w.rect_of(panel) != .None
+    step(mut w, mut s, mut sh, .Key { key: .End })
+    assert s.title == "End" && s.menu.opened == 4
+}
+
+test "a click anchors the walk by id across an insertion; off clears the mark" {
+    let s = State { parts: true }
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = s.menu.folds.insert("fold")
+    s.menu.take(.Open { key: "actions", x: 100.0, y: 50.0 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 135.0, y: 98.0 })
+    step(mut w, mut s, mut sh, .Up { x: 135.0, y: 98.0 })
+    assert s.menu.walk.open && !s.menu.ring && s.picks.len() == 1 && s.picks[0] == "a"
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.title == "C"
+    // Picking C removes the inserted choice. Its old index now belongs to D.
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.menu.ring && s.picks.len() == 2 && s.picks[1] == "c"
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.menu.walk.open && s.picks.len() == 3 && s.picks[2] == "c"
+    s.off = true
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.picks.len() == 3
+    step(mut w, mut s, mut sh, .Key { key: .Right })
+    assert s.title == "Fold"
+    step(mut w, mut s, mut sh, .Key { key: .End })
+    step(mut w, mut s, mut sh, .Key { key: .Left })
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert !s.menu.walk.open && s.picks.len() == 4 && s.picks[3] == "d"
+}
+
+test "six cells fit, seven wrap; three lines of note take 56 and End reveals the last row" {
+    let s = State { parts: true, count: 6 }
+    let w = ui.Scene.open<Msg>(128, 500.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = s.menu.folds.insert("fold")
+    s.menu.take(.Open { key: "actions", x: 4.0, y: 4.0 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let list = ui.key("window").child("actions").child("place").child("panel").child("rows")
+    let pane = list.child("part").index(0).child("inside")
+    let row = pane.child("row")
+    // 10 + 24 heading + 6 inset + 2 × (24 + 2) = 92.
+    let .Some(note) = w.rect_of(row.index(11)) else { assert false; return }
+    assert note.y == 92.0 && note.h == 56.0
+    s.count = 7
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let .Some(after) = w.rect_of(row.index(12)) else { assert false; return }
+    assert after.y == 118.0 && after.h == 56.0
+    let .Some(last) = w.rect_of(row.index(13)) else { assert false; return }
+    assert last.y == 176.0
+    // 176 + 24 row + 4 inset + 8 air + 1 rule + 6 air.
+    let .Some(sound) = w.rect_of(list.child("row").index(15)) else { assert false; return }
+    assert sound.y == 219.0
+    let small = ui.Scene.open<Msg>(128, 500.0, 120.0)
+    small.prefer(.Instant)
+    let _ = small.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut small, mut s, mut sh, .Key { key: .End })
+    let .Some(end) = small.rect_of(row.index(13)) else { assert false; return }
+    assert s.title == "End" && end.y == 86.0 && end.h == 24.0
+    step(mut small, mut s, mut sh, .Key { key: .Up })
+    let .Some(seventh) = small.rect_of(pane.child("cells").index(11)) else { assert false; return }
+    assert s.title == "6" && seventh.y == 10.0 && seventh.h == 24.0
 }

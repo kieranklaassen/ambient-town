@@ -8,6 +8,11 @@ pub struct Menu {
     pub offset: f32 = 0.0
     pub walk: ui.kit.MenuState = ui.kit.MenuState.new()
     pub window: Option<ui.WindowInfo> = .None
+    pub folds: Set<str> = Set.new()
+    pub opened: u64 = 0
+    pub mark: Option<str> = .None
+    pub ring: bool = false
+    pub follow: bool = false
 }
 
 @derive(Eq)
@@ -15,25 +20,46 @@ pub enum MenuEvent {
     Open { key: str, x: f32, y: f32 }
     Window(ui.WindowInfo)
     Close
-    Walk { index: u32, info: town.pro.Info, offset: f32 }
+    Walk { index: u32, info: town.pro.Info, offset: f32, id: str = "" }
     Scroll(f32)
-    Pick { id: str, choice: bool }
+    Pick { id: str, choice: bool, keyboard: bool = false }
+    Fold { id: str, keyboard: bool }
     Undo
     Redo
     Wait
 }
 
+/// Draw this snapshot in the window that opened it. Town.turns only rises.
+pub fn Menu.at(m: town.pro.Menu, turns: u64) -> town.pro.Menu {
+    let shown = m.clone()
+    if turns != m.opened { shown.take(.Close) }
+    shown
+}
+
 /// Apply the event before acting on Pick, showing Walk's info or passing on Undo and Redo.
-pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent) {
+pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent, turns: u64 = 0) {
     match event {
         .Open { key, x, y } => {
             m.key = key.clone()
             m.x = x
             m.y = y
             m.offset = 0.0
+            m.opened = turns
+            m.mark = .None
+            m.ring = false
+            m.follow = false
             m.walk = ui.kit.MenuState { open: true }
         }
-        .Close | .Pick { id: _, choice: false } => { m.key = ""; m.walk.close() }
+        .Close | .Pick { choice: false, .. } => { m.key = ""; m.walk.close() }
+        .Fold { id, keyboard } | .Pick { id, keyboard, choice: true } => {
+            if event is .Fold { .. } {
+                if m.folds.contains(id) { let _ = m.folds.remove(id) }
+                else { let _ = m.folds.insert(id.clone()) }
+            }
+            m.mark = .Some(id.clone())
+            m.ring = keyboard
+            m.follow = keyboard
+        }
         .Window(info) => {
             if m.window is .Some(old) {
                 if (old.focused && !info.focused) || old.w != info.w || old.h != info.h {
@@ -43,8 +69,14 @@ pub fn Menu.take(mut m: town.pro.Menu, event: town.pro.MenuEvent) {
             }
             m.window = .Some(info)
         }
-        .Walk { index, offset, .. } => { m.walk.highlighted = .Some(index); m.offset = offset }
-        .Scroll(offset) => m.offset = offset
+        .Walk { index, offset, id, .. } => {
+            m.walk.highlighted = .Some(index)
+            m.mark = if id == "" { .None } else { .Some(id.clone()) }
+            m.ring = true
+            m.follow = true
+            m.offset = offset
+        }
+        .Scroll(offset) => { m.offset = offset; m.follow = false }
         _ => {}
     }
 }
@@ -109,18 +141,61 @@ priv fn trigger<Msg>(mut v: ui.View<Msg>, key: str, label: str, m: town.pro.Menu
     }
 }
 
+@derive(Copy, Eq)
+pub enum CellWidth { Share, Sign, Beside, Fixed(f32) }
+
+/// With no `on`, a cell is an action. Give a choice or switch its current value.
+pub struct MenuCell {
+    pub name: str = ""
+    pub width: town.pro.CellWidth = .Share
+    pub on: Option<bool> = .None
+    pub switch: bool = false
+    pub off: bool = false
+    pub shuts: bool = false
+}
+
+priv struct Heading {
+    aside: str
+    usual: bool
+    open: bool
+    end: u64
+}
+
 priv struct MenuDetail {
     info: town.pro.Info
     top: f32 = 0.0
     choice: Option<bool> = .None
     stay: bool = false
     line: bool = false
+    fold: Option<Heading> = .None
+    head: Option<str> = .None
+    family: bool = false
+    words: Vec<str> = []
+    cell: Option<town.pro.MenuCell> = .None
+    cells_end: u64 = 0
+    unit: bool = false
+    width: f32 = 0.0
+}
+
+// The kit walks individual controls. Layout groups them into physical lines.
+priv struct MenuLine {
+    first: u64
+    end: u64
+    top: f32
+    height: f32
+    cells: bool = false
+    before: f32 = 0.0
+    pane_end: u64 = 0
+    pane_bottom: f32 = 8.0
 }
 
 /// The kit walks the entries. Their matching details supply the info and the choice marks.
 pub struct MenuRows {
     priv entries: Vec<ui.kit.MenuEntry> = []
     priv details: Vec<MenuDetail> = []
+    priv folds: Set<str> = Set.new()
+    priv ring: bool = false
+    priv lines: Vec<MenuLine> = []
     priv offset: f32 = 0.0
     priv most: f32 = 0.0
     priv view: f32 = 0.0
@@ -143,9 +218,14 @@ pub fn MenuRows.option(mut rows: town.pro.MenuRows, id: str, label: str, chosen:
     rows.details.push(MenuDetail { info: info.clone(), choice: .Some(chosen) })
 }
 
-pub fn MenuRows.note(mut rows: town.pro.MenuRows, text: str, info: town.pro.Info) {
+pub fn MenuRows.head(mut rows: town.pro.MenuRows, title: str, aside: str) {
+    rows.entries.push(.SectionHeader { label: title.clone() })
+    rows.details.push(MenuDetail { info: town.pro.Info { title: title.clone(), text: aside.clone() }, head: .Some(aside.clone()) })
+}
+
+pub fn MenuRows.note(mut rows: town.pro.MenuRows, text: str, info: town.pro.Info, family: bool = false) {
     rows.entries.push(.SectionHeader { label: text.clone() })
-    rows.details.push(MenuDetail { info: info.clone() })
+    rows.details.push(MenuDetail { info: info.clone(), family })
 }
 
 /// Start a group after the previous one. A rule marks the end of a part.
@@ -155,7 +235,34 @@ pub fn MenuRows.group(mut rows: town.pro.MenuRows, ends: bool = false) {
     rows.details.push(MenuDetail { info: town.pro.Info { title: "", text: "" }, line: ends })
 }
 
-// Only actions can be marked. They all have the same height, but gaps vary.
+/// The heading and every control in this menu need distinct, stable ids.
+pub fn MenuRows.fold(mut rows: town.pro.MenuRows, id: str, title: str, aside: str, usual: bool, info: town.pro.Info,
+    body: |mut town.pro.MenuRows| -> ()) {
+    let i = rows.entries.len()
+    let open = rows.folds.contains(id)
+    rows.item(id, title, info)
+    if open { body(mut rows) }
+    rows.details[i].fold = .Some(Heading { aside: aside.clone(), usual, open, end: rows.entries.len() })
+}
+
+/// Put cell and choice calls in the block. Empty words and units take no room.
+pub fn MenuRows.cells(mut rows: town.pro.MenuRows, word: str, unit: str, body: |mut town.pro.MenuRows| -> ()) {
+    let i = rows.entries.len()
+    if word != "" { rows.note(word, town.pro.Info { title: "", text: "" }) }
+    body(mut rows)
+    if unit != "" {
+        rows.note(unit, town.pro.Info { title: "", text: "" })
+        rows.details[rows.entries.len() - 1].unit = true
+    }
+    if i < rows.entries.len() { rows.details[i].cells_end = rows.entries.len() }
+}
+
+pub fn MenuRows.cell(mut rows: town.pro.MenuRows, id: str, label: str, info: town.pro.Info, how: town.pro.MenuCell = town.pro.MenuCell {}) {
+    rows.entries.push(.Action { id: id.clone(), label: label.clone(), disabled: how.off })
+    rows.details.push(MenuDetail { info: info.clone(), stay: !how.shuts, cell: .Some(how.clone()) })
+}
+
+// Every stop on a wrapped line shares its top and the height of one action.
 priv fn reveal(rows: town.pro.MenuRows, i: u64) -> f32 {
     let top = rows.details[i].top
     std.f32.min(top, std.f32.max(rows.offset, top + rows.height - rows.view))
@@ -171,7 +278,8 @@ priv fn menu_walk(rows: town.pro.MenuRows, walk: ui.kit.MenuState, key: ui.KeyIn
         _ => next.move_next(entries)
     }
     let .Some(index) = next.highlighted else { return .Wait }
-    .Walk { index, info: rows.details[index.to_u64()].info.clone(), offset: reveal(rows, index.to_u64()) }
+    let .Action { id, .. } = rows.entries[index.to_u64()] else { return .Wait }
+    .Walk { index, id: id.clone(), info: rows.details[index.to_u64()].info.clone(), offset: reveal(rows, index.to_u64()) }
 }
 
 priv fn menu_pick(rows: town.pro.MenuRows, walk: ui.kit.MenuState) -> town.pro.MenuEvent {
@@ -179,7 +287,8 @@ priv fn menu_pick(rows: town.pro.MenuRows, walk: ui.kit.MenuState) -> town.pro.M
     let i = index.to_u64()
     if reveal(rows, i) != rows.offset { return .Wait }
     let .Action { id, .. } = rows.entries[i] else { return .Wait }
-    .Pick { id: id.clone(), choice: rows.details[i].stay }
+    if rows.details[i].fold is .Some(_) { return .Fold { id: id.clone(), keyboard: true } }
+    .Pick { id: id.clone(), choice: rows.details[i].stay, keyboard: true }
 }
 
 priv fn menu_keys<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, walk: ui.kit.MenuState, send: |move town.pro.MenuEvent| -> Msg) {
@@ -200,15 +309,108 @@ priv fn menu_keys<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, walk: ui.ki
 }
 
 priv fn menu_height(rows: town.pro.MenuRows, i: u64, l: town.pro.Look) -> f32 {
+    let d = rows.details[i]
+    if !d.words.is_empty() { return d.words.len().to_f32() * 16.0 + if d.family { 10.0 } else { 8.0 } }
     if rows.entries[i] is .Separator { if rows.details[i].line { 13.0 } else { 8.0 } } else { l.row }
 }
 
-// Wheel goes to the innermost handler only. The panel takes it over gaps and off rows.
-priv fn menu_scroll(rows: town.pro.MenuRows, dy: f32) -> town.pro.MenuEvent {
-    .Scroll(std.f32.max(0.0, std.f32.min(rows.most, rows.offset + dy)))
+priv fn cell_size<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, inside: bool, l: town.pro.Look) -> f32 {
+    let d = rows.details[i]
+    match rows.entries[i] {
+        .SectionHeader { label } => if d.unit { v.measure_text(label, l.font(l.label_size)) + 10.0 } else if inside { 52.0 } else { 58.0 }
+        .Action { label, .. } => {
+            if d.cell is .Some(cell) {
+                if cell.width == .Sign { return 24.0 }
+                if cell.width is .Fixed(pt) { return pt }
+                let font = l.font(l.label_size, if cell.on == .Some(true) { .Medium } else { .Regular })
+                v.measure_text(label, font) + if cell.width == .Beside { 20.0 } else { 8.0 }
+            } else { v.measure_text(label, l.font(l.text_size)) + 34.0 }
+        }
+        _ => 0.0
+    }
 }
 
-priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot: bool, l: town.pro.Look,
+// Measure before walking: a cell's top is the top of its own line, not the first line of the set.
+priv fn layout_menu<Msg>(mut v: ui.View<Msg>, mut rows: town.pro.MenuRows, width: f32, l: town.pro.Look) -> f32 {
+    let top = 0.0f32
+    let i = 0u64
+    let pane = 0u64
+    let until = 0u64
+    let after_cells = false
+    while i < rows.entries.len() {
+        let inside = i < until
+        let limit = rows.details[i].cells_end
+        let cells = limit > i
+        let before = if inside && rows.lines.len() > pane + 1 || cells && after_cells { 2.0f32 } else { 0.0f32 }
+        if inside && !cells && rows.entries[i] is .Action { .. } && rows.details[i].choice == .None { before += 6.0 }
+        if !cells && rows.entries[i] is .SectionHeader { label } && rows.details[i].head == .None {
+            let available = width - if rows.details[i].family { 34.0 } else { 16.0 }
+            let line = ""
+            for word in label.split_whitespace() {
+                let next = if line == "" { word.clone() } else { "$line $word" }
+                if line != "" && v.measure_text(next, l.font(l.label_size)) > available {
+                    rows.details[i].words.push(line.clone())
+                    line = word.clone()
+                } else { line = move next }
+            }
+            rows.details[i].words.push(move line)
+        }
+        let h = menu_height(rows, i, l)
+        let end = i + 1
+        if cells {
+            let available = width - if inside { 10.0 } else { 2.0 }
+            let used = 0.0f32
+            end = i
+            while end < limit {
+                let need = std.f32.min(available, cell_size(mut v, rows, end, inside, l))
+                if end > i && used + need > available { break }
+                rows.details[end].width = need
+                used += need + 2.0
+                end += 1
+            }
+            if end < limit { rows.details[end].cells_end = limit }
+        }
+        for j in i..end { rows.details[j].top = top + before }
+        rows.lines.push(MenuLine { first: i, end, top, height: h, cells, before })
+        top += before + h
+        after_cells = cells
+        if rows.details[i].fold is .Some(heading) && heading.end > end {
+            pane = rows.lines.len() - 1
+            until = heading.end
+            top += 6.0
+        }
+        if inside && end == until {
+            rows.lines[pane].pane_end = rows.lines.len()
+            // The next group already supplies 8 points, or 6 before its rule.
+            if end < rows.entries.len() && rows.entries[end] is .Separator {
+                rows.lines[pane].pane_bottom = if rows.details[end].line { 2.0 } else { 0.0 }
+            }
+            top += 4.0 + rows.lines[pane].pane_bottom
+            after_cells = false
+        }
+        i = end
+    }
+    top
+}
+
+// Wheel goes to the innermost handler only. The panel takes it over gaps and off rows.
+priv fn menu_scroll(offset: f32, most: f32, dy: f32) -> town.pro.MenuEvent {
+    .Scroll(std.f32.max(0.0, std.f32.min(most, offset + dy)))
+}
+
+priv fn row_input<Msg>(mut v: ui.View<Msg>, over: bool, info: town.pro.Info, offset: f32, most: f32,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    v.on_input { move e =>
+        match e.kind {
+            .Move => if !over { .Send(say(info.clone())) } else { .Pass }
+            .Focus => .Send(say(info.clone()))
+            .Wheel { dy, .. } => if most > 0.0 { .Send(send(menu_scroll(offset, most, dy))) } else { .Pass }
+            _ => .Pass
+        }
+    }
+}
+
+priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot: bool, inside: bool, l: town.pro.Look,
     say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
     let detail = rows.details[i]
     let h = menu_height(rows, i, l)
@@ -220,19 +422,69 @@ priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot:
     }
     let enabled = rows.entries[i].is_selectable()
     let over = v.is_hovered(v.id_at("row", i))
+    if !detail.words.is_empty() {
+        let side = if inside { 4.0f32 } else { 8.0f32 }
+        let pad = if detail.family { ui.Insets { left: 26.0, right: 0.0, top: 8.0, bottom: 2.0 } } else { ui.Insets.xy(side, 4.0) }
+        v.col_at("row", i, ui.Box { h: .Fixed { pt: h }, pad }) { mut v =>
+            for j in 0u64..detail.words.len() {
+                v.row_at("line", j, ui.Box { h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
+                    v.text("note", detail.words[j], v.style(l.words(l.muted, l.label_size)))
+                }
+            }
+        }
+        row_input(mut v, over, detail.info, rows.offset, rows.most, say, send)
+        return
+    }
     let clear = ui.Color.clear()
+    let cell = detail.cell ?? town.pro.MenuCell {}
+    let small = detail.cell is .Some(_)
+    let chosen = cell.on == .Some(true)
+    let action = small && (cell.on == .None || cell.switch)
+    let fill = if cell.switch { l.accent_soft } else { l.accent_fill }
+    let on = if cell.switch { l.on_soft } else { l.on_accent }
+    let bg = if chosen { fill } else if action || hot { l.quiet_over } else { clear }
+    let hover = if chosen { bg } else if action { ui.Color.over_srgb(bg, l.text, 0.08) } else { l.quiet_over }
+    let w: ui.Sizing = if small && cell.width != .Share { .Fixed { pt: detail.width } } else { .Fill }
+    let left = if small { 0.0f32 } else if inside && detail.choice == .None && rows.entries[i] is .Action { .. } { 26.0 } else { 8.0 }
     let style = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 0.0), radius: 5.0
-        bg: .Some(if hot { l.quiet_over } else { clear })
-        hover_bg: .Some(if enabled { l.quiet_over } else { clear })
-        pressed_bg: .Some(if enabled { l.accent_soft } else { clear })
-        border_w: if hot { 2.0 } else { 0.0 }, border: .Some(l.accent_fill)
+        pad: ui.Insets { left, right: if small { 0.0 } else { 8.0 }, top: 0.0, bottom: 0.0 }, radius: if small { l.radius } else { 5.0 }
+        bg: .Some(bg), hover_bg: .Some(if enabled { hover } else { bg })
+        // Blood paints the last click as pressed when a key makes focus visible.
+        pressed_bg: .Some(if enabled && !chosen && !rows.ring { l.accent_soft } else { bg })
+        border_w: if hot { 2.0 } else { 0.0 }, border: .Some(if chosen { on } else { l.accent_fill })
     })
-    v.row_at("row", i, ui.Box { h: .Fixed { pt: h }, style, align: .Center, gap: 6.0 }) { mut v =>
+    let gap = if detail.head is .Some(_) { 12.0f32 } else if detail.fold is .Some(_) { 8.0f32 } else { 6.0f32 }
+    v.row_at("row", i, ui.Box { w, min_w: detail.width, h: .Fixed { pt: h }, style, align: .Center, gap }) { mut v =>
         match rows.entries[i] {
-            .SectionHeader { label } => v.text("note", label, v.style(l.words(l.muted, l.label_size)))
+            .SectionHeader { label } => {
+                v.text("title", label, v.style(l.words(l.muted, l.label_size)))
+                v.text_box("aside", detail.head ?? "", .Fill, .Hug, v.style(ui.Style { font: l.font(l.label_size, .Regular, .Right), color: .Some(l.muted) }))
+            }
             .Action { label, shortcut, disabled, .. } => {
                 let ink = if disabled { l.off } else { l.text }
+                if detail.fold is .Some(fold) {
+                    let font = l.font(l.text_size, if fold.open { .Medium } else { .Regular })
+                    v.text("name", label, v.style(ui.Style { font, color: .Some(ink) }))
+                    let aside = v.style(ui.Style { font: l.font(l.label_size, .Regular, .Right), color: .Some(if fold.usual { l.muted } else { l.text }) })
+                    v.text_box("aside", fold.aside, .Fill, .Hug, aside)
+                    v.canvas("arrow", ui.Size { w: 8.0, h: 8.0 }) { mut c, _ =>
+                        let pen = ui.canvas.StrokeStyle { width: 1.5, caps: ui.CAP_ROUND, ink: l.muted }
+                        if fold.open {
+                            c.line(ui.canvas.Pt.new(1.0, 2.5), ui.canvas.Pt.new(4.0, 5.5), pen)
+                            c.line(ui.canvas.Pt.new(4.0, 5.5), ui.canvas.Pt.new(7.0, 2.5), pen)
+                        } else {
+                            c.line(ui.canvas.Pt.new(2.5, 1.0), ui.canvas.Pt.new(5.5, 4.0), pen)
+                            c.line(ui.canvas.Pt.new(5.5, 4.0), ui.canvas.Pt.new(2.5, 7.0), pen)
+                        }
+                    }
+                    return
+                }
+                if small {
+                    let size = if cell.width == .Sign { l.text_size } else { l.label_size }
+                    let font = l.font(size, if chosen { .Medium } else { .Regular }, .Center)
+                    v.text_box("name", label, .Fill, .Hug, v.style(ui.Style { font, color: .Some(if chosen && !disabled { on } else { ink }) }))
+                    return
+                }
                 if detail.choice is .Some(chosen) {
                     v.canvas("mark", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
                         if chosen {
@@ -245,23 +497,44 @@ priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot:
                 let weight: town.pro.Weight = if detail.choice == .Some(true) { .Medium } else { .Regular }
                 v.text_box("name", label, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font: l.font(l.text_size, weight) }))
                 if shortcut != "" {
-                    v.text("key", shortcut, v.style(ui.Style { color: .Some(if disabled { l.off } else { l.muted }), font: ui.Font.aligned(12.0, town.pro.MONO, .Right) }))
+                    v.text("key", shortcut, v.style(ui.Style { color: .Some(if disabled { l.off } else { l.muted }), font: l.font(l.label_size, .Regular, .Right) }))
                 }
             }
             _ => {}
         }
     }
     if rows.entries[i] is .Action { id, disabled, .. } {
-        if disabled { v.describe(ui.DISABLED, detail.info.title); return }
-        v.on_click(send(.Pick { id: id.clone(), choice: detail.stay }))
-        v.describe(if detail.choice == .Some(true) { ui.CHECKED } else { 0u8 }, detail.info.title)
+        let name = if cell.name != "" { cell.name } else { detail.info.title }
+        if disabled { v.describe(ui.DISABLED, name); return }
+        if detail.fold is .Some(fold) {
+            v.on_click(send(.Fold { id: id.clone(), keyboard: false }))
+            v.describe(if fold.open { ui.EXPANDED } else { 0u8 }, name)
+        } else {
+            v.on_click(send(.Pick { id: id.clone(), choice: detail.stay }))
+            v.describe(if chosen || detail.choice == .Some(true) { ui.CHECKED } else { 0u8 }, name)
+        }
     }
-    v.on_input { move e =>
-        match e.kind {
-            .Move => if !over { .Send(say(detail.info.clone())) } else { .Pass }
-            .Focus => .Send(say(detail.info.clone()))
-            .Wheel { dy, .. } => if rows.most > 0.0 { .Send(send(menu_scroll(rows, dy))) } else { .Pass }
-            _ => .Pass
+    row_input(mut v, over, detail.info, rows.offset, rows.most, say, send)
+}
+
+priv fn menu_line<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, line: MenuLine, mark: Option<u32>, inside: bool, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg) {
+    if line.before > 0.0 { v.row_at("air", line.first, ui.Box { h: .Fixed { pt: line.before } }) { mut _v => } }
+    if !line.cells {
+        menu_row(mut v, rows, line.first, mark == .Some(line.first.to_u32()), inside, l, say, send)
+        return
+    }
+    let pad = ui.Insets { left: 0.0, top: 0.0, right: 2.0, bottom: 0.0 }
+    v.row_at("cells", line.first, ui.Box { h: .Fixed { pt: line.height }, gap: 2.0, pad, align: .Center }) { mut v =>
+        for i in line.first..line.end {
+            if rows.entries[i] is .SectionHeader { label } {
+                let d = rows.details[i]
+                let left = if inside || d.unit { 4.0f32 } else { 8.0f32 }
+                let inset = ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 }
+                v.row_at("word", i, ui.Box { w: .Fixed { pt: d.width }, h: .Fill, align: .Center, pad: inset }) { mut v =>
+                    v.text("name", label, v.style(l.words(l.muted, l.label_size)))
+                }
+            } else { menu_row(mut v, rows, i, mark == .Some(i.to_u32()), inside, l, say, send) }
         }
     }
 }
@@ -270,36 +543,49 @@ priv fn menu_row<Msg>(mut v: ui.View<Msg>, rows: town.pro.MenuRows, i: u64, hot:
 pub fn menu<Msg>(mut v: ui.View<Msg>, key: str, m: town.pro.Menu, label: str, l: town.pro.Look,
     say: |move town.pro.Info| -> Msg, send: |move town.pro.MenuEvent| -> Msg, body: |mut town.pro.MenuRows| -> ()) {
     if m.key != key || !m.walk.open { return }
-    let rows = town.pro.MenuRows {}
+    let rows = town.pro.MenuRows { folds: m.folds.clone(), ring: m.ring }
     body(mut rows)
     let vw = v.width()
     let vh = v.height()
     let w = std.f32.min(280.0, vw - 8.0)
-    let total: f32 = 0.0
-    let count = rows.entries.len()
-    for i in 0u64..count {
-        rows.details[i].top = total
-        total += menu_height(rows, i, l)
+    let total = layout_menu(mut v, mut rows, w - 12.0, l)
+    let count = rows.lines.len()
+    // A pick can change the entries above the keyboard. Resolve its id anew.
+    let walk = m.walk
+    if m.mark is .Some(wanted) {
+        walk.highlighted = .None
+        for i in 0u64..rows.entries.len() {
+            if rows.entries[i] is .Action { id, disabled: false, .. } && id == wanted {
+                walk.highlighted = .Some(i.to_u32())
+                break
+            }
+        }
     }
+    let mark: Option<u32> = if m.ring { walk.highlighted } else { .None }
     let h = std.f32.min(total + 12.0, vh - 8.0)
     rows.view = std.f32.max(0.0, h - 12.0)
     rows.height = l.row
     let most = total - rows.view
     rows.most = most
-    let offset = std.f32.min(m.offset, most)
-    rows.offset = offset
+    rows.offset = std.f32.min(m.offset, most)
+    if m.follow && mark is .Some(index) { rows.offset = reveal(rows, index.to_u64()) }
+    let offset = rows.offset
     let first = 0u64
-    while first + 1 < count && rows.details[first + 1].top <= offset { first += 1 }
+    while first < count {
+        let next = std.num.max(first + 1, rows.lines[first].pane_end)
+        if next >= count || rows.lines[next].top > offset { break }
+        first = next
+    }
     let end = first
-    while end < count && rows.details[end].top < offset + rows.view { end += 1 }
-    let top = if first < count { rows.details[first].top - offset } else { 0.0 }
+    while end < count && rows.lines[end].top < offset + rows.view { end = std.num.max(end + 1, rows.lines[end].pane_end) }
+    let top = if first < count { rows.lines[first].top - offset } else { 0.0 }
     let at = ui.ListAt { first, end, anchor: first, top, count, sticky: .None }
     let x = std.f32.max(4.0, std.f32.min(m.x, vw - w - 4.0))
     let y = std.f32.max(4.0, std.f32.min(m.y, vh - h - 4.0))
     let raised = l.over(l.raised)
     let modal = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack(key, ui.Box { h: .Fill, style: modal }) { mut v =>
-        menu_keys(mut v, rows, m.walk, send)
+        menu_keys(mut v, rows, walk, send)
         v.rect("outside", ui.Box { h: .Fill })
         v.decorative()
         v.on_input { move e => if e.kind is .Down { .. } { .Send(send(.Close)) } else { .Pass } }
@@ -312,15 +598,28 @@ pub fn menu<Msg>(mut v: ui.View<Msg>, key: str, m: town.pro.Menu, label: str, l:
             v.col("panel", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: surface }) { mut v =>
                 v.describe(ui.EXPANDED, label)
                 v.list("rows", ui.Box { h: .Fill }, at) { mut v =>
-                    for i in first..end {
-                        menu_row(mut v, rows, i, m.walk.highlighted == .Some(i.to_u32()), raised, say, send)
+                    let i = first
+                    while i < end {
+                        let line = rows.lines[i]
+                        menu_line(mut v, rows, line, mark, false, raised, say, send)
+                        i += 1
+                        if line.pane_end > i {
+                            let margin = ui.Insets { left: 0.0, right: 0.0, top: 2.0, bottom: line.pane_bottom }
+                            v.col_at("part", line.first, ui.Box { pad: margin }) { mut v =>
+                                let pane = v.style(ui.Style { bg: .Some(l.panel), radius: l.panel_radius, pad: ui.Insets.all(4.0) })
+                                v.col("inside", ui.Box { style: pane }) { mut v =>
+                                    for j in i..line.pane_end { menu_line(mut v, rows, rows.lines[j], mark, true, l.over(l.panel), say, send) }
+                                }
+                            }
+                            i = line.pane_end
+                        }
                     }
                 }
             }
             if most > 0.0 {
                 v.on_input { move e =>
                     if e.kind is .Wheel { dy, .. } {
-                        .Send(send(menu_scroll(rows, dy)))
+                        .Send(send(menu_scroll(offset, most, dy)))
                     } else { .Pass }
                 }
             }
