@@ -138,7 +138,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes, current and recent file paths and Field's loop offer. The automatic model snapshot omits the offer. No account, engine status or settings. |
+| get_state | part | Transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. Cached Cloud replies supply station, Kept and account details, including a saved link alongside a local file and recent paths. A follower gets only the station. The automatic chat snapshot omits paths, account details and the offer. Checked with supplied Cloud replies on Linux, not a live account. No engine status or settings. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. Asks Field about the last eligible whole sound after painting. No library lookup, new variants, selection or audio status. |

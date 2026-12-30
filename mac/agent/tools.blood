@@ -140,8 +140,16 @@ const LOOP_OFFER_HINT: str = "A sound dropped on the field is longer than the lo
 /// Both agents wait for Field to choose the last whole sound that needs a longer loop.
 fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, mut out: town.desk.Asks) -> Option<str> {
     if c.name == "get_state" {
-        if answer is .Told(offer) && offer is .Object { .. } { c.body = offer.encode() }
-        return .Some(result(c, desk))
+        if c.body.is_empty() {
+            c.body = if answer is .Told(offer) && offer is .Object { .. } { offer.encode() } else { "null" }
+            c.ask = out.ask(.Have { part: .Cloud, tool: "get_cloud_state", with: json("{}") })
+            return .None
+        }
+        let cloud = if answer is .Told(value) { value.clone() } else { std.json.Value.Null }
+        if flag(cloud, "following") {
+            return .Some(outcome("{\"station\":${field(cloud, "station").encode()}}", false))
+        }
+        return .Some(outcome(snapshot(desk, c.waiting, json(c.body), cloud), false))
     }
     if c.name == "add_strokes" {
         // Keep the result as it was when the edit landed, even if Field cannot answer.
@@ -167,17 +175,44 @@ fn Call.complete(mut c: Call, answer: town.desk.Outcome, desk: town.desk.Town, m
     }
 }
 
+fn snapshot(desk: town.desk.Town, waiting: u64, loop_offer: std.json.Value, cloud: std.json.Value) -> str {
+    let score = desk.piece.session.score
+    let rows = sounds(score, .Null, false)
+    let offer = if loop_offer.is_null() { "" } else { ",\"loopOffer\":${loop_offer.encode()}" }
+    let hints = if loop_offer.is_null() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
+    let session = field(cloud, "session")
+    let link = field(session, "saved")
+    let saved = std.json.object()
+    for key in ["sessionId", "name", "changedSinceSaved", "accountBehind", "sharedWithCount"] {
+        if link.get_view(key) is .Some(value) { saved.push(key, value) }
+    }
+    // Only a confirmed local station may include paths, never the automatic chat context.
+    let local = field(cloud, "following").as_bool() == .Some(false)
+    if local && desk.file is .Some(path) {
+        saved.push("file", json(quote(path)))
+        if link.is_null() {
+            saved.push("name", json(quote(desk.piece.session.name)))
+            saved.push("changedSinceSaved", json(std.json.encode(desk.unsaved)))
+        }
+    }
+    let details = std.json.object()
+    details.push("name", json(quote(score.name)))
+    details.push("unsavedChanges", json(std.json.encode(desk.unsaved)))
+    details.push("saved", if link.is_null() && (!local || desk.file is .None) { .Null } else { saved.finish() })
+    if local && !desk.recent.is_empty() { details.push("recentFiles", json(std.json.encode(desk.recent))) }
+    for key in ["account", "accountName", "canSignIn", "whose", "ended", "newerInAccount"] {
+        if session.get_view(key) is .Some(value) { details.push(key, value) }
+    }
+    let more = ""
+    for key in ["station", "kept"] {
+        if cloud.get_view(key) is .Some(value) { more = "$more,${quote(key)}:${value.encode()}" }
+    }
+    "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":$waiting,\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":${details.finish().encode()}$more$hints}"
+}
+
 fn result(c: Call, desk: town.desk.Town) -> str {
     let score = desk.piece.session.score
     let body = match c.name {
-        "get_state" => {
-            let rows = sounds(score, .Null, false)
-            let offer = if c.body.is_empty() { "" } else { ",\"loopOffer\":${c.body}" }
-            let hints = if c.body.is_empty() { "" } else { ",\"hints\":[${quote(LOOP_OFFER_HINT)}]" }
-            let saved = if desk.file is .Some(path) { "{\"file\":${quote(path)},\"name\":${quote(desk.piece.session.name)},\"changedSinceSaved\":${desk.unsaved}}" } else { "null" }
-            let recent = if desk.recent.is_empty() { "" } else { ",\"recentFiles\":${std.json.encode(desk.recent)}" }
-            "{\"transport\":${transport(desk, "")},\"timeline\":{\"revision\":\"${revision(score)}\",\"strokes\":${count(score)},\"proposals\":${c.waiting},\"canUndo\":${desk.undo.is_some()},\"canRedo\":${desk.redo.is_some()},\"fieldRows\":24,\"sounds\":${array(rows)}$offer},\"session\":{\"name\":${quote(score.name)},\"unsavedChanges\":${desk.unsaved},\"saved\":$saved$recent}$hints}"
-        }
         "list_sounds" | "get_sound" => {
             if flag(c.args, "analyze") { return outcome(MISSING, true) }
             for key in ["source", "family", "pack", "tag"] { if !field(c.args, key).is_null() { return outcome(MISSING, true) } }
