@@ -5,21 +5,150 @@ namespace town.agent
 pub enum Msg {
     /// Comes once, when the window opens.
     Begin
+    Check
+    Wake
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
     Do(town.desk.Errand)
 }
 
-pub struct State { pub ready: bool = false }
+pub struct State {
+    pub ready: bool = false
+    pub port: u16 = 0
+    pub status: str = "looking"
+    wire: Wire = Wire {}
+    pending: Vec<Call> = []
+    watched: bool = false
+    settings: Vec<u64> = []
+}
+
+struct Call {
+    id: u64
+    until: u64
+    ask: u64 = 0
+    name: str
+    args: std.json.Value
+    ids: Vec<str> = []
+}
+
+fn State.reply(mut s: State, id: u64, result: str) {
+    s.wire.output.push_str("{\"call\":$id,\"result\":$result}\n")
+}
+
+fn State.receive(mut s: State, desk: town.desk.Town, msg: std.json.Value, mut out: town.desk.Asks, now: u64) {
+    if flag(msg, "off") || flag(msg, "unavailable") {
+        s.status = if flag(msg, "off") { "off" } else { "unavailable" }
+        s.port = 0
+        s.ready = false
+        s.pending.clear()
+        return
+    }
+    if field(msg, "forget").as_u64() is .Some(id) {
+        for i in 0..s.pending.len() { if s.pending[i].id == id { let _ = try s.pending.swap_remove(i); break } }
+        return
+    }
+    if field(msg, "to").as_u64() is .Some(to) {
+        for i in 0..s.settings.len() {
+            if s.settings[i] != to { continue }
+            let _ = try s.settings.swap_remove(i)
+            let outcome: town.desk.Outcome = if msg.get_view("why") is .Some { .Refused { why: text(msg, "why") } } else { .Told(field(msg, "state")) }
+            let _ = out.ask(.Reply { to, outcome })
+            break
+        }
+        return
+    }
+    if field(msg, "port").as_u64() is .Some(port) {
+        s.port = port.to_u16()
+        s.ready = true
+        s.status = "connected"
+        return
+    }
+    let params = field(msg, "params")
+    let id = field(msg, "call").as_u64() ?? 0
+    let until = field(msg, "until").as_u64() ?? 0
+    if until <= now { return }
+    let call = Call { id, until, name: text(params, "name"), args: arguments(params) }
+    let ask = prepare(call, desk) catch { Refusal { why } => { s.reply(id, outcome(why, true)); return } }
+    match move ask {
+        .Some(what) => { call.ask = out.ask(move what); s.pending.push(move call) }
+        .None => s.reply(id, result(call, desk))
+    }
+}
+
+fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer) {
+    for i in 0..s.pending.len() {
+        if s.pending[i].ask != answer.id { continue }
+        let call = s.pending.remove(i) catch { _ => return }
+        match answer.outcome {
+            .Done => s.reply(call.id, result(call, desk))
+            .Told(what) => s.reply(call.id, outcome(what.as_str() ?? what.encode(), false))
+            .Rendered(_) => s.reply(call.id, result(call, desk))
+            .Refused { why } => s.reply(call.id, outcome(why, true))
+        }
+        return
+    }
+}
 
 /// Draws the talk with the agent, at the right of the field. It draws nothing until this part is built.
 pub fn draw(_s: town.agent.State, _desk: town.desk.Town, mut _v: ui.View<town.agent.Msg>) {}
 
-pub fn on(mut s: town.agent.State, _desk: town.desk.Town, move msg: town.agent.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.agent.Msg>) needs { std.sys.Fs, std.sys.Env } {
+/// The runner watches this end of the queue for a Wake.
+pub fn inbox(s: State) -> i32 { s.wire.raw }
+
+/// At quit only, give the worker up to 100 ms to answer anyone still waiting.
+pub fn stop(mut s: State) needs { std.os.Libc, System } {
+    if s.wire.raw >= 0 {
+        let _ = System.finish(s.wire.raw, 1)
+        let poll = std.os.poll_batch(s.wire.raw, std.os.POLLIN)
+        let _ = try std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), 100)
+    }
+    disconnect(mut s)
+}
+
+fn disconnect(mut s: State) needs { std.os.Libc } {
+    if s.wire.raw >= 0 { close(s.wire.raw) }
+    s.wire = Wire {}
+    s.pending.clear()
+    s.status = if s.ready || s.status == "off" { "off" } else { "unavailable" }
+    s.port = 0
+    s.ready = false
+}
+
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc, std.sys.Clock, System } {
+    let tick = msg is .Check
     match move msg {
-        .Begin => s.ready = true
-        .Answer(_) => {}
-        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
+        .Begin => {
+            s.wire.raw = start()
+            // Leave the first status in the socket for the runner's first read wake.
+            if s.wire.raw < 0 { s.status = "unavailable" }
+            else { cmds.after(std.time.millis(1000), .Check) }
+            return
+        }
+        .Answer(answer) => { s.answered(desk, answer); if s.wire.output.is_empty() { return } }
+        .Wake => s.watched = true
+        .Check => {}
+        .Do(errand) => {
+            if errand.tool != "set_outside_agent" || s.wire.raw < 0 || s.settings.len() >= 16 {
+                let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: MISSING } })
+                return
+            }
+            s.settings.push(errand.id)
+            s.wire.output.push_str("{\"setting\":${errand.id},\"args\":${errand.with.encode()}}\n")
+        }
+    }
+    let ok = s.wire.raw >= 0 && s.wire.read()
+    for _ in 0..16 {
+        let .Some(message) = s.wire.line() else { break }
+        s.receive(desk, message, mut out, std.sys.Clock.now())
+    }
+    if !ok || !s.wire.flush() {
+        for to in s.settings { let _ = out.ask(.Reply { to, outcome: .Refused { why: "The door did not answer." } }) }
+        s.settings.clear()
+        disconnect(mut s)
+    } else if std.bytes.find_byte_opt(s.wire.input, 10) is .Some || !s.wire.output.is_empty() {
+        cmds.after(std.time.millis(5), .Check)
+    } else if !s.watched && tick {
+        cmds.after(std.time.millis(1000), .Check)
     }
 }

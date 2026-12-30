@@ -1,0 +1,100 @@
+namespace town.field
+
+fn ghost_box(p: Pane, g: town.desk.Ghost) -> ui.Rect {
+    ui.Rect.new(p.x(g.at.to_f32()), p.y(g.row.to_f32()), std.num.max(2.0f32, g.sec.to_f32() * p.second), p.y(2.0))
+}
+
+fn ghost_at(p: Pane, desk: town.desk.Town, x: f32, y: f32, painting: bool) -> Option<(u64, bool)> {
+    let i = desk.takes.ghosts.len()
+    while i > 0 {
+        i -= 1
+        let r = ghost_box(p, desk.takes.ghosts[i])
+        if ui.Rect.new(r.x - 1.0, r.y - 1.0, 16.0, 14.0).contains(x, y) { return .Some((i, true)) }
+        if !painting && r.contains(x, y) { return .Some((i, false)) }
+    }
+    .None
+}
+
+fn keep(g: town.desk.Ghost, mut out: town.desk.Asks) {
+    let args = std.json.object()
+    args.push("at", number(g.at))
+    if g.from == .Keys || g.from == .Input {
+        args.push("from", .Str { value: if g.from == .Keys { "keys" } else { "input" } })
+    }
+    let _ = out.ask(.Have { part: .Takes, tool: "keep_played", with: args.finish() })
+}
+
+fn ghosts(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town, hover: Option<u64>) {
+    for i in 0u64..desk.takes.ghosts.len() {
+        let g = desk.takes.ghosts[i]
+        let r = ghost_box(p, g)
+        if r.right() <= 0.0 || r.x >= p.w || r.y >= p.h { continue }
+        let (body, ink) = brush(desk.piece.session.score.sources.len())
+        let hot = hover == .Some(i)
+        v.stack("ghost$i", ui.Box { h: .Fill }) { mut v =>
+            let edge = if hot { l.accent } else if g.open { l.text } else { l.muted }
+            rect(mut v, r.x, r.y, r.w, r.h, body.with_alpha(if hot { 0.20 } else { 0.06 }), r.h / 2.0)
+            let radius = std.num.min(r.h, r.w) / 2.0
+            if hot || r.w < r.h {
+                let _ = v.paint_rect(ui.PaintRect { at: r, radius, fill: ui.Color.clear(), border_w: 1.0, border_color: edge })
+            } else {
+                let x = r.x + radius
+                if x < 0.0 { x += std.f32.floor(-x / 6.0) * 6.0 }
+                while x < std.num.min(r.right() - radius, p.w) {
+                    let w = std.num.min(3.0f32, r.right() - radius - x)
+                    rect(mut v, x, r.y - 2.0, w, 1.0, edge, 0.0)
+                    rect(mut v, x, r.bottom() + 1.0, w, 1.0, edge, 0.0)
+                    x += 6.0
+                }
+                v.canvas("ends", ui.Size { w: p.w, h: p.h }) { mut c, _ =>
+                    let pen = ui.canvas.StrokeStyle { ink: edge, width: 1.0 }
+                    let step = 6.0 / (radius + 1.5)
+                    let angle = -1.5707963f32
+                    while angle < 1.5707963 {
+                        let end = std.num.min(1.5707963f32, angle + step / 2.0)
+                        c.arc(pt(r.right() - radius, r.y + radius), radius + 1.5, angle, end, pen)
+                        c.arc(pt(r.x + radius, r.y + radius), radius + 1.5, angle + 3.1415926, end + 3.1415926, pen)
+                        angle += step
+                    }
+                }
+            }
+            let n = std.num.min(g.low.len(), g.high.len())
+            if n > 0 {
+                let start = (std.num.max(0.0f32, -r.x) / 2.0).to_u64()
+                let end = (std.num.min(r.w, p.w - r.x) / 2.0).to_u64()
+                let levels: Vec<f32> = []
+                let loudest = 0.000001f32
+                for k in 0u64..n { loudest = std.num.max(loudest, std.num.max(g.low[k].abs(), g.high[k].abs())) }
+                for j in start..end {
+                    let x = 2.0 * j.to_f32() + 1.0
+                    let k = std.num.min(n - 1, (x / r.w * n.to_f32()).to_u64())
+                    levels.push(amplitude(x, r.w, r.h / 2.0, std.num.max(g.low[k].abs(), g.high[k].abs()) / loudest))
+                }
+                outline(mut v, levels, start, r, 2, 1.0, body.with_alpha(if hot { 0.8 } else { 0.35 }))
+            }
+            let low = 128.0f32
+            let high = 0.0f32
+            for note in g.notes { low = std.num.min(low, note.key.to_f32()); high = std.num.max(high, note.key.to_f32()) }
+            let range = std.num.max(12.0f32, high - low + 1.0)
+            let bottom = (low + high - range) / 2.0
+            let thick = std.num.clamp(r.h / range, 2.0, 5.0)
+            v.stack("notes", ui.Box { h: .Fill }) { mut v =>
+                for note in g.notes {
+                    let x = std.num.clamp((note.at - g.at).to_f32() * p.second, 0.0, r.w - 1.0)
+                    let centre = r.h - (note.key.to_f32() - bottom + 0.5) / (range + 1.0) * r.h
+                    let y = std.num.clamp(centre - thick / 2.0, 0.0, r.h - thick)
+                    let w = std.num.max(1.5f32, std.num.min(note.sec.to_f32() * p.second, r.w - x))
+                    rect(mut v, r.x + x, r.y + y, w, thick, ink, 1.0)
+                }
+                rect(mut v, r.x - 1.0, r.y - 1.0, 16.0, 14.0, l.panel, 2.0)
+                rect(mut v, r.x + 5.5, r.y + 4.5, 3.0, 3.0, edge, 1.5)
+                for dx in [-1.0f32, 1.0f32] {
+                    for dy in [-1.0f32, 1.0f32] {
+                        rect(mut v, r.x + 5.5 + dx * 3.5, r.y + 5.5 + dy * 3.5, 3.0, 1.0, edge, 0.0)
+                        rect(mut v, r.x + 6.5 + dx * 4.5, r.y + 4.5 + dy * 2.5, 1.0, 3.0, edge, 0.0)
+                    }
+                }
+            }
+        }
+    }
+}

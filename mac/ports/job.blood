@@ -1,0 +1,133 @@
+namespace town.ports
+
+@derive(Copy, Eq)
+pub enum Phase { Rendering, Measuring }
+
+priv fn temporary() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let temp = std.fs_ops.TempFile.create("ambient-town-") catch { _ => { return .None } }
+    let path = temp.path()
+    std.fs_ops.TempFile.close(move temp) catch { _ => { discard_render(path); return .None } }
+    .Some(move path)
+}
+
+pub fn State.errand(mut s: State, score: town.score.Score, errand: town.desk.Errand, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if errand.tool != "export_audio" {
+        let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } })
+        return
+    }
+    let most = max_export_passes(score.transport.brace.length_sec ?? 32.0)
+    let settings = choices(s.settings, errand.with, most)
+    s.start(score, move settings, .Some(errand.id), mut out)
+}
+
+fn State.start(mut s: State, score: town.score.Score, move requested: Option<Settings>, reply: Option<u64>, mut out: town.desk.Asks) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if s.phase is .Some(_) {
+        let why = "An export is already rendering."
+        if reply is .Some(to) { let _ = out.ask(.Reply { to, outcome: .Refused { why } }) }
+        else { s.result = .Some(.Failed(why)) }
+        return
+    }
+    s.reply = reply
+    let .Some(settings) = move requested else { s.complete(.Failed("Check the export settings."), mut out); return }
+    let sec = score.transport.brace.length_sec ?? 32.0
+    if !(sec > 0.0) || !sec.is_finite() { s.complete(.Failed("The piece has no loop length."), mut out); return }
+    if check(settings, max_export_passes(sec)) is .Some(why) { s.complete(.Failed(why), mut out); return }
+    let started = std.sys.Clock.now()
+    let .Some(home) = std.sys.Env.var("HOME") else { s.complete(.Failed("Downloads could not be found."), mut out); return }
+    let .Some(path) = temporary() else { s.complete(.Failed("The temporary WAV could not be created."), mut out); return }
+    let length = settings.passes.to_f64() * sec
+    let lead = if settings.shape == "loop" { loop_lead(score, sec, settings.passes) } else { 0.0 }
+    let tail = if settings.shape == "one-shot" { TAIL_MAX_SEC } else { 0.0 }
+    let to = if settings.shape == "fade-out" { length + settings.fade_sec } else { length }
+    let ceiling: Option<f64> = if settings.format == "wav" { .None } else { .Some(-1.0) }
+    s.asked = out.ask(.Bounce { path: path.clone(), from: 0.0, to, pass: town.desk.Pass { lead, tail, ceiling } })
+    s.settings = settings.clone()
+    s.keep()
+    s.waiting = .Some(Job { path, folder: "$home/Downloads", length, lead, started, settings })
+    s.seed = score.transport.seed ?? 0.0
+    s.phase = .Some(.Rendering)
+    s.result = .None
+}
+
+pub fn State.answer(mut s: State, move answer: town.desk.Answer, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Fs } {
+    if s.asked != answer.id { return }
+    let .Some(job) = s.waiting.take() else { return }
+    if answer.outcome is .Refused { why } {
+        discard_render(job.path)
+        s.complete(.Failed(why.clone()), mut out)
+        return
+    }
+    let path = job.path.clone()
+    if bench.jobs.try_send(move job) is .Err(_) {
+        discard_render(path)
+        s.complete(.Failed("The export did not finish."), mut out)
+        return
+    }
+    s.phase = .Some(.Measuring)
+    cmds.after(std.time.millis(50), .Check)
+}
+
+pub fn State.poll(mut s: State, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) {
+    if s.phase != .Some(.Measuring) { return }
+    match bench.results.try_recv() {
+        .Ok(result) => s.complete(result.clone(), mut out)
+        .Err(.Empty) => cmds.after(std.time.millis(50), .Check)
+        .Err(.Closed) => s.complete(.Failed("The export did not finish."), mut out)
+    }
+}
+
+priv fn State.complete(mut s: State, move result: Export, mut out: town.desk.Asks) {
+    if s.reply.take() is .Some(to) {
+        let outcome: town.desk.Outcome = match result {
+            .Failed(why) => .Refused { why: why.clone() }
+            .Saved(file) => .Told(summary(file, s.settings, s.seed))
+        }
+        let _ = out.ask(.Reply { to, outcome: move outcome })
+    }
+    s.result = .Some(move result)
+    s.phase = .None
+}
+
+priv fn rounded(value: f64) -> std.json.Value {
+    if !value.is_finite() { return .Null }
+    std.json.Value.from_f64((value * 10.0 + 0.5).floor() / 10.0)
+}
+
+priv fn summary(file: Rendered, settings: Settings, seed: f64) -> std.json.Value {
+    let result = std.json.object()
+    let over = if file.level.peak > 1.0 { ", clips by ${std.text.fmt_f64_fixed(level_db(file.level.peak), 1)} dB: lower the master" } else { "" }
+    let names: Vec<str> = []
+    let items = std.buf.new<std.json.Value>()
+    for written in file.files {
+        names.push(written.name.clone())
+        let entry = std.json.object()
+        entry.push("name", .Str { value: written.name.clone() })
+        entry.push("bytes", std.json.Value.from_u64(written.bytes))
+        std.buf.push(mut items, std.json.ObjectBuilder.finish(move entry))
+    }
+    let saved = std.text.join(names, " and ")
+    result.push("exported", .Str { value: "Saved $saved (${format_duration(file.length)}$over)" })
+    result.push("format", .Str { value: settings.format.clone() })
+    result.push("shape", .Str { value: settings.shape.clone() })
+    result.push("passes", std.json.Value.from_u64(settings.passes))
+    if settings.shape == "fade-out" { result.push("fadeSec", rounded(settings.fade_sec)) }
+    if settings.fade_in == "whole" {
+        if settings.shape == "loop" {
+            result.push("note", .Str { value: "A loop has no fade in: the file starts where its end leaves off." })
+        } else {
+            let fade = std.json.object()
+            fade.push("how", .Str { value: "whole" })
+            fade.push("sec", rounded(file.fade_in_sec))
+            result.push("fadeIn", std.json.ObjectBuilder.finish(move fade))
+        }
+    }
+    result.push("seed", std.json.Value.from_f64(seed))
+    result.push("files", .List { items: move items })
+    result.push("lengthSec", rounded(file.length))
+    result.push("loudnessLufs", rounded(file.level.integrated_lufs))
+    result.push("truePeakDb", rounded(level_db(file.level.true_peak)))
+    result.push("warning", if file.warning is .Some(text) { .Str { value: text.clone() } } else { .Null })
+    result.push("tookSec", rounded(file.took_ms.to_f64() / 1000.0))
+    result.push("where", .Str { value: "The person's downloads" })
+    std.json.ObjectBuilder.finish(move result)
+}

@@ -20,3 +20,21 @@ test "a change is read as the web app writes it, and no length is not the same a
     let both = r#"{"type":"batch","ops":[{"type":"device.preset","device":"d","preset":null}]}"#
     assert std.json.encode(std.json.decode<town.score.Operation>(both)?) == both
 }
+
+test "a kind this reader does not know is named rather than read as a different kind" {
+    let unknown = r#"{"kind":"future","amount":3}"#
+    assert try { let _ = std.json.decode<town.score.Track>(unknown)?; false } catch { e => e.expected.contains("future") }
+    assert try { let _ = std.json.decode<town.score.Destination>(unknown)?; false } catch { e => e.expected.contains("future") }
+    assert try { let _ = std.json.decode<town.score.Target>(unknown)?; false } catch { e => e.expected.contains("future") }
+}
+
+test "a piece written to a file reads back with its recordings" {
+    provide { std.sys.Host } {
+        let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        piece.assets.insert("audio/one.wav", [82, 73, 70, 70, 0, 255])
+        let again = town.score.Document.read(piece.write()?)?
+        assert again.session == piece.session
+        assert again.assets.len() == piece.assets.len()
+        assert again.assets.get("audio/one.wav")? == [82, 73, 70, 70, 0, 255]
+    }
+}

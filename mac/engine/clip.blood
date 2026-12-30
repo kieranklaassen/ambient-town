@@ -3,6 +3,13 @@ namespace town.engine
 @derive(Copy)
 struct Pan { ll: f32 = 1.0, lr: f32 = 0.0, rl: f32 = 0.0, rr: f32 = 1.0 }
 
+fn glide(mut p: Pan, target: Pan) {
+    p.ll += (target.ll - p.ll) * 0.004157998
+    p.lr += (target.lr - p.lr) * 0.004157998
+    p.rl += (target.rl - p.rl) * 0.004157998
+    p.rr += (target.rr - p.rr) * 0.004157998
+}
+
 fn pan(x: f64) -> Pan {
     let angle = std.f64.min(1.0, std.f64.abs(x)) * std.f64.TAU / 4.0
     let a = std.f64.cos(angle).to_f32()
@@ -13,7 +20,7 @@ fn pan(x: f64) -> Pan {
 @derive(Copy)
 struct Voice {
     source: u64, state: u64, start: u64, length: u64, offset: u64, rise: u64, fall: u64
-    begin: u64, end: u64, pan: Pan, gain: f32, send: f32, b: f64, a1: f64, a2: f64, power: bool
+    begin: u64, end: u64, pan: Pan, gain: f32, send: f32, hz: f64, power: bool
 }
 
 @derive(Copy)
@@ -21,6 +28,8 @@ struct History {
     l1: f64, l2: f64, r1: f64, r2: f64, gain: f32, data: u64
     rise: u64, tail: u64, fall: u64, last: u64, passed: u64
     next: u64, reached: f32, release: u64, ease: u64
+    pan: Pan, send: f32, hz: f64, b: f64, a1: f64, a2: f64, seen: bool
+    x: f64, y: f64, l: f64, r: f64
 }
 
 const JOIN: u64 = 240
@@ -60,11 +69,18 @@ priv fn joins(mut h: History, v: Voice, data: u64, size: u64) needs { std.Unsafe
     if end == size && !round && leaves { h.fall = std.num.min(JOIN, v.length) }
 }
 
-fn voice(c: town.score.Clip, source: u64, state: u64) -> Voice {
-    let hz = std.f64.max(20.0, std.f64.min(23520.0, c.lowpass_hz ?? 23520.0))
+priv fn filter(mut h: History, hz: f64) {
+    h.hz = hz
     let w = std.f64.TAU * hz / RATE
     let alpha = std.f64.sin(w) / std.f64.sqrt(2.0)
     let cos = std.f64.cos(w)
+    h.b = (1.0 - cos) / (2.0 * (1.0 + alpha))
+    h.a1 = -2.0 * cos / (1.0 + alpha)
+    h.a2 = (1.0 - alpha) / (1.0 + alpha)
+}
+
+fn voice(c: town.score.Clip, source: u64, state: u64) -> Voice {
+    let hz = std.f64.max(20.0, std.f64.min(23520.0, c.lowpass_hz ?? 23520.0))
     let placed = c.pan != .None || c.lowpass_hz != .None || c.space_db != .None
     let db = c.space_db ?? -60.0
     let length = frame(c.duration_sec)
@@ -75,8 +91,7 @@ fn voice(c: town.score.Clip, source: u64, state: u64) -> Voice {
         begin: frame(c.loop_start_sec ?? 0.0), end: if c.looped ?? false { frame(c.loop_end_sec ?? c.duration_sec) } else { 0 }
         gain: if c.muted ?? false { 0.0 } else { std.f64.pow(10.0, c.gain_db / 20.0).to_f32() }
         send: if db <= -60.0 { 0.0 } else { std.f64.pow(10.0, std.f64.min(24.0, db) / 20.0).to_f32() }
-        b: if placed { (1.0 - cos) / (2.0 * (1.0 + alpha)) } else { 0.0 }
-        a1: -2.0 * cos / (1.0 + alpha), a2: (1.0 - alpha) / (1.0 + alpha)
+        hz: if placed { hz } else { 0.0 }
     }
 }
 
@@ -112,11 +127,13 @@ priv fn source_at(v: Voice, k: u64, data: u64, size: u64, speed: f64) -> (f32, f
 }
 
 /// Keep the part already sounding under a seek. Another seek can arrive before this one finishes.
-priv fn leave(mut h: History, v: Voice, data: u64, size: u64, speed: f64, buffer: u64) needs { std.Unsafe } {
+priv fn leave(mut h: History, v: Voice, data: u64, size: u64, speed: f64, buffer: u64, cycle: u64) needs { std.Unsafe } {
     if h.next == 0 { return }
     for i in 0..JOIN {
-        let (x, y) = source_at(v, h.next + i, data, size, speed)
-        let gain = h.reached * (JOIN - i).to_f32() / JOIN.to_f32()
+        let k = h.next + i
+        if cycle > 0 && v.start == 0 && v.length >= cycle { k %= cycle }
+        let (x, y) = source_at(v, k, data, size, speed)
+        let gain = h.reached * std.num.min(JOIN - h.ease, JOIN - i).to_f32() / JOIN.to_f32()
         let j = JOIN - h.release + i
         let l = if i < h.release { read(buffer, j) } else { 0.0 }
         let r = if i < h.release { read(buffer, JOIN + j) } else { 0.0 }
@@ -126,63 +143,100 @@ priv fn leave(mut h: History, v: Voice, data: u64, size: u64, speed: f64, buffer
     h.next = 0
 }
 
-fn stroke(v: Voice, at: u64, cycle: u64, p: u64, wet: u64, n: u64, playing: bool, jump: bool) needs { std.Unsafe } {
-    let data = heard(v.source, 0)
-    if data == 0 { return }
-    let size = word(data, 0)
-    let speed = std.f64.from_bits(word(data, 1))
+fn stroke(v: Voice, at: u64, cycle: u64, p: u64, wet: u64, n: u64, motion: Motion, jump: bool, c: Link) needs { std.Unsafe } {
     let ptr = std.ffi.MutPtr.from_raw<History>(v.state)
     let h = ptr.read()
-    if h.data != data { joins(mut h, v, data, size) }
-    if size == 0 { return }
+    let data = if motion is .Retire { h.data } else { heard(v.source, 0) }
+    let size = if data == 0 { 0 } else { word(data, 0) }
+    let speed = if size == 0 { 0.0 } else { std.f64.from_bits(word(data, 1)) }
     let buffer = v.state + std.mem.size_of<History>()
+    if !h.seen {
+        h.pan = v.pan; h.send = v.send
+        if v.hz > 0.0 { filter(mut h, v.hz) }
+    }
+    if h.data != data {
+        let extends = data != 0 && h.data != 0 && word(data - 16, 0) == word(h.data - 16, 0)
+        if !extends && h.data != 0 && h.next != 0 {
+            leave(mut h, v, h.data, word(h.data, 0), std.f64.from_bits(word(h.data, 1)), buffer, cycle)
+        }
+        let gain = h.gain
+        let rise = h.rise
+        if size > 0 { joins(mut h, v, data, size) }
+        h.data = data
+        if extends { h.gain = gain; h.rise = rise }
+        else if h.seen && motion is .Play && at >= v.start && at < v.start + v.length { h.ease = JOIN }
+    }
+    h.seen = true
+    if size == 0 && h.release == 0 { ptr.write(h); return }
     if jump {
-        leave(mut h, v, data, size, speed, buffer)
+        leave(mut h, v, data, size, speed, buffer, cycle)
         h.last = at; h.passed = 0
-        h.ease = if playing && at > v.start && at < v.start + v.length { JOIN } else { 0 }
+        h.ease = if motion is .Play && at > v.start && at < v.start + v.length { JOIN } else { 0 }
     }
     for i in 0..n {
         let t = if cycle > 0 { (at + i) % cycle } else { at + i }
-        if t < h.last { h.passed = 1 }
+        if cycle > 0 && t == 0 && h.last == cycle - 1 { h.passed = 1 }
         h.last = t
         let clock = if t < v.start && h.passed != 0 { t + cycle } else { t }
+        // A tail follows only a stroke which was already sounding, even across the loop edge.
+        let sounding = motion is .Play
+        if motion is .Tail && h.next != 0 { clock = v.start + h.next; sounding = true }
+        if motion is .Retire && h.next != 0 {
+            clock = v.start + h.next; sounding = true
+            if cycle > 0 && v.start == 0 && v.length >= cycle { clock %= cycle }
+        }
         let x: f32 = 0.0
         let y: f32 = 0.0
         h.next = 0
-        if playing && clock >= v.start && clock < v.start + v.length + h.tail {
+        if size > 0 && sounding && clock >= v.start && clock < v.start + v.length + h.tail {
             let k = clock - v.start
             let gain = h.gain
             h.gain += (v.gain - h.gain) * 0.000694203
             if k < h.rise && !(h.passed != 0 && v.start == 0 && v.length >= cycle && v.rise == 0) { gain *= fade(k, h.rise, v.power) }
             if k >= v.length { gain *= (v.length + h.tail - k).to_f32() / h.tail.to_f32() }
             else if v.length - k < h.fall { gain *= fade(v.length - k, h.fall, v.power) }
+            h.reached = gain
             if h.ease > 0 { gain *= (JOIN - h.ease).to_f32() / JOIN.to_f32(); h.ease -= 1 }
             let (a, b) = source_at(v, k, data, size, speed)
             x = a * gain; y = b * gain
-            h.next = k + 1; h.reached = gain
+            h.next = k + 1
         } else if h.release == 0 { continue }
         if h.release > 0 {
             x += read(buffer, JOIN - h.release)
             y += read(buffer, 2 * JOIN - h.release)
             h.release -= 1
         }
-        if v.b > 0.0 {
-            let a = x.to_f64() * v.b
-            let b = y.to_f64() * v.b
+        if v.hz > 0.0 {
+            let a = x.to_f64() * h.b
+            let b = y.to_f64() * h.b
             let l = a + h.l1
             let r = b + h.r1
-            h.l1 = 2.0 * a - v.a1 * l + h.l2
-            h.l2 = a - v.a2 * l
-            h.r1 = 2.0 * b - v.a1 * r + h.r2
-            h.r2 = b - v.a2 * r
+            // Glide the frequency, not the poles. Rebuild the filter memory
+            // from the last two samples in the new coefficients.
+            if h.hz != v.hz {
+                let delta = v.hz - h.hz
+                filter(mut h, if std.f64.abs(delta) < 0.001 { v.hz } else { h.hz + delta * 0.004157998 })
+                a = x.to_f64() * h.b; b = y.to_f64() * h.b
+                h.l2 = h.x * h.b - h.a2 * h.l
+                h.r2 = h.y * h.b - h.a2 * h.r
+            }
+            h.l1 = 2.0 * a - h.a1 * l + h.l2
+            h.l2 = a - h.a2 * l
+            h.r1 = 2.0 * b - h.a1 * r + h.r2
+            h.r2 = b - h.a2 * r
+            h.x = x.to_f64(); h.y = y.to_f64(); h.l = l; h.r = r
             x = l.to_f32(); y = r.to_f32()
         }
-        write(p, i, read(p, i) + x * v.pan.ll + y * v.pan.rl)
-        write(p, BLOCK + i, read(p, BLOCK + i) + x * v.pan.lr + y * v.pan.rr)
-        if v.send > 0.0 {
-            write(wet, i, read(wet, i) + x * v.send)
-            write(wet, BLOCK + i, read(wet, BLOCK + i) + y * v.send)
+        let level = weight(c, i)
+        x *= level; y *= level
+        write(p, i, read(p, i) + x * h.pan.ll + y * h.pan.rl)
+        write(p, BLOCK + i, read(p, BLOCK + i) + x * h.pan.lr + y * h.pan.rr)
+        glide(mut h.pan, v.pan)
+        if h.send > 0.0 {
+            write(wet, i, read(wet, i) + x * h.send)
+            write(wet, BLOCK + i, read(wet, BLOCK + i) + y * h.send)
         }
+        h.send += (v.send - h.send) * 0.004157998
     }
     ptr.write(h)
 }

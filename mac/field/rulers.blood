@@ -1,0 +1,159 @@
+namespace town.field
+
+fn clock(sec: f32, step: f32) -> str {
+    let ticks = std.f32.round(sec * 100.0).to_u64()
+    let s = ticks / 100 % 60
+    let pad = if s < 10 { "0" } else { "" }
+    let time = "${ticks / 6000}:$pad$s"
+    if step >= 1.0 { return time }
+    if step >= 0.1 { return "$time.${ticks / 10 % 10}" }
+    "$time.${ticks / 10 % 10}${ticks % 10}"
+}
+
+fn rulers(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+    let hint = l.words(l.muted, l.hint_size)
+    let line = l.panel.mix_srgb(l.text, 0.13)
+    rect(mut v, 39.0, 0.0, 1.0, p.h + 40.0, line, 0.0)
+    rect(mut v, 0.0, 19.0, p.w + 40.0, 1.0, line, 0.0)
+    rect(mut v, 0.0, 39.0, p.w + 40.0, 1.0, line, 0.0)
+    for i in 0u64..5 { rect(mut v, 0.0, 40.0 + p.y(1.0 + i.to_f32() * 5.5), 5.0, 1.0, l.edge, 0.0) }
+    words(mut v, "depth", 5.0, 3.0, "Depth", hint)
+    v.stack("markers", placed(40.0, 20.0)) { mut v =>
+        v.stack("lane", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v => lane(mut v, p, l, desk.piece.session.score) }
+    }
+    v.stack("flag", placed(6.0, 25.0)) { mut v => icon(mut v, "flag", l.muted) }
+    for i in 0u64..5 {
+        let y = 40.0 + p.y(1.0 + i.to_f32() * 5.5)
+        if y >= p.h + 40.0 { break }
+        words(mut v, "db$i", 5.0, y + 1.0, if i == 0 { "0" } else { "−${3 * i}" }, hint)
+    }
+    v.stack("pan", ui.Box { h: .Fill }) { mut v =>
+        let n = std.f32.ceil(p.h / 2.0).to_u64()
+        for i in 0u64..n {
+            let y = i.to_f32() * 2.0
+            let a = weave(y, p.row)
+            let b = weave(y + 2.0, p.row)
+            band(mut v, a - 0.5, y + 40.0, a + 0.5, y + 40.0, b - 0.5, y + 42.0, b + 0.5, y + 42.0, l.muted, l.muted)
+        }
+    }
+    v.stack("ruler", placed(40.0, 0.0)) { mut v =>
+        v.stack("ticks", ui.Box { h: .Fill }) { mut v => ticks(mut v, p, l, desk) }
+    }
+}
+
+fn ticks(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+    let score = desk.piece.session.score
+    let m = meter(score)
+    let quarter = beat(score)
+    let (major, sub) = bar_scale(m, p.second.to_f64() * quarter)
+    let (step, minor) = if m.bpm { ((major * quarter).to_f32(), (sub * quarter).to_f32()) } else { ruler_scale(p.second) }
+    let every = std.f32.round(step / minor).to_u64()
+    let first = std.f32.ceil(p.sec(0.0) / minor).to_u64()
+    let end = std.f32.ceil(p.sec(p.w) / minor).to_u64()
+    // paint_rect only attaches before the group's first child, including text.
+    for i in first..end {
+        let x = p.x(i.to_f32() * minor)
+        if i % every == 0 { rect(mut v, x, 0.0, 1.0, 19.0, l.edge.with_alpha(0.65), 0.0) }
+        else { rect(mut v, x, 15.0, 1.0, 4.0, l.edge.with_alpha(0.45), 0.0) }
+    }
+    let brace = desk.piece.session.score.transport.brace
+    let part = brace_part(score)
+    let ink = if brace.enabled && part is .None { l.accent } else { l.edge }
+    let right = p.x((brace.length_sec ?? 32.0).to_f32())
+    if brace.enabled && part is .None { rect(mut v, 0.0, 0.0, std.num.min(p.w, right), 2.0, ink, 0.0) }
+    if part is .Some((a, b)) {
+        let left = std.num.max(0.0f32, p.x(a))
+        let end_x = std.num.min(p.w, p.x(b))
+        let tint = if brace.enabled { l.accent } else { l.edge }
+        if end_x > left {
+            rect(mut v, left, 0.0, end_x - left, 19.0, tint.with_alpha(if brace.enabled { 0.16 } else { 0.08 }), 0.0)
+            if p.x(a) >= 0.0 { rect(mut v, left, 0.0, 2.0, 19.0, tint, 0.0) }
+            if p.x(b) <= p.w { rect(mut v, end_x - 2.0, 0.0, 2.0, 19.0, tint, 0.0) }
+        }
+    }
+    if p.scroll == 0.0 { rect(mut v, 0.0, 0.0, 2.0, 19.0, ink, 0.0) }
+    if right <= p.w { rect(mut v, right - 4.0, 0.0, 4.0, 20.0, ink, 0.0) }
+    for i in first..end {
+        if i % every != 0 { continue }
+        let sec = i.to_f32() * minor
+        let label = if m.bpm { bar_label(m, i.to_f64() * sub) } else { clock(sec, step) }
+        if std.num.min(step * p.second, p.w - p.x(sec)) < 6.0 + label.len().to_f32() * 7.0 { continue }
+        words(mut v, "tick$i", p.x(sec) + 6.0, 3.0, label, l.words(l.muted.mix_srgb(l.text, 0.4), l.hint_size))
+    }
+    let at = p.x(desk.at.to_f32())
+    if at >= 0.0 && at <= p.w {
+        v.stack("head", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            rect(mut v, at - 4.0, 10.0, 9.0, 9.0, l.text, 4.5)
+        }
+    }
+}
+
+fn weave(y: f32, row: f32) -> f32 {
+    let down = std.num.max(0.0f32, y / row - 1.0)
+    31.0 + 7.0 * 0.7 * std.f32.sqrt(ui.clamp01(down / 22.0)) * std.f32.sin(6.2831853 * down / 8.0)
+}
+
+/// Two triangles share a diagonal. Leave only the outer edges soft on Metal.
+fn band(mut v: ui.View<Msg>, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, dx: f32, dy: f32, a: ui.Color, b: ui.Color) {
+    v.tri(ui.engine.tri_inst(ax, ay, bx, by, cx, cy, a, a, b, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC))
+    v.tri(ui.engine.tri_inst(cx, cy, bx, by, dx, dy, b, a, b, 1.0, ui.engine.NO_CLIP, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+}
+
+fn wash(mut v: ui.View<Msg>, w: f32, top: f32, bottom: f32, a: ui.Color, b: ui.Color) {
+    band(mut v, 0.0, top, w, top, 0.0, bottom, w, bottom, a, b)
+}
+
+fn grid(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, score: town.score.Score) {
+    let h = p.y(24.0)
+    let line = l.field.mix_srgb(l.line, 0.5)
+    for m in markers(score) {
+        let x = std.f32.round(p.x(m.sec.to_f32()))
+        if x >= 0.0 && x < p.w { rect(mut v, x, 0.0, 1.0, h, l.muted.with_alpha(0.25), 0.0) }
+    }
+    for i in 0u64..24 {
+        let y = p.y(i.to_f32())
+        if y >= p.h { break }
+        rect(mut v, 0.0, y, p.w, 1.0, if i % 2 == 0 { line.mix_srgb(l.line, 0.3) } else { line }, 0.0)
+    }
+    let m = meter(score)
+    if m.bpm {
+        let quarter = beat(score)
+        let step = line_beats(m, p.second.to_f64() * quarter)
+        let lines = snap_grid(m, step, 1.0)
+        let (at, _) = lines.around(p.sec(0.0).to_f64() / quarter)
+        let end = p.sec(p.w).to_f64() / quarter
+        while at < end {
+            let x = p.x((at * quarter).to_f32())
+            let bar = at / m.bar == std.f64.floor(at / m.bar)
+            if x >= 0.0 { rect(mut v, std.f32.round(x), 0.0, 1.0, h, if bar { town.pro.ink(0x3a423e).with_alpha(0.3) } else { town.pro.ink(0x272d2a) }, 0.0) }
+            let (_, next) = lines.around(at)
+            at = next
+        }
+    } else {
+        let (step, _) = ruler_scale(p.second)
+        let first = std.f32.ceil(p.sec(0.0) / step).to_u64()
+        let end = std.f32.ceil(p.sec(p.w) / step).to_u64()
+        for i in first..end { rect(mut v, p.x(i.to_f32() * step), 0.0, 1.0, h, ui.Color.srgb(0, 0, 0, 0.45), 0.0) }
+    }
+    // CSS blends the light in sRGB. The GPU blends in linear light, so match
+    // the colour over the field first and let the lines underneath show through.
+    wash(mut v, p.w, 0.0, h * 0.34, l.field.mix_srgb(l.accent, 0.14).with_alpha(0.40), ui.Color.clear())
+    wash(mut v, p.w, 0.0, h * 0.49, l.field.mix_srgb(l.text, 0.14).with_alpha(0.32), ui.Color.clear())
+    wash(mut v, p.w, h * 0.34, h, ui.Color.clear(), l.panel.mix_srgb(l.accent, 0.16).with_alpha(0.46))
+}
+
+fn haze(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+    let h = p.y(24.0)
+    let score = desk.piece.session.score
+    if score.transport.brace.enabled && brace_part(score) is .Some((a, b)) {
+        let ink = l.panel.with_alpha(0.6)
+        if p.x(a) > 0.0 { rect(mut v, 0.0, 0.0, std.num.min(p.w, p.x(a)), h, ink, 0.0) }
+        let x = std.num.max(0.0f32, p.x(b))
+        if x < p.w { rect(mut v, x, 0.0, p.w - x, h, ink, 0.0) }
+    }
+    wash(mut v, p.w, h * 0.2, h, ui.Color.clear(), l.panel.mix_srgb(l.accent, 0.16).with_alpha(0.30))
+    let x = p.x(desk.at.to_f32())
+    if x >= 0.0 && x < p.w {
+        v.stack("playhead", ui.Box { h: .Fill }) { mut v => rect(mut v, x, 0.0, 1.0, h, l.text, 0.0) }
+    }
+}

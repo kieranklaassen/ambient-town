@@ -6,7 +6,7 @@ struct Way { bus: u64, level: f32, state: u64, next: u64, delay: u64 = 0, line: 
 
 fn way(mut h: Heap, mut old: Heap, id: str, bus: u64, level: f32, next: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
     let p = h.space(1, std.mem.size_of<Way>())
-    let state = h.keep(mut old, id, 8)
+    let state = h.keep(mut old, "$id:$bus", 8)
     std.ffi.MutPtr.from_raw<Way>(p).write(Way { bus, level, state, next })
     p
 }
@@ -43,7 +43,7 @@ fn arrange(mut h: Heap, mut old: Heap, mut rows: Vec<Strip>) needs { town.sound.
                 let edge = ptr.read()
                 if edge.bus == bus && rows[k].delay < longest {
                     edge.delay = longest - rows[k].delay
-                    edge.line = h.keep(mut old, "delay:${edge.state}:${edge.delay}", (edge.delay + 1) * 8)
+                    edge.line = h.keep(mut old, "delay:${edge.state}:${edge.delay}", (edge.delay + 2) * 8)
                     ptr.write(edge)
                 }
                 at = edge.next
@@ -54,28 +54,58 @@ fn arrange(mut h: Heap, mut old: Heap, mut rows: Vec<Strip>) needs { town.sound.
     }
 }
 
-fn send(row: Strip, n: u64) needs { std.Unsafe } {
-    let at = row.ways
+fn delayed(line: u64, delay: u64, a: f32, b: f32) -> (f32, f32) needs { std.Unsafe } {
+    let j = word(line, 0)
+    let slot = line + 8 + j * 8
+    let l = read(slot, 0)
+    let r = read(slot, 1)
+    write(slot, 0, a); write(slot, 1, b)
+    put(line, 0, (j + 1) % delay)
+    (l, r)
+}
+
+fn paths(mut h: Heap, ways: u64) -> u64 needs { town.sound.Library, std.Unsafe } {
+    let at = ways
+    let list: Vec<u64> = []
+    while at != 0 { list.push(at); at = std.ffi.MutPtr.from_raw<Way>(at).read().next }
+    for j in 0..list.len() {
+        let p = list[list.len() - j - 1]
+        let edge = std.ffi.MutPtr.from_raw<Way>(p).read()
+        let key = if edge.delay == 0 { edge.state + 8 } else { edge.line + (edge.delay + 2) * 8 }
+        at = link(mut h, p, key, at, 0)
+    }
+    at
+}
+
+fn send(row: Strip, n: u64, channel: Link) needs { std.Unsafe } {
+    let at = row.paths
     while at != 0 {
-        let edge = std.ffi.MutPtr.from_raw<Way>(at).read()
+        let c = cell(at)
+        let edge = std.ffi.MutPtr.from_raw<Way>(c.item).read()
         let gain = if read(edge.state, 1) == 0.0 { edge.level } else { read(edge.state, 0) }
+        let warm = if edge.delay == 0 { 0 } else { word(edge.line, edge.delay + 1) }
+        if warm == 0 && c.age == JOIN { warm = edge.delay + JOIN }
         for k in 0..n {
             let a = read(row.audio, k) * gain
             let b = read(row.audio, BLOCK + k) * gain
             gain += (edge.level - gain) * 0.004157998
             if edge.delay > 0 {
-                let j = word(edge.line, 0)
-                let slot = edge.line + 8 + j * 8
-                let l = read(slot, 0)
-                let r = read(slot, 1)
-                write(slot, 0, a); write(slot, 1, b)
-                a = l; b = r
-                put(edge.line, 0, (j + 1) % edge.delay)
+                let (l, r) = delayed(edge.line, edge.delay, a, b)
+                // A newly lengthened path carries dry audio until its line fills.
+                if warm >= edge.delay + JOIN { a = l; b = r } else {
+                    if warm > edge.delay {
+                        let w = (warm - edge.delay).to_f32() / JOIN.to_f32()
+                        a += (l - a) * w; b += (r - b) * w
+                    }
+                    warm += 1
+                }
             }
-            write(edge.bus, k, read(edge.bus, k) + a)
-            write(edge.bus, BLOCK + k, read(edge.bus, BLOCK + k) + b)
+            let mix = weight(channel, k) * weight(c, k)
+            write(edge.bus, k, read(edge.bus, k) + a * mix)
+            write(edge.bus, BLOCK + k, read(edge.bus, BLOCK + k) + b * mix)
         }
-        write(edge.state, 0, gain); write(edge.state, 1, 1.0)
-        at = edge.next
+        if edge.delay != 0 { put(edge.line, edge.delay + 1, warm) }
+        if !c.leaving { write(edge.state, 0, gain); write(edge.state, 1, 1.0) }
+        at = c.next
     }
 }

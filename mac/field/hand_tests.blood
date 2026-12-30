@@ -1,0 +1,186 @@
+namespace town.field
+
+struct FieldTest { desk: town.desk.Town, state: State = State {}, asks: town.desk.Asks = town.desk.Asks.new(.Field, 1) }
+
+fn opened(piece: town.score.Document) -> FieldTest {
+    FieldTest { desk: town.desk.Town { piece: piece.clone(), brush: .Some(piece.session.score.sources[0].clone()),
+        catalog: town.sound.Catalog { sounds: [] }, shapes: Map.new(), levels: Map.new(), perform: town.desk.Perform { levels: Map.new() } } }
+}
+
+fn show_field(a: FieldTest, mut v: ui.View<Msg>) { draw(a.state, a.desk, mut v) }
+fn tell_field(mut a: FieldTest, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    on(mut a.state, a.desk, move m, mut a.asks, mut cmds)
+    cmds
+}
+
+fn scene(a: FieldTest) -> ui.Scene<Msg> {
+    let w = ui.Scene.new<Msg>(1000.0, 319.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(a, mut shell, ui.OutlineText {}, show_field)
+    w
+}
+
+fn host_pointer(mut sh: ui.Window, mut w: ui.Scene<Msg>, mut a: FieldTest, kind: u32, mods: u32, x: i32) needs { ui.WindowHost } {
+    let ev = ui.engine.HostEvent { kind, mods, a: x * 16, b: 130 * 16, t_ns: a.asks.next * 1000000 }
+    assert sh.route_event_with(ev, mut w, mut a, show_field, tell_field)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, show_field)
+}
+
+test "Command on the press frees a move even when the Mac sends no modifiers after it" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 1, 250)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MOVE, 0, 317)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 317)
+        let .Edit(e) = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return }
+        let .UpdateClip { patch, .. } = e.operations[0] else { assert false; return }
+        assert ((patch.get("startSec")?.as_f64() ?? 0.0) - (4.0 + 67.0 / 30.0)).abs() < 0.00001
+    }
+}
+
+test "Option changes a trim at the stationary pointer and survives the Mac release" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let sh = ui.Window.headless(.Dark)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_DOWN, 0, 455)
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MOVE, 0, 388)
+        let n = a.asks.all.len()
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_MODS, 4, 0)
+        assert a.asks.all.len() == n + 1
+        let .Moving(preview) = a.asks.all[n].ask else { assert false; return }
+        let .UpdateClip { patch, .. } = preview.operations[0] else { assert false; return }
+        assert ((patch.get("durationSec")?.as_f64() ?? 0.0) - (10.0 - 67.0 / 30.0)).abs() < 0.00001
+        host_pointer(mut sh, mut w, mut a, ui.engine.EV_UP, 0, 388)
+        let .Edit(e) = a.asks.all[n + 1].ask else { assert false; return }
+        let .UpdateClip { patch: final, .. } = e.operations[0] else { assert false; return }
+        assert ((final.get("durationSec")?.as_f64() ?? 0.0) - (10.0 - 67.0 / 30.0)).abs() < 0.00001
+    }
+}
+
+test "the brush lands under the press on the whole field and after scrolling at two zooms" {
+    provide { std.sys.Host } {
+        let piece = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+        // The same drags on the browser's 960-point pane, with A small town open.
+        let cases: [(f32, f32, f32, f32, f32, f64, f64, f64); 3] = [
+            (1.0, 0.0, 194.0, 368.0, 105.0, 5.0, 6.0, 2.0),
+            (2.0, 240.0, 285.0, 455.0, 95.0, 8.0, 3.0, 1.0),
+            (4.0, 1080.0, 285.0, 455.0, 105.0, 11.0, 1.5, 2.0)
+        ]
+        for (scale, scroll, x, end, y, start, size, row) in cases {
+            let a = opened(piece)
+            a.state.zoom = scale; a.state.scroll = scroll
+            let w = scene(a)
+            w.input_with(mut a, .Key { key: .Char { ch: '2' } }, show_field, tell_field)
+            w.input_with(mut a, .Down { x, y }, show_field, tell_field)
+            w.input_with(mut a, .Move { x: end, y }, show_field, tell_field)
+            w.input_with(mut a, .Up { x: end, y }, show_field, tell_field)
+            assert a.asks.all.len() == 2
+            assert a.asks.all[0].ask is .Moving(_)
+            let .Edit(e) = a.asks.all[1].ask else { assert false; continue }
+            let .AddClip { clip, .. } = e.operations[0] else { assert false; continue }
+            assert clip.start_sec == start && clip.duration_sec == size && paint(clip, "row") == .Some(row)
+        }
+    }
+}
+
+test "a hand scroll waits through playback until Follow or another Play" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        a.state.zoom = 4.0
+        a.state.area = .Some(ui.Rect.new(0.0, 0.0, 1000.0, 319.0))
+        a.desk.playing = .Playing
+        a.desk.at = 8.0
+        let w = scene(a)
+        assert scroll_at(a.state, a.desk, 960.0) == 480.0
+        w.input_with(mut a, .Wheel { x: 500.0, y: 180.0, dy: 120.0 }, show_field, tell_field)
+        a.desk.at = 12.0
+        assert a.state.held && scroll_at(a.state, a.desk, 960.0) == 600.0
+        ui.dispatch_with(mut w, mut a, .Follow, show_field, tell_field)
+        assert a.state.follow && scroll_at(a.state, a.desk, 960.0) == 960.0
+        w.input_with(mut a, .Wheel { x: 500.0, y: 180.0, dy: 120.0 }, show_field, tell_field)
+        a.desk.playing = .Stopped
+        ui.dispatch_with(mut w, mut a, .Watch, show_field, tell_field)
+        assert a.state.held
+        a.desk.playing = .Playing
+        ui.dispatch_with(mut w, mut a, .Watch, show_field, tell_field)
+        assert !a.state.held && !a.state.watching && scroll_at(a.state, a.desk, 960.0) == 960.0
+    }
+}
+
+test "Escape cancels the preview and the captured release cannot commit it" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        w.input_with(mut a, .Down { x: 250.0, y: 130.0 }, show_field, tell_field)
+        w.input_with(mut a, .Move { x: 310.0, y: 160.0 }, show_field, tell_field)
+        w.input_with(mut a, .Key { key: .Escape }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 310.0, y: 160.0 }, show_field, tell_field)
+        assert a.asks.all[1].ask is .Moving(_)
+        assert a.asks.all[2].ask is .Cancel
+        assert a.state.drag is .None
+        for r in a.asks.all { assert !(r.ask is .Edit(_)) }
+    }
+}
+
+test "the two piano strokes stop together at the left edge even outside the window" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        for track in a.desk.piece.session.score.tracks {
+            if track is .Audio { id: "brush-1000000128", clips, .. } {
+                a.desk.hand = .Clips { track: "brush-1000000128", ids: [clips[0].id.clone(), clips[1].id.clone()] }
+            }
+        }
+        let w = scene(a)
+        w.input_with(mut a, .Down { x: 151.0, y: 234.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: -40.0, y: 202.0 }, show_field, tell_field)
+        let .Edit(e) = a.asks.all[0].ask else { assert false; return }
+        assert e.operations.len() == 2
+        for i in 0u64..2 {
+            let .UpdateClip { patch, .. } = e.operations[i] else { assert false; continue }
+            assert patch.get("startSec")?.as_f64() == .Some(8.0 * i.to_f64())
+            assert patch.get("meta")?.get("paint")?.get("row")?.as_f64() == .Some(11.0 + i.to_f64())
+        }
+    }
+}
+
+test "a left trim keeps the sound in time and the right trim leaves its entry alone" {
+    let c = fresh("stroke", "1000000101", 7.0, 1.0)
+    c.start_sec = 8.0; c.duration_sec = 6.0
+    let left = trim_stroke("brush", c, 1.0, true, 16.0)
+    let .UpdateClip { patch, .. } = left.operations[0] else { assert false; return }
+    assert patch.get("startSec")?.as_f64() == .Some(9.0)
+    assert patch.get("offsetSec")?.as_f64() == .Some(1.0)
+    assert patch.get("durationSec")?.as_f64() == .Some(5.0)
+    c.start_sec = 9.0; c.offset_sec = 1.0; c.duration_sec = 5.0
+    let right = trim_stroke("brush", c, -1.0, false, 16.0)
+    let .UpdateClip { patch: end, .. } = right.operations[0] else { assert false; return }
+    assert end.get("durationSec")?.as_f64() == .Some(4.0)
+    assert end.get_view("offsetSec") is .None && end.get_view("startSec") is .None
+}
+
+test "only the brush track owns a variant, for both a click and list_strokes" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let clip = fresh("variant", "1000000108", 2.0, 1.0)
+        clip.duration_sec = 4.0
+        a.desk.piece.session.score.tracks = []
+        for id in ["brush-1000000101", "brush-01000000101", "recording"] {
+            clip.id = id.clone()
+            a.desk.piece.session.score.tracks.push(.Audio { id: id.clone(), name: "Strip", destination: .Master,
+                strip: town.score.Strip { inserts: [], sends: [] }, clips: [clip.clone()], lookahead_sec: .None,
+                preload_sec: .None, stretch: .None, loop_length_sec: .None })
+        }
+        let w = scene(a)
+        w.input_with(mut a, .Down { x: 90.0, y: 110.0 }, show_field, tell_field)
+        w.input_with(mut a, .Up { x: 90.0, y: 110.0 }, show_field, tell_field)
+        assert a.asks.all[0].ask is .Take(.Clips { track: "brush-1000000101", .. })
+        let job = town.desk.Errand { id: 9, tool: "list_strokes", with: std.json.Value.parse(r#"{"soundId":1000000101}"#)? }
+        ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
+        let .Reply { to: 9, outcome: .Told(result) } = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return }
+        assert result.get("total")?.as_u64() == .Some(1)
+        assert result.get("strokes")?.at(0)?.get("name")?.as_str() == .Some("Low drone D")
+    }
+}

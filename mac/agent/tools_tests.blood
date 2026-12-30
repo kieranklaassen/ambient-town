@@ -1,0 +1,200 @@
+namespace town.agent
+
+priv fn sample() -> town.desk.Town needs { std.sys.Fs } fails { std.sys.IoError, town.score.Unreadable } {
+    let document = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
+    town.desk.Town { piece: document, catalog: town.sound.Catalog { sounds: [] }, levels: Map.new(), shapes: Map.new(), perform: town.desk.Perform { levels: Map.new() } }
+}
+
+priv fn message(id: u64, name: str, args: str) -> std.json.Value {
+    json("{\"call\":$id,\"until\":100,\"params\":{\"name\":${quote(name)},\"arguments\":$args}}")
+}
+
+test "every tool has one home or a named refusal" {
+    let tools = json(TOOLS)
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_sound get_state list_sounds list_strokes new_session redo save_session_file seek set_channel_mix set_control set_loop set_sound_mix set_theme set_transport undo $WAITING $UNBUILT", " ")
+    for (part, group) in errands() {
+        assert !(part is .App) && !(part is .Agent)
+        for name in std.text.split(group, " ") { names.push(name.clone()) }
+    }
+    assert names.len() == 253 && tools.len() == names.len()
+    for i in 0..tools.len() {
+        let name = text(tools.at(i)?, "name")
+        assert names.contains(name)
+        for j in 0..i { assert names[i] != names[j] }
+    }
+}
+
+test "an errand keeps its arguments and the three kinds of answer" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 41)
+        let args = r#"{"source":"vowel"}"#
+        assert validate(json(TOOLS), "map_voice", json(args)) == ""
+        for i in 0..3u64 { s.receive(desk, message(i + 1, "map_voice", args), mut out, 0) }
+        assert out.all.len() == 3 && s.wire.output.is_empty()
+        assert out.all[0].ask is .Have { part: .Takes, tool: "map_voice", with } && with == json(args)
+        s.answered(desk, town.desk.Answer { id: 43, outcome: .Told(json(r#"{"level":1}"#)) })
+        s.answered(desk, town.desk.Answer { id: 41, outcome: .Refused { why: "No input." } })
+        s.answered(desk, town.desk.Answer { id: 42, outcome: .Done })
+        let replies = std.text.split(s.wire.output.to_str()?, "\n")
+        assert number(json(replies[0]), "call", 0.0) == 3.0 && replies[0].contains("level")
+        assert flag(field(json(replies[1]), "result"), "isError") && replies[1].contains("No input.")
+        assert !flag(field(json(replies[2]), "result"), "isError") && replies[2].contains("Done.")
+    }
+}
+
+test "Settings can close and reopen the same door through Do" {
+    provide { std.Unsafe } { provide { System, std.os.Libc, std.mem.Arena, std.sys.SystemFs, std.sys.Random.Live, std.sys.Clock.Live } {
+        let desk = sample()?
+        let dir = "../.amp/in/orb-backup/switch-${secret()}"
+        assert private_folder(dir)
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let pair = Ends {}
+        assert System.pair(1, 1, 0, mut pair) == 0
+        let fd = std.os.from_raw(pair.window)
+        let ok = try { std.os.set_nonblocking(fd)?; true } catch { _ => false }
+        let s = State { wire: Wire { raw: std.os.into_raw(move fd) } }
+        assert ok
+        defer close(pair.window)
+        defer close(pair.worker)
+        let d = Door { dir: dir.clone(), port: 0, on: false, token: secret(), tools: json(TOOLS), sessions: Map.new(), window: Wire { raw: pair.worker }, connect: connections() }
+        let cmds = ui.Cmds.new<Msg>()
+        let out = town.desk.Asks.new(.Agent, 20)
+        for i in 0..4u64 {
+            let enabled = i % 2 == 0
+            let args = json("{\"on\":$enabled}")
+            on(mut s, desk, .Do(town.desk.Errand { id: i, tool: "set_outside_agent", with: args }), mut out, mut cmds)
+            assert d.window.read()
+            let request = d.window.line() ?? .Null
+            assert field(request, "setting").as_u64() == .Some(i)
+            d.control(i, field(request, "args"))
+            assert d.window.flush()
+            on(mut s, desk, .Wake, mut out, mut cmds)
+            assert s.ready == enabled && d.on == enabled && (d.listener >= 0) == enabled
+            assert flag(kept(d.dir), "on") == enabled
+            assert out.all.len() == i + 1 && out.all[i].ask is .Reply { to, outcome: .Told(state) } && to == i && flag(state, "on") == enabled && text(field(state, "connect"), "claudeCode").contains("town-stdio") && text(field(state, "connect"), "codex").contains("town-stdio") && !state.encode().contains(d.token)
+        }
+        assert cmds.pop() is .None
+    } }
+}
+
+priv fn edit(desk: town.desk.Town, name: str, args: str) -> Vec<town.score.Operation> {
+    let out = town.desk.Asks.new(.Agent, 42)
+    let s = State {}
+    s.receive(desk, message(1, name, args), mut out, 0)
+    if out.all.len() != 1 || !s.wire.output.is_empty() { return [] }
+    if out.all[0].ask is .Edit(e) && !e.label.is_empty() { return e.operations.clone() }
+    []
+}
+
+priv fn paint_args(name: str, args: str) -> Call { Call { id: 1, until: 100, name: name.clone(), args: json(args) } }
+
+test "the requested paint is read but never sent as an incomplete edit" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let id = "region-02ca864c-071c-4826-959b-a10bcac83c14"
+        let ids = "[${quote(id)}]"
+        let score = desk.piece.session.score
+        let add = paint_args("add_strokes", r#"{"strokes":[{"soundId":1000000101,"startSec":4},{"soundId":1000000101,"startSec":0,"durationSec":4,"fadeInSec":1,"muted":true}]}"#)
+        let added = requested(mut add, score, 1)?
+        assert added.len() == 2
+        assert added[0].start_sec == 4.0 && added[0].duration_sec == 16.0 && added[0].source_id == "1000000101"
+        assert flag(paint(added[1]), "mute") && number(paint(added[1]), "fadeIn", 0.0) == 1.0
+        let change = paint_args("update_strokes", "{\"updates\":[{\"strokeId\":${quote(id)},\"gainDb\":-6,\"row\":9}]}")
+        let updated = requested(mut change, score, 2)?
+        assert updated.len() == 1 && number(paint(updated[0]), "gain", 0.0) == -6.0
+        let copy = paint_args("duplicate_strokes", "{\"strokeIds\":$ids,\"shiftSec\":4,\"shiftRows\":-2}")
+        let copied = requested(mut copy, score, 3)?
+        assert copied.len() == 1 && copied[0].start_sec == 4.0 && copied[0].id != id && number(paint(copied[0]), "row", 0.0) == 16.0
+        let cut = paint_args("split_strokes", "{\"strokeIds\":$ids,\"atSec\":4}")
+        let split = requested(mut cut, score, 4)?
+        assert split.len() == 2 && split[0].duration_sec == 4.0 && split[1].offset_sec == 4.0 && split[1].duration_sec == 12.0
+        let remove = paint_args("remove_strokes", "{\"strokeIds\":$ids}")
+        let clear = paint_args("clear_strokes", "{}")
+        assert requested(mut remove, score, 5)?.is_empty() && remove.ids == [id]
+        assert requested(mut clear, score, 6)?.is_empty() && clear.ids.len() == count(score)
+        let out = town.desk.Asks.new(.Agent, 1)
+        for name in std.text.split(WAITING, " ") {
+            let s = State {}
+            s.receive(desk, message(1, name, "{}"), mut out, 0)
+            assert out.all.is_empty() && s.wire.output.to_str()?.contains("waiting for the part that edits strokes")
+        }
+    }
+}
+
+test "one mix call is one edit, on the strip named by the piece" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let mix = edit(desk, "set_sound_mix", r#"{"soundId":1000000101,"level":0.5,"pan":-0.25,"mute":true,"solo":true}"#)
+        assert mix.len() == 4
+        assert mix[0] == town.score.Operation.SetStrip { owner: "brush-1000000101", param: "level", value: 0.5 }
+        assert mix[1] == town.score.Operation.SetStrip { owner: "brush-1000000101", param: "pan", value: -0.25 }
+        assert mix[2] == town.score.Operation.Mute { owner: "brush-1000000101", mute: true }
+        assert mix[3] == town.score.Operation.Solo { owner: "brush-1000000101", solo: true }
+        let keys = edit(desk, "set_channel_mix", r#"{"channel":"instrument","mute":true}"#)
+        assert keys.len() == 1 && keys[0] == town.score.Operation.Mute { owner: "synth", mute: true }
+        let master = edit(desk, "set_control", r#"{"controlId":"master.gain","value":1.2}"#)
+        assert master.len() == 1 && master[0] == town.score.Operation.SetStrip { owner: "master", param: "level", value: 1.2 }
+        let clips = edit(desk, "set_control", r#"{"controlId":"clips.level","value":0.25}"#)
+        assert clips.len() == 1 && clips[0] == town.score.Operation.SetStrip { owner: "clips", param: "level", value: 0.25 }
+    }
+}
+
+test "an answer goes to the right caller, with the refusal or the new position" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let out = town.desk.Asks.new(.Agent, 42)
+        let s = State {}
+        s.receive(desk, message(17, "undo", "{}"), mut out, 0)
+        s.receive(desk, message(18, "seek", r#"{"positionSec":12.5}"#), mut out, 0)
+        assert out.all.len() == 2 && out.all[0].ask is .Undo && out.all[1].ask is .Seek { sec } && sec == 12.5
+        assert s.wire.output.is_empty()
+        desk.at = 8.0
+        s.answered(desk, town.desk.Answer { id: 43, outcome: .Done })
+        s.answered(desk, town.desk.Answer { id: 42, outcome: .Refused { why: "The new app cannot do this yet." } })
+        let replies = std.text.split(s.wire.output.to_str()?, "\n")
+        assert number(json(replies[0]), "call", 0.0) == 18.0 && replies[0].contains("positionSec\\\":8")
+        assert number(json(replies[1]), "call", 0.0) == 17.0 && replies[1].contains("The new app cannot do this yet.") && flag(field(json(replies[1]), "result"), "isError")
+        assert s.pending.is_empty()
+    }
+}
+
+test "the window answers from the open piece, or says it cannot do the work" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let out = town.desk.Asks.new(.Agent, 1)
+        for (name, key) in [("get_state", "timeline"), ("list_sounds", "sounds"), ("get_sound", "name"), ("list_strokes", "strokes"), ("get_mix", "controls")] {
+            let s = State {}
+            let args = if name == "get_sound" { r#"{"soundId":1000000101}"# } else { "{}" }
+            s.receive(desk, message(1, name, args), mut out, 0)
+            let reply = std.json.Value.parse_bytes(s.wire.output)?.get("result")?
+            assert !flag(reply, "isError")
+            let body = std.json.Value.parse(reply.get("content")?.at(0)?.get("text")?.as_str() ?? "")?
+            assert body.get_view(key) is .Some
+            if name == "list_strokes" { assert field(body, key).len() == count(desk.piece.session.score) }
+            if name == "get_sound" { assert text(body, key) == "Low drone D" }
+        }
+        let s = State {}
+        s.receive(desk, message(2, "save_now", "{}"), mut out, 0)
+        assert out.all.is_empty() && flag(json(s.wire.output.to_str()?).get("result")?, "isError")
+        assert s.wire.output.to_str()?.contains(MISSING)
+    }
+}
+
+test "the transport and the theme each take one ask" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let out = town.desk.Asks.new(.Agent, 1)
+        let s = State {}
+        s.receive(desk, message(1, "set_transport", r#"{"state":"playing"}"#), mut out, 0)
+        s.receive(desk, message(2, "set_transport", r#"{"state":"stopped"}"#), mut out, 0)
+        s.receive(desk, message(3, "redo", "{}"), mut out, 0)
+        assert out.all.len() == 3 && out.all[0].ask is .Play && out.all[1].ask is .Stop && out.all[2].ask is .Redo
+        let off = edit(desk, "set_loop", r#"{"enabled":false}"#)
+        assert off.len() == 1 && off[0] == town.score.Operation.SetLoop { enabled: .Some(false), length_sec: .Set { value: 32.0 } }
+        s.receive(desk, message(4, "set_theme", r#"{"theme":"mist"}"#), mut out, 0)
+        s.receive(desk, message(5, "new_session", "{}"), mut out, 0)
+        assert out.all.len() == 5 && out.all[3].ask is .Dress(.Mist) && out.all[4].ask is .New
+    }
+}

@@ -1,0 +1,118 @@
+/// Temporary score operations until town.piece owns the stroke edits.
+namespace town.field
+
+fn number(n: f64) -> std.json.Value { std.json.Value.from_f64(n) }
+fn hundredths(n: f64) -> f64 { std.f64.round(n * 100.0) / 100.0 }
+
+fn depth_of(desk: town.desk.Town) -> f64 {
+    let .Some(meta) = desk.piece.session.score.meta else { return 1.0 }
+    let .Some(depth) = meta.get_view("depth") else { return 1.0 }
+    let .Some(amount) = depth.get_view("amount") else { return 1.0 }
+    std.num.clamp(amount.as_f64() ?? 1.0, 0.0, 1.0)
+}
+
+fn put(v: std.json.Value, key: str, move value: std.json.Value) -> std.json.Value {
+    let o = std.json.object()
+    if v is .Object { keys, values } {
+        for i in 0u64..keys.len() { if keys[i] != key { o.push(keys[i].clone(), values[i].clone()) } }
+    }
+    o.push(key, value)
+    o.finish()
+}
+
+fn fresh(id: str, sound: str, row: f64, z: f64) -> town.score.Clip {
+    let m = std.json.object()
+    m.push("row", number(row)); m.push("rows", number(2.0)); m.push("z", number(z)); m.push("fixed", .Bool { value: true })
+    town.score.Clip { id: id.clone(), source_id: sound.clone(), start_sec: 0.0, duration_sec: 0.0, offset_sec: 0.0,
+        fade_in_sec: 0.0, fade_out_sec: 0.0, fade_curve: "linear", gain_db: 0.0, meta: .Some(put(.Null, "paint", m.finish())) }
+}
+
+fn place(mut c: town.score.Clip, row: f64, amount: f64) {
+    let rows = paint(c, "rows") ?? 2.0
+    let down = std.num.max(0.0f64, row + rows / 2.0 - 1.0)
+    let depth = std.num.min(1.0f64, down / 22.0) * amount
+    let level = -12.0 * depth
+    c.gain_db = (paint(c, "gain") ?? 0.0) + 6.0 * std.f64.log2(rows / 2.0) + hundredths(level)
+    c.pan = .Some(std.f64.round(700.0 * std.f64.sqrt(depth) * std.f64.sin(0.7853981633974483 * down)) / 1000.0)
+    c.lowpass_hz = if depth > 0.0 { .Some(std.f64.round(24000.0 * std.f64.pow(0.1, depth))) } else { .None }
+    let space = if depth > 0.0 { -6.0 + 30.0 * std.f64.log10(depth) - level } else { -60.0 }
+    c.space_db = if space > -60.0 { .Some(hundredths(space)) } else { .None }
+    let meta = c.meta ?? .Null
+    let old = meta.get("paint") catch { _ => .Null }
+    c.meta = .Some(put(meta, "paint", put(old, "row", number(row))))
+}
+
+/// A library pick need not yet have a strip in this piece. Decide once, before any preview.
+fn prepare(score: town.score.Score, sound: town.score.Source, track: str) -> Vec<town.score.Operation> {
+    let operations: Vec<town.score.Operation> = []
+    let known = false
+    for source in score.sources { if source.id == sound.id { known = true; break } }
+    let meta = sound.meta ?? .Null
+    if !known {
+        let source = sound.clone()
+        if meta.get_view("colour") is .None { source.meta = .Some(put(meta, "colour", std.json.Value.from_u64(score.sources.len() % 6 + 1))) }
+        operations.push(.AddSource { source, index: .None })
+    }
+    for t in score.tracks { if t is .Audio { id, .. } { if id == track { return operations } } }
+    let name = (meta.get("name") catch { _ => .Null }).as_str() ?? sound.id.clone()
+    let trim = town.score.Device { id: "${track}-trim", device_id: "utility", params: Map.new() }
+    let destination: town.score.Destination = .Master
+    for group in score.groups { if group.id == "clips" { destination = .Group { id: "clips" } } }
+    operations.push(.AddTrack { track: .Audio { id: track.clone(), name, destination,
+        strip: town.score.Strip { inserts: [trim], sends: [] }, clips: [], lookahead_sec: .Some(0.2),
+        preload_sec: .None, stretch: .None, loop_length_sec: .None }, index: .None })
+    operations.push(.AddLane { lane: town.score.Lane { id: "${track}-level", target: .Device { device: "${track}-trim", param: "gainDb" },
+        default_value: .Some(0.0), breakpoints: [] }, index: .None })
+    operations
+}
+
+fn paint_stroke(desk: town.desk.Town, d: Drag, start: f64, size: f64) -> town.score.Edit {
+    let c = d.clips[0].clone()
+    c.start_sec = start
+    c.duration_sec = size
+    let row = paint(c, "row") ?? 0.0
+    place(mut c, row, depth_of(desk))
+    if d.source > 0.0 && size > d.source { c.looped = .Some(true); c.loop_start_sec = .Some(0.0); c.loop_end_sec = .Some(d.source) }
+    let operations = d.prepare.clone()
+    operations.push(.AddClip { track: d.track.clone(), clip: move c })
+    town.score.Edit { label: "Paint a stroke", operations }
+}
+
+fn optional(n: Option<f64>) -> std.json.Value { match n { .Some(x) => number(x), .None => .Null } }
+
+fn move_strokes(track: str, clips: Vec<town.score.Clip>, by: f64, rows: f64, amount: f64) -> town.score.Edit {
+    let operations: Vec<town.score.Operation> = []
+    for clip in clips {
+        let patch = std.json.object()
+        patch.push("startSec", number(clip.start_sec + by))
+        if rows != 0.0 {
+            let c = clip.clone()
+            place(mut c, (paint(clip, "row") ?? 0.0) + rows, amount)
+            patch.push("gainDb", number(c.gain_db)); patch.push("pan", optional(c.pan))
+            patch.push("lowpassHz", optional(c.lowpass_hz)); patch.push("spaceDb", optional(c.space_db))
+            patch.push("meta", c.meta ?? .Null)
+        }
+        operations.push(.UpdateClip { track: track.clone(), id: clip.id.clone(), patch: patch.finish() })
+    }
+    town.score.Edit { label: "Move strokes", operations }
+}
+
+fn trim_stroke(track: str, c: town.score.Clip, by: f64, left: bool, source: f64) -> town.score.Edit {
+    let patch = std.json.object()
+    let offset = c.offset_sec + (if left { by } else { 0.0 })
+    let duration = c.duration_sec + (if left { -by } else { by })
+    let pass = source - (c.loop_start_sec ?? c.offset_sec)
+    if pass > 0.0 && offset >= source { offset -= std.f64.floor((offset - source) / pass + 1.0) * pass }
+    if left { patch.push("startSec", number(c.start_sec + by)); patch.push("offsetSec", number(offset)) }
+    patch.push("durationSec", number(duration))
+    if source > 0.0 && offset + duration > source {
+        patch.push("loop", .Bool { value: true }); patch.push("loopStartSec", number(c.loop_start_sec ?? offset)); patch.push("loopEndSec", number(source))
+    } else if c.looped ?? false { patch.push("loop", .Null); patch.push("loopStartSec", .Null); patch.push("loopEndSec", .Null) }
+    town.score.Edit { label: "Trim a stroke", operations: [.UpdateClip { track: track.clone(), id: c.id.clone(), patch: patch.finish() }] }
+}
+
+fn remove_strokes(track: str, ids: Vec<str>) -> town.score.Edit {
+    let operations: Vec<town.score.Operation> = []
+    for id in ids { operations.push(.RemoveClip { track: track.clone(), id: id.clone() }) }
+    town.score.Edit { label: "Delete strokes", operations }
+}

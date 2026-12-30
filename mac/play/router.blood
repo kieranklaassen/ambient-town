@@ -1,0 +1,623 @@
+/// Note routing between inputs (computer keys, on-screen keys, MIDI, fingers, chords) and the Keys instrument.
+/// Port of `app/frontend/audio/play-tools.ts` (`NoteRouter`) and `app/frontend/audio/finger-voices.ts` (`FingerVoices`).
+namespace town.play
+
+/// The first name of a note that sounds between two keys: past every key there is.
+pub const TUNED_NOTE_BASE: u32 = 1000
+
+/// The first name of a note a finger plays as its own: past every key, every sung note and every note a maker writes.
+pub const FINGER_NOTE_BASE: u32 = 1_000_000_000
+
+/// A key bent this far, in semitones, is no longer the note of its key.
+priv const STILL_ITS_KEY: f64 = 0.5
+priv const KEY_MAX_F: f64 = 127.0
+
+/// One axis a finger moves on a sounding note (docs/fingers.md).
+@derive(Copy, Eq)
+pub enum FingerAxis {
+    Bend
+    Press
+    Slide
+}
+
+/// How a finger lies on a note: only the axes it has moved.
+@derive(Copy, Eq)
+pub struct Hand {
+    pub bend: Option<f64> = .None
+    pub press: Option<f64> = .None
+    pub slide: Option<f64> = .None
+}
+
+/// Where a place between two keys sounds: on the line between what the tuning makes of either.
+pub fn tuned_place(place: f64, tuning: town.play.KeyTuning) -> f64 {
+    let at = std.f64.min(KEY_MAX_F, std.f64.max(0.0, place))
+    let below = std.f64.floor(at)
+    let low = tune_key(below, tuning)
+    if below == at {
+        low
+    } else {
+        let next = std.f64.min(KEY_MAX_F, below + 1.0)
+        low + (tune_key(next, tuning) - low) * (at - below)
+    }
+}
+
+/// How far a bend of so many keys moves the pitch: a finger that slides to the next key lands on that
+/// key's note in the tuning, not on an equal step beside it. In equal temperament it is as it came.
+/// `struck` is the pitch the note sounds at unbent, where that is not what the tuning makes of its key now.
+pub fn tuned_bend(key: f64, bend: f64, tuning: town.play.KeyTuning, struck: Option<f64>) -> f64 {
+    if bend == 0.0 { return 0.0 }
+    let to = key + bend
+    // Past the last key there is no tuning to follow: the rest of the way is as it came.
+    let over = to - std.f64.min(KEY_MAX_F, std.f64.max(0.0, to))
+    let from = tuned_place(key, tuning)
+    let off = match struck {
+        .Some(s) => s - from
+        .None => 0.0
+    }
+    let raw = if tuning.tuning == .Equal {
+        bend
+    } else {
+        tuned_place(to, tuning) - from + over
+    }
+    raw - off * std.f64.min(1.0, std.f64.abs(bend))
+}
+
+/// What the router knows of the fingers on its notes: the key each finger's own voice was struck at,
+/// and how far each sounding note is bent, pressed and slid.
+pub struct FingerVoices {
+    keys: Map<u32, u32> = Map.new()
+    hands: Map<u32, town.play.Hand> = Map.new()
+}
+
+pub fn FingerVoices.new() -> town.play.FingerVoices {
+    town.play.FingerVoices { keys: Map.new(), hands: Map.new() }
+}
+
+pub fn FingerVoices.begin(mut f: town.play.FingerVoices, voice: u32, key: u32) {
+    let _ = f.keys.insert(voice, key)
+}
+
+/// The key a finger's own voice was struck at; None for a note that is no finger's.
+pub fn FingerVoices.key_of(f: town.play.FingerVoices, voice: u32) -> Option<u32> {
+    f.keys.get_cloned(voice)
+}
+
+pub fn FingerVoices.moved(mut f: town.play.FingerVoices, note: u32, axis: town.play.FingerAxis, value: f64) {
+    let hand = f.hands.get_cloned(note) ?? town.play.Hand {}
+    match axis {
+        .Bend => hand.bend = .Some(value)
+        .Press => hand.press = .Some(value)
+        .Slide => hand.slide = .Some(value)
+    }
+    let _ = f.hands.insert(note, hand)
+}
+
+/// How the finger lies on a note, or lay on it last; None for one that was only struck.
+pub fn FingerVoices.hand_of(f: town.play.FingerVoices, note: u32) -> Option<town.play.Hand> {
+    f.hands.get_cloned(note)
+}
+
+/// The fingers' own voices that still sound the note of this key.
+pub fn FingerVoices.on(f: town.play.FingerVoices, key: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for (voice, at) in f.keys.entries() {
+        if at == key {
+            let bend = match f.hands.get_cloned(voice) {
+                .Some(h) => h.bend ?? 0.0
+                .None => 0.0
+            }
+            if std.f64.abs(bend) < STILL_ITS_KEY {
+                out.push(voice)
+            }
+        }
+    }
+    out
+}
+
+/// The note has ended. True for a finger's own voice.
+pub fn FingerVoices.end(mut f: town.play.FingerVoices, note: u32) -> bool {
+    let _ = f.hands.shift_remove(note)
+    f.keys.shift_remove(note) is .Some(_)
+}
+
+/// One sound change emitted by `NoteRouter` for `on` to turn into asks.
+/// `gain` None means the instrument's own key level times `share`.
+@derive(Copy, Eq)
+pub enum Sound {
+    On { id: u32, hz: f64, gain: Option<f64>, share: f64 }
+    Off { id: u32 }
+    Finger { id: u32, axis: town.play.FingerAxis, value: f64 }
+}
+
+/// A note the latch holds, and what it was played at.
+@derive(Copy, Eq)
+pub struct LatchedNote {
+    pub note: u32
+    pub gain: Option<f64>
+    pub hand: Option<town.play.Hand>
+}
+
+priv struct StartedNote {
+    note: u32
+    share: f64
+}
+
+priv struct SoundedPitch {
+    pitch: f64
+    tuning: town.play.TuningId
+    root: i32
+}
+
+priv fn started_key(by: str, note: u32) -> str {
+    "${by}:${note}"
+}
+
+priv fn press_key(source: str, note: u32) -> str {
+    "${source}:${note}"
+}
+
+/// Turns presses and releases from several inputs into notes for one instrument.
+/// Each press is remembered with the note it started, so a release ends that note even if the scale
+/// changed while the key was down, and two inputs holding one pitch share a single voice.
+pub struct NoteRouter {
+    /// Applies to notes pressed from now on; held and latched notes stay where they are.
+    pub lock: Option<town.play.ScaleLock> = .None
+    /// Whether Latch is on. Change through `set_latch` so turning it off releases latched notes.
+    pub latch: bool = false
+    /// What a key is tuned against when its voice starts: the Keys' tuning, its root and the chord that sounds.
+    pub tuning: town.play.KeyTuning = town.play.EQUAL_TUNING
+    /// What plays the notes now, where the caller can say; None where untracked.
+    pub instrument: Option<str> = .None
+    /// Incremented every time the set of latched notes changes.
+    pub latched_rev: u64 = 0
+    /// Per input and key: what each press still down started (None: a latch press, nothing to release).
+    presses: Map<str, Vec<Option<u32>>> = Map.new()
+    /// Sounding note to the number of holders: keys down, plus one if latched, plus started players.
+    holders: Map<u32, u32> = Map.new()
+    /// Latched notes and the gain each was played with.
+    latched_gains: Map<u32, Option<f64>> = Map.new()
+    /// Notes the app itself is playing, each by who plays it and its share of the key level.
+    started: Map<str, StartedNote> = Map.new()
+    /// The pitch of each note that is not its id: a note between two keys or a finger's own voice.
+    tuned: Map<u32, f64> = Map.new()
+    /// What the fingers do to the notes, and which key each finger's own voice was struck at.
+    fingers: town.play.FingerVoices = town.play.FingerVoices.new()
+    /// The pitch each key last started at, and the tuning and root it was tuned in.
+    sounded: Map<u32, SoundedPitch> = Map.new()
+    /// The pitch every sounding note started at, which a finger bends it from.
+    pitches: Map<u32, f64> = Map.new()
+    /// The inputs whose sustain pedal is down.
+    pedals: Set<str> = Set.new()
+    /// Notes whose keys came up under the sustain pedal, and how many presses of each it still holds.
+    sustained: Map<u32, u32> = Map.new()
+    /// The instrument the notes were on at the last change; None before one was named.
+    playing: Option<str> = .None
+    /// Set between a swap seen at a note and the hand-over the caller then asks for.
+    has_owed: bool = false
+    owed_latched: Set<u32> = Set.new()
+    owed_started: Set<str> = Set.new()
+}
+
+pub fn NoteRouter.new() -> town.play.NoteRouter {
+    town.play.NoteRouter {}
+}
+
+/// Turning the latch off lets go of everything it holds.
+pub fn NoteRouter.set_latch(mut r: town.play.NoteRouter, on: bool, mut out: Vec<town.play.Sound>) {
+    if r.latch == on { return }
+    r.latch = on
+    if !on { r.release_latched(mut out) }
+}
+
+/// True while any input's sustain pedal is down.
+pub fn NoteRouter.sustain(r: town.play.NoteRouter) -> bool {
+    !r.pedals.is_empty()
+}
+
+/// An input's sustain pedal. While one is down a key that comes up keeps its note, whichever input
+/// played it; when the last one comes up, those notes end.
+pub fn NoteRouter.pedal(mut r: town.play.NoteRouter, source: str, down: bool, mut out: Vec<town.play.Sound>) {
+    if down {
+        let _ = r.pedals.insert(source.clone())
+        return
+    }
+    r.check_swap()
+    if r.pedals.shift_remove(source) && r.pedals.is_empty() {
+        r.release_sustained(.None, mut out)
+    }
+}
+
+/// The notes the latch is holding, lowest first.
+pub fn NoteRouter.latched(r: town.play.NoteRouter) -> Vec<u32> {
+    let notes = r.latched_gains.keys()
+    // Insertion sort ascending.
+    let i: u64 = 1
+    while i < notes.len() {
+        let v = notes[i]
+        let j = i
+        while j > 0 && notes[j - 1] > v {
+            notes[j] = notes[j - 1]
+            j -= 1
+        }
+        notes[j] = v
+        i += 1
+    }
+    notes
+}
+
+/// The latched notes with the gain each was played at (None: the instrument's key level), lowest first.
+pub fn NoteRouter.latched_notes(r: town.play.NoteRouter) -> Vec<town.play.LatchedNote> {
+    let notes = r.latched()
+    let out: Vec<town.play.LatchedNote> = []
+    for note in notes {
+        let gain: Option<f64> = match r.latched_gains.get_cloned(note) {
+            .Some(g) => g
+            .None => .None
+        }
+        let hand = r.fingers.hand_of(note)
+        out.push(town.play.LatchedNote { note, gain, hand })
+    }
+    out
+}
+
+/// A key goes down. Answers the note that sounds for it, which `finger` then moves; None where the
+/// press let a latched note go. With `voice` (`FINGER_NOTE_BASE` and up) the press has a voice of its
+/// own, so a finger bends its note and no other of the same key; a latched note is its key's all the same.
+pub fn NoteRouter.press(
+    mut r: town.play.NoteRouter,
+    source: str,
+    note: u32,
+    gain: Option<f64>,
+    voice: Option<u32>,
+    share: f64,
+    mut out: Vec<town.play.Sound>,
+) -> Option<u32> {
+    r.check_swap()
+    let sounding = snap_to_scale(note.to_i32(), r.lock).to_u32()
+    let key = press_key(source, note)
+    let stack = r.presses.get_cloned(key.clone()) ?? []
+    if !r.latch {
+        let own = voice ?? sounding
+        stack.push(.Some(own))
+        let _ = r.presses.insert(key, move stack)
+        // A key struck again under the pedal sounds again, as on a piano.
+        r.release_sustained(.Some(sounding), mut out)
+        for f_voice in r.fingers.on(sounding) {
+            r.release_sustained(.Some(f_voice), mut out)
+        }
+        if voice is .Some(v) {
+            r.fingers.begin(v, sounding)
+            let p = r.pitch_of(sounding)
+            let _ = r.tuned.insert(v, p)
+        }
+        r.hold(own, gain, share, false, mut out)
+        return .Some(own)
+    }
+    // With the latch on a press toggles its note and the release does nothing.
+    // The key's own pitch comes first: a note latched before the scale moved
+    // away from it is no key's snapped note any more, and this lets it go.
+    stack.push(.None)
+    let _ = r.presses.insert(key, move stack)
+    let held = if r.latched_gains.contains(note) { note } else { sounding }
+    if r.latched_gains.contains(held) {
+        let _ = r.latched_gains.shift_remove(held)
+        if r.take_owed_latched(held) {
+            r.ended(held)
+        } else {
+            r.drop_holder(held, mut out)
+        }
+    } else {
+        let _ = r.latched_gains.insert(sounding, gain)
+        r.hold(sounding, gain, share, false, mut out)
+    }
+    r.latched_rev += 1
+    if r.latched_gains.contains(sounding) { .Some(sounding) } else { .None }
+}
+
+/// Convenience for a plain press without a per-finger voice and with share 1.0.
+pub fn NoteRouter.press_key(
+    mut r: town.play.NoteRouter,
+    source: str,
+    note: u32,
+    gain: Option<f64>,
+    mut out: Vec<town.play.Sound>,
+) -> Option<u32> {
+    r.press(source, note, gain, .None, 1.0, mut out)
+}
+
+/// Moves a note that sounds, by the name `press` answered. Nothing where it has ended.
+pub fn NoteRouter.finger(
+    mut r: town.play.NoteRouter,
+    note: u32,
+    axis: town.play.FingerAxis,
+    value: f64,
+    mut out: Vec<town.play.Sound>,
+) {
+    r.check_swap()
+    if !r.holders.contains(note) { return }
+    r.fingers.moved(note, axis, value)
+    r.lay(note, axis, value, mut out)
+}
+
+/// The key a finger's own voice was struck at; None for any other note.
+pub fn NoteRouter.key_of(r: town.play.NoteRouter, note: u32) -> Option<u32> {
+    r.fingers.key_of(note)
+}
+
+/// The pitch a sounding note started at, in MIDI semitones; None if not sounding.
+pub fn NoteRouter.pitch_started(r: town.play.NoteRouter, note: u32) -> Option<f64> {
+    r.pitches.get_cloned(note)
+}
+
+/// How the finger lies on a sounding note.
+pub fn NoteRouter.hand_of(r: town.play.NoteRouter, note: u32) -> Option<town.play.Hand> {
+    r.fingers.hand_of(note)
+}
+
+pub fn NoteRouter.release(mut r: town.play.NoteRouter, source: str, note: u32, mut out: Vec<town.play.Sound>) {
+    r.check_swap()
+    let .Some(sounding) = r.take(source, note) else { return }
+    if r.sustain() {
+        let count = r.sustained.get_cloned(sounding) ?? 0u32
+        let _ = r.sustained.insert(sounding, count + 1)
+    } else {
+        r.drop_holder(sounding, mut out)
+    }
+}
+
+/// Ends a press whose key can no longer come up (its keyboard was unplugged, or is no longer listened to):
+/// no pedal keeps it. What the pedal already held stays held.
+pub fn NoteRouter.cut(mut r: town.play.NoteRouter, source: str, note: u32, mut out: Vec<town.play.Sound>) {
+    r.check_swap()
+    if r.take(source, note) is .Some(sounding) {
+        r.drop_holder(sounding, mut out)
+    }
+}
+
+/// Ends every press currently held by `source` (bypassing any sustain pedal) and releases `source`'s pedal.
+/// Used when a MIDI port is unplugged (`MidiGone`) or an input source is shut off.
+pub fn NoteRouter.cut_source(mut r: town.play.NoteRouter, source: str, mut out: Vec<town.play.Sound>) {
+    r.check_swap()
+    let prefix = "${source}:"
+    let keys: Vec<str> = []
+    for k in r.presses.keys_view() {
+        if k.starts_with(prefix) {
+            keys.push(k.clone())
+        }
+    }
+    for k in keys {
+        if r.presses.shift_remove(k) is .Some(stack) {
+            while !stack.is_empty() {
+                let item: Option<u32> = stack.pop() ?? .None
+                if item is .Some(sounding) {
+                    r.drop_holder(sounding, mut out)
+                }
+            }
+        }
+    }
+    if r.pedals.shift_remove(source) && r.pedals.is_empty() {
+        r.release_sustained(.None, mut out)
+    }
+}
+
+/// Whether an input still has this key down: an instrument that was swapped let go of every key.
+pub fn NoteRouter.holds(r: town.play.NoteRouter, source: str, note: u32) -> bool {
+    r.presses.contains(press_key(source, note))
+}
+
+/// Releases every note currently held by the latch.
+pub fn NoteRouter.release_latched(mut r: town.play.NoteRouter, mut out: Vec<town.play.Sound>) {
+    if r.latched_gains.is_empty() { return }
+    r.check_swap()
+    let notes = r.latched_gains.keys()
+    r.latched_gains.clear()
+    for note in notes {
+        if r.take_owed_latched(note) {
+            r.ended(note)
+        } else {
+            r.drop_holder(note, mut out)
+        }
+    }
+    r.latched_rev += 1
+}
+
+/// A note the app plays itself, as written: past the scale lock and the latch, but sharing its voice
+/// with a key or a latch holding the same pitch.
+/// `pitch` None means the note's own key (`note.to_f64()`).
+/// `again`: the note ended a moment ago and is struck again at a change of chord, so it keeps the pitch
+/// it was sounding at (while the piece's tuning and root have not changed).
+pub fn NoteRouter.start(
+    mut r: town.play.NoteRouter,
+    note: u32,
+    share: f64,
+    pitch: Option<f64>,
+    by: str,
+    again: bool,
+    mut out: Vec<town.play.Sound>,
+) {
+    r.check_swap()
+    let key = started_key(by, note)
+    if r.started.contains(key.clone()) { return }
+    let _ = r.started.insert(key, StartedNote { note, share })
+    if pitch is .Some(p) {
+        if p != note.to_f64() {
+            let _ = r.tuned.insert(note, p)
+        }
+    }
+    r.hold(note, .None, share, again, mut out)
+}
+
+/// Ends a note `start` began, for the one who began it.
+pub fn NoteRouter.stop(mut r: town.play.NoteRouter, note: u32, by: str, mut out: Vec<town.play.Sound>) {
+    r.check_swap()
+    let key = started_key(by, note)
+    let had = r.started.shift_remove(key.clone()) is .Some(_)
+    if had && !r.take_owed_started(key) {
+        r.drop_holder(note, mut out)
+    }
+    for begun in r.started.values_view() {
+        if begun.note == note { return }
+    }
+    let _ = r.tuned.shift_remove(note)
+}
+
+/// The instrument under the keys was swapped and the old one let go of its notes. Keys still down
+/// are forgotten; latched notes and the app's own start again on the new instrument.
+pub fn NoteRouter.hand_over(mut r: town.play.NoteRouter, mut out: Vec<town.play.Sound>) {
+    let now = r.instrument.clone()
+    let need_forget = match (now.clone(), r.playing.clone()) {
+        (.None, _) => true
+        (.Some(cur), .Some(prev)) => cur != prev
+        (.Some(_), .None) => true
+    }
+    if need_forget {
+        r.playing = now
+        r.forget()
+    }
+    if !r.has_owed { return }
+    let owed_latched = r.owed_latched.items()
+    let owed_started = r.owed_started.items()
+    r.has_owed = false
+    r.owed_latched.clear()
+    r.owed_started.clear()
+    for note in owed_latched {
+        let .Some(gain) = r.latched_gains.get_cloned(note) else { continue }
+        r.hold(note, gain, 1.0, false, mut out)
+        if r.fingers.hand_of(note) is .Some(hand) {
+            if hand.bend is .Some(v) { r.lay(note, .Bend, v, mut out) }
+            if hand.press is .Some(v) { r.lay(note, .Press, v, mut out) }
+            if hand.slide is .Some(v) { r.lay(note, .Slide, v, mut out) }
+        }
+    }
+    for key in owed_started {
+        if r.started.get_cloned(key.clone()) is .Some(begun) {
+            r.hold(begun.note, .None, begun.share, false, mut out)
+        }
+    }
+}
+
+priv fn NoteRouter.check_swap(mut r: town.play.NoteRouter) {
+    let now = r.instrument.clone()
+    let swapped = match (r.playing.clone(), now.clone()) {
+        (.Some(prev), .Some(cur)) => prev != cur
+        _ => false
+    }
+    r.playing = now
+    if swapped { r.forget() }
+}
+
+priv fn NoteRouter.forget(mut r: town.play.NoteRouter) {
+    r.presses.clear()
+    let notes: Vec<u32> = []
+    for note in r.holders.keys_view() {
+        if !r.latched_gains.contains(note) { notes.push(note) }
+    }
+    for note in notes { r.ended(note) }
+    r.holders.clear()
+    r.sustained.clear()
+    r.owed_latched.clear()
+    r.owed_started.clear()
+    for note in r.latched_gains.keys_view() { let _ = r.owed_latched.insert(note) }
+    for key in r.started.keys_view() { let _ = r.owed_started.insert(key.clone()) }
+    r.has_owed = true
+}
+
+priv fn NoteRouter.take(mut r: town.play.NoteRouter, source: str, note: u32) -> Option<u32> {
+    let key = press_key(source, note)
+    let .Some(stack) = r.presses.get_cloned(key.clone()) else { return .None }
+    let popped: Option<u32> = stack.pop() ?? .None
+    if stack.is_empty() {
+        let _ = r.presses.shift_remove(key)
+    } else {
+        let _ = r.presses.insert(key, move stack)
+    }
+    popped
+}
+
+priv fn NoteRouter.release_sustained(mut r: town.play.NoteRouter, only: Option<u32>, mut out: Vec<town.play.Sound>) {
+    let notes: Vec<u32> = match only {
+        .Some(n) => [n]
+        .None => r.sustained.keys()
+    }
+    for note in notes {
+        let count = r.sustained.shift_remove(note) ?? 0u32
+        let i: u32 = 0
+        while i < count {
+            r.drop_holder(note, mut out)
+            i += 1
+        }
+    }
+}
+
+priv fn NoteRouter.hold(mut r: town.play.NoteRouter, note: u32, gain: Option<f64>, share: f64, again: bool, mut out: Vec<town.play.Sound>) {
+    let next = (r.holders.get_cloned(note) ?? 0u32) + 1
+    let _ = r.holders.insert(note, next)
+    if next != 1 { return }
+    let kept_pitch: Option<f64> = if again { r.kept(note) } else { .None }
+    let pitch = match r.tuned.get_cloned(note) {
+        .Some(p) => p
+        .None => match kept_pitch {
+            .Some(p) => p
+            .None => r.pitch_of(note)
+        }
+    }
+    if note < TUNED_NOTE_BASE {
+        let _ = r.sounded.insert(note, SoundedPitch { pitch, tuning: r.tuning.tuning, root: r.tuning.root })
+    }
+    let _ = r.pitches.insert(note, pitch)
+    out.push(.On { id: note, hz: hz(pitch), gain, share })
+}
+
+priv fn NoteRouter.kept(r: town.play.NoteRouter, note: u32) -> Option<f64> {
+    let .Some(last) = r.sounded.get_cloned(note) else { return .None }
+    if last.tuning == r.tuning.tuning && last.root == r.tuning.root {
+        .Some(last.pitch)
+    } else {
+        .None
+    }
+}
+
+priv fn NoteRouter.pitch_of(r: town.play.NoteRouter, note: u32) -> f64 {
+    if note >= TUNED_NOTE_BASE { note.to_f64() } else { tune_key(note.to_f64(), r.tuning) }
+}
+
+priv fn NoteRouter.drop_holder(mut r: town.play.NoteRouter, note: u32, mut out: Vec<town.play.Sound>) {
+    let current = r.holders.get_cloned(note) ?? 0u32
+    if current == 0 { return }
+    if current == 1 {
+        let _ = r.holders.shift_remove(note)
+        r.ended(note)
+        out.push(.Off { id: note })
+        return
+    }
+    let _ = r.holders.insert(note, current - 1)
+}
+
+priv fn NoteRouter.ended(mut r: town.play.NoteRouter, note: u32) {
+    let _ = r.pitches.shift_remove(note)
+    if r.fingers.end(note) {
+        let _ = r.tuned.shift_remove(note)
+    }
+}
+
+priv fn NoteRouter.lay(r: town.play.NoteRouter, note: u32, axis: town.play.FingerAxis, value: f64, mut out: Vec<town.play.Sound>) {
+    let key = r.fingers.key_of(note) ?? note
+    // A note between two keys is on no key of the tuning: it bends by what it is told.
+    let tuned = axis == .Bend && key < TUNED_NOTE_BASE
+    let sent = if tuned {
+        tuned_bend(key.to_f64(), value, r.tuning, r.pitches.get_cloned(note))
+    } else {
+        value
+    }
+    out.push(.Finger { id: note, axis, value: sent })
+}
+
+priv fn NoteRouter.take_owed_latched(mut r: town.play.NoteRouter, note: u32) -> bool {
+    if !r.has_owed { return false }
+    r.owed_latched.shift_remove(note)
+}
+
+priv fn NoteRouter.take_owed_started(mut r: town.play.NoteRouter, key: str) -> bool {
+    if !r.has_owed { return false }
+    r.owed_started.shift_remove(key)
+}

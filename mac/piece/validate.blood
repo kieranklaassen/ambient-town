@@ -1,0 +1,179 @@
+namespace town.piece
+
+priv fn claim(mut ids: Set<str>, id: str) fails { Refused } {
+    if id == "" || !ids.insert(id.clone()) { fail refused("An id is missing or used twice: $id.") }
+}
+
+priv fn device_ok(s: town.score.Score, d: town.score.Device, mut ids: Set<str>, replacing: bool) fails { Refused } {
+    claim(mut ids, d.id)?
+    if !replacing { fresh_device(s, d.id)? }
+    if d.id == "master" || d.device_id == "" || d.preset == .Some("") { fail refused("Check the device id and preset name.") }
+    params(d.params)?
+    if d.tuning is .Some(t) {
+        let tunings: Vec<str> = ["equal", "by-ear", "just", "pythagorean", "meantone", "slendro", "pelog", "rast", "bayati", "long-piano", "blue", "sevens", "neutral", "overtones", "undertones", "well", "sixth-comma", "third-comma", "five-equal", "seven-equal", "hijaz", "saba", "sikah", "shur"]
+        if !tunings.contains(t) { fail refused("Unknown tuning: $t.") }
+    }
+}
+
+priv fn strip_ok(s: town.score.Score, id: str, d: town.score.Destination, x: town.score.Strip, mut devices: Set<str>, replacing: bool) fails { Refused } {
+    destination(s, d, id)?
+    if !x.level.is_finite() || x.level < 0.0 || !x.pan.is_finite() || x.pan.abs() > 1.0 || !x.input_gain.is_finite() || x.input_gain < 0.0 {
+        fail refused("Check level, pan and input gain on $id.")
+    }
+    for insert in x.inserts { device_ok(s, insert, mut devices, replacing)? }
+    let targets: Set<str> = Set.new()
+    for send in x.sends {
+        claim(mut targets, send.target)?
+        send_level(send.level)?
+        if send.target == id || s.returns.find_index({ r => r.id == send.target }).is_none() { fail refused("A send needs another return.") }
+    }
+}
+
+priv fn tidy_track(s: town.score.Score, t: town.score.Track, mut devices: Set<str>, replacing: bool) -> town.score.Track fails { Refused } {
+    strip_ok(s, track_id(t), destination_of(t), strip_of(t), mut devices, replacing)?
+    match t {
+        .Audio { id, name, destination, strip, clips, lookahead_sec, preload_sec, stretch, loop_length_sec, extra } => {
+            for n in [lookahead_sec ?? 0.0, preload_sec ?? 0.0] {
+                if !n.is_finite() || n < 0.0 { fail refused("Lookahead and preload cannot be negative.") }
+            }
+            if loop_length_sec is .Some(n) {
+                length(n)?
+                if stretch == .Some(true) { fail refused("A stretched track cannot have its own loop.") }
+            }
+            .Audio { id: id.clone(), name: name.clone(), destination: destination.clone(), strip: strip.clone(),
+                lookahead_sec, preload_sec, loop_length_sec, extra: extra.clone(),
+                stretch: if replacing && stretch == .Some(false) { .None } else { stretch },
+                clips: clip_list(s, clips, false, replacing, false)? }
+        }
+        .Instrument { device, .. } => { device_ok(s, device, mut devices, replacing)?; t.clone() }
+        .Live { .. } => t.clone()
+    }
+}
+
+priv fn element(s: town.score.Score, x: std.json.Value, replacing: bool) -> std.json.Value fails { Refused } {
+    let m = object(x)?
+    if !(x.get_view("name") is .Some(.Str { .. })) { fail refused("A streaming track needs a name.") }
+    for k in ["lookaheadSec", "preloadSec"] {
+        if m.contains(k) && number(x, k)? < 0.0 { fail refused("$k must be zero or more.") }
+    }
+    let .Some(d) = x.get_view("destination") else { fail refused("Choose where the streaming track goes.") }
+    destination(s, read<town.score.Destination>(d)?, text(x, "id"))?
+    let .Some(list) = x.get_view("clips") else { fail refused("A streaming track needs a clip list.") }
+    let clips = clip_list(s, read<Vec<town.score.Clip>>(list)?, true, replacing, false)?
+    m.insert("clips", json(clips)?)
+    value(move m)
+}
+
+priv fn add_host(s: town.score.Score, op: town.score.Operation) -> Change fails { Refused } {
+    let devices: Set<str> = Set.new()
+    match op {
+        .AddTrack { track, index } => {
+            fresh_owner(s, track_id(track))?
+            .Track(.Add { at: index ?? s.tracks.len(), item: tidy_track(s, track, mut devices, false)? })
+        }
+        .AddElementTrack { track, index } => {
+            fresh_owner(s, text(track, "id"))?
+            .Element(.Add { at: index ?? s.element_tracks.len(), item: element(s, track, false)? })
+        }
+        .AddGroup { group: g, index } => {
+            fresh_owner(s, g.id)?
+            strip_ok(s, g.id, g.destination, g.strip, mut devices, false)?
+            .Group(.Add { at: index ?? s.groups.len(), item: g.clone() })
+        }
+        .AddReturn { to: r, index } => {
+            fresh_owner(s, r.id)?
+            strip_ok(s, r.id, r.destination, r.strip, mut devices, false)?
+            device_ok(s, r.device, mut devices, false)?
+            .Return(.Add { at: index ?? s.returns.len(), item: r.clone() })
+        }
+        _ => fail refused("Expected a new strip or streaming track.")
+    }
+}
+
+priv fn unit_interval(x: std.json.Value, k: str) fails { Refused } {
+    let n = number(x, k)?
+    if n < 0.0 || n > 1.0 { fail refused("$k must be between zero and one.") }
+}
+
+priv fn modulator_ok(x: std.json.Value) fails { Refused } {
+    let kind = text(x, "kind")
+    if kind == "lfo" || kind == "random" {
+        if number(x, "rateHz")? < 0.0 { fail refused("A rate cannot be negative.") }
+    }
+    match kind {
+        "macro" => unit_interval(x, "value")?
+        "lfo" | "external-phase" => {
+            let _ = number(x, if kind == "lfo" { "phase" } else { "phaseOffset" })?
+            unit_interval(x, "depth")?
+            match text(x, "shape") { "sine" | "square" | "triangle" | "saw" => {}, _ => fail refused("Unknown wave shape.") }
+        }
+        "random" => {
+            let _ = number(x, "seed")?
+            if !(x.get_view("smooth") is .Some(.Bool { .. })) { fail refused("Smoothing must be on or off.") }
+        }
+        _ => fail refused("Unknown modulator kind.")
+    }
+}
+
+/// A replacement is checked as a whole. A strip added on its own is checked against the existing piece instead.
+priv fn replacement(s: town.score.Score) -> town.score.Score fails { Refused } {
+    if s.format != 3 || s.id == "" { fail refused("Expected a format 3 piece with an id.") }
+    let out = s.clone()
+    if s.transport.brace.length_sec is .Some(n) { length(n)? }
+    grid(s.transport.quantize)?
+    out.transport.seed = seed_value(s.transport.seed ?? 0.0)?
+    check_tempo(s.tempo)?
+    out.meta = meta(s.meta, false)?
+    if !s.master.level.is_finite() || s.master.level < 0.0 { fail refused("Invalid master level.") }
+    let devices: Set<str> = Set.new()
+    for d in s.master.inserts { device_ok(s, d, mut devices, true)? }
+    let source_ids: Set<str> = Set.new()
+    for i in 0..s.sources.len() {
+        claim(mut source_ids, s.sources[i].id)?
+        out.sources[i] = source(s.sources[i].clone(), false)?
+    }
+    let ids: Set<str> = Set.new()
+    let _ = ids.insert("master")
+    for g in s.groups {
+        claim(mut ids, g.id)?
+        strip_ok(s, g.id, g.destination, g.strip, mut devices, true)?
+    }
+    for r in s.returns {
+        claim(mut ids, r.id)?
+        strip_ok(s, r.id, r.destination, r.strip, mut devices, true)?
+        device_ok(s, r.device, mut devices, true)?
+    }
+    for i in 0..s.tracks.len() {
+        claim(mut ids, track_id(s.tracks[i]))?
+        out.tracks[i] = tidy_track(s, s.tracks[i], mut devices, true)?
+    }
+    for i in 0..s.element_tracks.len() {
+        claim(mut ids, text(s.element_tracks[i], "id"))?
+        out.element_tracks[i] = element(s, s.element_tracks[i], true)?
+    }
+    let lanes: Set<str> = Set.new()
+    let targets: Set<str> = Set.new()
+    for i in 0..s.lanes.len() {
+        claim(mut lanes, s.lanes[i].id)?
+        claim(mut targets, target_key(s.lanes[i].target))?
+        target_exists(s, s.lanes[i].target)?
+        finite(s.lanes[i].default_value ?? 0.0)?
+        out.lanes[i].breakpoints = points(s.lanes[i].breakpoints.clone(), true)?
+    }
+    let mods: Set<str> = Set.new()
+    for m in s.modulators { claim(mut mods, text(m, "id"))?; modulator_ok(m)? }
+    let routes: Set<str> = Set.new()
+    for r in s.routes {
+        claim(mut routes, r.id)?
+        target_exists(s, r.target)?
+        if !mods.contains(r.source) || !r.depth.is_finite() || r.depth.abs() > 1.0 || (r.polarity != "bipolar" && r.polarity != "unipolar") { fail refused("Check the modulation source, depth and polarity.") }
+    }
+    let scenes: Set<str> = Set.new()
+    for r in s.scenes { claim(mut scenes, r.id)? }
+    let slots: Set<str> = Set.new()
+    for i in 0..s.slots.len() {
+        claim(mut slots, text(s.slots[i], "id"))?
+        out.slots[i] = slot(s, s.slots[i], true)?
+    }
+    out
+}

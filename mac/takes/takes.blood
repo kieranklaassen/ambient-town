@@ -11,18 +11,236 @@ pub enum Msg {
     Do(town.desk.Errand)
     /// A block of what `Ask.Listen` named.
     Heard(town.desk.Heard)
+    Poll
 }
 
-pub struct State { pub ready: bool = false }
+pub struct Ghost {
+    pub from: str, pub first: u64, pub start_sec: f64, pub duration_sec: f64, pub newest: bool
+    open: bool, low: Vec<f32> = [], high: Vec<f32> = []
+    reserve: Option<f64> = .None, turn: u64 = 0
+}
+
+pub struct State {
+    pub recording: bool = false
+    finishing: bool = false
+    shown: town.desk.Takes = town.desk.Takes {}
+    pub source: str = "played"
+    pub ghosts: Vec<Ghost> = []
+    pub keeping: Option<u64> = .None
+    pub layer_fade_db: f64 = 0.0
+    input: InputChoice = InputChoice {}
+    changing: Option<(u64, u64)> = .None
+    number: Option<u64> = .None
+    listening: Vec<town.desk.From> = []
+    arming: Option<u64> = .None
+    opening: Option<u64> = .None
+    off_polls: u64 = 0
+    playing: Option<u64> = .None
+    press: u64 = 0
+    reports: Vec<u64> = []
+    polling: bool = false
+    sent: u64 = 0
+    queue: Vec<Batch> = []
+    pending: Option<Pending> = .None
+    previous: Option<u64> = .None
+    earlier: Vec<u64> = []
+    high: u64 = 0
+}
 
 /// Draws the tab `Mic` and the sheets `Record` and `Wave`. It draws nothing until this part is built.
 pub fn draw(_s: town.takes.State, _desk: town.desk.Town, mut _v: ui.View<town.takes.Msg>) {}
 
-pub fn on(mut s: town.takes.State, _desk: town.desk.Town, move msg: town.takes.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.takes.Msg>) needs { std.sys.Fs, std.sys.Env } {
+fn channels(source: str, input: bool, tap: town.desk.From) -> Vec<town.desk.From> {
+    let taps: Vec<town.desk.From> = []
+    if source == "played" || source == "keys" { taps.push(.Keys) }
+    if source == "strokes" { taps.push(.Painted) }
+    if source == "mix" { taps.push(.Master) }
+    if input && (source == "input" || source == "played") { taps.push(tap.clone()) }
+    taps
+}
+
+fn refuse(mut out: town.desk.Asks, id: u64, why: str) {
+    let _ = out.ask(.Reply { to: id, outcome: .Refused { why: why.clone() } })
+}
+
+priv fn arm(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    let .Some(id) = s.arming else { return }
+    if s.playing.is_some() { return }
+    match desk.inputs[0] {
+        .Off => {
+            if s.off_polls < 8 { return }
+            refuse(mut out, id, "The input did not open. Choose one on the Mic tab and try again.")
+            s.arming = .None
+        }
+        .Opening => s.off_polls = 0
+        .Refused { why } => { refuse(mut out, id, why); s.arming = .None; s.opening = .None }
+        .On { .. } => {
+            s.opening = .None
+            s.off_polls = 0
+            if desk.playing is .Stopped { s.playing = .Some(out.ask(.Play)); return }
+            s.press = id
+            s.recording = true
+            s.arming = .None
+            recording_reply(s, desk, id, mut out)
+        }
+    }
+}
+
+priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action needs { std.sys.Env, std.sys.Fs } {
+    let id = e.id
+    let from = member(e.with, "from").as_str() ?? ""
+    match e.tool {
+        "get_live_input" => describe_input(s, desk, id, mut out)
+        "set_input_source" => return choose_input(mut s, desk, e, mut out)
+        "merge_strokes" => merge(s, desk, e, mut out)
+        "save_take" | "delete_take" => take_file(desk, e, mut out)
+        "set_recording" => {
+            let .Some(start) = member(e.with, "recording").as_bool() else {
+                refuse(mut out, id, "Say whether to start or stop recording."); return .Sync
+            }
+            if !start || s.recording {
+                if !start {
+                    if s.arming is .Some(old) { refuse(mut out, old, "Recording was cancelled before it started.") }
+                    s.arming = .None
+                    s.opening = .None
+                    s.playing = .None
+                    s.recording = false
+                }
+                recording_reply(s, desk, id, mut out)
+            } else if s.finishing { refuse(mut out, id, "The last take is still finishing. Ask again in a moment.") }
+            else if s.arming.is_some() { refuse(mut out, id, "Recording is already being started. Ask again in a moment.") }
+            else {
+                s.arming = .Some(id)
+                s.off_polls = 0
+                if desk.inputs[0] is .Off {
+                    s.opening = .Some(out.ask(open_input(s.input)))
+                }
+            }
+        }
+        "set_keep_source" => {
+            if e.with.get_view("from").is_some() && !valid_source(from) {
+                refuse(mut out, id, "Choose played, keys, input, strokes or mix."); return .Sync
+            }
+            if from != "" && from != s.source { s.source = from.clone(); remember(s) }
+            s.reports.push(id)
+            return .Report(id)
+        }
+        "keep_played" => {
+            let value = member(e.with, "at")
+            let at = value.as_f64()
+            if s.keeping.is_some() { refuse(mut out, id, "A section is already being kept.") }
+            else if !value.is_null() && (at ?? -1.0) < 0.0 { refuse(mut out, id, "Give a time in seconds from zero onwards.") }
+            else if from != "" && from != "keys" && from != "input" { refuse(mut out, id, "Choose keys or input for a section.") }
+            else if s.source == "input" && !(desk.inputs[0] is .On { .. }) { refuse(mut out, id, "The live input is off, so there is nothing of it to keep.") }
+            else { s.keeping = .Some(id); return .Press { id, at, from } }
+        }
+        _ => refuse(mut out, id, "The new app cannot do this yet.")
+    }
+    .Sync
+}
+
+priv fn bounds(score: town.score.Score, bpm: f64) -> Brace {
+    let length = score.transport.brace.length_sec ?? 32.0
+    let full = Brace { end: length, looping: score.transport.brace.enabled }
+    if !full.looping { return full }
+    let .Some(meta) = score.meta else { return full }
+    let brace = member(meta, "brace")
+    let .Some(a) = member(brace, "from").as_f64() else { return full }
+    let .Some(b) = member(brace, "to").as_f64() else { return full }
+    let start = std.f64.max(0.0, std.f64.min(a, b) * 60.0 / bpm)
+    if start >= length - 0.000001 { return full }
+    let end = std.f64.min(length, std.f64.max(start + 0.25, std.f64.max(a, b) * 60.0 / bpm))
+    Brace { start: std.f64.max(0.0, std.f64.min(start, end - 0.25)), end }
+}
+
+pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Env, std.sys.Fs } {
+    let changed = s.number != .Some(desk.piece.number)
+    if changed {
+        let why = "Another piece was opened before this could finish."
+        if s.arming is .Some(id) { refuse(mut out, id, why) }
+        if s.keeping is .Some(id) { refuse(mut out, id, why) }
+        for id in s.reports { refuse(mut out, id, why) }
+        s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone(), changing: s.changing }
+    }
+    let before = s.recording
+    if s.recording && desk.playing is .Stopped { s.recording = false }
+    if s.recording {
+        let lost: Option<str> = match desk.inputs[0] {
+            .Off => .Some("The live input closed.")
+            .Refused { why } => .Some(why.clone())
+            _ => .None
+        }
+        if lost is .Some(reason) {
+            s.recording = false
+            let _ = out.ask(.Say { title: "Recording was cut short", text: reason })
+        }
+    }
+    let action: Action = .Sync
     match move msg {
-        .Begin => s.ready = true
-        .Answer(_) => {}
-        .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
-        .Heard(_) => {}
+        .Begin => restore(mut s)
+        .Poll => {
+            s.polling = false
+            // Input can answer before Look reports the device. Only count
+            // turns spent Off, never time spent waiting for permission.
+            if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
+        }
+        .Answer(a) => {
+            if s.changing is .Some((request, id)) && request == a.id {
+                s.changing = .None
+                if a.outcome is .Refused { why } { refuse(mut out, id, why) }
+                else { describe_input(s, desk, id, mut out) }
+            } else if s.opening == .Some(a.id) || s.playing == .Some(a.id) {
+                let stopped = s.playing == .Some(a.id) && desk.playing is .Stopped
+                s.opening = .None
+                s.playing = .None
+                if a.outcome is .Refused { why } && s.arming is .Some(id) {
+                    refuse(mut out, id, why)
+                    s.arming = .None
+                } else if stopped && s.arming is .Some(id) {
+                    refuse(mut out, id, "Recording could not start: the loop is not running.")
+                    s.arming = .None
+                }
+            } else { answered(mut s, a, mut out) }
+        }
+        .Do(e) => action = errand(mut s, desk, e, mut out)
+        .Heard(b) => action = .Audio(move b)
+    }
+    arm(mut s, desk, mut out)
+    if before && !s.recording { s.finishing = true }
+    let input = desk.inputs[0] is .On { .. }
+    let tap: town.desk.From = if s.input.record_wet { .Input } else { .DryInput }
+    let taps = channels(s.source, input, tap)
+    if s.recording && !taps.contains(tap) { taps.push(tap.clone()) }
+    let listen = taps != s.listening
+    if listen {
+        s.listening = taps.clone()
+        let _ = out.ask(.Listen { from: move taps })
+    }
+    if changed || listen || before != s.recording || !(action is .Sync) {
+        let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
+        let job = Job {
+            number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
+            source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action
+        }
+        if bench.jobs.try_send(move job) is .Ok(_) { s.sent += 1 }
+    }
+    let redraw = changed || before != s.recording || listen
+    while bench.results.try_recv() is .Ok(update) {
+        s.sent -= 1
+        if update.number != desk.piece.number { continue }
+        if update.finished { s.finishing = false }
+        if update.ghosts is .Some(drawn) { s.ghosts = move drawn; redraw = true }
+        if update.report is .Some(id) {
+            let _ = s.reports.try_remove(0)
+            keep_reply(s, id, .None, mut out)
+        }
+        if update.fault is .Some((id, why)) { fault(mut s, id, why, mut out) }
+        s.queue.append_move(move update.batches)
+    }
+    advance(mut s, desk, mut out)
+    publish(mut s, desk, redraw, mut out)
+    if !s.polling && (s.sent > 0 || s.arming.is_some() || s.recording || s.listening.is_empty()) {
+        cmds.after(std.time.millis(if s.sent > 0 { 8 } else { 33 }), .Poll)
+        s.polling = true
     }
 }

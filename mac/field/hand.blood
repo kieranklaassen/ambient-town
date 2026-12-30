@@ -1,0 +1,275 @@
+namespace town.field
+
+@derive(Copy, Eq)
+enum Grip { Brush, Body, Left, Right }
+
+/// Keep the press, not the last preview: every move is measured from the same score.
+struct Drag {
+    grip: Grip, track: str, clips: Vec<town.score.Clip>
+    sec: f64, y: f32, source: f64, limit: f64
+    mods: ui.Mods, last_x: f32, last_y: f32
+    prepare: Vec<town.score.Operation> = []
+    moving: bool = false
+}
+
+fn beat(score: town.score.Score) -> f64 {
+    if score.tempo.len() > 0 && score.tempo[0].bpm > 0.0 { 60.0 / score.tempo[0].bpm } else { 0.5 }
+}
+
+fn scroll_at(s: State, desk: town.desk.Town, width: f32) -> f32 {
+    let left = s.scroll
+    if s.follow && !s.held && s.drag is .None {
+        let length = (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32()
+        let head = desk.at.to_f32() * width * s.zoom / length
+        if desk.playing is .Playing || s.playing || (s.at != desk.at && (head < left || head >= left + width)) {
+            left = std.f32.round(head) - std.f32.floor(width / 2.0)
+        }
+    }
+    std.num.clamp(left, 0.0, width * (s.zoom - 1.0))
+}
+
+fn toggle_follow(mut s: State) {
+    s.follow = s.held || !s.follow
+    s.held = false
+}
+
+fn step_zoom(mut s: State, desk: town.desk.Town, by: f32) {
+    let next = 1.0f32
+    if by > 1.0 { while next <= s.zoom { next *= 2.0 } }
+    else if by > 0.0 { while next * 2.0 < s.zoom { next *= 2.0 } }
+    zoom_at_head(mut s, desk, next)
+}
+
+fn zoom_at_head(mut s: State, desk: town.desk.Town, requested: f32) {
+    let w = std.num.max(0.0f32, (s.area ?? ui.Rect.new(0.0, 0.0, 40.0, 0.0)).w - 40.0)
+    let length = (desk.piece.session.score.transport.brace.length_sec ?? 32.0).to_f32()
+    s.scroll = scroll_at(s, desk, w)
+    let x = desk.at.to_f32() * w * s.zoom / length - s.scroll
+    zoom(mut s, desk, requested, if x >= 0.0 && x <= w { x } else { w / 2.0 }, w)
+}
+
+fn zoom(mut s: State, desk: town.desk.Town, requested: f32, x: f32, width: f32) {
+    let score = desk.piece.session.score
+    let bars = (score.transport.brace.length_sec ?? 32.0) / beat(score) / meter(score).bar
+    let next = if requested < 1.02 { 1.0f32 } else { std.f32.round(1000.0 * std.num.min(requested, std.num.max(16.0f32, bars.to_f32()))) / 1000.0 }
+    s.scroll = std.num.clamp((x + s.scroll) * next / s.zoom - x, 0.0, width * (next - 1.0))
+    s.zoom = next
+}
+
+fn selected(hand: town.desk.Hand, id: str) -> bool {
+    if hand is .Clips { ids, .. } { for item in ids { if item == id { return true } } }
+    false
+}
+
+fn pick(hand: town.desk.Hand, track: str, id: str, add: bool, toggle: bool) -> town.desk.Hand {
+    let next: Vec<str> = []
+    let held = false
+    if add && hand is .Clips { track: old, ids } {
+        if old == track {
+            for item in ids {
+                if item == id { held = true } else { next.push(item.clone()) }
+            }
+        }
+    }
+    if !held || !toggle { next.push(id.clone()) }
+    if next.len() == 0 { .Nothing } else { .Clips { track: track.clone(), ids: move next } }
+}
+
+fn cancel(mut s: State, mut out: town.desk.Asks) {
+    if s.drag is .Some(_) { let _ = out.ask(.Cancel); s.drag = .None }
+}
+
+fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.InputEvent, mut out: town.desk.Asks) -> Option<Drag> {
+    let score = desk.piece.session.score
+    let sec = p.sec(x).to_f64()
+    let length = score.transport.brace.length_sec ?? 32.0
+    if s.painting {
+        let .Some(sound) = desk.brush else {
+            s.held = false
+            let _ = out.ask(.Take(.Nothing))
+            let _ = out.ask(.Seek { sec })
+            return .None
+        }
+        let z = 1.0f64
+        for track in score.tracks {
+            if track is .Audio { id, clips, .. } {
+                if brush_id(id) is .None { continue }
+                for clip in clips { z = std.num.max(z, (paint(clip, "z") ?? 0.0) + 1.0) }
+            }
+        }
+        let row = std.num.min(22u64, p.row_at(y)).to_f64()
+        let clip = fresh("region-${e.time_ns}-${out.next}", sound.id, row, z)
+        let source = sound.duration_sec ?? 0.0
+        let track = "brush-${sound.id}"
+        let setup = prepare(score, sound, track)
+        return .Some(Drag { grip: .Brush, track, clips: [clip], sec, y, source, limit: length, prepare: move setup, mods: e.mods, last_x: x, last_y: y })
+    }
+    let i = score.tracks.len()
+    while i > 0 {
+        i -= 1
+        let .Audio { id, clips, .. } = score.tracks[i] else { continue }
+        let .Some(key) = brush_id(id) else { continue }
+        let j = clips.len()
+        while j > 0 {
+            j -= 1
+            let clip = clips[j]
+            let r = bounds(p, clip)
+            if x < r.x || x >= r.right() || y < r.y || y >= r.y + r.h { continue }
+            if e.mods.shift {
+                let _ = out.ask(.Take(pick(desk.hand, id, clip.id, true, true)))
+                return .None
+            }
+            let grip = grip_at(r, x)
+            if grip == .Body && e.mods.opt {
+                let _ = out.ask(.Say { title: "Drag a copy", text: "Copying a stroke is not built yet. Command-drag moves it off the grid." })
+                return .None
+            }
+            let group: Vec<town.score.Clip> = [clip.clone()]
+            if !selected(desk.hand, clip.id) {
+                let _ = out.ask(.Take(pick(desk.hand, id, clip.id, false, false)))
+            } else if grip == .Body {
+                for other in clips {
+                    if other.id != clip.id && selected(desk.hand, other.id) { group.push(other.clone()) }
+                }
+            }
+            let source = seconds_of(score, "$key")
+            return .Some(Drag { grip, track: id.clone(), clips: move group, sec, y, source, limit: length, mods: e.mods, last_x: x, last_y: y })
+        }
+    }
+    s.held = false
+    let _ = out.ask(.Take(.Nothing))
+    let _ = out.ask(.Seek { sec: std.num.clamp(sec, 0.0, length) })
+    .None
+}
+
+fn span(anchor: f64, at: f64, g: Snap, length: f64) -> (f64, f64) {
+    let last = length - (if g.step > 0.0 { 0.000001 } else { 0.05 })
+    let (a, next) = g.around(std.num.clamp(anchor, 0.0, last))
+    let (before, after) = g.around(at)
+    if at < a {
+        let start = std.num.max(0.0f64, before)
+        return (start, std.num.min(length, next) - start)
+    }
+    let end = if at - before < 1e-9 { before } else { after }
+    (a, std.num.min(length, std.num.max(next, end)) - a)
+}
+
+fn pulled(d: Drag, p: Pane, x: f32, y: f32, step: f64, desk: town.desk.Town, done: bool) -> Option<town.score.Edit> {
+    let at = p.sec(x).to_f64()
+    let c = d.clips[0]
+    let score = desk.piece.session.score
+    let g = snap_grid(meter(score), step, beat(score))
+    if d.grip == .Brush {
+        let click = !d.moving && (at - d.sec).abs() * p.second.to_f64() <= 3.0
+        if click && !done { return .None }
+        let (start, duration) = span(d.sec, if click { d.sec } else { at }, g, d.limit)
+        let size = if click && d.source > 0.0 { std.num.min(d.source, d.limit - start) } else { duration }
+        return .Some(paint_stroke(desk, d, start, size))
+    }
+    let dy = std.f32.floor((y - d.y) / p.row + 0.5).to_f64()
+    if at == d.sec && (dy == 0.0 || d.grip != .Body) { return .None }
+    let edge = c.start_sec + (if d.grip == .Right { c.duration_sec } else { 0.0 })
+    let delta = at - d.sec
+    let by = g.nearest(edge + delta) - edge
+    if d.grip == .Body {
+        for clip in d.clips {
+            let row = paint(clip, "row") ?? 0.0
+            by = std.num.clamp(by, -clip.start_sec, d.limit - clip.start_sec - clip.duration_sec)
+            dy = std.num.clamp(dy, -row, 24.0 - row - (paint(clip, "rows") ?? 2.0))
+        }
+        if by == 0.0 && dy == 0.0 { return .None }
+        return .Some(move_strokes(d.track, d.clips, by, dy, depth_of(desk)))
+    }
+    if d.grip == .Left {
+        by = std.num.clamp(by, -std.num.min(c.offset_sec, c.start_sec), c.duration_sec - 0.05)
+    } else { by = std.num.clamp(by, 0.05 - c.duration_sec, d.limit - edge) }
+    if by == 0.0 { return .None }
+    .Some(trim_stroke(d.track, c, by, d.grip == .Left, d.source))
+}
+
+fn grip_at(r: ui.Rect, x: f32) -> Grip {
+    let edge = std.num.min(10.0f32, r.w / 3.0)
+    if x - r.x <= edge { .Left } else if r.right() - x <= edge { .Right } else { .Body }
+}
+
+fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk.Asks) {
+    if e.kind is .Mods && s.drag is .None { return }
+    if e.kind is .Leave { s.cursor = .Default; s.ghost = .None; return }
+    if e.kind is .Cancel { cancel(mut s, mut out); return }
+    let top = town.pro.Look.own().bar
+    let x = e.x - 40.0
+    let y = e.y - top - 40.0
+    let w = e.rect.w - 40.0
+    if w <= 0.0 { return }
+    let score = desk.piece.session.score
+    s.scroll = scroll_at(s, desk, w)
+    let p = pane(w, e.rect.h - top - 40.0, (score.transport.brace.length_sec ?? 32.0).to_f32(), s.zoom, s.scroll)
+    if e.kind is .Wheel { dx, dy, .. } {
+        if e.mods.ctrl || e.mods.cmd {
+            let next = s.zoom * std.f32.exp(-dy * 0.005)
+            zoom(mut s, desk, next, x, w)
+        } else {
+            let next = std.num.clamp(s.scroll + (if dx != 0.0 { dx } else { dy }), 0.0, w * (s.zoom - 1.0))
+            if next != s.scroll { s.held = s.follow; s.scroll = next }
+        }
+        return
+    }
+    if e.kind is .Down { .. } {
+        if e.y < top || s.more {
+            let (title, dx) = tool_at(e.rect.w, s.more, meter(score).bpm, e.x, e.y)
+            match title {
+                "Select" => { s.painting = false; s.more = false }
+                "Paint" => { s.painting = true; s.more = false }
+                "More" => s.more = !s.more
+                "Follow" => toggle_follow(mut s)
+                "Zoom" => step_zoom(mut s, desk, if dx < 21.0 { 0.5 } else if dx >= 57.0 { 2.0 } else { 0.0 })
+                "" => s.more = false
+                _ => {}
+            }
+            return
+        }
+        if x >= 0.0 && y >= -20.0 && y < 0.0 {
+            if marker_at(p, score, x) is .Some(m) { s.held = false; let _ = out.ask(.Seek { sec: m.sec }) }
+        }
+        if x >= 0.0 && y >= 0.0 && y < p.y(24.0) {
+            if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
+            s.drag = press(mut s, desk, p, x, y, e, mut out)
+        }
+        return
+    }
+    let .Some(d) = s.drag.take() else {
+        s.cursor = .Default
+        if y >= -20.0 && y < 0.0 && marker_at(p, score, x) is .Some(_) { s.cursor = .Pointer }
+        if !s.painting && x >= 0.0 && y >= 0.0 {
+            for track in score.tracks {
+                let .Audio { id, clips, .. } = track else { continue }
+                if brush_id(id) is .None { continue }
+                for clip in clips {
+                    let r = bounds(p, clip)
+                    if r.contains(x, y) { s.cursor = if grip_at(r, x) == .Body { .Pointer } else { .ResizeEW } }
+                }
+            }
+        }
+        s.ghost = .None
+        if x >= 0.0 && y >= 0.0 && ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) {
+            s.ghost = .Some(i); s.cursor = .Pointer
+        }
+        let (title, text) = info(s, desk, e.x, e.y, e.rect.w, e.rect.h)
+        if desk.info is .Some((a, b)) { if a == title && b == text { return } }
+        let _ = out.ask(.Say { title, text })
+        return
+    }
+    let done = e.kind is .Up { .. }
+    // Blood's Mac host sends modifiers on the press and on changes, not on moves or release.
+    if e.kind is .Mods { d.mods = e.mods }
+    else { d.last_x = x; d.last_y = y }
+    let free = if d.grip == .Body { d.mods.cmd } else { d.mods.opt }
+    let step = if free { 0.0f64 } else { beat(score) }
+    let edit = pulled(d, p, d.last_x, d.last_y, step, desk, done)
+    if edit is .Some(change) {
+        if desk.playing is .Playing { s.held = s.follow }
+        if done { s.pending = .Some(out.ask(.Edit(change))) }
+        else { let _ = out.ask(.Moving(change)); d.moving = true }
+    } else if d.moving { let _ = out.ask(.Cancel); d.moving = false }
+    if !done { s.drag = .Some(move d) }
+}

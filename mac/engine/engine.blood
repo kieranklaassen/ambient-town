@@ -10,7 +10,7 @@ pub struct Engine {
 
 /// A desk without speakers, for an export or a test.
 pub fn Engine.offline(sounds: str, catalog: town.sound.Catalog) -> Engine needs { town.sound.Library } {
-    Engine { clock: town.sound.Library.zeroed(5, 8), folder: sounds.clone(), catalog: catalog.clone(), sources: Map.new(), graph: Heap.new(), retired: [] }
+    Engine { clock: town.sound.Library.zeroed(8, 8), folder: sounds.clone(), catalog: catalog.clone(), sources: Map.new(), graph: Heap.new(), retired: [] }
 }
 
 /// Opens the way to the speakers. `sounds` is the folder with the compiled sounds.
@@ -21,13 +21,21 @@ pub fn Engine.new(sounds: str) -> town.engine.Engine needs { town.sound.Library,
     move e
 }
 
-/// The callback acknowledges a graph only after its first block. By then it cannot still be in an older one.
+/// After five milliseconds even the last release from before SAFE has finished.
 pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: town.sound.Catalog) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
-    if heard(e.clock, SEEN) == e.graph.root {
-        for old in e.retired { old.release() }
-        e.retired.clear()
+    let safe = heard(e.clock, SAFE)
+    if safe != 0 {
+        let waiting = std.mem.replace(mut e.retired, [])
+        let keep = false
+        for old in move waiting {
+            if old.root == safe { keep = true }
+            if keep { e.retired.push(move old) } else { old.release() }
+        }
     }
     for source in score.sources { let _ = e.slot(source.id) }
+    for track in score.tracks {
+        if track is .Audio { clips, .. } { for c in clips { let _ = e.slot(c.source_id) } }
+    }
     e.catalog = catalog.clone()
     let next = build(score, [], e.folder, e.catalog, e.sources, mut e.graph)
     tell(e.clock, NEXT, next.root)
@@ -36,7 +44,7 @@ pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: 
 
 priv fn Engine.slot(mut e: Engine, source: str) -> u64 needs { town.sound.Library } {
     if e.sources.get_cloned(source) is .Some(slot) { return slot }
-    let slot = town.sound.Library.zeroed(1, 8)
+    let slot = town.sound.Library.zeroed(2, 8)
     e.sources.insert(source.clone(), slot)
     slot
 }
@@ -45,22 +53,28 @@ priv fn Engine.slot(mut e: Engine, source: str) -> u64 needs { town.sound.Librar
 pub fn Engine.give(mut e: town.engine.Engine, source: str, move frames: town.sound.Frames) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let slot = e.slot(source)
     let n = frames.left.len()
-    let data = town.sound.Library.zeroed(n + 2, 8)
+    let data = town.sound.Library.zeroed(n + 4, 8) + 16
+    put(data - 8, 0, 1)
     put(data, 0, n)
     put(data, 1, std.f64.to_bits(frames.rate / RATE))
+    let prior = word(slot, 0)
+    let size = if prior == 0 { 0 } else { word(prior, 0) }
+    let extends = size > 0 && size <= n && word(prior, 1) == word(data, 1)
     for i in 0..n {
         write(data + 16, i, frames.left[i])
         write(data + 16, n + i, if i < frames.right.len() { frames.right[i] } else { frames.left[i] })
+        if extends && i < size && (read(prior + 16, i) != frames.left[i] || read(prior + 16, size + i) != read(data + 16, n + i)) { extends = false }
     }
-    let prior = word(slot, 0)
+    if !extends { put(slot, 1, word(slot, 1) + 1) }
+    put(data - 16, 0, word(slot, 1))
     tell(slot, 0, data)
-    if prior != 0 { e.graph.pages.push(prior) }
+    if prior != 0 { e.graph.retired_audio.push(prior) }
 }
 pub fn Engine.forget(mut e: town.engine.Engine, source: str) needs { std.Unsafe } {
     if e.sources.get_cloned(source) is .Some(slot) {
         let data = word(slot, 0)
         tell(slot, 0, 0)
-        if data != 0 { e.graph.pages.push(data) }
+        if data != 0 { e.graph.retired_audio.push(data) }
     }
 }
 
@@ -81,9 +95,15 @@ pub fn Engine.at(e: town.engine.Engine) -> f64 needs { std.Unsafe } {
 }
 pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe } {}
 
-pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {}
-pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32) needs { std.Unsafe } {}
-pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {}
+pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {
+    let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Down, _note.id, _note.hz, _note.force) }
+}
+pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, _press: f32, _slide: f32) needs { std.Unsafe } {
+    let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Bend, _id, _hz, _press) }
+}
+pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {
+    let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Up, _id, 0.0, 0.0) }
+}
 
 /// Lays a performance over the piece.
 pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs { std.Unsafe } {}
@@ -120,32 +140,18 @@ pub fn Engine.plug(mut _e: town.engine.Engine, _device: str, _link: Option<u64>)
 
 /// Plays a stretch faster than it sounds: these strokes alone, or everything when none is named. `links` are copies of the plug-ins made for this bounce, by device.
 pub fn Engine.bounce(e: town.engine.Engine, score: town.score.Score, clips: [str], from: f64, to: f64, _pass: town.desk.Pass, _links: Map<str, u64>) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
-    let prior = Heap.new()
-    let g = build(score, clips, e.folder, e.catalog, e.sources, mut prior)
-    let out = nothing()
-    let at = frame(from)
-    let count = frame(to) - std.num.min(at, frame(to))
-    let l = g.space(BLOCK, 8)
-    let r = l + BLOCK * 4
-    let done: u64 = 0
-    while done < count + g.delay {
-        let n = std.num.min(BLOCK, count + g.delay - done)
-        at = mix(g.root, at, l, r, n, true, false)
-        for i in 0..n {
-            if done + i >= g.delay { out.left.push(read(l, i)); out.right.push(read(r, i)) }
-        }
-        done += n
-    }
-    g.release()
+    let job = e.job(score, clips, from, to, _pass, _links)
+    let out = job.run()
+    job.finish()
     move out
 }
 
-priv fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
+fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], right: [] } }
 
 /// Only for a desk made with `offline`, never while the Mac owns the callback.
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.speakers { return }
-    for slot in e.sources.values_view() { town.sound.Library.free(word(slot, 0)); town.sound.Library.free(slot) }
+    for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }
     for old in e.retired { old.release() }
     e.graph.release()
     town.sound.Library.free(e.clock)

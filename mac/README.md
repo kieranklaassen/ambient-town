@@ -12,11 +12,14 @@ It takes a Mac with macOS 15 or later and Blood 0.0.22 (`workspace.blood` pins i
 cd mac
 blood check --all-errors    # types, on Linux too
 blood test                  # every test, on Linux too
-blood build town.main --release -o build/town
+blood build town.main --release --lto thin -o build/town
 TOWN_PIECE=../standalone/public/town.ambient TOWN_SOUNDS=/path/to/sounds build/town
 ```
 
-`TOWN_SOUNDS` is a folder with one library for each sound. They are compiled
+Start it in `mac`, or name the folder of `pro/fonts` in `TOWN_FONTS`.
+The recipes of the factory sounds are in `library/bank.zip`, or in the file
+`TOWN_BANK` names.
+`TOWN_SOUNDS` is a folder with `catalog.json` and one library for each sound. They are compiled
 from KKF files and are not in this repository, which is public while the KKF
 instruments and effects are not.
 
@@ -41,6 +44,7 @@ Each folder is a member of the workspace, with a namespace of its own.
 | `plugins` | Other makers' plug-ins. |
 | `takes` | Recording, takes, made instruments and work on a wave. |
 | `play` | Keys, chords, note makers, tunings, performing and mapping. |
+| `net` | HTTPS requests through the Mac's own network code, never holding the window up. |
 | `cloud` | The account, stations, sharing and publishing. |
 | `agent` | The agent's tools and the talk with it. |
 | `app` | The window. It is the only place where an `Ask` is carried out. |
@@ -58,8 +62,8 @@ Slow work leaves the window's thread. A part that has some gives a `Bench` with
 two channels, jobs and results, and a function `work(bench)` that takes jobs
 until the channel closes. `main` forks one for each such part, closes it at the
 end and hands the bench to the part's `on`, which looks for results with
-`cmds.after`. A loop and one worker have run side by side like this on Linux, and
-not yet beside the window on a Mac.
+`cmds.after`. Four workers run
+beside the window like this on a Mac.
 
 The window's outer column hears the keys, and `town.play.hears` says at once
 which of them it plays. The rest go on to the shortcuts (`v.key`). A click on
@@ -86,6 +90,14 @@ anything but a text field gives the focus back to that column (`astray` in
   `app/package.blood`.
 - `ui.desktop` has file dialogs, notifications and the keychain. On a Mac `ui`
   hands on no right clicks, though `on_input` has a name for them, and a `v.canvas` draws 256 strokes at most (`v.tris` draws more).
+- A font file is drawn in its first weight, whatever weight is asked for. So each
+  weight is a file and a slot of its own (`pro/look.blood`).
+- On a Mac only a press and the keys carry modifiers. A `.Move` or an `.Up` has
+  none, so a drag keeps those of its press and follows `ui.InputKind.Mods`,
+  which comes to whatever has the focus.
+- Without `--lto thin` the audio thread slows down as the program grows: Blood
+  then calls a check for null at each read of a pointer. `blood test` has no
+  such flag, so its times are slower than the app's.
 - The space bar comes as `ui.KeyIn.Space`, never as a `Char` or as `Text`.
 - `blood test` fails on Linux for a part that draws when libharfbuzz-dev is
   installed, as `.agents/setup` does: `ui` then uses inline assembly that Blood

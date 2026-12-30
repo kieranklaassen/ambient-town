@@ -1,0 +1,75 @@
+/// A painted sound has a brush strip. The keys, input and all brushes together have fixed strips.
+namespace town.agent
+
+fn strip_of(score: town.score.Score, owner: str) -> Option<town.score.Strip> {
+    for track in score.tracks {
+        match track {
+            .Audio { id, strip, .. } | .Instrument { id, strip, .. } | .Live { id, strip, .. } => {
+                if id == owner { return .Some(strip.clone()) }
+            }
+        }
+    }
+    for group in score.groups { if group.id == owner { return .Some(group.strip.clone()) } }
+    .None
+}
+
+fn mix_edit(c: Call, score: town.score.Score, mut ops: Vec<town.score.Operation>) -> str fails { Refusal } {
+    if c.name == "set_control" {
+        let control = text(c.args, "controlId")
+        let parts = std.text.split(control, ".")
+        if parts.len() != 2 || parts[0] == "reverb" || control == "input.monitor" { fail Refusal { why: MISSING } }
+        if parts[0] != "master" && strip_of(score, parts[0]) is .None { fail Refusal { why: "That strip is missing from the piece." } }
+        let pan = parts[1] == "pan"
+        let value = number(c.args, "value", 0.0)
+        if (pan && value.abs() > 1.0) || (!pan && (value < 0.0 || value > 1.5)) { fail Refusal { why: "value is out of range for $control." } }
+        ops.push(.SetStrip { owner: parts[0].clone(), param: if pan { "pan" } else { "level" }, value })
+        return "Set $control"
+    }
+    let owner = if c.name == "set_sound_mix" { "brush-${field(c.args, "soundId").encode()}" } else if text(c.args, "channel") == "instrument" { "synth" } else { "input" }
+    if strip_of(score, owner) is .None { fail Refusal { why: "That strip is missing from the piece." } }
+    for key in ["level", "pan"] {
+        if field(c.args, key).as_f64() is .Some(value) { ops.push(.SetStrip { owner: owner.clone(), param: key.clone(), value }) }
+    }
+    if field(c.args, "mute").as_bool() is .Some(mute) { ops.push(.Mute { owner: owner.clone(), mute }) }
+    if field(c.args, "solo").as_bool() is .Some(solo) { ops.push(.Solo { owner: owner.clone(), solo }) }
+    if ops.is_empty() { fail Refusal { why: if c.name == "set_sound_mix" { "Give level, pan, mute or solo." } else { "Give mute or solo." } } }
+    "Mix $owner"
+}
+
+fn control_row(id: str, name: str, value: f64) -> str {
+    let pan = id.ends_with(".pan")
+    let low: f64 = if pan { -1.0 } else { 0.0 }
+    let high: f64 = if pan { 1.0 } else { 1.5 }
+    let initial: f64 = if pan { 0.0 } else if id == "master.gain" { 0.8 } else { 1.0 }
+    "{\"controlId\":\"$id\",\"name\":\"$name\",\"value\":$value,\"min\":$low,\"max\":$high,\"default\":$initial}"
+}
+
+fn mix_result(c: Call, score: town.score.Score) -> str {
+    let rows: Vec<str> = []
+    let fixed: Vec<str> = []
+    let controls: Vec<str> = [control_row("master.gain", "Master Gain", score.master.level)]
+    for track in score.tracks {
+        if track is .Audio { id, name, strip, clips, .. } && id.starts_with("brush-") {
+            let sound = std.text.parse_i64(id[6..id.len()]) catch { _ => continue }
+            let row = "{\"soundId\":$sound,\"name\":${quote(name)},\"strokes\":${clips.len()},\"level\":${strip.level},\"pan\":${strip.pan},\"mute\":${strip.mute},\"solo\":${strip.solo}}"
+            if field(c.args, "soundId").as_i64() == .Some(sound) { return row }
+            rows.push(move row)
+        }
+    }
+    for owner in ["synth", "clips", "input"] {
+        let .Some(strip) = strip_of(score, owner) else { continue }
+        let name = if owner == "synth" { "Synth" } else if owner == "clips" { "Clips" } else { "Live input" }
+        controls.push(control_row("$owner.level", "$name Level", strip.level))
+        controls.push(control_row("$owner.pan", "$name Pan", strip.pan))
+        if owner == "clips" { continue }
+        let channel = if owner == "input" { "input" } else { "instrument" }
+        let label = if owner == "input" { "Live input" } else { "Instrument" }
+        let row = "{\"channel\":\"$channel\",\"name\":\"$label\",\"mute\":${strip.mute},\"solo\":${strip.solo}}"
+        if text(c.args, "channel") == channel { return row }
+        fixed.push(move row)
+    }
+    if c.name == "set_control" {
+        for row in controls { if text(json(row), "controlId") == text(c.args, "controlId") { return row.clone() } }
+    }
+    "{\"sounds\":${array(rows)},\"channels\":${array(fixed)},\"controls\":${array(controls)}}"
+}

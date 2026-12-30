@@ -1,0 +1,74 @@
+namespace town.field
+
+/// A beat is always a quarter note. A count is what the signature counts, e.g. an eighth in 6/8.
+@derive(Copy)
+struct Meter { bpm: bool, count: f64 = 1.0, bar: f64 = 4.0 }
+
+fn meter(score: town.score.Score) -> Meter {
+    let .Some(meta) = score.meta else { return Meter { bpm: false } }
+    let .Some(time) = meta.get_view("time") else { return Meter { bpm: false } }
+    let bpm = (time.get("by") catch { _ => .Null }).as_str() == .Some("bpm")
+    let beats = (time.get("beats") catch { _ => .Null }).as_f64() ?? 4.0
+    let unit = (time.get("unit") catch { _ => .Null }).as_f64() ?? 4.0
+    if beats != std.f64.floor(beats) || beats < 1.0 || beats > 32.0 || !(unit == 2.0 || unit == 4.0 || unit == 8.0 || unit == 16.0) { return Meter { bpm } }
+    let bar = beats * 4.0 / unit
+    if bar < 1.0 || bar > 16.0 { return Meter { bpm } }
+    Meter { bpm, count: 4.0 / unit, bar }
+}
+
+fn bar_scale(m: Meter, px: f64) -> (f64, f64) {
+    if !(px > 0.0) { return (m.bar, m.bar) }
+    let part = m.count / 4.0
+    if part * px >= 52.0 { return (part, part) }
+    if m.count * px >= 40.0 { return (m.count, part) }
+    let step = m.bar
+    while step * px < 28.0 { step *= 2.0 }
+    let minor = if step > m.bar { step / 2.0 } else { m.count }
+    (step, if minor * px >= 5.0 { minor } else { step })
+}
+
+fn bar_label(m: Meter, at: f64) -> str {
+    let bar = std.f64.floor(at / m.bar)
+    let parts = std.f64.round((at - bar * m.bar) * 4.0 / m.count).to_u64()
+    let name = "${bar.to_u64() + 1}"
+    if parts == 0 { return name }
+    if parts % 4 == 0 { return "$name.${parts / 4 + 1}" }
+    "$name.${parts / 4 + 1}.${parts % 4 + 1}"
+}
+
+/// The browser keeps its grid beside zoom, not in the score. Its fresh grid is 1/4, snap on.
+fn line_beats(m: Meter, px: f64) -> f64 {
+    if px >= 8.0 || px <= 0.0 { return 1.0 }
+    if m.count == 2.0 && m.bar > 2.0 && px * m.count >= 8.0 { return m.count }
+    let step = m.bar
+    while step * px < 8.0 { step *= 2.0 }
+    step
+}
+
+/// A grid that doesn't divide a bar starts over there. The final cell is shorter.
+@derive(Copy)
+struct Snap { step: f64, restart: f64 = 0.0 }
+
+fn snap_grid(m: Meter, step: f64, quarter: f64) -> Snap {
+    let bar = m.bar * quarter
+    if m.bpm && step > 0.0 && step < bar && (bar / step - std.f64.round(bar / step)).abs() >= 0.000001 {
+        return Snap { step, restart: bar }
+    }
+    Snap { step }
+}
+
+fn Snap.around(g: Snap, sec: f64) -> (f64, f64) {
+    if g.step <= 0.0 { return (sec, sec + 0.05) }
+    if g.restart == 0.0 {
+        let n = std.f64.floor(sec / g.step)
+        return (n * g.step, (n + 1.0) * g.step)
+    }
+    let bar = std.f64.floor(sec / g.restart + 1e-9) * g.restart
+    let before = std.f64.floor((sec - bar) / g.step + 1e-9) * g.step
+    (bar + before, bar + std.num.min(before + g.step, g.restart))
+}
+
+fn Snap.nearest(g: Snap, sec: f64) -> f64 {
+    let (a, b) = g.around(sec)
+    if sec - a < b - sec { a } else { b }
+}
