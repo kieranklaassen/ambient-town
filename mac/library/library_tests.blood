@@ -56,12 +56,12 @@ priv fn show_browser(s: State, mut v: ui.View<Msg>) {
     v.col("left", ui.Box { w: .Hug, h: .Fill }) { mut v => draw(s, desk, mut v) }
 }
 
-priv fn wheel_browser(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+priv fn wheel_browser(mut s: State, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env } {
     let bench = Bench.new("", "")
     let out = town.desk.Asks.new(.Library, 1)
     let desk = make_test_town(1, 120.0, "{}", move [])
     if s.browser.picked is .Some(ix) && s.browser.index is .Some(idx) { desk.brush = .Some(source_for_entry(idx.sounds[ix], desk.piece)) }
-    provide { std.sys.Host } { on(mut s, desk, bench, move m, mut out, mut cmds) }
+    on(mut s, desk, bench, move m, mut out, mut cmds)
     Bench.release(move bench)
     cmds
 }
@@ -757,6 +757,26 @@ priv fn dummy_ready() -> town.library.Ready {
     let frames = town.sound.Frames { rate: 48000.0, left: [0.0f32, 0.0f32], right: [0.0f32, 0.0f32] }
     let shape = town.desk.Shape { low: [0.0f32], high: [0.0f32], onsets: [], kind: "texture", tempo: .None }
     town.library.Ready { frames, shape }
+}
+
+test "stop_audition sends exactly one Hush even when another part started playback" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        desk.heard_at = .Some(1.0)
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let out = town.desk.Asks.new(.Library, 1)
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, desk, bench, .StopPreview, mut out, mut cmds)
+        assert out.all.is_empty()
+        for playing in [false, true] {
+            s.preview.playing = playing
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 9, tool: "stop_audition", with: std.json.object().finish() }), mut out, mut cmds)
+            assert out.all.len() == 2 && out.all[0].ask is .Hush && out.all[1].ask is .Reply { to: 9, outcome: .Told(_) }
+            out.all.clear()
+        }
+    }
 }
 
 test "Shared preview cancels across tabs, uses the picked recipe and replies only after Hear" {
