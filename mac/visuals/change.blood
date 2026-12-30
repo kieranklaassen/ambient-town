@@ -1,0 +1,93 @@
+namespace town.visuals
+
+fn changed(b: Browser, desk: town.desk.Town, set: std.json.Value, ix: u64, was: std.json.Value, args: std.json.Value) -> Result {
+    let v = was.clone()
+    let kind = town.paint.text(args,"kind")
+    let before = town.paint.text(v,"kind")
+    if kind == "" { kind = before.clone() }
+    if kind != before {
+        if !draws(kind) { return Result { why: "This style cannot be drawn yet." } }
+        for key in ["preset","world","called"] { v = town.paint.put(v,key,.Null) }
+        v = town.paint.put(v,"kind",word(kind))
+        if !paints(b.book,before) || !paints(b.book,kind) {
+            v = town.paint.put(town.paint.put(v,"variation",.from_u64(0)),"knobs",.Null)
+            for k in knobs(b.book,kind) { v = town.paint.turned(v,k.id,k.first,k.follows) }
+        }
+    }
+    let preset_id = town.paint.text(args,"preset")
+    let look_id = town.paint.text(args,"look")
+    let letter = town.paint.text(args,"variation")
+    if preset_id != "" && look_id != "" { return Result { why: "Give preset or look, not both." } }
+    if preset_id != "" || look_id != "" || letter != "" {
+        if !paints(b.book,kind) { return Result { why: "Only a style has variations and looks." } }
+        if look_id != "" {
+            let .Some(x) = find_look(b,look_id) else { return Result { why: "No such look." } }
+            if x.kind != kind { return Result { why: "This look belongs to another style." } }
+            v = dress(b.book,v,"",x.look)
+        } else if preset_id != "" {
+            let data = preset(b,kind,preset_id)
+            if data.is_null() && preset_id != "none" { return Result { why: "No such preset for this style." } }
+            v = dress(b.book,v,preset_id,data)
+        }
+        if letter != "" {
+            if letter != "a" && letter != "b" { return Result { why: "Give variation a or b." } }
+            let variation: u64 = if letter == "b" { 1 } else { 0 }
+            if before == "" && (look_id != "" || (preset_id != "" && preset_id != "none")) && town.paint.number(v,"variation",0.0) != variation.to_f64() {
+                return Result { why: "That variation does not match the look." }
+            }
+            v = town.paint.put(v,"variation",.from_u64(variation))
+        }
+    }
+    let stroke = town.paint.text(args,"strokeId")
+    let whole = flag(args,"wholePiece")
+    let stretch = args.get_view("startBeat") is .Some(_) || args.get_view("lengthBeats") is .Some(_)
+    let row = town.paint.member(args,"row")
+    if stroke != "" {
+        if whole || stretch || !row.is_null() { return Result { why: "Give one place for the visual." } }
+        let known = false
+        for track in desk.piece.session.score.tracks {
+            if track is .Audio { clips, .. } { for c in clips { if c.id == stroke { known = true } } }
+        }
+        if !known { return Result { why: "No such stroke." } }
+        v = town.paint.placed(v,stroke,0.0,0.0)
+    } else if whole && stretch { return Result { why: "Give wholePiece or a stretch." } }
+    else if whole { v = town.paint.placed(v,"",0.0,0.0) }
+    else if stretch {
+        let start = town.paint.number(args,"startBeat",town.paint.number(v,"beat",0.0))
+        let length = town.paint.number(args,"lengthBeats",town.paint.number(v,"beats",16.0))
+        let score: view town.score.Score = desk.piece.session.score
+        let bpm = if score.tempo.is_empty() { 120.0 } else { score.tempo[0].bpm }
+        let total = (score.transport.brace.length_sec ?? 32.0)*bpm/60.0
+        if start < 0.0 || length < 0.25 || start+0.25 > total { return Result { why: "Give a stretch in the piece of at least a quarter beat." } }
+        v = town.paint.placed(v,"",start,std.f64.min(length,total-start))
+    }
+    if !row.is_null() {
+        let n = row.as_u64() ?? 0
+        if n < 1 || n > 4 || town.paint.text(v,"stroke") != "" { return Result { why: "Give row 1 to 4 on an unlinked visual." } }
+        v = town.paint.put(v,"lane",.from_u64(n-1))
+    }
+    let changes = town.paint.member(args,"knobs")
+    for i in 0..changes.len() {
+        let .Some(change) = changes.at_view(i) else { return Result { why: "Give knobs as a list." } }
+        let key = town.paint.text(change,"knob")
+        let found = false
+        for spec in knobs(b.book,kind) {
+            if spec.id != key { continue }
+            found = true
+            let (value,source) = settings(v,spec)
+            let follows = town.paint.text(change,"follows")
+            if follows == "" && change.get_view("value") is .None { return Result { why: "Give value or follows." } }
+            if follows != "" {
+                let known = follows == "none"
+                for s in b.book.sources { if s.id == follows { known = true } }
+                if !known || (follows == "stroke" && town.paint.text(v,"stroke") == "") { return Result { why: "No such source for this visual." } }
+                source = if follows == "none" { "" } else { follows.clone() }
+            }
+            value = town.paint.number(change,"value",value)
+            if value < 0.0 || value > 1.0 { return Result { why: "A knob goes from 0 to 1." } }
+            v = town.paint.turned(v,key,value,source)
+        }
+        if !found { return Result { why: "No such knob." } }
+    }
+    Result { edit: town.paint.replace(set,ix,v) }
+}

@@ -1,0 +1,151 @@
+namespace town.visuals
+
+@derive(std.Json)
+struct Made { id: str, kind: str, name: str, look: std.json.Value }
+
+// Keep the two browser storage values together so Save and Star travel together.
+@derive(std.Json)
+struct Library { version: u64, looks: Vec<Made> }
+@derive(std.Json)
+struct Picks {
+    @std.Json(rename: "ambient-live.visual-looks") library: Library
+    @std.Json(rename: "ambient-live.starred") stars: Vec<str>
+}
+struct Shelf {
+    path: str = "", ready: bool = false, original: Option<str> = .None
+    picks: Picks = Picks { library: Library { version: 1, looks: [] }, stars: [] }
+}
+
+fn folder() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home == "" { return "" }
+    "$home/Library/Application Support/Ambient Town"
+}
+
+fn read_shelf(dir: str) -> Shelf needs { std.sys.Fs } {
+    let s = Shelf { path: "$dir/visuals.json" }
+    if dir == "" { return s }
+    let exists = std.sys.Fs.exists(s.path) catch { _ => return s }
+    if exists {
+        let text = std.sys.Fs.read_text(s.path) catch { _ => return s }
+        let picks = std.json.decode<Picks>(text) catch { _ => return s }
+        if picks.library.version != 1 { return s }
+        for item in picks.library.looks {
+            if item.kind == "" || item.name == "" || !item.id.starts_with("look-") || !town.paint.member(item.look,"world").is_object() { return s }
+        }
+        s.original = .Some(move text)
+        s.picks = move picks
+    }
+    s.ready = true
+    s
+}
+
+fn keep(mut s: Shelf, move picks: Picks) -> bool needs { std.sys.Fs } {
+    if !s.ready { return false }
+    if s.original is .Some(old) {
+        let now = std.sys.Fs.read_text(s.path) catch { _ => return false }
+        if old != now { return false }
+    } else {
+        let exists = std.sys.Fs.exists(s.path) catch { _ => return false }
+        if exists { return false }
+    }
+    let text = std.json.encode(picks)
+    let dir = std.path.parent_in(.Posix,s.path) catch { _ => return false }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    std.sys.Fs.write_atomic(s.path,text) catch { _ => return false }
+    s.original = .Some(move text)
+    s.picks = move picks
+    true
+}
+
+fn starred(b: Browser, key: str) -> bool {
+    for star in b.shelf.picks.stars { if key == star { return true } }
+    false
+}
+
+fn star(mut picks: Picks, key: str, on: bool) {
+    for i in 0..picks.stars.len() {
+        if picks.stars[i] == key {
+            if !on { let _ = picks.stars.remove(i) catch { _ => return } }
+            return
+        }
+    }
+    if on { picks.stars.push(key.clone()) }
+}
+
+fn known_star(b: Browser, key: str) -> bool {
+    for s in b.book.styles { if key == "visual:${s.id}" { return true } }
+    for x in b.shelf.picks.library.looks { if key == "visual-look:${x.id}" { return true } }
+    for p in b.presets { if key == "visual-preset:${p.kind}/${p.id}" { return true } }
+    false
+}
+
+fn find_look(b: Browser, id: str) -> Option<Made> {
+    for x in b.shelf.picks.library.looks { if x.id == id { return .Some(x.clone()) } }
+    for x in b.fresh { if x.id == id { return .Some(x.clone()) } }
+    .None
+}
+
+fn look_name(name: str, limit: u64) -> str {
+    let result = ""
+    let clean = std.text.join(name.split_whitespace()," ")
+    let count: u64 = 0
+    for c: u32 in clean.chars() {
+        if count == limit { break }
+        result.push(std.text.from_scalar(c)); count += 1
+    }
+    result.trim()
+}
+
+fn remember(mut picks: Picks, kind: str, name: str, look: std.json.Value, also_star: bool) -> Made needs { std.sys.Fs } {
+    let (_,nonce) = std.sys.Fs.temp_seed("visual")
+    let x = Made { id: "look-$nonce", kind: kind.clone(), name: name.clone(), look: town.paint.put(look,"called",word(name)) }
+    let at = picks.library.looks.len()
+    for i in 0..at {
+        let old: view Made = picks.library.looks[i]
+        if old.kind == kind && old.name.lower() == name.lower() { x.id = old.id.clone(); at = i; break }
+    }
+    if also_star { star(mut picks,"visual-look:${x.id}",true) }
+    if at == picks.library.looks.len() { picks.library.looks.push(x.clone()) } else { picks.library.looks[at] = x.clone() }
+    x
+}
+
+// Until worlds can be drawn, vary the three controls that do show in the picture.
+fn chance(mut b: Browser, kind: str, variation: u64) -> Made needs { std.sys.Fs } {
+    let (_,seed) = std.sys.Fs.temp_seed("chance")
+    let rng = std.rand.seeded(seed)
+    let style = if kind == "" { if rng.below(2) == 0 { "dusk" } else { "dot-screen" } } else { kind.clone() }
+    b.serial += 1
+    let name = "${style_name(b.book,style)} ${b.serial}"
+    let o = std.json.object()
+    o.push("world",std.json.object().finish())
+    o.push("variation",.from_u64(if kind == "" { rng.below(2) } else { variation }))
+    o.push("called",word(name))
+    for key in ["size","glow","colour"] { o.push(key,.from_f64((15+rng.below(71)).to_f64()/100.0)) }
+    let x = Made { id: "made-${b.serial}", kind: move style, name: move name, look: o.finish() }
+    if b.fresh.len() == 24 { let _ = b.fresh.remove(0) catch { _ => return x } }
+    b.fresh.push(x.clone())
+    x
+}
+
+// A hand-set knob stays put. Compare against the look that put it there,
+// not the previous roll, so repeated rolls do not freeze the controls.
+fn randomized(b: Browser, v: std.json.Value, look: std.json.Value) -> std.json.Value {
+    let style = town.paint.text(v,"kind")
+    let name = town.paint.text(v,"called")
+    let id = town.paint.text(v,"preset")
+    let prior = std.json.Value.Null
+    if name != "" {
+        for x in b.shelf.picks.library.looks { if x.kind == style && x.name == name { prior = x.look.clone() } }
+        for x in b.fresh { if x.kind == style && x.name == name { prior = x.look.clone() } }
+    } else if id != "" { prior = preset(b,style,id) }
+    let base = dress(b.book,.Null,"",prior)
+    let next = dress(b.book,v,"",look)
+    for spec in b.book.knobs {
+        if spec.id == "level" { continue }
+        let (value,source) = settings(v,spec)
+        let (first,by) = settings(base,spec)
+        if value != first || source != by { next = town.paint.turned(next,spec.id,value,source) }
+    }
+    next
+}
