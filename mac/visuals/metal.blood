@@ -2,12 +2,35 @@ namespace town.visuals
 
 // One whole-pixel read of the finished picture. Coordinates here start at the top left.
 priv const MIRROR: str = "
+// Film grain after folding. The page uses random tiles; here the pixel and
+// the frame choose the same bell-shaped noise, overlay and lift of the blacks.
+static float speck(thread uint &s) {
+    s = s * 747796405u + 2891336453u;
+    uint n = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return float((n >> 22u) ^ n) / 4294967296.0f;
+}
 fragment float4 mirror(float4 pos [[position]], texture2d<float, access::read> layer [[texture(0)]],
-                       constant uint &folds [[buffer(0)]]) {
+                       constant uint &folds [[buffer(0)]], constant float4 &ground [[buffer(1)]],
+                       constant float2 &film [[buffer(2)]]) {
     uint2 p = uint2(pos.xy);
-    p.x = min(p.x, layer.get_width() - 1u - p.x);
+    if (folds > 0u) p.x = min(p.x, layer.get_width() - 1u - p.x);
     if (folds == 2u) p.y = min(p.y, layer.get_height() - 1u - p.y);
-    return layer.read(p);
+    float4 c = layer.read(p);
+    if (film.x > 0.01f) {
+        uint seed = uint(pos.x) + 971u * uint(pos.y) + as_type<uint>(film.y);
+        float bell = speck(seed);
+        bell += speck(seed);
+        bell += speck(seed);
+        float3 noise = float3(saturate(0.5f + (bell / 3.0f - 0.5f) * 1.7f));
+        noise.r += (speck(seed) - 0.5f) * 0.08f;
+        noise.g += (speck(seed) - 0.5f) * 0.08f;
+        noise.b += (speck(seed) - 0.5f) * 0.08f;
+        float lift = speck(seed);
+        float amount = film.x * clamp(float(layer.get_width()) / 800.0f, 0.45f, 1.0f);
+        c.rgb = saturate(c.rgb + amount * (0.8f * min(c.rgb, 1.0f - c.rgb) * (2.0f * saturate(noise) - 1.0f) + 0.06f * lift * lift * lift));
+    }
+    if (ground.a < 1.0f) c.rgb = mix(ground.rgb, c.rgb, ground.a);
+    return c;
 }
 "
 
@@ -65,6 +88,8 @@ pub extern service Metal {
     @objc("renderCommandEncoderWithDescriptor:") fn encoder(buffer: Object, desc: Object) -> Option<Object>
     @objc("setRenderPipelineState:") fn use_pipeline(encoder: Object, pipeline: Object)
     @objc("setFragmentBytes:length:atIndex:") fn bytes(encoder: Object, @ptr bytes: [u8], n: u64, index: u64)
+    @objc("newBufferWithBytes:length:options:") fn copy(device: Object, @ptr bytes: [u8], n: u64, options: u64) -> Option<Object>
+    @objc("setFragmentBuffer:offset:atIndex:") fn bind(encoder: Object, data: Object, offset: u64, index: u64)
     @objc("setFragmentTexture:atIndex:") fn read(encoder: Object, texture: Object, index: u64)
     @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(encoder: Object, primitive: u64, start: u64, count: u64)
     @objc("endEncoding") fn end(encoder: Object)
@@ -111,7 +136,7 @@ fn compile() -> Rig needs { Metal } {
     defer Metal.drain(pool)
     let source = try {
         let sh = shader.load_source("dusk", town.paint.DUSK)?
-        sh.msl()?
+        town.paint.with_map(sh.msl()?)?
     } catch { shader.Error { msg, line } => return Rig { reason: string("Dusk line $line: $msg") } }
     source.push(MIRROR)
     let code = string(source)
@@ -160,21 +185,32 @@ priv fn begin(buffer: Object, target: Object, pipeline_state: Object) -> Object 
 
 fn submit(r: Rig, f: town.paint.Frame, w: u64, h: u64, target: Object, scratch: Object) -> Object needs { Metal } {
     let .Some(buffer) = Metal.buffer(r.queue) else { return NIL }
-    let paint = begin(buffer, if f.folds > 0 { scratch } else { target }, r.dusk)
+    // The command buffer retains its own immutable copy through completion.
+    let frame = f.uniforms(w,h)
+    let .Some(data) = Metal.copy(r.device,frame,frame.len(),0) else { return NIL }
+    defer data.release()
+    let paint = begin(buffer, if f.finish() { scratch } else { target }, r.dusk)
     if paint.empty() { return NIL }
-    let frame = shader.pack_frame(shader.frame_values(w, h, f.time, 1.0, 0.5, 0.5, 0.0))
-    Metal.bytes(paint, frame, frame.len(), 0)
+    Metal.bind(paint,data,0,0)
     for layer in f.layers {
         let params = town.paint.packed(layer)
         Metal.bytes(paint, params, params.len(), 1)
         Metal.draw(paint, 3, 0, 3)
     }
     Metal.end(paint)
-    if f.folds > 0 {
+    if f.finish() {
         let bend = begin(buffer, target, r.mirror)
         if bend.empty() { return NIL }
         let folds: [u8; 4] = [f.folds.to_u8(), 0, 0, 0]
         Metal.bytes(bend, folds, 4, 0)
+        let ground = Vec.filled(16, 0u8)
+        for i in 0..3 { ground.put_u32_le(i*4, std.f32.to_bits(f.ground[i].to_f32()/255.0)) }
+        ground.put_u32_le(12, std.f32.to_bits(f.strength))
+        Metal.bytes(bend, ground, 16, 1)
+        let film = Vec.filled(8,0u8)
+        film.put_u32_le(0,std.f32.to_bits(f.grain))
+        film.put_u32_le(4,std.f32.to_bits(f.time))
+        Metal.bytes(bend,film,8,2)
         Metal.read(bend, scratch, 0)
         Metal.draw(bend, 3, 0, 3)
         Metal.end(bend)

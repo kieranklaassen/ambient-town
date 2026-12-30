@@ -8,7 +8,42 @@ struct Params {
   drone: f32, pad: f32, texture: f32, phrase: f32,
   hits: f32, variation: f32, size: f32, hue: f32,
   teal: vec3f, violet: vec3f, amber: vec3f, hit: vec3f,
-  grade: vec4f, strength: f32,
+  grade: vec4f, strength: f32, glow: f32, dots: f32,
+}
+
+// Buffer 0 after Frame: four rows of bands, five kind colours, then the map.
+fn held(i: i32) -> vec4f {
+  return vec4f(frame.seed + f32(i));
+}
+fn cell(x: i32, y: i32) -> vec4f {
+  return held(9 + clamp(y,0,31)*64 + clamp(x,0,63));
+}
+fn piece(uv: vec2f) -> vec4f {
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) { return vec4f(0.0); }
+  let q = uv * vec2f(64.0,32.0) - 0.5;
+  let x = i32(floor(q.x));
+  let y = i32(floor(q.y));
+  let t = fract(q);
+  return mix(mix(cell(x,y),cell(x+1,y),t.x),mix(cell(x,y+1),cell(x+1,y+1),t.x),t.y);
+}
+fn dots(p: vec2f) -> vec3f {
+  let asp = frame.resolution.x/frame.resolution.y;
+  let uv = vec2f(p.x/asp+0.5,0.5-p.y);
+  let rows = mix(27.0,36.0,params.variation);
+  let grid = uv*vec2f(rows*asp,rows);
+  let shift = select(0.0,0.5,params.variation > 0.5 && fract(floor(grid.y)*0.5) > 0.25);
+  let g = grid + vec2f(shift,0.0);
+  let id = floor(g);
+  let f = fract(g)-0.5;
+  let m = piece(vec2f((id.x+0.5-shift)/(rows*asp),(id.y+0.5)/rows));
+  let loud = saturate(m.a*(0.6+0.6*params.glow));
+  let d = length(f)-0.56*sqrt(loud);
+  let edge = rows/frame.resolution.y*1.2;
+  let hue = m.rgb/max(m.a,0.001);
+  var col = hue*(0.4+0.75*m.a)*smoothstep(edge,-edge,d);
+  col += hue*loud*loud*0.5*exp(-max(d,0.0)*mix(9.0,4.0,params.variation))*params.variation;
+  col += vec3f(0.05)*smoothstep(0.05+edge,0.05-edge,length(f))*step(m.a,0.02);
+  return col;
 }
 
 fn hash21(point: vec2f) -> f32 {
@@ -164,7 +199,10 @@ fn grade(c: vec3f) -> vec3f {
 fn shade(uv: vec2f, px: vec2f) -> vec4f {
   let frag = vec2f(px.x,frame.resolution.y-px.y);
   let p = (frag-0.5*frame.resolution)/frame.resolution.y;
-  let c = grade(shiftHue(max(dusk(p/(0.5+params.size)),vec3f(0.0)),params.hue));
+  let q = p/(0.5+params.size);
+  var colour = vec3f(0.0);
+  if (params.dots > 0.5) { colour = dots(q); } else { colour = dusk(q); }
+  let c = grade(shiftHue(max(colour,vec3f(0.0)),params.hue));
   let grain = (hash21(frag+fract(frame.time)*91.7)-0.5)/255.0;
   return vec4f(saturate(c+grain)*params.strength,1.0);
 }
