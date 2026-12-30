@@ -4,6 +4,7 @@ namespace town.field
 pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Crop, Size(u64), Delete, ClearAuto }
 
 struct After {
+    click: Option<bool> = .None
     brush: Option<town.score.Source> = .None
     sketch: Option<str> = .None
     merge: bool = false
