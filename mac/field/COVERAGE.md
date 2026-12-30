@@ -4,7 +4,7 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 Agent owns the stroke list and arrangement tools, tempo, length, loop on/off, depth, age and seed. Library picks the brush and forwards `set_brush` to Field for size and tool. Field handles selection, spans, view, paint tool, time, markers, loop brace and erasing.
 
-On the Mac satellite, 44 field tests passed and town.main built in release mode. In the merged app a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
+On the Mac satellite, 45 field tests passed. They cover a paused marker at 6.125 s with a start at 3 s, and Scatter asking to play from the placed start. The earlier release build covered ruler clicks: a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
 
 Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_paint_tool`, `set_marker`, `go_to_marker`, `remove_marker`, `set_loop_brace`, `set_brush`, `select_span`, `edit_span`, `answer_loop_offer`, `list_sketches`, `fill_sketch` and reading `set_timeline_view`. Not checked on a Mac: Automate's fade grips and label placement after a crossfade.
 

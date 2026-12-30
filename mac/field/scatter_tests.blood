@@ -30,6 +30,7 @@ test "again only takes back this hand's own last edit" {
         let doc = town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?
         for intervened in [false, true] {
             let a = opened(doc)
+            if intervened { a.desk.playing = .Paused }
             a.state.deck.slots.push(Slot { kind: "drone", label: "Drone", sound: a.desk.brush.clone() })
             let args = std.json.Value.parse(r#"{"throw":0,"again":true}"#)?
             scatter(mut a.state, a.desk, args, .Some(45), mut a.asks)
@@ -37,7 +38,7 @@ test "again only takes back this hand's own last edit" {
             a.history.does(mut a.desk.piece.session.score, edit.clone())?
             a.desk.edits += 1; a.desk.undo = .Some("Scatter the hand")
             assert scatter_answer(mut a.state, a.desk, town.desk.Answer { id: a.asks.all[1].id, outcome: .Done }, mut a.asks)
-            assert a.asks.all[3].ask is .Play
+            assert a.asks.all[3].ask is .PlayPlaced
             a.desk.playing = .Playing
             assert scatter_answer(mut a.state, a.desk, town.desk.Answer { id: a.asks.all[3].id, outcome: .Done }, mut a.asks)
             let n = a.asks.all.len()

@@ -1,6 +1,7 @@
 namespace town.field
 
 fn on_marker(desk: town.desk.Town) -> bool {
+    if desk.playing is .Playing { return false }
     for m in markers(desk.piece.session.score) { if (m.sec - desk.at).abs() <= 0.02 { return true } }
     false
 }
@@ -128,7 +129,7 @@ fn go_marker(mut s: State, desk: town.desk.Town, args: std.json.Value, mut out: 
     let answer = std.json.object()
     answer.push("went", .Str { value: went })
     answer.push("positionSec", number(hundredths(at)))
-    answer.push("transport", .Str { value: if play || desk.playing is .Playing { "playing" } else { "stopped" } })
+    answer.push("transport", .Str { value: if play { "playing" } else { transport_name(desk.playing) } })
     describe_markers(mut answer, list, s.mark)
     .Told(answer.finish())
 }
