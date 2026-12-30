@@ -102,6 +102,7 @@ priv fn inherit(old: u64, fresh: u64) needs { std.Unsafe } {
     b.clips = splice(a.clips, b.clips, false)
     b.effects = splice(a.effects, b.effects, false)
     b.units = splice(a.units, b.units, false)
+    b.hands = splice(a.hands, b.hands, false)
     b.paths = splice(a.paths, b.paths, false)
     dest.write(b)
 }

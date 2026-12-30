@@ -107,7 +107,17 @@ sheet and recording. The next matching `show` puts it on `synth`. Supply it
 again when switching back from another instrument. A missing sheet stays
 silent. On Linux and macOS 27 the compiled sampler played four layers of a
 24 kHz stereo recording, bent and released them as one finger, and changed
-recordings while ringing. This was a callback test, not a keyboard session.
+recordings while ringing. `read` advances the offline instrument between
+notes. In the integrated Mac app Takes measured a peak of 3000, then 1503
+after a −6 dB edit, then 3000 after Undo.
+
+`lay` mixes maker voices into Keys before its effects. Each part keeps its
+held notes through knob edits. The levels include Energy. Space changes
+only the master plate. Tone crosses to a pair of compiled filters after the
+plate and before the limiter. The cutoffs move once per render slice. Linux
+and macOS 27 callback tests cover two makers, replacement, the Keys and
+Painted taps, bypassed Space, and the return to exact dry sound at Tone's
+midpoint. These performance changes stay out of the export.
 
 ## Export
 
