@@ -155,6 +155,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
         .Side(side) => s.town.side = side
         .Shape { source, shape } => { let _ = s.town.shapes.insert(move source, move shape) }
         .Takes(takes) => s.town.takes = move takes
+        .Proposals(list) => s.town.proposals = move list
         .Brush(source) => s.town.brush = move source
         .Carry(carried) => {
             if carried is .Some(c) && c.dropped { cmds.send(Msg.Field(.Carried(c.clone()))) }
@@ -481,7 +482,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             s.town.levels.for_each { _, level => if level.left > 0.001 || level.right > 0.001 { sounds = true } }
             if !sounds && !s.listening { return }
             let blocks = s.engine.heard()
-            for heard in move blocks { cmds.send(Msg.Takes(.Heard(move heard))) }
+            if !blocks.is_empty() { cmds.send(Msg.Takes(.Heard(move blocks))) }
             s.town.at = s.engine.at()
             if s.town.playing is .Playing { s.town.pass = s.engine.pass() }
             // Each look draws the window. While only the ears of Keep are open, one a second will do: the engine keeps ten seconds for them.
