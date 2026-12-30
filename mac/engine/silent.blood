@@ -1,29 +1,34 @@
 namespace town.engine
 
+priv fn check_device(e: Engine, mut ids: Vec<str>, d: town.score.Device) {
+    if d.device_id.starts_with("native:") && e.plugs.devices.get_cloned(d.id) is .Some(p) && !p.gone { return }
+    ids.push(d.device_id.clone())
+}
+
 /// Check each kind once, in signal order within each track. Do not borrow
 /// the running instrument's state to check a library.
 pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let ids: Vec<str> = []
     for track in score.tracks {
-        if track is .Instrument { device, .. } { ids.push(device.device_id.clone()) }
+        if track is .Instrument { device, .. } { check_device(e, mut ids, device) }
         match track {
-            .Instrument { strip, .. } => { for d in strip.inserts { ids.push(d.device_id.clone()) } }
-            .Live { strip, .. } => { for d in strip.inserts { ids.push(d.device_id.clone()) } }
-            .Audio { strip, .. } => { for d in strip.inserts { ids.push(d.device_id.clone()) } }
+            .Instrument { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
+            .Live { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
+            .Audio { strip, .. } => { for d in strip.inserts { check_device(e, mut ids, d) } }
         }
     }
-    for g in score.groups { for d in g.strip.inserts { ids.push(d.device_id.clone()) } }
+    for g in score.groups { for d in g.strip.inserts { check_device(e, mut ids, d) } }
     for r in score.returns {
-        ids.push(r.device.device_id.clone())
-        for d in r.strip.inserts { ids.push(d.device_id.clone()) }
+        check_device(e, mut ids, r.device)
+        for d in r.strip.inserts { check_device(e, mut ids, d) }
     }
-    for d in score.master.inserts { ids.push(d.device_id.clone()) }
+    for d in score.master.inserts { check_device(e, mut ids, d) }
     let seen: Map<str, bool> = Map.new()
     let out: Vec<str> = []
     for id in move ids {
         if seen.contains(id) { continue }
         seen.insert(id.clone(), true)
-        if e.catalog.find(id) is .Some(a) && a.library != "" {
+        if !id.starts_with("native:") && e.catalog.find(id) is .Some(a) && a.library != "" {
             try {
                 let sound = town.sound.load("${e.folder}/${a.library}", a.floats, RATE.to_f32())?
                 sound.release()

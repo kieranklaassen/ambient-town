@@ -699,7 +699,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
                 let worker = fork { town.ports.work(bench) }
                 let hosting = fork { provide { std.mem.Arena } { town.plugins.work(plugs) } }
                 let taker = fork { town.takes.work(taking) }
-                let mixing = fork { mix(mixer) }
+                let mixing = fork { provide { town.sound.Wake, town.sound.Sleep } { mix(mixer) } }
                 let reader = fork { town.library.work(reading) }
                 let clouding = fork { town.cloud.work(clouds) }
                 while windows.next(mut s, { s, mut sh =>
