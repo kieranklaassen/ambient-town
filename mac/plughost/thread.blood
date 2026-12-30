@@ -1,0 +1,65 @@
+namespace town.plughost
+
+@repr(C) @derive(Copy)
+struct Timebase { numer: u32 = 0, denom: u32 = 0 }
+
+@repr(C) @derive(Copy)
+struct Policy { period: u32, computation: u32, constraint: u32, preemptible: u32 = 1 }
+
+extern service Thread {
+    @c_symbol("town_plug_worker") fn worker() -> std.ffi.CFn<fn(u64) -> u64>
+    fn start(mut thread: u64, attr: u64, entry: u64, context: u64) -> i32 = "pthread_create"
+    fn current() -> u64 = "pthread_self"
+    fn port(thread: u64) -> u32 = "pthread_mach_thread_np"
+    fn policy(port: u32, kind: u32, policy: Policy, count: u32) -> i32 = "thread_policy_set"
+    fn timebase(mut info: Timebase) -> i32 = "mach_timebase_info"
+    fn ticks() -> u64 = "mach_absolute_time"
+    fn wait(deadline: u64) -> i32 = "mach_wait_until"
+}
+
+fn Timebase.ticks(t: Timebase, ns: u64) -> u64 { ns * t.denom.to_u64() / t.numer.to_u64() }
+
+// THREAD_TIME_CONSTRAINT_POLICY: 2 ms of work due within 4 ms, once per
+// 512 frames at 48 kHz. XNU raises smaller budgets to half the constraint.
+fn realtime(mut t: Timebase) -> i32 needs { Thread } {
+    let code = Thread.timebase(mut t)
+    if code != 0 || t.numer == 0 || t.denom == 0 { return -1 }
+    let period = t.ticks(10666667).to_u32()
+    let policy = Policy { period, computation: t.ticks(2000000).to_u32(), constraint: t.ticks(4000000).to_u32() }
+    Thread.policy(Thread.port(Thread.current()), 2, policy, 4)
+}
+
+// Private words in the gap between the setup scratch and the host tables.
+const CONTEXT: u64 = 2560
+const PRIORITY: u64 = CONTEXT + 16
+const ERROR: u64 = CONTEXT + 24
+
+/// Renders on one dedicated thread. Only this thread waits on the shared link.
+@c_fn("town_plug_worker")
+pub fn worker(p: u64) -> u64 {
+    provide { std.Unsafe } { provide { Thread, Audio, Vst, town.sound.Sleep } {
+        let link = word(p + CONTEXT)
+        let effect = word(p + CONTEXT + 8) == 1
+        let t = Timebase {}
+        let status = realtime(mut t)
+        put(p + PRIORITY, status.to_u32().to_u64())
+        std.sync.fence(std.sync.Ordering.Release)
+        put(link + town.sound.LINK_BYTES, 1)
+        loop {
+            let (start, n, note) = town.sound.link_take(link, p, p + 512)
+            if note is .Some(v) {
+                if !effect { note_on_list(p + 4096, v) }
+            } else if n > 0 {
+                let code = if effect { render(p, start, n) } else { process(p, n) }
+                if code != 0 {
+                    put(p + ERROR + 8, start)
+                    std.sync.fence(std.sync.Ordering.Release)
+                    put(p + ERROR, code.to_u32().to_u64())
+                    break
+                }
+                town.sound.link_finish(link, start, n, p + 1024, p + 1536)
+            } else { town.sound.link_sleep(link) }
+        }
+    } }
+    0
+}

@@ -1,0 +1,39 @@
+namespace town.plughost
+
+extern service Files {
+    fn open(path: std.ffi.CStr, mode: std.ffi.CStr) -> u64 = "fopen"
+    fn descriptor(file: u64) -> i32 = "fileno"
+    fn close(file: u64) -> i32 = "fclose"
+    fn resize(fd: i32, size: u64) -> i32 = "ftruncate"
+    fn seek(fd: i32, offset: i64, from: i32) -> i64 = "lseek"
+    fn map(addr: u64, size: u64, prot: i32, flags: i32, fd: i32, offset: u64) -> u64 = "mmap"
+    fn remove(path: std.ffi.CStr) -> i32 = "unlink"
+    fn write(data: u64, size: u64, count: u64, file: u64) -> u64 = "fwrite"
+    fn free(addr: u64) = "free"
+    fn pid() -> i32 = "getpid"
+    fn parent() -> i32 = "getppid"
+    fn kill(pid: i32, sig: i32) -> i32 = "kill"
+    fn pause(us: u32) -> i32 = "usleep"
+}
+
+fn word(p: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(p).read() }
+fn put(p: u64, x: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(p).write(x) }
+fn int(p: u64, x: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(p).write(x) }
+fn value(p: u64) -> f32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(p).read() }
+fn sample(p: u64, x: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(p).write(x) }
+fn real(p: u64, x: f64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f64>(p).write(x) }
+
+// The extra word is the driver's ready signal. Neither process shares a pointer.
+fn mapping(path: std.ffi.CStr, create: bool) -> u64 needs { Files } {
+    let size = town.sound.LINK_BYTES + 8
+    let file = if create { Files.open(path, c"w+bx") } else { Files.open(path, c"r+b") }
+    if file == 0 { return 0 }
+    let fd = Files.descriptor(file)
+    let addr: u64 = 0
+    if (!create || Files.resize(fd, size) == 0) && Files.seek(fd, 0, 2) == size.to_i64() {
+        addr = Files.map(0, size, 3, 1, fd, 0)
+    }
+    let _ = Files.close(file)
+    if addr == 0xFFFFFFFFFFFFFFFF { return 0 }
+    addr
+}

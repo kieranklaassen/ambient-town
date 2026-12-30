@@ -2,5 +2,5 @@
 Package {
     name: "town.sound"
     test_caps: [.Fs]
-    ffi: Ffi { symbols: ["@indirect", "dlopen", "dlsym", "calloc", "free"] }
+    ffi: Ffi { symbols: ["@indirect", "dlopen", "dlsym", "calloc", "free", "os_sync_wake_by_address_any", "os_sync_wait_on_address_with_timeout"] }
 }
