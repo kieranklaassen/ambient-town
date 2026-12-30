@@ -1,5 +1,9 @@
 namespace town.field
 
+fn transport_name(state: town.desk.Playing) -> str {
+    match state { .Playing => "playing", .Paused => "paused", .Stopped => "stopped" }
+}
+
 fn request_timeline(mut s: State, desk: town.desk.Town, job: town.desk.Errand, mut out: town.desk.Asks) fails { town.piece.Refused } {
     if s.after.is_some() || s.drag.is_some() || s.pull.is_some() || s.rub.is_some() { fail .DoesNotFit { why: "Finish the current edit first." } }
     let score = desk.piece.session.score
@@ -147,9 +151,9 @@ fn timeline_reply(mut s: State, desk: town.desk.Town, job: town.desk.Errand, aft
     }
     let end = score.transport.brace.length_sec ?? 32.0
     let on = score.transport.brace.enabled
-    answer.push("state", .Str { value: if desk.playing is .Playing { "playing" } else { "stopped" } })
+    answer.push("state", .Str { value: transport_name(desk.playing) })
     answer.push("positionSec", number(hundredths(desk.at)))
-    if desk.playing is .Stopped { answer.push("placedSec", number(hundredths(desk.at))) }
+    answer.push("placedSec", number(hundredths(desk.placed_sec)))
     answer.push("loop", .Bool { value: on })
     answer.push("bars", number(std.f64.round(end / bar_sec(score))))
     answer.push("bpm", number(60.0 / beat(score))); answer.push("beatSec", number(beat(score)))
