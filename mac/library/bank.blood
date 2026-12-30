@@ -140,7 +140,7 @@ pub fn bank_path() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn bank_entry(archive_bytes: [u8], name: str) -> Vec<u8> fails { town.library.RenderError } {
+fn bank_entry(archive_bytes: [u8], name: str) -> Vec<u8> fails { town.library.RenderError } {
     let options = zip.Options.default()
     let archive = zip.Archive.from_bytes_with(archive_bytes, options) catch { _ => { fail .Unreadable { what: "bank archive" } } }
     archive.bytes(name, options) catch { _ => { fail .Unreadable { what: "bank entry $name" } } }

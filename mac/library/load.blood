@@ -1,0 +1,108 @@
+namespace town.library
+
+// A patch supplies overrides, not a replacement for the knobs in its preset.
+fn instance(devices: Devices, patch: PatchDevice, id: str) -> town.score.Device {
+    let params: Map<str, f64> = Map.new()
+    let device_id = patch.device_id.clone()
+    if descriptor(devices, device_id) is .Some(d) {
+        device_id = d.id.clone()
+        if patch.preset is .Some(name) {
+            for p in d.presets { if p.name == name { params = p.params.clone(); break } }
+        }
+    }
+    if patch.params is .Some(overrides) {
+        for key in overrides.keys_view() { params.insert(key.clone(), overrides.get(key) ?? 0.0) }
+    }
+    town.score.Device { id: id.clone(), device_id, params, preset: patch.preset.clone(), bypass: patch.bypass }
+}
+
+fn patch_edit(desk: town.desk.Town, d: Devices, row: SoundEntry, onto: Channel, append: bool, brush: Option<town.score.Source>, mut effects: Vec<str>) -> town.score.Edit fails { town.piece.Refused } {
+    let score = desk.piece.session.score
+    let ops: Vec<town.score.Operation> = []
+    let owner = "".clone()
+    let inserts: Vec<town.score.Device> = []
+    if onto is .Master { owner = "master"; inserts = score.master.inserts.clone() }
+    else if onto is .Sound {
+        let .Some(source) = brush else { fail .DoesNotFit { why: "Pick a sound in Samples first." } }
+        owner = "brush-${source.id}"
+        let found = false
+        for t in score.tracks {
+            if t is .Audio { id, strip, .. } && id == owner { inserts = strip.inserts.clone(); found = true; break }
+        }
+        if !found {
+            if score.sources.find_index({ src => src.id == source.id }).is_none() { ops.push(.AddSource { source: source.clone(), index: .None }) }
+            let trim = town.score.Device { id: "$owner-trim", device_id: "utility", params: Map.new() }
+            inserts.push(move trim)
+            let title = "Sound".clone()
+            if source.meta is .Some(meta) && meta.get_view("name") is .Some(n) && n.as_str() is .Some(name) { title = move name }
+            ops.push(.AddTrack { index: .None, track: .Audio { id: owner.clone(), name: title, destination: .Group { id: "clips" },
+                strip: town.score.Strip { inserts: inserts.clone(), sends: [] }, lookahead_sec: .Some(0.2), preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: [] } })
+        }
+    } else {
+        for t in score.tracks {
+            if onto is .Keys && t is .Instrument { id, device, strip, .. } {
+                owner = id.clone()
+                inserts = strip.inserts.clone()
+                if row.instrument is .Some(inst) {
+                    ops.push(.ReplaceDevice { id: device.id.clone(), device: instance(d, inst, device.id) })
+                    if row.maker.is_some() || (score.meta is .Some(meta) && meta.get_view("maker").is_some()) {
+                        let patch = std.json.object()
+                        patch.push("maker", as_json(row.maker))
+                        ops.push(.SetMeta { patch: patch.finish() })
+                    }
+                }
+                break
+            }
+            if onto is .Mic && t is .Live { id, strip, .. } { owner = id.clone(); inserts = strip.inserts.clone(); break }
+        }
+    }
+    if owner.is_empty() { fail .DoesNotFit { why: "The piece has no ${channel_label(onto)} channel." } }
+    let at = 0u64
+    let brings_limit = row.effects.find_index({ fx => fx.device_id == "ambient-limiter" }).is_some()
+    for i in 0..inserts.len() {
+        let fx = inserts[i]
+        if onto is .Master && i + 1 == inserts.len() && fx.device_id == "ambient-limiter" && (append || !brings_limit) { break }
+        if append || (onto is .Master && i == 0 && fx.id == "reverb") || fx.id == "$owner-trim" {
+            if fx.id != "$owner-trim" && fx.id != "reverb" { effects.push(fx.device_id.clone()) }
+            at += 1
+        }
+        else { ops.push(.RemoveDevice { id: fx.id.clone() }) }
+    }
+    for i in 0..row.effects.len() {
+        let n = at + i
+        let id = "$owner-fx-$n"
+        while inserts.find_index({ fx => fx.id == id }).is_some() { id.push("-") }
+        let device = instance(d, row.effects[i], id)
+        effects.push(device.device_id.clone())
+        ops.push(.AddDevice { owner: owner.clone(), device: move device, index: .Some(n) })
+    }
+    town.score.Edit { label: if append { "Add ${row.name}" } else { "Load ${row.name}" }, operations: move ops }
+}
+
+fn load_picked(mut b: BrowserState, desk: town.desk.Town, devices: Option<Devices>, mut out: town.desk.Asks) {
+    let .Some(d) = devices else { return }
+    let .Some(idx) = b.index else { return }
+    let .Some(ix) = b.picked else { return }
+    let row = idx.sounds[ix]
+    let effects: Vec<str> = []
+    let edit = patch_edit(desk, d, row, b.onto, b.mode is .Effects, desk.brush, mut effects) catch {
+        town.piece.Refused.DoesNotFit { why } => { b.notice = move why; return }
+        _ => return
+    }
+    b.loading = .Some((out.ask(.Edit(move edit)), ix))
+}
+
+fn loaded(mut b: BrowserState, desk: town.desk.Town, answer: town.desk.Answer) -> bool {
+    let .Some((id, ix)) = b.loading else { return false }
+    if id != answer.id { return false }
+    b.loading = .None
+    if answer.outcome is .Refused { why } { b.notice = why.clone(); return true }
+    if b.index is .Some(idx) {
+        let row = idx.sounds[ix]
+        let recent = row.id.clone()
+        if b.picked == .Some(ix) { b.notice = row.why_silent.clone() ?? "${row.name} on ${channel_label(b.onto)}." }
+        note_recent(mut b, recent)
+        if b.scope is .Recent { rebuild_view(mut b, desk, false) }
+    }
+    true
+}
