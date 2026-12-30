@@ -1,19 +1,33 @@
 namespace town.play
 
 @derive(std.Json)
-priv struct ExpectedVariation { url: str, base: std.json.Value, notes: Vec<PhraseNote>, skip: f64 }
+priv struct ExpectedVariation {
+    url: str, base: std.json.Value, notes: Vec<PhraseNote>, skip: f64
+    takes: u64 = 0, round: Vec<u64> = [], cut: bool = false, refusal: str = ""
+}
 
 test "factory variants play the same notes as live-mix" {
     provide { std.sys.Host } {
-        let bytes = try { std.sys.Fs.read("play/expected/vary.json")? } catch {
-            std.sys.IoError { .. } => std.sys.Fs.read("expected/vary.json")?
+        let runs: Vec<ExpectedVariation> = []
+        for file in ["vary","ways"] {
+            let bytes = std.sys.Fs.read("play/expected/$file.json") catch { _ => std.sys.Fs.read("expected/$file.json")? }
+            let rows = std.json.decode_bytes<Vec<ExpectedVariation>>(bytes)?
+            assert rows.len() >= 20
+            for row in rows { runs.push(row.clone()) }
         }
-        let runs = std.json.decode_bytes<Vec<ExpectedVariation>>(bytes)?
-        assert runs.len() >= 39
         for r in runs {
             let .Told(result) = varied_recipe(r.url, r.base) else { std.test.fail_msg(r.url); return }
-            let made = std.json.decode<Written>(result.encode())?
-            std.test.assert_eq(r.url, made.id, r.url[8..r.url.len()])
+            let .Ok(made) = try std.json.decode<Written>(result.encode()) else { std.test.fail_msg(r.url); return }
+            let parts = r.url.split("@")
+            if read_take(parts) is .Some(a) {
+                let .Ok(w) = try std.json.decode<Written>(r.base.encode()) else { std.test.fail_msg(r.url); return }
+                if variation_of(parts[0]) is .Some(v) { let _ = vary_written(mut w, Variation { touch: 0.0, ..v }) }
+                let t = count_takes(read_way(w,0.0),a.way,a.seed,a.far)
+                std.test.assert_eq(r.url,t.why,r.refusal)
+                std.test.assert_eq(r.url,t.passes.len(),r.takes)
+                std.test.assert_eq(r.url,t.round,r.round)
+                std.test.assert_eq(r.url,t.cut,r.cut)
+            } else { std.test.assert_eq(r.url, made.id, r.url[8..r.url.len()]) }
             std.test.assert_eq(r.url, made.phrase.notes.len(), r.notes.len())
             assert std.f64.abs(made.skip_sec - r.skip) < 1e-9
             for i in 0u64..r.notes.len() {
