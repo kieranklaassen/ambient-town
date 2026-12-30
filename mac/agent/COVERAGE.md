@@ -9,12 +9,12 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | Dock the agent at the right of the field, or float it as a window | set_layout | part | The pane opens on the right only. Panels still refuses set_layout. |
 | Say in words what no command of Find does and have the agent do it, without its window opening | find_tools, undo | no |  |
 | Ask for a kind of sound by what it is for or by its name: something restful or relaxing, to wind down, for sleep, to study or concentrate, to breathe with, binaural beats, isochronic tones, a noise colour, 40 hertz, alpha or delta waves | get_notes | yes | Both pages and the list of topics. |
-| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | set_outside_agent | part | The pane has a switch and shows both commands. No copy button yet. |
+| Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | set_outside_agent | part | Agent settings have a switch and show both commands. No copy button yet. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | set_agent_key | part | Keychain, the app's environment and Claude Code's settings. No login shell. |
 | Pick the model the desktop app's agent window and Make ask | set_agent_model | part | An errand or tool picks the next model. No picker or Make yet. |
 | See whose API key the agent on the site asks its model with: your account's own or the server's | set_agent_key | no |  |
 | Give your account an API key of your own for the agent on the site, or the desktop app one from the clipboard; send the app's key to your account; have either forget its key |  | part | Paste or forget the Mac app's key only. No account transfer. |
-| Open and close the agent pane and the settings and pick a section of them, bring the piece's settings up in the row over the field, open and close the sheet of what plays the Keys, open and close More of the top bar and of the row over the field, and on a small screen open the top bar's menu |  | part | Only the agent pane here. It starts closed. |
+| Open and close the agent pane and the settings and pick a section of them, bring the piece's settings up in the row over the field, open and close the sheet of what plays the Keys, open and close More of the top bar and of the row over the field, and on a small screen open the top bar's menu |  | part | Only the agent pane and its own settings here. It starts closed. |
 
 ## Making sounds, presets and chains
 
@@ -55,10 +55,13 @@ during a slow answer, and Forget. The key was not in files, logs, arguments
 or request bodies. The model worker sleeps when idle. The window checks for
 answers only while a request or change of settings is outstanding.
 
-The pane now reads downwards and uses Blood's text wrapping. Enter sends from
-the message field. Settings have their own 220 pt scroll area. These changes
-have not been checked on a Mac. Follow to the end is missing. Window shortcuts
-can still take keystrokes from a field.
+Enter to send and text wrapping were checked on a Mac on 30 December 2026.
+The new layout was checked headlessly on Linux at 304 by 390 pt. Settings
+replace the conversation instead of taking space below it. Without a key,
+the empty conversation leads to Settings. The status stays above the draft.
+The newest turn appears first, with its calls in the order they ran. A new
+answer returns the view to the top even while someone is reading older turns.
+Following only when already at the end is still missing.
 
 `agent.json` keeps the model and automatic lookup. A key left there by the
 older app is preserved but never used. Only a person's paste gives the new
@@ -72,7 +75,13 @@ then `build/town-stdio`. It reads `bridge.json` in `AMBIENT_LIVE_HOME` or
 can list the last tools without the app but cannot run them. Put `town-stdio`
 beside the app's executable for the two connection commands to work.
 
-The app now carries out Edit, Undo and Redo. Linux tests use the site's
+On 30 December 2026, list_strokes, add_strokes, update_strokes,
+duplicate_strokes, split_strokes, remove_strokes, clear_strokes, set_tempo,
+set_length, undo, redo, set_sound_mix and set_loop ran through the door in
+the Mac app. One undo restored the piece before an edit. Redo, unchanged
+calls and refusals were checked too.
+
+Linux tests use the site's
 sample piece and the same `town.piece.History` as the app. They apply edits,
 read the answer from the changed piece and compare the score after undo
 with the score before. They do not play the piece or run the Mac app.
@@ -88,11 +97,11 @@ The door tests send errands and switch the listener off and on through `Do`.
 | duplicate_strokes | part | Copies after each original or at zero if it would not fit. Explicit shifts keep copies inside the field. Does not select the last copy. |
 | split_strokes | part | Cuts at a second by id, sound or across the field. Reports unchanged named strokes and changes to fades and chance. Tested on a repeating stroke, not by listening. |
 | remove_strokes, clear_strokes | part | Removes named strokes or clears the field, not the mixer strips. Does not change the selection. |
-| set_tempo, set_length | part | A length query reads the current transport and stroke count. Piece still refuses tempo, bars and doubling the loop. |
+| set_tempo, set_length | part | Piece changes tempo and length in bars. A length query reads the transport and stroke count. Doubling the loop is wired to Piece but not separately verified here. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor, reverb or device settings. Town does not report whether audio is available. |
 | undo, redo | part | One ask for one step. No history counts or several steps at once. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
-| set_loop | part | Changes loop on or off without changing length. Tested through History, not during playback. |
+| set_loop | yes | Changes loop on or off without changing length. |
 | set_outside_agent | yes | Reports the agents and both connection commands. Only the app can reopen a closed door. |
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |

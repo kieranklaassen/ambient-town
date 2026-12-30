@@ -5,7 +5,8 @@ struct Chat {
     wire: Wire = Wire {}
     open: bool = false
     draft: str = ""
-    lines: Vec<str> = []
+    /// Each message reads downwards, followed by its tools in the order they ran.
+    turns: Vec<str> = []
     status: str = ""
     key_status: std.json.Value = .Null
     settings: Vec<u64> = []
@@ -34,7 +35,7 @@ fn Chat.send(mut c: Chat, desk: town.desk.Town) {
     let safe = std.text.replace(state, "<", "\\u003c")
     let message = quote("$words\n\n<session>\n$safe\n</session>")
     c.history.push("{\"role\":\"user\",\"content\":$message}")
-    c.lines.push("You: $words")
+    c.turns.push("You: $words")
     c.draft = ""
     c.rounds = 0
     c.request()
@@ -66,13 +67,15 @@ fn Chat.hear(mut c: Chat, id: u64, reply: std.json.Value, desk: town.desk.Town, 
     if flag(reply, "cut") { c.status = "The answer was cut off at the model’s length limit." }
     if blocks.len() != 0 { c.history.push("{\"role\":\"assistant\",\"content\":${blocks.encode()}}") }
     if blocks is .List { items } {
+        let words: Vec<str> = []
         for i in 0..items.len() {
             match text(items[i], "type") {
-                "text" => c.lines.push(text(items[i], "text"))
+                "text" => words.push(text(items[i], "text"))
                 "tool_use" => c.calls.push(items[i].clone())
                 _ => {}
             }
         }
+        if !words.is_empty() || !c.calls.is_empty() { c.turns.push(std.text.join(words, "\n")) }
     }
     if !c.calls.is_empty() { c.run(mut out, desk) }
 }
@@ -112,7 +115,9 @@ fn Chat.record(mut c: Chat, reply: str) {
     let block = c.calls.remove(0) catch { _ => return }
     let failed = flag(json(reply), "isError")
     let name = if text(block, "name") == "use_tool" { text(field(block, "input"), "name") } else { text(block, "name") }
-    c.lines.push(if failed { "$name · failed" } else { "$name · done" })
+    let last = c.turns.len() - 1
+    if !c.turns[last].is_empty() { c.turns[last].push("\n") }
+    c.turns[last].push(if failed { "$name · failed" } else { "$name · done" })
     let body = content_of(reply)
     if failed { body = "{\"error\":${quote(body)}}" }
     else if json(body).is_null() && body != "null" { body = quote(body) }
@@ -171,5 +176,5 @@ fn Chat.halt(mut c: Chat, fresh: bool) {
     c.waiting = .None
     while !c.calls.is_empty() { c.record(outcome("Not run: the person pressed Stop.", true)) }
     c.status = "Stopped."
-    if fresh { c.history.clear(); c.lines.clear(); c.status = ""; c.draft = "" }
+    if fresh { c.history.clear(); c.turns.clear(); c.status = ""; c.draft = "" }
 }
