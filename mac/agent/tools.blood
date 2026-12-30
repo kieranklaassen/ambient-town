@@ -30,11 +30,12 @@ fn bars(score: town.score.Score) -> f64 { (length(score) * tempo(score) / (60.0 
 
 fn transport(desk: town.desk.Town, more: str) -> str {
     let score = desk.piece.session.score
-    let state = if desk.playing is .Stopped { "stopped" } else { "playing" }
+    let state = match desk.playing { .Stopped => "stopped", .Paused => "paused", .Playing => "playing" }
     let bpm = tempo(score)
     let sec = length(score)
     let at = (desk.at * 100.0).round() / 100.0
-    "{\"state\":\"$state\",\"positionSec\":$at,\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${bars(score)},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
+    let placed = (desk.placed_sec * 100.0).round() / 100.0
+    "{\"state\":\"$state\",\"positionSec\":$at,\"placedSec\":$placed,\"pass\":${desk.pass + 1},\"loop\":${score.transport.brace.enabled},\"bpm\":$bpm,\"bars\":${bars(score)},\"loopLengthSec\":$sec,\"beatSec\":${60.0 / bpm}$more}"
 }
 
 fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -> Option<town.desk.Ask> fails { Refusal } {
@@ -101,9 +102,13 @@ fn prepare(mut c: Call, desk: town.desk.Town, serial: u64, mut offers: Offers) -
         }
         "set_transport" => {
             if text(c.args, "state") == "stopped" { return .Some(.Stop) }
-            let from = text(c.args, "from")
-            if text(c.args, "state") == "paused" || (from != "" && from != "here") { fail Refusal { why: MISSING } }
-            return .Some(.Play)
+            if text(c.args, "state") == "paused" { return .Some(.Pause) }
+            return match text(c.args, "from") {
+                "placed" => .Some(.PlayPlaced)
+                "start" => .Some(.PlayStart)
+                "" | "here" => .Some(.Play)
+                _ => fail Refusal { why: "Give from as here, placed or start." }
+            }
         }
         "set_sound_mix" | "set_channel_mix" | "set_control" => mix_edit(c, score, mut ops)?
         _ => {
