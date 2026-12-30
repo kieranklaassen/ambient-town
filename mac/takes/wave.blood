@@ -1,0 +1,206 @@
+namespace town.takes
+
+pub enum WaveMsg {
+    Show, Close, Stop, Refresh, Open, Less, Dismiss
+    Instrument(town.pro.ListEvent), Sound(town.pro.ListEvent)
+    Preview, Load, Rename, Confirm(bool), Delete, Export(str)
+    Scope(str), Type(u64, ui.FieldChange), Apply, Hear, Fades, Reset(bool), Save(str), Revert
+}
+
+// Only display rows and the uncommitted fields live here. Even a read goes
+// through Have, so the answers reflect the worker's library and the open piece.
+struct Wave {
+    visible: bool = false, refresh: bool = false, edits: u64 = 0
+    wait: Option<u64> = .None, tool: str = "", preview: bool = false, stopped: bool = false
+    notice: str = "", less: bool = false, confirm: bool = false
+    instruments: Vec<town.pro.ListRow> = [], ids: Vec<str> = [], list: town.pro.List = town.pro.List {}
+    id: str = "", active: str = "", playing: str = "", scope: str = "", own: bool = false
+    sounds: Vec<town.pro.ListRow> = [], sound: town.pro.List = town.pro.List {}, times: std.json.Value = .Null
+    name: ui.TextField = ui.TextField {}, draft: Vec<ui.TextField> = []
+}
+
+priv fn controls() -> Vec<str> { ["startSec", "endSec", "fadeInSec", "fadeOutSec", "gainDb"] }
+
+priv fn pick_sound(mut w: Wave, i: u64) {
+    let .Some(item) = w.times.at_view(i) else { return }
+    w.sound.selected = .Some(i)
+    w.draft.clear()
+    for key in controls() { w.draft.push(ui.TextField { value: digits(number(item, key) ?? 0.0) }) }
+}
+
+priv fn ask_wave(mut w: Wave, mut out: town.desk.Asks, tool: str, move args: Map<str, std.json.Value>) {
+    w.tool = tool.clone()
+    w.wait = .Some(out.ask(.Have { part: .Takes, tool: tool.clone(), with: value(args) }))
+}
+
+fn wave_sync(mut w: Wave, desk: town.desk.Town, busy: bool, mut out: town.desk.Asks) {
+    if !(desk.sheet is .Wave) { w.visible = false; return }
+    if !w.visible || w.edits != desk.edits { w.refresh = true; w.edits = desk.edits; w.visible = true }
+    if w.refresh && !busy && w.wait.is_none() {
+        w.refresh = false
+        ask_wave(mut w, mut out, "list_instruments", Map.new())
+    }
+}
+
+priv fn select_instrument(mut w: Wave, i: u64, mut out: town.desk.Asks) {
+    if i >= w.ids.len() { return }
+    if w.id != w.ids[i] { w.scope = ""; w.sound = town.pro.List {} }
+    w.list.selected = .Some(i)
+    w.id = w.ids[i].clone()
+    w.name = ui.TextField { value: w.instruments[i].label.clone() }
+    w.confirm = false
+    w.sounds.clear(); w.draft.clear(); w.times = .Null
+    let args: Map<str, std.json.Value> = Map.new()
+    args.insert("instrument", value(w.id))
+    if w.scope == "library" { args.insert("in", value(w.scope)) }
+    ask_wave(mut w, mut out, "edit_instrument_sounds", move args)
+}
+
+priv fn show_book(mut w: Wave, answer: std.json.Value, mut out: town.desk.Asks) {
+    let now = member(answer, "playing")
+    let active = text(now, "id")
+    if active != w.active { w.scope = "" }
+    w.active = active.clone()
+    w.playing = if active == "" { "" } else { "On the keys: ${text(now, "name")}  ${text(now, "missing")}" }
+    let opened = text(member(answer, "opened"), "id")
+    let target = if opened != "" { opened } else if w.id == "" { active } else { w.id.clone() }
+    let index: u64 = 0
+    w.instruments.clear(); w.ids.clear()
+    if answer.get_view("instruments") is .Some(items) {
+        for i in 0..items.len() {
+            let .Some(item) = items.at_view(i) else { continue }
+            let id = text(item, "id"); let label = text(item, "name")
+            if id == target { index = w.ids.len() }
+            let note = if id == w.active { "On keys" } else { text(item, "memory") }
+            w.ids.push(id)
+            w.instruments.push(town.pro.ListRow { label: label.clone(), note, info: town.pro.Info { title: label, text: "Select this instrument to hear it, load it onto the keys or edit its sounds." } })
+        }
+    }
+    if w.ids.is_empty() {
+        w.id = ""; w.list = town.pro.List {}; w.sounds.clear(); w.draft.clear(); w.times = .Null
+    } else { select_instrument(mut w, index, mut out) }
+}
+
+priv fn show_sounds(mut w: Wave, answer: std.json.Value) {
+    w.scope = text(answer, "in")
+    w.own = member(answer, "pieceKeepsItsOwnEdits").as_bool() ?? false
+    w.times = member(answer, "sounds")
+    w.sounds.clear()
+    for i in 0..w.times.len() {
+        let .Some(item) = w.times.at_view(i) else { continue }
+        let name = text(item, "name")
+        let duration = digits(number(item, "playsSec") ?? 0.0)
+        let mark = if member(item, "edited").as_bool() ?? false { "Edited · " } else { "" }
+        w.sounds.push(town.pro.ListRow { label: name.clone(), note: "$mark$duration s", info: town.pro.Info { title: name, text: "Select this sound to set its start, end, fades and level. Unapplied values are discarded." } })
+    }
+    let i = w.sound.selected ?? 0
+    pick_sound(mut w, if i < w.sounds.len() { i } else { 0 })
+}
+
+fn wave_answer(mut w: Wave, move outcome: town.desk.Outcome, visible: bool, mut out: town.desk.Asks) {
+    w.wait = .None
+    // The preview may have been decoding when the person pressed Stop.
+    if w.preview && (w.stopped || !visible) { let _ = out.ask(.Hush) }
+    w.preview = false; w.stopped = false
+    if outcome is .Refused { why } {
+        w.notice = why.clone()
+        if w.tool == "open_instrument" { ask_wave(mut w, mut out, "import_instrument", Map.new()) }
+        return
+    }
+    let .Told(answer) = move outcome else { return }
+    // Reading the waiting flag after a refusal must not replace a cancellation
+    // with the previous file's report.
+    if w.notice == "" && answer.get_view("said") is .Some(lines) {
+        let notes = std.json.decode<Vec<str>>(lines.encode()) catch { _ => [] }
+        if !notes.is_empty() { w.notice = std.text.join(notes, " ") }
+    }
+    if w.tool == "import_instrument" || w.tool == "open_instrument" {
+        w.less = member(answer, "waitsForLoadLess").as_bool() ?? false
+    }
+    if !visible { return }
+    if answer.get_view("instruments").is_some() { show_book(mut w, answer, mut out) }
+    else if answer.get_view("savedAs").is_some() {
+        w.id = text(member(answer, "instrument"), "id")
+        w.refresh = true
+    } else if answer.get_view("sounds").is_some() { show_sounds(mut w, answer) }
+}
+
+fn wave_on(mut w: Wave, move msg: WaveMsg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    let args: Map<str, std.json.Value> = Map.new()
+    match msg {
+        .Show => { let _ = out.ask(.Show(.Wave)); return }
+        .Close | .Stop => {
+            let _ = out.ask(.Hush)
+            w.stopped = w.preview
+            if msg is .Close { w.confirm = false; let _ = out.ask(.Show(.None)) }
+            return
+        }
+        _ => {}
+    }
+    if w.wait.is_some() { return }
+    match msg {
+        .Type(i, change) => {
+            if i == 5 { let _ = w.name.apply_change(change) }
+            else if i < w.draft.len() { let _ = w.draft[i].apply_change(change) }
+            return
+        }
+        .Confirm(yes) => { w.confirm = yes; return }
+        .Instrument(e) => {
+            if w.list.take(e) is .Some(id) { cmds.focus(id) }
+            if e is .Select(i, _, _) { select_instrument(mut w, i, mut out) }
+            return
+        }
+        .Sound(e) => {
+            if w.sound.take(e) is .Some(id) { cmds.focus(id) }
+            if e is .Select(i, _, _) { pick_sound(mut w, i) }
+            return
+        }
+        _ => {}
+    }
+    w.notice = ""; w.confirm = false
+    w.preview = msg is .Preview || msg is .Hear
+    match msg {
+        .Refresh => { w.refresh = true; return }
+        .Open => { ask_wave(mut w, mut out, "open_instrument", move args); return }
+        .Less | .Dismiss => {
+            args.insert(if msg is .Less { "loadLess" } else { "dismiss" }, value(true))
+            ask_wave(mut w, mut out, "import_instrument", move args); return
+        }
+        _ => {}
+    }
+    if w.id == "" { return }
+    args.insert("instrument", value(w.id))
+    let tool = match msg {
+        .Preview => "audition_instrument"
+        .Load => "load_instrument"
+        .Rename => { args.insert("name", value(w.name.value)); "rename_instrument" }
+        .Delete => "delete_instrument"
+        .Export(format) => { args.insert("format", value(format)); "export_instrument" }
+        _ => "edit_instrument_sounds"
+    }
+    if tool == "edit_instrument_sounds" {
+        match msg {
+            .Save(mode) => args.insert("save", value(mode))
+            .Revert => args.insert("revert", value(true))
+            .Scope(scope) => args.insert("in", value(scope))
+            _ => {
+                let .Some(i) = w.sound.selected else { return }
+                let .Some(item) = w.times.at_view(i) else { return }
+                args.insert("in", value(w.scope))
+                if !(msg is .Fades || msg is .Reset(true)) { args.insert("sound", value(text(item, "name"))) }
+                if msg is .Reset(_) { args.insert("reset", value(true)) }
+                else {
+                    if msg is .Hear { args.insert("hear", value(true)) }
+                    let keys = controls()
+                    for j in 0..w.draft.len() {
+                        if msg is .Fades && j != 2 && j != 3 { continue }
+                        let .Some(n) = decimal(w.draft[j].value) else { w.notice = "Enter a number for ${keys[j]}."; return }
+                        // The report rounds seconds. Never quantize untouched cuts on Apply.
+                        if msg is .Fades || digits(number(item, keys[j]) ?? 0.0) != w.draft[j].value { args.insert(keys[j].clone(), value(n)) }
+                    }
+                }
+            }
+        }
+    }
+    ask_wave(mut w, mut out, tool, move args)
+}

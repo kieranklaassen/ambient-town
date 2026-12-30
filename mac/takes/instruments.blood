@@ -127,7 +127,11 @@ fn recording_rate(dir: str, book: Book, id: str) -> Option<f64> needs { std.sys.
 }
 
 struct Request { e: town.desk.Errand, ref: Option<Named>, rollback: Option<(str, str)> = .None }
-struct Response { answer: std.json.Value, made: Option<std.json.Value> = .None, edit: Option<town.score.Edit> = .None, save: Option<InstrumentZip> = .None, load: Option<Loaded> = .None }
+struct Response {
+    answer: std.json.Value, made: Option<std.json.Value> = .None, edit: Option<town.score.Edit> = .None
+    save: Option<InstrumentZip> = .None, load: Option<Loaded> = .None
+    audition: Option<Sheet> = .None, preview: Option<town.sound.Frames> = .None
+}
 struct Problem { why: str }
 
 priv fn read_book(dir: str) -> Book needs { std.sys.Fs } fails { Problem } {
@@ -239,9 +243,15 @@ fn instrument_job(library: Option<str>, q: Request) -> Response needs { std.sys.
             let .Some(rate) = recording_rate(dir, book, r.id) else {
                 fail Problem { why: "The recording that holds the sounds of “${r.name}” is not on this Mac, so its sounds cannot be read." }
             }
-            if tool != "edit_instrument_sounds" { fail Problem { why: "This app cannot play made instruments yet." } }
+            if tool == "audition_instrument" {
+                let missing = Problem { why: "The recording of “${r.name}” could not be read." }
+                let (_, audio) = read_recording(dir, book, r, missing.clone())?
+                let sheet = lay_instrument(r, audio) catch { _ => { fail missing } }
+                extra.insert("previewing", value(r.name))
+                return Response { answer: value(extra), audition: .Some(move sheet) }
+            }
             let kept = r.clone()
-            let result = edit_sounds(mut kept, q.ref, q.e.with, rate, book)?
+            let result = edit_sounds(mut kept, q.ref, q.e.with, rate, book, dir)?
             if kept.id != r.id {
                 // Save as new shares the recording, not the original's edits.
                 let recording = book.audio.get(r.id) catch { _ => { fail bad_file() } }

@@ -1,5 +1,8 @@
 namespace town.takes
 
+// Source, take settings and instruments, with a hairline between blocks.
+pub fn mic_width() -> f32 { 232.0 + 200.0 + 160.0 + 2.0 }
+
 priv fn press(tool: str, key: str, argument: std.json.Value) -> Msg {
     let args: Map<str, std.json.Value> = Map.new()
     if key != "" { args.insert(key.clone(), argument.clone()) }
@@ -16,13 +19,18 @@ priv fn choice(mut v: ui.View<Msg>, l: town.pro.Look, key: str, label: str, on: 
 }
 
 pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
-    if !(desk.tab is .Mic) || desk.sheet is .Record || desk.sheet is .Wave { return }
     let l = town.pro.Look.of(desk.scheme)
+    // Main calls draw in both the tab and the window overlay when Mic is open.
+    if desk.sheet is .Wave && (v.scope_id() == ui.key("window").child("takes") || v.scope_id() == ui.Id.root()) {
+        draw_wave(s.wave, mut v, l.over(l.raised))
+        return
+    }
+    if !(desk.tab is .Mic) || desk.sheet is .Record { return }
     let label = v.style(l.words(l.muted, l.label_size))
     let group = ui.Box { w: .Hug, h: .Hug, style: v.style(ui.Style { bg: .Some(l.press), radius: l.radius, pad: ui.Insets.all(1.0) }) }
     let column = ui.Box { h: .Fill, gap: 6.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.xy(l.space+l.gap, l.space) }) }
     // Leave room for all four switches at the Mac's text size.
-    v.row("mic", ui.Box { h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
+    v.row("mic", ui.Box { w: .Hug, h: .Fixed { pt: 200.0 }, gap: 1.0, style: v.style(ui.Style { bg: .Some(l.line) }) }) { mut v =>
         v.col("source", ui.Box { w: .Fixed { pt: 232.0 }, ..column }) { mut v =>
             let live = desk.inputs[0] is .On { .. } || desk.inputs[0] is .Opening
             choice(mut v, l, "input", "Live input", live, "Opens the same input Record uses. With Record off, Keep can still catch what you play. Switch off to close the input.", press("set_live_input", "enabled", value(!live)))
@@ -84,6 +92,10 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 .Finishing => ("Finishing…", "The last of the take is arriving. It lands on the field as a stroke in a moment.")
             }
             town.pro.record(mut v, "record", title, town.pro.Press { on: s.recording, off: s.finishing || s.arming.is_some() }, town.pro.Info { title: title.clone(), text }, l, { move i => Msg.Say(move i) }, press("set_recording", "recording", value(!s.recording)))
+        }
+        v.col("made", ui.Box { w: .Fixed(160.0), ..column }) { mut v =>
+            v.text("label", "Instruments", label)
+            wave_button(mut v, l, "library", "Made instruments…", "Open, hear and edit instruments in the library on this Mac.", false, .Show)
         }
     }
 }
