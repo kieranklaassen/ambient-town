@@ -1,5 +1,75 @@
 namespace town.plughost
 
+test "both latency notifications mark the instance and only the offline link excludes device delay" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files, Tables, Vst } {
+        let p = town.sound.Library.zeroed(1, STORAGE)
+        defer Files.free(p)
+        let obj = p + 3200
+        put(obj + 24, p)
+        assert restart(obj, 4) == 1 && word(p + RETIME) == 0
+        assert restart(obj, 8) == 0 && word(p + RETIME) == 1
+        put(p + RETIME, 0)
+        latency(p, 0, 12, 0, 0)
+        assert word(p + RETIME) == 1
+        assert town.sound.link_init(p, 512)
+        // A stand-in IAudioProcessor. The event count callback has the same
+        // signature as getLatencySamples and reads the word at object + 24.
+        put(p + 2048, obj)
+        put(obj, obj + 32)
+        put(obj + 32 + 6 * 8, Tables.count().raw())
+        put(obj + 24, 64)
+        processor_latency(p, p)
+        let old = town.sound.link_late(p)
+        assert old == 576 && latency_change(p, old) is .None
+        put(obj + 24, 192)
+        processor_latency(p, p)
+        assert latency_change(p, old) is .Some(.Latency { frames }) && frames == 704 && frames == town.sound.link_late(p)
+        town.sound.link_offline(p)
+        assert town.sound.link_late(p) == 192
+    } }
+}
+
+test "an offline mixer gets exactly the requested frames across wraps and a mid-block event" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.Unsafe } { provide { town.sound.Library, Files, town.sound.Wake, town.sound.Sleep } {
+        let link = town.sound.Library.zeroed(1, town.sound.LINK_BYTES + 3072)
+        defer Files.free(link)
+        let p = link + town.sound.LINK_BYTES
+        assert town.sound.link_init(link, 512)
+        assert !town.sound.link_wait(link, 0, 0, p, p + 512, 1)
+        town.sound.link_offline(link)
+        scope {
+            let t = fork {
+                let end = std.sys.Clock.now() + 3000000000
+                let frames = 0u64
+                let gain = 1.0f32
+                while frames < 16500 && std.sys.Clock.now() < end {
+                    let (at, n, event) = town.sound.link_take(link, p + 2048, p + 2560)
+                    if event is .Some(.Knob { value: x, .. }) { gain = x }
+                    if n == 0 { continue }
+                    for i in 0..n { sample(p + 2048 + i * 4, gain * value(p + 2048 + i * 4)) }
+                    town.sound.link_finish(link, at, n, p + 2048, p + 2560)
+                    town.sound.link_answer(link)
+                    frames += n
+                }
+                frames
+            }
+            let at = 0u64
+            for block in 0..200 {
+                let n = if block % 2 == 0 { 37u64 } else { 128u64 }
+                if block == 0 { town.sound.link_knob(link, 1, 0.5, 17) }
+                for i in 0..n { sample(p + i * 4, (at + i + 1).to_f32()) }
+                assert town.sound.link_wait(link, p, 0, p + 512, p + 1024, n)
+                for i in 0..n {
+                    let gain = if at + i < 17 { 1.0f32 } else { 0.5f32 }
+                    assert value(p + 512 + i * 4) == (at + i + 1).to_f32() * gain && value(p + 1024 + i * 4) == 0.0
+                }
+                at += n
+            }
+            assert std.tasks.Task.join_ok(move t) == 16500
+        }
+    } } }
+}
+
 test "JUCE counts bytes, not digits, and wraps two independent streams" {
     assert block([86u8, 83, 84]) == "3.VMEU"
     assert unblock("2.VMEU") is .None && unblock("1.??") is .None
@@ -48,15 +118,23 @@ test "a saved control resolves by id rather than position, with choices numbered
 test "the worker names a helper that exits before its first answer" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { std.Unsafe } { provide { town.plugins.Files } {
         let folder = std.sys.Env.var("TMPDIR") ?? "."
-        let b = town.plugins.open("/usr/bin/false", folder, "test instrument", "", 512)
+        let b = town.plugins.Bench.new("/usr/bin/false", folder)
+        assert town.plugins.open(b, "one", "test instrument", "", 512, false)
+        assert town.plugins.open(b, "two", "test instrument", "", 512, false)
+        let results: Vec<town.plugins.Event> = Vec.new()
         scope {
             let t = fork { provide { std.mem.Arena } { town.plugins.work(b) } }
+            let end = std.sys.Clock.now() + 3000000000
+            while results.len() < 2 && std.sys.Clock.now() < end {
+                for e in move town.plugins.events(b) { results.push(move e) }
+                let _ = town.plugins.Files.pause(1000)
+            }
+            town.plugins.stop(b)
             let _ = std.tasks.Task.join(move t)
         }
-        let results = town.plugins.events(b)
-        assert results.len() == 1 && results[0].name == "test instrument"
-        assert results[0].reply is .Error { why } && why.contains("code(1)")
-        assert !town.plugins.ask(b, .Save)
+        assert results.len() == 2 && results[0].device != results[1].device
+        for e in results { assert e.name == "test instrument" && e.reply is .Error { why } && why.contains("code(1)") }
+        assert !town.plugins.ask(b, "one", .Save)
         town.plugins.release(move b)
     } } }
 }

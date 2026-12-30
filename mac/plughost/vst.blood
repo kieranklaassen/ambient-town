@@ -141,8 +141,11 @@ fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.
     put(scratch, 3)
     put(scratch + 512, 3)
     let _ = Vst.arrange(method(processor, 3), processor, scratch, ni, scratch + 512, no)
-    // ProcessSetup: realtime, float, maximum block size, sample rate.
-    put(info, 0)
+    // ProcessSetup and both ProcessData records must agree on kOffline (2).
+    let mode = word(p + OFFLINE) * 2
+    put(info, mode)
+    put(p + 2056, mode)
+    put(p + 2944, mode)
     put(info + 8, 128)
     real(info + 16, 48000.0)
     if Vst.call(method(processor, 7), processor, info) != 0 { fail Setup { code: -22, step: "setupProcessing" } }
@@ -179,8 +182,8 @@ fn setup(p: u64, f: u64, cid: str, link: u64) needs { Tables, Changes, Vst, std.
     // Steinberg's base AudioEffect returns kNotImplemented for this notification.
     let status = Vst.enable(method(processor, 8), processor, 1)
     if status != 0 && status != 3 { fail Setup { code: -26, step: "setProcessing returned $status" } }
-    town.sound.link_latency(link, Vst.number(method(processor, 6), processor).to_u32())
     put(p + 2048, processor)
+    processor_latency(p, link)
     put(data + 40, p + CHANGES)
 }
 

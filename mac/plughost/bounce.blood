@@ -1,0 +1,117 @@
+namespace town.plughost
+
+/// Plays the live instance at the device rate while the driver makes and renders two copies.
+@c_fn("town_plug_live")
+pub fn live(p: u64) -> u64 {
+    provide { std.Unsafe } { provide { Thread, town.sound.Wake } {
+        let base = Timebase {}
+        if realtime(mut base) != 0 { return 1 }
+        let link = word(p)
+        let ticks = Thread.ticks()
+        let calls = 0u64
+        let missed = 0u64
+        let peak = 0.0f32
+        while word(p + 8) == 0 {
+            std.sync.fence(std.sync.Ordering.Acquire)
+            let _ = Thread.wait(ticks + base.ticks(calls * 512000000000 / 48000))
+            for j in 0..4 {
+                if calls % 48 == 0 && j == 0 && word(p + 40) != 0 { town.sound.link_note(link, 1, 440.0, 0.8, 9) }
+                if calls % 48 == 32 && j == 0 && word(p + 40) != 0 { town.sound.link_note(link, 1, 440.0, 0.0, 9) }
+                for i in 0..128 { sample(p + 64 + i * 4, dry(calls * 512 + j * 128 + i)) }
+                let ok = town.sound.link_play(link, p + 64, p + 64, p + 576, p + 1088, 128)
+                if calls > 0 && !ok { missed += 1 }
+                for i in 0..128 { peak = std.f32.max(peak, value(p + 576 + i * 4).abs()) }
+            }
+            town.sound.link_wake(link)
+            calls += 1
+        }
+        put(p + 16, calls)
+        put(p + 24, missed)
+        sample(p + 32, peak)
+    } }
+    0
+}
+
+priv const LENGTH: u64 = 480000
+
+priv fn copies(b: town.plugins.Bench, name: str, plugin: str, state: str, params: Vec<town.plugins.Knob>, mut longest: u64) -> bool needs { std.Unsafe, Files, town.sound.Library, std.sys.Clock, std.sys.Stdio, town.sound.Wake, town.sound.Sleep } {
+    let p = town.sound.Library.zeroed(1, LENGTH * 8 + 1536)
+    if p == 0 { return false }
+    defer Files.free(p)
+    let different = 0u64
+    for pass in 0..2 {
+        if !town.plugins.open(b, "copy", plugin, "", 512, true) { return false }
+        let ready = next(b, mut longest)
+        if ready.device != "copy" || !(ready.reply is .Ready { .. }) { std.sys.Stdio.eprintln("copy: ${std.json.encode(ready.reply)}"); return false }
+        if !town.plugins.ask(b, "copy", .Apply { state: state.clone(), params: params.clone() }) { return false }
+        let applied = next(b, mut longest)
+        if applied.device != "copy" || !(applied.reply is .Done) { std.sys.Stdio.eprintln("apply: ${std.json.encode(applied.reply)}"); return false }
+        if !town.plugins.ask(b, "copy", .Knobs) { return false }
+        let check = next(b, mut longest)
+        let .Knobs { params: got } = check.reply else { return false }
+        if got.len() != params.len() { return false }
+        for i in 0..params.len() {
+            if (params[i].value - got[i].value).abs() > 0.000001 { std.sys.Stdio.eprintln("$name copy knob=$i live=${params[i].value} copy=${got[i].value}"); return false }
+        }
+        let start = std.sys.Clock.now()
+        let at = 0u64
+        let blocks = 0u64
+        let sum = 0.0f64
+        while at < LENGTH {
+            let n = std.num.min(LENGTH - at, if blocks % 3 == 0 { 37u64 } else { 128u64 })
+            if name == "dexed" && blocks % 240 == 0 { town.sound.link_note(ready.link, 1, 440.0, 0.8, 13) }
+            if name == "dexed" && blocks % 240 == 168 { town.sound.link_note(ready.link, 1, 440.0, 0.0, 3) }
+            for i in 0..n { sample(p + i * 4, dry(at + i)) }
+            if !town.sound.link_wait(ready.link, p, p, p + 512, p + 1024, n) { std.sys.Stdio.eprintln("$name wait failed at $at"); return false }
+            for i in 0..n {
+                let out = p + 1536 + (at + i) * 8
+                let l = p + 512 + i * 4
+                let r = l + 512
+                if pass == 0 { int(out, uint(l)); int(out + 4, uint(r)) }
+                else if uint(out) != uint(l) || uint(out + 4) != uint(r) { different += 1 }
+                let x = value(l).to_f64()
+                sum += x * x
+            }
+            at += n
+            blocks += 1
+        }
+        let speed = 10000000000.0 / (std.sys.Clock.now() - start).to_f64()
+        let rms = (sum / LENGTH.to_f64()).sqrt()
+        let ok = speed > 1.0 && rms > 0.000001 && rms < 100.0
+        std.sys.Stdio.eprintln("$name pass=$pass frames=$at blocks=$blocks speed=${speed}x rms=$rms copied_knobs=${params.len()} passed=$ok")
+        if !ok || !town.plugins.close(b, "copy") { return false }
+        let closed = next(b, mut longest)
+        if closed.device != "copy" || !(closed.reply is .Closed) { return false }
+        if pass == 1 && name == "reverb" {
+            let then = std.sys.Clock.now()
+            let answered = town.sound.link_wait(ready.link, 0, 0, p + 512, p + 1024, 37)
+            let elapsed = std.sys.Clock.now() - then
+            let bounded = !answered && elapsed >= 2000000000 && elapsed < 2500000000
+            std.sys.Stdio.eprintln("closed offline helper wait_ns=$elapsed passed=$bounded")
+            if !bounded { return false }
+        }
+    }
+    let equal = different == 0
+    std.sys.Stdio.eprintln("$name bit_equal=$equal different_frames=$different required=${name == "reverb"}")
+    equal || name != "reverb"
+}
+
+fn bounce_proof(b: town.plugins.Bench, name: str, plugin: str, mut longest: u64) -> bool needs { std.Unsafe, Files, town.sound.Library, Thread, std.sys.Clock, std.sys.Stdio, town.sound.Wake, town.sound.Sleep } {
+    if !town.plugins.ask(b, "live", .Capture) { return false }
+    let snapshot = next(b, mut longest)
+    let .Captured { state, params } = snapshot.reply else { return false }
+    let p = town.sound.Library.zeroed(1, 1600)
+    if p == 0 { return false }
+    put(p, snapshot.link)
+    if name == "dexed" { put(p + 40, 1) }
+    let thread = 0u64
+    if Thread.start(mut thread, 0, Thread.live().raw(), p) != 0 { Files.free(p); return false }
+    let ok = copies(b, name, plugin, state, params, mut longest)
+    std.sync.fence(std.sync.Ordering.Release)
+    put(p + 8, 1)
+    if Thread.join(thread, 0) != 0 { return false }
+    let played = word(p + 16) > 1 && word(p + 24) == 0 && value(p + 32) > 0.0
+    std.sys.Stdio.eprintln("$name live callbacks=${word(p + 16)} missed=${word(p + 24)} peak=${value(p + 32)} passed=$played")
+    Files.free(p)
+    ok && played
+}
