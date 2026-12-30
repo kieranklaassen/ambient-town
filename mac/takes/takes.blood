@@ -237,6 +237,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     if changed || listen || before != s.recording || !(action is .Sync) || chunk.is_some() || send {
         let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
         let job = Job {
+            dir: folder()
             part: chunk, instrument: if send { s.instrument.clone() } else { .None }
             number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
             source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action

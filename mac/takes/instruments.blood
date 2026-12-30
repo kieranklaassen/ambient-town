@@ -79,10 +79,10 @@ priv fn write_book(dir: str, book: Book) needs { std.sys.Fs } fails { Problem } 
     } }
 }
 
-fn add_instrument(raw: std.json.Value, rate: f64, wav: [u8]) needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { Problem } {
+fn add_instrument(place: Option<str>, raw: std.json.Value, rate: f64, wav: [u8]) needs { std.sys.Fs, std.sys.Random } fails { Problem } {
     let .Some(r) = recipe(raw) else { return }
     let bad = Problem { why: "The instrument's recording could not be saved on this Mac." }
-    let .Some(dir) = folder() else { fail bad }
+    let .Some(dir) = place else { fail bad }
     let book = read_book(dir)?
     let known = for old in book.instruments { if text(old, "id") == r.id { break true } } else { false }
     let missing = recording_rate(dir, book, r.id).is_none()
@@ -125,8 +125,8 @@ priv fn instrument_name(input: str) -> str {
     std.text.trim(out)
 }
 
-fn instrument_job(q: Request) -> Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Problem } {
-    let .Some(dir) = folder() else { fail Problem { why: "The instrument library could not be found on this Mac." } }
+fn instrument_job(place: Option<str>, q: Request) -> Response needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let .Some(dir) = place else { fail Problem { why: "The instrument library could not be found on this Mac." } }
     let book = read_book(dir)?
     let extra: Map<str, std.json.Value> = Map.new()
     let tool = q.e.tool
