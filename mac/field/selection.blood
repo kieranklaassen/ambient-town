@@ -4,6 +4,7 @@ namespace town.field
 pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Crop, Size(u64), Delete, ClearAuto }
 
 struct After {
+    sketch: Option<str> = .None
     merge: bool = false
     id: u64, hand: Option<town.desk.Hand> = .None, seek: Option<f64> = .None
     was: Option<std.json.Value> = .None

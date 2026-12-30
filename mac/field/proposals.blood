@@ -1,0 +1,80 @@
+namespace town.field
+
+// The last ghost painted wins a press. Coordinates are local to the pane.
+fn proposal_at(desk: town.desk.Town, p: Pane, x: f32, y: f32) -> Option<str> {
+    if x < 0.0 || y < 0.0 || x >= p.w || y >= p.h || y >= p.y(24.0) { return .None }
+    let row = p.row_at(y)
+    let sec = p.sec(x).to_f64()
+    let end = desk.piece.session.score.transport.brace.length_sec ?? 32.0
+    for i in 0..desk.proposals.len() {
+        let q = desk.proposals[desk.proposals.len() - 1 - i]
+        if q.at < end && row >= q.row && row < q.row + q.rows && sec >= q.at && sec < q.at + q.sec { return .Some(q.id.clone()) }
+    }
+    .None
+}
+
+fn proposal_press(desk: town.desk.Town, p: Pane, x: f32, y: f32, mut out: town.desk.Asks, keep: bool = true) -> bool {
+    let .Some(id) = proposal_at(desk, p, x, y) else { return false }
+    resolve_proposals([id], keep, mut out)
+    true
+}
+
+fn erase_proposals(desk: town.desk.Town, row: u64, a: f64, b: f64, mut out: town.desk.Asks) {
+    let ids: Vec<str> = []
+    let end = desk.piece.session.score.transport.brace.length_sec ?? 32.0
+    for q in desk.proposals {
+        if q.at < end && row >= q.row && row < q.row + q.rows && q.at < std.f64.max(a, b) - 1e-6 && q.at + q.sec > std.f64.min(a, b) + 1e-6 {
+            ids.push(q.id.clone())
+        }
+    }
+    if !ids.is_empty() { resolve_proposals(ids, false, mut out) }
+}
+
+// No ids asks Agent for all, including those now past the end when dropping.
+fn resolve_proposals(ids: Vec<str>, keep: bool, mut out: town.desk.Asks) {
+    let args = std.json.object()
+    args.push("answer", .Str { value: if keep { "keep" } else { "drop" } })
+    if !ids.is_empty() {
+        let items = std.buf.new<std.json.Value>()
+        for id in ids { items.push(.Str { value: id.clone() }) }
+        args.push("proposalIds", .List { items: move items })
+    }
+    let _ = out.ask(.Have { part: .Agent, tool: "resolve_proposals", with: args.finish() })
+}
+
+fn proposals(mut v: ui.View<Msg>, p: Pane, l: town.pro.Look, desk: town.desk.Town) {
+    let score = desk.piece.session.score
+    let end = score.transport.brace.length_sec ?? 32.0
+    for q in desk.proposals {
+        if q.at >= end { continue }
+        let r = ui.Rect.new(p.x(q.at.to_f32()), p.y(q.row.to_f32()), q.sec.to_f32() * p.second, p.y(q.rows.to_f32()))
+        if r.right() <= 0.0 || r.x >= p.w || r.y >= p.h { continue }
+        let colour = argument(q.source.meta ?? .Null, "colour").as_u64() ?? 0
+        let order = 0u64
+        for track in score.tracks {
+            if track is .Audio { id, .. } && brush_id(id).is_some() {
+                if id == "brush-${q.source.id}" { break }
+                order += 1
+            }
+        }
+        let (body, ink) = brush(if colour >= 1 && colour <= 6 { colour - 1 } else { order })
+        let name = argument(q.source.meta ?? .Null, "name").as_str() ?? q.source.id.clone()
+        let key = if q.variant is .Some(id) && desk.shapes.get_view(id).is_some() { id.clone() } else { q.source.id.clone() }
+        let shape = desk.shapes.get_view(key)
+        v.stack("proposal-${q.id}", ui.Box { h: .Fill }) { mut v =>
+            v.stack("ghost", ui.Box { h: .Fill, style: v.style(ui.Style { opacity: 0.4 }) }) { mut v =>
+                let _ = v.paint_rect(ui.PaintRect { at: r, fill: l.panel.mix_srgb(body, 0.17), radius: r.h / 2.0, border_color: body, border_w: 1.0 })
+                if shape is .Some(sound) {
+                    let paint = std.json.object(); paint.push("gain", number(q.gain_db))
+                    let meta = std.json.object(); meta.push("paint", paint.finish())
+                    let clip = town.score.Clip { id: q.id.clone(), source_id: key.clone(), start_sec: q.at, duration_sec: q.sec,
+                        offset_sec: q.offset, fade_in_sec: q.fade_in, fade_out_sec: q.fade_out, fade_curve: "linear",
+                        gain_db: q.gain_db, reversed: .Some(q.reversed), meta: .Some(meta.finish()) }
+                    let seconds = if key == q.source.id { q.source.duration_sec ?? 0.0 } else { seconds_of(score, key) }
+                    wave(mut v, p, r, clip, sound, seconds.to_f32(), body, ink)
+                } else { rect(mut v, r.x, r.y + r.h / 2.0 - 0.5, r.w, 1.0, body, 0.0) }
+            }
+            tag(mut v, r, l, "$name  proposed", if shape is .Some(sound) { sound.kind } else { "" }, ink, q.fade_in.to_f32() * p.second)
+        }
+    }
+}
