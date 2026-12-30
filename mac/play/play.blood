@@ -30,6 +30,11 @@ pub enum Msg {
     Chord(town.play.ChordAction)
     ChordTick(u64)
     LeaveMap
+    MapMode(town.desk.Mapping)
+    MapPick(str)
+    LearnKey(str)
+    Unmap(str)
+    Mapped { code: str, down: bool }
     Menu(town.pro.MenuEvent)
     Notes(town.play.MakerAction)
     Perform(town.play.DeckAction)
@@ -52,6 +57,7 @@ pub struct State {
     pub player: town.play.ChordPlayer = town.play.ChordPlayer {}
     pub chords: town.play.ChordLoop = town.play.ChordLoop {}
     pub mapping: town.desk.Mapping = .Off
+    maps: Maps = Maps {}
     deck: Deck = Deck {}
     strokes: StrokeDesk = StrokeDesk {}
     midi: MidiHands = MidiHands {}
@@ -179,17 +185,18 @@ priv fn key_errand(mut s: town.play.State, desk: town.desk.Town, errand: town.de
         let .Some(enabled) = values[0].as_bool() else { return .Refused { why: "Give on as true or false." } }
         next.computer = enabled
     } else if errand.tool == "set_map_mode" {
-        if errand.with.get_view("pick") is .Some(_) {
-            return .Refused { why: "The new app cannot pick a control yet." }
-        }
-        let .Object { keys, values } = errand.with else { return .Refused { why: "Give mode as key, midi or off." } }
-        if keys.len() != 1 || keys[0] != "mode" { return .Refused { why: "Give only mode, as key, midi or off." } }
-        next.map = match values[0].as_str() {
+        arguments(errand.with,["mode","pick"]) catch { PlayingError.Bad(why) => return .Refused { why } }
+        next.map = match field_of(errand.with,"mode").as_str() {
             .Some("key") => .Key
             .Some("midi") => .Midi
             .Some("off") => .Off
             _ => return .Refused { why: "Give mode as key, midi or off." }
         }
+        let id = field_of(errand.with,"pick").as_str() ?? ""
+        if has(errand.with,"pick") && (next.map == .Off || destinations(s,desk).find_index({ t => t.id == id }).is_none()) {
+            return .Refused { why: "Pick a control from get_map with a map on." }
+        }
+        s.maps.picked = id.clone(); s.maps.learn = if next.map == .Midi { id } else { "" }
     } else {
         return .Refused { why: "The new app cannot do this yet." }
     }
@@ -206,7 +213,7 @@ pub fn on(
 ) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     // The 5 ms request wakes the player; a frame can deliver it much later.
     s.chords.clock_ns = std.sys.Clock.now()
-    if msg is .Begin && !s.ready { s.glass.prefs = load_glass() }
+    if msg is .Begin && !s.ready { s.glass.prefs = load_glass(); s.maps.table = load_maps() }
     let glass_before = s.glass.prefs
     if s.keys.menu_turn != desk.turns { s.keys.menu.take(.Close) }
     let reset = s.chords.document != .Some(desk.piece.number) || s.router.instrument != .Some(instrument_id_of(desk.piece.session.score))
@@ -242,6 +249,7 @@ pub fn on(
         emit_sounds(mut s, desk, move sounds, mut out)
     }
     dispatch(mut s, desk, move msg, mut out, mut cmds)
+    if s.maps.changed { keep_maps(s.maps); s.maps.changed = false }
     if glass_before != s.glass.prefs { keep_glass(s.glass.prefs) }
     s.deck.rig.publish(desk, mut out)
     if !s.player.playing && !s.maker.waiting() && !s.deck.rig.ticking() && s.agent.phrase.is_empty() && s.preview.steps.is_empty() && s.glass.touches.is_empty() { s.pending = false }
@@ -296,6 +304,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
                 "set_glass" => set_glass(mut s, desk, errand.with, mut out)
                 "list_tunings" | "set_tuning" | "audition_tuning" | "stop_audition" => tuning_errand(mut s, desk, errand, mut out)
                 "sung_note" => sung_note(mut s, desk, errand.with, mut out)
+                "get_map" | "map_control" | "unmap_control" | "get_midi_map" | "map_midi_control" | "unmap_midi_control" | "move_control" => map_errand(mut s,desk,errand,mut out,mut cmds)
                 "note_on" | "note_off" | "bend_note" | "play_notes" => note_errand(mut s, desk, errand, mut out)
                 "get_perform" | "go_to_scene" | "set_sound_in" | "set_dial" | "play_cue" | "reset_performance"
                 | "capture_scene" | "edit_scene" | "remove_scene" | "add_cue" | "remove_cue" | "set_perform_options" => perform_errand(mut s.deck, desk, errand.tool, errand.with, mut out)
@@ -307,11 +316,13 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             let _ = out.ask(.Reply { to: errand.id, outcome: move outcome })
         }
         .Midi { port, bytes } => {
+            if mapped_midi(mut s,desk,port,bytes,mut out,mut cmds) { return }
             let notes: Vec<Sound> = []
             s.midi.read(port,bytes,mut s.router,mut notes)
             emit_sounds(mut s,desk,move notes,mut out)
         }
         .MidiGone { port } => {
+            for id in s.maps.down.keys() { if s.maps.down.get_cloned(id.clone()) == .Some(port.clone()) { let _ = s.maps.down.shift_remove(id) } }
             let notes: Vec<Sound> = []
             s.midi.gone(port,mut s.router,mut notes)
             emit_sounds(mut s,desk,move notes,mut out)
@@ -336,6 +347,7 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             emit_sounds(mut s, desk, move sounds, mut out)
         }
         .ComputerKeysBlur => {
+            s.maps.keys = Set.new()
             release_all_computer_keys(mut s, desk, mut out)
         }
         .PointerKeyDown { index } => {
@@ -377,7 +389,27 @@ priv fn dispatch(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: tow
             next.computer = !next.computer
             set_keys(mut s, desk, next, mut out)
         }
+        .Mapped { code, down } => press_mapping(mut s,desk,code,down,mut out,mut cmds)
+        .LearnKey(code) => if s.mapping == .Key && s.maps.picked != "" {
+            let b = Binding { control: s.maps.picked.clone(), kind: "key", code }
+            s.maps.bind(b)
+        }
+        .MapPick(id) => {
+            s.maps.picked = if s.maps.picked == id { "" } else { id.clone() }
+            s.maps.learn = if s.mapping == .Midi { s.maps.picked.clone() } else { "" }
+        }
+        .Unmap(id) => {
+            let _ = s.maps.remove(s.mapping == .Key,id)
+            s.maps.learn = ""; s.maps.picked = ""
+        }
+        .MapMode(mode) => {
+            let next = keys_status(s)
+            next.map = if mode == s.mapping { .Off } else { mode }
+            s.maps.learn = ""; s.maps.picked = ""
+            set_keys(mut s,desk,next,mut out)
+        }
         .LeaveMap => {
+            s.maps.learn = ""; s.maps.picked = ""
             let next = keys_status(s)
             next.map = .Off
             set_keys(mut s, desk, next, mut out)
@@ -440,5 +472,8 @@ pub fn hears(s: town.play.State, desk: town.desk.Town, move event: ui.InputEvent
     if s.mapping != .Off && desk.sheet == .None && event.kind is .Key { key: .Escape, .. } {
         return .Send(.LeaveMap)
     }
-    hears_keys(s, desk, move event)
+    match mapped_key(s,desk,event) {
+        .Pass => if desk.typing && !(event.kind is .KeyUp { .. }) { .Pass } else { hears_keys(s,desk,move event) }
+        reply => move reply
+    }
 }

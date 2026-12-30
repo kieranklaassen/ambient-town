@@ -435,7 +435,7 @@ test "Bad key errands get one refusal without changing either setting" {
             errand("set_map_mode", "{}")?,
             errand("set_map_mode", r#"{"mode":true}"#)?,
             errand("set_map_mode", r#"{"mode":"keys"}"#)?,
-            errand("set_map_mode", r#"{"mode":"key","pick":"action:perform.scene.3"}"#)?,
+            errand("set_map_mode", r#"{"mode":"key","pick":"action:perform.scene.17"}"#)?,
             errand("set_map_mode", r#"{"pick":null,"mode":"midi"}"#)?,
         ] {
             let asks = town.desk.Asks.new(.Play, 1)
