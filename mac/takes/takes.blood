@@ -14,7 +14,8 @@ pub enum Msg {
     /// Only paths the person chose, including folders to walk.
     OpenInstrument(Vec<str>)
     /// A block of what `Ask.Listen` named.
-    Heard(town.desk.Heard)
+    // All that was heard since the last look.
+    Heard(Vec<town.desk.Heard>)
     Poll
 }
 
@@ -251,7 +252,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             } else { answered(mut s, a, mut out) }
         }
         .Do(e) => action = errand(mut s, desk, e, mut out)
-        .Heard(b) => action = .Audio(move b)
+        .Heard(blocks) => action = .Audio(move blocks)
     }
     arm(mut s, desk, mut out)
     if before && !s.recording { s.finishing = true }
