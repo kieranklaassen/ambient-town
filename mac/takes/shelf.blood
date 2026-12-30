@@ -37,7 +37,7 @@ fn merge(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.
     if sounding < 2 { refuse(mut out, e.id, "Fewer than two of these strokes sound: a muted stroke is not merged."); return }
     let sample = next_id(desk.piece.session.score, reserved(s, desk.piece.session))
     if sample >= 4000000000 { refuse(mut out, e.id, "There are no take numbers left."); return }
-    let request = out.ask(.Render { source: "$sample", clips, from: start, to: end })
+    let request = out.ask(.Render { clips, from: start, to: end })
     s.merging = .Some(Merge { request, to: e.id, sample, parts, start, end, muted: selected.len()-sounding })
 }
 

@@ -9,6 +9,7 @@ pub extern service System {
     fn start(mut thread: u64, attrs: u64, run: u64, context: u64) -> i32 = "pthread_create"
     fn detach(thread: u64) -> i32 = "pthread_detach"
     @c_symbol("town_door") fn door() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("town_talk") fn talk() -> std.ffi.CFn<fn(u64) -> u64>
 }
 
 @repr(C) @derive(Copy)

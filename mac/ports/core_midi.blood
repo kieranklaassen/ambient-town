@@ -35,6 +35,10 @@ priv const UTF8: u32 = 0x08000100
 priv fn display_name(source: u32, key: u64) -> Option<str> needs { CoreMidi } {
     let name: u64 = 0
     if CoreMidi.string(source, key, mut name) != 0 || name == 0 { return .None }
+    take_string(name)
+}
+
+fn take_string(name: u64) -> Option<str> needs { CoreMidi } {
     defer CoreMidi.release(name)
     let bytes = std.Vec.zeroed_u8(CoreMidi.length(name) * 3 + 1)
     if CoreMidi.text(name, mut bytes, UTF8) == 0 { return .None }

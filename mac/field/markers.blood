@@ -2,6 +2,11 @@ namespace town.field
 
 struct Marker { id: str, sec: f64, name: str }
 
+fn on_marker(desk: town.desk.Town) -> bool {
+    for m in markers(desk.piece.session.score) { if (m.sec - desk.at).abs() <= 0.02 { return true } }
+    false
+}
+
 fn markers(score: town.score.Score) -> Vec<Marker> {
     let found: Vec<Marker> = []
     let .Some(meta) = score.meta else { return found }

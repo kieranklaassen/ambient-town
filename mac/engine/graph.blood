@@ -35,7 +35,10 @@ fn write(p: u64, i: u64, x: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<
 fn frame(sec: f64) -> u64 { std.f64.round(std.f64.max(0.0, sec) * RATE).to_u64() }
 
 @derive(Copy)
-struct Graph { length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64 }
+struct Graph {
+    length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64
+    held: u64 = 0, resting: bool = false
+}
 
 @derive(Copy)
 struct Strip {
@@ -353,6 +356,20 @@ fn mix(root: u64, start: u64, l: u64, r: u64, n: u64, motion: Motion, jump: bool
 }
 
 priv fn slice(mut g: Graph, at: u64, l: u64, r: u64, n: u64, motion: Motion, jump: bool, tempo: Tempo) needs { town.sound.Dsp, std.Unsafe } {
+    // A new graph or transport order always runs. Even while stopped, leave
+    // the graph awake for devices, delays, moving controls and releases.
+    if jump || !(motion is .Hold) { g.held = 0; g.resting = false }
+    if g.resting {
+        let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
+        for i in 0..g.count {
+            let room = rows.read_at(i).room
+            if room != 0 { rest_room(room, n) }
+        }
+        for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
+        return
+    }
+    g.resting = g.held >= JOIN
+    if motion is .Hold { g.held += n }
     let cursor = g.head
     while cursor != 0 {
         let c = cell(cursor)
@@ -374,7 +391,7 @@ priv fn slice(mut g: Graph, at: u64, l: u64, r: u64, n: u64, motion: Motion, jum
             stroke(std.ffi.MutPtr.from_raw<Voice>(c.item).read(), at, g.length, p, g.scratch, n, if leaving { Motion.Retire } else { motion }, jump && !leaving, c)
             q = c.next
         }
-        if row.room != 0 { reflect(row.room, g.scratch, p, n) }
+        if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
         process(row, row.units, g.scratch, n, tempo, at)
         let input = if word(row.state, 1) == 0 { row.input } else { read(row.state, 6) }
         let position = std.ffi.MutPtr.from_raw<Pan>(row.state + 32)
@@ -411,6 +428,16 @@ priv fn slice(mut g: Graph, at: u64, l: u64, r: u64, n: u64, motion: Motion, jum
             right = std.f32.max(right, std.f32.abs(b))
         }
         send(row, n, channel)
+        if g.resting {
+            if row.units != 0 || row.effects != 0 || left != 0.0 || right != 0.0 ||
+               gain != read(row.state, 0) || gate != read(row.state, 1) || input != read(row.state, 6) || balance != position.read() {
+                g.resting = false
+            }
+            if row.paths != 0 {
+                let path = cell(row.paths)
+                if path.next != 0 || path.latency != 0 || std.ffi.MutPtr.from_raw<Way>(path.item).read().delay != 0 { g.resting = false }
+            }
+        }
         tell(row.state, 2, std.f32.to_bits(left).to_u64() | (std.f32.to_bits(right).to_u64() << 32))
         write(row.state, 0, gain)
         write(row.state, 1, gate)

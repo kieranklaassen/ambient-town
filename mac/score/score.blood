@@ -156,43 +156,21 @@ pub struct Session {
     pub extra: Extra = Extra {}
 }
 
-pub enum Unreadable { NotASession, TooNew { version: u64 } }
+/// A damaged manifest includes the field or unknown kind that could not be read.
+pub enum Problem { NotFound, Damaged { why: str }, SeveralSessions }
+
+pub enum Unreadable { NotASession { reason: Problem = .NotFound }, TooNew { version: u64 } }
 
 /// Reads the piece in an `.ambient` file.
 pub fn Session.read(file: [u8]) -> town.score.Session fails { town.score.Unreadable } {
-    let options = ROOM
-    let archive = zip.Archive.from_bytes_with(file, options) catch { _ => { fail .NotASession } }
-    let text = archive.bytes("session.json", options) catch { _ => { fail .NotASession } }
-    let session = std.json.decode_bytes<town.score.Session>(text) catch { _ => { fail .NotASession } }
-    if session.format != "ambient-town-session" { fail .NotASession }
-    if session.version > 1 { fail .TooNew { version: session.version } }
-    session
+    let doc = Document.read(file)?
+    move doc.session
 }
 
 /// An open piece: what its file says, and every other file inside it as it was. It is numbered, so that what arrives late for an earlier piece can be told apart.
 pub struct Document { pub session: town.score.Session, pub assets: Map<str, Vec<u8>>, pub number: u64 = 0 }
 
-/// The whole `.ambient` file. What the piece is comes first in it, and the recordings follow as they are.
-pub fn Document.write(d: town.score.Document) -> Vec<u8> fails { zip.Error } {
-    let archive = zip.Archive.new()
-    archive.put("session.json", std.bytes.of_str(std.json.encode(d.session)), .Deflated)?
-    for path in d.assets.keys() { if d.assets.get_view(path) is .Some(bytes) { archive.put(path, bytes.view_of(), .Stored)? } }
-    archive.to_bytes()
-}
-
-// A piece with long recordings is larger than what the reader takes by itself.
-priv const ROOM: zip.Options = zip.Options { max_archive_bytes: 4_294_967_296, max_entry_bytes: 2_147_483_648, max_inflated_bytes: 4_294_967_296, max_inflate_bytes: 2_147_483_648 }
-
 /// Reads a whole `.ambient` file.
 pub fn Document.read(file: [u8]) -> town.score.Document fails { town.score.Unreadable } {
-    let session = town.score.Session.read(file)?
-    let options = ROOM
-    let archive = zip.Archive.from_bytes_with(file, options) catch { _ => { fail .NotASession } }
-    let assets: Map<str, Vec<u8>> = Map.new()
-    for entry in archive.entries() {
-        if entry.path == "session.json" { continue }
-        let bytes = archive.bytes(entry.path, options) catch { _ => { fail .NotASession } }
-        assets.insert(entry.path.clone(), move bytes)
-    }
-    town.score.Document { session, assets }
+    unpack(file, true, 4_294_967_296)?
 }

@@ -47,45 +47,16 @@ priv fn line_of(p: std.json.Value) -> Vec<Point> {
 }
 
 priv fn chords_of(p: std.json.Value) -> Option<Chords> {
-    let .Some(c) = p.get_view("chords") else { return .None }
-    let .Some(.List { items }) = c.get_view("steps") else { return .None }
-    if items.len() == 0 { return .None }
-    let steps: Vec<i64> = []
-    let same = true
-    for i in 0..items.len() {
-        let .Some(n) = items.get(i).as_f64() else { return .None }
-        if i >= 8 { continue }
-        let step = nearest(std.num.clamp(n, -3.0, 3.0)).to_i64()
-        if i > 0 && step != steps[0] { same = false }
-        steps.push(step)
-    }
-    if same { return .Some(Chords { steps: [steps[0]] }) }
-    .Some(Chords { steps, every: nearest(std.num.clamp(figure(c, "every", 1.0), 1.0, 64.0)).to_u64() })
+    let .Some((steps, every)) = town.score.chord_steps(p) else { return .None }
+    .Some(Chords { steps, every })
 }
 
 priv fn way_of(p: std.json.Value) -> Option<Way> {
-    let .Some(raw) = p.get_view("way") else { return .None }
-    // This reader has no table of ways. Keep an unfamiliar id for the player that knows it.
-    let .Some(id) = field_of(raw, "id").as_str() else { return .None }
-    let count = figure(raw, "takes", 0.0)
-    if count < 2.0 || count > 8.0 || count != count.floor() { return .None }
-    let takes = count.to_u64()
-    let round: Vec<u64> = []
-    if raw.get_view("round") is .Some(.List { items }) && items.len() <= 32 {
-        for i in 0..items.len() {
-            let n = items.get(i).as_f64() ?? -1.0
-            if n < 0.0 || n >= count || n != n.floor() { round.clear(); break }
-            round.push(n.to_u64())
-        }
-    }
-    if round.is_empty() { for i in 0..takes { round.push(i) } }
-    let order: WayOrder = match text(raw, "order") {
+    let .Some(w) = town.score.way_passes(p) else { return .None }
+    let order: WayOrder = match w.order {
         "dealt" => .Dealt, "mostly-stays" => .MostlyStays, "grows" => .Grows, _ => .InTurn
     }
-    let seed = nearest(figure(raw, "seed", 0.0))
-    .Some(Way { id, takes, round, order, seed: if seed >= 0.0 && seed <= 4294967295.0 { seed.to_u32() } else { 0 },
-        far: nearest(std.num.clamp(figure(raw, "far", 0.0), 0.0, 100.0)).to_u64(),
-        holds: nearest(std.num.clamp(figure(raw, "holds", 1.0), 1.0, 64.0)).to_u64() })
+    .Some(Way { id: w.id, takes: w.takes, round: w.round, order, seed: w.seed, far: w.far, holds: w.holds })
 }
 
 priv struct Layered { z: f64, stroke: Stroke }
@@ -136,7 +107,7 @@ priv fn read_strokes(score: town.score.Score, arrived: Option<str>, duration: f6
                 fade_in_sec: std.f64.max(0.0, figure(p, "fadeIn", if p.is_null() { c.fade_in_sec } else { 0.0 })) * stretch,
                 fade_out_sec: std.f64.max(0.0, figure(p, "fadeOut", if p.is_null() { c.fade_out_sec } else { 0.0 })) * stretch,
                 chance: std.num.clamp(chance, 0.0, 1.0), automation: line_of(p), stay,
-                variant: variant_of(score, sound, c.source_id), chords: chords_of(p), way: way_of(p) }
+                variant: town.score.variant_of(score, sound, c.source_id), chords: chords_of(p), way: way_of(p) }
             if sample < FACTORY || sample >= 2 * FACTORY { x.chords = .None }
             if sample < FACTORY || sample >= 3 * FACTORY || (x.chords is .Some(chords) && chords.steps.len() > 1) { x.way = .None }
             if !moves_on_pass(x) { x.stay = .None }

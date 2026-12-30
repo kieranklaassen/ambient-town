@@ -1,0 +1,110 @@
+/// A private socket, separate from the door. Keychain prompts never hold up a tool at the door.
+namespace town.agent
+
+fn Chat.setting(mut c: Chat, to: u64, action: str, args: std.json.Value) {
+    c.settings.push(to)
+    c.wire.output.push_str("{\"to\":$to,\"action\":${quote(action)},\"args\":${args.encode()}}\n")
+}
+
+/// A paste goes straight to the private socket. Never leave even a partial key in State.
+fn Chat.give(mut c: Chat, value: str) needs { std.os.Libc } {
+    if value.is_empty() { return }
+    if kind_of(std.text.trim(value)) != "key" { c.status = "Paste an API key from the Claude Console, not a login or admin key."; return }
+    if !c.wire.output.is_empty() || c.wire.raw < 0 { c.status = "The agent is busy. Paste again in a moment."; return }
+    let paste = Wire { raw: c.wire.raw }
+    paste.output.push_str("{\"action\":\"give\",\"value\":${quote(value)}}\n")
+    if !paste.flush() || !paste.output.is_empty() {
+        if paste.sent > 0 { close(c.wire.raw); c.wire.raw = -1 }
+        c.status = "The agent could not take the key."
+        return
+    }
+    c.settings.push(0)
+}
+
+fn Chat.poll(mut c: Chat, desk: town.desk.Town, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc } {
+    if c.wire.raw < 0 || !c.wire.flush() || !c.wire.read() {
+        if c.wire.raw >= 0 { close(c.wire.raw) }
+        c.halt(false)
+        c.wire = Wire {}
+        c.status = "The agent did not answer."
+        for to in c.settings { if to != 0 { let _ = out.ask(.Reply { to, outcome: .Refused { why: c.status.clone() } }) } }
+        c.settings.clear()
+        return
+    }
+    while c.wire.line() is .Some(msg) {
+        if field(msg, "turn").as_u64() is .Some(id) {
+            c.hear(id, field(msg, "reply"), desk, mut out)
+            continue
+        }
+        let to = field(msg, "to").as_u64() ?? 0
+        let _ = try c.settings.remove(0)
+        c.key_status = field(msg, "keyStatus")
+        let why = text(msg, "why")
+        if to == 0 { c.status = why.clone(); continue }
+        let report = if text(msg, "action") == "set_agent_model" { field(msg, "models") } else { c.key_status.clone() }
+        let outcome: town.desk.Outcome = if why.is_empty() { .Told(move report) } else { .Refused { why } }
+        let _ = out.ask(.Reply { to, outcome })
+    }
+    if !c.ticking && (c.active != 0 || !c.settings.is_empty() || !c.wire.output.is_empty()) {
+        c.ticking = true
+        cmds.after(std.time.millis(if c.wire.output.is_empty() && c.wire.input.is_empty() { 50 } else { 2 }), .Poll)
+    }
+}
+
+fn model_worker(raw: i32) needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Clock, System, ui.desktop.CredentialHost, town.net.Net } {
+    let wire = Wire { raw }
+    let access = Access {}
+    let url = endpoint(std.sys.Env.var("TOWN_ANTHROPIC") ?? "")
+    let tools = window_tools(json(TOOLS))
+    let turn = Turn.new(access, url, tools, .Null, 0)
+    let active: u64 = 0
+    defer { turn.cancel(); close(raw) }
+    loop {
+        if !wire.read() { return }
+        while wire.line() is .Some(msg) {
+            if flag(msg, "stop") {
+                turn.cancel()
+                turn = Turn.new(Access {}, "", "", .Null, 0)
+                active = 0
+                continue
+            }
+            if field(msg, "turn").as_u64() is .Some(id) {
+                turn.cancel()
+                active = id
+                turn = Turn.new(access, url, tools, field(msg, "messages"), std.sys.Clock.now())
+                continue
+            }
+            let action = text(msg, "action")
+            let to = field(msg, "to").as_u64() ?? 0
+            let args = field(msg, "args")
+            let why = ""
+            if action != "set_agent_key" && action != "set_agent_model" || !field(args, "automatic").is_null() || flag(args, "lookAgain") || !field(args, "model").is_null() {
+                why = access.change(action, args, text(msg, "value"))
+            }
+            wire.output.push_str("{\"to\":$to,\"action\":${quote(action)},\"keyStatus\":${access.report()},\"models\":${access.models()},\"why\":${quote(why)}}\n")
+        }
+        if active != 0 {
+            let reply = turn.look(std.sys.Clock.now())
+            if !reply.is_empty() {
+                wire.output.push_str("{\"turn\":$active,\"reply\":$reply}\n")
+                active = 0
+                turn = Turn.new(Access {}, "", "", .Null, 0)
+            }
+        }
+        if !wire.flush() { return }
+        let watches = Watches { items: [Watch { fd: -1 }; 18] }
+        watches.items[0] = wire.watch()
+        let _ = System.wait(mut watches, std.ffi.CNfds.from_u64(1), if active == 0 { -1 } else { 40 })
+    }
+}
+
+@c_fn("town_talk")
+pub fn talk_worker(context: u64) -> u64 {
+    provide { std.Unsafe } { provide {
+        std.os.Libc, System, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live,
+        ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live, town.net.Mac, town.net.Live
+    } {
+        model_worker(context.to_i32())
+    } }
+    0
+}

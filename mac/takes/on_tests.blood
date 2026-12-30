@@ -16,6 +16,8 @@ priv fn rig() -> Rig fails { std.json.Bad } {
 
 fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
     provide { std.sys.MemFs, std.sys.Env.Test } {
+        // The window finds the folder of the library, and hands it on in the job.
+        std.sys.Env.Test.set("HOME", "/home")
         on(mut r.state, r.desk, move m, mut r.out, mut r.cmds, b)
     }
 }
@@ -391,7 +393,7 @@ test "A refused render leaves no take and no edit; only sounding strokes count" 
     assert r.out.all[0].ask is .Reply { to: 1, outcome: .Refused { why } } && why.contains("two strokes")
     assert r.out.all[1].ask is .Reply { to: 2, outcome: .Refused { why } } && why.contains("muted")
     r.send(b, order(3, "merge_strokes", r#"{"strokeIds":["c","muted","a","c"]}"#))
-    assert r.out.all.len() == 3 && r.out.all[2].ask is .Render { clips, from, to, source: "3000000003" } && clips == ["c", "a"] && from == 1.0 && to == 5.0
+    assert r.out.all.len() == 3 && r.out.all[2].ask is .Render { clips, from, to } && clips == ["c", "a"] && from == 1.0 && to == 5.0
     let request = r.out.all[2].id
     r.out.all.clear(); r.send(b, denied(request))
     assert r.out.all.len() == 1 && r.out.all[0].ask is .Reply { to: 3, outcome: .Refused { .. } } && r.state.merging.is_none()
