@@ -6,11 +6,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring (checked live on macOS 27). Live keys also sound while stopped (one compiled instrument, checked live on macOS 27). The app still has to supply the sources. |
-| Put the playhead somewhere, and it stays there | seek | part | Audio clips only. |
-| Jump back to the start of the piece | seek | part | Audio clips only. |
+| Play, pause, stop | set_transport | part | Audio clips play, and Stop lets the tails ring. Live keys and previews also sound while stopped. Checked live on macOS 27. No separate pause order. |
+| Put the playhead somewhere, and it stays there | seek | part | Strokes and automation follow the playhead. Live fingers stay on the speaker clock. No scheduled notes. |
+| Jump back to the start of the piece | seek | part | As for seek. |
 | Read or change the pass | set_pass | part | `Engine.pass` and `Engine.go` are connected to the desk. Stop resets the count; seek keeps it. There is no separate pause order. |
-| Give a sound its own loop length | set_realign | part | Audio tracks count their own passes. Lane lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. Level automation is not wired yet. |
+| Give a sound its own loop length | set_realign | part | Audio tracks count their own passes, including level automation. Loop lengths round to the nearest sample, less than a sample from today's app in the first passes (0.2–0.6 samples measured in the third), drifting by up to half a sample per pass. |
 | Set the piece's seed | set_seed | part | Stroke chance uses the seed and the counted pass. The Linux tests check draws against live-mix, including non-ASCII stroke ids. |
 | Push and pull the tape: play a little faster or slower, by hand | set_tape_speed | part | Tape moves the playhead and strokes at 0.25–4×, keeping fractional frames across changes. Keys, inputs, previews and effects keep the speaker clock. Tested in the callback on macOS 27, not by hand. The caller must restore normal speed for recording. |
 | Hear a click on every count of the bar while the piece plays | set_time | part | `click` sounds only in BPM mode, after master latency, outside the taps and export. A compiled KKF tick counted 3/8 at double tape speed through a loop on Linux and macOS 27. The switch still needs the app and Field. |
@@ -67,6 +67,20 @@ insert otherwise. Each tap reports the delay in speaker frames and subtracts
 it at the current tape speed. On macOS 27, `Master` and
 `Painted` came without a gap for half a minute, through a seek and changes of
 device. The Takes team also checked recording with BlackHole in the app.
+
+## Automation
+
+Strip level, pan, input gain and Utility gain follow the timeline sample by
+sample. Other knobs move once per render slice. LFOs keep their phase across
+rate edits, seeks and stops. Macros and seeded random steps or drift can
+share a knob with a lane. External phase has only its saved offset. A graph
+replacement starts a new Utility join. The separate auto-gain pass does not
+replay limiter automation.
+
+In the first 30 seconds of two exports on macOS 27, the level lane and EQ
+sweep lined up with the browser to the sample. Subtracting the browser left
+−127.02 dB and −60.73 dB relative to it. The sweep was 0.0021 dB louder.
+The unchanged town gave the same bytes as before on Linux and macOS 27.
 
 ## Mixer
 
@@ -130,9 +144,9 @@ midpoint. These performance changes stay out of the export.
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Set how much a stroke's height on the field changes its sound | set_depth | no |  |
+| Set how much a stroke's height on the field changes its sound | set_depth | part | Piece writes level, filter and room send. The engine follows those edits. No end-to-end check of the depth control. |
 | Pick the vibe of the piece and how much of it there is | set_vibe | no |  |
-| Set how fast strokes left alone sink through the room and fade | set_age | no |  |
+| Set how fast strokes left alone sink through the room and fade | set_age | part | The app counts passes and gives the engine the changed strokes. Piece tests cover touched strokes and loop selection. No comparison by ear over successive passes. |
 
 ## Plug-in links
 

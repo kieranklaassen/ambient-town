@@ -1,8 +1,8 @@
 namespace town.field
 
-pub enum Command { Flag, Add(f64), Remove, Nudge(i64), Name(str), Loop, Whole, Double, Bars(u64), Age(u64), Seed(u32), Depth(f64) }
+pub enum Command { Flag, Add(f64), Remove, Nudge(i64), Name(str), Loop, Whole, Double, Bars(u64), Age(u64), Seed(u32), Depth(f64), Vibe(Option<str>, Option<f64>) }
 
-enum Hold { Flag(str), End(town.piece.LengthBase), Depth }
+enum Hold { Flag(str), End(town.piece.LengthBase), Depth, Vibe }
 struct Pull {
     hold: Hold, x: f32, last: f32, second: f32, start: f64, free: bool, moving: bool = false
 }
@@ -78,6 +78,7 @@ fn timeline_edit(mut s: State, desk: town.desk.Town, command: Command, serial: u
         .Age(n) => town.piece.age_rows(score, n)?
         .Seed(n) => town.piece.seed(score, n)?
         .Depth(amount) => town.piece.depth(score, amount)?
+        .Vibe(id, amount) => town.piece.set_vibe(score, id, amount)?
         .Flag => mark(mut s, desk, "", .None, .None, on_marker(desk), serial)?
         .Add(at) => mark(mut s, desk, "", .Some(at), .None, false, serial)?
         .Remove => mark(mut s, desk, s.mark.clone(), .None, .None, true, serial)?
@@ -152,6 +153,7 @@ fn pull_edit(mut s: State, desk: town.desk.Town, d: Pull) -> town.score.Edit fai
     let score = desk.piece.session.score
     let at = d.start + ((d.last - d.x) / d.second).to_f64()
     match d.hold {
+        .Vibe => town.piece.set_vibe(score, .None, .Some(std.num.clamp(at, 0.0, 1.0)))?
         .Depth => town.piece.depth(score, (std.num.clamp(at, 0.0, 1.0) * 100.0).round() / 100.0)?
         .Flag(id) => {
             let step = if d.free { 0.0 } else { s.grid.seconds(score) }
@@ -165,7 +167,7 @@ fn pull(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.desk
     let .Some(d) = s.pull.take() else { return }
     if e.kind is .Mods { d.free = e.mods.opt } else { d.last = e.x - 40.0 }
     let done = e.kind is .Up { .. }
-    if !d.moving && !(d.hold is .Depth) && (d.last - d.x).abs() < 3.0 {
+    if !d.moving && !(d.hold is .Depth) && !(d.hold is .Vibe) && (d.last - d.x).abs() < 3.0 {
         if !done { s.pull = .Some(move d) }
         else if d.hold is .Flag(_) { s.held = false; let _ = out.ask(.Seek { sec: seek_at(desk.piece.session.score, d.start) }) }
         return

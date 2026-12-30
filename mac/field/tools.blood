@@ -222,11 +222,13 @@ fn setting(mut v: ui.View<Msg>, l: town.pro.Look, c: Cell, s: State, desk: town.
             words(mut v, "value", 61.0, 12.0, "${(score.transport.brace.length_sec ?? 32.0).to_u64()} s", l.words(l.text, l.text_size))
         }
         "Vibe" => {
+            let setting = town.score.vibe(score)
+            let (name, _, _) = vibe_details(setting.id)
             rect(mut v, 32.0, 8.0, 84.0, l.row, l.raised, l.radius)
-            words(mut v, "title", 0.0, 13.0, "Vibe", label)
-            words(mut v, "name", 40.0, 12.0, "Clean", text)
-            v.stack("menu", placed(98.0, 14.0)) { mut v => icon(mut v, "menu", l.off) }
-            fader(mut v, l, 124.0, c.w - 172.0, 0.7, l.off, "70%")
+            words(mut v, "title", 0.0, 13.0, "Vibe", l.words(l.muted, l.label_size))
+            words(mut v, "name", 40.0, 12.0, name, l.words(l.text, l.text_size))
+            v.stack("menu", placed(98.0, 14.0)) { mut v => icon(mut v, "menu", l.muted) }
+            fader(mut v, l, 124.0, c.w - 172.0, setting.amount.to_f32(), if setting.id == "clean" { l.off } else { l.accent }, "${(setting.amount * 100.0).round().to_u64()}%")
         }
         "Depth" => {
             let depth = depth_of(desk)

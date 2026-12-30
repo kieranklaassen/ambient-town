@@ -1,0 +1,26 @@
+namespace town.score
+
+/// Clean leaves the mix alone but remembers the amount for the next choice.
+@derive(Eq)
+pub struct Vibe { pub id: str = "clean", pub amount: f64 = 0.7 }
+
+pub fn vibe_ids() -> Vec<str> {
+    ["clean", "tape", "cassette", "dust", "radio", "crunch", "grit", "fog", "glass"]
+}
+
+/// The file and the field agree down to the whole percent.
+pub fn vibe_amount(amount: f64) -> f64 {
+    if !amount.is_finite() { return Vibe {}.amount }
+    let percent = std.num.clamp(amount, 0.0, 1.0) * 100.0
+    let low = percent.floor()
+    (if percent - low < 0.5 { low } else { low + 1.0 }) / 100.0
+}
+
+pub fn vibe(score: Score) -> Vibe {
+    let setting = Vibe {}
+    if score.meta is .Some(meta) && meta.get_view("vibe") is .Some(v) {
+        if v.get_view("id") is .Some(.Str { value }) && vibe_ids().contains(value) { setting.id = value.clone() }
+        if v.get_view("amount") is .Some(a) && a.as_f64() is .Some(n) { setting.amount = vibe_amount(n) }
+    }
+    setting
+}
