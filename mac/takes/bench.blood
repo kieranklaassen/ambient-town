@@ -29,6 +29,7 @@ enum Action {
 }
 
 struct Job {
+    part: Option<Part> = .None, instrument: Option<Request> = .None
     number: u64, bpm: f64, brace: Brace, playhead: f64
     source: str, recording: Option<u64>, input: bool, tap: town.desk.From, action: Action
 }
@@ -36,12 +37,14 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    response: Option<Response> = .None, problem: Option<str> = .None, warning: Option<str> = .None
     number: u64, ghosts: Option<Vec<Ghost>> = .None, batches: Vec<Batch> = []
     finished: bool = false
     report: Option<u64> = .None, fault: Option<(Option<u64>, str)> = .None
 }
 
 struct Deck {
+    wav: Vec<u8> = []
     number: u64, recorder: Recorder = Recorder {}, recording: Option<u64> = .None
     layer: Option<Ghost> = .None, shown: Option<u64> = .None
     grew: Option<u64> = .None, held: Vec<Ghost> = [], under: Vec<Ghost> = []
@@ -49,7 +52,7 @@ struct Deck {
     cuts: Vec<Phrase> = [], input_cuts: Vec<Phrase> = []
 }
 
-pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random } {
+pub fn work(b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs } {
     let d = Deck { number: 0 }
     loop {
         let job = b.jobs.recv() catch { _ => { return } }
@@ -142,9 +145,19 @@ priv fn collect(mut d: Deck, id: u64, mut result: Update) needs { std.sys.Clock,
     }
 }
 
-priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random } {
+priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs } {
     if d.number != j.number { d = Deck { number: j.number } }
     let result = Update { number: j.number }
+    if j.part is .Some(p) {
+        d.wav.append_move(move p.bytes)
+        if p.last is .Some((raw, rate)) {
+            add_instrument(raw, rate, d.wav) catch { Problem { why } => result.warning = .Some(why) }
+            d.wav = []
+        }
+    }
+    if j.instrument is .Some(q) {
+        result.response = try { Option<Response>.Some(instrument_job(q)?) } catch { Problem { why } => { result.problem = .Some(why); .None } }
+    }
     let show = true
     let refresh = true
     if d.recording != j.recording || j.action is .Repatch {

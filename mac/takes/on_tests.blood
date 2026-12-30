@@ -21,7 +21,7 @@ priv fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
 }
 
 // Run the actual jobs between two window turns, without racing a timer.
-priv fn Rig.drain(mut r: Rig, b: Bench) needs { std.sys.Clock, std.sys.Random } {
+priv fn Rig.drain(mut r: Rig, b: Bench) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
     while b.jobs.try_recv() is .Ok(job) {
         let update = process(mut r.deck, move job)
         assert b.results.try_send(move update) is .Ok(_)
@@ -401,4 +401,116 @@ test "Merge checks the sounding span and refuses without rendering or editing" {
     r.desk.piece.session.score.tracks.clear()
     r.send(b, order(7, "delete_take", r#"{"soundId":3000000002}"#))
     assert r.out.all[6].ask is .Reply { to: 7, outcome: .Refused { why } } && why.contains("cannot yet delete")
+}
+
+priv fn with_bell() -> Rig fails { std.json.Bad } {
+    let r = rig()?
+    r.desk.piece.session.score.tracks.push(.Instrument {
+        id: "synth", name: "Keys", destination: .Master, strip: town.score.Strip { inserts: [], sends: [] }
+        device: town.score.Device { id: "keys", device_id: "zone-sampler", params: Map.new() }
+    })
+    r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"b","name":"Bell"}}"#)?)
+    r.desk.piece.session.made = std.json.Value.parse(r#"[{"kind":"instrument","id":"b","name":"Bell","createdAt":1,"from":"played","take":3000000001,"sounds":[{"name":"hit","start":0,"frames":100,"channels":1,"edit":{"fadeOut":40}}],"zones":[{"sample":"hit","rootKey":63}]}]"#)?
+    r.desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000001,"sampleRate":1000,"file":"audio/b.wav"}]"#)?
+    r.desk.piece.assets.insert("audio/b.wav", [11, 22, 33])
+    r
+}
+
+priv fn Rig.instrument_order(mut r: Rig, b: Bench, tool: str, args: str) needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
+    r.out.all.clear()
+    r.send(b, order(9, tool, args))
+    r.drain(b)
+    assert r.out.all.len() == 1
+}
+
+priv fn Rig.accept_edit(mut r: Rig, b: Bench) {
+    let .Edit(e) = r.out.all[0].ask else { assert false; return }
+    assert e.operations.len() == 1
+    let .SetMeta { patch } = e.operations[0] else { assert false; return }
+    r.desk.piece.session.score.meta = .Some(patch.clone())
+    r.send(b, done(r.out.all[0].id))
+    assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 9, outcome: .Told(_) }
+}
+
+test "Instrument edits stay in their scope, reset keeps an empty override and revert drops it" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let b = Bench.new()
+        defer b.release()
+        let r = with_bell()?
+        r.send(b, .Begin)
+        r.drain(b)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"bell","fadeInSec":0.09}"#)
+        r.accept_edit(b)
+        assert playing(r.desk.piece) is .Some(n) && n.edits is .Some(list) && number(list[0], "fadeIn") == .Some(60.0)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","in":"library","gainDb":-6}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "sounds").at_view(0) is .Some(x) && number(x, "fadeInSec") == .Some(0.0)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b"}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "sounds").at_view(0) is .Some(x) && number(x, "gainDb") == .Some(0.0)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","reset":true}"#)
+        r.accept_edit(b)
+        assert playing(r.desk.piece) is .Some(n) && n.edits == .Some([])
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","revert":true}"#)
+        r.accept_edit(b)
+        assert playing(r.desk.piece) is .Some(n) && n.edits.is_none()
+        assert r.out.all[1].ask is .Reply { outcome: .Told(v), .. } && member(v, "sounds").at_view(0) is .Some(x) && number(x, "gainDb") == .Some(-6.0)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","gainDb":4}"#)
+        r.accept_edit(b)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","save":"instrument"}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && number(v, "soundsChangedInLibrary") == .Some(1.0) && number(v, "soundsThatDifferFromLibrary") == .Some(0.0)
+    }
+}
+
+test "Reopening never overwrites a made instrument; its WAV outlives the piece" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let b = Bench.new()
+        defer b.release()
+        let r = with_bell()?
+        r.send(b, .Begin)
+        r.drain(b)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","sound":"hit","hear":true,"gainDb":-4}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot play")
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","save":"new"}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot add")
+        for tool in ["load_instrument", "audition_instrument"] {
+            r.instrument_order(b, tool, r#"{"instrument":"no such bell"}"#)
+            assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("No made instrument")
+            r.instrument_order(b, tool, r#"{"instrument":"b"}"#)
+            assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot play")
+        }
+        r.instrument_order(b, "delete_instrument", r#"{"instrument":"b"}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("This piece plays it")
+        r.instrument_order(b, "rename_instrument", r#"{"instrument":"b","name":"  Small  bell "}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && text(v, "to") == "Small bell"
+        r.desk.piece.number += 1
+        r.send(b, .Poll)
+        r.drain(b)
+        r.desk.piece = rig()?.desk.piece
+        r.instrument_order(b, "list_instruments", "{}")
+        let keys: Vec<str> = ["E♭4"]
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "instruments").at_view(0) is .Some(x) && text(x, "name") == "Small bell" && member(x, "sampledKeys") == value(keys)
+        let dir = "/home/Library/Application Support/Ambient Town"
+        let book = std.json.decode_bytes<Book>(std.sys.Fs.read("$dir/instruments.json")?)?
+        let item = book.audio.get("b")?
+        assert std.sys.Fs.read("$dir/${item.file}")? == [11, 22, 33]
+        r.instrument_order(b, "delete_instrument", r#"{"instrument":"Small bell"}"#)
+        assert r.out.all[0].ask is .Reply { outcome: .Told(v), .. } && member(v, "instruments").len() == 0
+    }
+}
+
+test "Opening a piece with a damaged instrument library leaves the file untouched" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let dir = "/home/Library/Application Support/Ambient Town"
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write("$dir/instruments.json", std.bytes.of_str("{"))?
+        let b = Bench.new()
+        defer b.release()
+        let r = with_bell()?
+        r.send(b, .Begin)
+        r.drain(b)
+        assert r.out.all[1].ask is .Say { text, .. } && text.contains("untouched")
+        assert std.sys.Fs.read("$dir/instruments.json")? == std.bytes.of_str("{")
+    }
 }

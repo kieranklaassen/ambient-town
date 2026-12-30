@@ -1,0 +1,187 @@
+namespace town.takes
+
+// Read the known fields, but keep the original objects: a newer file can
+// carry extra fields on a recipe, a sound, a zone or its loop.
+pub struct Recipe {
+    raw: std.json.Value, id: str, name: str, origin: str, take: u64
+    sounds: Vec<Sample>, zones: Vec<std.json.Value>
+}
+
+struct Sample { raw: std.json.Value, name: str, start: f64, frames: f64, channels: u64, edit: Change }
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Copy, Eq)
+struct Change {
+    @std.Json(omit_empty) start: Option<f64> = .None
+    @std.Json(omit_empty) end: Option<f64> = .None
+    @std.Json(omit_empty) fade_in: Option<f64> = .None
+    @std.Json(omit_empty) fade_out: Option<f64> = .None
+    @std.Json(omit_empty) gain_db: Option<f64> = .None
+}
+
+@std.Json(rename_all: "camelCase") @derive(std.Json, Copy, Eq)
+struct Cut { start: f64, end: f64, fade_in: f64, fade_out: f64, gain_db: f64 }
+
+fn value<T: std.Json>(item: T) -> std.json.Value { json(item) catch { _ => .Null } }
+
+fn fields(v: std.json.Value) -> Map<str, std.json.Value> {
+    std.json.decode<Map<str, std.json.Value>>(v.encode()) catch { _ => Map.new() }
+}
+
+fn number(v: std.json.Value, key: str) -> Option<f64> { member(v, key).as_f64() }
+fn text(v: std.json.Value, key: str) -> str { member(v, key).as_str() ?? "" }
+
+fn change(v: std.json.Value) -> Change {
+    Change { start: number(v, "start"), end: number(v, "end"), fade_in: number(v, "fadeIn"), fade_out: number(v, "fadeOut"), gain_db: number(v, "gainDb") }
+}
+
+pub fn recipe(v: std.json.Value) -> Option<Recipe> {
+    let id = text(v, "id")
+    let origin = text(v, "from")
+    if text(v, "kind") != "instrument" || id == "" || (origin != "played" && origin != "imported" && origin != "pulled") { return .None }
+    let name = member(v, "name").as_str()?
+    let take = number(v, "take")?
+    if take <= 3000000000.0 || take >= 4000000000.0 || take.floor() != take || number(v, "createdAt").is_none() { return .None }
+    for k in ["attackSec", "releaseSec"] { if v.get_view(k) is .Some(x) && !x.is_number() { return .None } }
+    let sounds = v.get_view("sounds")?
+    let zones = v.get_view("zones")?
+    if !sounds.is_array() || !zones.is_array() || sounds.len() > 512 || zones.len() > 512 { return .None }
+    let r = Recipe { raw: v.clone(), id, name, origin, take: take.to_u64(), sounds: [], zones: [] }
+    for i in 0..sounds.len() {
+        let x = sounds.at_view(i)?
+        let label = text(x, "name")
+        let start = number(x, "start")?
+        let frames = number(x, "frames")?
+        let channels = number(x, "channels")?
+        if label == "" || start < 0.0 || frames <= 0.0 || (channels != 1.0 && channels != 2.0) { return .None }
+        r.sounds.push(Sample { raw: x.to_owned(), name: label, start, frames, channels: channels.to_u64(), edit: change(member(x, "edit")) })
+    }
+    for i in 0..zones.len() {
+        let z = zones.at_view(i)?
+        if !member(z, "sample").is_str() || number(z, "rootKey").is_none() { return .None }
+        for k in ["tuneCents", "loKey", "hiKey", "loVel", "hiVel", "gainDb", "pan", "pitchTrack", "start", "end"] {
+            if z.get_view(k) is .Some(n) && !n.is_number() { return .None }
+        }
+        for k in ["loop", "roundRobin"] { if z.get_view(k) is .Some(n) && !n.is_object() { return .None } }
+        r.zones.push(z.to_owned())
+    }
+    .Some(move r)
+}
+
+fn count(n: f64) -> f64 { std.f64.max(0.0, (n + 0.5).floor()) }
+
+fn effective(frames: f64, edit: Change) -> Cut {
+    let total = std.f64.max(1.0, count(frames))
+    let least = std.f64.min(16.0, total)
+    let end = count(edit.end ?? 0.0)
+    end = if end == 0.0 { total } else { std.num.clamp(end, least, total) }
+    let start = std.f64.min(count(edit.start ?? 0.0), end - least)
+    let fade_in = std.f64.min(count(edit.fade_in ?? 0.0), end - start)
+    let fade_out = std.f64.min(count(edit.fade_out ?? 0.0), end - start - fade_in)
+    Cut { start, end, fade_in, fade_out, gain_db: std.num.clamp(edit.gain_db ?? 0.0, -24.0, 12.0) }
+}
+
+fn edited(s: Sample) -> bool { effective(s.frames, s.edit) != effective(s.frames, Change {}) }
+
+fn with_edit(s: Sample, change: Change) -> Change {
+    let asked = s.edit
+    if change.start.is_some() { asked.start = change.start }
+    if change.end.is_some() { asked.end = change.end }
+    if change.fade_in.is_some() { asked.fade_in = change.fade_in }
+    if change.fade_out.is_some() { asked.fade_out = change.fade_out }
+    if change.gain_db.is_some() { asked.gain_db = change.gain_db }
+    let c = effective(s.frames, asked)
+    if change.fade_in.is_some() && change.fade_out.is_none() {
+        c.fade_out = std.f64.min(effective(s.frames, s.edit).fade_out, c.end - c.start)
+        c.fade_in = std.f64.min(c.fade_in, c.end - c.start - c.fade_out)
+    }
+    let kept = Change {}
+    if c.start > 0.0 { kept.start = .Some(c.start) }
+    if c.end < count(s.frames) { kept.end = .Some(c.end) }
+    if c.fade_in > 0.0 { kept.fade_in = .Some(c.fade_in) }
+    if c.fade_out > 0.0 { kept.fade_out = .Some(c.fade_out) }
+    if c.gain_db != 0.0 { kept.gain_db = .Some(rounded(c.gain_db, 10.0)) }
+    kept
+}
+
+fn edits(r: Recipe) -> Vec<std.json.Value> {
+    let result: Vec<std.json.Value> = []
+    for s in r.sounds {
+        let edit = with_edit(s, Change {})
+        if edit == (Change {}) { continue }
+        let f = fields(value(edit))
+        f.insert("sound", value(s.name))
+        result.push(value(f))
+    }
+    result
+}
+
+@derive(std.Json, Eq)
+pub struct Named {
+    pub id: str, pub name: str
+    @std.Json(omit_empty) pub edits: Option<Vec<std.json.Value>> = .None
+}
+
+pub fn named(v: std.json.Value) -> Option<Named> {
+    let id = text(v, "id")
+    if id == "" { return .None }
+    let ref = Named { id, name: member(v, "name").as_str() ?? "Instrument" }
+    if v.get_view("edits") is .Some(list) && list.is_array() {
+        let kept: Vec<std.json.Value> = []
+        for i in 0..list.len() {
+            let x = list.at_view(i)?
+            let name = text(x, "sound")
+            if name == "" { continue }
+            let f = fields(value(change(x)))
+            f.insert("sound", value(name))
+            kept.push(value(f))
+        }
+        ref.edits = .Some(move kept)
+    }
+    .Some(move ref)
+}
+
+pub fn played(r: Recipe, ref: Named) -> Recipe {
+    let result = r.clone()
+    if r.id != ref.id { return result }
+    let .Some(list) = ref.edits else { return result }
+    let by_name: Map<str, Change> = Map.new()
+    for x in list { by_name.insert(text(x, "sound"), change(x)) }
+    for s in mut result.sounds {
+        s.edit = Change {}
+        if by_name.get_view(s.name) is .Some(c) { s.edit = with_edit(s, c) }
+    }
+    result
+}
+
+fn differs(one: Recipe, other: Recipe) -> u64 {
+    let by_name: Map<str, Cut> = Map.new()
+    for s in other.sounds { by_name.insert(s.name.clone(), effective(s.frames, s.edit)) }
+    let n: u64 = 0
+    for s in one.sounds {
+        if by_name.get_view(s.name) is .Some(c) && c == effective(s.frames, s.edit) { continue }
+        n += 1
+    }
+    n
+}
+
+pub fn Recipe.write(r: Recipe) -> std.json.Value {
+    let f = fields(r.raw)
+    f.insert("name", value(r.name))
+    let sounds: Vec<std.json.Value> = []
+    for s in r.sounds {
+        let item = fields(s.raw)
+        if s.edit == (Change {}) { let _ = item.remove("edit") } else { item.insert("edit", value(s.edit)) }
+        sounds.push(value(item))
+    }
+    f.insert("sounds", value(sounds))
+    value(f)
+}
+
+pub fn Recipe.floats(r: Recipe) -> f64 {
+    let total: f64 = 0.0
+    for s in r.sounds {
+        let c = effective(s.frames, s.edit)
+        total += (c.end - c.start) * s.channels.to_f64()
+    }
+    total
+}

@@ -21,6 +21,10 @@ pub struct Ghost {
 }
 
 pub struct State {
+    transfer: Option<Transfer> = .None
+    instrument: Option<Request> = .None
+    dispatched: bool = false
+    writing: Option<(u64, std.json.Value)> = .None
     pub recording: bool = false
     finishing: bool = false
     shown: town.desk.Takes = town.desk.Takes {}
@@ -90,6 +94,10 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
     let id = e.id
     let from = member(e.with, "from").as_str() ?? ""
     match e.tool {
+        "list_instruments" | "rename_instrument" | "delete_instrument" | "load_instrument" | "audition_instrument" | "edit_instrument_sounds" => {
+            if s.instrument.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment.") }
+            else { s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) }) }
+        }
         "get_live_input" => describe_input(s, desk, id, mut out)
         "set_input_source" => return choose_input(mut s, desk, e, mut out)
         "merge_strokes" => merge(s, desk, e, mut out)
@@ -159,8 +167,10 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         let why = "Another piece was opened before this could finish."
         if s.arming is .Some(id) { refuse(mut out, id, why) }
         if s.keeping is .Some(id) { refuse(mut out, id, why) }
+        if s.instrument is .Some(q) { refuse(mut out, q.e.id, why) }
         for id in s.reports { refuse(mut out, id, why) }
         s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone(), changing: s.changing }
+        s.transfer = opening(desk.piece)
     }
     let before = s.recording
     if s.recording && desk.playing is .Stopped { s.recording = false }
@@ -185,7 +195,13 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             if s.arming.is_some() && s.opening.is_none() && desk.inputs[0] is .Off { s.off_polls += 1 }
         }
         .Answer(a) => {
-            if s.changing is .Some((request, id)) && request == a.id {
+            if s.writing is .Some((request, answer)) && request == a.id && s.instrument is .Some(q) {
+                if a.outcome is .Refused { why } { refuse(mut out, q.e.id, why) }
+                else { let _ = out.ask(.Reply { to: q.e.id, outcome: .Told(answer.clone()) }) }
+                s.writing = .None
+                s.instrument = .None
+                s.dispatched = false
+            } else if s.changing is .Some((request, id)) && request == a.id {
                 s.changing = .None
                 if a.outcome is .Refused { why } { refuse(mut out, id, why) }
                 else { describe_input(s, desk, id, mut out) }
@@ -216,18 +232,33 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         s.listening = taps.clone()
         let _ = out.ask(.Listen { from: move taps })
     }
-    if changed || listen || before != s.recording || !(action is .Sync) {
+    let chunk = part(mut s, desk.piece)
+    let send = s.instrument.is_some() && !s.dispatched && s.transfer.is_none()
+    if changed || listen || before != s.recording || !(action is .Sync) || chunk.is_some() || send {
         let bpm = if desk.piece.session.score.tempo.is_empty() { 120.0 } else { desk.piece.session.score.tempo[0].bpm }
         let job = Job {
+            part: chunk, instrument: if send { s.instrument.clone() } else { .None }
             number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
             source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action
         }
-        if bench.jobs.try_send(move job) is .Ok(_) { s.sent += 1 }
+        if bench.jobs.try_send(move job) is .Ok(_) { s.sent += 1; if send { s.dispatched = true } }
     }
     let redraw = changed || before != s.recording || listen
     while bench.results.try_recv() is .Ok(update) {
         s.sent -= 1
         if update.number != desk.piece.number { continue }
+        if update.warning is .Some(text) { let _ = out.ask(.Say { title: "Instrument library", text }) }
+        if s.instrument is .Some(q) && (update.response.is_some() || update.problem.is_some()) {
+            let id = q.e.id
+            if update.problem is .Some(why) { refuse(mut out, id, why) }
+            else if update.response is .Some(r) {
+                if r.edit is .Some(edit) {
+                    if playing(desk.piece) != q.ref { refuse(mut out, id, "The piece's instrument changed, so the edit was not made.") }
+                    else { s.writing = .Some((out.ask(.Edit(move edit)), move r.answer)) }
+                } else { let _ = out.ask(.Reply { to: id, outcome: .Told(move r.answer) }) }
+            }
+            if s.writing.is_none() { s.instrument = .None; s.dispatched = false }
+        }
         if update.finished { s.finishing = false }
         if update.ghosts is .Some(drawn) { s.ghosts = move drawn; redraw = true }
         if update.report is .Some(id) {
@@ -239,7 +270,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     }
     advance(mut s, desk, mut out)
     publish(mut s, desk, redraw, mut out)
-    if !s.polling && (s.sent > 0 || s.arming.is_some() || s.recording || s.listening.is_empty()) {
+    if !s.polling && (s.sent > 0 || s.transfer.is_some() || s.arming.is_some() || s.recording || s.listening.is_empty()) {
         cmds.after(std.time.millis(if s.sent > 0 { 8 } else { 33 }), .Poll)
         s.polling = true
     }
