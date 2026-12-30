@@ -6,7 +6,7 @@ fn landing(s: State, desk: town.desk.Town, area: ui.Rect, d: town.desk.Carried) 
     if area.w <= 40.0 || area.h <= top { return .None }
     let score = desk.piece.session.score
     let length = score.transport.brace.length_sec ?? 32.0
-    let p = pane(area.w - 40.0, area.h - top, length.to_f32(), s.zoom, scroll_at(s, desk, area.w - 40.0))
+    let p = pane(area.w - 40.0, field_height(desk, area.h) - top, length.to_f32(), s.zoom, scroll_at(s, desk, area.w - 40.0))
     let x = d.x - area.x - 40.0
     let y = d.y - area.y - top
     let h = std.num.min(p.h, p.y(24.0))

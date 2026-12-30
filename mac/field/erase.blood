@@ -42,6 +42,8 @@ fn finish_erase(mut s: State, desk: town.desk.Town, d: Rub, p: Pane, mut out: to
     let score = desk.piece.session.score
     let (a, b) = d.range(p, s.grid, score)
     let click = (d.origin - d.last).abs() <= 3.0
+    if click && proposal_press(desk, p, d.origin, p.y(d.row.to_f32()+0.5), mut out, false) { return }
+    if !click { erase_proposals(desk, d.row, a, b, mut out) }
     let ids: Vec<str> = []
     for c in town.piece.strokes(score) {
         if d.row < c.row || d.row >= c.row + c.rows { continue }

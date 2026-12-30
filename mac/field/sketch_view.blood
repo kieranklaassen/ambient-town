@@ -58,6 +58,8 @@ fn questions(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, w: f32, h: f32
         let y = l.bar + 40.0 + p.y((c.row + c.rows).to_f32())
         if y + 50.0 > h { y -= p.y(c.rows.to_f32()) + 50.0 }
         let id = c.id.clone()
+        let blank = desk.focus && std.text.trim(q.text.value) == ""
+        let hint = if blank { "Fill with the hand’s ${sketch_kind(c, beat(desk.piece.session.score))} sound." } else { "No generator here. An agent can fill this sketch." }
         v.stack(id, placed(x, y)) { mut v =>
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, y - 1.0, width + 2.0, 52.0), fill: l.accent, radius: l.radius + 1.0 })
             let style = v.style(ui.Style { bg: .Some(l.raised), radius: l.radius, blocks_input: true })
@@ -67,14 +69,14 @@ fn questions(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, w: f32, h: f32
                 v.on_input { move e => match e.kind {
                     .Move => .Send(.Say(town.pro.Info { title: "Describe the sound", text: "Say in a few words what the sketch should sound like. Esc lets the sketch go." }))
                     .Key { key: .Escape, .. } => .Send(.Forget(id.clone()))
-                    .Key { key: .Enter, .. } => .Send(.Make)
+                    .Key { key: .Enter, .. } => .Send(.Make(id.clone()))
                     _ => .Pass
                 } }
                 v.text_box("length", "${figure(c.duration_sec)} s", .Fixed { pt: 32.0 }, .Fixed { pt: 28.0 }, v.style(l.words(l.muted, l.hint_size)))
-                town.pro.main_button(mut v, "make", "Make", town.pro.Press { off: true }, town.pro.Info { title: "Make", text: "Sound generation is not connected. An agent can fill the sketch with an existing sound." }, l, { move i => Msg.Say(move i) }, .Make)
+                town.pro.main_button(mut v, "make", if blank { "Fill" } else { "Make" }, town.pro.Press { off: !blank }, town.pro.Info { title: "Fill a sketch", text: hint.clone() }, l, { move i => Msg.Say(move i) }, .Make(id.clone()))
                 town.pro.button(mut v, "drop", "×", town.pro.Press {}, town.pro.Info { title: "Let the sketch go", text: "Takes this sketch off the field. Escape." }, l, { move i => Msg.Say(move i) }, .Forget(id.clone()))
             }
-            words(mut v, "why", 8.0, 32.0, "No generator here. An agent can fill this sketch.", l.words(l.muted, l.hint_size))
+            words(mut v, "why", 8.0, 32.0, hint, l.words(l.muted, l.hint_size))
         }
     }
 }

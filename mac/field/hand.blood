@@ -75,6 +75,7 @@ fn pick(hand: town.desk.Hand, id: str, add: bool, toggle: bool) -> town.desk.Han
 }
 
 fn cancel(mut s: State, mut out: town.desk.Asks) {
+    s.keeping.clear()
     s.trace = .None
     s.part = .None; s.box_drag = .None
     s.rub = .None
@@ -90,7 +91,7 @@ fn press(mut s: State, desk: town.desk.Town, p: Pane, x: f32, y: f32, e: ui.Inpu
     let sec = p.sec(x).to_f64()
     let length = score.transport.brace.length_sec ?? 32.0
     if s.painting {
-        let .Some(sound) = desk.brush else {
+        let .Some(sound) = field_brush(s, desk) else {
             s.held = false
             let _ = out.ask(.Take(.Nothing))
             let _ = out.ask(.Seek { sec: seek_at(score, sec) })
@@ -254,7 +255,12 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
     if w <= 0.0 { return }
     let score = desk.piece.session.score
     s.scroll = scroll_at(s, desk, w)
-    let p = pane(w, e.rect.h - top - 40.0, (score.transport.brace.length_sec ?? 32.0).to_f32(), s.zoom, s.scroll)
+    let p = pane(w, field_height(desk, e.rect.h) - top - 40.0, (score.transport.brace.length_sec ?? 32.0).to_f32(), s.zoom, s.scroll)
+    if !s.keeping.is_empty() {
+        if proposal_at(desk, p, x, y) is .Some(id) && !s.keeping.contains(id) { s.keeping.push(id) }
+        if e.kind is .Up { .. } { resolve_proposals(s.keeping, true, mut out); s.keeping.clear() }
+        return
+    }
     if s.trace.take() is .Some(d) {
         if e.kind is .Mods { d.free = e.mods.opt } else { sample(mut d, p, x, y) }
         if e.kind is .Up { .. } { s.sketches.push(Sketch { c: drawn(d, p, s.grid, score), by: "You", quarter: beat(score) }) }
@@ -282,6 +288,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
         if e.y < top || s.more {
             let (title, dx) = tool_at(e.rect.w, s, desk, e.x, e.y)
             match title {
+                "Keep all" | "Drop all" => resolve_proposals([], title == "Keep all", mut out)
                 "Depth" => {
                     for c in cells(e.rect.w, s, desk, []) {
                         if c.title != "Depth" || dx < 38.0 || dx > c.w - 48.0 { continue }
@@ -342,6 +349,11 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
                 }
             }
             if ghost_at(p, desk, x, y, s.painting) is .Some((i, _)) { keep(desk.takes.ghosts[i], mut out); return }
+            if !s.erasing && !s.automating && proposal_at(desk, p, x, y) is .Some(id) {
+                if s.painting { s.keeping.push(id); if desk.playing is .Playing { s.held = s.follow } }
+                else { let _ = out.ask(.Say { title: "Proposed stroke", text: "Paint to keep or erase to drop. Preview is not connected." }) }
+                return
+            }
             s.piece_row = false
             if s.erasing {
                 if desk.playing is .Playing { s.held = s.follow }
@@ -392,6 +404,7 @@ fn pointer(mut s: State, desk: town.desk.Town, e: ui.InputEvent, mut out: town.d
         if done {
             if d.brush.is_some() && d.click(p) { s.offered = d.strokes[0].id.clone() }
             s.pending = .Some(out.ask(.Edit(change)))
+            if d.brush.is_some() && desk.focus && s.deck.pick == "any" { s.advance = s.pending }
         }
         else { s.pending = .Some(out.ask(.Moving(change))); d.moving = true }
     } else if d.moving { let _ = out.ask(.Cancel); d.moving = false; d.copies = [] }

@@ -135,16 +135,14 @@ fn fill_sketch(s: State, desk: town.desk.Town, a: std.json.Value, mut after: Aft
     let end = score.transport.brace.length_sec ?? 32.0
     let q = s.sketches[i].at(score)
     if q.start_sec >= end - 1e-6 { fail .DoesNotFit { why: "This sketch starts past the end. Make the piece longer or drop the sketch." } }
-    let source = desk.brush.clone()
-    if !(source is .Some(b) && b.id == "$n") {
-        let .Some(j) = score.sources.find_index({ b => b.id == "$n" }) else { fail .DoesNotFit { why: "Sound $n is not in the piece. Put it on the brush first." } }
-        source = .Some(score.sources[j].clone())
-    }
-    let .Some(sound) = source else { fail .DoesNotFit { why: "The sound is not available." } }
+    let .Some(sound) = hand_source(s.deck, desk, "$n") else { fail .DoesNotFit { why: "Sound $n is not available. Put it on the brush first." } }
     let .Some(seconds) = sound.duration_sec else { fail .DoesNotFit { why: "The sound has not been measured yet." } }
     after.until = q.duration_sec
     if seconds < q.duration_sec {
         let kind = if desk.shapes.get_view(sound.id) is .Some(look) { look.kind.clone() } else { argument(sound.meta ?? .Null, "kind").as_str() ?? "" }
+        if kind == "" {
+            for slot in s.deck.slots { if slot.pool.find_index({ entry => entry.id == sound.id }).is_some() { kind = slot.kind.clone(); break } }
+        }
         if kind == "" { fail .DoesNotFit { why: "The sound is shorter than the sketch and the field cannot tell if it loops yet." } }
         if kind == "oneshot" { q = clipped(q, q.start_sec + seconds) }
     }

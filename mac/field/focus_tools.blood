@@ -1,0 +1,82 @@
+namespace town.field
+
+fn slot_name(slot: Slot) -> str {
+    let .Some(sound) = slot.sound else { return "" }
+    argument(sound.meta ?? .Null, "name").as_str() ?? sound.id.clone()
+}
+
+fn named_slot(slot: Slot, detail: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("slot", .Str { value: slot.kind.clone() })
+    if detail {
+        o.push("label", .Str { value: slot.label.clone() })
+        o.push("held", .Bool { value: slot.held })
+    }
+    if slot.sound is .Some(sound) {
+        let id = std.num.parse_i64(sound.id) catch { _ => 0i64 }
+        o.push("soundId", .from_i64(id)); o.push("name", .Str { value: slot_name(slot) })
+    } else { o.push("soundId", .Null); o.push("name", .Null) }
+    o.finish()
+}
+
+fn describe_deck(d: Deck, focus: bool) -> std.json.Value {
+    let o = std.json.object()
+    o.push("focusMode", .Bool { value: focus })
+    o.push("pick", .Str { value: d.pick.clone() })
+    o.push("next", if d.next(0) is .Some(i) { named_slot(d.slots[i], false) } else { .Null })
+    if d.pick == "any" && d.next(1) is .Some(i) { o.push("then", named_slot(d.slots[i], false)) }
+    let list = std.buf.new<std.json.Value>()
+    for slot in d.slots { list.push(named_slot(slot, true)) }
+    o.push("slots", .List { items: move list })
+    if !focus { o.push("note", .Str { value: "Focus is off. The hand is not the brush until you enter Focus." }) }
+    o.finish()
+}
+
+fn hand_source(d: Deck, desk: town.desk.Town, id: str) -> Option<town.score.Source> {
+    if desk.brush is .Some(sound) && sound.id == id { return .Some(sound.clone()) }
+    for sound in desk.piece.session.score.sources { if sound.id == id { return .Some(sound.clone()) } }
+    for slot in d.slots {
+        for sound in slot.pool { if sound.id == id { return .Some(sound.clone()) } }
+    }
+    .None
+}
+
+fn set_hand(mut d: Deck, desk: town.desk.Town, a: std.json.Value) fails { town.piece.Refused } {
+    only(a, ["pick", "slot", "held", "skip", "soundId"])?
+    let pick = argument(a, "pick").as_str() ?? d.pick.clone()
+    let skip = argument(a, "skip").as_bool() ?? false
+    if skip && pick != "any" { fail .DoesNotFit { why: "Skip needs Any." } }
+    let name = argument(a, "slot").as_str()
+    let held = argument(a, "held").as_bool()
+    let id = argument(a, "soundId").as_i64()
+    if name.is_some() != (held.is_some() || id.is_some()) { fail .DoesNotFit { why: "Give a slot together with held or soundId." } }
+    let source: Option<town.score.Source> = .None
+    if id is .Some(n) {
+        source = hand_source(d, desk, "$n")
+        if source.is_none() { fail .DoesNotFit { why: "Sound $n is not available for the hand." } }
+    }
+    let filling_pick = name == .Some(pick.clone()) && id.is_some()
+    if pick != "any" && d.slots.find_index({ slot => slot.kind == pick && (slot.sound.is_some() || filling_pick) }).is_none() {
+        fail .DoesNotFit { why: "There is no $pick sound to pick." }
+    }
+    if name is .Some(kind) {
+        let .Some(i) = d.slots.find_index({ slot => slot.kind == kind }) else { fail .DoesNotFit { why: "No slot called $kind." } }
+        if source.is_none() && d.slots[i].sound.is_none() { fail .DoesNotFit { why: "There is no sound to hold." } }
+        if source.is_some() { d.slots[i].sound = move source }
+        if held is .Some(on) { d.slots[i].held = on }
+    }
+    d.pick = pick
+    if skip { d.turns += 1 }
+}
+
+fn hand_tool(mut d: Deck, desk: town.desk.Town, job: town.desk.Errand) -> town.desk.Outcome {
+    if d.slots.is_empty() { return .Refused { why: "The hand is waiting for the sound library." } }
+    if job.tool == "deal_hand" {
+        for i in 0..d.slots.len() { d.slots[i].deal() }
+        if d.next(0).is_none() && d.round(0).is_empty() { return .Refused { why: "There are no sounds to deal." } }
+    }
+    if job.tool == "set_hand" {
+        set_hand(mut d, desk, job.with) catch { e => return .Refused { why: if e is .DoesNotFit { why } { why.clone() } else { "Cannot change this hand." } } }
+    }
+    .Told(describe_deck(d, desk.focus))
+}
