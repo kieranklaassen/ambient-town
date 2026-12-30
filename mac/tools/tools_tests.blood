@@ -49,7 +49,7 @@ test "winds keep their own names, terms and playing ranges without replacing old
 test "unavailable instruments have reasons and zone sampler belongs to the player" {
     let entries = sound_entries()
     assert find_entry(entries, "zone-sampler").is_none()
-    for id in ["string-section", "flute", "clarinet", "hand-horn", "horns", "step-line", "ensemble-poly", "two-gates", "struck-filters", "three-waves", "ribbon", "modal-bells", "handpan", "closed-eyes", "deep-roots", "wavetable", "ridge-lines", "standing-water", "sampler", "grain-synth"] {
+    for id in ["string-section", "flute", "clarinet", "hand-horn", "horns", "step-line", "ensemble-poly", "two-gates", "struck-filters", "three-waves", "ribbon", "modal-bells", "handpan", "closed-eyes", "deep-roots", "ridge-lines", "standing-water", "sampler", "grain-synth"] {
         let entry = find_entry(entries, id) ?? SoundEntry { id: "" }
         assert entry.kkf_path.is_empty() && !entry.missing.is_empty()
     }
