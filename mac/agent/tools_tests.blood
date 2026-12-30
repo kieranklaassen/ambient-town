@@ -11,7 +11,7 @@ priv fn message(id: u64, name: str, args: str) -> std.json.Value {
 
 test "every tool has one home or a named refusal" {
     let tools = json(TOOLS)
-    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_state list_strokes new_session open_session_file redo save_now save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
+    let names = std.text.split("find_tools get_guide get_notes set_outside_agent get_mix get_performance get_state list_strokes new_session open_session_file redo save_now save_session_file seek set_channel_mix set_control render_audio_preview set_sound_mix set_theme set_transport undo $SETTINGS $ARRANGEMENT $UNBUILT", " ")
     for (part, group) in errands() {
         assert !(part is .App) && !(part is .Agent)
         for name in std.text.split(group, " ") { names.push(name.clone()) }
@@ -261,6 +261,34 @@ test "Library lists sounds and the open piece can describe a missing id" {
         s.receive(desk, message(3, "get_sound", one), mut out, 0)
         s.answered(desk, town.desk.Answer { id: 3, outcome: .Refused { why: "Still reading the sounds." } }, mut out)
         assert s.wire.output.to_str()?.contains("Still reading the sounds.")
+    }
+}
+
+test "performance distinguishes an idle meter from missing measurements and uses the web units" {
+    provide { std.sys.Host } {
+        let desk = sample()?
+        let s = State {}
+        let out = town.desk.Asks.new(.Agent, 1)
+        s.receive(desk, message(1, "get_performance", "{}"), mut out, 0)
+        let empty = read_answer(mut s)
+        assert empty.get("audio")? == json(r#"{"loadPercent":null,"peakPercent":null,"measures":null,"dropouts":null,"dropoutSec":null,"sampleRate":null,"outputLatencyMs":null}"#)
+        assert empty.get("system")?.is_null() && empty.get("memory")?.get("shownMb")?.is_null()
+        assert empty.get("computerPressure")?.is_null() && empty.get("devices")? == json("[]")
+        assert (empty.get("notes")?.at(0)?.as_str() ?? "").starts_with("Audio has not started")
+        desk.load = .Some(0.1234)
+        desk.output = town.desk.Output { frames: 512, latency_sec: 0.01234 }
+        desk.resident_bytes = .Some(629669888)
+        s.receive(desk, message(2, "get_performance", "{}"), mut out, 0)
+        let report = read_answer(mut s)
+        assert report.get("audio")? == json(r#"{"loadPercent":12.3,"peakPercent":null,"measures":"the whole audio render","dropouts":null,"dropoutSec":null,"sampleRate":48000,"outputLatencyMs":12.3}"#)
+        assert number(report.get("system")?, "appMemoryMb", 0.0) == 600.5 && number(report.get("memory")?, "shownMb", 0.0) == 600.5
+        assert (report.get("notes")?.at(0)?.as_str() ?? "").starts_with("Load is measured")
+        desk.load = .Some(0.0)
+        s.receive(desk, message(3, "get_performance", "{}"), mut out, 0)
+        assert number(read_answer(mut s).get("audio")?, "loadPercent", -1.0) == 0.0
+        desk.remote = true
+        s.receive(desk, message(4, "get_performance", "{}"), mut out, 0)
+        assert flag(json(s.wire.output.to_str()?).get("result")?, "isError")
     }
 }
 
@@ -772,15 +800,17 @@ test "a linked file and its account share one saved entry, and a follower sees o
         let desk = sample()?
         desk.file = .Some("/Rain.ambient")
         desk.recent = ["/Rain.ambient"]
+        desk.silent = ["patina"]
         let s = State {}
         let out = town.desk.Asks.new(.Agent, 1)
-        let cloud = json(r#"{"following":false,"station":{"name":"Studio"},"kept":{"state":"ready","lastExport":[{"file":"rain.wav","state":"kept"}]},"session":{"account":"a@example.org","token":"private","saved":{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true}}}"#)
+        let cloud = json(r#"{"following":false,"station":{"name":"Studio"},"kept":{"state":"ready","lastExport":[{"file":"rain.wav","state":"kept"}]},"session":{"account":"a@example.org","silentSounds":"Rain is silent here.","token":"private","saved":{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true}}}"#)
         s.receive(desk, message(1, "get_state", "{}"), mut out, 0)
         s.answered(desk, town.desk.Answer { id: 1, outcome: .Told(.Null) }, mut out)
         s.answered(desk, town.desk.Answer { id: 2, outcome: .Told(cloud.clone()) }, mut out)
         let state = read_answer(mut s)
         assert state.get("station")? == cloud.get("station")? && state.get("kept")? == cloud.get("kept")?
         let session = state.get("session")?
+        assert text(session, "silentSounds") == "Rain is silent here." && state.get("hints")?.encode().contains("patina")
         assert text(session, "account") == "a@example.org" && !state.encode().contains("private")
         assert session.get("saved")? == json(r#"{"sessionId":12,"name":"Rain","changedSinceSaved":true,"accountBehind":true,"file":"/Rain.ambient"}"#)
         s.receive(desk, message(2, "get_state", "{}"), mut out, 0)
