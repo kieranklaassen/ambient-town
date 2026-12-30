@@ -1,0 +1,144 @@
+namespace town.pro
+
+@derive(Copy)
+pub struct Row {
+    pub window: bool = false
+    pub on: bool = false
+}
+
+/// A name and its control. The control supplies the info and the Tab stop.
+pub fn row<Msg>(mut v: ui.View<Msg>, key: str, name: str, note: str, how: town.pro.Row, l: town.pro.Look, control: |mut ui.View<Msg>| -> ()) {
+    let pad = if how.window { ui.Insets { bottom: 20.0 } } else { ui.Insets.xy(0.0, l.gap) }
+    v.row(key, ui.Box { min_h: 32.0, align: .Center, gap: if how.window { 24.0 } else { 16.0 }, pad }) { mut v =>
+        v.col("name", ui.Box { w: if how.window { .Fixed(132.0) } else { .Fill } }) { mut v =>
+            v.text_box("label", name, .Fill, .Fixed(16.0), v.style(l.words(l.text, l.text_size)))
+            if note != "" { v.text_box("note", note, .Fill, .Fixed(16.0), v.style(l.words(if how.on { l.accent } else { l.muted }, l.label_size))) }
+        }
+        control(mut v)
+    }
+}
+
+pub struct ListRow {
+    pub label: str
+    pub info: town.pro.Info
+    pub note: str = ""
+    pub off: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct List {
+    pub selected: Option<u64> = .None
+    pub offset: f32 = 0.0
+    pub follow: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum ListEvent {
+    Select(u64, ui.Id, f32)
+    Use(u64)
+    Scroll(f32)
+}
+
+/// Pass the returned id to cmds.focus. A list keeps the keys after a click.
+pub fn List.take(mut s: town.pro.List, event: town.pro.ListEvent) -> Option<ui.Id> {
+    match event {
+        .Select(i, id, y) => { s.selected = .Some(i); s.offset = y; s.follow = true; .Some(id) }
+        .Scroll(y) => { s.offset = y; s.follow = false; .None }
+        .Use(_) => .None
+    }
+}
+
+priv fn next_row(rows: [town.pro.ListRow], i: u64, k: ui.KeyIn) -> u64 {
+    let back = k is .Up || k is .End
+    let n = rows.len()
+    let j = match k { .Home => n - 1, .End => 0u64, _ => i }
+    loop {
+        j = if back { (j + n - 1) % n } else { (j + 1) % n }
+        if !rows[j].off { return j }
+    }
+}
+
+/// One row for callers that already own a tree or a virtual list.
+pub fn list_row<Msg>(mut v: ui.View<Msg>, key: str, item: town.pro.ListRow, on: bool, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, move msg: Msg) {
+    let over = v.is_hovered(v.scope_id().child(key))
+    emit_row(mut v, key, item, on, l, move msg)
+    if !item.off { press_info(mut v, over, item.info, say) }
+}
+
+priv fn emit_row<Msg>(mut v: ui.View<Msg>, key: str, item: town.pro.ListRow, on: bool, l: town.pro.Look, move msg: Msg) {
+    let bg = if !on { ui.Color.clear() } else if item.off { l.press_chosen } else { l.accent_fill }
+    let ink = if item.off { l.off } else if on { l.on_accent } else { l.text }
+    let style = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(if on || item.off { bg } else { l.quiet_over }), pressed_bg: .Some(bg)
+        border_w: 2.0, border: .Some(ui.Color.clear()), pressed_border: .Some(if on { ink } else { l.accent })
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    v.row(key, ui.Box { h: .Fixed(l.row), style, align: .Center, gap: l.space }) { mut v =>
+        v.text_box("label", item.label, .Fill, .Hug, v.style(l.words(ink, l.text_size)))
+        if item.note != "" { v.text("note", item.note, v.style(l.words(if on || item.off { ink } else { l.muted }, l.label_size))) }
+    }
+    let flags = if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+    if item.off { v.describe(ui.DISABLED | flags, item.label); return }
+    v.on_click(move msg)
+    v.describe(flags, item.label)
+}
+
+/// A fixed-height window on equal rows. Only visible rows are declared. A wheel
+/// can leave the selection behind; the next selection brings it back into view.
+pub fn list<Msg>(mut v: ui.View<Msg>, key: str, rows: [town.pro.ListRow], s: town.pro.List, height: f32, l: town.pro.Look,
+    say: |move town.pro.Info| -> Msg, send: |town.pro.ListEvent| -> Msg) {
+    let h = std.f32.max(l.row, std.f32.min(height, v.height()))
+    let most = std.f32.max(0.0, rows.len().to_f32() * l.row - h)
+    let y = std.num.clamp(s.offset, 0.0, most)
+    if s.follow && s.selected is .Some(i) && i < rows.len() {
+        let top = i.to_f32() * l.row
+        y = std.num.clamp(y, std.f32.max(0.0, top + l.row - h), top)
+    }
+    let first = (y / l.row).floor().to_u64()
+    let end = std.num.min(rows.len(), ((y + h) / l.row).ceil().to_u64())
+    let at = ui.ListAt { first, end, anchor: first, top: first.to_f32() * l.row - y, sticky: .None, count: rows.len() }
+    let style = v.style(ui.Style { focus_for: v.scope_id().child(key) })
+    v.list(key, ui.Box { h: .Fixed(h), style }, at) { mut v =>
+        let group = v.scope_id().child("row")
+        for i in first..end {
+            v.row_at("row", i, ui.Box { h: .Fixed(l.row) }) { mut v =>
+                let id = group.index(i).child("pick")
+                let over = v.is_hovered(id)
+                emit_row(mut v, "pick", rows[i], s.selected == .Some(i), l, send(.Select(i, id, y)))
+                if !rows[i].off {
+                    v.on_input { move e =>
+                        match e.kind {
+                            .Move => if !over { .Send(say(rows[i].info.clone())) } else { .Pass }
+                            .Focus => .Send(say(rows[i].info.clone()))
+                            .Wheel { dy, .. } => if most > 0.0 { .Send(send(.Scroll(std.num.clamp(y + dy, 0.0, most)))) } else { .Pass }
+                            _ => .Pass
+                        }
+                    }
+                    for k in [ui.KeyIn.Up, ui.KeyIn.Down, ui.KeyIn.Home, ui.KeyIn.End] {
+                        let j = next_row(rows, i, k)
+                        v.on_key(k, ui.Mods {}, send(.Select(j, group.index(j).child("pick"), y)))
+                    }
+                    v.on_key(.Enter, ui.Mods {}, send(.Use(i)))
+                    v.on_key(.Space, ui.Mods {}, send(.Use(i)))
+                }
+            }
+        }
+    }
+    if most > 0.0 {
+        // The wheel also needs a target over disabled rows. Make this a
+        // visible scroll stop, so even a page of disabled rows is navigable.
+        v.describe(0u8, "Scroll list")
+        v.on_key(.Up, ui.Mods {}, send(.Scroll(std.f32.max(0.0, y - l.row))))
+        v.on_key(.Down, ui.Mods {}, send(.Scroll(std.f32.min(most, y + l.row))))
+        v.on_key(.Home, ui.Mods {}, send(.Scroll(0.0)))
+        v.on_key(.End, ui.Mods {}, send(.Scroll(most)))
+        v.on_input { move e =>
+            match e.kind {
+                .Focus => .Send(say(town.pro.Info { title: "Scroll list", text: "Use the arrows to scroll. Tab reaches the rows in view." }))
+                .Wheel { dy, .. } => .Send(send(.Scroll(std.num.clamp(y + dy, 0.0, most))))
+                _ => .Pass
+            }
+        }
+    }
+}

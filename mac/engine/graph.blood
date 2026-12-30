@@ -4,11 +4,14 @@ namespace town.engine
 struct Heap {
     root: u64 = 0, delay: u64 = 0, pages: Vec<u64>, retired_audio: Vec<u64>
     native: bool = false, devices: Map<str, Plug>, owners: u64 = 0
+    pending: Option<Sampler> = .None, bank: Option<Sampler> = .None
     states: Map<str, u64>, sounds: Map<str, town.sound.Sound>, meters: Map<str, u64>, keys: Map<str, Keys>
 }
 
 fn Heap.new() -> Heap { Heap { pages: [], retired_audio: [], states: Map.new(), sounds: Map.new(), meters: Map.new(), keys: Map.new(), devices: Map.new() } }
 fn Heap.release(h: Heap) needs { town.sound.Library, std.Unsafe } {
+    if h.pending is .Some(b) { b.release() }
+    if h.bank is .Some(b) { b.release() }
     for p in h.retired_audio { unpin(p) }
     for p in h.pages { town.sound.Library.free(p) }
     for p in h.states.values_view() { town.sound.Library.free(p) }
@@ -38,7 +41,7 @@ fn frame(sec: f64) -> u64 { std.f64.round(std.f64.max(0.0, sec) * RATE).to_u64()
 @derive(Copy)
 struct Graph {
     length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64
-    held: u64 = 0, resting: bool = false, owners: u64 = 0
+    held: u64 = 0, resting: bool = false, owners: u64 = 0, painted: u64 = 0
 }
 
 @derive(Copy)
@@ -170,6 +173,7 @@ priv fn chain(mut h: Heap, first: u64) -> u64 needs { town.sound.Library, std.Un
 
 fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, plugs: Plugs, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let h = Heap.new()
+    h.pending = std.mem.replace(mut old.pending, .None)
     h.devices = plugs.devices.clone()
     let buses: Map<str, u64> = Map.new()
     for group in score.groups { buses.insert(group.id.clone(), h.keep(mut old, "bus:${group.id}", BLOCK * 8)) }
@@ -182,10 +186,12 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             row.tap = KEYS
             let chain = row.first
             row.first = 0
-            insert(mut h, mut old, mut row, device, folder, catalog, false)
+            if device.device_id == "zone-sampler" {
+                if id == "synth" { sampler(mut h, mut old, mut row, device, score, catalog) }
+            } else { insert(mut h, mut old, mut row, device, folder, catalog, false) }
             row.device = row.first
             row.first = chain
-            if row.device != 0 {
+            if row.device != 0 && device.device_id != "zone-sampler" {
                 let ptr = std.ffi.MutPtr.from_raw<Insert>(row.device)
                 let node = ptr.read()
                 if node.plug is .Some(plug) {
@@ -286,7 +292,7 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     let scratch = h.space(BLOCK, 16)
     h.root = h.space(1, std.mem.size_of<Graph>())
     let time = tempos(mut h, score.tempo)
-    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners })
+    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners, painted: buses.get_cloned("clips") ?? 0 })
     move h
 }
 
@@ -389,17 +395,17 @@ fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place
         for i in 0..g.changes {
             let next = time.read_at(i + 1)
             if next.at > at {
-                if !(motion is .Hold) { count = std.num.min(count, next.at - at) }
+                if !(motion is .Hold) { count = here.before(next.at - at, count) }
                 break
             }
             tempo = next
         }
-        if g.length > 0 && motion is .Play { count = std.num.min(count, g.length - at) }
+        if g.length > 0 && motion is .Play { count = here.before(g.length - at, count) }
         if motion is .Play {
             let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
             for i in 0..g.count {
                 let cycle = rows.read_at(i).cycle
-                if cycle > 0 { count = std.num.min(count, cycle - lane(here, g.length, cycle).at) }
+                if cycle > 0 { count = here.before(cycle - lane(here, g.length, cycle).at, count) }
             }
         }
         let tap = begin_block(here.listen, here, count, g.length, tempo, motion is .Play)
@@ -407,8 +413,8 @@ fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place
         if here.failed { return here }
         end_block(tap)
         here.jump = false; here.seek = false
-        if !(motion is .Hold) { here.at += count }
-        if motion is .Play && g.length > 0 && here.at == g.length { here.pass += 1; here.at = 0 }
+        if !(motion is .Hold) { here.advance(count) }
+        if motion is .Play && g.length > 0 && here.at >= g.length { here.pass += here.at / g.length; here.at %= g.length }
         done += count
     }
     std.ffi.MutPtr.from_raw<Graph>(root).write(g)
@@ -429,7 +435,8 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         capture(tap, DRY, 0, incoming, n, 0, latency)
     }
     let preview = previewing(here.inputs)
-    if jump || incoming != 0 || preview || !(motion is .Hold) { g.held = 0; g.resting = false }
+    let cue = cueing(here.inputs)
+    if jump || incoming != 0 || preview || cue || !(motion is .Hold) { g.held = 0; g.resting = false }
     if g.resting {
         let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
         for i in 0..g.count {
@@ -450,6 +457,7 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         for k in 0..n { write(p, k, 0.0); write(p, BLOCK + k, 0.0) }
         cursor = c.next
     }
+    if cue && g.painted != 0 { fire(here.inputs, g.painted, n) }
     cursor = g.head
     while cursor != 0 {
         let channel = cell(cursor)
@@ -471,6 +479,12 @@ priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Mot
         if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
         if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap, 0) }
         if incoming != 0 && row.tap == MIC { add_input(p, incoming, n) }
+        if cue && g.painted == 0 && row.destination == 0 {
+            for i in 0..n { write(g.scratch, i, 0.0); write(g.scratch, BLOCK + i, 0.0) }
+            fire(here.inputs, g.scratch, n)
+            capture(tap, PAINTED, 0, g.scratch, n, 0, 0)
+            add_input(p, g.scratch, n)
+        }
         if preview && row.destination == 0 { audition(here.inputs, p, n) }
         process(row, row.units, g.scratch, n, tempo, mut here, tap, 0)
         if here.failed { return }

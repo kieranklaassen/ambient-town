@@ -16,6 +16,8 @@ pub struct Level {
 }
 
 pub struct Town {
+    /// A silent view of another station. Its score is never a local file or session.
+    pub remote: bool = false
     /// The piece that is open, with everything its file holds.
     pub piece: town.score.Document
     pub catalog: town.sound.Catalog
@@ -24,6 +26,7 @@ pub struct Town {
     pub at: f64 = 0.0
     /// Which round of the loop it is, counted from 0. Stop goes back to the first.
     pub pass: u64 = 0
+    pub click: bool = false
     /// How many seconds into it the sound is that `Hear` plays, while one sounds.
     pub heard_at: Option<f64> = .None
     /// How far a bounce is, from 0 to 1, while one runs.
@@ -254,6 +257,7 @@ pub enum Ask {
     Cancel
     Undo, Redo
     Play, Stop
+    Click(bool)
     Seek { sec: f64 }
     /// Goes to another round of the loop, where the playhead is.
     Round { pass: u64 }

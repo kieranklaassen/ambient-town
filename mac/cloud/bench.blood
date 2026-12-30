@@ -4,6 +4,8 @@ namespace town.cloud
 
 /// A job sent from the window thread to `town.cloud.work`.
 pub enum BenchJob {
+    PackStation { key: u64, score: town.score.Score }
+    ReadStation { key: u64, piece: std.json.Value }
     /// Reads kept account, link, pending save, and (if an account is kept) the keychain token.
     LoadStartup { dir: str, server: Option<str>, score: town.score.Score, number: u64, mark: u64 }
     /// Stores the device token in the keychain and writes non-secret account metadata whole.
@@ -57,6 +59,8 @@ pub struct PreparedSave {
 
 /// Result returned from `town.cloud.work` back to the window thread.
 pub enum BenchResult {
+    PackedStation { key: u64, packed: Option<(str, str)> }
+    ReadStation { key: u64, score: Option<town.score.Score> }
     StartupLoaded {
         account: Option<Account>
         token: Option<Vec<u8>>
@@ -145,6 +149,8 @@ pub fn drain_bench(bench: Bench) needs { std.sys.Fs, Keychain } {
 
 priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, Keychain } {
     match move job {
+        .PackStation { key, score } => .Some(.PackedStation { key, packed: pack_score(score) })
+        .ReadStation { key, piece } => .Some(.ReadStation { key, score: unpack_score(piece) })
         .LoadStartup { dir, server, score, number, mark } => {
             let link = read_kept_link(dir)
             if link is .Some(lk) && lk.score_hash != std.enc.hex_str(std.crypto.sha256(std.json.encode(score))) {

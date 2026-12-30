@@ -1,0 +1,176 @@
+namespace town.pro.panel_tests
+
+priv enum Msg { Open, Sheet(town.pro.SheetEvent), Behind, Inside, Say(town.pro.Info), List(town.pro.ListEvent) }
+
+priv struct State {
+    sheet: Option<town.pro.Sheet> = .None
+    turns: u64 = 0
+    behind: u64 = 0
+    inside: u64 = 0
+    title: str = ""
+    list: town.pro.List = town.pro.List {}
+    used: Option<u64> = .None
+    tip: town.pro.Tooltip = town.pro.Tooltip.new()
+}
+
+priv fn info(name: str) -> town.pro.Info { town.pro.Info { title: name.clone(), text: "Test control." } }
+priv fn opener() -> ui.Id { ui.key("window").child("base").child("open").child("action") }
+priv fn sheet_id() -> ui.Id { ui.key("window").child("sheet") }
+priv fn follow() -> ui.Id { sheet_id().child("place").child("panel").child("body").child("follow").child("action") }
+priv fn pick(i: u64) -> ui.Id { ui.key("window").child("base").child("rows").child("row").index(i).child("pick") }
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.col("base", ui.Box { h: .Fill }) { mut v =>
+            town.pro.button(mut v, "open", "Open", town.pro.Press {}, info("Open"), l, { move i => Msg.Say(move i) }, .Open)
+            v.key(.Delete, ui.Mods {}, .Behind)
+            town.pro.button(mut v, "behind", "Behind", town.pro.Press {}, info("Behind"), l, { move i => Msg.Say(move i) }, .Behind)
+            let rows: Vec<town.pro.ListRow> = [town.pro.ListRow { label: "Row $i", off: i == 1, info: info("Row $i") } for i in 0u64..8]
+            town.pro.list(mut v, "rows", rows.view_of(), s.list, 72.0, l, { move i => Msg.Say(move i) }, { e => Msg.List(e) })
+        }
+        if s.sheet is .Some(sheet) {
+            town.pro.sheet(mut v, "sheet", "Settings", town.pro.Panel { width: 240.0 }, sheet, s.turns, follow(), l,
+                { move i => Msg.Say(move i) }, { e => Msg.Sheet(e) }) { mut v =>
+                let raised = l.over(l.raised)
+                town.pro.button(mut v, "inside", "Inside", town.pro.Press {}, info("Inside"), raised, { move i => Msg.Say(move i) }, .Inside)
+                town.pro.switch(mut v, "follow", "Follow", town.pro.Press {}, info("Follow"), raised, { move i => Msg.Say(move i) }, .Inside)
+                for i in 0u64..10 { v.text_box("line$i", "Line $i", .Fill, .Fixed(24.0), v.style(raised.words(raised.text, raised.text_size))) }
+            }
+        }
+        if s.tip.anchor is .Some(r) { town.pro.tooltip(mut v, "hint", r, "Open settings", l) }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Open => {
+            s.sheet = .Some(town.pro.Sheet { back: opener(), opened: s.turns })
+            cmds.focus(town.pro.sheet_focus(sheet_id()))
+        }
+        .Sheet(e) => match e {
+            .Close(id) => { s.sheet = .None; cmds.focus(id) }
+            .Focus(id) => cmds.focus(id)
+        }
+        .Behind => s.behind += 1
+        .Inside => s.inside += 1
+        .Say(i) => s.title = move i.title
+        .List(e) => {
+            if s.list.take(e) is .Some(id) { cmds.focus(id) }
+            if e is .Use(i) { s.used = .Some(i) }
+        }
+    }
+    cmds
+}
+
+priv fn step(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, e: ui.Input) {
+    w.input_with(mut s, e, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn click(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, y: f32) {
+    step(mut w, mut s, mut sh, .Down { x: 12.0, y })
+    step(mut w, mut s, mut sh, .Up { x: 12.0, y })
+}
+
+test "list skips disabled rows, reveals the keys' row, wraps, activates and scrolls by hand" {
+    let w = ui.Scene.open<Msg>(150, 400.0, 160.0)
+    let s = State {}
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    for i in 0u64..3 { step(mut w, mut s, mut sh, .Key { key: .Tab }) }
+    assert w.focused() == ui.key("window").child("base").child("rows") && w.focus_visible() && s.title == "Scroll list"
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.list.offset == 24.0 && s.list.selected.is_none()
+    step(mut w, mut s, mut sh, .Wheel { x: 30.0, y: 60.0, dy: -24.0, precise: true })
+    assert s.list.offset == 0.0
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert w.focused() == pick(0)
+    click(mut w, mut s, mut sh, 84.0)
+    assert s.list.selected.is_none()
+    click(mut w, mut s, mut sh, 60.0)
+    assert w.focused() == pick(0) && s.title == "Row 0"
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.list.selected == .Some(2u64)
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert w.focused() == pick(3) && w.rect_of(pick(3)) is .Some(r) && r.y == 96.0
+    step(mut w, mut s, mut sh, .Key { key: .End })
+    assert w.focused() == pick(7) && w.rect_of(pick(7)) is .Some(r) && r.y == 96.0
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.used == .Some(7u64)
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert w.focused() == pick(0)
+    step(mut w, mut s, mut sh, .Key { key: .Up })
+    assert w.focused() == pick(7)
+    step(mut w, mut s, mut sh, .Key { key: .Home })
+    assert w.focused() == pick(0)
+    step(mut w, mut s, mut sh, .Wheel { x: 30.0, y: 60.0, dy: 48.0, precise: true })
+    assert s.list.offset == 48.0 && w.rect_of(pick(0)).is_none()
+    click(mut w, mut s, mut sh, 60.0)
+    assert s.list.selected == .Some(2u64)
+}
+
+test "short sheet traps Tab in both directions, blocks shortcuts, returns focus and swallows the outside press" {
+    let w = ui.Scene.open<Msg>(150, 400.0, 160.0)
+    let s = State {}
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    click(mut w, mut s, mut sh, 12.0)
+    let close = town.pro.sheet_focus(sheet_id())
+    let panel = sheet_id().child("place").child("panel")
+    assert w.focused() == close
+    assert w.rect_of(panel) is .Some(p) && p.y == 8.0 && p.h == 144.0
+    assert w.rect_of(panel.child("head")) is .Some(head) && head.h == 48.0
+    step(mut w, mut s, mut sh, .Key { key: .Delete })
+    assert s.behind == 0
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert w.focused() == panel.child("body").child("inside").child("action") && w.focus_visible() && s.title == "Inside"
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.inside == 1
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert w.focused() == follow() && w.focus_visible() && s.title == "Follow"
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert w.focused() == close && w.focus_visible() && s.title == "Close"
+    step(mut w, mut s, mut sh, .Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert w.focused() == follow() && w.focus_visible() && s.title == "Follow"
+    let line = panel.child("body").child("line0")
+    step(mut w, mut s, mut sh, .Wheel { x: 130.0, y: 110.0, dy: 24.0, precise: true })
+    assert w.rect_of(line) is .Some(r) && r.y == 80.0
+    assert w.rect_of(panel.child("head")) is .Some(head) && head.y == 8.0
+    step(mut w, mut s, mut sh, .Key { key: .Escape })
+    assert s.sheet.is_none() && w.focused() == opener()
+    click(mut w, mut s, mut sh, 12.0)
+    click(mut w, mut s, mut sh, 36.0)
+    assert s.sheet.is_none() && s.behind == 0 && w.focused() == opener()
+    click(mut w, mut s, mut sh, 36.0)
+    assert s.behind == 1
+    click(mut w, mut s, mut sh, 12.0)
+    step(mut w, mut s, mut sh, .Down { x: 292.0, y: 32.0 })
+    step(mut w, mut s, mut sh, .Up { x: 292.0, y: 32.0 })
+    assert s.sheet.is_none() && w.focused() == opener()
+    click(mut w, mut s, mut sh, 12.0)
+    s.turns += 1
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(panel).is_none()
+}
+
+test "a delayed tip flips below a top edge and leaves the trigger clickable" {
+    let w = ui.Scene.open<Msg>(150, 400.0, 160.0)
+    let s = State {}
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Move { x: 12.0, y: 12.0 })
+    assert !s.tip.tick(w, 0, 0) && !s.tip.tick(w, 449, 0)
+    assert s.tip.tick(w, 1, 0) && s.tip.owner == opener()
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.rect_of(ui.key("window").child("hint").child("tip")) is .Some(r) && r.y == 30.0 && r.x >= 4.0
+    step(mut w, mut s, mut sh, .Down { x: 12.0, y: 12.0 })
+    assert s.tip.tick(w, 1, 0) && s.tip.anchor.is_none()
+    step(mut w, mut s, mut sh, .Up { x: 12.0, y: 12.0 })
+    assert s.sheet.is_some()
+}

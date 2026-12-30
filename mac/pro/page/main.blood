@@ -2,6 +2,11 @@
 namespace town.pro.page
 
 priv enum Msg {
+    Page(str)
+    OpenSheet
+    Sheet(town.pro.SheetEvent)
+    HideTip
+    List(town.pro.ListEvent)
     Type(ui.FieldChange)
     Seed(ui.FieldChange)
     Query(u64, town.pro.SearchEvent)
@@ -42,6 +47,10 @@ priv fn pan_range() -> town.pro.Range {
 }
 
 priv struct State {
+    page: str = "Buttons"
+    sheet: Option<town.pro.Sheet> = .None
+    list: town.pro.List = town.pro.List { selected: .Some(0) }
+    tip: town.pro.Tooltip = town.pro.Tooltip.new()
     name: ui.TextField = ui.TextField { value: "Low drone" }
     seed: ui.TextField = ui.TextField { value: "0" }
     queries: [str; 3] = ["", "pad", ""]
@@ -107,6 +116,17 @@ priv fn draw(s: State, mut v: ui.View<Msg>) {
     let shown = s.menu.at(s.turns)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         controls(s, mut v, l, shown)
+        if s.sheet is .Some(sheet) {
+            let body = v.scope_id().child("sheet").child("place").child("panel").child("body")
+            let last = body.child("follow").child("follow").child("action")
+            town.pro.sheet(mut v, "sheet", "Settings", town.pro.Panel { width: 480.0, height: 260.0 }, sheet, s.turns, last, l,
+                { move i => Msg.Say(move i) }, { e => Msg.Sheet(e) }) { mut v =>
+                settings(s, mut v, l.over(l.raised), true)
+            }
+        } else if s.tip.anchor is .Some(r) && s.tip.owner == opener() && s.page == "Lists" {
+            town.pro.tooltip(mut v, "hint", r, "Open settings for this window", l)
+            v.key(.Escape, ui.Mods {}, .HideTip)
+        }
         town.pro.menu(mut v, "stroke", shown, "Stroke", l, { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) }) { mut rows =>
             stroke_menu(mut rows, s.stroke)
         }
@@ -282,6 +302,25 @@ priv fn context_target(mut v: ui.View<Msg>, l: town.pro.Look) {
 priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pro.Menu) {
     let page_st = v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets { top: 36.0, left: 16.0, right: 16.0, bottom: 16.0 } })
     v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: page_st }) { mut v =>
+        v.row("pages", ui.Box { gap: l.space }) { mut v =>
+            for page in ["Buttons", "Numbers", "Fields", "Lists"] {
+                town.pro.tab(mut v, page, page, town.pro.Tab { on: s.page == page }, info_of(page, "Show the $page examples."), l,
+                    { move i => Msg.Say(move i) }, .Page(page.clone()))
+            }
+        }
+        v.scroll(s.page, ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+            match s.page {
+                "Buttons" => { buttons(mut v, s, l); sets(s, mut v, l, shown) }
+                "Numbers" => numbers(mut v, s, l, shown)
+                "Fields" => fields(mut v, s, l)
+                _ => lists(mut v, s, l)
+            }
+        }
+        feedback(mut v, s, l)
+    }
+}
+
+priv fn buttons(mut v: ui.View<Msg>, s: State, l: town.pro.Look) {
         // Row 1: matches the top row of web-shots/<scheme>.png
         v.row("row1", ui.Box { h: .Hug, gap: 20.0, align: .Start }) { mut v =>
             cell(mut v, "button", l) { mut v =>
@@ -351,6 +390,9 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pr
                 town.pro.record(mut v, "c", "Rec", town.pro.Press { on: true, off: true }, info_of("Rec", "Record, disabled."), l, { move i => Msg.Say(move i) }, .Hit { tag: "record-on-dis" })
             }
         }
+}
+
+priv fn numbers(mut v: ui.View<Msg>, s: State, l: town.pro.Look, shown: town.pro.Menu) {
         // Row 3: faders and knobs matching web-shots/<scheme>.png (fader, knob, knob-pan are live)
         v.row("row3", ui.Box { h: .Hug, gap: 28.0, align: .Start }) { mut v =>
             cell(mut v, "fader", l) { mut v =>
@@ -423,7 +465,9 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pr
                     { move i => Msg.Say(move i) }, { move e => Msg.Menu(move e) })
             }
         }
-        sets(s, mut v, l, shown)
+}
+
+priv fn fields(mut v: ui.View<Msg>, s: State, l: town.pro.Look) {
         v.row("fields", ui.Box { h: .Hug, gap: 16.0 }) { mut v =>
             for key in ["field", "field-off"] {
                 cell(mut v, key, l) { mut v =>
@@ -471,7 +515,51 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pr
             v.text("t_label", "Label 12", v.style(l.words(l.muted, l.label_size)))
             v.text("t_hint", "Hint 11", v.style(l.words(l.muted, l.hint_size)))
         }
-        // Foot line: last message and current info entry
+}
+
+priv fn opener() -> ui.Id { ui.key("window").child("root").child("Lists").child("open").child("action") }
+
+priv fn settings(s: State, mut v: ui.View<Msg>, l: town.pro.Look, window: bool) {
+    town.pro.row(mut v, "look", "Look", "How effects are drawn", town.pro.Row { window }, l) { mut v =>
+        town.pro.button(mut v, "mode", if s.studio { "Studio" } else { "Flat" }, town.pro.Press {},
+            info_of("Look", "Change how effects appear."), l, { move i => Msg.Say(move i) }, .Hit { tag: "Look" })
+    }
+    town.pro.row(mut v, "follow", "Follow", if window { "Playing stroke" } else { "" }, town.pro.Row { window, on: s.switch_on }, l) { mut v =>
+        town.pro.switch(mut v, "follow", if s.switch_on { "On" } else { "Off" }, town.pro.Press { on: s.switch_on },
+            info_of("Follow", "Keep the playing stroke in view."), l, { move i => Msg.Say(move i) }, .ToggleSwitch)
+    }
+    town.pro.row(mut v, "device", "Output", "No device connected", town.pro.Row { window }, l) { mut v =>
+        town.pro.button(mut v, "choose", "Choose", town.pro.Press { off: true }, info_of("Output", "Choose a device."), l,
+            { move i => Msg.Say(move i) }, .Hit { tag: "Output" })
+    }
+}
+
+priv fn lists(mut v: ui.View<Msg>, s: State, l: town.pro.Look) {
+    town.pro.button(mut v, "open", "Settings", town.pro.Press { open: s.sheet.is_some() }, info_of("Settings", "Open settings for this window."), l,
+        { move i => Msg.Say(move i) }, .OpenSheet)
+    v.row("examples", ui.Box { gap: 32.0, pad: ui.Insets { left: l.gap } }) { mut v =>
+        v.col("list", ui.Box { w: .Fixed(260.0), gap: l.gap }) { mut v =>
+            v.text("label", "List", v.style(l.words(l.muted, l.label_size)))
+            let rows: Vec<town.pro.ListRow> = []
+            for name in ["Low drone", "Warm pad", "Soft keys", "Air", "Glass", "Pluck", "Wind", "Bells", "Strings", "Deep bass", "Cloud", "Ocean"] {
+                rows.push(town.pro.ListRow { label: name.clone(), note: if name == "Soft keys" { "Unavailable" } else { "" },
+                    off: name == "Soft keys", info: info_of(name, "Choose $name. Return plays it.") })
+            }
+            town.pro.list(mut v, "sounds", rows.view_of(), s.list, 144.0, l, { move i => Msg.Say(move i) }, { e => Msg.List(e) })
+        }
+        town.pro.panel(mut v, "panel", "Export", town.pro.Panel { width: 320.0, height: 192.0 }, l) { mut v =>
+            settings(s, mut v, l.over(l.raised), false)
+        }
+        v.col("scroll", ui.Box { w: .Fixed(240.0), gap: l.gap }) { mut v =>
+            v.text("label", "Scroll area", v.style(l.words(l.muted, l.label_size)))
+            town.pro.scroll_area(mut v, "lines", .Fixed(120.0)) { mut v =>
+                for i in 1u64..17 { v.text_box("line$i", "Pass $i", .Fill, .Fixed(l.row), v.style(l.words(l.text, l.text_size))) }
+            }
+        }
+    }
+}
+
+priv fn feedback(mut v: ui.View<Msg>, s: State, l: town.pro.Look) {
         v.row("foot", ui.Box { h: .Hug, gap: 20.0, align: .Center }) { mut v =>
             v.text("last", "Last: ${s.last}", v.style(l.words(l.muted, l.label_size)))
             match s.info {
@@ -484,7 +572,6 @@ priv fn controls(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pr
                 }
             }
         }
-    }
 }
 
 priv fn sets(s: State, mut v: ui.View<Msg>, l: town.pro.Look, shown: town.pro.Menu) {
@@ -574,6 +661,22 @@ priv fn apply_number(
 
 priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Page(page) => { s.page = page.clone(); s.last = move page }
+        .OpenSheet => {
+            s.sheet = .Some(town.pro.Sheet { back: opener(), opened: s.turns })
+            cmds.focus(town.pro.sheet_focus(ui.key("window").child("sheet")))
+            s.last = "Settings"
+        }
+        .Sheet(e) => match e {
+            .Close(id) => { s.sheet = .None; cmds.focus(id); s.last = "Closed" }
+            .Focus(id) => cmds.focus(id)
+        }
+        .HideTip => s.tip.dismiss()
+        .List(e) => {
+            if s.list.take(e) is .Some(id) { cmds.focus(id) }
+            if e is .Use(i) { s.last = "Use row ${i+1}" }
+            if e is .Select(i, _, _) { s.last = "Row ${i+1}" }
+        }
         .Type(change) => { let _ = s.name.apply_change(change) }
         .Seed(change) => { let _ = s.seed.apply_change(change) }
         .Chip(key) => s.chip = move key
@@ -582,7 +685,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             .Clear(id) => { s.queries[i] = ""; cmds.focus(id) }
             .Key(k) => s.last = match k { .Enter => "Return", .Down => "Down", .Up => "Up", _ => "Escape" }
         }
-        .Hit { tag } => { s.last = move tag }
+        .Hit { tag } => { if tag == "Look" { s.studio = !s.studio }; s.last = move tag }
         .Say(info) => { s.info = .Some(move info) }
         .ToggleSwitch => {
             s.switch_on = !s.switch_on
@@ -621,6 +724,7 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.width = info.w
             s.height = info.h
             s.turns += 1
+            if s.sheet is .Some(sheet) { cmds.send(.Sheet(.Close(sheet.back))) }
             take_menu(mut s, .Wait)
         }
         .Menu(event) => {
@@ -650,17 +754,24 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.began = true
             cmds.after(std.time.millis(16), .Tick)
             // Let the headless host's initial Tab and Space finish before opening or focusing.
-            if s.open_menu == "menu" { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 205.0 })) }
+            if s.open_menu != "" || s.focus_cell != "" {
+                cmds.after(std.time.millis(40), .Page(requested_page(s.open_menu, s.focus_cell)))
+            }
+            if s.open_menu == "sheet" { cmds.after(std.time.millis(60), .OpenSheet) }
+            if s.open_menu == "menu" { cmds.after(std.time.millis(60), .Menu(.Open { key: "actions", x: 730.0, y: 120.0 })) }
             if s.open_menu == "stroke" {
                 for id in ["chords", "way", "randomize", "passes"] { let _ = s.menu.folds.insert(id.clone()) }
                 cmds.after(std.time.millis(60), .Menu(.Open { key: "stroke", x: 730.0, y: 8.0 }))
             }
-            if s.open_menu == "dropdown" { cmds.after(std.time.millis(60), .Menu(.Open { key: "dropdown", x: 16.0, y: 505.5 })) }
+            if s.open_menu == "dropdown" { cmds.after(std.time.millis(60), .Menu(.Open { key: "dropdown", x: 16.0, y: 325.5 })) }
             if s.focus_cell != "" { cmds.after(std.time.millis(60), .FocusCell) }
         }
         .FocusCell => {
-            let root = ui.key("window").child("root")
-            if s.focus_cell == "field" {
+            let root = ui.key("window").child("root").child(s.page)
+            if s.focus_cell == "list" || s.focus_cell == "scroll" {
+                let id = root.child("examples").child("list").child("sounds")
+                cmds.focus(if s.focus_cell == "scroll" { id } else { id.child("row").index(0).child("pick") })
+            } else if s.focus_cell == "field" {
                 cmds.focus(root.child("fields").child("field").child("c"))
             } else if s.focus_cell == "search" || s.focus_cell == "search-typed" || s.focus_cell == "find" {
                 cmds.focus(root.child("fields").child(s.focus_cell).child("c").child("input"))
@@ -689,6 +800,16 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
+priv fn requested_page(open_menu: str, focus_cell: str) -> str {
+    if open_menu == "sheet" || open_menu == "tooltip" || focus_cell == "list" || focus_cell == "scroll" { "Lists" }
+        else if open_menu == "menu" || open_menu == "stroke" { "Numbers" }
+        else { match focus_cell {
+            "fader" | "knob" | "knob-pan" | "meter" => "Numbers"
+            "field" | "search" | "search-typed" | "find" | "chip" | "chip-on" | "colour" => "Fields"
+            _ => "Buttons"
+        } }
+}
+
 pub fn main() -> u8 needs { std.sys.Env } {
     let scheme_name = std.sys.Env.var("PRO_SCHEME") ?? "graphite"
     let fonts_dir = std.sys.Env.var("PRO_FONTS") ?? "fonts"
@@ -706,11 +827,21 @@ pub fn main() -> u8 needs { std.sys.Env } {
         windows.font(town.pro.MONO, "$fonts_dir/JetBrainsMono-Regular.ttf")
         windows.font(town.pro.JOST_LIGHT, "$fonts_dir/Jost-Light.ttf")
         windows.font(town.pro.JOST_MEDIUM, "$fonts_dir/Jost-Medium.ttf")
+        let previous = 0u64
         while windows.next(mut s, { s, mut sh =>
-            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 800.0)
+            sh.window(ui.app.MAIN, "Pro UI", 1120.0, 620.0)
             sh.on_change { info => Msg.Turned(info) }
             if !s.began { sh.at("begin", 100, .Begin) }
-        }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {}
+        }, { _, s, mut v => draw(s, mut v) }, { mut s, move msg, mut cmds => on(mut s, move msg, mut cmds) }) {
+            if windows.find_slot(ui.app.MAIN) is .Some(at) && windows.take_slot(at) is .Some(slot) {
+                if s.open_menu == "tooltip" && s.page == "Lists" {
+                    s.tip.owner = opener()
+                    s.tip.anchor = slot.session.scene.rect_of(opener())
+                } else if s.tip.tick(slot.session.scene, (s.ms - previous).to_u32(), s.turns) { slot.session.scene.invalidate() }
+                previous = s.ms
+                windows.restore_slot(at, move slot)
+            }
+        }
         0
     } }
 }

@@ -1,0 +1,290 @@
+namespace town.cloud
+
+const COMPAT: i64 = 12
+
+struct Peer {
+    id: str, sock: str, run: str, name: str, kind: str, compat: i64
+    stamp: i64, rev: i64 = 0, claim: i64 = 0, heard: i64, gone: i64 = 0
+    remote: bool = false, sent: i64 = 0, received: i64 = 0, broadcast: i64 = 0, op: i64 = 0
+    clock: i64 = -1, wants: bool = false
+}
+
+struct Line {
+    era: u64 = 0, task: Option<u64> = .None, id: str = "", run: str = "", sock: str = "", channel: str = ""
+    on: bool = false, refused: bool = false, last: i64 = 0, retry: i64 = 0, confirmed: i64 = 0
+    rev: i64 = 0, claim: i64 = 0, chosen: bool = false, offered: bool = false, confirm: bool = false
+    now: i64 = 0, peers: Vec<Peer> = [], queue: Vec<str> = [], bytes: u64 = 0
+    following: bool = false, target: str = "", beat: i64 = 0, note: str = ""
+    incoming: Option<(str, std.json.Value)> = .None
+    piece: Transmission = Transmission {}, job: u64 = 0
+    sent: i64 = 0, call: i64 = 0
+    held: Vec<Early> = [], held_bytes: u64 = 0, heard_server: i64 = 0
+}
+
+fn wire(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let b = std.json.object()
+    for pair in fields { b.push(pair.0, pair.1) }
+    b.finish()
+}
+fn word(v: str) -> std.json.Value { .Str { value: v.clone() } }
+fn flag(v: bool) -> std.json.Value { .Bool { value: v } }
+fn num(v: i64) -> std.json.Value { std.json.Value.from_i64(v) }
+fn field(v: std.json.Value, key: str) -> std.json.Value { v.get(key) catch { _ => .Null } }
+fn text_at(v: std.json.Value, key: str) -> str { json_str_field(v, key) ?? "" }
+fn count_at(v: std.json.Value, key: str) -> i64 {
+    let n = json_i64_field(v, key) ?? -1i64
+    if n < 0 || n > 9007199254740991 { -1 } else { n }
+}
+
+priv fn station_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 95) { return false }
+    }
+    true
+}
+
+fn peer_index(l: Line, id: str) -> Option<u64> {
+    for i in 0..l.peers.len() { if l.peers[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn first_peer(l: Line) -> Option<u64> {
+    let first: Option<u64> = .None
+    for i in 0..l.peers.len() {
+        let p = l.peers[i]
+        if p.claim <= 0 { continue }
+        if first is .Some(j) && (l.peers[j].claim < p.claim || (l.peers[j].claim == p.claim && l.peers[j].id < p.id)) { continue }
+        first = .Some(i)
+    }
+    first
+}
+
+fn leading(l: Line) -> bool {
+    if l.claim <= 0 || l.following { return false }
+    let .Some(i) = first_peer(l) else { return true }
+    l.claim < l.peers[i].claim || (l.claim == l.peers[i].claim && l.id < l.peers[i].id)
+}
+
+fn has_remotes(l: Line) -> bool {
+    for p in l.peers { if p.remote && p.gone == 0 { return true } }
+    false
+}
+
+priv fn enqueue(mut l: Line, move frame: str) -> bool {
+    if l.queue.len() >= 64 || l.bytes + frame.len() > 2 * town.net.SOCKET_MAX_BYTES || frame.len() > town.net.SOCKET_MAX_BYTES {
+        l.note = "The line is full. Try again."
+        return false
+    }
+    l.bytes += frame.len()
+    l.queue.push(move frame)
+    true
+}
+
+fn relay(mut l: Line, to: str, move body: std.json.Value) -> bool {
+    if !l.on || body.encode().len() > 4194304 { return false }
+    let data = std.json.object()
+    data.push("action", word("relay"))
+    if !to.is_empty() { data.push("to", word(to)) }
+    data.push("body", body)
+    let frame = wire([("command", word("message")), ("identifier", word(l.channel)), ("data", word(data.finish().encode()))])
+    enqueue(mut l, frame.encode())
+}
+
+priv fn facts(mut l: Line, to: str) {
+    if to.is_empty() { l.rev += 1 }
+    let body = wire([("kind", word(if to.is_empty() { "hello" } else { "here" })), ("station", word(l.id)),
+        ("run", word(l.run)), ("browser", word(l.id)), ("name", word("Mac app")), ("stationKind", word("app")),
+        ("compat", num(COMPAT)), ("build", word("Blood")), ("rev", num(l.rev)), ("plays", flag(l.claim != 0)),
+        ("claimedAt", if l.claim > 0 { num(l.claim) } else { .Null }), ("engineReady", flag(!l.following)),
+        ("packs", json_list([])), ("library", flag(false))])
+    let _ = relay(mut l, to, move body)
+}
+
+fn claim_line(mut l: Line, play: bool) {
+    l.rev += 1
+    l.claim = if play { -1 } else { 0 }
+    let body = wire([("kind", word(if play { "claim" } else { "yield" })), ("run", word(l.run)),
+        ("rev", num(l.rev)), ("claimedAt", .Null)])
+    let _ = relay(mut l, "", move body)
+}
+
+priv fn stamped(mut l: Line, msg: std.json.Value) {
+    let from = text_at(msg, "from")
+    let sock = text_at(msg, "sock")
+    let at = count_at(msg, "at")
+    if !station_id(from) || !station_id(sock) || at <= 0 { return }
+    let body = field(msg, "body")
+    let kind = text_at(body, "kind")
+    let run = text_at(body, "run")
+    let rev = count_at(body, "rev")
+    if from == l.id {
+        if sock == l.sock && run == l.run && rev == l.rev && l.claim == -1 && (kind == "claim" || kind == "hello") {
+            l.claim = at
+            facts(mut l, "")
+        }
+        return
+    }
+    let says = kind == "hello" || kind == "here"
+    if says {
+        if text_at(body, "station") != from || !station_id(run) || rev < 1 { return }
+        let name = text_at(body, "name")
+        let device = text_at(body, "stationKind")
+        let compat = count_at(body, "compat")
+        if name.is_empty() || name.len() > 128 || device.len() > 32 || compat < 0 { return }
+        let p = Peer { id: from.clone(), sock: sock.clone(), run: run.clone(), name, kind: device, compat, stamp: at, heard: l.now }
+        if peer_index(l, from) is .Some(i) {
+            if sock != l.peers[i].sock && at <= l.peers[i].stamp { return }
+            if run != l.peers[i].run {
+                if at <= l.peers[i].stamp { return }
+                if from == l.target { l.beat = 0; l.job = 0; l.piece = Transmission {} }
+                p.sent = l.peers[i].sent
+                l.peers[i] = move p
+            } else if rev >= l.peers[i].rev {
+                l.peers[i].sock = sock.clone()
+                l.peers[i].compat = compat
+            }
+        } else if l.peers.len() < 32 { l.peers.push(move p) }
+    }
+    let .Some(i) = peer_index(l, from) else { return }
+    if sock != l.peers[i].sock { return }
+    if kind == "gone" {
+        l.peers[i].gone = l.now
+        l.peers[i].stamp = at
+        l.peers[i].remote = false
+        return
+    }
+    if l.peers[i].gone != 0 && at <= l.peers[i].stamp { return }
+    l.peers[i].heard = l.now
+    l.peers[i].stamp = std.num.max<i64>(at, l.peers[i].stamp)
+    l.peers[i].gone = 0
+    if says || kind == "claim" || kind == "yield" {
+        if run != l.peers[i].run || rev < l.peers[i].rev { return }
+        l.peers[i].rev = rev
+        let plays = kind == "claim" || (says && json_bool_field(body, "plays") == .Some(true))
+        let claim = count_at(body, "claimedAt")
+        l.peers[i].claim = if !plays { 0 } else if claim > 0 && claim <= at { claim } else if kind == "here" { -1 } else { at }
+        if plays || l.peers[i].compat != COMPAT { l.peers[i].remote = false }
+        if kind == "hello" { facts(mut l, from) }
+        return
+    }
+    if l.peers[i].compat != COMPAT { return }
+    if (kind == "beat" || kind == "need") && leading(l) && l.peers[i].claim == 0 { l.peers[i].remote = true }
+    if (from == l.target && present(l)) || (leading(l) && l.peers[i].remote) {
+        l.incoming = .Some((move from, move body))
+    }
+}
+
+priv fn cable(mut l: Line, frame: str) {
+    let v = std.json.Value.parse(frame) catch { _ => return }
+    let kind = text_at(v, "type")
+    if kind == "disconnect" {
+        l.refused = json_bool_field(v, "reconnect") == .Some(false)
+        l.last = -1
+        return
+    }
+    if kind == "welcome" && !l.on {
+        let sub = wire([("command", word("subscribe")), ("identifier", word(l.channel))])
+        let _ = enqueue(mut l, sub.encode())
+        return
+    }
+    if text_at(v, "identifier") != l.channel { return }
+    if kind == "reject_subscription" { l.refused = true; l.last = -1; return }
+    if kind == "confirm_subscription" && !l.on {
+        if l.heard_server > 0 && l.now - l.heard_server > 30000 { l.peers = []; l.claim = 0 }
+        l.on = true
+        l.confirmed = l.now
+        facts(mut l, "")
+    } else if l.on { stamped(mut l, field(v, "message")) }
+}
+
+priv fn settle(mut l: Line) {
+    let i = l.peers.len()
+    while i > 0 {
+        i -= 1
+        if l.peers[i].gone == 0 && ((l.peers[i].heard < l.confirmed && l.now - l.confirmed >= 1500) || (l.peers[i].remote && l.now - l.peers[i].heard > 16000)) {
+            l.peers[i].gone = l.now
+            l.peers[i].remote = false
+        }
+        if l.peers[i].gone != 0 && l.now - l.peers[i].gone >= 30000 { let _ = l.peers.remove(i) catch { _ => return } }
+    }
+    if l.following || l.now - l.confirmed < 1500 { return }
+    if !l.chosen && first_peer(l) is .Some(j) && l.peers[j].compat == COMPAT && !leading(l) {
+        if l.claim != 0 { claim_line(mut l, false) }
+        l.offered = true
+    } else if l.claim == 0 {
+        l.offered = false
+        claim_line(mut l, true)
+    }
+}
+
+pub fn close_line(s: State) needs { town.net.Socket } {
+    if s.line.task is .Some(id) { town.net.Socket.close(id) }
+}
+
+priv fn hang_up(mut l: Line) needs { town.net.Socket } {
+    if l.task is .Some(id) { town.net.Socket.close(id) }
+    l.task = .None
+    l.on = false
+    l.beat = 0
+    l.incoming = .None
+    l.held = []
+    l.held_bytes = 0
+    if !l.piece.loading.is_empty() { l.piece.need = true; l.piece.loading = ""; l.piece.loaded = .None }
+    l.job = 0
+    l.queue = []
+    l.bytes = 0
+    l.retry = l.now + 1000
+}
+
+fn line_turn(mut l: Line, now: i64) needs { town.net.Socket } {
+    l.now = now
+    let .Some(id) = l.task else { return }
+    if now - l.last > 30000 { l.claim = 0; l.peers = [] }
+    if now - l.last > 10000 { hang_up(mut l); return }
+    // A ready snapshot takes a turn of its own. Leave the next frame in the
+    // socket until the entry already here has had its turn.
+    let frame = if l.incoming is .Some(_) { town.net.SocketRead.Pending } else { town.net.Socket.receive(id) }
+    match move frame {
+        .Closed(_) => { hang_up(mut l); return }
+        .Text(frame) => {
+            l.last = now
+            cable(mut l, frame)
+            if l.last < 0 { hang_up(mut l); return }
+        }
+        .Pending => {}
+    }
+    if l.on { l.heard_server = l.last; settle(mut l) }
+    if !l.queue.is_empty() {
+        match town.net.Socket.send(id, l.queue[0]) {
+            .Accepted => { l.bytes -= l.queue[0].len(); let _ = l.queue.remove(0) catch { _ => return } }
+            .Busy => {}
+            _ => hang_up(mut l)
+        }
+    }
+}
+
+/// Called after cloud messages only. One timer per account, including while reconnecting.
+pub fn stations(mut s: State, mut cmds: ui.Cmds<Msg>) needs { town.net.Socket, std.sys.Clock, std.sys.Random } {
+    if s.account is .None || s.line.era != s.account_era {
+        close_line(s)
+        s.line = Line { era: s.account_era }
+    }
+    if s.account is .None || s.line.refused || s.line_timer { return }
+    let now = std.sys.Clock.wall().ns / 1000000
+    if s.line.task is .None && now >= s.line.retry {
+        let .Some(server) = s.server else { return }
+        let .Some(auth) = bearer_header(s) else { return }
+        if s.line.id.is_empty() { s.line.id = random_boundary(); s.line.run = random_boundary() }
+        if now - s.line.last > 30000 { s.line.claim = 0; s.line.peers = [] }
+        s.line.sock = random_boundary()
+        s.line.channel = wire([("channel", word("StationChannel")), ("station", word(s.line.id)), ("sock", word(s.line.sock))]).encode()
+        s.line.last = now
+        s.line.task = town.net.Socket.open(server, auth)
+        s.line.retry = now + 1000
+    }
+    line_turn(mut s.line, now)
+    s.line_timer = true
+    cmds.after(std.time.millis(if s.line.task is .None { 1000 } else { 30 }), .StationTick)
+}

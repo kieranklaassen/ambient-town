@@ -1,0 +1,203 @@
+namespace town.cloud
+
+priv fn parse_frame(text: str) -> std.json.Value {
+    std.json.Value.parse(text) catch { _ => { assert false; return .Null } }
+}
+
+priv fn take_frame(id: u64) -> std.json.Value needs { town.net.SocketControl } {
+    let .Some(frame) = town.net.SocketControl.take(id) else { assert false; return .Null }
+    parse_frame(frame)
+}
+
+priv fn deliver(mut l: Line, id: u64, stamp: i64, move body: std.json.Value) needs { town.net.SocketControl, town.net.Socket } {
+    let msg = wire([("sock", word("second")), ("from", word("web")), ("at", num(stamp)), ("body", move body)])
+    let frame = wire([("identifier", word(l.channel)), ("message", move msg)])
+    assert town.net.SocketControl.deliver(id, frame.encode())
+    line_turn(mut l, stamp)
+}
+
+test "the Mac subscribes, offers the older web station, ignores a stale claim and stops on refusal" {
+    provide { town.net.SocketTest, std.sys.Clock.Fixed, std.sys.Random.Live } {
+        let s = State { account: .Some(Account { email: "test@example.org" }), server: .Some("https://example.org"), token: SecretToken.from_str("private") }
+        let c = ui.Cmds.new<Msg>()
+        stations(mut s, mut c)
+        let .Some(id) = town.net.SocketControl.current() else { assert false; return }
+        assert town.net.SocketControl.deliver(id, "{\"type\":\"welcome\"}")
+        line_turn(mut s.line, 10)
+        let sub = take_frame(id)
+        assert text_at(sub, "command") == "subscribe"
+        let ident = text_at(sub, "identifier")
+        let channel = parse_frame(ident)
+        assert text_at(channel, "station") == s.line.id && text_at(channel, "sock") == s.line.sock && text_at(channel, "channel") == "StationChannel"
+        let confirm = wire([("type", word("confirm_subscription")), ("identifier", word(ident))])
+        assert town.net.SocketControl.deliver(id, confirm.encode())
+        line_turn(mut s.line, 20)
+        let hello = parse_frame(text_at(take_frame(id), "data"))
+        assert text_at(hello, "action") == "relay" && text_at(field(hello, "body"), "kind") == "hello"
+        assert !contains_str(hello.encode(), "private")
+        deliver(mut s.line, id, 500, parse_frame("{\"kind\":\"hello\",\"station\":\"web\",\"stationKind\":\"computer\",\"run\":\"page\",\"name\":\"Safari\",\"rev\":2,\"plays\":true,\"claimedAt\":200,\"compat\":12}"))
+        let here = parse_frame(text_at(take_frame(id), "data"))
+        assert text_at(here, "to") == "web" && text_at(field(here, "body"), "kind") == "here"
+        deliver(mut s.line, id, 1600, parse_frame("{\"kind\":\"yield\",\"run\":\"page\",\"rev\":1}"))
+        let report = field(roster(s.line), "station")
+        assert text_at(report, "role") == "offered" && text_at(report, "mainStation") == "Safari"
+        deliver(mut s.line, id, 1700, parse_frame("{\"kind\":\"gone\"}"))
+        assert s.line.peers[0].gone == 1700 && !leading(s.line)
+        assert town.net.SocketControl.deliver(id, "{\"type\":\"disconnect\",\"reconnect\":false}")
+        line_turn(mut s.line, 1800)
+        assert s.line.refused && town.net.SocketControl.current() is .None
+    }
+}
+
+priv fn pair(main: bool) -> State {
+    let peer = Peer { id: "web", run: "page", name: "Browser", kind: "computer", compat: COMPAT, sock: "second", stamp: 10, heard: 10, claim: if main { 0 } else { 10 }, remote: main }
+    State { started: true, account: .Some(Account { email: "me@example.org" }), link_doc_number: 7,
+        link: .Some(SessionLink { score_hash: "original", name: "My piece", id: .Some(9) }),
+        line: Line { on: true, id: "mac", run: "run", now: 8000, claim: if main { 10 } else { 0 }, peers: [move peer] } }
+}
+
+priv fn queued(l: Line, kind: str) -> std.json.Value {
+    for frame in l.queue {
+        let body = field(parse_frame(text_at(parse_frame(frame), "data")), "body")
+        if text_at(body, "kind") == kind { return move body }
+    }
+    .Null
+}
+
+test "a remote takes a gzip snap, checks entry order and sends only edits and presses, leaving its link alone" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = pair(false)
+        let desk = test_town(test_doc(7), true)
+        let b = Bench.new()
+        defer b.release()
+        let c = ui.Cmds.new<Msg>()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        on(mut s, desk, .Do(town.desk.Errand { id: 8, tool: "set_station", with: wire([("mode", word("control"))]) }), b, mut a, mut c)
+        assert controlling(s) && a.all.len() == 1 && a.all[0].ask is .Reply { to, outcome: .Told(v) } && to == 8 && text_at(field(v, "station"), "mode") == "control"
+        desk.piece.number = 8
+        desk.remote = true
+        let _ = station_turn(mut s, desk, b, mut c)
+        assert field(queued(s.line, "beat"), "epoch") is .Null
+        let score = test_doc(1).session.score
+        score.name = "Web"
+        score.master.inserts.push(town.score.Device { id: "fx", device_id: "plug", params: Map.new(), state: .Some("private-state") })
+        score.sources.push(town.score.Source { id: "local", meta: .Some(wire([("folder", word("/Users/Someone"))])) })
+        let .Some((data, digest)) = pack_score(score) else { assert false; return }
+        let piece = wire([("as", word("gzip")), ("data", word(data))])
+        let snap = wire([("kind", word("snap")), ("run", word("page")), ("n", num(1)), ("epoch", word("music")), ("seq", num(4)), ("piece", move piece)])
+        s.line.incoming = .Some(("web", move snap))
+        assert station_turn(mut s, desk, b, mut c) is .None
+        drain_bench(b)
+        on(mut s, desk, .Look, b, mut a, mut c)
+        let .Some(.Snapshot(received)) = station_turn(mut s, desk, b, mut c) else { assert false; return }
+        assert received.name == "Web" && received.master.inserts[0].state is .None
+        assert !contains_str(std.json.encode(received), "/Users/") && !digest.is_empty()
+        let entry = parse_frame("{\"kind\":\"entry\",\"run\":\"page\",\"n\":2,\"epoch\":\"music\",\"seq\":6,\"after\":4,\"op\":{\"type\":\"score.rename\",\"name\":\"New\"}}")
+        s.line.incoming = .Some(("web", entry.clone()))
+        assert station_turn(mut s, desk, b, mut c) is .Some(.Entry(.Rename { name })) && name == "New"
+        assert route(mut s, .Save, false) is .Some(.Refused { .. })
+        assert route(mut s, .Play, false) is .Some(.Done)
+        assert text_at(queued(s.line, "call"), "tool") == "set_transport"
+        assert route(mut s, .Edit(town.score.Edit { label: "Rename", operations: [.Rename { name: "Moon" }] }), false) is .Some(.Done)
+        let op = queued(s.line, "op")
+        assert count_at(op, "base") == 6 && text_at(op, "to") == "web" && count_at(op, "n") == 2
+        s.line.incoming = .Some(("web", set_json_key(set_json_key(entry, "seq", num(9)), "n", num(3))))
+        assert station_turn(mut s, desk, b, mut c) is .None && !queued(s.line, "need").is_null()
+        s.line.peers[0].gone = 9000
+        assert route(mut s, .Play, false) is .Some(.Refused { .. })
+        on(mut s, desk, .Control(false), b, mut a, mut c)
+        assert !controlling(s) && s.link is .Some(link) && link.name == "My piece" && s.link_doc_number == 7
+    }
+}
+
+test "a failed pack waits for a change even if a remote keeps asking" {
+    let s = pair(true)
+    let desk = test_town(test_doc(7), false)
+    let b = Bench.new()
+    defer b.release()
+    let c = ui.Cmds.new<Msg>()
+    s.line.piece.number = .Some(7)
+    s.line.peers[0].wants = true
+    s.line.job = 45
+    packed_station(mut s.line, 45, .None)
+    for i in 0..3u64 {
+        let _ = station_turn(mut s, desk, b, mut c)
+        assert s.line.job == 0 && !s.line.note.is_empty()
+    }
+    changed_here(mut s, .Null)
+    let _ = station_turn(mut s, desk, b, mut c)
+    assert s.line.job != 0
+}
+
+test "a snapshot and then two entries survive consecutive socket turns, even out of order" {
+    provide { town.net.SocketTest } {
+        for reverse in [false, true] {
+            let s = pair(false)
+            let desk = test_town(test_doc(7), false)
+            let b = Bench.new()
+            defer b.release()
+            let c = ui.Cmds.new<Msg>()
+            let .Some(id) = town.net.Socket.open("https://example.org", "Bearer test") else { assert false; return }
+            s.line.task = .Some(id)
+            s.line.following = true
+            s.line.target = "web"
+            s.line.piece.loaded = .Some(test_doc(2).session.score)
+            s.line.piece.loading = "music"
+            let first = parse_frame("{\"kind\":\"entry\",\"run\":\"page\",\"n\":1,\"epoch\":\"music\",\"seq\":1,\"after\":0,\"op\":{\"type\":\"score.rename\",\"name\":\"One\"}}")
+            let second = parse_frame("{\"kind\":\"entry\",\"run\":\"page\",\"n\":2,\"epoch\":\"music\",\"seq\":2,\"after\":1,\"op\":{\"type\":\"score.rename\",\"name\":\"Two\"}}")
+            deliver(mut s.line, id, 100, if reverse { second.clone() } else { first.clone() })
+            assert station_turn(mut s, desk, b, mut c) is .Some(.Snapshot(_))
+            deliver(mut s.line, id, 130, if reverse { first } else { second })
+            if reverse {
+                assert station_turn(mut s, desk, b, mut c) is .None
+                line_turn(mut s.line, 160)
+            }
+            assert station_turn(mut s, desk, b, mut c) is .Some(.Entry(.Rename { name })) && name == "One"
+            line_turn(mut s.line, 190)
+            assert station_turn(mut s, desk, b, mut c) is .Some(.Entry(.Rename { name })) && name == "Two"
+            town.net.Socket.close(id)
+        }
+    }
+}
+
+test "the main station answers beat and need, echoes edits and refuses a stale press and an arbitrary tool" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = pair(true)
+        let desk = test_town(test_doc(7), true)
+        let b = Bench.new()
+        defer b.release()
+        let c = ui.Cmds.new<Msg>()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        s.line.incoming = .Some(("web", parse_frame("{\"kind\":\"beat\",\"clock\":7990,\"epoch\":null,\"seq\":0}")))
+        let _ = station_turn(mut s, desk, b, mut c)
+        drain_bench(b)
+        on(mut s, desk, .Look, b, mut a, mut c)
+        let _ = station_turn(mut s, desk, b, mut c)
+        let snap = queued(s.line, "snap")
+        assert count_at(queued(s.line, "back"), "clock") == 7990 && text_at(snap, "epoch") == "run-7"
+        assert unpack_score(field(snap, "piece")) is .Some(sc) && sc == desk.piece.session.score
+        s.line.incoming = .Some(("web", parse_frame("{\"kind\":\"op\",\"run\":\"page\",\"to\":\"mac\",\"n\":1,\"epoch\":\"run-7\",\"base\":0,\"op\":{\"type\":\"score.rename\",\"name\":\"Sun\"},\"history\":false}")))
+        let .Some(.Edit { edit, history, from, n }) = station_turn(mut s, desk, b, mut c) else { assert false; return }
+        assert !history && edit.operations[0] is .Rename { name } && name == "Sun"
+        edited_there(mut s, from, n, edit, true)
+        let entry = queued(s.line, "entry")
+        assert count_at(entry, "seq") == 1 && count_at(field(entry, "echo"), "n") == 1
+        let call = parse_frame("{\"kind\":\"call\",\"id\":\"press\",\"run\":\"page\",\"n\":2,\"to\":\"mac\",\"tool\":\"seek\",\"args\":{\"positionSec\":12},\"by\":\"person\",\"pressedAt\":7990}")
+        s.line.incoming = .Some(("web", call.clone()))
+        assert station_turn(mut s, desk, b, mut c) is .Some(.Press { ask: .Seek { sec }, .. }) && sec == 12.0
+        s.line.incoming = .Some(("web", set_json_key(set_json_key(call, "n", num(3)), "pressedAt", num(100))))
+        assert station_turn(mut s, desk, b, mut c) is .None
+        assert json_bool_field(field(queued(s.line, "answer"), "outcome"), "ok") == .Some(false)
+        s.line.incoming = .Some(("web", set_json_key(set_json_key(call, "n", num(4)), "tool", word("open_session"))))
+        assert station_turn(mut s, desk, b, mut c) is .None
+        assert station_operation(parse_frame("{\"type\":\"batch\",\"ops\":[{\"type\":\"source.add\",\"source\":{\"id\":\"x\",\"url\":\"file:///private\"}}]}"), true) is .None
+        s.line.queue = []
+        s.line.bytes = 0
+        s.line.incoming = .Some(("web", parse_frame("{\"kind\":\"need\",\"run\":\"page\",\"seq\":0}")))
+        let _ = station_turn(mut s, desk, b, mut c)
+        drain_bench(b)
+        on(mut s, desk, .Look, b, mut a, mut c)
+        let _ = station_turn(mut s, desk, b, mut c)
+        assert count_at(queued(s.line, "snap"), "seq") == 1 && text_at(queued(s.line, "no"), "why") == "settled"
+    }
+}

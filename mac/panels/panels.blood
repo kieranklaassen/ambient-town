@@ -72,6 +72,7 @@ pub enum Msg {
     ToggleFold
     ToggleInfo
     OpenSheet { sheet: town.desk.Sheet, title: str }
+    Sheets(SheetMsg)
     ToggleMix
     TogglePerform
     Letter(u32)
@@ -120,6 +121,7 @@ pub struct State {
     pub menu: TopMenu = .None
     pub popup: town.pro.Menu = town.pro.Menu {}
     pub rack: Rack = Rack {}
+    pub sheets: Sheets = Sheets {}
     pub editing: Option<EditTarget> = .None
     pub edit_text: str = ""
     pub pending: Vec<PendingAsk> = []
@@ -813,9 +815,6 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     sound_chain(s, desk, mut v, l)
 }
 
-/// Draws the sheets `Settings`, `Shortcuts` and `Find`.
-pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
-
 pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.panels.Msg>) {
     match move msg {
         // The app sends `WatchPeaks` each time it has read the levels.
@@ -835,6 +834,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, if map is .Key { "Key Map" } else { "MIDI Map" }, .Have { part: .Play, tool: "set_map_mode", with })
         }
         .Answer(ans) => {
+            if take_matches(mut s.sheets, desk, ans) {
+                s.pending.retain { p => p.id != ans.id }
+                return
+            }
             let title_found: Option<str> = .None
             for p in s.pending {
                 if p.id == ans.id {
@@ -950,8 +953,9 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .OpenSheet { sheet, title } => {
             s.menu = .None
             let next: town.desk.Sheet = if desk.sheet == sheet { town.desk.Sheet.None } else { sheet }
-            ask_named(mut s, mut out, title, .Show(next))
+            show_sheet(mut s, next, title, mut out, mut cmds)
         }
+        .Sheets(m) => sheet_on(mut s, desk, move m, mut out, mut cmds)
         .Release(ch) => s.held.retain { held => held != ch }
         .ReleaseAll => s.held = []
         .Letter(ch) => {

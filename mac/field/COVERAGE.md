@@ -4,16 +4,16 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 Agent owns the stroke list and arrangement tools, tempo, length, loop on/off, depth, age and seed. Library picks the brush and forwards `set_brush` to Field for size and tool. Field handles selection, spans, view, paint tool, time, markers, loop brace and erasing.
 
-On the Mac satellite, 41 field tests passed and town.main built in release mode. In the merged app a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
+On the Mac satellite, 42 field tests passed and town.main built in release mode. In the merged app a click on the brace sought 8 s and a click outside it sought 4 s. A flag set after a ruler click stayed at 4.036 s. The Mac checks used saved files and Agent replies, not listening. Edits took one undo step unless noted.
 
-Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_paint_tool`, `set_marker`, `go_to_marker`, `remove_marker`, `set_loop_brace`, `set_brush`, `select_span`, `edit_span`, `answer_loop_offer`, `list_sketches`, `fill_sketch` and reading `set_timeline_view`. Not checked on a Mac: the new number placement and formatting, Automate's fade grips and Level tag, tool spacing, Pro menu and label placement after a crossfade.
+Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_paint_tool`, `set_marker`, `go_to_marker`, `remove_marker`, `set_loop_brace`, `set_brush`, `select_span`, `edit_span`, `answer_loop_offer`, `list_sketches`, `fill_sketch` and reading `set_timeline_view`. Not checked on a Mac: Automate's fade grips and label placement after a crossfade.
 
 ## Session and layout
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Enter focus mode, the field alone with a hand of five sounds under it, and leave it | set_layout | part | Tested the field with Focus set at launch on a Mac. Select clears the window controls. Panels owns entry. Leave sends Focus(false). No other Focus bars here. |
-| Read the start, draw another or go back to plain | set_start | part | A local Agent route on a Mac read the start, drew a Hall at 0.5 and went back to plain. Agent still needs to route it here. Built-in spaces only. No empty-field note yet. |
+| Read the start, draw another or go back to plain | set_start | part | Agent routes to Field. A Mac trial read the start, drew a Hall at 0.5 and went back to plain. Built-in spaces only. No empty-field note yet. |
 
 ## Transport and history
 
@@ -47,11 +47,11 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 | Set how far a new stroke's pace varies | set_brush, add_strokes, list_strokes | no |  |
 | Set how much a new stroke's pattern changes | set_brush, add_strokes, list_strokes | no |  |
 | Set how far a new stroke's touch varies | set_brush, add_strokes, list_strokes | no |  |
-| Open a stroke's menu | select_stroke, vary_strokes, update_strokes, remove_strokes, merge_strokes, split_strokes, set_stroke_chords, list_stroke_ways, set_stroke_way, list_stroke_passes, play_stroke_pass, set_stroke_stay, clean_sound, pull_instrument | part | Control-click opened the previous menu on a Mac; no rows tried. Pro's menu shows the sound name, names the part or counts the strokes, and closes on resize or focus loss. Control-click splits here, Menu at the playhead, a part at both ends. Vary, chords, way, randomize, passes, clean and pull are dimmed. Not checked on a Mac. |
-| Merge selected strokes into one take | merge_strokes | part | Command-J or Merge asks Takes and selects its result. Muted strokes stay. With a part selected the menu row is dim; Command-J first splits the strokes if two or more sound, then asks Takes to merge the inside pieces. Two undo steps in that case. Not checked on a Mac. |
+| Open a stroke's menu | select_stroke, vary_strokes, update_strokes, remove_strokes, merge_strokes, split_strokes, set_stroke_chords, list_stroke_ways, set_stroke_way, list_stroke_passes, play_stroke_pass, set_stroke_stay, clean_sound, pull_instrument | part | Control-click, Mute in Pro's menu and undo checked on a Mac. Control-click splits here, Menu at the playhead, a part at both ends. Vary, chords, way, randomize, passes, clean and pull are dimmed. |
+| Merge selected strokes into one take | merge_strokes | part | On a Mac Command-J merged 2–6 and 10–14 s into one selected take at 2–14 s. Undo restored 10 strokes but Agent still reported the old selection. Muted strokes stay. With a part selected Command-J splits first, then asks Takes to merge the inside pieces. Two undo steps in that case; not checked on a Mac. |
 | Open the menu of a sample in the list | set_brush, show_channel, clean_sound, pull_instrument | no |  |
 | Paint a stroke; drop a sound on the field | add_strokes | part | In the real Mac app, painting Low drone A from 16.04 to 28.04 s filled 16–28.5 s in row 2, with its own wave. One undo removed the stroke and its source. Nobody listened to it. A local Mac trial with Library 1e363f42 and the app forwarding a dropped Carry as Field.Carried landed at 8 s, 16 s long in row 2, selected. One undo removed it. No floating preview outside the field or brush audition. |
-| Lay a sound as one stroke across the whole piece | add_strokes | no |  |
+| Lay a sound as one stroke across the whole piece | add_strokes | part | Library can ask Field to lay_across. A Mac test laid Low drone D for 32 s in rows 0, 2 and 21 and refused the fourth without an edit. Return in Library, short fills and lifts, and stopping preview not checked together. |
 | Answer the offer to extend the loop when a sound dropped on the field is longer than it: Extend the loop, or Keep the loop | answer_loop_offer, get_state | part | A drop or brush click lays the whole sound. A drag gives it an explicit length and does not ask. On a Mac, Low drone D at 2 s in an 8 s piece and Extend gave 18 s with the 16 s stroke on row 2, 3 rows tall. answer_loop_offer false kept 6 s with no extra undo. Enter, Escape, the shade and Agent's internal get_loop_offer and offer_loop: Not checked on a Mac. |
 | Select a stroke | select_stroke | part | Click or name a stroke. Escape or the open field clears it. Chords and Clean are disabled. |
 | Select several strokes together | select_stroke | yes | Shift-click adds or removes across sounds; the tool can add. Hill wind and Warm pad together showed None picked in Sound on a Mac. |
@@ -62,8 +62,8 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 | Move, copy, cut, paste, duplicate or nudge several selected strokes together | update_strokes, duplicate_strokes, remove_strokes | part | Clipboard local to the field. On a Mac, Right moved 14 to 14.5 s, Left back to 14. Hill wind and Warm pad moved by 2 s and 2 rows to 6 s row 6 and 2 s row 13. The pad at 0 blocked a left drag. Duplicate gave 18 and 14 s. Each edit took one undo. |
 | Move, resize, repeat, trim a stroke; on or off the grid | update_strokes | part | Command frees a move; Option frees a trim or paint. Move and trim checked on a Mac. X11 does not send modifier changes during the drag. Size in the row and custom grids: Not checked on a Mac. |
 | Fade in and out; crossfade two strokes of a sound | update_strokes | part | On a Mac 60 points gave 2.18 s in and 27 gave 0.98 s out. Typing gave 3 s in and 2 s out. Undo not tried. No separate crossfade control. |
-| Set a stroke's own level | update_strokes | part | On a Mac 12 points down gave −6 dB (undo not tried). Typing −3 gave −3 dB. The grip position uses estimated label width. |
-| Mute, reverse | update_strokes | part | Both keys checked in a saved piece on a Mac. Menu, row buttons, tool, mirrored wave and muted styling: Not checked on a Mac. |
+| Set a stroke's own level | update_strokes | part | On a Mac the grip cleared Merged 1, 12 points down gave −6 dB and undo worked. Typing −3 gave −3 dB. The grip uses estimated label width and the name shortens to fit. |
+| Mute, reverse | update_strokes | part | Both keys and menu Mute checked in a saved piece on a Mac. Menu Reverse, row buttons, tool, mirrored wave and muted styling: Not checked on a Mac. |
 | Quantize a stroke, or every selected one: put its start and its end on the grid | update_strokes | part | Command-U on a one-bar grid moved a stroke from 4.3 to 4.0 s on a Mac. |
 | Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | update_strokes, add_strokes | part | Tools and a label on the stroke, no menu. Not checked on a Mac. |
 | Draw, move and clear level automation | update_strokes, add_strokes | part | On a Mac, key 4, two points added, second moved, first removed with Option-click and removal undone. A stroke keeps its line outside Automate. Clear auto: Not checked on a Mac. |
@@ -78,7 +78,7 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 | Fill a sketch with an existing sound | fill_sketch | part | A measured sound in the piece, Factory pool or on the brush. On a Mac, Hill wind kept the four points; undo took 11 strokes back to 10. No factory variants or recipe endings. Short one-shots and clipping on length changes not checked. |
 | Let a sketch go | drop_sketches | part | Close, Escape or drop by id or all. Dropping all checked on a Mac. |
 | See the hand: the five sounds focus mode draws with, one of each kind | get_hand | part | On a Mac the five names matched get_hand. Library supplies playable Factory sounds at startup. No made sounds or saved hand. |
-| Pick a sound of the hand as the brush, or Any, which takes each in turn | set_hand | part | On a Mac set_hand picked the pad. Any advances only after a successful paint. No audition yet. |
+| Pick a sound of the hand as the brush, or Any, which takes each in turn | set_hand | part | On a Mac set_hand picked the pad. Any advances only after a successful paint. Card clicks ask Library for a preview; not checked together. |
 | Skip the sound Any has come to | set_hand | yes | On a Mac a second press skipped the phrase. A 4–8 s stroke used the texture, and the hit came next. |
 | Hold a sound of the hand, so Deal leaves it where it is | set_hand | yes | On a Mac set_hand held Lamp-lit pad D through a deal that changed the other four. Control-click or Hold in the strip. |
 | Deal the hand: five other sounds at random, one of each kind | deal_hand | part | Cycles through shuffled pools. The launch piece seed sets the order. No saved position. |
@@ -86,7 +86,7 @@ Checked through Agent on a Mac: `list_strokes`, `set_time`, `erase_span`, `set_p
 | Make a new sound in the place of the one in hand | generate_sound, set_hand | part | set_hand can put an existing sound in a slot. No generator connected. |
 | Drag a sound of the hand onto the field | get_hand, add_strokes | yes | On a Mac Air drone G landed at 8 s, row 1, for 16 s. One undo removed it. |
 | Leave a sketch without words in focus mode, so the hand fills it | get_hand, fill_sketch | part | On a Mac a blank click sketch and Return laid the hand's Lamp-lit pad D at 4–6 s. Needs a sound in the matching slot. |
-| Keep or drop proposed strokes | propose_strokes, list_proposals, resolve_proposals | part | On a Mac one Paint drag kept two, undo restored 10 strokes. Erase dropped one. Keep all and Drop all worked. Select does not audition yet. No hover highlight or separate count past the end. |
+| Keep or drop proposed strokes | propose_strokes, list_proposals, resolve_proposals | part | On a Mac one Paint drag kept two, undo restored 10 strokes. Erase dropped one. Keep all and Drop all worked. Select asks Library to preview the source; not checked together. No hover highlight or separate count past the end. |
 
 ## Takes
 

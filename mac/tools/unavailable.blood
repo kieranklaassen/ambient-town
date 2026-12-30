@@ -12,8 +12,6 @@ pub fn unavailable_sounds() -> Vec<SoundEntry> {
         SoundEntry { id: "solo-viola", missing: bow.clone() }
         SoundEntry { id: "solo-cello", missing: bow.clone() }
         SoundEntry { id: "double-bass", missing: bow }
-        SoundEntry { id: "pitch-shifter", missing: "The two-voice pitch shifter has not been brought over to KKF." }
-        SoundEntry { id: "sine-shadow", missing: "KKF does not yet have this effect that follows the sound with sine waves." }
         SoundEntry { id: "string-section", missing: "KKF cannot yet build all forty players together." }
         SoundEntry { id: "flute", missing: wind.clone() }
         SoundEntry { id: "clarinet", missing: wind.clone() }
@@ -29,7 +27,6 @@ pub fn unavailable_sounds() -> Vec<SoundEntry> {
         SoundEntry { id: "handpan", missing: "These notes need to respond to one another faster than KKF allows." }
         SoundEntry { id: "closed-eyes", missing: "KKF forgets how tired a key is once the note ends." }
         SoundEntry { id: "deep-roots", missing: "The chord needs to start notes of its own, which KKF cannot do yet." }
-        SoundEntry { id: "wavetable", missing: waves.clone() }
         SoundEntry { id: "ridge-lines", missing: waves.clone() }
         SoundEntry { id: "standing-water", missing: waves }
         SoundEntry { id: "sampler", missing: recording.clone() }

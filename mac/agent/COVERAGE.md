@@ -26,11 +26,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Suggest strokes without painting them | propose_strokes | part | The desk gets the waiting list. No ghosts on the field or new variants. |
-| See what is proposed, who proposed it and why | list_proposals | part | The tools show the note and agent, not the field. |
-| Hear a proposed stroke's sound | audition_sound | no | There is no proposal to click on the field yet. |
-| Keep a proposed stroke, or all of them | resolve_proposals | part | One edit through the tool or an errand from Field. No painting over a ghost or Keep all button. |
-| Drop a proposed stroke, or all of them | resolve_proposals | part | Through the tool or an errand from Field. No erasing a ghost or Drop all button. |
+| Suggest strokes without painting them | propose_strokes | part | Field draws the waiting strokes. No new variants. |
+| See what is proposed, who proposed it and why | list_proposals | yes | Field's Info shows the note and agent. |
+| Hear a proposed stroke's sound | audition_sound | no | Select does not audition a proposal yet. |
+| Keep a proposed stroke, or all of them | resolve_proposals | yes | Paint or Keep all. One drag is one edit. |
+| Drop a proposed stroke, or all of them | resolve_proposals | yes | Erase or Drop all. The piece stays unchanged. |
 | Say what a sketch should sound like and have that sound made and put there | fill_sketch, create_sound, generate_sound | no |  |
 
 ## Mixing
@@ -102,10 +102,10 @@ set_loop and its undo ran too, but its lane lengths were only checked on Linux.
 
 In a Mac build that logged the lists reaching the desk, proposing, changing
 tempo, undoing, keeping and dropping each sent one updated list. A refused
-keep sent none. The `resolve_proposals` errand from Field has run only in
-Linux tests, as has clearing the list when another piece opens. The errand
-records the person's answer and wakes a waiting agent. Field does not draw
-the ghosts yet.
+keep sent none. Field's Mac checks at `093ffc3c` covered keeping two
+proposals in one Paint drag, undo, Erase, Keep all and Drop all. Linux tests
+check that the person's answer wakes a waiting agent and opening another
+piece clears the list.
 
 On a Mac with Field at `73c214c4`, adding a 16-second drone at 2 seconds
 in an 8-second loop gave the same offer in `add_strokes` and `get_state`.
@@ -125,14 +125,20 @@ read the answer from the changed piece and compare the score after undo
 with the score before. They do not play the piece or run the Mac app.
 The door tests send errands and switch the listener off and on through `Do`.
 
-The new Linux tests use the call and answer queue, not the Mac file dialogs.
+On a Mac, the door opened a listed file with quotes in its name. It refused
+an unlisted file, an alias through `..` and an empty path. With a directory
+blocking the recovery file, `save_now` reported failure. After removing
+the directory and saving again, the edited seed came back on relaunch as
+an unsaved piece with no file target. The original file was unchanged.
+
+The Linux tests use the call and answer queue, not the Mac file dialogs.
 They keep two proposals in one step, undo it, check a refused keep and drop
 a proposal after a shorter piece leaves it past the end. They also check
 unchanged depth, age and seed, and where a request for several undos stops.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. The automatic model snapshot omits the offer. No account, engine status or settings. |
+| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes, current and recent file paths and Field's loop offer. The automatic model snapshot omits the offer. No account, engine status or settings. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. Asks Field about the last eligible whole sound after painting. No library lookup, new variants, selection or audio status. |
@@ -144,9 +150,9 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | set_depth | part | Piece rewrites the strokes in one edit. No place in the returned stroke descriptions or listening check. |
 | set_age | part | Piece saves the rate and Field reads it. The app does not yet call Piece's `aged` on each pass. No passes left in the descriptions. |
 | set_seed | part | Reads, sets or draws a different seed. Reports the pass and count left to chance. With chance strokes there is no forecast of which sit out. |
-| propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation or ghosts on the field. |
-| list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. No field display yet. |
-| resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status or field gestures. |
+| propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation. |
+| list_proposals | yes | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. |
+| resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status. |
 | get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. `input.monitor` is the inverse of input mute. Checked on a Mac at 0.49 and 0.5, out of range and with undo, without listening to a microphone. No merged routing, tool states, meters, effects or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
@@ -155,12 +161,12 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. Find can ask for matches with their actions and places from the web guide, including controls missing on the Mac. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
 | new_session | no | The app still refuses New. |
-| open_session_file, save_session_file | part | Open by picker, Save and Save As, including cancellation. No recent files list, so every supplied path is refused. No account save, file size or report of unreadable assets. |
+| open_session_file, save_session_file | part | Open by picker or an exact path from `session.recentFiles`, Save and Save As, including cancellation. With `account: true` Cloud receives the unchanged arguments. Tested with a supplied Cloud reply, not an account. No file size or report of unreadable assets on local saves. |
 | set_agent_key | part | Reports the source and hint, changes automatic lookup or looks again. No login shell or account. |
 | set_agent_model | part | Reports the choices and saves a choice for the next request. Tested with a stand-in, not a live model. |
 | ask_app_permission, set_app_update, get_performance | no | The app has no permissions or updater interface and does not supply processor and memory readings. |
 | render_audio_preview | part | Master ranges, wrap and seam on one pass, with revision checks. Up to 30 seconds, 15 each side of a seam. Render holds the whole lead-in in memory, so the cut must end within two minutes. No export-panel pass count, separate channel or original recording. Linux tests use supplied frames, not a running engine. |
-| save_now | no | Saving a file is not saving a recovery copy. |
+| save_now | yes | Waits for the app's recovery copy. Success and refusal checked through the door on a Mac. |
 | set_tape_speed | no | The app accepts Tape but Engine.tape does nothing. |
 | set_start | part | Read, another start, a named hall, plain and undo ran through the door on a Mac. Field refuses space `plugin`. |
 | set_vibe | no | The engine has no vibe processing. |

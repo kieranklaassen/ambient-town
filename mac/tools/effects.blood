@@ -79,6 +79,7 @@ pub fn effects() -> Vec<SoundEntry> {
         mapped_sound("half-speed", "effects/pitch/half_speed", [mix_amount()])
         mapped_sound("lattice", "effects/pitch/lattice", lattice_maps())
         mapped_sound("octaves", "effects/pitch/octaves", [])
+        mapped_sound("pitch-shifter", "effects/pitch/pitch_shifter", [mix_amount()])
         mapped_sound("size", "effects/pitch/size", [mix_amount()])
         mapped_sound("stops", "effects/pitch/stops", [mix_amount()])
         mapped_sound("warp", "effects/pitch/warp", [mix_amount()])
@@ -91,6 +92,7 @@ pub fn effects() -> Vec<SoundEntry> {
         mapped_sound("generations", "effects/textures/generations", [mix_amount()])
         mapped_sound("melt", "effects/textures/melt", [mix_amount()])
         mapped_sound("pad-follower", "effects/textures/pad_follower", [mix_amount()])
+        mapped_sound("sine-shadow", "effects/textures/sine_shadow", [])
         mapped_sound("stretch", "effects/textures/stretch", [rename_knob("stretch", "slower"), rename_knob("window", "look")])
         mapped_sound("sustainer", "effects/textures/sustain", [])
     ]

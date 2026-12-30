@@ -21,6 +21,12 @@ priv fn choice() -> Knob {
     Knob { id: "42", index: 7, name: "Size", label: "", initial: 0.5, value: 0.0, text: "Small", steps: 3, choices: ["Small", "Medium", "Large"], automatable: true, bypass: false }
 }
 
+test "normalized knobs do not claim the editor's physical units" {
+    let gain = Knob { id: "1", index: 1, name: "Gain", label: "dB", initial: 0.525, value: 0.525, text: "1.0", steps: 0, choices: [], automatable: true, bypass: false }
+    let a = about("native:Verb", example(), [gain])
+    assert a.knobs[0].unit.is_empty() && a.knobs[0].start == 0.525 && a.knobs[0].most == 1.0
+}
+
 test "the editor answers with the class id and edits the instance in piece units" {
     let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
     provide { std.sys.MemFs, std.sys.Env.Test } {

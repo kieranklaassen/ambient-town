@@ -682,3 +682,68 @@ test "a Keys drop measures from the scrolled origin, after the instrument and hi
         assert last.all[0].ask is .Edit(e) && e.operations[0] is .AddDevice { index: .Some(2), .. }
     }
 }
+
+test "only the current Find query may show web references, and Return cannot run them" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        desk.sheet = .Find
+        desk.typing = true
+        let s = State {}
+        assert hears(s, desk, input(.Text { text: "m" })) is .Pass
+        let old = send(mut s, desk, .Sheets(.Search(.Edit("tempo"))))
+        let next = send(mut s, desk, .Sheets(.Search(.Edit("zoom timeline"))))
+        let .Have { part: .Agent, tool, with } = next.all[0].ask else { assert false; return }
+        assert tool == "find_tools" && with.get("query")?.as_str() == .Some("zoom timeline") && with.get("limit")?.as_u64() == .Some(5)
+        let result = std.json.Value.parse(r#"{"tools":[{"name":"set_timeline_view","title":"Zoom","area":"View","place":"Field","action":"Zoom in"}]}"#)?
+        let _ = send(mut s, desk, .Answer(town.desk.Answer { id: old.all[0].id, outcome: .Told(result.clone()) }))
+        assert s.sheets.references.is_empty()
+        let _ = send(mut s, desk, .Answer(town.desk.Answer { id: next.all[0].id, outcome: .Told(result.clone()) }))
+        assert s.sheets.references.len() == 1 && s.sheets.references[0].0 == "Zoom"
+        assert send(mut s, desk, .Sheets(.Search(.Key(.Enter)))).all.is_empty()
+        let late = send(mut s, desk, .Sheets(.Search(.Edit("zoom"))))
+        assert send(mut s, desk, .Sheets(.Search(.Key(.Escape)))).all[0].ask is .Show(.None)
+        let _ = send(mut s, desk, .Answer(town.desk.Answer { id: late.all[0].id, outcome: .Told(result) }))
+        assert s.sheets.references.is_empty()
+    }
+}
+
+test "Find steps through local commands and runs the same Save As as the shortcut list" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        desk.sheet = .Find
+        let s = State {}
+        let _ = send(mut s, desk, .Sheets(.Search(.Edit("save"))))
+        let _ = send(mut s, desk, .Sheets(.Search(.Key(.Down))))
+        let run = send(mut s, desk, .Sheets(.Search(.Key(.Enter))))
+        assert run.all.len() == 2 && run.all[0].ask is .Show(.None) && run.all[1].ask is .SaveAs { path: .None }
+        desk.sheet = .Shortcuts
+        let rows = commands(desk, "")
+        let .Some(i) = rows.find_index({ row => row.keys == "⌘+Shift+S" }) else { assert false; return }
+        assert send(mut s, desk, .Sheets(.Run(i))).all[1].ask is .SaveAs { path: .None }
+    }
+}
+
+test "Settings uses the piece's edits for time, length, alignment and clearing the field" {
+    provide { std.sys.Host } {
+        let desk = test_town()?
+        desk.sheet = .Settings
+        let s = State {}
+        assert send(mut s, desk, .Sheets(.Dress(.Paper))).all[0].ask is .Dress(.Paper)
+        assert send(mut s, desk, .Sheets(.Talk)).all[1].ask is .Talk(true)
+        for (change, label) in [(Change.By(.Bpm), "Read the piece in bars"), (.Signature(7, 8), "Change time signature"), (.Bars(9), "Change length"), (.Realign(.TenMinutes), "Change realign")] {
+            let edits = send(mut s, desk, .Sheets(.Change(change)))
+            assert edits.all.len() == 1 && edits.all[0].ask is .Edit(e) && e.label == label && !e.operations.is_empty()
+        }
+        assert send(mut s, desk, .Sheets(.Change(.Clear))).all[1].ask is .Edit(e) && e.label == "Clear field"
+        let _ = send(mut s, desk, .Sheets(.Type { name: "tempo", value: "96.5" }))
+        let tempo = send(mut s, desk, .Sheets(.Apply("tempo")))
+        assert tempo.all[0].ask is .Edit(e) && e.operations[0] is .SetTempo { segments } && segments[0].bpm == 96.5
+        assert send(mut s, desk, .Sheets(.Apply("tempo"))).all.is_empty()
+        assert send(mut s, desk, .Sheets(.Tap)).all.is_empty()
+        desk.now_ns = 470000000
+        let tap = send(mut s, desk, .Sheets(.Tap))
+        assert tap.all[0].ask is .Edit(e) && e.operations[0] is .SetTempo { segments } && segments[0].bpm == 128.0
+        desk.now_ns = 2471000000
+        assert send(mut s, desk, .Sheets(.Tap)).all.is_empty()
+    }
+}

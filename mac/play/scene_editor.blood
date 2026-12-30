@@ -1,0 +1,69 @@
+namespace town.play
+
+fn scene_editor(d: Deck, desk: town.desk.Town, menu: town.pro.Menu, l: town.pro.Look, mut v: ui.View<Msg>) {
+    let set = d.rig.set
+    let id = d.picked
+    let i = locate(set, maker_json(id)) catch { _ => set.scenes.len() }
+    if i == set.scenes.len() {
+        v.text("empty", "Capture a scene to edit it.", v.style(l.words(l.muted, l.text_size)))
+        return
+    }
+    let scene = set.scenes[i]
+    v.row("name-row", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        let style = l.words(l.text, l.text_size)
+        style.bg = .Some(l.sunken)
+        let name = d.name.clone()
+        v.text_field("name", "Scene name", name, ui.FieldSpec { w: .Fill, h: .Fixed(24.0), style: v.style(style) }, { move change =>
+            let next = name.clone()
+            let _ = next.apply_change(change)
+            Msg.Perform(.Name { value: next.value.clone(), anchor: next.selection.anchor, caret: next.selection.caret })
+        })
+        hover_info(mut v, desk.info, "Scene name", "What the scene is called on its pad. A game goes to a scene by this name.")
+        small_button(mut v, "rename", "Rename", l, "Rename", "Keep the new name on this pad.", edit_msg(id, "name", maker_json(name.value)))
+        let label = match scene.morph_bars { .Some(n) => morph_label(n), .None => "As the set" }
+        dropdown_cell(mut v, "deck-own", label, menu, l, "Scene morph", "How long this scene takes to come in, whatever the head of the deck says.")
+        small_button(mut v, "go", "Go", l, "Go", "Goes to this scene ${line_words(set.quantize)}, to hear it as it now is.", call_deck("go_to_scene", one_arg("scene", maker_json(id))))
+    }
+    v.row("actions", ui.Box { gap: 4.0 }) { mut v =>
+        small_button(mut v, "update", "Update from now", l, "Update from now", "Keeps the sounds and dials as they stand, in place of those in this scene.", edit_msg(id, "updateFromNow", maker_json(true)))
+        small_button(mut v, "copy", "Duplicate", l, "Duplicate", "A copy of this scene, after it in the row: a place to start a variation from.", edit_msg(id, "duplicate", maker_json(true)))
+        if i > 0 { small_button(mut v, "earlier", "←", l, "Move earlier", "Moves this scene one place towards the start of the row.", edit_msg(id, "moveTo", maker_json(i))) }
+        if i + 1 < set.scenes.len() { small_button(mut v, "later", "→", l, "Move later", "Moves this scene one place towards the end of the row.", edit_msg(id, "moveTo", maker_json(i + 2))) }
+        small_button(mut v, "delete", "Delete", l, "Delete scene", "Takes this scene out of the row. One undo step brings it back.", call_deck("remove_scene", one_arg("scene", maker_json(id))))
+    }
+    for track in with_keys(d.rig) {
+        let level = scene.rides.get_cloned(track.clone())
+        let state = if level is .None { "leaves" } else if (level ?? 0.0) > 0.001 { "in" } else { "out" }
+        v.row("set-$track", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.text("track", track_name(desk.piece.session.score, track), v.style(l.words(l.text, l.label_size)))
+            v.spacer("gap", .Fill, .Hug)
+            for word in ["in", "out", "leaves"] {
+                let args = std.json.object()
+                sound_field(mut args, track); args.push("state", maker_json(word))
+                let sounds: Vec<std.json.Value> = [args.finish()]
+                town.pro.switch(mut v, word, word, town.pro.Press { on: word == state }, info_of("Scene sounds", "Brings this sound in, takes it out or leaves it as it was when the scene is gone to."), l, say, edit_msg(id, "sounds", maker_json(sounds)))
+            }
+        }
+    }
+    v.row("scene-dials", ui.Box { gap: 6.0 }) { mut v =>
+        for key in DIALS {
+            v.col("set-$key", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                deck_knob(d, key, l, mut v)
+                let on = scene.dials.contains(key.clone())
+                let value = if on { std.json.Value.Null } else { percent_of(d.rig.dials.get_cloned(key.clone()) ?? rest_of(key)) }
+                town.pro.switch(mut v, "set", if on { "Sets" } else { "Leaves" }, town.pro.Press { on }, info_of(dial_title(key), "Set the dial as the scene comes in, or leave it where it stands."), l, say, edit_msg(id, "dials", one_arg(key, value)))
+            }
+        }
+        let rule = if scene.follow.is_some() { std.json.Value.Null } else { std.json.object().finish() }
+        town.pro.tick(mut v, "after", "After", town.pro.Press { on: scene.follow.is_some() }, info_of("After", "Give this scene a rule for handing over while Follow rules is on."), l, say, edit_msg(id, "follow", rule))
+    }
+    if scene.follow is .Some(rule) {
+        v.row("follow", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            deck_knob(d, "afterBars", l, mut v)
+            dropdown_cell(mut v, "deck-a", follow_word(set, rule.a), menu, l, "Go to", "Where the music goes after these bars.")
+            deck_knob(d, "chance", l, mut v)
+            v.text("else", "or else", v.style(l.words(l.muted, l.label_size)))
+            dropdown_cell(mut v, "deck-b", follow_word(set, rule.b), menu, l, "Or else", "Where the music goes if the first choice loses the draw.")
+        }
+    }
+}
