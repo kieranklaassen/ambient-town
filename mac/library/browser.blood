@@ -11,9 +11,10 @@ priv fn tab(mut v: ui.View<Msg>, l: town.pro.Look, title: str, word: f32, extra:
     v.col(title, ui.Box { w: .Fixed { pt: word + extra }, h: .Fill }) { mut v =>
         let hovered = v.is_hovered(v.scope_id().child("action"))
         let weight = if active { town.pro.Weight.Medium } else { town.pro.Weight.Regular }
+        let pad = std.f32.min(6.0, std.f32.floor(extra / 2.0))
         let style = v.style(ui.Style {
             font: l.font(l.text_size, weight, .Center)
-            pad: ui.Insets.xy(std.f32.min(6.0, std.f32.floor(extra / 2.0)), 0.0)
+            pad: ui.Insets { left: pad, right: pad, top: 8.0, bottom: 0.0 }
             color: .Some(if active { l.text } else { l.muted })
             hover_color: .Some(l.text), pressed_color: .Some(l.text)
             bg: .Some(l.panel), hover_bg: .Some(l.quiet_over), pressed_bg: .Some(l.quiet_over)
@@ -48,19 +49,33 @@ pub fn draw(s: town.library.State, desk: town.desk.Town, mut v: ui.View<town.lib
     }
     let extra = room / labels.len().to_f32()
     v.row("tabs", ui.Box { w: width, h: .Fixed { pt: l.bar }, style }) { mut v =>
-        v.spacer("left", .Fixed { pt: SIDE }, .Fill)
+        rule_end(mut v, "left", .Fixed { pt: SIDE }, l)
         tab(mut v, l, labels[0], widths[0], extra, "Shows the sounds you paint onto the field: the factory bank, what was made here, your library, the folders of this computer and your takes.", library && s.mode is .Samples, .PickMode(.Samples))
         tab(mut v, l, labels[1], widths[1], extra, "Shows the instrument presets. A preset puts an instrument, with its settings and its effects, on Keys.", library && s.mode is .Presets, .PickMode(.Presets))
         tab(mut v, l, labels[2], widths[2], extra, "Shows the effect chains. A chain replaces the effects of one channel: Keys, a sound, Mic or Master.", library && s.mode is .Chains, .PickMode(.Chains))
         tab(mut v, l, labels[3], widths[3], extra, "Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, a sound, Mic or Master.", library && s.mode is .Effects, .PickMode(.Effects))
         tab(mut v, l, labels[4], widths[4], extra, "Shows the visuals: pictures that follow the music. A visual is drawn in the Visuals section of the timeline for a stretch of the piece, or linked to a stroke, and shows while that stroke sounds.", !library, .PickVisuals)
-        v.spacer("right", .Fill, .Fill)
+        rule_end(mut v, "right", .Fill, l)
         v.rect("right_rule", edge)
     }
     if !library { return }
     let name = match s.mode { .Samples => "Samples", .Presets => "Presets", .Chains => "Chains", .Effects => "Effects" }
     v.row("list", ui.Box { w: width, h: .Fill, style }) { mut v =>
-        v.text_box("later", "$name list still to come.", .Fill, .Hug, v.style(ui.Style { color: .Some(l.muted), font: l.font(l.text_size, .Regular, .Left), pad: ui.Insets.xy(SIDE, 0.0) }))
+        v.col("body", ui.Box { h: .Fill }) { mut v =>
+            if !s.silent.is_empty() {
+                v.scroll("failures", ui.Box { h: .Hug, max_h: 84.0 }) { mut v =>
+                    v.text_box("silent", s.silent, .Fill, .Hug, v.style(ui.Style { color: .Some(l.danger), font: l.font(l.label_size), pad: ui.Insets.xy(12.0, 4.0) }))
+                }
+            }
+            if s.mode is .Samples { draw_samples(mut v, s, desk, l) }
+            else { v.text_box("later", "$name list still to come.", .Fill, .Hug, v.style(ui.Style { color: .Some(l.muted), font: l.font(l.text_size, .Regular, .Left), pad: ui.Insets.xy(SIDE, 0.0) })) }
+        }
         v.rect("right_rule", edge)
+    }
+}
+
+priv fn rule_end(mut v: ui.View<Msg>, key: str, w: ui.Sizing, l: town.pro.Look) {
+    v.col(key, ui.Box { w, h: .Fill, justify: .End }) { mut v =>
+        v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(l.line) }) })
     }
 }
