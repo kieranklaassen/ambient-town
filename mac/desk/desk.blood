@@ -257,6 +257,8 @@ pub enum Ask {
     /// Keeps the plug-in's private bytes without adding an undo step.
     Keep { device: str, state: str }
     Edit(town.score.Edit)
+    /// Absolute control changes from a voice mapping. They stay across undo and redo.
+    Amend(Vec<town.score.Operation>)
     /// A change while a hand still moves. The next `Edit` of the same part makes one step of all of them, and its `Cancel` puts the piece back. What another part asks meanwhile waits until then.
     Moving(town.score.Edit)
     Cancel

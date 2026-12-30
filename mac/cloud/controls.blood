@@ -128,6 +128,7 @@ pub fn entry_for(s: State, ask: town.desk.Ask) -> std.json.Value {
     if !leading(s.line) || !has_remotes(s.line) || s.line.piece.number is .None { return .Null }
     match ask {
         .Edit(edit) | .Moving(edit) => operations(edit.operations)
+        .Amend(ops) => operations(ops)
         .Store { prepare, .. } => operations(prepare)
         .Forget { remove, .. } => operations(remove)
         .Made { edit: .Some(e), .. } => operations(e.operations)
