@@ -35,7 +35,7 @@ fn marker_name(text: str) -> str {
 fn mark(mut s: State, desk: town.desk.Town, id: str, where: Option<f64>, name: Option<str>, remove: bool, serial: u64) -> town.score.Edit fails { town.piece.Refused } {
     let score = desk.piece.session.score
     let list = markers(score)
-    let step = if desk.playing is .Stopped { 0.0 } else { std.f64.min(s.grid.seconds(score), bar_sec(score)) }
+    let step = if desk.playing is .Playing { std.f64.min(s.grid.seconds(score), bar_sec(score)) } else { 0.0 }
     let at = marker_sec(score, where ?? snapped(score, desk.at, step))
     let found = list.find_index({ m => if id == "" { (m.sec - at).abs() <= 0.02 } else { m.id == id } })
     let label = "Set marker"
