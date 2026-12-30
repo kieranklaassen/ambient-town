@@ -1,0 +1,169 @@
+namespace town.engine
+
+priv fn sustainer() -> town.sound.About {
+    let a = fixture("sustainer", 0)
+    a.library = "sustain.dylib"; a.floats = 556109
+    let names: Vec<str> = ["mode", "hold", "sensitivity", "attack", "decay", "glide", "motion", "ensemble", "tone", "lowCut", "mix"]
+    let defaults: Vec<f64> = [2.0, 0.0, 0.5, 0.03, 1.2, 0.05, 0.1, 0.0, 0.0, 20.0, 1.0]
+    for i in 0..names.len() {
+        a.knobs.push(town.sound.Knob { key: names[i].clone(), name: names[i].clone(), index: i.to_u32(), least: 0.0, most: 100.0, start: defaults[i], choices: [] })
+    }
+    move a
+}
+
+priv fn freeze_device() -> town.score.Device {
+    town.score.Device { id: FREEZE, device_id: "sustainer", params: Map.new() }
+}
+
+test "freeze refuses a missing library, feedback, a closed microphone and piece instance collisions" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let catalog = town.sound.Catalog { sounds: [sustainer()] }
+        let e = Engine.offline("missing", catalog)
+        let s = piece(0, false, false); let d: Option<town.score.Device> = .Some(freeze_device())
+        e.show(s, catalog)
+        assert !e.side(FREEZE, d, [.Keys], 1.0)
+        assert !e.side(FREEZE, d, [.DryInput], 1.0) && e.input_state(0) is .Off
+        assert !e.side("other", .None, [], 1.0)
+        assert !e.side(FREEZE, .None, [.After { device: FREEZE }], 1.0)
+        s.tracks = [instrument(FREEZE, "other")]; assert side_collision(s)
+        s.tracks = []; let strip = plain(); strip.inserts = [freeze_device()]
+        s.groups = [town.score.Group { id: "group", name: "Group", destination: .Master, strip }]
+        assert side_collision(s)
+        s.groups = []; s.returns = [town.score.Return { id: "room", name: "Room", destination: .Master, strip: plain(), device: freeze_device() }]
+        assert side_collision(s)
+        e.finish()
+    } }
+}
+
+test "freeze takes only the authorized first input, never the second, a closing fade or a replacement" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_FREEZE") ?? ""
+        if folder == "" { return }
+        let catalog = town.sound.Catalog { sounds: [sustainer()] }
+        let e = Engine.offline(folder, catalog)
+        e.show(piece(0, false, false), catalog)
+        let first = port(e.clock, 0); let other = port(e.clock, 1)
+        ready(other, RATE); feed(other, 0.5, 512)
+        let d: Option<town.score.Device> = .Some(freeze_device())
+        assert !e.side(FREEZE, d, [.DryInput], 1.0)
+        ready(first, RATE); feed(first, 0.25, 512)
+        assert e.side(FREEZE, d, [.DryInput], 1.0)
+        let input = std.ffi.MutPtr.from_raw<Side>(e.freeze.root + 16).read().input
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        for i in 0..12 {
+            if i == 3 { e.input(0, .None, .One { index: 0 }) }
+            if i == 6 {
+                put(first, START, word(first, WRITTEN)); put(first, WANTED, 25); put(first, ANSWER, 25)
+                feed(first, 0.125, 512)
+            }
+            live(e.clock, p, p + BLOCK * 4, BLOCK)
+            if i == 2 { assert read(input, 0) == 0.25 && read(port(e.clock, 2), 0) == 0.75 }
+            if i >= 3 { for k in 0..(2 * BLOCK) { assert read(input, k) == 0.0 } }
+            if i == 5 { assert read(port(e.clock, 2), 0) == 0.5 }
+            if i == 11 { assert read(port(e.clock, 2), 0) == 0.625 }
+            feed(other, 0.5, BLOCK)
+            if i < 2 || i >= 6 { feed(first, 0.125, BLOCK) }
+        }
+        assert e.side(FREEZE, d, [.DryInput], 1.0)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let fresh = std.ffi.MutPtr.from_raw<Side>(e.freeze.root + 16).read()
+        assert read(fresh.input, 0) == 0.125
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "freeze hears Keys after effects and level even without a listener or monitor" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+        let folder = std.sys.Env.var("TOWN_FREEZE") ?? ""
+        let tone = std.sys.Env.var("TOWN_TONE") ?? ""
+        if folder == "" || tone == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$tone/catalog.json")?)?
+        let a = sustainer(); a.library = "$folder/${a.library}"
+        let sounds = town.sound.Catalog { sounds: [a, fixture("late", 17)] }
+        for sound in catalog.sounds {
+            if sound.id == "tine" {
+                let keys = sound.clone(); keys.library = "$tone/${keys.library}"
+                sounds.sounds.push(move keys)
+            }
+        }
+        let e = Engine.offline("", sounds); let s = piece(0, false, false)
+        let strip = plain(); strip.level = 0.25; strip.mute = true
+        strip.inserts = [town.score.Device { id: "delay", device_id: "late", params: Map.new() }]
+        let device = town.score.Device { id: "synth", device_id: "tine", params: Map.new() }
+        s.tracks = [town.score.Track.Instrument { id: "synth", name: "Keys", destination: .Master, strip, device }]
+        e.show(s, sounds)
+        assert e.side(FREEZE, .Some(freeze_device()), [.Keys], 1.0)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.note_on("synth", town.desk.Note { id: 5, hz: 440.0, force: 0.5 })
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let f = std.ffi.MutPtr.from_raw<Side>(e.freeze.root + 16).read()
+        for i in 0..17u64 { assert read(f.input, i) == 0.0 }
+        let started = false
+        for i in 17..BLOCK { if read(f.input, i) != 0.0 { started = true } }
+        assert started
+        e.listen([.Keys]); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let b = e.heard(); let peak: f32 = 0.0
+        for i in 0..BLOCK {
+            assert read(f.input, i) == b[0].frames.left[i]
+            peak = std.f32.max(peak, std.f32.abs(read(f.input, i)))
+        }
+        assert peak > 0.0
+        e.finish(); town.sound.Library.free(p)
+    } }
+}
+
+test "freeze holds the stopped dry input through edits, taps before the master, fades and stays out of exports" {
+    provide { std.Unsafe } { provide { std.sys.Host, town.sound.Library, town.sound.Dsp, town.sound.Wake, town.sound.Sleep } {
+        let folder = std.sys.Env.var("TOWN_FREEZE") ?? ""
+        if folder == "" { return }
+        let catalog = town.sound.Catalog { sounds: [sustainer()] }
+        let e = Engine.offline(folder, catalog)
+        let s = piece(0, false, false); s.master.level = 0.5
+        e.show(s, catalog)
+        let d = freeze_device()
+        assert !e.side(FREEZE, .Some(d.clone()), [.DryInput], 1.0) && e.input_state(0) is .Off
+        assert !e.side(FREEZE, .Some(d.clone()), [.Keys, .Master], 1.0)
+        assert !e.side(FREEZE, .Some(d.clone()), [.After { device: FREEZE }], 1.0)
+        d.id = "other"; assert !e.side(FREEZE, .Some(d.clone()), [.Keys], 1.0)
+        d.id = FREEZE; d.device_id = "other"; assert !e.side(FREEZE, .Some(d.clone()), [], 1.0)
+        d.device_id = "sustainer"
+        let mic = port(e.clock, 0); ready(mic, RATE)
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        assert e.side(FREEZE, .Some(d.clone()), [.DryInput], 1.0)
+        for block in 0..80u64 {
+            for i in 0..BLOCK { write(p, i, (0.4 * std.f64.sin(std.f64.TAU * 440.0 * (block * BLOCK + i).to_f64() / RATE)).to_f32()) }
+            supply(mic, p, BLOCK, 1); live(e.clock, p, p + BLOCK * 4, BLOCK)
+        }
+        d.params.insert("hold", 1.0)
+        assert e.side(FREEZE, .Some(d.clone()), [], 0.5)
+        put(mic, WANTED, 0)
+        e.show(s, catalog)
+        for _ in 0..90 { live(e.clock, p, p + BLOCK * 4, BLOCK) }
+        e.listen([.After { device: FREEZE }])
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        let b = e.heard(); assert b.len() == 1
+        let peak: f32 = 0.0
+        for i in 0..BLOCK {
+            assert b[0].frames.left[i] * 0.5 == read(p, i)
+            peak = std.f32.max(peak, std.f32.abs(read(p, i)))
+        }
+        assert peak > 0.0001
+        let out = e.bounce(s, [], 0.0, 0.01, town.desk.Pass {}, Map.new())
+        assert out.left.len() == 480
+        for x in out.left { assert x == 0.0 }
+        assert e.side(FREEZE, .None, [], 0.0)
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        assert read(p, 1) != 0.0
+        live(e.clock, p, p + BLOCK * 4, BLOCK)
+        for i in (JOIN - BLOCK)..BLOCK { assert read(p, i) == 0.0 }
+        let _ = e.heard(); live(e.clock, p, p + BLOCK * 4, BLOCK); let _ = e.heard()
+        assert e.freeze.sounds.is_empty() && e.past_sides.is_empty()
+        assert e.side(FREEZE, .Some(d.clone()), [.Keys], 1.0)
+        e.clear_side(); assert e.freeze.sounds.is_empty()
+        assert e.side(FREEZE, .Some(d.clone()), [.Keys], 1.0)
+        d.device_id = "missing"; s.master.inserts = [d]; e.show(s, catalog)
+        assert e.freeze.sounds.is_empty()
+        assert !e.side(FREEZE, .Some(freeze_device()), [.Keys], 1.0)
+        e.finish(); town.sound.Library.free(p)
+    } }
+}

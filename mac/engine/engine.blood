@@ -9,6 +9,7 @@ pub struct Engine {
     priv input_names: [Option<str>; 2] = [.None, .None]
     priv listen_at: u64 = 0, priv listening: Vec<town.desk.From> = [], priv waiting: Vec<PastTaps> = []
     priv sources: Map<str, u64>, priv graph: Heap, priv retired: Vec<Heap>
+    priv freeze: Heap = Heap.new(), priv past_sides: Vec<Heap> = []
     priv plugs: Plugs, priv shown: Option<town.score.Score> = .None
     priv trims: Map<str, f64> = Map.new()
 }
@@ -39,6 +40,8 @@ pub fn Engine.new(sounds: str) -> town.engine.Engine needs { town.sound.Library,
 /// After five milliseconds even the last release from before SAFE has finished.
 pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: town.sound.Catalog) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     collect_cues(e.clock, false)
+    e.collect_side()
+    if !e.freeze.sounds.is_empty() && side_collision(score) { e.clear_side() }
     let safe = heard(e.clock, SAFE)
     if safe != 0 {
         let waiting = std.mem.replace(mut e.retired, [])
@@ -188,6 +191,8 @@ pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }
     for slot in e.sources.values_view() { unpin(word(slot, 0)); town.sound.Library.free(slot) }
     for old in e.retired { old.release() }
+    for old in e.past_sides { old.release() }
+    e.freeze.release()
     e.graph.release()
     town.sound.Library.free(e.clock)
 }
