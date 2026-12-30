@@ -16,6 +16,8 @@ priv fn rig() -> Rig fails { std.json.Bad } {
 
 fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
     provide { std.sys.MemFs, std.sys.Env.Test } {
+        // The window finds the folder of the library, and hands it on in the job.
+        std.sys.Env.Test.set("HOME", "/home")
         on(mut r.state, r.desk, move m, mut r.out, mut r.cmds, b)
     }
 }
