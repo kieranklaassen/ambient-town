@@ -175,6 +175,7 @@ priv fn does(mut s: State, move ask: town.desk.Ask, mut cmds: ui.Cmds<Msg>) -> t
             wake(mut s, mut cmds)
         }
         .InputDevices(names) => s.town.input_devices = .Some(move names)
+        .InputChoice(choice) => s.town.input_choice = move choice
         .Input { slot, device, channels } => {
             if slot > 1 { return .Refused { why: "There are two inputs, 0 and 1." } }
             s.engine.input(slot, device, channels)
