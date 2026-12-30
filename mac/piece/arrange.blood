@@ -26,16 +26,51 @@ pub fn length_base(score: town.score.Score) -> LengthBase { LengthBase { bpm: 0.
 priv fn unfinished() -> Refused { .DoesNotFit { why: "The piece cannot do this yet." } }
 
 /// Leave exactly these strokes in stacking order; supply any sounds new to the piece.
-pub fn arrange(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn arrange(score: town.score.Score, next: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } {
+    let ready: Vec<Stroke> = []
+    for s in next {
+        let x = held(s.clone())
+        if x.url == "" && (x.chords.is_some() || x.way.is_some() || x.variant.is_some()) {
+            if score.sources.find_index({ src => src.id == x.source }) is .Some(i) { x.url = score.sources[i].url.clone() ?? "" }
+            for src in sources { if src.id == x.source && x.url == "" { x.url = src.url.clone() ?? "" } }
+            let n = sample_number(x.source)
+            if x.url == "" && n >= 2 * FACTORY && n < 3 * FACTORY { x.url = "made:${x.source}" }
+        }
+        if !moves_on_pass(x) { x.stay = .None }
+        ready.push(move x)
+    }
+    let operations = write_strokes(score, ready, sources, true)?
+    town.score.Edit { operations, label: label.clone() }
+}
 
 /// Add strokes on top with any new sounds they need.
-pub fn paint(score: town.score.Score, added: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn paint(score: town.score.Score, added: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } {
+    let next = strokes(score)
+    next.append_cloned(added)
+    arrange(score, next, sources, label)?
+}
 
 /// Replace strokes by id, keeping the rest of the field.
-pub fn change(score: town.score.Score, changed: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn change(score: town.score.Score, changed: Vec<Stroke>, sources: [town.score.Source], label: str) -> town.score.Edit fails { Refused } {
+    let next = strokes(score)
+    let at: Map<str, u64> = Map.new()
+    for i in 0..next.len() { at.insert(next[i].id.clone(), i) }
+    for x in changed {
+        let .Some(i) = at.get_view(x.id) else { fail refused("There is no stroke ${x.id} here.") }
+        next[i] = x.clone()
+    }
+    arrange(score, next, sources, label)?
+}
 
 /// Take the named strokes off the field.
-pub fn erase(score: town.score.Score, ids: [str], label: str) -> town.score.Edit fails { Refused } { fail unfinished() }
+pub fn erase(score: town.score.Score, ids: [str], label: str) -> town.score.Edit fails { Refused } {
+    let remove: Map<str, bool> = Map.new()
+    for id in ids { remove.insert(id.clone(), true) }
+    let next: Vec<Stroke> = []
+    let all = strokes(score)
+    for x in move all { if !remove.contains(x.id) { next.push(move x) } }
+    arrange(score, next, [], label)?
+}
 
 /// Change tempo, keeping the strokes and markers on their beats.
 pub fn tempo(score: town.score.Score, bpm: f64) -> town.score.Edit fails { Refused } { fail unfinished() }
@@ -80,10 +115,20 @@ pub fn realign(score: town.score.Score, every: Realign) -> town.score.Edit fails
 pub fn seed(score: town.score.Score, next: u32) -> town.score.Edit fails { Refused } { fail unfinished() }
 
 /// Amend the piece when a sound's decoded length arrives, by source id.
-pub fn source_loaded(score: town.score.Score, source: str, duration_sec: f64) -> Vec<town.score.Operation> fails { Refused } { fail unfinished() }
+pub fn source_loaded(score: town.score.Score, source: str, duration_sec: f64) -> Vec<town.score.Operation> fails { Refused } {
+    let .Some(i) = score.sources.find_index({ x => x.id == source }) else { return [] }
+    finite(duration_sec)?
+    if duration_sec <= 0.0 { fail refused("A sound needs a positive length.") }
+    let ops: Vec<town.score.Operation> = []
+    if score.sources[i].duration_sec != .Some(duration_sec) {
+        ops.push(.UpdateSource { id: source.clone(), patch: member("durationSec", json(duration_sec)?) })
+    }
+    ops.append_move(derived(score, read_strokes(score, .Some(source.clone()), duration_sec))?)
+    ops
+}
 
 /// Amend the strokes for this many completed passes.
 pub fn aged(score: town.score.Score, passes: u64) -> Vec<town.score.Operation> fails { Refused } { fail unfinished() }
 
 /// Amend what follows from the strokes, tempo and loop after a change.
-pub fn settle(score: town.score.Score) -> Vec<town.score.Operation> fails { Refused } { fail unfinished() }
+pub fn settle(score: town.score.Score) -> Vec<town.score.Operation> fails { Refused } { derived(score, strokes(score))? }
