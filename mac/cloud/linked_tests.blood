@@ -1,0 +1,90 @@
+namespace town.cloud
+
+priv fn file_account() -> State {
+    let s = test_exports()
+    s.account = .Some(Account { email: "me@example.org", id: .Some("me") })
+    move s
+}
+
+priv fn written(id: u64) -> Msg { .Answer(town.desk.Answer { id, outcome: .Told(num(1048576)) }) }
+
+test "a file goes first, only explicit links follow Save, another path leaves the account alone" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = file_account(); let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), true)
+        desk.file = .Some("/Here/Dusk.ambient")
+        assert linked_save(s, desk, .Save, 11) is .None
+        let args = wire([("account", flag(true)), ("saveAs", flag(true)), ("path", word("/never"))])
+        turn(mut s, desk, ask_export(10, "save_session_file", args), b, mut a)
+        assert a.all[0].ask is .SaveAs { path: .None }
+        turn(mut s, desk, .Answer(town.desk.Answer { id: 1, outcome: .Refused { why: "" } }), b, mut a)
+        assert a.all[1].ask is .Reply { to: 10, outcome: .Told(v) } && json_bool_field(v, "cancelled") == .Some(true)
+        turn(mut s, desk, .LinkFile, b, mut a)
+        assert a.all[2].ask is .Save
+        turn(mut s, desk, .Answer(town.desk.Answer { id: 3, outcome: .Refused { why: "Disk full" } }), b, mut a)
+        assert s.error == .Some("Disk full") && s.link is .None
+        turn(mut s, desk, ask_export(11, "save_session_file", wire([("account", flag(true))])), b, mut a)
+        assert a.all[3].ask is .Save && town.net.TestControl.sent().is_empty()
+        desk.unsaved = false
+        answer_export("{\"arrangements\":[],\"account\":\"me\"}")
+        answer_export("{\"id\":3,\"revision\":1,\"name\":\"Dusk\"}")
+        turn(mut s, desk, written(4), b, mut a)
+        desk.edits += 1; desk.unsaved = true
+        for i in 0..4u64 { turn(mut s, desk, .Look, b, mut a) }
+        let .Reply { to: 11, outcome: .Told(saved) } = a.all[4].ask else { assert false; return }
+        assert text_at(saved, "account") == "saved there too" && text_at(saved, "file") == "/Here/Dusk.ambient"
+        assert field(saved, "megabytes").as_f64() == .Some(1.0) && piece_standing_label(s, desk) == "changed here"
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 2 && sent[0].method == "GET" && sent[1].method == "POST"
+        let payload = std.json.Value.parse_bytes(sent[1].body.view_of()) catch { _ => .Null }
+        assert text_at(payload, "name") == "Dusk" && !payload.encode().contains("/Here")
+        let .Some(next) = linked_save(s, desk, .Save, 12) else { assert false; return }
+        turn(mut s, desk, move next, b, mut a)
+        assert a.all[5].ask is .Save && town.net.TestControl.sent().len() == 2
+        desk.unsaved = false
+        town.net.TestControl.push(.Fail(.NotReachable))
+        turn(mut s, desk, written(6), b, mut a)
+        for i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert a.all[6].ask is .Reply { to: 12, outcome: .Told(v) } && text_at(v, "account").starts_with("not saved there")
+        assert s.pending.is_empty() && read_kept_link("/prefs") is .Some(l) && l.behind && l.file == desk.file
+        desk.edits += 1; desk.unsaved = true
+        let list = "{\"arrangements\":[{\"id\":3,\"revision\":1,\"name\":\"Dusk\"}]}"
+        answer_export(list)
+        turn(mut s, desk, .Shown, b, mut a); turn(mut s, desk, .Look, b, mut a)
+        assert town.net.TestControl.sent().len() == 4 && s.busy is .Idle
+        let .Some(save_as) = linked_save(s, desk, .SaveAs { path: .None }, 13) else { assert false; return }
+        turn(mut s, desk, move save_as, b, mut a)
+        desk.file = .Some("/There/Dusk.ambient"); desk.unsaved = false
+        turn(mut s, desk, written(8), b, mut a)
+        assert s.link is .None && linked_save(s, desk, .Save, 14) is .None && town.net.TestControl.sent().len() == 4
+    }
+}
+
+test "a matching name asks before overwriting, Keep mine writes the file before sending the chosen revision" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        let s = file_account(); let b = Bench.new(); defer b.release()
+        let a = town.desk.Asks.new(.Cloud, 1)
+        let desk = test_town(test_doc(7), false); desk.file = .Some("/Dusk.ambient")
+        answer_export("{\"arrangements\":[{\"id\":3,\"revision\":4,\"name\":\"Dusk\"}]}")
+        turn(mut s, desk, .LinkFile, b, mut a); turn(mut s, desk, written(1), b, mut a)
+        for i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        assert s.newer is .Some(n) && n.named && n.mine
+        turn(mut s, desk, .SettleMine, b, mut a)
+        assert a.all[1].ask is .Save && town.net.TestControl.sent().len() == 1
+        answer_export("{\"id\":3,\"revision\":5,\"name\":\"Dusk\"}")
+        turn(mut s, desk, written(2), b, mut a)
+        for i in 0..3u64 { turn(mut s, desk, .Look, b, mut a) }
+        let sent = town.net.TestControl.sent()
+        assert sent.len() == 2 && sent[1].method == "PATCH" && sent[1].url == "https://example.org/arrangements/3"
+        let payload = std.json.Value.parse_bytes(sent[1].body.view_of()) catch { _ => .Null }
+        assert count_at(payload, "revision") == 4 && s.newer is .None
+        desk.remote = true
+        assert linked_save(s, desk, .Save, 20) is .None
+        desk.remote = false
+        let .Some(next) = linked_save(s, desk, .Save, 21) else { assert false; return }
+        s.account_era += 1
+        turn(mut s, desk, move next, b, mut a)
+        assert a.all[2].ask is .Reply { to: 21, outcome: .Refused { .. } }
+    }
+}

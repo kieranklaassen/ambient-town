@@ -57,6 +57,7 @@ pub enum SaveStage {
 /// In-flight save pipeline (audio dedupe/upload, then POST or PATCH arrangement).
 pub struct SavePipe {
     pub era: u64
+    pub file: Option<str> = .None
     pub save: PendingSave
     pub rescued: Option<str> = .None
     pub from_settle_mine: bool = false
@@ -78,6 +79,7 @@ pub enum OpenStage {
 /// In-flight open pipeline (fetch metadata, decode, fetch takes/files, assemble, Replace).
 pub struct OpenPipe {
     pub era: u64
+    pub file: Option<str> = .None
     pub start_doc_number: u64
     pub mark: u64
     pub id: i64
@@ -95,6 +97,8 @@ pub struct OpenPipe {
 pub struct PendingReplace {
     pub ask_id: u64
     pub era: u64
+    pub file: Option<str>
+    pub mark: u64
     pub id: i64
     pub name: str
     pub updated_at: str
@@ -131,6 +135,8 @@ pub struct State {
     pub link_doc_number: u64 = 0u64
     pub link_mark: u64 = 0u64
     pub kept_link: Option<SessionLink> = .None
+    writing: Option<FileWrite> = .None
+    receipt: Option<std.json.Value> = .None
     pub newer: Option<NewerSave> = .None
     pub ended: Option<ShareEndedInfo> = .None
     pub silent: Vec<SilentSound> = []
@@ -196,6 +202,8 @@ pub enum Msg {
     NameDraftChanged(str)
     SaveAccountName
     PieceNameChanged(str)
+    LinkFile
+    SaveLinked { id: u64, era: u64, number: u64, file: str, save_as: bool }
     SavePiece
     SaveCopy
     AskOpenOwn(i64)
@@ -326,6 +334,7 @@ pub fn fail_pending_errands(mut s: State, mut out: town.desk.Asks, why: str) {
     if s.people.request is .Some(r) && r.errand is .Some(eid) { refuse_errand(mut out, eid, why) }
     if s.people.lookup is .Some(e) { refuse_errand(mut out, e.id, why) }
     s.people = People {}
+    if s.writing.take() is .Some(w) && w.eid is .Some(id) { refuse_errand(mut out, id, why) }
     if s.save_pipe is .Some(p) { let id = p.errand_id; end_save(mut s, id, .Err(why.clone()), mut out) }
     if s.open_pipe is .Some(p) { let id = p.errand_id; end_open(mut s, id, .Err(why.clone()), mut out) }
     if s.awaiting_replace is .Some(r) { let id = r.errand_id; end_open(mut s, id, .Err(why.clone()), mut out) }
@@ -361,6 +370,7 @@ pub fn force_sign_out(
     reason: Option<str>,
 ) needs { town.net.Net } {
     let why = reason ?? "Sign in to save sessions and open them again."
+    let file_saved = s.receipt is .Some(_)
     cancel_all_requests(mut s)
     fail_pending_errands(mut s, mut out, why)
     s.token.clear()
@@ -375,7 +385,7 @@ pub fn force_sign_out(
     s.confirm = .None
     s.busy = .Idle
     s.name_draft = ""
-    s.error = reason.clone()
+    s.error = if file_saved { .Some("Saved to its file. Sign in again to save it to your account too.") } else { reason.clone() }
     s.notice = .None
     if s.server is .Some(srv) {
         let seq = take_seq(mut s)
@@ -390,6 +400,12 @@ fn edit_mark(desk: town.desk.Town) -> u64 { desk.edits }
 fn changed(s: State, desk: town.desk.Town) -> bool { edit_mark(desk) != s.link_mark }
 
 priv fn sync_link_with_town(mut s: State, desk: town.desk.Town) {
+    if s.kept_link is .Some(k) && k.file is .Some(_) && k.file != desk.file { s.kept_link = .None }
+    if s.link is .Some(l) && l.file is .Some(_) && l.file != desk.file {
+        s.link = .None
+        s.newer = .None
+        s.piece_name_input = ""
+    }
     if s.link_doc_number != desk.piece.number {
         s.kept_link = .None
         s.link_mark = edit_mark(desk)
@@ -438,6 +454,7 @@ pub fn on(
     if msg is .StationTick { s.line_timer = false; return }
     if s.line.following {
         match msg {
+            .SaveLinked { id, .. } => { refuse_errand(mut out, id, "Play here before saving."); return }
             .Close | .Hover { .. } | .Control(_) | .Kept(.Back) => {}
             .Do(e) => if !allowed_while_following(e.tool) { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
             .Look => {
@@ -561,6 +578,12 @@ pub fn on(
         .SaveAccountName => {
             start_rename_account(mut s, s.name_draft.clone(), .None, mut out, mut cmds)
         }
+        .LinkFile => write_file(mut s, desk, .None, false, .Link, mut out)
+        .SaveLinked { id, era, number, file, save_as } => {
+            if s.account_era != era || number != desk.piece.number || desk.file != .Some(file) || !linked(s, desk) {
+                refuse_errand(mut out, id, "The piece or account changed before saving.")
+            } else { write_file(mut s, desk, .Some(id), save_as, .Ordinary, mut out) }
+        }
         .SavePiece => {
             handle_save_button(mut s, desk, false, bench, mut out, mut cmds)
         }
@@ -618,7 +641,8 @@ pub fn on(
             s.newer = .None
         }
         .Answer(ans) => {
-            handle_answer(mut s, desk, move ans, bench, mut out, mut cmds)
+            if s.writing is .Some(w) && w.ask == ans.id { file_answer(mut s, desk, move ans, bench, mut out, mut cmds) }
+            else { handle_answer(mut s, desk, move ans, bench, mut out, mut cmds) }
             flush_next(mut s, bench, mut out, mut cmds)
         }
         .Do(errand) => {
@@ -839,7 +863,7 @@ priv fn poll_bench(
                 if s.kept.setting == 0 { s.kept.on = keeping }
                 s.started = true
                 s.pending = move pending
-                if number == desk.piece.number && mark == edit_mark(desk) && link is .Some(_) {
+                if number == desk.piece.number && mark == edit_mark(desk) && link is .Some(l) && l.file == desk.file && (l.file is .None || l.server == s.server) {
                     s.kept_link = move link
                     s.link_mark = mark
                 }
@@ -1138,6 +1162,11 @@ priv fn handle_errand(
         return
     }
 
+    if tool == "save_session_file" {
+        if json_bool_field(with, "account") != .Some(true) || account_id(s) is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        write_file(mut s, desk, .Some(eid), json_bool_field(with, "saveAs") ?? false, .Link, mut out)
+        return
+    }
     if tool == "save_session" {
         if s.server is .None { refuse_errand(mut out, eid, ERRAND_NO_SERVER); return }
         if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }

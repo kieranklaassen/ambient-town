@@ -49,6 +49,7 @@ pub fn handle_save_button(
 ) needs { town.net.Net } {
     if !(s.busy is .Idle) { return }
     if s.server is .None || s.account is .None { return }
+    if !is_copy && linked(s, desk) { write_file(mut s, desk, .None, false, .Link, mut out); return }
 
     let link_opt = s.link.clone()
     let is_shared = link_opt is .Some(lk) && lk.shared_by is .Some(_)
@@ -176,6 +177,11 @@ pub fn handle_save_errand(
     let link_opt = s.link.clone()
     let has_current = link_opt is .Some(lk) && lk.id is .Some(_)
 
+    if !has_current && !copy_arg && linked(s, desk) {
+        refuse_errand(mut out, eid, "This file is waiting for its first account save. Use save_session_file or settle the newer save.")
+        return
+    }
+
     if link_opt is .Some(lk) && lk.id is .Some(_) && lk.shared_by is .Some(whose) && name_arg is .Some(_) && !copy_arg {
         refuse_errand(
             mut out,
@@ -233,6 +239,7 @@ pub fn handle_save_errand(
             }
             .None => lk.name.clone()
         }
+        if linked(s, desk) { write_file(mut s, desk, .Some(eid), false, .Session(chosen), mut out); return }
         start_save(
             mut s,
             desk,
@@ -300,6 +307,7 @@ pub fn start_open(
         .Ok(req_id) => {
             s.open_pipe = .Some(OpenPipe {
                 era: s.account_era
+                file: if from_settle_theirs && linked(s, desk) { desk.file.clone() } else { .None }
                 start_doc_number: desk.piece.number
                 mark: edit_mark(desk)
                 id
@@ -392,6 +400,9 @@ pub fn handle_settle(
     }
     if keep == "theirs" {
         start_open(mut s, desk, nw.theirs.id, shared_by, errand_id, true, mut out, mut cmds)
+    } else if linked(s, desk) {
+        let row = nw.theirs.clone()
+        write_file(mut s, desk, errand_id, false, .Keep(row), mut out)
     } else {
         // Save over the account's current revision (`nw.theirs.revision`).
         start_save(
@@ -521,6 +532,10 @@ pub fn poll_pieces_network(
 }
 
 priv fn fail_list_and_sync_errands(mut s: State, mut out: town.desk.Asks, why: str) {
+    if s.save_pipe is .Some(p) && p.file is .Some(_) && p.save.over_id is .None && p.stage is .Preparing { .. } {
+        let eid = p.errand_id
+        end_save(mut s, eid, .Err(why.clone()), mut out)
+    }
     for eid in s.pending_list_errands {
         refuse_errand(mut out, eid, why.clone())
     }
@@ -668,9 +683,13 @@ priv fn apply_list_answer(
         if p.over_account is .Some(_) && p.over_account == account_id(s) { s.flush.push(p.key.clone()) }
     }
     s.flush.reverse()
-    if may_open && s.busy is .Idle && s.newer is .Some(nw) && !nw.mine && nw.saved_by is .None {
+    if may_open && s.busy is .Idle && s.newer is .Some(nw) && !nw.mine && nw.saved_by is .None && !(linked(s, desk) && desk.unsaved) {
         let id = nw.theirs.id
-        start_open(mut s, desk, id, find_shared_by(s, id), .None, false, mut out, mut cmds)
+        let replace_file = linked(s, desk)
+        start_open(mut s, desk, id, find_shared_by(s, id), .None, replace_file, mut out, mut cmds)
+    } else if s.busy is .Idle && s.newer is .None && linked(s, desk) && s.link is .Some(l) && l.behind && !changed(s, desk) && !desk.unsaved && !missing_own_piece {
+        let link = l.clone()
+        start_save(mut s, desk, link.name, link.id, link.revision, link.account, link.shared_by, false, false, .None, bench, mut out, mut cmds)
     }
 }
 

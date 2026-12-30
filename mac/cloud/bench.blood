@@ -19,6 +19,7 @@ pub enum BenchJob {
     ClearSignIn { seq: u64, dir: str, server: str }
     /// Writes or removes `cloud-link.json` whole.
     SaveLink { dir: str, link: Option<SessionLink> }
+    FileBehind { dir: str, link: SessionLink, score: town.score.Score }
     /// Writes a queued offline save whole so it survives a restart.
     SavePending { seq: u64, dir: str, pending: PendingSave, doc: town.score.Document }
     ClearPending { dir: str, key: str }
@@ -229,6 +230,11 @@ priv fn run_job(move job: BenchJob) -> Option<BenchResult> needs { std.sys.Fs, K
         }
         .SaveLink { dir, link } => {
             let _ = try write_kept_link(dir, link)
+            .None
+        }
+        .FileBehind { dir, link, score } => {
+            link.score_hash = std.enc.hex_str(std.crypto.sha256(std.json.encode(score)))
+            let _ = try write_kept_link(dir, .Some(link))
             .None
         }
         .SavePending { seq, dir, pending, doc } => {

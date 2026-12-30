@@ -790,6 +790,60 @@ test "a missing asset stops a waiting save and a failed write promises nothing" 
     }
 }
 
+test "a file behind retries on restart only for its own path, and newer there replaces that file first" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
+        std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
+        std.sys.Env.TestControl.set("TOWN_KEPT", TEST_KEPT)
+        let b = Bench.new(); defer b.release()
+        let desk = test_town(test_doc(1), false); desk.file = .Some("/Here/Fog.ambient")
+        let asks: Vec<town.desk.Request> = []
+        let s = State {}
+        sign_in_helper(mut s, desk, b, mut asks, "{}")
+        drive(mut s, desk, .LinkFile, b, mut asks, 2)
+        assert asks.len() == 1 && asks[0].ask is .Save
+        town.net.TestControl.push(.Fail(.NotReachable))
+        drive(mut s, desk, .Answer(town.desk.Answer { id: asks[0].id, outcome: .Told(num(5000)) }), b, mut asks, 5)
+        assert piece_standing_label(s, desk) == "waiting" && s.pending.is_empty()
+        let me = "{\"account\":{\"email\":\"mara@example.com\",\"id\":\"acct_mara\"}}"
+        desk.file = .Some("/There/Fog.ambient")
+        let other = State {}
+        answer_export(me); answer_export("{\"arrangements\":[]}")
+        drive(mut other, desk, .Begin, b, mut asks, 8)
+        assert other.link is .None && town.net.TestControl.sent().len() == 5
+        desk.file = .Some("/Here/Fog.ambient")
+        let retry = State {}
+        answer_export(me); answer_export("{\"arrangements\":[]}"); answer_export("{\"id\":7,\"name\":\"Fog\",\"revision\":1}")
+        drive(mut retry, desk, .Begin, b, mut asks, 10)
+        assert town.net.TestControl.sent()[7].method == "POST" && piece_standing_label(retry, desk) == "in step"
+        let fresh = State {}
+        answer_export(me); answer_export("{\"arrangements\":[{\"id\":7,\"name\":\"Fog\",\"latest\":2,\"saved_by\":{\"you\":true}}]}")
+        let newer = "{\"id\":7,\"name\":\"Fog\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE}"
+        answer_export(newer)
+        drive(mut fresh, desk, .Begin, b, mut asks, 10)
+        assert asks.len() == 2 && asks[1].ask is .ReplaceLinked(_)
+        drive(mut fresh, desk, .Answer(town.desk.Answer { id: asks[1].id, outcome: .Refused { why: "Disk full" } }), b, mut asks, 2)
+        assert fresh.error == .Some("Disk full") && fresh.link is .Some(old) && old.revision == .Some(1)
+        answer_export(newer)
+        drive(mut fresh, desk, .SettleTheirs, b, mut asks, 10)
+        assert asks.len() == 3 && asks[2].ask is .ReplaceLinked(_)
+        desk.piece.number += 1
+        drive(mut fresh, desk, .Answer(town.desk.Answer { id: asks[2].id, outcome: .Done }), b, mut asks, 3)
+        assert fresh.link is .Some(l) && l.file == desk.file && l.revision == .Some(2) && !l.behind
+        let .Some(save) = linked_save(fresh, desk, .Save, 70) else { assert false; return }
+        drive(mut fresh, desk, move save, b, mut asks, 2)
+        town.net.TestControl.push(ok_json(401, "{}"))
+        drive(mut fresh, desk, .Answer(town.desk.Answer { id: asks[3].id, outcome: .Told(num(5000)) }), b, mut asks, 5)
+        assert fresh.account is .None && fresh.error is .Some(why) && why.starts_with("Saved to its file.")
+        assert asks[4].ask is .Reply { to: 70, outcome: .Told(v) } && text_at(v, "account").starts_with("not saved there")
+        fresh.email_input = "jo@example.com"; fresh.password_field.set("made-up-password-2")
+        answer_export("{\"account\":{\"email\":\"jo@example.com\",\"id\":\"acct_jo\"},\"token\":\"another-test-token\"}")
+        answer_export("{\"arrangements\":[],\"account\":\"acct_jo\"}")
+        let before = town.net.TestControl.sent().len()
+        drive(mut fresh, desk, .SubmitSignIn, b, mut asks, 10)
+        assert account_id(fresh) == .Some("acct_jo") && fresh.link is .None && town.net.TestControl.sent().len() == before + 2
+    }
+}
+
 test "only a matching score opens a newer save by me at startup, reopening Account only asks" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Live, town.net.Test, Keychain.Memory } {
         std.sys.Env.TestControl.set("TOWN_SERVER", TEST_SERVER)
