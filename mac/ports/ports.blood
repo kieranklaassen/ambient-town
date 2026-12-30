@@ -10,6 +10,7 @@ pub enum Msg {
     Devices
     Listed
     Close
+    Publish
     Say(town.pro.Info)
     Menu(str)
     Audio { tool: str, args: std.json.Value }
@@ -18,6 +19,7 @@ pub enum Msg {
     Reveal(str)
     Export(Settings)
     Check
+    Settled(u64)
     /// Comes once for each `out.ask(..)`, with the number that gave.
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
@@ -58,17 +60,18 @@ pub struct State {
 pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>, bench: Bench) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, CoreMidi, CoreAudio, std.os.Libc, town.sound.Library, std.Unsafe, ui.desktop.Host } {
     let asking = s.audio.asking
     match move msg {
-        .Begin => { s.restore(); s.ready = true; s.listen(mut out); s.watch_audio() }
+        .Begin => { s.restore(); s.audio.publish_input(mut out); s.ready = true; s.listen(mut out); s.watch_audio() }
         .Devices => s.changed()
         .Listed => s.listed_devices(desk, mut out)
         .Close => { s.menu = ""; s.notice = .None; let _ = out.ask(.Show(.None)) }
+        .Publish => { let _ = out.ask(.Show(.Publish)) }
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
         .Menu(name) => s.menu = if s.menu == name { "" } else { move name }
         .Choose(input) => { s.menu = ""; s.choose(move input, mut out); s.keep(); s.listen(mut out) }
         .Audio { tool, args } => {
             s.menu = ""
             let permission = s.access()
-            s.notice = s.apply_audio(tool, args, permission, .None, mut out)
+            s.notice = s.apply_audio(tool, args, permission, desk, .None, mut out)
         }
         .Configure(settings) => s.configure(desk.piece.session.score, move settings)
         .CallOff => s.call_off(mut out)
@@ -76,8 +79,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         .Read => s.listen(mut out)
         .Midi { port, bytes } => s.send(port, bytes)
         .Export(settings) => s.start(desk.piece.session.score, .Some(move settings), .None, mut out)
-        .Answer(answer) => s.answer(move answer, mut out, mut cmds, bench)
+        .Answer(answer) => {
+            if !s.source_answer(desk, answer, mut out) { s.answer(move answer, mut out, mut cmds, bench) }
+        }
         .Check => s.poll(mut out, mut cmds, bench)
+        .Settled(id) => s.audio.settled(id)
         .Do(errand) => {
             if errand.tool == "export_audio" { s.errand(desk.piece.session.score, errand, mut out); return }
             let permission = s.access()

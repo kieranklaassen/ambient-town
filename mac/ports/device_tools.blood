@@ -1,13 +1,13 @@
 namespace town.ports
 
+struct SourceChange { ask: u64, reply: u64, first: str, channels: str, name: Option<str> }
+
 fn AudioChoices.invalid(c: AudioChoices) -> Option<str> {
     for mode in [c.channels.clone(), c.second_channels.clone()] {
         if mode != "stereo" && mode != "mono" && mode != "left" && mode != "right" { return .Some("Choose stereo, mono, left or right for channels.") }
     }
     if c.buffer != "min" && frames(c.buffer) is .None { return .Some("Choose a buffer of min, 256, 512, 1024 or 2048.") }
     if !c.level.is_finite() || c.level < 0.0 || c.level > 2.0 { return .Some("The second input's level must be from 0 to 2.") }
-    let fade = c.layer_fade_db
-    if fade != 0.0 && fade != 1.5 && fade != 3.0 && fade != 6.0 { return .Some("Choose a layer fade of 0, 1.5, 3 or 6 dB.") }
     .None
 }
 
@@ -23,6 +23,7 @@ priv fn change(a: Audio, tool: str, args: std.json.Value, mut c: AudioChoices) -
     let second = tool == "set_second_input"
     let output = tool == "set_audio_output"
     let live = tool == "set_live_input"
+    if a.changing is .Some(_) && (first || second) { return .Some("The input is still changing. Try again in a moment.") }
     if !a.sent_inputs && (first || second || output || live) { return .Some(a.waiting()) }
     if !first && !second && !output && !live && tool != "get_live_input" && tool != "get_audio_output" { return .Some("The new app cannot do this yet.") }
     if live && args.get_view("enabled") is .None { return .Some("Give enabled: true or false.") }
@@ -32,24 +33,32 @@ priv fn change(a: Audio, tool: str, args: std.json.Value, mut c: AudioChoices) -
         let v = values[i]
         if key == "deviceId" && (first || second || output) {
             let .Some(id) = v.as_str() else { return .Some("Give deviceId as text.") }
-            if !output && std.text.starts_with(id, "link:") { return .Some("Link is not in this app yet.") }
             if output {
                 if id != "system" && listed(a.outputs, id) is .None { return .Some("There is no output device \"$id\". get_audio_output lists the ones there are; \"system\" always works.") }
                 c.output = move id
             } else {
                 let automatic = if first { "default" } else { "any" }
-                if id != automatic && listed(a.inputs, id) is .None { return .Some("There is no input device \"$id\". get_live_input lists the ones there are.") }
+                if id != automatic && listed(a.inputs, id) is .None {
+                    if std.text.starts_with(id, "link:") { return .Some("Link is not in this app yet.") }
+                    let found: Option<str> = .None
+                    for d in a.inputs {
+                        if d.name != id { continue }
+                        if found is .Some(_) { return .Some("More than one input is named \"$id\". Choose a deviceId from get_live_input.") }
+                        found = .Some(d.device_id.clone())
+                    }
+                    let .Some(uid) = move found else { return .Some("There is no input device \"$id\". get_live_input lists the ones there are.") }
+                    id = move uid
+                }
                 if first { c.first = move id } else { c.second = move id }
             }
         } else if key == "channels" && (first || second) {
             let .Some(mode) = v.as_str() else { return .Some("Give channels as text.") }
             if first { c.channels = move mode } else { c.second_channels = move mode }
         } else if first && key == "recordWithEffects" {
-            let .Some(wet) = v.as_bool() else { return .Some("Give recordWithEffects as true or false.") }
-            c.record_with_effects = wet
+            if !v.is_bool() { return .Some("Give recordWithEffects as true or false.") }
         } else if first && key == "layerFadeDb" {
             let .Some(db) = v.as_f64() else { return .Some("Give layerFadeDb as a number.") }
-            c.layer_fade_db = db
+            if db != 0.0 && db != 1.5 && db != 3.0 && db != 6.0 { return .Some("Choose a layer fade of 0, 1.5, 3 or 6 dB.") }
         } else if second && key == "level" {
             let .Some(level) = v.as_f64() else { return .Some("Give level as a number.") }
             c.level = level
@@ -70,21 +79,32 @@ priv fn change(a: Audio, tool: str, args: std.json.Value, mut c: AudioChoices) -
 }
 
 pub fn State.audio_errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, permission: Permission, mut out: town.desk.Asks) needs { std.sys.Fs, std.sys.Env } {
-    let error = s.apply_audio(e.tool, e.with, permission, .Some(e.id), mut out)
+    let error = s.apply_audio(e.tool, e.with, permission, desk, .Some(e.id), mut out)
     if error is .Some(why) { let _ = out.ask(.Reply { to: e.id, outcome: .Refused { why: why.clone() } }); return }
     if s.audio.pending == .Some(e.id) { return }
+    if s.audio.changing is .Some(change) && change.reply == e.id { return }
     let result = if e.tool == "get_audio_output" || e.tool == "set_audio_output" { s.audio.describe_output(desk.output) } else { s.audio.describe_input(desk) }
     let _ = out.ask(.Reply { to: e.id, outcome: .Told(move result) })
 }
 
-fn State.apply_audio(mut s: State, tool: str, args: std.json.Value, permission: Permission, reply: Option<u64>, mut out: town.desk.Asks) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+fn State.apply_audio(mut s: State, tool: str, args: std.json.Value, permission: Permission, desk: town.desk.Town, reply: Option<u64>, mut out: town.desk.Asks) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     if tool == "measure_latency" { return .Some("The audio engine cannot measure round-trip latency yet.") }
     let next = s.audio.choices.clone()
     if change(s.audio, tool, args, mut next) is .Some(why) { return .Some(why.clone()) }
+    if tool == "set_input_source" && reply is .Some(to) && (args.get_view("recordWithEffects") is .Some(_) || args.get_view("layerFadeDb") is .Some(_)) {
+        let fields = std.json.object()
+        for key in ["recordWithEffects", "layerFadeDb"] {
+            if args.get_view(key) is .Some(v) { fields.push(key, v.clone()) }
+        }
+        let ask = out.ask(.Have { part: .Takes, tool: tool.clone(), with: std.json.ObjectBuilder.finish(move fields) })
+        let name: Option<str> = if listed(s.audio.inputs, next.first) is .Some(d) { .Some(d.name.clone()) } else { .None }
+        s.audio.changing = .Some(SourceChange { ask, reply: to, first: next.first, channels: next.channels, name })
+        return .None
+    }
     // The person can revoke access in System Settings without changing devices.
     if !s.audio.asking && s.audio.permission != permission {
         s.audio.permission = permission
-        if permission != .Granted { s.audio.requested = false; if s.audio.sent_inputs { s.audio.route(mut out) } }
+        if permission != .Granted { s.audio.requested = false; if s.audio.sent_inputs { s.audio.route(desk, mut out) } }
     }
     if tool == "set_live_input" {
         let enabled = (args.get("enabled") ?? .Null).as_bool() == .Some(true)
@@ -99,16 +119,38 @@ fn State.apply_audio(mut s: State, tool: str, args: std.json.Value, permission: 
             return .None
         }
     }
+    s.save_choices(move next)
+    if std.text.starts_with(tool, "set_") { s.audio.route(desk, mut out) }
+    else { s.audio.observe(desk) }
+    .None
+}
+
+priv fn State.save_choices(mut s: State, move next: AudioChoices, move name: Option<str> = .None) needs { std.sys.Fs, std.sys.Env } {
     if next != s.audio.choices {
-        if next.first != s.audio.choices.first { next.first_name = .None }
+        if next.first != s.audio.choices.first { next.first_name = move name }
         if next.second != s.audio.choices.second { next.second_name = .None }
         if next.output != s.audio.choices.output { next.output_name = .None }
         next.names(s.audio.inputs, s.audio.outputs)
         s.audio.choices = move next
         s.keep()
     }
-    if std.text.starts_with(tool, "set_") { s.audio.route(mut out) }
-    .None
+}
+
+pub fn State.source_answer(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, mut out: town.desk.Asks) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if !(s.audio.changing is .Some(p) && p.ask == answer.id) { return false }
+    let .Some(p) = s.audio.changing.take() else { return false }
+    if answer.outcome is .Refused { why } {
+        let _ = out.ask(.Reply { to: p.reply, outcome: .Refused { why: why.clone() } })
+        return true
+    }
+    // Keep any output or device-list changes that arrived while Takes answered.
+    let next = s.audio.choices.clone()
+    next.first = move p.first
+    next.channels = move p.channels
+    s.save_choices(move next, move p.name)
+    s.audio.route(desk, mut out)
+    let _ = out.ask(.Reply { to: p.reply, outcome: .Told(s.audio.describe_input(desk)) })
+    true
 }
 
 priv fn ms(seconds: f64) -> f64 { (seconds * 10000.0).round() / 10.0 }
@@ -116,10 +158,11 @@ priv fn ms(seconds: f64) -> f64 { (seconds * 10000.0).round() / 10.0 }
 fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     let c = a.choices
     let first = a.primary(c.first)
+    let actual = a.current(desk, 0)
     let w = std.json.Writer.new()
     w.begin_object()
     w.field_bool("requested", a.requested)
-    w.field_bool("enabled", desk.inputs[0] is .On { .. })
+    w.field_bool("enabled", actual is .On { .. })
     w.field_str("permission", match a.permission { .Granted => "granted", .Denied => "denied", .Unavailable => "unavailable", .Unknown => if a.asking { "asking" } else { "unknown" } })
     if c.first == "default" { w.field_null("deviceId") } else { w.field_str("deviceId", c.first) }
     if a.first is .Some(uid) { w.field_str("requestedDeviceId", uid) }
@@ -127,7 +170,7 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     w.field("devices", a.inputs)
     w.field_str("channels", c.channels)
     let error = permission_error(a.permission)
-    if desk.inputs[0] is .Refused { why } { error = .Some(why.clone()) }
+    if actual is .Refused { why } { error = .Some(why.clone()) }
     w.field("error", error)
     if !a.sent_inputs { w.field_str("waitingFor", a.waiting()) }
     else if a.asking && a.requested { w.field_str("waitingFor", "Waiting for microphone permission.") }
@@ -135,8 +178,7 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
         let name = c.first_name ?? "The input device"
         w.field_str("waitingFor", "$name is not connected.")
     }
-    else if a.requested && desk.inputs[0] is .Off { w.field_str("waitingFor", "The engine has not opened the input.") }
-    else if desk.inputs[0] is .Opening { w.field_str("waitingFor", "The input is opening.") }
+    else if actual is .Opening { w.field_str("waitingFor", "The input is opening.") }
     w.key("second")
     w.begin_object()
     w.field_bool("on", c.second_on)
@@ -146,19 +188,18 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
     w.field_f64("level", (c.level * 1000.0).round() / 1000.0)
     w.field_bool("voiceOver", c.voice_over)
     if c.second_on {
-        match desk.inputs[1] {
+        match a.current(desk, 1) {
             .On { .. } => {
                 w.field_str("state", "playing")
                 if a.second is .Some(uid) && listed(a.inputs, uid) is .Some(other) { w.field_str("device", other.name) }
             }
-            .Opening => w.field_str("state", "opening")
+            .Opening => { w.field_str("state", "opening"); w.field_str("waitingFor", "The second input is opening.") }
             .Refused { why } => { w.field_str("state", "refused"); w.field_str("error", why) }
             .Off => {
                 w.field_str("state", "waiting")
                 let reason = if !a.sent_inputs { a.waiting() }
                     else if !a.requested || first is .None || a.asking { "Plays in once the input is on." }
                     else if first is .Some(d) && d.device_id == c.second { "That is the device the first input is on. Pick another." }
-                    else if a.second is .Some(_) { "The engine has not opened the second input." }
                     else if c.second == "any" { "No other input device is plugged in." }
                     else {
                         let name = c.second_name ?? "That device"
@@ -169,22 +210,32 @@ fn Audio.describe_input(a: Audio, desk: town.desk.Town) -> std.json.Value {
         }
     }
     w.end_object()
-    w.field_null("monitor")
+    let monitor: Option<bool> = .None
     let level: Option<f64> = .None
     let pan: Option<f64> = .None
     for track in desk.piece.session.score.tracks {
-        if track is .Live { id: "input", strip, .. } { level = .Some(strip.level); pan = .Some(strip.pan) }
+        if track is .Live { id: "input", strip, .. } {
+            monitor = .Some(!strip.mute)
+            level = .Some(strip.level)
+            pan = .Some(strip.pan)
+        }
     }
+    w.field("monitor", monitor)
     w.field("level", level)
     w.field("pan", pan)
     w.key("takes")
     w.begin_object()
-    w.field_bool("withEffects", c.record_with_effects)
-    w.field_f64("layerFadeDb", c.layer_fade_db)
-    w.field_null("movedEarlierMs")
-    w.field_null("movedEarlierBy")
+    w.field_bool("withEffects", desk.takes.with_effects)
+    w.field_f64("layerFadeDb", desk.takes.layer_fade_db)
+    if actual is .On { .. } && desk.takes.moved_earlier_ms is .Some(earlier) {
+        w.field_f64("movedEarlierMs", earlier)
+        w.field_str("movedEarlierBy", "estimated")
+    } else {
+        w.field_null("movedEarlierMs")
+        w.field_null("movedEarlierBy")
+    }
     w.end_object()
-    if desk.inputs[0] is .On { rate, latency_sec, dropped, .. } {
+    if actual is .On { rate, latency_sec, dropped, .. } {
         w.key("latency"); w.begin_object()
         w.field_f64("inputMs", ms(latency_sec)); w.field_f64("sampleRate", rate)
         w.field_u64("dropped", dropped); w.field_null("measuredRoundTripMs"); w.end_object()
@@ -211,19 +262,23 @@ fn Audio.describe_output(a: Audio, given: town.desk.Output) -> std.json.Value {
         let name = c.output_name ?? "The chosen output"
         notes.push("$name is not connected: the sound goes to the system output until it is back.")
     }
+    let rate = 0.0
     if a.speakers() is .Some(d) {
+        rate = d.nominal_rate
         w.field_str("requestedDeviceId", d.device_id)
         if d.nominal_rate > 0.0 && d.nominal_rate < 32000.0 {
             notes.push("The output runs at call quality: a Bluetooth headset drops to that while its own microphone is in use. Another input or output, then a new start of the app, brings the full rate back.")
         } else if d.bluetooth { notes.push("A Bluetooth output adds a delay of its own, a tenth to a quarter of a second, that these figures cannot see.") }
     } else if a.sent_inputs { notes.push("No output device is connected.") }
     w.field_null("playingOn")
-    if given.frames == 0 { w.field_null("runningOn") }
+    // The desk still carries the previous reading when the output ask returns.
+    if !a.sent_inputs || given.frames == 0 || (a.before_output is .Some((_, old)) && old == given) { w.field_null("runningOn") }
     else {
         w.key("runningOn"); w.begin_object()
-        w.field_u64("bufferFrames", given.frames.to_u64()); w.field_f64("outMs", ms(given.latency_sec))
+        w.field_u64("bufferFrames", given.frames.to_u64())
+        if rate > 0.0 { w.field_f64("outMs", ms(given.latency_sec + given.frames.to_f64() / rate)) }
         w.end_object()
-        if frames(c.buffer) is .Some(n) && given.frames != n { notes.push("The output gave ${given.frames} frames where $n were asked for: a device takes only its own sizes.") }
+        if a.wanted is .Some(n) && given.frames != n { notes.push("The output gave ${given.frames} frames where $n were asked for: a device takes only its own sizes.") }
     }
     if a.watch_error { notes.push("The app could not watch for audio device changes.") }
     if !notes.is_empty() { w.field("notes", notes) }

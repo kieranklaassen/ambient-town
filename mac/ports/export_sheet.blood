@@ -96,6 +96,9 @@ fn export_rows(mut v: ui.View<Msg>, l: town.pro.Look, s: State, desk: town.desk.
     let fewer = p.clone(); fewer.passes -= 1
     let more = p.clone(); more.passes += 1
     stepper(mut v, l, "Passes", "How many times the piece plays through, from 1 to $most at this length and tempo.", "${p.passes}", .Configure(move fewer), .Configure(move more), busy || p.passes == 1, busy || p.passes == most)
+    line(mut v, l, "Account") { mut v =>
+        cell(mut v, l, "keep", "Keep exports", "Keep exports", "Opens Publish, where you can choose whether to keep exports in your account and see the files you’ve kept.", .Publish)
+    }
     let length = sec * p.passes.to_f64()
     let after = match p.shape { "one-shot" => " + tail", "fade-out" => " + ${format_duration(p.fade_sec)} fade", _ => "" }
     let words = "${format_duration(length)}$after"

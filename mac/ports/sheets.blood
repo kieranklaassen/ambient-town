@@ -66,6 +66,9 @@ pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
                 v.key(.Escape, ui.Mods {}, .Close)
                 v.row("head", ui.Box { align: .Center }) { mut v =>
                     v.text_box("title", title, .Fill, .Hug, v.style(l.words(l.text, l.title_size)))
+                    if export {
+                        town.pro.word(mut v, "publish", "Publish", town.pro.Press {}, info("Publish", "Opens publishing options for your exports. Nothing is posted until you choose where to share it."), l, { move i => Msg.Say(move i) }, .Publish)
+                    }
                     town.pro.word(mut v, "close", "Close", town.pro.Press {}, info("Close $title", "Closes this sheet.\n\nEscape"), l, { move i => Msg.Say(move i) }, .Close)
                 }
                 v.scroll("rows", ui.Box { max_h: 482.0, gap: l.space }) { mut v =>
