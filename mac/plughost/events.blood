@@ -1,0 +1,92 @@
+namespace town.plughost
+
+// Keep the original key even when a bend or a release carries another pitch.
+fn held(p: u64, id: u32) -> u64 needs { std.Unsafe } {
+    let free = 0u64
+    for i in 0..256 {
+        let slot = p + HELD + i * 16
+        let tag = word(slot)
+        if tag == id.to_u64() + 1 { return slot }
+        if tag == 0 && free == 0 { free = slot }
+    }
+    free
+}
+
+priv fn key(hz: f32) -> f32 { std.num.clamp((69.0 + 12.0 * (hz / 440.0).log2()).round(), 0.0, 127.0) }
+
+priv fn end_note(p: u64, au: bool, slot: u64) -> i32 needs { Audio, std.Unsafe } {
+    let id = (word(slot) - 1).to_u32()
+    let hz = value(slot + 8)
+    put(slot, 0)
+    if au { return Audio.midi(word(p + 2048), 0x80, key(hz).to_u32(), 0, 0) }
+    note_on_list(p + EVENTS, town.sound.LinkNote { id, hz, force: 0.0 })
+    0
+}
+
+fn dispatch(p: u64, au: bool, event: town.sound.LinkEvent) -> i32 needs { Audio, std.Unsafe } {
+    let unit = word(p + 2048)
+    if event is .Knob { knob, value: x } {
+        if knob.to_u64() >= word(p + KNOB_COUNT) || !(x >= 0.0 && x <= 1.0) { return 0 }
+        let k = p + KNOBS + knob.to_u64() * 16
+        if au {
+            let low = value(k + 4)
+            return Audio.parameter(unit, uint(k), 0, 0, low + x * (value(k + 8) - low), 0)
+        }
+        change(p + CHANGES, uint(k), x)
+        return 0
+    }
+    if word(p + MIDI) == 0 { return 0 }
+    let list = p + EVENTS
+    if event is .ReleaseAll {
+        for i in 0..256 {
+            let slot = p + HELD + i * 16
+            if word(slot) != 0 {
+                let status = end_note(p, au, slot)
+                if status != 0 { return status }
+            }
+        }
+        if au { return Audio.midi(unit, 0xE0, 0, 64, 0) }
+        if word(p + PITCH) != 0 { change(p + CHANGES, (word(p + PITCH) - 1).to_u32(), 0.5) }
+    }
+    if event is .Note(v) {
+        let slot = held(p, v.id)
+        if slot == 0 { return 0 }
+        if word(slot) != 0 {
+            let status = end_note(p, au, slot)
+            if status != 0 { return status }
+        }
+        if !(v.force > 0.0 && v.hz > 0.0 && v.hz <= 24000.0) { return 0 }
+        if !au && word(list + 24) >= EVENT_LIMIT - 256 { return 0 }
+        put(slot, v.id.to_u64() + 1)
+        sample(slot + 8, v.hz)
+        if au { return Audio.midi(unit, 0x90, key(v.hz).to_u32(), std.num.clamp((v.force * 127.0).round(), 1.0, 127.0).to_u32(), 0) }
+        note_on_list(list, v)
+    }
+    if event is .Bend { id, hz, press } {
+        let slot = held(p, id)
+        if slot == 0 || word(slot) == 0 || !(hz > 0.0 && hz <= 24000.0 && press >= 0.0 && press <= 1.0) { return 0 }
+        let original = value(slot + 8)
+        let pitch = key(original)
+        // MIDI pitch wheel on channel one, assuming the usual two semitones.
+        let delta = if au { 69.0 + 12.0 * (hz / 440.0).log2() - pitch } else { 12.0 * (hz / original).log2() }
+        let wheel = std.num.clamp(0.5 + delta * 0.25, 0.0, 1.0)
+        if au {
+            let bend = (wheel * 16383.0).round().to_u32()
+            let status = Audio.midi(unit, 0xE0, bend & 127, bend >> 7, 0)
+            if status != 0 { return status }
+            return Audio.midi(unit, 0xA0, pitch.to_u32(), (press * 127.0).round().to_u32(), 0)
+        }
+        if word(p + PITCH) != 0 { change(p + CHANGES, (word(p + PITCH) - 1).to_u32(), wheel) }
+        let n = word(list + 24)
+        if n < EVENT_LIMIT - 256 {
+            let e = list + 96 + n * 48
+            for i in 0..6 { put(e + i * 8, 0) }
+            int(e + 16, 3 << 16)
+            int(e + 24, pitch.to_u32() << 16)
+            sample(e + 28, press)
+            int(e + 32, id)
+            put(list + 24, n + 1)
+        }
+    }
+    0
+}

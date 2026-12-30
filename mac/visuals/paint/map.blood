@@ -1,0 +1,92 @@
+namespace town.paint
+
+// The room, from back to front. Accumulate in float like follow.ts, then
+// truncate to the same eight bits as its Uint8Array before sampling.
+struct Flare { at: f64, x: f64, y: f64 }
+
+// Blood 0.0.22 carries Frame down to held because its stub reads seed.
+// Keep the emitter's types, assertions and argument lists exactly as written.
+const STUB: str = "  return float4(_f.seed + float(v0));"
+const READ: str = "  return reinterpret_cast<constant float4 *>(&_f)[2 + v0];"
+
+pub fn with_map(msl: str) -> str fails { shader.Error } {
+    if msl.split(STUB).len() != 2 || !msl.contains("(int v0, constant Frame &_f) {\n$STUB\n}") || !msl.contains("static_assert(sizeof(Frame) == 32,") {
+        fail shader.Error { line: 0, msg: "Expected one held(i) stub and a 32-byte Frame from Blood 0.0.22. Check the Metal emitter." }
+    }
+    msl.replace(STUB, READ)
+}
+
+fn numbers(s: Signals) -> Vec<u8> {
+    let bytes = Vec.filled(9*16 + s.map.len()*4,0u8)
+    for i in 0..16 { bytes.put_u32_le(i*4,std.f32.to_bits(s.bands[i])) }
+    for i in 0..15 { bytes.put_u32_le(64+(i/3)*16+(i%3)*4,std.f32.to_bits(s.kind_colours[i])) }
+    for i in 0..s.map.len() { bytes.put_u32_le(144+i*4,std.f32.to_bits(s.map[i].to_f32()/255.0)) }
+    bytes
+}
+
+pub fn Frame.uniforms(f: Frame, w: u64, h: u64) -> Vec<u8> {
+    let bytes = shader.pack_frame(shader.frame_values(w,h,f.time,1.0,0.5,0.5,0.0))
+    bytes.append_copy(f.held)
+    bytes
+}
+
+pub fn Follower.cue(mut f: Follower, random: f64) {
+    f.hit_at = f.signals.time
+    f.cue_at = f.hit_at
+    if f.flares.len() == 12 { let _ = f.flares.remove(0) catch { _ => return } }
+    f.flares.push(Flare { at: f.hit_at, x: f.signals.place, y: 0.2 + 0.6 * random })
+}
+
+priv fn light(mut cells: Vec<f32>, x: u64, y: u64, value: f64, rgb: [f64; 3]) {
+    if value < 0.004 { return }
+    let i = (y*64+x)*4
+    for c in 0..3 { cells[i+c] = (cells[i+c].to_f64() + value*rgb[c]).to_f32() }
+    cells[i+3] = (cells[i+3].to_f64() + value).to_f32()
+}
+
+fn band(mut cells: Vec<f32>, start: f64, duration: f64, length: f64, row: f64, rows: f64, strength: f64, colour: u32) {
+    if strength < 0.004 || length <= 0.0 { return }
+    let rgb = [(colour >> 16).to_f64()/255.0, ((colour >> 8) & 255).to_f64()/255.0, (colour & 255).to_f64()/255.0]
+    let depth = 1.0 - (std.f64.min(24.0-rows, std.f64.max(0.0, std.f64.round(row))) + rows/2.0)/24.0
+    let reach = std.f64.max(0.05, rows/24.0*0.6+0.04)
+    let top = std.f64.max(0.0, std.f64.floor((depth-reach*2.2)*32.0)).to_u64()
+    let end = std.f64.min(32.0, std.f64.ceil((depth+reach*2.2)*32.0)+1.0).to_u64()
+    for x in 0..64 {
+        let into = (x.to_f64()+0.5)/64.0*length - start
+        if into < 0.0 || into >= duration+1.5 { continue }
+        let along = if into <= duration {
+            unit(into/0.8+0.2)*(1.0-0.5*(into/std.f64.max(0.001,duration)))
+        } else { 0.5-(into-duration)/3.0 }
+        for y in top..end {
+            let off = ((y.to_f64()+0.5)/32.0-depth)/reach
+            light(mut cells,x,y,strength*along*std.f64.exp(-off*off),rgb)
+        }
+    }
+}
+
+fn paint_map(mut cells: Vec<f32>, flares: [Flare], s: Signals) -> Vec<u8> {
+    let rgb = [s.kind_colours[12].to_f64(),s.kind_colours[13].to_f64(),s.kind_colours[14].to_f64()]
+    for flare in flares {
+        let age = std.f64.exp(-(s.time-flare.at))
+        if age < 0.02 { continue }
+        let spread = 0.03+0.1*(1.0-age)
+        for y in 0..32 {
+            for x in 0..64 {
+                let dx = (x.to_f64()+0.5)/64.0-flare.x
+                let dy = ((y.to_f64()+0.5)/32.0-flare.y)*0.56
+                let far = std.f64.sqrt(dx*dx+dy*dy)/spread
+                light(mut cells,x,y,age*std.f64.exp(-far*far)*0.9,rgb)
+            }
+        }
+    }
+    let map = Vec.filled(cells.len(),0u8)
+    for j in 0..2048 {
+        let i = j*4
+        let sum = cells[i+3].to_f64()
+        if sum <= 0.0001 { continue }
+        let scale = unit(sum)/sum*255.0
+        for c in 0..3 { map[i+c] = (cells[i+c].to_f64()*scale).to_u8() }
+        map[i+3] = (unit(sum)*255.0).to_u8()
+    }
+    map
+}

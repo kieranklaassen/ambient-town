@@ -1,0 +1,213 @@
+namespace town.piece
+
+priv fn strip_of(t: town.score.Track) -> town.score.Strip {
+    match t { .Audio { strip, .. } | .Instrument { strip, .. } | .Live { strip, .. } => strip.clone() }
+}
+
+priv fn destination_of(t: town.score.Track) -> town.score.Destination {
+    match t { .Audio { destination, .. } | .Instrument { destination, .. } | .Live { destination, .. } => destination.clone() }
+}
+
+priv fn strip(s: town.score.Score, id: str) -> town.score.Strip fails { Refused } {
+    for g in s.groups { if g.id == id { return g.strip.clone() } }
+    for r in s.returns { if r.id == id { return r.strip.clone() } }
+    strip_of(s.tracks[track_index(s, id)?])
+}
+
+priv fn owners(s: town.score.Score) -> Vec<str> {
+    let ids = s.tracks.map { t => track_id(t) }
+    for g in s.groups { ids.push(g.id.clone()) }
+    for r in s.returns { ids.push(r.id.clone()) }
+    ids
+}
+
+priv fn fresh_owner(s: town.score.Score, id: str) fails { Refused } {
+    if id == "" || id == "master" || owners(s).contains(id) || s.element_tracks.find_index({ t => text(t, "id") == id }).is_some() {
+        fail refused("Choose an unused strip id other than master.")
+    }
+}
+
+priv fn destination(s: town.score.Score, start: town.score.Destination, owner: str) fails { Refused } {
+    let next = start.clone()
+    let left = s.groups.len()
+    while next is .Group { id, .. } {
+        if id == owner || left == 0 { fail refused("That route would make a loop.") }
+        let at = index(s.groups.find_index({ g => g.id == id }), id)?
+        next = s.groups[at].destination.clone()
+        left -= 1
+    }
+}
+
+priv struct Place { owner: str, at: Option<u64>, device: town.score.Device }
+
+priv fn in_chain(chain: Vec<town.score.Device>, owner: str, id: str) -> Option<Place> {
+    if chain.find_index({ d => d.id == id }) is .Some(i) { return .Some(Place { owner: owner.clone(), at: .Some(i), device: chain[i].clone() }) }
+    .None
+}
+
+priv fn locate(s: town.score.Score, id: str) -> Option<Place> {
+    if in_chain(s.master.inserts, "master", id) is .Some(p) { return .Some(move p) }
+    for t in s.tracks {
+        if t is .Instrument { device, .. } && device.id == id { return .Some(Place { owner: track_id(t), at: .None, device: device.clone() }) }
+        match t {
+            .Audio { strip, .. } | .Instrument { strip, .. } | .Live { strip, .. } => {
+                if in_chain(strip.inserts, track_id(t), id) is .Some(p) { return .Some(move p) }
+            }
+        }
+    }
+    for g in s.groups { if in_chain(g.strip.inserts, g.id, id) is .Some(p) { return .Some(move p) } }
+    for r in s.returns {
+        if r.device.id == id { return .Some(Place { owner: r.id.clone(), at: .None, device: r.device.clone() }) }
+        if in_chain(r.strip.inserts, r.id, id) is .Some(p) { return .Some(move p) }
+    }
+    .None
+}
+
+priv fn fresh_device(s: town.score.Score, id: str) fails { Refused } {
+    if id == "master" || locate(s, id).is_some() { fail refused("That device id is already in use.") }
+}
+
+priv fn chain(owner: str, move change: Row<town.score.Device>) -> Change {
+    if owner == "master" { .Chain(move change) } else { on_strip(owner, .Insert(move change)) }
+}
+
+priv fn params(m: Map<str, f64>) fails { Refused } { for n in m.values_view() { finite(n)? } }
+
+priv fn device_changes(s: town.score.Score, id: str, op: town.score.Operation) -> Vec<Change> fails { Refused } {
+    let .Some(p) = locate(s, id) else { fail refused("There is no device named $id.") }
+    let changes: Vec<Change> = []
+    let d = p.device
+    match op {
+        .RemoveDevice { .. } | .MoveDevice { .. } => {
+            let .Some(at) = p.at else { fail refused("This device belongs to the strip itself.") }
+            if op is .MoveDevice { index, .. } { return [chain(p.owner, .Move { from: at, to: index })] }
+            detach(s, mut changes, .None, [id.clone()])
+            changes.push(chain(p.owner, .Drop { at }))
+            return changes
+        }
+        .SetParam { param, value, .. } => { finite(value)?; d.params.insert(param.clone(), value) }
+        .SetParams { params: patch, .. } => {
+            let m = object(patch)?
+            for k in m.keys_view() {
+                if patch.get_view(k) is .Some(v) && v.is_null() { let _ = d.params.shift_remove(k) }
+                else { d.params.insert(k.clone(), number(patch, k)?) }
+            }
+        }
+        .LoadPreset { preset, params: overlay, .. } => {
+            d.preset = preset.clone()
+            d.params = overlay.clone() ?? Map.new()
+        }
+        .SetState { state, .. } => d.state = state.clone()
+        .Bypass { bypass, .. } => d.bypass = bypass
+        .ReplaceDevice { device, .. } => {
+            if device.id != id { fresh_device(s, device.id)? }
+            if device.id != id || device.device_id != d.device_id { detach(s, mut changes, .None, [id.clone()]) }
+            d = device.clone()
+        }
+        _ => fail refused("Expected a device edit.")
+    }
+    params(d.params)?
+    if p.at is .Some(at) { changes.push(chain(p.owner, .Put { at, item: move d })) }
+    else { changes.push(on_strip(p.owner, .Own(move d))) }
+    changes
+}
+
+priv fn send(s: town.score.Score, owner: str, target: str, op: town.score.Operation) -> Change fails { Refused } {
+    let st = strip(s, owner)?
+    let found = st.sends.find_index({ x => x.target == target })
+    let r: Row<town.score.Send> = match op {
+        .AddSend { level, index, .. } => {
+            if found.is_some() || owner == target || s.returns.find_index({ x => x.id == target }).is_none() { fail refused("Choose another return for this send.") }
+            send_level(level)?
+            .Add { at: index ?? st.sends.len(), item: town.score.Send { target: target.clone(), level } }
+        }
+        .RemoveSend { .. } => .Drop { at: index(found, target)? }
+        .SetSend { level, .. } => {
+            send_level(level)?
+            let at = index(found, target)?
+            let item = st.sends[at].clone()
+            item.level = level
+            .Put { at, item }
+        }
+        _ => fail refused("Expected a send edit.")
+    }
+    on_strip(owner, .Send(move r))
+}
+
+priv fn send_level(level: Option<f64>) fails { Refused } {
+    if level is .Some(n) && (!n.is_finite() || n < 0.0) { fail refused("A send level must be zero or more.") }
+}
+
+priv fn aimed(t: town.score.Target, owner: Option<str>, devices: Vec<str>) -> bool {
+    match t {
+        .Device { device, .. } => devices.contains(device)
+        .Strip { owner: id, .. } => owner == .Some(id.clone())
+    }
+}
+
+/// Walk backwards so each index is still right when the row goes, and when it comes back.
+priv fn detach(s: town.score.Score, mut changes: Vec<Change>, owner: Option<str>, devices: Vec<str>) {
+    let i = s.lanes.len()
+    while i > 0 {
+        i -= 1
+        if aimed(s.lanes[i].target, owner, devices) { changes.push(.Lane(.Drop { at: i })) }
+    }
+    let j = s.routes.len()
+    while j > 0 {
+        j -= 1
+        if aimed(s.routes[j].target, owner, devices) { changes.push(.Route(.Drop { at: j })) }
+    }
+}
+
+priv fn clear_slots(s: town.score.Score, mut changes: Vec<Change>, field: str, id: str) {
+    let i = s.slots.len()
+    while i > 0 {
+        i -= 1
+        if text(s.slots[i], field) == id { changes.push(.Slot(.Drop { at: i })) }
+    }
+}
+
+priv fn remove_host(s: town.score.Score, id: str, op: town.score.Operation) -> Vec<Change> fails { Refused } {
+    let out: Vec<Change> = []
+    let devices = strip(s, id)?.inserts.map { d => d.id.clone() }
+    match op {
+        .RemoveTrack { .. } => {
+            let at = track_index(s, id)?
+            if s.tracks[at] is .Instrument { device, .. } { devices.push(device.id.clone()) }
+            clear_slots(s, mut out, "track", id)
+            out.push(.Track(.Drop { at }))
+        }
+        .RemoveReturn { .. } => {
+            let at = index(s.returns.find_index({ r => r.id == id }), id)?
+            devices.push(s.returns[at].device.id.clone())
+            for owner in owners(s) {
+                if owner == id { continue }
+                let st = strip(s, owner)?
+                if st.sends.find_index({ x => x.target == id }) is .Some(i) { out.push(on_strip(owner, .Send(.Drop { at: i }))) }
+            }
+            out.push(.Return(.Drop { at }))
+        }
+        .RemoveGroup { .. } => {
+            let at = index(s.groups.find_index({ g => g.id == id }), id)?
+            let dest = s.groups[at].destination.clone()
+            for t in s.tracks {
+                if destination_of(t) is .Group { id: parent, .. } && parent == id { out.push(on_strip(track_id(t), .Destination(dest.clone()))) }
+            }
+            for g in s.groups {
+                if g.destination is .Group { id: parent, .. } && parent == id { out.push(on_strip(g.id, .Destination(dest.clone()))) }
+            }
+            for r in s.returns {
+                if r.destination is .Group { id: parent, .. } && parent == id { out.push(on_strip(r.id, .Destination(dest.clone()))) }
+            }
+            for i in 0..s.element_tracks.len() {
+                if s.element_tracks[i].get_view("destination") is .Some(d) && text(d, "kind") == "group" && text(d, "id") == id {
+                    out.push(.ElementField { at: i, field: "destination", item: json(dest)? })
+                }
+            }
+            out.push(.Group(.Drop { at }))
+        }
+        _ => fail refused("Expected a strip to remove.")
+    }
+    detach(s, mut out, .Some(id.clone()), devices)
+    out
+}

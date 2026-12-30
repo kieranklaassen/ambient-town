@@ -1,0 +1,76 @@
+namespace town.plughost
+
+extern service Changes {
+    @c_symbol("town_plug_queue") fn queue() -> std.ffi.CFn<fn(u64, i32) -> u64>
+    @c_symbol("town_plug_new_queue") fn new_queue() -> std.ffi.CFn<fn(u64, u64, u64) -> u64>
+    @c_symbol("town_plug_param") fn param() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("town_plug_points") fn points() -> std.ffi.CFn<fn(u64) -> i32>
+    @c_symbol("town_plug_point") fn point() -> std.ffi.CFn<fn(u64, i32, u64, u64) -> i32>
+    @c_symbol("town_plug_append") fn append() -> std.ffi.CFn<fn(u64, i32, f64, u64) -> i32>
+}
+
+// link_take splits at every change, so each changed id has one point at
+// offset zero. The last write at that frame wins. Nothing grows in process.
+fn change_tables(list: u64) needs { Tables, Changes, std.Unsafe } {
+    interface(list)
+    let _ = uid(list + 8, 0xA47796630BB64A56, 0xB44384A8466FEB9D)
+    put(list + 56, Tables.count().raw())
+    put(list + 64, Changes.queue().raw())
+    put(list + 72, Changes.new_queue().raw())
+    for i in 0..(MAX_KNOBS + 1) {
+        let q = list + 96 + i * 96
+        interface(q)
+        let _ = uid(q + 8, 0x01263A18ED074F6F, 0x98C9D3564686F9BA)
+        put(q + 56, Changes.param().raw())
+        put(q + 64, Changes.points().raw())
+        put(q + 72, Changes.point().raw())
+        put(q + 80, Changes.append().raw())
+    }
+}
+
+fn change(list: u64, id: u32, x: f32) needs { std.Unsafe } {
+    let n = word(list + 24)
+    if n > MAX_KNOBS + 1 { return }
+    for i in 0..n {
+        let q = list + 96 + i * 96
+        if uint(q + 24) == id { real(q + 88, x.to_f64()); return }
+    }
+    if n == MAX_KNOBS + 1 { return }
+    let q = list + 96 + n * 96
+    int(q + 24, id)
+    real(q + 88, x.to_f64())
+    put(list + 24, n + 1)
+}
+
+/// Returns the queue for the requested changed parameter.
+@c_fn("town_plug_queue")
+pub fn queue(list: u64, i: i32) -> u64 {
+    provide { std.Unsafe } {
+        if list == 0 || i < 0 || i.to_u64() > MAX_KNOBS || i.to_u64() >= word(list + 24) { return 0 }
+        list + 96 + i.to_u64() * 96
+    }
+}
+
+/// The processor cannot add to its input parameter list.
+@c_fn("town_plug_new_queue")
+pub fn new_queue(_list: u64, _id: u64, _index: u64) -> u64 { 0 }
+
+/// Returns the plug-in's own parameter id.
+@c_fn("town_plug_param")
+pub fn param(q: u64) -> u32 { provide { std.Unsafe } { if q == 0 { 0 } else { uint(q + 24) } } }
+
+/// Each queue holds the value at the first sample of this slice.
+@c_fn("town_plug_points")
+pub fn points(_q: u64) -> i32 { 1 }
+
+/// Writes the sample offset and normalized value to the processor.
+@c_fn("town_plug_point")
+pub fn point(q: u64, i: i32, offset: u64, out: u64) -> i32 {
+    if q == 0 || offset == 0 || out == 0 || i != 0 { return 2 }
+    provide { std.Unsafe } { int(offset, 0); put(out, word(q + 88)) }
+    0
+}
+
+/// Input points are read only.
+@c_fn("town_plug_append")
+pub fn append(_q: u64, _offset: i32, _x: f64, _index: u64) -> i32 { 1 }

@@ -1,0 +1,167 @@
+namespace town.visuals
+
+priv fn words(mut v: ui.View<Msg>, text: str) {
+    let l = town.pro.Look.own()
+    v.label_styled(text,v.style(l.words(l.muted,l.label_size)))
+}
+
+priv fn button(mut v: ui.View<Msg>, key: str, name: str, on: bool, move msg: Msg) {
+    let l = town.pro.Look.own()
+    let style = l.words(if on { l.on_accent } else { l.text },l.label_size)
+    style.bg = .Some(if on { l.accent } else { l.raised })
+    style.radius = l.radius
+    v.button_box(key,name,.Fill,.Fixed { pt: l.row },v.style(style),move msg)
+}
+
+priv fn dial(mut v: ui.View<Msg>, b: Browser, key: str, label: str, value: f32) {
+    let now = if b.turning == key && key != "strength" { b.now } else { value }
+    let percent = std.f32.round(now*100.0).to_u64()
+    town.pro.knob(mut v,key,label,"$percent%",now,town.pro.Look.own()) { event => Msg.Dial(key.clone(),event) }
+}
+
+priv fn choose(mut v: ui.View<Msg>, b: Browser, key: str, choices: [Label], id: str, first: str) {
+    let name = first.clone()
+    for item in choices { if item.id == id { name = item.name.clone() } }
+    button(mut v,"menu-$key","$name ▾",b.menu == key,.Menu(key.clone()))
+    if b.menu != key { return }
+    if key == "group" { button(mut v,"all","All groups",id == "",.Group("")) }
+    else if key != "palette" { button(mut v,"nothing","Nothing",id == "",.Change(key.clone(),"")) }
+    for item in choices {
+        let msg: Msg = if key == "group" { .Group(item.id.clone()) } else { .Change(key.clone(),item.id.clone()) }
+        button(mut v,"option-${item.id}",item.name,id == item.id,move msg)
+    }
+}
+
+priv fn variations(mut v: ui.View<Msg>, style: Style, picked: u64) {
+    if style.variations.len() != 2 { return }
+    v.row("variations",ui.Box { gap: 3.0 }) { mut v =>
+        for i in 0..2 { button(mut v,"v$i",style.variations[i],picked == i,.Variation(i)) }
+    }
+}
+
+priv fn styles(mut v: ui.View<Msg>, b: Browser, count: u64) {
+    let l = town.pro.Look.own()
+    let field = l.words(l.text,l.text_size)
+    field.bg = .Some(l.sunken)
+    v.field("search","Search visuals",b.search,ui.FieldSpec { style: v.style(field), h: .Fixed { pt: l.row } }) { move query => Msg.Search(move query) }
+    choose(mut v,b,"group",b.book.groups,b.group,"All groups")
+    let query = b.search.lower().split(" ")
+    let found = false
+    for group in b.book.groups {
+        if b.group != "" && group.id != b.group { continue }
+        let heading = false
+        for style in b.book.styles {
+            if style.group != group.id { continue }
+            if b.search != "" && !matches(style,query) { continue }
+            if !heading { words(mut v,group.name); heading = true; found = true }
+            let picked = b.style == style.id
+            let name = if draws(style.id) { style.name.clone() } else { "${style.name} · Not drawn yet" }
+            button(mut v,style.id,name,picked,.Style(style.id.clone()))
+            if picked {
+                words(mut v,style.what)
+                if style.follows != "" { words(mut v,style.follows) }
+                variations(mut v,style,b.variation)
+                if !draws(style.id) { words(mut v,"The Mac app cannot draw this yet.") }
+                else if count == 24 { words(mut v,"A piece holds 24 visuals.") }
+                else { button(mut v,"add","Add",true,.Add) }
+            }
+        }
+    }
+    if !found { words(mut v,"No visuals found.") }
+}
+
+priv fn piece(mut v: ui.View<Msg>, b: Browser, desk: town.desk.Town, set: std.json.Value, list: std.json.Value) {
+    words(mut v,"Palette")
+    choose(mut v,b,"palette",b.book.palettes,town.paint.text(set,"palette"),"Soft")
+    dial(mut v,b,"grain","Grain",town.paint.number(set,"grain",0.5).to_f32())
+    if list.len() == 0 { words(mut v,"No visuals in this piece."); button(mut v,"browse","Styles",false,.Tab("Styles")); return }
+    let picked = if b.picked < list.len() { b.picked } else { 0 }
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { continue }
+        let kind = town.paint.text(item,"kind")
+        let name = kind.clone()
+        for style in b.book.styles { if style.id == kind { name = style.name.clone(); break } }
+        let stroke = town.paint.text(item,"stroke")
+        let beat = town.paint.number(item,"beat",0.0)
+        let beats = town.paint.number(item,"beats",0.0)
+        let where = if stroke != "" { "Stroke $stroke" } else if beats > 0.0 { "Beat $beat, $beats beats" } else { "Whole piece" }
+        button(mut v,"layer-$i","${i+1}  $name · $where",picked == i,.Pick(i))
+    }
+    let .Some(item) = list.at_view(picked) else { return }
+    let kind = town.paint.text(item,"kind")
+    if !draws(kind) { words(mut v,"The Mac app cannot draw this yet.") }
+    v.row("where",ui.Box { gap: 3.0 }) { mut v =>
+        if town.paint.text(item,"stroke") != "" { button(mut v,"unlink","Unlink",false,.Place("Unlink")) }
+        else if selected(desk) != "" { button(mut v,"link","Link",false,.Place("Link")) }
+        button(mut v,"whole","Whole piece",false,.Place("Whole"))
+        button(mut v,"stretch","Stretch",false,.Place("Stretch"))
+        button(mut v,"remove","Remove",false,.Remove)
+    }
+    if selected(desk) == "" && town.paint.text(item,"stroke") == "" { words(mut v,"Select one stroke to link it.") }
+    if town.paint.number(item,"beats",0.0) > 0.0 {
+        v.row("length",ui.Box { gap: 3.0 }) { mut v =>
+            button(mut v,"shorter","− 1 beat",false,.Place("Shorter"))
+            button(mut v,"longer","+ 1 beat",false,.Place("Longer"))
+        }
+    } else { words(mut v,"Stretch starts at the playhead and lasts 16 beats.") }
+    for style in b.book.styles {
+        if style.id == kind { variations(mut v,style,town.paint.number(item,"variation",0.0).to_u64()); break }
+    }
+    words(mut v,"Knobs                 Moved by")
+    for spec in knobs(b.book,kind) {
+        let (value,source) = settings(item,spec)
+        v.row(spec.id,ui.Box { gap: 6.0 }) { mut v =>
+            dial(mut v,b,spec.id,spec.name,value.to_f32())
+            v.col("by",ui.Box { gap: 2.0 }) { mut v => choose(mut v,b,spec.id,b.book.sources,source,"Nothing") }
+        }
+    }
+}
+
+priv fn effect(mut v: ui.View<Msg>, desk: town.desk.Town, pedals: std.json.Value, channel: str, device: town.score.Device) {
+    let name = device.device_id.clone()
+    if desk.catalog.find(device.device_id) is .Some(about) { name = about.name.clone() }
+    for i in 0..pedals.len() {
+        if pedals.at_view(i) is .Some(p) {
+            if town.paint.text(p,"device") == device.id { name.push(" · on the picture"); break }
+        }
+    }
+    words(mut v,"$name · $channel")
+}
+
+priv fn effects(mut v: ui.View<Msg>, desk: town.desk.Town, pedals: std.json.Value) {
+    let score: view town.score.Score = desk.piece.session.score
+    let before = v.node_count()
+    for track in score.tracks {
+        match track {
+            .Audio { name, strip, .. } | .Live { name, strip, .. } | .Instrument { name, strip, .. } => {
+                for d in strip.inserts { effect(mut v,desk,pedals,name,d) }
+            }
+        }
+    }
+    for g in score.groups { for d in g.strip.inserts { effect(mut v,desk,pedals,g.name,d) } }
+    for r in score.returns {
+        effect(mut v,desk,pedals,r.name,r.device)
+        for d in r.strip.inserts { effect(mut v,desk,pedals,r.name,d) }
+    }
+    for d in score.master.inserts { effect(mut v,desk,pedals,"Master",d) }
+    if before == v.node_count() { words(mut v,"No effects in this piece.") }
+}
+
+pub fn side(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let b: view Browser = s.browser
+    let l = town.pro.Look.own()
+    let set = visuals(desk)
+    let list = town.paint.member(set,"list")
+    v.col("visuals",ui.Box { w: .Fixed { pt: 284.0 }, h: .Fill, gap: l.gap, pad: ui.Insets.all(l.space), style: v.style(ui.Style { bg: .Some(l.panel) }) }) { mut v =>
+        dial(mut v,b,"strength","Strength",s.strength)
+        v.row("tabs",ui.Box { gap: 3.0 }) { mut v =>
+            for tab in ["In piece","Styles","Pedals"] { button(mut v,tab,tab,b.tab == tab,.Tab(tab.clone())) }
+        }
+        if b.why != "" { words(mut v,b.why) }
+        v.scroll(b.tab,ui.Box { h: .Fill, gap: l.gap }) { mut v =>
+            if b.tab == "Styles" { styles(mut v,b,list.len()) }
+            else if b.tab == "Pedals" { effects(mut v,desk,town.paint.member(set,"pedals")) }
+            else { piece(mut v,b,desk,set,list) }
+        }
+    }
+}

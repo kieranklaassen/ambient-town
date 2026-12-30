@@ -1,0 +1,145 @@
+namespace town.piece
+
+/// Some parts of a piece belong to its host. Read only the members touched by an edit.
+priv fn object(x: std.json.Value) -> Map<str, std.json.Value> fails { Refused } {
+    let .Object { keys, values } = x else { fail refused("Expected a JSON object.") }
+    let m: Map<str, std.json.Value> = Map.new()
+    for i in 0..keys.len() { m.insert(keys.get(i).clone(), values.get(i).clone()) }
+    m
+}
+
+priv fn value(move m: Map<str, std.json.Value>) -> std.json.Value {
+    let keys = std.buf.new<str>()
+    let values = std.buf.new<std.json.Value>()
+    for pair in move m.into_entries() {
+        let (k, v) = move pair
+        keys.push(move k)
+        values.push(move v)
+    }
+    .Object { keys, values }
+}
+
+priv fn json<T: std.Json>(x: T) -> std.json.Value fails { Refused } {
+    std.json.Value.parse(std.json.encode(x)) catch { _ => fail refused("This value cannot be written as JSON.") }
+}
+
+priv fn read<T: std.Json>(x: std.json.Value) -> T fails { Refused } {
+    std.json.decode<T>(x.encode()) catch { e => fail refused("Expected ${e.expected}.") }
+}
+
+priv fn text(x: std.json.Value, k: str) -> str {
+    if x.get_view(k) is .Some(v) { return v.as_str() ?? "" }
+    ""
+}
+
+priv fn number(x: std.json.Value, k: str) -> f64 fails { Refused } {
+    if x.get_view(k) is .Some(v) && v.as_f64() is .Some(n) { return n }
+    fail refused("$k needs a finite number.")
+}
+
+priv fn finite(n: f64) fails { Refused } {
+    if !n.is_finite() { fail refused("A number is not finite.") }
+}
+
+priv fn numbers(x: std.json.Value) fails { Refused } {
+    match x {
+        .Number { .. } => if x.as_f64().is_none() { fail refused("A number is not finite.") }
+        .Object { values, .. } => { for i in 0..values.len() { numbers(values.get(i))? } }
+        .List { items } => { for i in 0..items.len() { numbers(items.get(i))? } }
+        _ => {}
+    }
+}
+
+priv fn canonical(x: std.json.Value, check: bool) -> std.json.Value fails { Refused } {
+    match x {
+        .Object { .. } => {
+            let m = object(x)?
+            let keys = m.keys()
+            keys.sort()
+            let sorted: Map<str, std.json.Value> = Map.new()
+            for k in keys {
+                if check && k == "__proto__" { fail refused("Meta cannot keep a key named __proto__.") }
+                if m.get_view(k) is .Some(v) { sorted.insert(k.clone(), canonical(v, check)?) }
+            }
+            value(move sorted)
+        }
+        .List { items } => {
+            let out = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { out.push(canonical(items.get(i), check)?) }
+            .List { items: move out }
+        }
+        _ => x.clone()
+    }
+}
+
+priv fn meta(x: Option<std.json.Value>, check: bool) -> Option<std.json.Value> fails { Refused } {
+    let .Some(v) = x else { return .None }
+    if !v.is_object() { fail refused("Meta must be a JSON object.") }
+    if v.len() == 0 { return .None }
+    .Some(canonical(v, check)?)
+}
+
+priv fn patch_meta(s: town.score.Score, patch: std.json.Value) -> Change fails { Refused } {
+    let m: Map<str, std.json.Value> = if s.meta is .Some(x) { object(x)? } else { Map.new() }
+    let changes = object(patch)?
+    for pair in move changes.into_entries() {
+        let (k, v) = move pair
+        if v.is_null() { let _ = m.shift_remove(k) } else { m.insert(move k, move v) }
+    }
+    .Meta(meta(.Some(value(move m)), true)?)
+}
+
+priv fn index(found: Option<u64>, id: str) -> u64 fails { Refused } {
+    let .Some(i) = found else { fail refused("There is no $id here.") }
+    i
+}
+
+priv fn track_id(t: town.score.Track) -> str {
+    match t { .Audio { id, .. } | .Live { id, .. } | .Instrument { id, .. } => id.clone() }
+}
+
+priv fn track_index(s: town.score.Score, id: str) -> u64 fails { Refused } {
+    index(s.tracks.find_index({ t => track_id(t) == id }), id)?
+}
+
+priv fn dynamic(list: Vec<std.json.Value>, id: str) -> u64 fails { Refused } {
+    index(list.find_index({ x => text(x, "id") == id }), id)?
+}
+
+priv fn compare(a: f64, b: f64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+/// English collation for ASCII. Beyond it compare the bytes, not a guessed alphabet.
+priv fn weight(c: u8) -> u64 {
+    if c >= 65 && c <= 90 { return c.to_u64() + 32 }
+    if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c >= 128 { return c.to_u64() }
+    if c >= 9 && c <= 13 { return c.to_u64() - 8 }
+    let marks = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$"
+    for i in 0..marks.len() { if marks.byte(i) == c { return i + 6 } }
+    0
+}
+
+priv fn clip_order(a: town.score.Clip, b: town.score.Clip) -> std.Ordering {
+    if a.start_sec != b.start_sec { return compare(a.start_sec, b.start_sec) }
+    let tie: std.Ordering = .Equal
+    let i = 0u64
+    let j = 0u64
+    while i < a.id.len() || j < b.id.len() {
+        if i < a.id.len() && weight(a.id.byte(i)) == 0 { i += 1; continue }
+        if j < b.id.len() && weight(b.id.byte(j)) == 0 { j += 1; continue }
+        if i == a.id.len() { return .Less }
+        if j == b.id.len() { return .Greater }
+        let x = a.id.byte(i)
+        let y = b.id.byte(j)
+        i += 1
+        j += 1
+        if x == y { continue }
+        let order = weight(x).cmp(weight(y))
+        if order != .Equal { return order }
+        if tie == .Equal { tie = y.cmp(x) }
+    }
+    tie
+}
+
+priv fn sort_clips(mut clips: Vec<town.score.Clip>) { clips.sort_by { a, b => clip_order(a, b) } }

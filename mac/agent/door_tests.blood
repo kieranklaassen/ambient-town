@@ -1,0 +1,176 @@
+namespace town.agent
+
+priv fn ready(raw: i32, events: i16) needs { std.os.Libc, std.r#test.Asserts } fails { std.os.Errno } {
+    let poll = std.os.poll_batch(raw, events)
+    assert std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), 1000)? > 0
+}
+
+priv fn accept_peer(listener: std.os.Fd) -> i32 needs { std.os.Libc, std.r#test.Asserts } fails { std.os.Errno } {
+    ready(listener.borrow().raw_fd(), std.os.POLLIN)?
+    std.os.into_raw(std.os.accept_nonblocking(listener)?)
+}
+
+/// Readiness promises some bytes, not a whole request or reply.
+priv fn read_request(mut c: Client, mut d: Door, now: u64) needs { std.os.Libc, std.sys.Fs, std.sys.Random, std.r#test.Asserts } fails { std.os.Errno } {
+    while c.waiting == 0 && c.wire.output.is_empty() {
+        ready(c.wire.raw, std.os.POLLIN)?
+        assert c.step(mut d, now)
+    }
+}
+
+priv fn read_to(peer: std.os.Fd, ending: str) -> str needs { std.os.Libc, std.r#test.Asserts } fails { std.os.Errno, std.Malformed } {
+    let buf: [u8; 1024] = [0; 1024]
+    let bytes = std.bytes.Bytes.new()
+    while !bytes.to_str()?.ends_with(ending) {
+        ready(peer.borrow().raw_fd(), std.os.POLLIN)?
+        let n = std.os.recv(peer, mut buf)?
+        assert n > 0
+        bytes.push_bytes(buf[0..n])
+    }
+    bytes.into_str()?
+}
+
+test "a long answer starts once and a departing client stops waiting" {
+    provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
+        let listener = std.os.tcp_listen(0x7f000001, 0, 32)?
+        defer { let _ = try std.os.close(move listener) }
+        let port = std.os.port_of(listener)?
+        let d = Door { port, token: secret(), tools: json(TOOLS), sessions: Map.new(), dir: "", window: Wire {} }
+        let clients: Vec<Client> = []
+        let peers: Vec<i32> = []
+        for i in 0..20u64 {
+            peers.push(std.os.into_raw(std.os.tcp_connect(0x7f000001, port, .None)?))
+            admit(mut clients, accept_peer(listener)?, i)
+        }
+        assert clients.len() == 8
+        let peer = std.os.tcp_connect(0x7f000001, port, .None)?
+        defer { let _ = try std.os.close(move peer) }
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_plugins"}}"#
+        std.os.send_all(peer, "POST /mcp HTTP/1.1\r\nHost: localhost:$port\r\nAuthorization: Bearer ${d.token}\r\nContent-Length: ${body.len()}\r\n\r\n$body")?
+        admit(mut clients, accept_peer(listener)?, 100)
+        let c = clients.pop() ?? Client { wire: Wire {}, deadline: 0 }
+        defer close(c.wire.raw)
+        read_request(mut c, mut d, 101)?
+        assert c.waiting == 1 && c.deadline == 900_000_000_101
+        for raw in peers { close(raw) }
+        for client in clients { close(client.wire.raw) }
+        assert c.step(mut d, 15_000_000_101)
+        assert c.step(mut d, 31_000_000_000) && c.waiting == 1
+        let head = read_to(peer, "\r\n\r\n  ")?
+        assert head.starts_with("HTTP/1.1 200") && !head.contains("Content-Length")
+        c.waiting = 0
+        c.batch.reply(outcome("Finished.", false))
+        c.advance(mut d, 32_000_000_000)
+        ready(c.wire.raw, std.os.POLLOUT)?
+        assert !c.step(mut d, 32_000_000_001)
+        assert read_to(peer, c.batch.body())?.contains("Finished.")
+        let gone = std.os.into_raw(std.os.tcp_connect(0x7f000001, port, .None)?)
+        let other = Client { wire: Wire { raw: accept_peer(listener)? }, waiting: 2, deadline: 900_000_000_000 }
+        defer close(other.wire.raw)
+        close(gone)
+        ready(other.wire.raw, std.os.POLLIN)?
+        assert !other.step(mut d, 1)
+    } }
+}
+
+test "the guide, notes and searches answer without a window" {
+    provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
+        let d = Door { port: 0, token: secret(), tools: json(TOOLS), sessions: Map.new(), dir: "", window: Wire {} }
+        for (name, args, expected) in [
+            ("get_guide", "{}", "Ambient Town is a workstation"),
+            ("get_notes", "{}", "beats-in-a-piece"),
+            ("get_notes", r#"{"topic":"beats-and-breath"}"#, "body"),
+            ("find_tools", "{}", "253"),
+            ("find_tools", r#"{"names":["new_session"]}"#, "cannotBeUndone"),
+            ("find_tools", r#"{"query":"sleep"}"#, "get_notes"),
+            ("find_tools", r#"{"query":"export an mp3","limit":1}"#, "export_audio"),
+            ("find_tools", r#"{"query":"zoom the timeline"}"#, "set_timeline_view")
+        ] {
+            let body = json("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":${quote(name)},\"arguments\":$args}}")
+            let c = Client { wire: Wire {}, deadline: 10, batch: Batch.read(move body) }
+            c.advance(mut d, 0)
+            assert c.waiting == 0 && c.batch.body().contains(expected)
+        }
+        assert d.window.output.is_empty()
+        let init = json(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"Test","version":"2"}}}"#)
+        let client = Client { wire: Wire {}, deadline: 10, batch: Batch.read(move init) }
+        client.advance(mut d, 0)
+        assert field(json(d.setting(.Null)?), "agents") == json(r#"[{"name":"Test","version":"2"}]"#)
+        assert identity(d.token, d.token) == "null"
+        assert command(r#"/A $B/`x`/town-stdio"#) == r#""/A \$B/\`x\`/town-stdio""#
+        assert command("/a/town-stdio") == "/a/town-stdio"
+    } }
+}
+
+test "the catalog is complete and a refusal names the wrong field" {
+    let tools = std.json.Value.parse(TOOLS)?
+    assert tools.len() == 253
+    assert validate(tools, "seek", json("{}")).contains("positionSec")
+    assert validate(tools, "set_instrument_params", json(r#"{"params":{"cutoff":"flat"}}"#)).contains("params.cutoff")
+    assert validate(tools, "set_tempo", json(r#"{"bpm":241}"#)).contains("bpm")
+    assert validate(tools, "set_loop", json(r#"{"enabled":"yes"}"#)).contains("enabled")
+    assert validate(tools, "set_transport", json(r#"{"state":"go"}"#)).contains("state")
+    assert validate(tools, "get_state", json(r#"{"extra":1}"#)).contains("extra")
+    assert validate(tools, "add_strokes", json(r#"{"strokes":[{"soundId":1,"startSec":0,"rows":1.5}]}"#)).contains("strokes[0].rows")
+    assert validate(tools, "add_strokes", json(r#"{"strokes":[{"soundId":1,"startSec":0}]}"#)) == ""
+    let batch = Batch.read(json(r#"[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"unknown"}]"#))
+    assert batch.next(tools, false) is .None
+    let answers = std.json.Value.parse(batch.body())?
+    assert answers.len() == 2
+    assert answers.at(1)?.get("error")?.get("code")?.as_i64() == .Some(-32601)
+}
+
+test "only the owner can read the key, including after an older file was too open" {
+    provide { std.Unsafe } { provide { System, std.mem.Arena, std.sys.SystemFs, std.sys.Random.Live } {
+        let dir = "../.amp/in/orb-backup/door-${secret()}"
+        assert private_folder(dir)
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        let key = secret()
+        assert valid_key(key)
+        assert keep(dir, 47447, key, true)
+        let file = "$dir/bridge.json"
+        assert std.sys.Fs.stat(file)?.mode & 511 == 384
+        assert System.mode(std.ffi.CStr.from_str(file)?, 420) == 0
+        assert System.mode(std.ffi.CStr.from_str(dir)?, 493) == 0
+        assert private_folder(dir)
+        assert std.sys.Fs.stat(dir)?.mode & 511 == 448
+        assert std.sys.Fs.stat(file)?.mode & 511 == 384
+        assert text(kept(dir), "token") == key
+        assert field(kept(dir), "tools").len() == 253
+    } }
+}
+
+test "a real socket refuses strangers before asking the window or reading the body" {
+    provide { std.Unsafe } { provide { std.os.Libc, std.sys.SystemFs, std.sys.Random.Live } {
+        let listener = std.os.tcp_listen(0x7f000001, 0, 16)?
+        defer { let _ = try std.os.close(move listener) }
+        let port = std.os.port_of(listener)?
+        let key = secret()
+        let d = Door { port, token: key.clone(), tools: std.json.Value.parse(TOOLS)?, sessions: Map.new(), dir: "", window: Wire {} }
+        let good = "Authorization: Bearer $key\r\n"
+        let host = "Host: 127.0.0.1:$port\r\n"
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_state"}}"#
+        let cases: Vec<(str, u16)> = [
+            (host.clone(), 401), ("${host}Authorization: Bearer wrong\r\n", 401),
+            ("${host}Authorization: Bearer ${key[0..63]}\r\n", 401), ("${host}Authorization: Bearer \r\n", 401),
+            ("${host}${good}Origin: null\r\n", 403), ("${host}${good}Origin:\r\n", 403),
+            ("${host}${good}Sec-Fetch-Site: cross-site\r\n", 403), ("Host: localhost:1\r\n$good", 403),
+            ("Host: not-local:$port\r\n$good", 403), ("${host}${good}", 200)
+        ]
+        for (headers, expected) in cases {
+            let peer = std.os.tcp_connect(0x7f000001, port, .None)?
+            defer { let _ = try std.os.close(move peer) }
+            let client = Client { wire: Wire { raw: accept_peer(listener)? }, deadline: 100 }
+            defer close(client.wire.raw)
+            let data = if expected == 200 { body.clone() } else { "" }
+            std.os.send_all(peer, "POST /mcp HTTP/1.1\r\n${headers}Content-Length: ${body.len()}\r\n\r\n$data")?
+            read_request(mut client, mut d, 0)?
+            if expected == 200 { assert d.next == 2 && client.waiting == 1; continue }
+            assert d.next == 1 && d.window.output.is_empty()
+            ready(client.wire.raw, std.os.POLLOUT)?
+            assert !client.step(mut d, 1)
+            let reply = read_to(peer, "\r\n\r\n")?
+            assert reply.starts_with("HTTP/1.1 $expected ") && !reply.contains(key) && !reply.contains("get_state")
+        }
+    } }
+}

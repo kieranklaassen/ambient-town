@@ -1,0 +1,80 @@
+/// A command for an agent that takes a program rather than an address.
+namespace town.agent
+
+fn close(raw: i32) needs { std.os.Libc } { let _ = try std.os.close(std.os.from_raw(raw)) }
+
+fn valid_key(key: str) -> bool {
+    if key.len() != 64 { return false }
+    for i in 0..64 { if std.enc.hex_nibble(key.byte(i)) is .None { return false } }
+    true
+}
+
+fn exchange(state: std.json.Value, line: str, mut session: str) -> Option<str> needs { std.os.Libc } {
+    let port = field(state, "port").as_u64() ?? 0
+    let token = text(state, "token")
+    if port == 0 || port > 65535 || !valid_key(token) || field(state, "on").as_bool() == .Some(false) { return .None }
+    let socket = std.os.tcp_connect(0x7f000001, port.to_u16(), .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { _ => return .None }
+    defer { let _ = try std.os.close(move socket) }
+    let method = if line.is_empty() { "DELETE" } else { "POST" }
+    let header = if session.is_empty() { "" } else { "Mcp-Session-Id: $session\r\n" }
+    let request = "$method /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $token\r\n${header}Connection: close\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: ${line.len()}\r\n\r\n$line"
+    std.os.send_all(socket, request) catch { _ => return .Some("") }
+    let buf = std.bytes.Bytes.new()
+    let chunk: [u8; 8192] = [0; 8192]
+    while buf.len() < 16_777_216 {
+        let poll = std.os.poll_batch(socket.borrow().raw_fd(), std.os.POLLIN)
+        // Each space from the door starts the wait again. A batch can take several renders.
+        if (std.os.Libc.poll(mut poll, std.ffi.CNfds.from_u64(1), if line.is_empty() { 1000 } else { 915000 }) ?? 0) <= 0 { return .Some("") }
+        let n = std.os.recv(socket, mut chunk) ?? 0
+        if n == 0 { break }
+        buf.push_bytes(chunk[0..n])
+    }
+    let reply = buf.into_str() ?? ""
+    let split = std.text.find(reply, "\r\n\r\n") catch { _ => return .Some("") }
+    let head = reply[0..split].clone()
+    for row in std.text.split(head, "\r\n") {
+        if std.text.ascii_lower_str(row).starts_with("mcp-session-id:") { session = std.text.trim(row[15..row.len()]).clone() }
+    }
+    if reply.starts_with("HTTP/1.1 202 ") { return .Some("accepted") }
+    let result = std.json.Value.parse(reply[split + 4..reply.len()]) catch { _ => return .Some("") }
+    .Some(result.encode())
+}
+
+fn command_line(line: str, mut session: str) -> str needs { std.os.Libc, std.sys.Env, std.sys.Fs } {
+    if std.text.trim_view(line).is_empty() { return "" }
+    let body = std.json.Value.parse(line) catch { _ => return rpc_error("null", -32700, "Parse error") }
+    let state = kept(directory())
+    let batch = Batch.read(move body)
+    if exchange(state, line, mut session) is .Some(reply) {
+        if reply == "accepted" { return "" }
+        if !reply.is_empty() { return reply }
+        for m in batch.messages {
+            if m.get_view("id") is .Some(id) { batch.replies.push(rpc_error(id.encode(), -32603, "The bridge did not answer. The outcome is unknown.")) }
+        }
+    } else {
+        let tools = field(state, "tools")
+        let _ = batch.next(if tools.is_array() { tools.clone() } else { std.json.Value.parse("[]") ?? .Null }, true)
+    }
+    batch.body()
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    provide { std.Unsafe } { provide { std.os.Libc } {
+        let session: str = ""
+        let line = std.bytes.Bytes.new()
+        loop {
+            let chunk = std.bytes.Bytes.new()
+            let n = std.sys.Stdio.read_in(mut chunk) ?? 0
+            for i in 0..=n {
+                if i == n && n != 0 { break }
+                if i < n && chunk.view_of()[i] != 10 { line.push_byte(chunk.view_of()[i]); continue }
+                let reply = command_line(line.to_str() ?? "?", mut session)
+                line.clear()
+                if !reply.is_empty() { std.sys.Stdio.write_out("$reply\n") catch { _ => return 1 } }
+            }
+            if n == 0 { break }
+        }
+        if !session.is_empty() { let _ = exchange(kept(directory()), "", mut session) }
+        0
+    } }
+}
