@@ -9,6 +9,10 @@ priv struct KeysWindow {
 
 priv fn show_keys(app: KeysWindow, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        if app.desk.focus && app.desk.focus_bar == .Perform {
+            draw_perform_strip(app.state,app.desk,[.None,.Some(town.score.Source { id: "42" })],mut v)
+            return
+        }
         draw(app.state, app.desk, mut v)
         menus(app.state, app.desk, mut v)
     }
@@ -40,6 +44,27 @@ priv fn press_control(mut window: ui.Scene<Msg>, mut app: KeysWindow, id: ui.Id,
     window.input_with(mut app, .Down { x, y }, show_keys, record_key)
     window.input_with(mut app, .Up { x, y }, show_keys, record_key)
     assert app.hit == .Some(expected.clone())
+}
+
+test "Perform in Focus keeps Hand gaps and plays the queued scene pad as Cancel even in Edit" {
+    let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT,.None)? }
+    app.desk.focus = true; app.desk.focus_bar = .Perform
+    let set = LiveSet { scenes: [Stage { id: "a", name: "A" }] }
+    app.desk.piece.session.score.meta = .Some(one_arg("perform",maker_json(set)))
+    app.state.deck.sync(app.desk,0.0)
+    app.state.deck.editing = true; app.state.deck.rig.queued = .Some("a")
+    let shell = ui.FakeShell {}
+    for width in [800.0f32,1280.0] {
+        let w = ui.Scene.open<Msg>(1024,width,80.0)
+        w.prefer(.Instant)
+        let _ = w.step_with(app,mut shell,ui.OutlineText {},show_keys)
+        let pads = ui.key("window").child("stage").child("pads")
+        let leave = bounds(w,pads.child("leave"))
+        assert leave.x+leave.w <= width && leave.y+leave.h <= 80.0
+        press_control(mut w,mut app,pads.child("cue-1"),.Perform(.Cue("42")))
+        press_control(mut w,mut app,pads.child("scenes").child("scene-a"),call_deck("go_to_scene",one_arg("cancel",maker_json(true))))
+        if width < 1000.0 { press_control(mut w,mut app,pads.child("turn"),.Perform(.NextDial)) }
+    }
 }
 
 test "Perform draws the live and edit controls; a pad picks instead of launching in Edit" {

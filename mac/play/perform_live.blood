@@ -4,6 +4,8 @@ struct Deck {
     rig: Rig = Rig {}, document: Option<u64> = .None, editing: bool = false, picked: str = ""
     name: ui.TextField = ui.TextField {}, grip: town.pro.Grip = town.pro.Grip.new()
     pad: bool = false
+    sliding: str = "", dial: u64 = 0, page: Option<u64> = .None
+    hits: Map<str,f64> = Map.new()
     preview: str = "", amount: f32 = 0.0
 }
 
@@ -65,6 +67,8 @@ fn Deck.sync(mut d: Deck, desk: town.desk.Town, now: f64) {
     }
     d.install(live_set(score))
     if d.rig.ticking() { d.rig.flush() }
+    for id in d.hits.keys() { if (d.hits.get_cloned(id.clone()) ?? 0.0) <= now { let _ = d.hits.shift_remove(id.clone()) } }
+    if !desk.focus || desk.focus_bar != .Perform { d.sliding = "" }
 }
 
 fn Rig.publish(mut r: Rig, desk: town.desk.Town, mut out: town.desk.Asks) {
@@ -125,6 +129,12 @@ fn play_deck(mut d: Deck, desk: town.desk.Town, tool: str, args: std.json.Value,
                 if has(args, "morphBars") && morph is .None { fail .Invalid("Give a number of bars from 0 to 64.") }
                 d.rig.launch(id, grid, morph, mut out)
             }
+        }
+        "toggle_sound" => {
+            let _ = fields(args, ["soundId"])?
+            let track = named_track(d.rig, args)?
+            let target = if d.rig.heading(track) > 0.001 { 0.0 } else { 1.0 }
+            d.rig.ride(track, target, grid)
         }
         "set_sound_in" => {
             let _ = fields(args, ["soundId", "keys", "in", "level", "now"])?

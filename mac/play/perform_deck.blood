@@ -1,12 +1,17 @@
 namespace town.play
 
-fn draw_deck(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
-    let l = town.pro.Look.of(desk.scheme)
+fn visible_deck(s: State, desk: town.desk.Town) -> Deck {
     let d = s.deck.clone()
     // Undo and a new field can be drawn before play receives another message.
     if d.document != .Some(desk.piece.number) { d = Deck {} }
     d.install(live_set(desk.piece.session.score))
     d.rig.tracks = painted(desk.piece.session.score)
+    d
+}
+
+fn draw_deck(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.of(desk.scheme)
+    let d = visible_deck(s,desk)
     let menu = s.keys.menu
     let narrow = v.width() < 950.0 + (if desk.browser { 300.0 } else { 0.0 })
     let block = ui.Box { h: .Fill, gap: 6.0, style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(8.0) }) }

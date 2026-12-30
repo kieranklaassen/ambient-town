@@ -46,6 +46,17 @@ test "Perform follows every line, ride and Energy level of today's rig" {
     }
 }
 
+test "Two field presses before the line toggle the destination, not the current mix" {
+    let desk = make_town(BUILT_IN_INSTRUMENT,.None)?
+    let d = Deck { rig: Rig { playing: true, pos: 0.1, tracks: ["brush-17"], set: LiveSet { quantize: maker_json("beat") } } }
+    let out = town.desk.Asks.new(.Play,1)
+    for target in [0.0f64,1.0] {
+        let _ = play_deck(mut d,desk,"toggle_sound",one_arg("soundId",maker_json(17u64)),mut out)?
+        assert d.rig.waiting.get_cloned("brush-17") == .Some(target)
+    }
+    assert out.all.is_empty()
+}
+
 test "Bell can play an unpainted library sample by saved cue id, not by an unknown soundId" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
         let desk = make_town(BUILT_IN_INSTRUMENT, .None)?
