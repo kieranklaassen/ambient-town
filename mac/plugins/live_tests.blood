@@ -21,6 +21,12 @@ priv fn choice() -> Knob {
     Knob { id: "42", index: 7, name: "Size", label: "", initial: 0.5, value: 0.0, text: "Small", steps: 3, choices: ["Small", "Medium", "Large"], automatable: true, bypass: false }
 }
 
+test "normalized knobs do not claim the editor's physical units" {
+    let gain = Knob { id: "1", index: 1, name: "Gain", label: "dB", initial: 0.525, value: 0.525, text: "1.0", steps: 0, choices: [], automatable: true, bypass: false }
+    let a = about("native:Verb", example(), [gain])
+    assert a.knobs[0].unit.is_empty() && a.knobs[0].start == 0.525 && a.knobs[0].most == 1.0
+}
+
 test "the editor answers with the class id and edits the instance in piece units" {
     let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
     provide { std.sys.MemFs, std.sys.Env.Test } {
@@ -108,6 +114,41 @@ test "a late save cannot answer another save and a crashed helper does not print
         on(mut s, desk, .Poll, mut out, mut cmds, b)
         assert out.all[0].ask is .Say { text: "Room: The plug-in stopped. Its effect is bypassed.", .. }
         assert ready(mut s, desk, b, mut out) is .Some((r, _, why)) && r.id == 6 && why.is_empty()
+    }
+}
+
+test "channel edits wait for every Keep and refuse stale settings" {
+    let session = provide { std.sys.Host } { town.score.Session.read(std.sys.Fs.read("../standalone/public/town.ambient")?)? }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let desk = piece(move session)
+        desk.piece.session.score.master.inserts.push(instance("other", "Verb"))
+        let b = Bench.new("", "")
+        defer release(move b)
+        let s = State { found: [example()] }
+        let out = town.desk.Asks.new(.Plugins, 100)
+        let cmds = ui.Cmds.new<Msg>()
+        let capture = town.desk.Errand { id: 8, tool: "capture_states", with: .Null }
+        on(mut s, desk, .Do(capture.clone()), mut out, mut cmds, b)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        out.all.clear()
+        for l in s.live { assert notify(b, l.token, .Saved { state: "fresh" }) }
+        on(mut s, desk, .Poll, mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all.len() == 2
+        assert out.all[0].ask is .Keep { .. } && out.all[1].ask is .Keep { .. }
+        let first = out.all[0].id
+        let last = out.all[1].id
+        out.all.clear()
+        for d in mut desk.piece.session.score.master.inserts { d.state = .Some("fresh") }
+        on(mut s, desk, .Answer(town.desk.Answer { id: last, outcome: .Done }), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all.is_empty()
+        on(mut s, desk, .Answer(town.desk.Answer { id: first, outcome: .Done }), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all[0].ask is .Reply { to: 8, outcome: .Done }
+        out.all.clear()
+        capture.id = 9
+        on(mut s, desk, .Do(move capture), mut out, mut cmds, b)
+        on(mut s, desk, .Changed, mut out, mut cmds, b)
+        on(mut s, desk, .Timeout(9), mut out, mut cmds, b)
+        assert ready(mut s, desk, b, mut out) is .None && out.all[0].ask is .Reply { to: 9, outcome: .Refused { .. } }
     }
 }
 

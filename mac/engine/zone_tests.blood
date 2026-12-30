@@ -1,0 +1,116 @@
+namespace town.engine
+
+priv fn zone_map() -> town.zones.Sheet {
+    let band = town.zones.Band { low: 0.0, high: 127.0 }
+    let sheet = town.zones.Sheet { rate: 24000.0, attack: 0.001, release: 0.01, zones: [] }
+    for i in 0..4u64 {
+        let side: f64 = if i < 2 { -1.0 } else { 1.0 }
+        let voice = town.zones.Voice { zone: i, from_sec: 0.01, to_sec: 0.04, loop_from: 0.01, loop_to: 0.03, side }
+        sheet.zones.push(town.zones.Zone { keys: band, velocities: band, root: 69.0, tune: 0.0, track: 1.0, group: 0, position: 0, length: 1, voice })
+    }
+    move sheet
+}
+
+priv fn zone_take(sign: f32) -> town.sound.Frames {
+    let f = town.sound.Frames { rate: 24000.0, left: [], right: [] }
+    for i in 0..960u64 {
+        let x = if i < 240 { 0.0 } else { sign * 0.1 * std.f64.sin(std.f64.TAU * i.to_f64() / 24.0).to_f32() }
+        f.left.push(x); f.right.push(-x)
+    }
+    move f
+}
+
+test "a missing zone-sampler cannot play the embedded test sound and is reported once" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let bad = fixture("zone-sampler", 0); bad.library = "missing"; bad.floats = 1
+        let catalog = town.sound.Catalog { sounds: [], zone_sampler: .Some(bad) }
+        let e = Engine.offline("", catalog)
+        let s = piece(0, false, false); s.tracks = [instrument("synth", "zone-sampler")]
+        s.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"a"}}"#)?)
+        let refused = try { e.zone("a", zone_map(), zone_take(1.0))?; false } catch { Failed.NoSound => true, _ => false }
+        assert refused
+        e.show(s, catalog); assert e.silent(s) == ["zone-sampler"]
+        let p = town.sound.Library.zeroed(BLOCK, 8)
+        e.note_on("synth", town.desk.Note { id: 5, hz: 440.0, force: 1.0 }); live(e.clock, p, p + 4 * BLOCK, BLOCK)
+        for i in 0..BLOCK { assert read(p, i) == 0.0 }
+        town.sound.Library.free(p); e.finish()
+    } }
+}
+
+test "zone layers reserve one release per finger, survive queue wrap and keep bent rates independent" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp } {
+        let q = town.sound.Library.zeroed(1, 16 + EVENTS * std.mem.size_of<Event>())
+        let p = town.sound.Library.zeroed(EVENTS, std.mem.size_of<Layers>())
+        let picker = Picker { sheet: zone_map(), layers: p, held: Map.new(), turns: town.zones.Turns {} }
+        let k = Keys { queue: q, held: Map.new(), picker: .Some(move picker) }
+        let layers = std.ffi.MutPtr.from_raw<Layers>(p)
+        k.post(.Down, 0, 440.0, 0.5, 0.0); k.post(.Down, 2147483648, 880.0, 1.0, 0.0)
+        let a = layers.read(); let b = layers.read_at(1)
+        assert a.first + 4 <= b.first && a.picks.count == 4 && b.picks.count == 4
+        assert std.f64.abs(a.picks.voices[0].level - 0.65) < 1e-9 && b.picks.voices[0].rate == 2.0
+        for _ in 0..EVENTS { k.post(.Bend, 0, 220.0, 1.0, 0.0) }
+        assert word(q, 0) == EVENTS - 2
+        k.post(.Up, 0, 0.0, 0.0, 0.0); k.post(.Up, 2147483648, 0.0, 0.0, 0.0)
+        assert word(q, 0) == EVENTS && layers.read_at(EVENTS - 1).first == b.first
+        for i in 0..4u64 { assert layers.read_at(EVENTS - 3).picks.voices[i].rate == 0.5 }
+        play_keys(q, .None, 0, 0)
+        k.post(.Down, 0, 440.0, 0.5, 0.0); k.post(.Down, 0, 440.0, 0.5, 0.0)
+        assert layers.read_at(1).stop == 4 && layers.read_at(1).prior == layers.read().first && layers.read().first != a.first
+        town.sound.Library.free(p); town.sound.Library.free(q)
+    } }
+}
+
+test "the compiled zone-sampler plays four layers as one finger, bends, releases and replaces a ringing sheet" {
+    provide { std.Unsafe } { provide { town.sound.Library, town.sound.Dsp, std.sys.Host } {
+        let folder = std.sys.Env.var("TOWN_ZONE") ?? ""
+        if folder == "" { return }
+        let catalog = std.json.decode_bytes<town.sound.Catalog>(std.sys.Fs.read("$folder/catalog.json")?)?
+        let e = Engine.offline(folder, catalog)
+        let s = piece(0, false, false); s.tracks = [instrument("synth", "zone-sampler")]
+        let p = town.sound.Library.zeroed(BLOCK, 8); let r = p + BLOCK * 4
+        e.zone("a", zone_map(), zone_take(1.0))?
+        s.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"other"}}"#)?)
+        e.show(s, catalog); assert e.silent(s) == ["zone-sampler"]
+        s.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"a"}}"#)?)
+        e.show(s, catalog); assert e.silent(s).is_empty()
+        e.listen([.Keys]); e.note_on("synth", town.desk.Note { id: 4294967295, hz: 440.0, force: 1.0 })
+        let preview = e.read(12 * BLOCK - 1)
+        assert preview.rate == RATE && preview.left.len() == 12 * BLOCK - 1 && preview.right.len() == preview.left.len()
+        // A 24-frame cycle at 24 kHz repeats in 48 speaker frames, including after a loop.
+        let at = 11 * BLOCK + 92
+        assert preview.left[at] > 0.05 && preview.right[at] < -0.05
+        assert std.f32.abs(preview.left[at] - preview.left[at - 48]) < 0.0001
+        assert std.f32.abs(e.read(1).left[0] - preview.left[12 * BLOCK - 49]) < 0.0001
+        e.show(s, catalog); e.bend("synth", 4294967295, 880.0, 1.0, 0.0)
+        live(e.clock, p, r, BLOCK)
+        assert read(p, 54) > 0.05 && read(r, 54) < -0.05 && read(p, 66) < -0.05
+        e.note_off("synth", 4294967295)
+        for _ in 0..40 { live(e.clock, p, r, BLOCK) }
+        let notes: Vec<town.desk.Pressed> = []
+        for block in e.heard() { for note in block.notes { notes.push(note) } }
+        assert notes.len() == 2 && notes[0].id == 4294967295 && notes[0].down && !notes[1].down
+        assert notes[1].at == BLOCK * 13 && std.f32.abs(read(p, 9)) < 0.0001 && std.f32.abs(read(r, 9)) < 0.0001
+        let note = town.desk.Note { id: 42, hz: 440.0, force: 1.0 }
+        e.note_on("synth", note); live(e.clock, p, r, 96)
+        e.zone("a", zone_map(), zone_take(-1.0))?; e.show(s, catalog); e.show(s, catalog)
+        e.note_on("synth", note); live(e.clock, p, r, 96)
+        assert read(p, 12) > 0.04
+        for _ in 0..6 { live(e.clock, p, r, 96); e.show(s, catalog) }
+        assert read(p, 12) < -0.05 && read(r, 12) > 0.05
+        // A global octave changes a held note. Per-strike overrides apply only to the next one.
+        let device = town.score.Device { id: "synth", device_id: "zone-sampler", params: Map.new() }
+        device.params.insert("tune", 12.0); device.params.insert("velocity", 1.0)
+        device.params.insert("attack", 0.1); device.params.insert("release", 0.2)
+        s.tracks = [town.score.Track.Instrument { id: "synth", name: "Synth", destination: .Master, strip: plain(), device }]
+        e.show(s, catalog); live(e.clock, p, r, 96)
+        assert read(p, 54) < -0.05 && read(p, 66) > 0.05
+        e.note_on("synth", town.desk.Note { id: 7, hz: 220.0, force: 0.25 })
+        let .Some(bank) = e.graph.bank else { assert false; return }
+        let layers = std.ffi.MutPtr.from_raw<Layers>(bank.layers).read_at(1)
+        assert layers.attack == 0.1 && layers.release == 0.2 && layers.picks.voices[0].level == 0.25
+        e.note_off("synth", 42)
+        for _ in 0..64 { live(e.clock, p, r, 96) }
+        assert read(p, 12) < -0.01 && read(r, 12) > 0.01
+        town.sound.Library.free(p); e.finish()
+    } }
+}

@@ -42,18 +42,16 @@ pub enum SeedPart {
     Num(i64)
 }
 
-priv fn seed_hash(seed: f64, parts: Vec<town.play.SeedPart>) -> u32 {
+fn seed_hash(seed: f64, parts: Vec<town.play.SeedPart>) -> u32 {
     let h = murmur_mix(normalise_seed(seed) ^ 0x9e3779b9u32)
     for part in parts {
         let text = match part {
             .Text(s) => "$$${s}"
             .Num(n) => "#${n}"
         }
-        let n = text.len()
-        for i in 0u64..n {
-            h = wmul32(h ^ text.byte(i).to_u32(), 0x01000193u32)
-        }
-        h = murmur_mix(h ^ n.to_u32())
+        let units = std.utf16.utf8_to_utf16(text)
+        for unit in units { h = wmul32(h ^ unit.to_u32(), 0x01000193u32) }
+        h = murmur_mix(h ^ units.len().to_u32())
     }
     h
 }

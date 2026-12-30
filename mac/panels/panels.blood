@@ -5,7 +5,7 @@ namespace town.panels
 pub enum DragKind { Level, Pan }
 
 @derive(Copy, Eq)
-pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack, ConfirmNew }
+pub enum TopMenu { None, File, KeepSource, KeyRoot, KeyScale, Tuning, More, Rack, ConfirmNew, Desk }
 
 pub enum KeyChoice { Root(u8), Scale(str), Tuning(str) }
 
@@ -56,6 +56,7 @@ pub enum Msg {
     Menu(town.pro.MenuEvent)
     MenuInfo(town.pro.Info)
     Rack(RackMsg)
+    Desk(DeskMsg)
     CarriedEffect { effect: town.desk.CarriedEffect, width: f32, height: f32, keys_x: f32 }
     Browser
     Agent
@@ -66,12 +67,14 @@ pub enum Msg {
     NewPiece
     ConfirmNew
     OpenPiece
+    Recent(str)
     SavePiece
     SaveAs
     TurnTab(town.desk.Tab)
     ToggleFold
     ToggleInfo
     OpenSheet { sheet: town.desk.Sheet, title: str }
+    Sheets(SheetMsg)
     ToggleMix
     TogglePerform
     Letter(u32)
@@ -103,7 +106,6 @@ pub enum Msg {
     CancelEdit
     HoverInfo { key: str, title: str, text: str }
     LeaveInfo(str)
-    NotYet { title: str, text: str }
 }
 
 pub struct State {
@@ -116,13 +118,17 @@ pub struct State {
     pub drag: Option<Drag> = .None
     pub hovered_info: str = ""
     pub peaks: Vec<PeakEntry> = []
+    pub reduction: Option<(f32, u64)> = .None
+    pub sliding: Option<(DeskDial, bool)> = .None
     pub peak_doc: u64 = 0
     pub menu: TopMenu = .None
     pub popup: town.pro.Menu = town.pro.Menu {}
     pub rack: Rack = Rack {}
+    pub sheets: Sheets = Sheets {}
     pub editing: Option<EditTarget> = .None
     pub edit_text: str = ""
     pub pending: Vec<PendingAsk> = []
+    pub rounds: Map<u64, u64> = Map.new()
 }
 
 /// Human label for `desk.takes.keep_from`.
@@ -188,8 +194,14 @@ pub fn held_peak_db(s: State, desk: town.desk.Town, owner: str) -> f64 {
 priv fn sync_peaks(mut s: State, desk: town.desk.Town) {
     if s.peak_doc != desk.piece.number {
         s.peaks = []
+        s.reduction = .None
         s.peak_doc = desk.piece.number
     }
+    if reduction(desk) is .Some(db) {
+        if !(s.reduction is .Some((held, until)) && until > desk.now_ns && held < db) {
+            s.reduction = .Some((db, desk.now_ns + 2000000000))
+        }
+    } else { s.reduction = .None }
     desk.levels.for_each { id, _ => record_peak(mut s, id, desk) }
 }
 
@@ -790,6 +802,7 @@ priv fn handle_show_channel(mut s: State, desk: town.desk.Town, errand: town.des
 }
 
 priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks) {
+    if errand.tool == "set_pass" { set_pass(mut s, errand, mut out); return }
     if errand.tool == "set_layout" {
         handle_set_layout(mut s, desk, errand, mut out)
         return
@@ -813,13 +826,13 @@ pub fn bottom(s: town.panels.State, desk: town.desk.Town, mut v: ui.View<town.pa
     sound_chain(s, desk, mut v, l)
 }
 
-/// Draws the sheets `Settings`, `Shortcuts` and `Find`.
-pub fn sheet(_s: town.panels.State, _desk: town.desk.Town, mut _v: ui.View<town.panels.Msg>) {}
-
 pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.panels.Msg>) {
     match move msg {
         // The app sends `WatchPeaks` each time it has read the levels.
-        .Begin | .WatchPeaks => sync_peaks(mut s, desk)
+        .Begin | .WatchPeaks => {
+            if s.sliding.is_some() && !menu_open(s, desk) { desk_on(mut s, desk, .Cancel, mut out) }
+            sync_peaks(mut s, desk)
+        }
         .CarriedEffect { effect, width, height, keys_x } => carry_effect(mut s, desk, move effect, width, height, keys_x, mut out)
         .Browser => ask_named(mut s, mut out, "Browser", .Browser(!desk.browser))
         .Agent => ask_named(mut s, mut out, "Agent", .Talk(!desk.talk))
@@ -835,6 +848,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             ask_named(mut s, mut out, if map is .Key { "Key Map" } else { "MIDI Map" }, .Have { part: .Play, tool: "set_map_mode", with })
         }
         .Answer(ans) => {
+            if s.rounds.remove(ans.id) is .Some(to) { answer_pass(desk, to, ans, mut out); return }
+            if take_matches(mut s.sheets, desk, ans) {
+                s.pending.retain { p => p.id != ans.id }
+                return
+            }
             let title_found: Option<str> = .None
             for p in s.pending {
                 if p.id == ans.id {
@@ -906,7 +924,11 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
             on(mut s, desk, move next, mut out, mut cmds)
         }
         .Rack(event) => rack_on(mut s, desk, move event, mut out, mut cmds)
-        .CloseMenu => { s.menu = .None }
+        .Desk(event) => desk_on(mut s, desk, move event, mut out)
+        .CloseMenu => {
+            if s.sliding.is_some() { desk_on(mut s, desk, .Cancel, mut out) }
+            s.menu = .None
+        }
         .ChangeKey(choice) => {
             s.menu = .None
             if key_edit(desk.piece.session.score, choice) is .Some(edit) {
@@ -927,6 +949,10 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .OpenPiece => {
             s.menu = .None
             ask_named(mut s, mut out, "Open", .Open { path: .None })
+        }
+        .Recent(path) => {
+            s.menu = .None
+            if desk.recent.contains(path) { ask_named(mut s, mut out, "Open recent", .Open { path: .Some(move path) }) }
         }
         .SavePiece => {
             s.menu = .None
@@ -950,8 +976,9 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         .OpenSheet { sheet, title } => {
             s.menu = .None
             let next: town.desk.Sheet = if desk.sheet == sheet { town.desk.Sheet.None } else { sheet }
-            ask_named(mut s, mut out, title, .Show(next))
+            show_sheet(mut s, next, title, mut out, mut cmds)
         }
+        .Sheets(m) => sheet_on(mut s, desk, move m, mut out, mut cmds)
         .Release(ch) => s.held.retain { held => held != ch }
         .ReleaseAll => s.held = []
         .Letter(ch) => {
@@ -1144,10 +1171,6 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
         }
         .LeaveInfo(key) => {
             if s.hovered_info == key { s.hovered_info = "" }
-        }
-        .NotYet { title, text } => {
-            s.menu = .None
-            let _ = out.ask(.Say { title, text })
         }
     }
 }

@@ -1,0 +1,135 @@
+namespace town.engine
+
+/// Only the window sees the map. The callback sees a packed recording and
+/// one fixed-size set of layers per slot in the existing key queue.
+struct Sampler {
+    id: str, sound: town.sound.Sound, data: u64, layers: u64, sheet: Option<town.zones.Sheet>
+}
+
+fn Sampler.release(b: Sampler) needs { town.sound.Library } {
+    b.sound.release()
+    town.sound.Library.free(b.data); town.sound.Library.free(b.layers)
+}
+
+/// Prepare the next made instrument without touching one still playing.
+pub fn Engine.zone(mut e: Engine, id: str, move sheet: town.zones.Sheet, move frames: town.sound.Frames) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.engine.Failed } {
+    let .Some(a) = e.catalog.zone_sampler else { fail .NoSound }
+    let n = frames.left.len()
+    if id == "" || a.library == "" || n < 4 || n > 2147483647 || sheet.zones.is_empty() { fail .NoSound }
+    if !(frames.rate > 1.0 && frames.rate < 1000000.0) || frames.rate != sheet.rate { fail .NoSound }
+    if !frames.right.is_empty() && frames.right.len() != n { fail .NoSound }
+    for z in sheet.zones { if z.group > 0 && z.length == 0 { fail .NoSound } }
+    let s = town.sound.load("${e.folder}/${a.library}", a.floats, RATE.to_f32()) catch { _ => { fail .NoSound } }
+    if s.on == 0 || s.off == 0 || s.load == 0 || s.note_set == 0 { s.release(); fail .NoSound }
+    let data = town.sound.Library.zeroed(n + 8, 8)
+    let layers = town.sound.Library.zeroed(EVENTS, std.mem.size_of<Layers>())
+    let bank = Sampler { id: id.clone(), sound: s, data, layers, sheet: .Some(move sheet) }
+    if data == 0 || layers == 0 { bank.release(); fail .NoSound }
+    for i in 0..n {
+        write(data + 32, 2 * i, frames.left[i])
+        write(data + 32, 2 * i + 1, if frames.right.is_empty() { frames.left[i] } else { frames.right[i] })
+    }
+    town.sound.Dsp.load(s.load, s.state, 0, data + 32, n.to_i32(), frames.rate.to_f32())
+    // Only an unpublished bank may be freed immediately. The active one
+    // travels with its heap until the old graph has left the callback.
+    if std.mem.replace(mut e.graph.pending, .Some(move bank)) is .Some(old) { old.release() }
+}
+
+fn instrument_id(score: town.score.Score) -> Option<str> {
+    let meta = score.meta?
+    let instrument = meta.get_view("instrument")?
+    .Some(instrument.get_view("id")?.as_str()?.clone())
+}
+
+fn sampler(mut h: Heap, mut old: Heap, mut row: Strip, d: town.score.Device, score: town.score.Score, catalog: town.sound.Catalog) needs { town.sound.Library, std.Unsafe } {
+    let .Some(id) = instrument_id(score) else { return }
+    let .Some(a) = catalog.zone_sampler else { return }
+    if h.bank is .Some { return }
+    let found = if h.pending is .Some(b) && b.id == id { std.mem.replace(mut h.pending, .None) }
+                else if old.bank is .Some(b) && b.id == id { std.mem.replace(mut old.bank, .None) }
+                else { return }
+    let .Some(bank) = move found else { return }
+    let s = bank.sound
+    let k = claim_keys(mut h, mut old, "synth", "zone:${s.state}")
+    let queue = k.queue
+    if std.mem.replace(mut bank.sheet, .None) is .Some(sheet) {
+        k.picker = .Some(Picker { sheet: move sheet, layers: bank.layers, held: Map.new(), turns: town.zones.Turns {} })
+    }
+    if std.mem.replace(mut k.picker, .None) is .Some(picker) {
+        picker.attack = d.params.get_cloned("attack") ?? picker.sheet.attack
+        picker.release = d.params.get_cloned("release") ?? picker.sheet.release
+        picker.velocity = std.num.clamp(d.params.get_cloned("velocity") ?? 0.7, 0.0, 1.0)
+        k.picker = .Some(move picker)
+    }
+    h.keys.insert("synth", move k)
+    h.bank = .Some(move bank)
+    let settings = h.space(a.knobs.len(), 8)
+    let count: u64 = 0
+    for knob in a.knobs {
+        if knob.index < 11 || knob.index > 14 { continue }
+        let value = knob.real(d.params.get_cloned(knob.key) ?? knob.start)
+        put(settings, count, (knob.index.to_u64() << 32) | std.f32.to_bits(value.to_f32()).to_u64())
+        count += 1
+    }
+    let slot = h.keep(mut old, "slot:${row.state}:piece:${d.id}", 8)
+    let blend = h.keep(mut old, "zone:${s.state}:$count", 8 + count * 8)
+    row.first = h.space(1, std.mem.size_of<Insert>())
+    std.ffi.MutPtr.from_raw<Insert>(row.first).write(Insert { sound: .Some(s), queue, settings, count, slot, blend, keyed: false, delay: 0, bypass: d.bypass, next: 0 })
+}
+
+struct Picker {
+    sheet: town.zones.Sheet, turns: town.zones.Turns, held: Map<u32, Layers>, layers: u64
+    attack: f64 = 0.0, release: f64 = 0.0, velocity: f64 = 0.7, next: i32 = 0
+}
+
+@derive(Copy)
+struct Layers {
+    first: i32, picks: town.zones.Picks, attack: f64, release: f64
+    prior: i32 = 0, stop: u64 = 0
+}
+
+/// The player's whole u32 id belongs to the tap. Give each layer its own
+/// instrument id instead of stealing bits from that id or reusing a queue slot.
+fn Picker.prepare(mut p: Picker, mut event: Event, end: u64) needs { std.Unsafe } {
+    let layers = Layers { first: p.next, attack: p.attack, release: p.release, picks: town.zones.Picks {} }
+    if event.touch is .Down {
+        let key = 69.0 + 12.0 * (event.hz.to_f64() / 440.0).log2()
+        layers.picks = town.zones.pick(p.sheet.zones, mut p.turns, key, event.force.to_f64(), p.velocity, p.sheet.rate, RATE)
+        if p.held.remove(event.id) is .Some(old) { layers.prior = old.first; layers.stop = old.picks.count }
+        p.held.insert(event.id, layers)
+        loop {
+            p.next = if p.next == 2147483644 { 0 } else { p.next + 4 }
+            let taken = for held in p.held.values_view() { if held.first == p.next { break true } } else { false }
+            if !taken { break }
+        }
+    } else {
+        let .Some(held) = p.held.get_cloned(event.id) else { return }
+        layers = held; layers.stop = 0
+        if event.touch is .Up { let _ = p.held.remove(event.id) }
+        if event.touch is .Bend {
+            // The sampler reads its rate knob, not the note frequency.
+            let ratio = std.f64.exp2(event.value.to_f64() / 12.0)
+            for i in 0..layers.picks.count { layers.picks.voices[i].rate *= ratio }
+        }
+    }
+    event.layers = p.layers + (end % EVENTS) * std.mem.size_of<Layers>()
+    std.ffi.MutPtr.from_raw<Layers>(event.layers).write(layers)
+}
+
+fn play_layers(s: town.sound.Sound, event: Event) needs { std.Unsafe, town.sound.Dsp } {
+    let layers = std.ffi.MutPtr.from_raw<Layers>(event.layers).read()
+    for i in 0..layers.stop { town.sound.Dsp.off(s.off, s.state, layers.prior + i.to_i32()) }
+    for i in 0..layers.picks.count {
+        let id = layers.first + i.to_i32()
+        let v = layers.picks.voices[i]
+        match event.touch {
+            .Down => {
+                town.sound.Dsp.on(s.on, s.state, id, event.value, event.force)
+                let knobs: [f64; 11] = [v.from_sec, v.to_sec, v.rate, v.level, v.side, layers.attack, layers.release, v.loop_from, v.loop_to, v.crossfade, v.sustain_loop]
+                for j in 0..11u64 { town.sound.Dsp.note_set(s.note_set, s.state, id, j.to_i32(), knobs[j].to_f32()) }
+            }
+            .Up => town.sound.Dsp.off(s.off, s.state, id)
+            .Bend => town.sound.Dsp.note_set(s.note_set, s.state, id, 2, v.rate.to_f32())
+        }
+    }
+}

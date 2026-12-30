@@ -1,0 +1,188 @@
+namespace town.cloud
+
+// The line can name operations, never host actions or paths. A remote cannot
+// replace a main station's whole score or install a plug-in or its state.
+priv fn allowed_value(v: std.json.Value, main: bool, depth: u64) -> bool {
+    if depth > 32 { return false }
+    match v {
+        .Object { keys, values } => {
+            let kind = text_at(v, "type")
+            if kind == "device.setState" || (main && (kind == "score.replace" || kind == "device.add" || kind == "device.replace")) { return false }
+            for i in 0..keys.len() {
+                let k = keys.get(i)
+                if k == "file" || k == "path" || k == "folder" || k == "state" { return false }
+                if main && k == "deviceId" && values[i].as_str() != .Some("utility") { return false }
+                if main && k == "url" && !(values[i] is .Null) {
+                    let .Some(url) = values[i].as_str() else { return false }
+                    if !url.starts_with("factory:") || url.len() > 256 || contains_str(url, "/") || contains_str(url, "\\") || contains_str(url, "..") { return false }
+                }
+                if !allowed_value(values[i], main, depth + 1) { return false }
+            }
+        }
+        .List { items } => {
+            if items.len() > 8192 { return false }
+            for i in 0..items.len() { if !allowed_value(items[i], main, depth + 1) { return false } }
+        }
+        .Str { value } => if value.len() > 65536 { return false }
+        _ => if v.as_f64() is .Some(n) && !(n >= -9007199254740991.0 && n <= 9007199254740991.0) { return false }
+    }
+    true
+}
+
+fn station_operation(v: std.json.Value, main: bool) -> Option<town.score.Operation> {
+    if !allowed_value(v, main, 0) { return .None }
+    let text = v.encode()
+    if text.len() > 1048576 { return .None }
+    let op = std.json.decode<town.score.Operation>(text) catch { _ => return .None }
+    .Some(move op)
+}
+
+priv fn press(body: std.json.Value, now: i64) -> Option<town.desk.Ask> {
+    let by = text_at(body, "by")
+    if by != "person" && by != "agent" { return .None }
+    let stamp = field(body, "pressedAt")
+    if by == "person" && !(stamp is .Null) {
+        let at = stamp.as_f64() ?? -1.0
+        if !(at >= now.to_f64() - 1500.0 && at <= now.to_f64() + 1500.0) { return .None }
+    }
+    let tool = text_at(body, "tool")
+    let args = field(body, "args")
+    if !args.is_object() { return .None }
+    if tool == "undo" { return .Some(.Undo) }
+    if tool == "redo" { return .Some(.Redo) }
+    if tool == "seek" {
+        let sec = field(args, "positionSec").as_f64() ?? -1.0
+        if sec >= 0.0 && sec <= 86400.0 { return .Some(.Seek { sec }) }
+    }
+    if tool == "set_transport" {
+        let state = text_at(args, "state")
+        if state == "playing" { return .Some(.Play) }
+        if state == "stopped" || state == "paused" { return .Some(.Stop) }
+    }
+    .None
+}
+
+fn main_action(mut l: Line, i: u64, body: std.json.Value) -> Option<StationAction> {
+    let from = l.peers[i].id.clone()
+    let kind = text_at(body, "kind")
+    if kind == "op" {
+        let n = count_at(body, "n")
+        l.peers[i].op = n
+        if text_at(body, "epoch") != l.piece.epoch { no_op(mut l, i, n, "epoch"); return .None }
+        if count_at(body, "base") != l.piece.seq { no_op(mut l, i, n, "fit"); l.peers[i].wants = true; return .None }
+        let .Some(op) = station_operation(field(body, "op"), true) else { no_op(mut l, i, n, "shape"); return .None }
+        let label = json_str_field(body, "label") ?? "Remote edit"
+        if label.len() > 256 { no_op(mut l, i, n, "shape"); return .None }
+        let edit = town.score.Edit { operations: [move op], label }
+        return .Some(.Edit { edit: move edit, history: json_bool_field(body, "history") == .Some(true), from, n })
+    }
+    let id = text_at(body, "id")
+    if id.is_empty() || id.len() > 128 { return .None }
+    if kind == "call" || kind == "held" {
+        let _ = relay(mut l, from, wire([("kind", word("ack")), ("id", word(id))]))
+        if kind == "held" { return .None }
+        if press(body, l.now) is .Some(ask) { return .Some(.Press { ask: move ask, from, id }) }
+    }
+    answer_press(mut l, from, id, false, 0.0)
+    .None
+}
+
+fn answer_press(mut l: Line, to: str, id: str, ok: bool, at: f64) {
+    let result = if ok { wire([("ok", flag(true)), ("result", wire([("positionSec", std.json.Value.from_f64(at))]))]) }
+        else { wire([("ok", flag(false)), ("error", word("This Mac could not take that press."))]) }
+    let _ = relay(mut l, to, wire([("kind", word("answer")), ("id", word(id)), ("outcome", move result)]))
+}
+
+pub fn pressed(mut s: State, from: str, id: str, ok: bool, at: f64) {
+    s.line.piece.sent_at = 0
+    answer_press(mut s.line, from, id, ok, at)
+}
+
+pub fn missed(mut s: State) { s.line.piece.need = true }
+
+priv fn operations(ops: Vec<town.score.Operation>) -> std.json.Value {
+    let list: Vec<std.json.Value> = []
+    for op in ops {
+        if op is .SetState { .. } { continue }
+        let raw = std.json.Value.parse(std.json.encode(op)) catch { _ => return .Null }
+        list.push(on_line(raw))
+    }
+    if list.is_empty() { return .Null }
+    if list.len() == 1 { return list[0].clone() }
+    wire([("type", word("batch")), ("ops", json_list(list))])
+}
+
+// The caller takes this before handing the edit to history. Undo, redo and
+// cancelled drags have no public operation, so publish a fresh snap for those.
+pub fn entry_for(s: State, ask: town.desk.Ask) -> std.json.Value {
+    if !leading(s.line) || !has_remotes(s.line) || s.line.piece.number is .None { return .Null }
+    match ask {
+        .Edit(edit) | .Moving(edit) => operations(edit.operations)
+        .Store { prepare, .. } => operations(prepare)
+        .Forget { remove, .. } => operations(remove)
+        .Made { edit: .Some(e), .. } => operations(e.operations)
+        _ => .Null
+    }
+}
+
+fn publish_change(mut l: Line, move op: std.json.Value, move echo: std.json.Value) {
+    let after = l.piece.seq
+    l.piece.seq += 1
+    l.piece.packed = .None
+    l.piece.sent_at = 0
+    if !leading(l) || !has_remotes(l) { return }
+    if op is .Null { l.piece.send_all = true; return }
+    let body = wire([("kind", word("entry")), ("epoch", word(l.piece.epoch)), ("seq", num(l.piece.seq)),
+        ("after", num(after)), ("op", move op), ("entryKind", word("apply")), ("label", .Null), ("echo", move echo)])
+    if !numbered(mut l, "", move body) { l.piece.send_all = true }
+}
+
+pub fn changed_here(mut s: State, move op: std.json.Value) {
+    if !s.line.following { publish_change(mut s.line, move op, .Null) }
+}
+
+pub fn edited_there(mut s: State, from: str, n: i64, edit: town.score.Edit, ok: bool) {
+    let .Some(i) = peer_index(s.line, from) else { return }
+    if !ok { no_op(mut s.line, i, n, "fit"); return }
+    let echo = wire([("station", word(from)), ("run", word(s.line.peers[i].run)), ("n", num(n))])
+    publish_change(mut s.line, operations(edit.operations), move echo)
+}
+
+priv fn call_main(mut l: Line, tool: str, move args: std.json.Value, agent: bool) -> bool {
+    l.call += 1
+    let to = l.target.clone()
+    let body = wire([("kind", word("call")), ("tool", word(tool)), ("args", move args), ("id", word("${l.run}-${l.call}")),
+        ("by", word(if agent { "agent" } else { "person" })), ("pressedAt", if l.piece.offset is .Some(off) { num(l.now + off) } else { .Null })])
+    numbered(mut l, to, move body)
+}
+
+/// Only UI-local asks pass the gate. The engine, account and files never see a remote score.
+pub fn route(mut s: State, ask: town.desk.Ask, agent: bool) -> Option<town.desk.Outcome> {
+    match ask {
+        .Reply { .. } | .Take(_) | .Show(_) | .Turn(_) | .Side(_) | .Dress(_) | .Say { .. } | .Brush(_) | .Carry(_) => return .None
+        .Have { part, tool, .. } => if part is .Cloud && (tool == "set_station" || tool == "get_stations") { return .None }
+        _ => {}
+    }
+    if !present(s.line) || s.line.piece.epoch.is_empty() || !s.line.piece.loading.is_empty() || s.line.piece.need {
+        return .Some(.Refused { why: "Waiting for the main station. Play here returns to your own piece." })
+    }
+    let sent = match ask {
+        .Play => call_main(mut s.line, "set_transport", wire([("state", word("playing"))]), agent)
+        .Stop => call_main(mut s.line, "set_transport", wire([("state", word("stopped"))]), agent)
+        .Seek { sec } => call_main(mut s.line, "seek", wire([("positionSec", std.json.Value.from_f64(sec))]), agent)
+        .Undo => call_main(mut s.line, "undo", wire([]), agent)
+        .Redo => call_main(mut s.line, "redo", wire([]), agent)
+        .Moving(_) | .Cancel => true
+        .Edit(edit) => {
+            let to = s.line.target.clone()
+            let op = operations(edit.operations)
+            if op is .Null { return .Some(.Refused { why: "That edit belongs on the main station." }) }
+            let body = wire([("kind", word("op")), ("epoch", word(s.line.piece.epoch)), ("base", num(s.line.piece.seq)),
+                ("op", move op), ("history", flag(true)), ("gesture", .Null), ("label", word(edit.label)), ("beats", .Null),
+                ("by", word(if agent { "agent" } else { "person" }))])
+            numbered(mut s.line, to, move body)
+        }
+        _ => return .Some(.Refused { why: "Do that on the main station, or choose Play here." })
+    }
+    if sent { .Some(.Done) } else { .Some(.Refused { why: "The line could not take that change." }) }
+}

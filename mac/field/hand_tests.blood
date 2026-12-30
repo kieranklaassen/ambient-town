@@ -17,6 +17,8 @@ fn tell_field(mut a: FieldTest, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             .Edit(e) => a.history.does(mut a.desk.piece.session.score, e.clone()) catch { _ => assert false }
             .Cancel => a.history.cancels(mut a.desk.piece.session.score) catch { _ => assert false }
             .Take(hand) => a.desk.hand = hand.clone()
+            .Brush(sound) => a.desk.brush = sound.clone()
+            .Click(on) => a.desk.click = on
             .Seek { sec } => a.desk.at = sec
             _ => {}
         }
@@ -187,7 +189,7 @@ test "the top grips fade without trimming and a twelve point fall takes six dB o
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let w = scene(a)
-        for (x, y, end, bottom) in [(170.0f32, 125.0f32, 230.0f32, 125.0f32), (450.0, 125.0, 420.0, 125.0), (309.0, 126.0, 309.0, 138.0)] {
+        for (x, y, end, bottom) in [(170.0f32, 125.0f32, 230.0f32, 125.0f32), (450.0, 125.0, 420.0, 125.0), (327.0, 126.0, 327.0, 138.0)] {
             w.input_with(mut a, .Down { x, y }, show_field, tell_field)
             w.input_with(mut a, .Move { x: end, y: bottom }, show_field, tell_field)
             w.input_with(mut a, .Up { x: end, y: bottom }, show_field, tell_field)
@@ -297,7 +299,9 @@ test "the marker keeps its name while crossing the lane and Escape puts it back"
 fn ask_field(mut w: ui.Scene<Msg>, mut a: FieldTest, tool: str, args: std.json.Value) -> std.json.Value {
     let job = town.desk.Errand { id: a.asks.next, tool: tool.clone(), with: args.clone() }
     ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
-    if a.after_pending() is .Some(id) {
+    // A single set_time can change the piece and then the metronome.
+    for _ in 0..2 {
+        let .Some(id) = a.after_pending() else { break }
         ui.dispatch_with(mut w, mut a, .Answer(town.desk.Answer { id, outcome: .Done }), show_field, tell_field)
     }
     let .Reply { outcome: .Told(result), .. } = a.asks.all[a.asks.all.len() - 1].ask else { assert false; return .Null }
@@ -388,6 +392,30 @@ test "part edits cut at both ends, and only a landing on the same sound and rows
     }
 }
 
+test "lay across fills open rows once and refuses rather than covering the top stroke" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let source = a.desk.piece.session.score.sources[0].clone()
+        let args = std.json.object()
+        args.push("source", std.json.Value.parse(std.json.encode(source))?)
+        let value = args.finish()
+        a.desk.brush = .None
+        let w = scene(a)
+        let first = ask_field(mut w, mut a, "lay_across", value).get("stroke")?
+        assert first.get("startSec")?.as_f64() == .Some(0.0) && first.get("durationSec")?.as_f64() == .Some(32.0)
+        assert first.get("rows")?.as_u64() == .Some(2) && selected(a.desk.hand, first.get("strokeId")?.as_str() ?? "")
+        assert a.state.painting && a.desk.brush is .Some(sound) && sound.id == source.id
+        assert a.history.back.len() == 1
+        assert first.get("row")?.as_u64() == .Some(0)
+        assert ask_field(mut w, mut a, "lay_across", value).get("stroke")?.get("row")?.as_u64() == .Some(2)
+        assert ask_field(mut w, mut a, "lay_across", value).get("stroke")?.get("row")?.as_u64() == .Some(21)
+        let job = town.desk.Errand { id: a.asks.next, tool: "lay_across", with: value.clone() }
+        ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
+        assert a.asks.all[a.asks.all.len()-1].ask is .Reply { outcome: .Refused { .. }, .. }
+        assert a.history.back.len() == 3
+    }
+}
+
 test "Library's brush call names the requested sound even before the brush arrives" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
@@ -423,6 +451,25 @@ test "Control-click splits at the menu's time instead of the playhead" {
         ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "split", choice: false }), show_field, tell_field)
         assert a.history.back.len() == 1 && !a.state.menu.walk.open
         assert first_wind(a).duration_sec == 4.0
+    }
+}
+
+test "the stroke menu sends one stroke for passes and the whole selection for variation" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        let clips = town.piece.strokes(a.desk.piece.session.score)
+        a.desk.hand = .Clips { ids: [clips[1].id.clone()] }
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "open_stroke_passes", choice: false }), show_field, tell_field)
+        let .Have { part: .Play, tool: "open_stroke_passes", with: one } = a.asks.all[0].ask else { assert false; return }
+        assert one.get("strokeId")?.as_str() == .Some(clips[1].id.clone())
+        a.desk.hand = .Clips { ids: [clips[1].id.clone(), clips[0].id.clone()] }
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "open_stroke_chords", choice: false }), show_field, tell_field)
+        assert a.asks.all.len() == 1
+        ui.dispatch_with(mut w, mut a, .Menu(.Pick { id: "vary_strokes", choice: false }), show_field, tell_field)
+        let .Have { part: .Play, tool: "vary_strokes", with: many } = a.asks.all[1].ask else { assert false; return }
+        assert many.get("strokeIds")?.at(0)?.as_str() == .Some(clips[1].id.clone())
+        assert many.get("strokeIds")?.at(1)?.as_str() == .Some(clips[0].id.clone())
     }
 }
 
@@ -550,11 +597,21 @@ test "signature changes keep the last stroke, while changing the triplet grid co
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
         let w = scene(a)
-        let time = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"signature":"3/4"}"#)?)
+        let time = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"signature":"3/4","click":true}"#)?)
+        assert a.desk.click && time.get("click")?.as_bool() == .Some(true)
         assert time.get("bars")?.as_f64() == .Some(22.0) && time.get("loopLengthSec")?.as_f64() == .Some(33.0)
         let grid = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"grid":"1/8","triplets":true,"snap":false}"#)?)
         assert grid.get("snapSec")?.as_f64() == .Some(0.1667) && grid.get("landsOn")?.as_bool() == .Some(false)
+        assert grid.get("click")?.as_bool() == .Some(true)
         assert a.history.back.len() == 1
+        let _ = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"by":"time"}"#)?)
+        assert a.desk.click
+        let off = ask_field(mut w, mut a, "set_time", std.json.Value.parse(r#"{"click":false}"#)?)
+        assert !a.desk.click && off.get("click")?.as_bool() == .Some(false)
+        let job = town.desk.Errand { id: a.asks.next, tool: "set_time", with: std.json.Value.parse(r#"{"click":true}"#)? }
+        ui.dispatch_with(mut w, mut a, .Do(job), show_field, tell_field)
+        assert a.asks.all[a.asks.all.len()-1].ask is .Reply { outcome: .Refused { .. }, .. }
+        assert !a.desk.click && a.history.back.len() == 2
     }
 }
 

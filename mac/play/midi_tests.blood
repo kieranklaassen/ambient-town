@@ -1,0 +1,25 @@
+namespace town.play
+
+test "Two MIDI fingers on the same key bend separately and unplug leaves another port playing" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Test } {
+        let desk = make_town("sine",.None)?
+        let s = State {}
+        let out = town.desk.Asks.new(.Play,1)
+        let landing: Vec<Vec<u8>> = [[225,0,64],[177,74,64],[209,0],[145,60,127],[146,60,80],[226,127,127],[177,74,32]]
+        for data in landing { send_msg(mut s,desk,.Midi { port: "One", bytes: data.clone() },mut out) }
+        let .NoteOn { note: first, .. } = out.all[0].ask else { assert false; return }
+        let .NoteOn { note: second, .. } = out.all[1].ask else { assert false; return }
+        assert first.id != second.id && first.hz == second.hz && first.force == 0.8f32
+        assert out.all[2].ask is .Bend { id, hz: f, .. } && id == second.id && f == first.hz*16.0
+        assert out.all[3].ask is .Bend { id, slide, .. } && id == first.id && slide == 0.25f32
+        send_msg(mut s,desk,.Midi { port: "One:1", bytes: [144,64,60] },mut out)
+        send_msg(mut s,desk,.MidiGone { port: "One" },mut out)
+        assert out.all.len() == 7
+        send_msg(mut s,desk,.Midi { port: "One:1", bytes: [176,64,127] },mut out)
+        send_msg(mut s,desk,.Midi { port: "One:1", bytes: [144,64,0] },mut out)
+        send_msg(mut s,desk,.Midi { port: "One:1", bytes: [224,0,0] },mut out)
+        assert out.all[7].ask is .Bend { id: 64, hz: f, .. } && f == hz(62.0).to_f32()
+        send_msg(mut s,desk,.MidiGone { port: "One:1" },mut out)
+        assert out.all[8].ask is .NoteOff { id: 64, .. }
+    }
+}

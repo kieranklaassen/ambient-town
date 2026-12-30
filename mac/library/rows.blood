@@ -56,12 +56,6 @@ pub struct BrowserState {
     pub index: Option<town.library.Index> = .None
     pub load_error: Option<str> = .None
     pub picked: Option<u64> = .None
-    pub preview: Option<u64> = .None
-    pub generation: u64 = 0
-    pub asking: Option<u64> = .None
-    pub playing: bool = false
-    pub play_on_click: bool = false
-    pub db: f64 = 0.0
     pub notice: str = ""
     pub dragging: bool = false
     pub scroll_y: f32 = 0.0
@@ -167,7 +161,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     b.hidden_out_of_piece = 0
     b.counts = ScopeCounts {}
 
-    if !(b.source is .Factory) {
+    if !(b.source is .Factory || b.source is .Takes) {
         if reset_scroll { b.scroll_y = 0.0 }
         return
     }
@@ -205,6 +199,8 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
             }
         }
     }
+    // Channel suggestions reorder the list, never the chips above it.
+    let chip_order: Vec<u64> = if leads && b.scope is .InPiece { active.clone() } else { [] }
     if leads && b.scope is .InPiece {
         let first = leading(b.mode, b.onto)
         let ordered: Vec<u64> = []
@@ -283,7 +279,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     let group_order: Vec<str> = []
     let seen_groups: Set<str> = Set.new()
     for i in 0..active.len() {
-        let item = idx.sounds[active[i]]
+        let item = idx.sounds[if chip_order.is_empty() { active[i] } else { chip_order[i] }]
         let g = if directions && item.direction is .Some(dir) { dir } else { item.group }
         if !seen_groups.contains(g) {
             let _ = seen_groups.insert(g.clone())
@@ -337,7 +333,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     }
 
     // 6. Flatten into grouped sections (when not searching and not Recent) or flat rows.
-    let grouped = group_order.len() > 0 && !searching && !(b.scope is .Recent) && !(b.mode is .Effects && b.scope is .Starred)
+    let grouped = !(b.source is .Takes) && group_order.len() > 0 && !searching && !(b.scope is .Recent) && !(b.mode is .Effects && b.scope is .Starred)
     if grouped {
         let shown: Set<str> = Set.new()
         for i in 0..visible.len() {

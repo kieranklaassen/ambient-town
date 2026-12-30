@@ -556,6 +556,118 @@ priv fn Rig.accept_edit(mut r: Rig, b: Bench) {
     assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 9, outcome: .Told(_) }
 }
 
+priv fn entries(items: Vec<std.json.Value>) -> std.json.Value { value(items) }
+
+test "Only the active recipe and its current edits reach the keys, once, including undo" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        r.desk.piece.assets.insert("audio/b.wav", wav(tone(), 1))
+        let original = r.desk.piece.session.score.meta.clone()
+        r.send(b, .Begin)
+        // The first job is still on the bench when the person moves the trim.
+        r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"b","name":"Bell","edits":[{"sound":"hit","start":20}]}}"#)?)
+        r.drain(b)
+        assert prepared(mut r.state, r.desk).is_none()
+        r.send(b, .Poll); r.drain(b)
+        let .Some((id, map, audio)) = prepared(mut r.state, r.desk) else { assert false; return }
+        assert id == "b" && map.zones[0].root == 63.0 && audio.left.len() == 208 && audio.right[143] == 1.0
+        r.send(b, .Poll); r.drain(b)
+        assert prepared(mut r.state, r.desk).is_none()
+        r.desk.piece.session.score.meta = move original
+        r.send(b, .Poll); r.drain(b)
+        let .Some((_, _, restored)) = prepared(mut r.state, r.desk) else { assert false; return }
+        assert restored.left.len() == 228 && restored.left[163] == 0.0
+        // Same id, same take and same meta, but the underlying recipe changed.
+        let raw = fields(r.desk.piece.session.made.at(0)?)
+        raw.insert("attackSec", value(0.25f64))
+        r.desk.piece.session.made = entries([value(raw)])
+        r.send(b, .Poll); r.drain(b)
+        assert prepared(mut r.state, r.desk) is .Some((_, sheet, _)) && sheet.attack == 0.25
+        raw.insert("attackSec", value(0.5f64))
+        r.desk.piece.session.made = entries([value(raw)])
+        r.send(b, .Poll); r.drain(b)
+        // Main may have applied another edit between on and prepared.
+        r.desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"instrument":{"id":"b","name":"Bell","edits":[]}}"#)?)
+        assert prepared(mut r.state, r.desk).is_none()
+        r.send(b, .Poll); r.drain(b)
+        r.desk.piece.number += 1
+        assert prepared(mut r.state, r.desk).is_none()
+        r.send(b, .Poll); r.drain(b)
+        assert prepared(mut r.state, r.desk) is .Some((_, sheet, frames)) && sheet.attack == 0.5 && frames.left[163] == 1.0
+    }
+}
+
+test "Saving a take while a long instrument opens preserves both transfers and the library" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        let bytes = wav(heard(.Keys, 0, .None, 1, 262144, 0.5).frames, 1)
+        r.desk.piece.assets.insert("audio/b.wav", bytes.clone())
+        r.send(b, .Begin); r.drain(b)
+        assert prepared(mut r.state, r.desk).is_none()
+        r.out.all.clear()
+        r.send(b, order(1, "save_take", r#"{"soundId":3000000001}"#))
+        r.drain(b)
+        assert prepared(mut r.state, r.desk) is .Some((_, _, frames)) && frames.left[64] == 0.5
+        r.drain(b); r.drain(b)
+        assert r.out.all.len() == 1 && r.out.all[0].ask is .SaveFile { bytes: saved, .. } && saved.len() == 44 + 524288
+        let dir = "/home/Library/Application Support/Ambient Town"
+        let file = read_book(dir)?.audio.get("b")?.file
+        assert std.sys.Fs.read("$dir/$file")? == bytes
+    }
+}
+
+test "Load stores the recording under a free local number, then changes the keys in one edit" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        r.desk.piece.assets.insert("audio/b.wav", wav(tone(), 1))
+        r.send(b, .Begin); r.drain(b)
+        r.desk.piece.number += 1
+        r.desk.piece.session.made = std.json.Value.parse("[]")?
+        r.desk.piece.session.score.meta = .None
+        r.desk.piece.assets.insert("audio/b.wav", [42])
+        r.send(b, .Poll); r.drain(b)
+        assert current_id(r.desk.piece).is_none()
+        r.instrument_order(b, "load_instrument", r#"{"instrument":"bell"}"#)
+        let .Store { source, take, file, wav: bytes, frames, .. } = r.out.all[0].ask else { assert false; return }
+        assert source == "3000000002" && frames.left[0] == 1.0 && bytes == wav(tone(), 1)
+        r.desk.piece.session.takes = entries([r.desk.piece.session.takes.at(0)?, take.clone()])
+        r.desk.piece.assets.insert(file.clone(), bytes.clone())
+        r.send(b, done(r.out.all[0].id))
+        let .Made { instrument, edit: .Some(e) } = r.out.all[1].ask else { assert false; return }
+        assert number(instrument, "take") == .Some(3000000002.0) && e.label == "Play Bell" && e.operations.len() == 2
+        assert e.operations[0] is .ReplaceDevice { id: "keys", device } && device.device_id == "zone-sampler" && device.id != "keys"
+        let .SetMeta { patch } = e.operations[1] else { assert false; return }
+        r.desk.piece.session.made = entries([instrument.clone()])
+        r.desk.piece.session.score.meta = .Some(patch.clone())
+        r.send(b, done(r.out.all[1].id)); r.drain(b)
+        assert r.out.all[2].ask is .Reply { outcome: .Told(v), .. } && text(v,"loaded") == "Bell"
+        assert prepared(mut r.state, r.desk) is .Some((id, _, frames)) && id == "b" && frames.left[64] == 1.0
+        r.instrument_order(b, "load_instrument", r#"{"instrument":"b"}"#)
+        assert r.out.all[0].ask is .Made { instrument, .. } && number(instrument,"take") == .Some(3000000002.0)
+    }
+}
+
+test "A refused instrument edit forgets only the recording just stored" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        r.desk.piece.assets.insert("audio/b.wav", wav(tone(), 1))
+        r.send(b, .Begin); r.drain(b)
+        r.desk.piece.session.made = entries([])
+        r.instrument_order(b, "load_instrument", r#"{"instrument":"b"}"#)
+        assert r.out.all[0].ask is .Store { source: "3000000002", .. }
+        r.send(b, done(r.out.all[0].id))
+        assert r.out.all[1].ask is .Made { .. }
+        r.send(b, denied(r.out.all[1].id))
+        assert r.out.all[2].ask is .Forget { source: "3000000002", .. }
+        r.send(b, done(r.out.all[2].id))
+        assert r.out.all[3].ask is .Reply { to: 9, outcome: .Refused { why: "Not allowed." } }
+    }
+}
+
 test "Save as new and refresh use the piece's take, and undo changes neither library recipe" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
         let b = Bench.new(); defer b.release()
@@ -635,6 +747,22 @@ test "Instrument edits stay in their scope, reset keeps an empty override and re
     }
 }
 
+test "Hear waits for the edit and plays only the trimmed and faded sample at its new level" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
+        let b = Bench.new(); defer b.release()
+        let r = with_bell()?
+        r.desk.piece.assets.insert("audio/b.wav", wav(tone(), 1))
+        r.send(b, .Begin); r.drain(b)
+        r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","sound":"hit","startSec":0.01,"gainDb":-6,"hear":true}"#)
+        assert r.out.all[0].ask is .Edit(_)
+        r.send(b, done(r.out.all[0].id))
+        let .Hear { frames, .. } = r.out.all[1].ask else { assert false; return }
+        assert frames.left.len() == 90 && frames.left[0] > 0.501 && frames.left[0] < 0.502
+        assert frames.right[69] == frames.left[0]*0.5 && frames.right[89] == 0.0
+        assert r.out.all[2].ask is .Reply { to: 9, outcome: .Told(_) }
+    }
+}
+
 test "Reopening never overwrites a made instrument; its WAV outlives the piece" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Live, std.sys.Random.Live } {
         std.sys.Env.Test.set("HOME", "/home")
@@ -644,12 +772,12 @@ test "Reopening never overwrites a made instrument; its WAV outlives the piece" 
         r.send(b, .Begin)
         r.drain(b)
         r.instrument_order(b, "edit_instrument_sounds", r#"{"instrument":"b","sound":"hit","hear":true,"gainDb":-4}"#)
-        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot play")
+        assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("not whole")
         for tool in ["load_instrument", "audition_instrument"] {
             r.instrument_order(b, tool, r#"{"instrument":"no such bell"}"#)
             assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("No made instrument")
             r.instrument_order(b, tool, r#"{"instrument":"b"}"#)
-            assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("cannot play")
+            assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("could not be read")
         }
         r.instrument_order(b, "delete_instrument", r#"{"instrument":"b"}"#)
         assert r.out.all[0].ask is .Reply { outcome: .Refused { why }, .. } && why.contains("This piece plays it")

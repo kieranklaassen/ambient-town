@@ -1,0 +1,16 @@
+namespace town.engine
+
+/// Count speaker frames up to, but not including, the first sample across a tape boundary.
+fn Place.before(here: Place, distance: u64, limit: u64) -> u64 {
+    if here.speed == 1.0 { return std.num.min(limit, distance) }
+    if distance > limit * 4 { return limit }
+    let n = ((distance.to_f64() - here.fraction) / here.speed).to_u64()
+    if here.fraction + n.to_f64() * here.speed < distance.to_f64() { n += 1 }
+    std.num.min(limit, n)
+}
+
+fn Place.advance(mut here: Place, n: u64) {
+    let step = here.fraction + n.to_f64() * here.speed
+    here.at += step.to_u64()
+    here.fraction = step - step.floor()
+}

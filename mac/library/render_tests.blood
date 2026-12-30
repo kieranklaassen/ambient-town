@@ -87,8 +87,11 @@ test "Samples explains a missing instrument or effect by its catalog name, never
     instrument.name = "Soft Bell"
     let effect = make_about("effect-id", [], [])
     effect.name = "Small Hall"
-    effect.library = ""
+    effect.samples = ["hall.stereo.f32"]
     let catalog = town.sound.Catalog { sounds: [instrument, effect] }
+    let available = build_index([recipe.clone()], [], catalog)
+    assert available.sounds[0].why_silent.is_none()
+    catalog.sounds[1].library = ""
     let index = build_index([recipe.clone()], [], catalog)
     assert index.sounds[0].why_silent == .Some("The Mac app does not have the effect Small Hall yet.")
     catalog.sounds[0].library = ""
@@ -167,30 +170,50 @@ test "unknown preset fails with MissingPreset carrying device and preset name" {
     assert r == .Err(.MissingPreset { device: "ember", preset: "No such preset" })
 }
 
-test "non-equal piece or own sound tuning fails with NotYet except on kits or unknown names" {
+test "factory sounds follow the piece or their own tuning except on kits" {
     let drone = simple_recipe("low-drone-d", 101, "drone", .None)
     let kit_sound = simple_recipe("kick-loop", 201, "drum-kit", .Some(true))
 
     // Equal and unknown tuning names are allowed.
     let doc_equal = doc_with_meta(r#"{"tuning":{"name":"equal"}}"#)
-    town.library.validate_recipe(drone, doc_equal)?
+    assert source_tuning(town.play.tunings_of(doc_equal.session.score), "101") == town.play.EQUAL_TUNING
 
     let doc_unknown = doc_with_meta(r#"{"tuning":{"name":"made-up-tuning"}}"#)
-    town.library.validate_recipe(drone, doc_unknown)?
+    assert source_tuning(town.play.tunings_of(doc_unknown.session.score), "101") == town.play.EQUAL_TUNING
 
-    // Non-equal piece tuning rejects pitched sounds, allows kits.
+    // Just on D: the third is a pure 5:4, not four equal semitones.
     let doc_just = doc_with_meta(r#"{"tuning":{"name":"just","root":2}}"#)
-    let r_piece = try town.library.validate_recipe(drone, doc_just)
-    assert r_piece is .Err(.NotYet { .. })
-    town.library.validate_recipe(kit_sound, doc_just)?
+    let keys = source_tuning(town.play.tunings_of(doc_just.session.score), "101")
+    let bank = by_id(move [drone.clone()])
+    let varied = factory_recipe("factory:low-drone-d~1~0-0-0-0~2", "low-drone-d", bank)?
+    assert varied.phrase.notes[0].note == 64.0 && varied.patch == drone.patch
+    let notes = render_notes(varied, 2, 1.5, keys)
+    assert near(notes[0].note, 65.8631371386, 1e-8) && notes[0].dur_sec == 1.5
+    assert render_notes(kit_sound, 2, 1.5, keys)[0].note == 60.0
 
-    // Own per-sound tuning (brush-1000000101) rejects when non-equal, overrides piece tuning when equal.
     let doc_own_pyth = doc_with_meta(r#"{"tunings":{"brush-1000000101":{"name":"pythagorean"}}}"#)
-    let r_own = try town.library.validate_recipe(drone, doc_own_pyth)
-    assert r_own is .Err(.NotYet { .. })
+    assert source_tuning(town.play.tunings_of(doc_own_pyth.session.score), "1000000101").tuning == .Pythagorean
 
     let doc_own_equal = doc_with_meta(r#"{"tuning":{"name":"just"},"tunings":{"brush-1000000101":{"name":"equal"}}}"#)
-    town.library.validate_recipe(drone, doc_own_equal)?
+    assert source_tuning(town.play.tunings_of(doc_own_equal.session.score), "1000000101") == town.play.EQUAL_TUNING
+    drone.patch.tuning = .Some("well")
+    assert effective_tuning(drone, keys, -5) == town.play.KeyTuning { tuning: .Well, root: 2 }
+    assert effective_tuning(drone, town.play.EQUAL_TUNING, -5) == town.play.KeyTuning { tuning: .Well, root: 7 }
+}
+
+test "factory way and combined variation use the original recipe for every pass" {
+    provide { std.sys.Host } {
+        let bank = by_id(move read_sounds(std.sys.Fs.read(bank_path())?)?)
+        // The live-mix examples in Play's ways.json, before transposition.
+        let way = "factory:felt-piano-phrase-am@leave-one-out@-309180@50@5"
+        let pass = factory_recipe(way, parse_factory_url(way)?, bank)?
+        assert pass.phrase.notes.len() == 8
+        let both = "factory:low-drone-d~1~65-25-35-50~-2@rising@-3@0@0"
+        let up = factory_recipe(both, parse_factory_url(both)?, bank)?
+        assert up.phrase.notes.len() == 9 && near(up.phrase.notes[0].note, 37.99377500544302, 1e-9)
+        let base = factory_recipe("factory:low-drone-d", "low-drone-d", bank)?
+        assert base.phrase.notes.len() == 1 && base.phrase.notes[0].note == 38.0
+    }
 }
 
 test "key transposition matches live-mix for A minor, D minor, G major and pitched parameters" {
@@ -230,7 +253,7 @@ test "key transposition matches live-mix for A minor, D minor, G major and pitch
     assert near(town.library.tempo_ratio(.Some(120.0), .Some(80.0)), 1.5, 1e-12)
     assert town.library.tempo_ratio(.None, .Some(80.0)) == 1.0
     let wc = town.library.whole_cycles(50.0, 8.0)
-    let cycles = town.library.note_frequency(wc) * 8.0
+    let cycles = town.play.hz(wc) * 8.0
     assert near(cycles, std.f64.round(cycles), 1e-9)
 }
 
@@ -278,8 +301,8 @@ test "unknown url, unsupported recipes and missing device each fail with their o
                 let r_missing_sound = try town.library.sound("factory:no-such-sound-ever", doc)
                 assert r_missing_sound == .Err(.NoSuchSound { url: "factory:no-such-sound-ever" })
 
-                let r_variant = try town.library.sound("factory:low-drone-d~7~0-0-0-25", doc)
-                assert r_variant is .Err(.NotYet { .. })
+                let r_variant = try town.library.sound("factory:low-drone-d~bad", doc)
+                assert r_variant is .Err(.InvalidVariation { why }) && why.contains("seed")
 
                 let r_take = try town.library.sound("take:1", doc)
                 assert r_take is .Err(.NotYet { .. })
@@ -309,7 +332,7 @@ test "unknown url, unsupported recipes and missing device each fail with their o
                         effects: []
                     }
                 }
-                let r_src = try town.library.validate_recipe(with_source, doc)
+                let r_src = try town.library.validate_recipe(with_source)
                 assert r_src is .Err(.NotYet { .. })
 
                 let with_kit_level = town.library.FactorySound {
@@ -327,7 +350,7 @@ test "unknown url, unsupported recipes and missing device each fail with their o
                         effects: []
                     }
                 }
-                let r_kit = try town.library.validate_recipe(with_kit_level, doc)
+                let r_kit = try town.library.validate_recipe(with_kit_level)
                 assert r_kit is .Err(.NotYet { .. })
 
                 let with_fingers = town.library.FactorySound {
@@ -346,7 +369,7 @@ test "unknown url, unsupported recipes and missing device each fail with their o
                         effects: []
                     }
                 }
-                let r_fin = try town.library.validate_recipe(with_fingers, doc)
+                let r_fin = try town.library.validate_recipe(with_fingers)
                 assert r_fin is .Err(.NotYet { .. })
             }
         }

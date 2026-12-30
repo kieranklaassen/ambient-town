@@ -124,21 +124,23 @@ pub fn read_wav(b: [u8]) -> Option<town.sound.Frames> {
     .Some(town.sound.Frames { rate: rate.to_f64(), left: move left, right: move right })
 }
 
-fn read_render(path: str) -> Option<town.sound.Frames> needs { std.sys.Fs } {
+fn read_render(path: str, kind: Wav) -> Option<town.sound.Frames> needs { std.sys.Fs } {
     let fd = std.sys.Fs.open(path, .Read) catch { _ => { return .None } }
     defer std.sys.Fs.close_quiet(move fd)
     let stat = std.sys.Fs.stat_fd(fd) catch { _ => { return .None } }
-    let head = std.sys.Fs.read_exact_at(fd, 0, 80) catch { _ => { return .None } }
+    let floats = kind is .Float32
+    let head = std.sys.Fs.read_exact_at(fd, 0, if floats { 80 } else { 44 }) catch { _ => { return .None } }
     let (start, step, count, rate) = layout(head, stat.len)?
-    if step != 8 { return .None }
+    if (step == 8) != floats { return .None }
+    if !floats && (count == 0 || rate_index(rate.to_f64()) is .None) { return .None }
     let left = std.Vec.with_capacity<f32>(count)
     let right = std.Vec.with_capacity<f32>(count)
     while left.len() < count {
         let n = std.num.min(count - left.len(), CHUNK)
         let b = std.sys.Fs.read_exact_at(fd, start + left.len() * step, n * step) catch { _ => { return .None } }
         for i in 0..n {
-            left.push(sample(b, i * 8, true))
-            right.push(sample(b, i * 8 + 4, true))
+            left.push(sample(b, i * step, floats))
+            right.push(sample(b, i * step + step / 2, floats))
         }
     }
     .Some(town.sound.Frames { rate: rate.to_f64(), left: move left, right: move right })

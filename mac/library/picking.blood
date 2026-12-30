@@ -1,42 +1,5 @@
 namespace town.library
 
-// A preview never enters the maps of sources being made for the piece. Its
-// generation distinguishes even two presses of the same row with a stop between.
-priv fn stop(mut b: BrowserState, mut out: town.desk.Asks) {
-    if b.asking.is_some() || b.playing { let _ = out.ask(.Hush) }
-    b.preview = .None
-    b.playing = false
-    b.asking = .None
-}
-
-fn preview_answer(mut b: BrowserState, answer: town.desk.Answer) {
-    if b.asking != .Some(answer.id) { return }
-    b.asking = .None
-    b.playing = answer.outcome is .Done
-    if !b.playing { b.preview = .None }
-    if answer.outcome is .Refused { why } { b.notice = why.clone() }
-}
-
-fn finish_preview(mut b: BrowserState, desk: town.desk.Town, move result: Rendered, mut out: town.desk.Asks) {
-    if result.preview != .Some(b.generation) || b.preview.is_none() { return }
-    if result.piece != desk.piece.number { b.preview = .None; return }
-    match move result.outcome {
-        .Err(err) => {
-            b.preview = .None
-            b.notice = match err {
-                .NotYet { why } => if why.starts_with("tuning") { "The Mac can only play this sound in equal tuning." } else { "The Mac cannot play this sound yet." }
-                .LoadFailed { .. } | .MissingDevice { .. } => "The instrument or one of its effects could not be opened."
-                .MissingPreset { preset, .. } => "The preset $preset is missing."
-                _ => "The Mac could not play this sound."
-            }
-        }
-        .Ok(ready) => {
-            let gain = if b.db <= -60.0 { 0.0 } else { std.f64.pow(10.0, b.db / 20.0) }
-            b.asking = .Some(out.ask(.Hear { frames: move ready.frames, from: 0.0, gain }))
-        }
-    }
-}
-
 // Paint belongs to the field, not to desk.Hand (which holds a selection).
 priv fn choose(mut b: BrowserState, desk: town.desk.Town, ix: u64, move source: town.score.Source, mut out: town.desk.Asks) {
     let .Some(index) = b.index else { return }
@@ -74,36 +37,28 @@ fn prepare_brush(mut b: BrowserState, desk: town.desk.Town, args: std.json.Value
         choose(mut b, desk, ix, move source, mut out)
         return .None
     }
-    .Some("There is no factory sound with that soundId.")
+    .Some("There is no sound with that soundId.")
 }
 
-priv fn pick(mut b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, play: bool, mut out: town.desk.Asks) -> bool {
-    let again = b.preview == .Some(ix) && (!b.playing || desk.heard_at.is_some())
-    stop(mut b, mut out)
-    if again && (play || b.play_on_click) { return false }
+priv fn pick(mut b: BrowserState, mut p: Preview, desk: town.desk.Town, bench: Bench, ix: u64, play: bool, mut out: town.desk.Asks) -> bool {
+    let again = playing_row(p, b, ix, desk)
+    stop(mut p, mut out)
+    if again && play { return false }
     let .Some(index) = b.index else { return false }
     if ix >= index.sounds.len() { return false }
     let e = index.sounds[ix]
     if !(b.mode is .Samples) {
         b.picked = .Some(ix)
         b.notice = e.why_silent.clone() ?? ""
-        return false
+    } else {
+        let source = source_for_entry(e, desk.piece)
+        choose(mut b, desk, ix, move source, mut out)
+        let args = std.json.object()
+        args.push("tool", .Str { value: "paint" })
+        let _ = out.ask(.Have { part: .Field, tool: "set_paint_tool", with: args.finish() })
     }
-    let source = source_for_entry(e, desk.piece)
-    let id = source.id.clone()
-    let url = e.url.clone()
-    choose(mut b, desk, ix, move source, mut out)
-    let args = std.json.object()
-    args.push("tool", .Str { value: "paint" })
-    let _ = out.ask(.Have { part: .Field, tool: "set_paint_tool", with: args.finish() })
-    if !b.notice.is_empty() { return false }
-    if !play && !b.play_on_click { return false }
-    b.generation += 1
-    let job = Job { source: id.clone(), url, piece: desk.piece.number, shift: piece_transpose(desk.piece),
-        bpm: piece_bpm(desk.piece), tuning: piece_source_tuning(desk.piece, id), preview: .Some(b.generation) }
-    if !bench.jobs.try_send(move job).is_ok() { b.notice = "The sound could not be prepared."; return false }
-    b.preview = .Some(ix)
-    true
+    if !play && !p.play_on_click { return false }
+    audition(mut p, b, desk, bench, ix)
 }
 
 priv fn brush_row(b: BrowserState, desk: town.desk.Town) -> Option<u64> {
@@ -117,12 +72,11 @@ priv fn brush_row(b: BrowserState, desk: town.desk.Town) -> Option<u64> {
 }
 
 /// Returns true only when the window needs to poll for one more worker result.
-fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) -> bool {
+fn on_samples(mut b: BrowserState, mut p: Preview, desk: town.desk.Town, bench: Bench, move msg: Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) -> bool {
     let reset = true
     match move msg {
         .Query(q) => b.query = move q
         .ClearQuery => b.query = ""
-        .PickSource(src) => { b.source = src; b.pack_menu_open = false }
         .TogglePackMenu => { b.pack_menu_open = !b.pack_menu_open; return false }
         .PickPack(id) => { b.pack = move id; b.pack_menu_open = false }
         .PickScope(scope) => b.scope = scope
@@ -143,19 +97,17 @@ fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg:
             else { let _ = b.starred.insert(move id) }
             reset = false
         }
-        .PlayOnClick => { b.play_on_click = !b.play_on_click; return false }
-        .Volume(db) => { b.db = std.num.clamp(std.f64.round(db * 10.0) / 10.0, -60.0, 6.0); return false }
-        .PickRow(ix) => return pick(mut b, desk, bench, ix, false, mut out)
-        .HearRow(ix) => return pick(mut b, desk, bench, ix, true, mut out)
-        .StopPreview => { stop(mut b, mut out); return false }
+        .PickRow(ix) => return pick(mut b, mut p, desk, bench, ix, false, mut out)
+        .HearRow(ix) => return pick(mut b, mut p, desk, bench, ix, true, mut out)
         .DragRow { entry_ix, ev } => {
             if ev.kind is .Start { b.dragging = false; return false }
             if ev.kind is .Cancel { b.dragging = false; let _ = out.ask(.Carry(.None)); return false }
             if !b.dragging && ev.dx * ev.dx + ev.dy * ev.dy < 9.0 {
-                if ev.kind is .End { return pick(mut b, desk, bench, entry_ix, false, mut out) }
+                if ev.kind is .End { return pick(mut b, mut p, desk, bench, entry_ix, false, mut out) }
                 return false
             }
             let .Some(index) = b.index else { return false }
+            if entry_ix >= index.sounds.len() { b.dragging = false; let _ = out.ask(.Carry(.None)); return false }
             let source = source_for_entry(index.sounds[entry_ix], desk.piece)
             let dropped = ev.kind is .End
             b.dragging = !dropped
@@ -177,7 +129,7 @@ fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg:
         }
         .IntoList { list_id } => { cmds.focus(list_id); cmds.send(.Walk { down: true, view_h: b.viewport }); return false }
         .ToggleHearBrush => {
-            if brush_row(b, desk) is .Some(i) && b.flat[i] is .Sample { entry_ix } { return pick(mut b, desk, bench, entry_ix, true, mut out) }
+            if brush_row(b, desk) is .Some(i) && b.flat[i] is .Sample { entry_ix } { return pick(mut b, mut p, desk, bench, entry_ix, true, mut out) }
             return false
         }
         .Walk { down, view_h } => {
@@ -189,7 +141,7 @@ fn on_samples(mut b: BrowserState, desk: town.desk.Town, bench: Bench, move msg:
                 let row = if down { start } else { start - 1 }
                 if b.flat[row] is .Sample { entry_ix } {
                     scroll_row_into_view(mut b, row, view_h)
-                    let pending = pick(mut b, desk, bench, entry_ix, false, mut out)
+                    let pending = pick(mut b, mut p, desk, bench, entry_ix, false, mut out)
                     if b.index is .Some(idx) {
                         let entry = idx.sounds[entry_ix]
                         let _ = out.ask(.Say { title: entry.name.clone(), text: entry.why_silent.clone() ?? entry.description.clone() })
@@ -233,11 +185,14 @@ fn silent_line(s: State, desk: town.desk.Town) -> str {
                 let reason = s.failed.get(src.id) ?? ""
                 why = if reason.contains("missing") { "The recording is missing." } else if reason.contains("entry") { "The piece does not list its recording." } else { "The recording cannot be read." }
             } else if s.browser.index is .Some(index) {
+                let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
                 for e in index.sounds {
-                    if e.url != url { continue }
+                    if e.url != url[0..end] { continue }
                     name = e.name.clone()
                     why = e.why_silent.clone() ?? "The instrument or one of its effects could not be played."
-                    if (s.failed.get(src.id) ?? "").starts_with("Not supported yet: tuning") { why = "The Mac can only play this sound in equal tuning." }
+                    let failure = s.failed.get(src.id) ?? ""
+                    if failure.starts_with("The way ") || failure.starts_with("The variation ") { why = failure.clone() }
+                    if failure.starts_with("The recording for ") { why = failure.clone() }
                     break
                 }
             }

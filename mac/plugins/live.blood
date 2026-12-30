@@ -8,7 +8,8 @@ pub fn about(id: str, item: Found, knobs: Vec<Knob>) -> town.sound.About {
         if !k.automatable || k.bypass { continue }
         let high = (std.num.max(2, k.choices.len()) - 1).to_f64()
         let start = k.initial * high
-        rows.push(town.sound.Knob { key: "p${k.id}", index: k.index, name: k.name.clone(), unit: k.label.clone(), least: 0.0, most: high, scale: 1.0 / high, start: if k.choices.is_empty() { start } else { start.round() }, choices: k.choices.clone() })
+        // Only the editor knows physical units. The piece stores a fraction or a choice index.
+        rows.push(town.sound.Knob { key: "p${k.id}", index: k.index, name: k.name.clone(), least: 0.0, most: high, scale: 1.0 / high, start: if k.choices.is_empty() { start } else { start.round() }, choices: k.choices.clone() })
     }
     town.sound.About { id: id.clone(), name: item.name.clone(), kind: kind.clone(), category: kind, notes: item.instrument, floats: 0, knobs: move rows, presets: [], samples: [] }
 }
@@ -122,10 +123,14 @@ priv fn catalog(mut s: State, score: town.score.Score, mut out: town.desk.Asks) 
     s.publish = false
 }
 
-priv fn remember(mut l: Live, state: str, mut out: town.desk.Asks) {
+priv fn remember(mut s: State, mut l: Live, state: str, mut out: town.desk.Asks) {
     if state.is_empty() || l.state == .Some(state.clone()) { return }
     l.state = .Some(state.clone())
-    let _ = out.ask(.Keep { device: l.device.clone(), state: state.clone() })
+    let id = out.ask(.Keep { device: l.device.clone(), state: state.clone() })
+    if s.file.take() is .Some(f) {
+        if f.request.ask is .Reply { .. } { f.keeps.push(id) }
+        s.file = .Some(move f)
+    }
 }
 
 priv fn changed(s: State, l: Live, score: town.score.Score, index: u32, value: f64, mut out: town.desk.Asks) {
@@ -157,13 +162,13 @@ priv fn receive(mut s: State, mut l: Live, desk: town.desk.Town, b: Bench, move 
             l.dirty = true
         }
         .Saved { state } => if l.saves.try_remove(0) is .Some(id) {
-            if id == 0 || saved(mut s, id, l, state.is_empty()) { remember(mut l, state, mut out) }
+            if id == 0 || saved(mut s, id, l, state.is_empty()) { remember(mut s, mut l, state, mut out) }
         }
         .Captured { state, params } => if l.captures.try_remove(0) is .Some(id) { captured(mut s, b, l, id, move state, move params) }
         .Shown { .. } => { l.shown = true; window_answer(mut l, mut out, true, "") }
         .Hidden { user, state } => {
             l.shown = false
-            remember(mut l, state, mut out)
+            remember(mut s, mut l, state, mut out)
             if !user { window_answer(mut l, mut out, false, "") }
         }
         .NoWindow => window_answer(mut l, mut out, false, "${l.name} has no window of its own.")

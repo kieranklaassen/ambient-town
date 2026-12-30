@@ -112,6 +112,9 @@ pub struct PendingReplace {
 /// are private and whose extractors are package-private, so no other package can read it
 /// and it is never written to files, printed, or placed in any `Ask` or errand reply.
 pub struct State {
+    kept: Kept = Kept {}
+    line: Line = Line {}
+    line_timer: bool = false
     pub token: SecretToken = SecretToken.empty()
     pub sign_out_token: SecretToken = SecretToken.empty()
     pub server: Option<str> = .None
@@ -162,6 +165,10 @@ pub struct State {
 
 /// Messages handled by `town.cloud.on`.
 pub enum Msg {
+    Kept(Keep)
+    Exported { era: u64, number: u64, files: Vec<ExportFile>, duration: f64, lufs: f64, peak: f64 }
+    StationTick
+    Control(bool)
     Begin
     Shown
     People(Sharing)
@@ -203,6 +210,7 @@ pub enum Msg {
 pub fn draw(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
     match desk.sheet {
         .Account => draw_account_sheet(s, desk, mut v)
+        .Publish => draw_kept(s, mut v)
         _ => {}
     }
 }
@@ -241,6 +249,7 @@ pub fn ensure_poll(mut s: State, mut cmds: ui.Cmds<Msg>) {
 /// True when any network request or bench job is still in flight.
 pub fn has_inflight(s: State) -> bool {
     !s.started
+        || kept_busy(s.kept)
         || s.sign_in_req is .Some(_)
         || s.saving_sign_in
         || s.look_req is .Some(_)
@@ -256,6 +265,7 @@ pub fn has_inflight(s: State) -> bool {
 
 /// Cancels all in-flight network requests (e.g. on sign-out or shutdown).
 pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
+    cancel_kept(s.kept)
     if s.people.request is .Some(r) {
         town.net.Net.cancel(r.req)
         town.net.Net.forget(r.req)
@@ -307,6 +317,7 @@ pub fn cancel_all_requests(mut s: State) needs { town.net.Net } {
 
 /// Refuses any queued errands whose work cannot proceed after signing out.
 pub fn fail_pending_errands(mut s: State, mut out: town.desk.Asks, why: str) {
+    clear_kept(mut s.kept, mut out, why)
     if s.people.request is .Some(r) && r.errand is .Some(eid) { refuse_errand(mut out, eid, why) }
     if s.people.lookup is .Some(e) { refuse_errand(mut out, e.id, why) }
     s.people = People {}
@@ -419,9 +430,27 @@ pub fn on(
     mut out: town.desk.Asks,
     mut cmds: ui.Cmds<Msg>,
 ) needs { std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net } {
-    sync_link_with_town(mut s, desk)
+    if msg is .StationTick { s.line_timer = false; return }
+    if s.line.following {
+        match msg {
+            .Close | .Hover { .. } | .Control(_) | .Kept(.Back) => {}
+            .Do(e) => if e.tool != "get_stations" && e.tool != "set_station" && e.tool != "get_cloud_state" { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
+            .Look => {
+                s.polling = false
+                poll_bench(mut s, desk, bench, mut out, mut cmds)
+                if s.line.job != 0 { ensure_poll(mut s, mut cmds) }
+                return
+            }
+            _ => return
+        }
+    } else {
+        check_exports(mut s, desk.piece.number, mut out)
+        sync_link_with_town(mut s, desk)
+    }
 
     match move msg {
+        .StationTick => {}
+        .Control(enter) => station_choice(mut s, desk, enter, s.line.confirm, .None, mut out)
         .Begin => {
             s.server = resolve_server()
             s.kept_dir = resolve_kept_dir()
@@ -436,7 +465,14 @@ pub fn on(
             })
             ensure_poll(mut s, mut cmds)
         }
-        .Shown => if s.account is .Some(_) {
+        .Exported { era, number, files, duration, lufs, peak } => if era == s.account_era && number == desk.piece.number {
+            exported(mut s, move files, duration, lufs, peak, bench)
+            ensure_poll(mut s, mut cmds)
+        }
+        .Kept(action) => kept_action(mut s, move action, bench, mut out, mut cmds)
+        .Shown => if desk.sheet is .Publish {
+            kept_action(mut s, .Refresh, bench, mut out, mut cmds)
+        } else if s.account is .Some(_) {
             start_refresh_list(mut s, mut cmds)
             s.people.refresh_invitations = invites(s)
         }
@@ -583,6 +619,7 @@ pub fn on(
             poll_bench(mut s, desk, bench, mut out, mut cmds)
             poll_network(mut s, desk, bench, mut out, mut cmds)
             poll_sharing(mut s, bench, mut out, mut cmds)
+            poll_kept(mut s, bench, mut out, mut cmds)
             if was_owner && !invites(s) {
                 s.people.note = .None
                 s.people.invitations = .None
@@ -611,7 +648,7 @@ pub fn on(
                 }
                 if s.newer is .Some(nw) { let _ = s.dates.insert(nw.theirs.updated_at.clone(), saved_when(nw.theirs.updated_at, now)) }
             }
-            if has_inflight(s) {
+            if has_inflight(s) || s.line.job != 0 {
                 ensure_poll(mut s, mut cmds)
             }
         }
@@ -781,7 +818,11 @@ priv fn poll_bench(
             .Err(_) => break
         }
         match move res {
-            .StartupLoaded { account, token, keychain_error, link, pending, number, mark } => {
+            .PackedStation { key, packed } => packed_station(mut s.line, key, move packed)
+            .ReadStation { key, score } => read_station(mut s.line, key, move score)
+            .Export { key, result } => export_result(mut s, key, move result, bench, mut out, mut cmds)
+            .StartupLoaded { account, token, keychain_error, link, pending, number, mark, keeping } => {
+                if s.kept.setting == 0 { s.kept.on = keeping }
                 s.started = true
                 s.pending = move pending
                 if number == desk.piece.number && mark == edit_mark(desk) && link is .Some(_) {
@@ -1044,11 +1085,28 @@ priv fn handle_errand(
     bench: Bench,
     mut out: town.desk.Asks,
     mut cmds: ui.Cmds<Msg>,
-) needs { std.sys.Random, town.net.Net } {
+) needs { std.sys.Random, town.net.Net, std.sys.Env, std.sys.Clock } {
     let eid = errand.id
     let tool = errand.tool
     let with = errand.with
 
+    if tool == "get_cloud_state" {
+        tell_errand(mut out, eid, cloud_state(s))
+        return
+    }
+    if tool == "get_kept_exports" || tool == "set_keep_exports" || tool == "save_kept_export" || tool == "delete_kept_export" {
+        kept_tool(mut s, .Some(eid), tool, with, bench, mut out, mut cmds)
+        return
+    }
+    if tool == "get_stations" || tool == "set_station" {
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        if tool == "set_station" && !(field(with, "mode") is .Null) {
+            let mode = text_at(with, "mode")
+            if mode != "control" && mode != "alone" { refuse_errand(mut out, eid, "Choose control or alone."); return }
+            station_choice(mut s, desk, mode == "control", json_bool_field(with, "confirmed") == .Some(true), .Some(eid), mut out)
+        } else { tell_errand(mut out, eid, roster(s.line)) }
+        return
+    }
     if tool == "share_session" || tool == "invite_person" || tool == "copy_shared_session" {
         sharing_errand(mut s, eid, tool, with, true, mut out, mut cmds)
         return

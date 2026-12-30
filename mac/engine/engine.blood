@@ -10,6 +10,7 @@ pub struct Engine {
     priv listen_at: u64 = 0, priv listening: Vec<town.desk.From> = [], priv waiting: Vec<u64> = []
     priv sources: Map<str, u64>, priv graph: Heap, priv retired: Vec<Heap>
     priv plugs: Plugs, priv shown: Option<town.score.Score> = .None
+    priv trims: Map<str, f64> = Map.new()
 }
 
 /// A desk without speakers, for an export or a test.
@@ -37,6 +38,7 @@ pub fn Engine.new(sounds: str) -> town.engine.Engine needs { town.sound.Library,
 
 /// After five milliseconds even the last release from before SAFE has finished.
 pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: town.sound.Catalog) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    collect_cues(e.clock, false)
     let safe = heard(e.clock, SAFE)
     if safe != 0 {
         let waiting = std.mem.replace(mut e.retired, [])
@@ -56,8 +58,11 @@ pub fn Engine.show(mut e: town.engine.Engine, score: town.score.Score, catalog: 
         }
     }
     e.catalog = catalog.clone()
+    open_tone(e.clock, e.catalog, e.folder)
     let next = build(score, [], e.folder, e.catalog, e.sources, e.plugs, mut e.graph)
-    e.shown = if next.native { .Some(score.clone()) } else { .None }
+    metronome(mut next, mut e.graph, score, e.catalog, e.folder)
+    e.shown = .Some(score.clone())
+    set_levels(next, e.trims)
     tell(e.clock, NEXT, next.root)
     e.retired.push(std.mem.replace(mut e.graph, move next))
 }
@@ -123,10 +128,14 @@ pub fn Engine.pass(e: Engine) -> u64 needs { std.Unsafe } {
 pub fn Engine.at(e: town.engine.Engine) -> f64 needs { std.Unsafe } {
     let serial = word(e.clock, ORDER)
     let slot = request(e.clock, serial)
-    let at = if word(slot, 3) > heard(e.clock, TAKEN) { word(slot, 1) } else { heard(e.clock, FRAME) }
-    at.to_f64() / RATE
+    let at = if word(slot, 3) > heard(e.clock, TAKEN) { word(slot, 1).to_f64() } else { std.f64.from_bits(heard(e.clock, FRAME)) }
+    at / RATE
 }
-pub fn Engine.tape(mut _e: town.engine.Engine, _speed: f64) needs { std.Unsafe } {}
+pub fn Engine.tape(mut e: town.engine.Engine, speed: f64) needs { std.Unsafe } {
+    if std.f64.is_finite(speed) && speed > 0.0 {
+        tell(e.clock, TAPE, std.f64.to_bits(std.f64.max(0.25, std.f64.min(4.0, speed))))
+    }
+}
 
 pub fn Engine.note_on(mut _e: town.engine.Engine, _track: str, _note: town.desk.Note) needs { std.Unsafe } {
     let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Down, _note.id, _note.hz, _note.force, 0.0) }
@@ -137,9 +146,6 @@ pub fn Engine.bend(mut _e: town.engine.Engine, _track: str, _id: u32, _hz: f32, 
 pub fn Engine.note_off(mut _e: town.engine.Engine, _track: str, _id: u32) needs { std.Unsafe } {
     let _ = _e.graph.keys.modify(_track) { mut keys => keys.post(.Up, _id, 0.0, 0.0, 0.0) }
 }
-
-/// Lays a performance over the piece.
-pub fn Engine.lay(mut _e: town.engine.Engine, _perform: town.desk.Perform) needs { std.Unsafe } {}
 
 /// Peaks of the last rendered block. Both sides are published in one word.
 pub fn Engine.levels(e: town.engine.Engine, mut into: Map<str, town.desk.Level>) needs { std.Unsafe } {
@@ -172,6 +178,8 @@ fn nothing() -> town.sound.Frames { town.sound.Frames { rate: RATE, left: [], ri
 pub fn Engine.finish(move e: Engine) needs { town.sound.Library, std.Unsafe } {
     if e.speakers || e.last_input != 0 { tell(e.clock, QUIT, 1); return }
     clear_previews(e.clock, 0)
+    collect_cues(e.clock, true)
+    close_tone(e.clock)
     for p in e.plugs.wakes.values_view() { town.sound.Library.free(p) }
     for p in e.waiting { town.sound.Library.free(p) }
     if e.listen_at != 0 { town.sound.Library.free(e.listen_at) }

@@ -126,6 +126,8 @@ priv fn draw_signed_in(s: State, desk: town.desk.Town, acc: Account, host: str, 
     let l = town.pro.Look.own()
     let working = !(s.busy is .Idle)
     notes(s, false, mut v)
+    station_panel(s.line, false, mut v)
+    if s.line.following { return }
     if s.people.show_shared && !s.shared.is_empty() { draw_shared_list(s, desk, s.shared.view_of(), working, mut v) }
 
     // Account identity + Sign out
@@ -472,7 +474,33 @@ priv fn draw_shared_list(s: State, _desk: town.desk.Town, rows: [SharedSummary],
 
 /// The same notes fit under the top bar when the Account sheet is shut.
 pub fn draw_notes(s: State, mut v: ui.View<Msg>) {
+    if s.line.offered || s.line.following { station_panel(s.line, true, mut v) }
+    if s.line.following { return }
     notes(s, true, mut v)
+}
+
+priv fn station_panel(line: Line, outside: bool, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    if !outside {
+        sheet_heading(mut v, "stations", "Stations · ${line_status(line)}")
+        sheet_status(mut v, "here", if leading(line) { "Mac app · This station · Main station" } else { "Mac app · This station" })
+        for i in 0..line.peers.len() {
+            let p = line.peers[i]
+            let role = if p.gone != 0 { "Away" } else if p.compat != COMPAT { "Other build" } else if main_peer(line) == .Some(i) { "Main station" } else if p.remote { "Control mode" } else if p.claim != 0 { "Playing" } else { "On the line" }
+            sheet_status(mut v, "peer$i", "${p.name} · $role")
+        }
+    }
+    if !line.note.is_empty() { sheet_error(mut v, "station_note", line.note) }
+    if !line.following && first_peer(line) is .None { return }
+    let name = if main_peer(line) is .Some(i) { line.peers[i].name.clone() } else { "another station" }
+    let style = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0) })
+    v.row("station_mode", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0, style }) { mut v =>
+        sheet_status(mut v, "mode", if line.following { if present(line) { "Control mode · $name" } else { "Waiting for $name" } } else { "Control $name?" })
+        if !line.following {
+            town.pro.button(mut v, "control", if line.confirm { "Enter anyway" } else { "Control mode" }, town.pro.Press {}, town.pro.Info { title: "Control mode", text: "Puts this piece aside and works the main station without playing here." }, l, say, .Control(true))
+        }
+        town.pro.button(mut v, "alone", "Play here", town.pro.Press {}, town.pro.Info { title: "Play here", text: "Returns to this Mac's own piece and plays it here." }, l, say, .Control(false))
+    }
 }
 
 priv fn notes(s: State, outside: bool, mut v: ui.View<Msg>) {

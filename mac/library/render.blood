@@ -21,6 +21,8 @@ pub enum RenderError {
     MissingPreset { device: str, preset: str }
     /// A compiled library could not be opened or initialised.
     LoadFailed { id: str, path: str }
+    RecordingFailed { name: str }
+    InvalidVariation { why: str }
     /// The bank archive, catalog, or environment path could not be read.
     Unreadable { what: str }
     /// A sound kind or recipe feature not rendered yet in this stage.
@@ -36,6 +38,8 @@ pub fn RenderError.message(e: town.library.RenderError) -> str {
         .MissingDevice { id } => "Device \"$id\" has no compiled library in the catalog."
         .MissingPreset { device, preset } => "Device \"$device\" has no preset \"$preset\"."
         .LoadFailed { id, path } => "Device \"$id\" failed to load from \"$path\"."
+        .RecordingFailed { name } => "The recording for $name could not be opened."
+        .InvalidVariation { why } => why.clone()
         .Unreadable { what } => "Could not read $what."
         .NotYet { why } => "Not supported yet: $why."
         .NonFinite { url } => "Sound \"$url\" rendered a non-finite sample."
@@ -65,64 +69,22 @@ priv fn mod12_f64(x: f64) -> f64 {
     mod12_i64(round_half_up(x).to_i64()).to_f64()
 }
 
-priv fn is_kit_instrument(device_id: str) -> bool {
-    match device_id {
-        "drum-kit" | "glitch-kit" | "club-kit" => true
-        _ => false
+fn source_tuning(tunings: town.play.PieceTunings, source_id: str) -> town.play.KeyTuning {
+    let keys = town.play.tuned_as(tunings, "brush-$source_id").key_tuning()
+    if keys.tuning == .Equal { return town.play.EQUAL_TUNING }
+    keys.root = mod12_i64(keys.root.to_i64()).to_i32()
+    keys
+}
+
+/// A patch can name its own tuning. Without a supplied root it follows the bank's transposition.
+fn effective_tuning(recipe: FactorySound, keys: town.play.KeyTuning, shift: i64) -> town.play.KeyTuning {
+    if recipe.kit == .Some(true) { return town.play.EQUAL_TUNING }
+    if recipe.patch.instrument is .Some(inst) && town.play.is_kit_instrument(inst.device_id) { return town.play.EQUAL_TUNING }
+    if recipe.patch.tuning is .Some(name) && town.play.TuningId.from_id(name) is .Some(tuning) {
+        let root = if keys.tuning == .Equal { mod12_i64(shift).to_i32() } else { keys.root }
+        return town.play.KeyTuning { tuning, root }
     }
-}
-
-priv fn is_key_tuning_id(name: str) -> bool {
-    match name {
-        "equal" | "by-ear" | "just" | "pythagorean" | "meantone" | "slendro" | "pelog"
-        | "rast" | "bayati" | "long-piano" | "blue" | "sevens" | "neutral" | "overtones"
-        | "undertones" | "well" | "sixth-comma" | "third-comma" | "five-equal" | "seven-equal"
-        | "hijaz" | "saba" | "sikah" | "shur" => true
-        _ => false
-    }
-}
-
-priv fn tuning_name_from(entry: std.json.Value) -> Option<str> {
-    let .Some(name_v) = entry.get_view("name") else { return .None }
-    let .Some(name) = name_v.as_str() else { return .None }
-    if is_key_tuning_id(name) { .Some(move name) } else { .None }
-}
-
-/// The tuning name specified for `source_id` in `piece.session.score.meta`, or `"equal"` when absent or unknown.
-fn piece_source_tuning(piece: town.score.Document, source_id: str) -> str {
-    let .Some(meta) = piece.session.score.meta else { return "equal" }
-    let holder = "brush-$source_id"
-    if meta.get_view("tunings") is .Some(tunings) {
-        if tunings.get_view(holder) is .Some(own) {
-            if tuning_name_from(own) is .Some(name) { return name }
-        }
-    }
-    if meta.get_view("tuning") is .Some(piece_tuning) {
-        if tuning_name_from(piece_tuning) is .Some(name) { return name }
-    }
-    "equal"
-}
-
-fn fixed_tuning(recipe: town.library.FactorySound) -> Option<str> {
-    let inst_is_kit = match recipe.patch.instrument {
-        .Some(dev) => is_kit_instrument(dev.device_id)
-        .None => false
-    }
-    if recipe.kit == .Some(true) || inst_is_kit { return .Some("equal") }
-    if recipe.patch.tuning is .Some(t) && is_key_tuning_id(t) { return .Some(t.clone()) }
-    .None
-}
-
-/// The tuning name that holds for `recipe` given the piece/track tuning `piece_tuning`.
-fn effective_tuning(recipe: town.library.FactorySound, piece_tuning: str) -> str {
-    if fixed_tuning(recipe) is .Some(t) { return move t }
-    if is_key_tuning_id(piece_tuning) { piece_tuning.clone() } else { "equal" }
-}
-
-/// The tuning name that holds for `recipe` in `piece`, following `own-tuning.ts` and `tuning-of.ts`.
-fn sound_tuning(recipe: town.library.FactorySound, piece: town.score.Document) -> str {
-    let holder_id = "${FACTORY_SAMPLE_ID_BASE + recipe.number}"
-    effective_tuning(recipe, piece_source_tuning(piece, holder_id))
+    keys
 }
 
 /// Whether transposing the key changes any note or pitched device parameter of `recipe`.
@@ -139,14 +101,9 @@ fn sound_moves_with_key(recipe: town.library.FactorySound) -> bool {
     false
 }
 
-/// Equal-temperament frequency in Hz for a MIDI note number (A4 = 440 Hz).
-fn note_frequency(note: f64) -> f64 {
-    440.0 * std.f64.exp2((note - 69.0) / 12.0)
-}
-
 /// Moves a note to the nearest pitch that fits a whole number of cycles into `loop_sec`.
 fn whole_cycles(note: f64, loop_sec: f64) -> f64 {
-    let cycles = round_half_up(note_frequency(note) * loop_sec)
+    let cycles = round_half_up(town.play.hz(note) * loop_sec)
     if cycles <= 0.0 { return note }
     69.0 + 12.0 * std.f64.log2(cycles / loop_sec / 440.0)
 }
@@ -465,7 +422,7 @@ fn phrase_events(phrase: town.library.Phrase, sample_rate: f64, round_sec: f64, 
             std.f64.max(0.0, round_half_up(note.at_sec * sample_rate)).to_u64()
         }
         let dur_frames = std.f64.max(1.0, round_half_up(note.dur_sec * sample_rate)).to_u64()
-        let freq = note_frequency(note.note)
+        let freq = town.play.hz(note.note)
         let gain = note.gain ?? DEFAULT_PHRASE_GAIN
         let id = i.to_i32()
         events.push(town.library.NoteEvent { frame, order: seq, on: true, id, frequency: freq, gain })
@@ -510,15 +467,23 @@ fn parse_factory_url(url: str) -> str fails { town.library.RenderError } {
     if url.starts_with("take:") { fail .NotYet { why: "recorded takes are not rendered yet" } }
     if url.starts_with("made:") { fail .NotYet { why: "made sounds are not rendered yet" } }
     if !url.starts_with("factory:") { fail .NoSuchSound { url: url.clone() } }
-    let id = url[8..url.len()].clone()
+    let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
+    let id = url[8..end].clone()
     if id.is_empty() { fail .NoSuchSound { url: url.clone() } }
-    if id.contains("~") { fail .NotYet { why: "sound variants are not rendered yet" } }
-    if id.contains("@") { fail .NotYet { why: "way takes are not rendered yet" } }
     id
 }
 
-/// Rejects recipes or tuning names not yet supported in this stage.
-fn validate_recipe_tuning(recipe: town.library.FactorySound, piece_tuning: str) fails { town.library.RenderError } {
+fn factory_recipe(url: str, id: str, sounds: Map<str, FactorySound>) -> FactorySound fails { RenderError } {
+    let .Some(base) = sounds.get_view_str(id) else { fail .NoSuchSound { url: url.clone() } }
+    if !url.contains("~") && !url.contains("@") { return base.to_owned() }
+    match town.play.varied_recipe(url, as_json(base.to_owned())) {
+        .Refused { why } => fail .InvalidVariation { why: move why }
+        .Told(value) => std.json.decode<FactorySound>(value.encode()) catch { _ => { fail .Unreadable { what: "the varied sound" } } }
+        _ => fail .Unreadable { what: "the varied sound" }
+    }
+}
+
+fn validate_recipe(recipe: town.library.FactorySound) fails { town.library.RenderError } {
     if recipe.source.is_some() { fail .NotYet { why: "sounds made from another recording" } }
     if recipe.patch.maker.is_some() { fail .NotYet { why: "instruments played by a note maker" } }
     if recipe.kit_level == .Some(true) { fail .NotYet { why: "sounds mixed at the drum kit's own level" } }
@@ -528,18 +493,11 @@ fn validate_recipe_tuning(recipe: town.library.FactorySound, piece_tuning: str) 
             fail .NotYet { why: "notes with individual bends or pressure" }
         }
     }
-    let tuning = effective_tuning(recipe, piece_tuning)
-    if tuning != "equal" { fail .NotYet { why: "tuning \"$tuning\"" } }
 }
 
-/// Rejects recipes or piece tunings not yet supported in this stage.
-fn validate_recipe(recipe: town.library.FactorySound, piece: town.score.Document) fails { town.library.RenderError } {
-    validate_recipe_tuning(recipe, piece_source_tuning(piece, "${FACTORY_SAMPLE_ID_BASE + recipe.number}"))?
-}
-
-priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.library.PatchDevice, rate: f64, need_notes: bool) -> town.sound.Sound needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.library.PatchDevice, rate: f64, need_notes: bool,
+    recording_rate: f64, mut recordings: Vec<u64>) -> town.sound.Sound needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     if about.library.is_empty() { fail .MissingDevice { id: about.id.clone() } }
-    if !about.samples.is_empty() { fail .NotYet { why: "sample-loading device \"${about.id}\"" } }
     let resolved = device_params(about, device)?
     let lib_path = std.path.join(sounds_dir, about.library)
     let snd = town.sound.load(lib_path, about.floats, rate.to_f32()) catch {
@@ -548,6 +506,16 @@ priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.libra
     if snd.run == 0 || (need_notes && snd.on == 0) {
         town.sound.Sound.release(snd)
         fail .LoadFailed { id: about.id.clone(), path: lib_path }
+    }
+    for i in 0..about.samples.len() {
+        let data = if snd.load != 0 {
+            town.sound.recording(snd, i.to_u32(), std.path.join(sounds_dir, about.samples[i]), recording_rate)
+        } else { 0u64 }
+        if data == 0 {
+            town.sound.Sound.release(snd)
+            fail .RecordingFailed { name: about.name.clone() }
+        }
+        recordings.push(data)
     }
     if snd.set != 0 {
         for i in 0..about.knobs.len() {
@@ -560,7 +528,7 @@ priv fn load_device(sounds_dir: str, about: town.sound.About, device: town.libra
     snd
 }
 
-priv fn release_sounds(inst: Option<town.sound.Sound>, effects: Vec<town.sound.Sound>) needs { town.sound.Library } {
+priv fn release_sounds(inst: Option<town.sound.Sound>, effects: Vec<town.sound.Sound>, recordings: Vec<u64>) needs { town.sound.Library } {
     match inst {
         .Some(s) => town.sound.Sound.release(s)
         .None => {}
@@ -568,6 +536,7 @@ priv fn release_sounds(inst: Option<town.sound.Sound>, effects: Vec<town.sound.S
     for i in 0..effects.len() {
         town.sound.Sound.release(effects[i])
     }
+    for data in recordings { town.sound.Library.free(data) }
 }
 
 priv fn find_about_or_fail(catalog: town.sound.Catalog, device_id: str) -> town.sound.About fails { town.library.RenderError } {
@@ -606,8 +575,21 @@ priv fn faded_peak_stereo(left: [f32], right: [f32], frames: u64, fade_out: u64)
     peak
 }
 
+/// Tune transposed keys before fitting a whole number of cycles into the loop.
+fn render_notes(recipe: FactorySound, shift: i64, ratio: f64, keys: town.play.KeyTuning) -> Vec<PhraseNote> {
+    let tuning = effective_tuning(recipe, keys, shift)
+    let notes = recipe.phrase.notes.clone()
+    for i in 0..notes.len() {
+        notes[i].at_sec *= ratio
+        notes[i].dur_sec *= ratio
+        if recipe.kit != .Some(true) { notes[i].note = town.play.tune_key(notes[i].note + shift.to_f64(), tuning) }
+        if recipe.tuning == .Some("whole-cycles") { notes[i].note = whole_cycles(notes[i].note, recipe.duration_sec * ratio) }
+    }
+    notes
+}
+
 /// Renders one already-validated `FactorySound` at 48 kHz for a given key shift and optional piece BPM.
-fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str, keys: town.play.KeyTuning = town.play.EQUAL_TUNING, input: Option<town.sound.Frames> = .None, normalize: bool = true) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     let rate = SAMPLE_RATE
     let semitones = shift.to_f64()
     let ratio = tempo_ratio(recipe.bpm, bpm)
@@ -615,7 +597,7 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
     // Transform instrument and effects: key transposition first, then tempo scaling.
     let raw_inst = match recipe.patch.instrument {
         .Some(dev) => dev.clone()
-        .None => fail .NotYet { why: "effect chains without an instrument" }
+        .None => if input.is_some() { PatchDevice { device_id: "", bypass: true } } else { fail .NotYet { why: "effect chains without an instrument" } }
     }
     let inst_about: Option<town.sound.About> = if raw_inst.bypass {
         .None
@@ -655,23 +637,7 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
         .None => 0.0
     }
 
-    // Transform phrase: transpose (unless kit), tempo scale, then whole-cycles tuning.
-    let is_kit = recipe.kit == .Some(true)
-    let is_whole_cycles = recipe.tuning == .Some("whole-cycles")
-    let notes: Vec<town.library.PhraseNote> = Vec.with_capacity(recipe.phrase.notes.len())
-    for i in 0..recipe.phrase.notes.len() {
-        let n = recipe.phrase.notes[i]
-        let pitched = if is_kit { n.note } else { n.note + semitones }
-        let settled = if is_whole_cycles { whole_cycles(pitched, duration_sec) } else { pitched }
-        notes.push(town.library.PhraseNote {
-            at_sec: n.at_sec * ratio
-            dur_sec: n.dur_sec * ratio
-            note: settled
-            gain: n.gain
-            part: n.part.clone()
-            fingers: .None
-        })
-    }
+    let notes = render_notes(recipe, shift, ratio, keys)
 
     let frames = round_half_up(duration_sec * rate).to_u64()
     if frames == 0 { fail .Unreadable { what: "zero-length render for \"$url\"" } }
@@ -688,28 +654,23 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
         std.f64.max(0.0, round_half_up(skip_sec * rate)).to_u64()
     }
 
-    // Load active instrument and effects, releasing everything already loaded if a later step fails.
+    // KKF keeps the pointers. Release the devices before freeing their recordings,
+    // including slots loaded before a later recording or device failed.
+    let recordings: Vec<u64> = []
+    let inst_sound: Option<town.sound.Sound> = .None
+    let fx_sounds: Vec<town.sound.Sound> = Vec.with_capacity(fx_devs.len())
+    defer release_sounds(inst_sound, fx_sounds, recordings)
     let late: u64 = 0
     let align_latency = recipe.bpm.is_some()
-    let inst_sound: Option<town.sound.Sound> = match inst_about {
-        .Some(about) => {
-            if align_latency { late += about.latency.to_u64() }
-            .Some(load_device(sounds_dir, about, inst_dev, rate, true)?)
-        }
-        .None => .None
+    if inst_about is .Some(about) {
+        if align_latency { late += about.latency.to_u64() }
+        inst_sound = .Some(load_device(sounds_dir, about, inst_dev, rate, true, catalog.rate, mut recordings)?)
     }
-    let fx_sounds: Vec<town.sound.Sound> = Vec.with_capacity(fx_devs.len())
     for i in 0..fx_devs.len() {
         if align_latency { late += fx_abouts[i].latency.to_u64() }
-        let fx = load_device(sounds_dir, fx_abouts[i], fx_devs[i], rate, false) catch {
-            e => {
-                release_sounds(inst_sound, fx_sounds)
-                fail e
-            }
-        }
+        let fx = load_device(sounds_dir, fx_abouts[i], fx_devs[i], rate, false, catalog.rate, mut recordings)?
         fx_sounds.push(fx)
     }
-    defer release_sounds(inst_sound, fx_sounds)
 
     let total = late + skip + frames + crossfade
     let events = match inst_sound {
@@ -759,8 +720,15 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
             .Some(inst) => town.sound.Dsp.play(inst.run, inst.state, cur_l, count, cur_r, count)
             .None => {
                 for k in 0..count {
-                    std.ffi.MutPtr.from_raw<f32>(cur_l + k * 4).write(0.0f32)
-                    std.ffi.MutPtr.from_raw<f32>(cur_r + k * 4).write(0.0f32)
+                    let i = cursor + k
+                    let l = 0.0f32
+                    let r = 0.0f32
+                    if input is .Some(dry) && i < dry.left.len() {
+                        l = dry.left[i]
+                        r = dry.right[i]
+                    }
+                    std.ffi.MutPtr.from_raw<f32>(cur_l + k * 4).write(l)
+                    std.ffi.MutPtr.from_raw<f32>(cur_r + k * 4).write(r)
                 }
             }
         }
@@ -806,7 +774,7 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
     let peak_after_fades = recipe.bpm.is_some() && !loops
     let peak = if peak_after_fades { faded_peak_stereo(kept_l, kept_r, frames, fade_out) } else { raw_peak }
 
-    if peak > 0.0 {
+    if normalize && peak > 0.0 {
         let scale = std.f64.pow(10.0, FACTORY_PEAK_DB / 20.0) / peak
         for i in 0..frames {
             kept_l[i] = (kept_l[i].to_f64() * scale).to_f32()
@@ -825,7 +793,12 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
 
 /// Renders one already-validated `FactorySound` at 48 kHz against `catalog` and compiled libraries in `sounds_dir`.
 fn render_recipe(recipe: town.library.FactorySound, piece: town.score.Document, catalog: town.sound.Catalog, sounds_dir: str, url: str) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
-    render_recipe_with(recipe, piece_transpose(piece), piece_bpm(piece), catalog, sounds_dir, url)?
+    let holder = "${FACTORY_SAMPLE_ID_BASE + recipe.number}"
+    for src in piece.session.score.sources {
+        if src.url is .Some(u) && u == url { holder = src.id.clone(); break }
+    }
+    let keys = source_tuning(town.play.tunings_of(piece.session.score), holder)
+    render_recipe_with(recipe, piece_transpose(piece), piece_bpm(piece), catalog, sounds_dir, url, keys)?
 }
 
 fn read_bank(bpath: str) -> (Vec<FactorySound>, Vec<FactoryPack>) needs { std.sys.Fs } fails { RenderError } {
@@ -857,9 +830,8 @@ pub fn sound(url: str, piece: town.score.Document) -> town.sound.Frames needs { 
     let id = parse_factory_url(url)?
     let (bank, _) = read_bank(town.library.bank_path())?
     let sounds = by_id(move bank)
-    let .Some(recipe) = sounds.get_view_str(id) else { fail .NoSuchSound { url: url.clone() } }
-    let owned = recipe.to_owned()
-    validate_recipe(owned, piece)?
+    let owned = factory_recipe(url, id, sounds)?
+    validate_recipe(owned)?
 
     let sounds_dir = match std.sys.Env.var("TOWN_SOUNDS") {
         .Some(d) => if d.is_empty() { fail .Unreadable { what: "TOWN_SOUNDS (empty)" } } else { move d }

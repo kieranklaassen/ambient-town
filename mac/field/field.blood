@@ -32,6 +32,8 @@ pub struct State {
     drag: Option<Drag> = .None
     box_drag: Option<BoxDrag> = .None, part: Option<Span> = .None
     pending: Option<u64> = .None
+    preview_request: Option<u64> = .None
+    play_request: Option<u64> = .None
     merging: Option<u64> = .None
     copied: Vec<town.piece.Stroke> = []
     copied_part: Option<Span> = .None
@@ -129,6 +131,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Escape, plain, .Escape)
     v.key(.Char { ch: '0' }, plain, .Act(.Mute))
     v.key(.Char { ch: 'r' }, plain, .Act(.Reverse))
+    if desk.hand is .Clips { .. } { v.key(.Char { ch: 'v' }, plain, .Menu(.Pick { id: "vary_strokes", choice: false })) }
     v.key(.Left, plain, .Act(.Nudge(-1, 0)))
     v.key(.Right, plain, .Act(.Nudge(1, 0)))
     if s.part.is_some() {
@@ -285,7 +288,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Do(job) => {
             match job.tool {
                 "scatter_hand" => { scatter(mut s, desk, job.with, .Some(job.id), mut out); return }
-                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" | "fill_sketch" => {
+                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" | "fill_sketch" | "lay_across" => {
                     try {
                         request_timeline(mut s, desk, job, mut out)?
                     } catch { e => {
@@ -339,6 +342,16 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         }
         .Answer(answer) => {
             if scatter_answer(mut s, desk, answer, mut out) { return }
+            if s.play_request == .Some(answer.id) {
+                s.play_request = .None
+                if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Stroke", text: why.clone() }) }
+                return
+            }
+            if s.preview_request == .Some(answer.id) {
+                s.preview_request = .None
+                if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Preview", text: why.clone() }) }
+                return
+            }
             if s.pool_request == .Some(answer.id) {
                 s.pool_request = .None
                 if answer.outcome is .Told(pool) {
@@ -368,6 +381,12 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
             }
             if s.after is .Some(waiting) && waiting.id == answer.id {
                 if answer.outcome is .Done {
+                    if waiting.click is .Some(on) {
+                        let next = waiting.clone()
+                        next.id = out.ask(.Click(on)); next.click = .None
+                        s.after = .Some(move next)
+                        return
+                    }
                     if waiting.part is .Some(part) { hold_part(mut s, desk, part.clone()) }
                     if waiting.hand is .Some(hand) { let _ = out.ask(.Take(hand.clone())) }
                     if waiting.sketch is .Some(id) { forget(mut s, id) }
@@ -377,6 +396,11 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                 if waiting.job is .Some(job) {
                     let result = if !(answer.outcome is .Done) { answer.outcome.clone() }
                         else { timeline_reply(mut s, desk, job, waiting) }
+                    if waiting.brush is .Some(source) && result is .Told(_) {
+                        tool(mut s, "paint")
+                        audition(mut s, .None, mut out)
+                        let _ = out.ask(.Brush(.Some(source.clone())))
+                    }
                     let _ = out.ask(.Reply { to: job.id, outcome: result })
                 }
                 if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Stroke", text: why.clone() }) }

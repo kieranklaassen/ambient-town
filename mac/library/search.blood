@@ -26,7 +26,6 @@ pub struct SoundEntry {
     pub bpm: Option<f64>
     pub loops: bool
     pub why_silent: Option<str>
-    follows_tuning: bool = false
     pub name_lower: str
     pub name_words: str
     pub more_lower: str
@@ -36,6 +35,8 @@ pub struct SoundEntry {
     pub children: u64 = 0
     pub instrument: Option<PatchDevice> = .None
     pub maker: Option<PatchMaker> = .None
+    pub phrase: Option<std.json.Value> = .None
+    pub tuning: Option<str> = .None
     pub effects: Vec<PatchDevice> = []
     pub direction: Option<str> = .None
 }
@@ -56,6 +57,8 @@ pub struct Index {
     pub sounds: Vec<town.library.SoundEntry>
     pub packs: Vec<town.library.PackEntry>
     pub bank_count: u64
+    // Samples only. Play asks for one base recipe at a time, never the bank.
+    recipes: Map<str, str> = Map.new()
 }
 
 priv fn is_ascii_space(b: u8) -> bool {
@@ -302,9 +305,11 @@ pub fn build_index(
         }
     }
     let out: Vec<town.library.SoundEntry> = Vec.with_capacity(sounds.len())
+    let recipes: Map<str, str> = Map.new()
     let bank_count: u64 = 0
     for i in 0..sounds.len() {
         let s = sounds[i]
+        recipes.insert(s.id.clone(), std.json.encode(s))
         if s.pack.is_none() { bank_count += 1 }
         let fam = town.library.family_of_sound(s)
         let group = match fam {
@@ -345,13 +350,12 @@ pub fn build_index(
             bpm: s.bpm
             loops: s.loop_crossfade_sec.is_some()
             why_silent
-            follows_tuning: fixed_tuning(s).is_none()
             name_lower
             name_words
             more_lower
         })
     }
-    town.library.Index { sounds: move out, packs: move sound_packs, bank_count }
+    town.library.Index { sounds: move out, packs: move sound_packs, bank_count, recipes }
 }
 
 fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str, names: Map<str, str>) -> Option<str> {
@@ -361,7 +365,6 @@ fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str, names: M
         return .Some("The Mac app does not have this $role yet.")
     }
     if about.library.is_empty() { return .Some("The Mac app does not have the $role ${about.name} yet.") }
-    if !about.samples.is_empty() { return .Some("The Mac cannot load the recordings for ${about.name} yet.") }
     if device.preset is .Some(name) {
         for p in about.presets { if p.name == name { return .None } }
         return .Some("${about.name} has no preset called $name.")
@@ -370,7 +373,7 @@ fn missing(device: PatchDevice, catalog: town.sound.Catalog, role: str, names: M
 }
 
 priv fn cannot_make(s: FactorySound, catalog: town.sound.Catalog, names: Map<str, str>) -> Option<str> {
-    let check = try validate_recipe_tuning(s, "equal")
+    let check = try validate_recipe(s)
     if check is .Err(err) { return .Some(err.message()) }
     if s.patch.instrument is .Some(inst) {
         if missing(inst, catalog, "instrument", names) is .Some(why) { return .Some(move why) }

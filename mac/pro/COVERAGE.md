@@ -11,11 +11,11 @@ part does with them. The measures and states are in [Pro UI](../../docs/pro-ui.m
 | Read what a control does by pointing at it or reaching it with Tab | part | A control that is off gives no info. Blood puts what the pointer can reach in the Tab order too. Tab must skip it. |
 | Drag a fader or turn a knob by its middle or ring | part | The pointer keeps its usual shape. Blood sets it for a window, not for one control. Coming straight onto the ring, the track lights up on the next movement. |
 | Set a number with the keys, turn it finely with Shift, double-click for the usual value or cancel a drag with Escape | yes | |
-| Type or drag the number under a fader or knob, or turn it with the wheel | no | The number is text. Neither control handles the wheel. |
+| Type or drag the number under a fader or knob, or turn it with the wheel | part | `editable_fader`, `editable_fader_with_meter` and `editable_knob` take a `Number` each. Their readouts are separate Tab stops. Only a focused control takes the wheel. The `Grip` calls still draw plain text. Delete after the app has taken back focus needs app routing. |
 | Read peak and RMS on a strip, see a held peak and clear it and the clip lamp | part | The caller supplies readings and clears its own peak number on the same click. The meter draws no number. Tab stops at a meter, which it does not on the web. Blood draws its focus ring outside the bars. |
 | Read the Output peak or the small level on a bottom bar tab | yes | The tab has one plain bar, no hold and no lamp. |
-| Read the horizontal meter in the top bar | no | Only vertical meters are drawn. |
-| Use a slider or an editable number field | no | |
+| Read the horizontal meter in the top bar | yes | `horizontal_meter` draws a peak, a held mark and an optional speaker. Tab stops here too. |
+| Use a slider or an editable number field | part | A slider can put its words above the line, take a bipolar range and reset to its usual value. A Figure can use a different step for dragging. Both commit typed values on Return or blur, not as each digit arrives. They read units including pan and kHz, not arithmetic or clock times. |
 | Choose from a dropdown | yes | The list is a Pro menu, not the browser's own select. A mark shows the value, and a pick closes the list. The usual value is quieter. |
 | Choose one of a few values side by side | yes | Arrows wrap and skip values that are off. Home and End go to the ends. Only these keys ask the caller to move focus. A click, Enter or Space picks without asking for focus. Tab reaches each enabled value. |
 | Change tabs | yes | The chosen tab has a line under it. A bar tab can show a count or word beside its name. The caller still draws any sign or meter. |
@@ -29,7 +29,11 @@ part does with them. The measures and states are in [Pro UI](../../docs/pro-ui.m
 | Pick from a row of cells | yes | Actions, choices, signs and switches wrap onto more lines as needed. Each enabled cell is a stop. The mark follows its id when other rows change. A cell keeps the menu open unless `shuts` is set. |
 | Drag an amount in a menu or step it down and up | yes | A press jumps to 0, 50 or 100. A drag starts at 3 horizontal points. The scale and signs step by 5. Escape shuts the menu and keeps the last value. The pointer keeps its usual shape. |
 | Scroll a long menu | yes | The arrows, Home and End bring the whole marked row into view. The wheel and trackpad scroll by hand. Enter and Space do nothing if the marked row is out of view or cut off. |
-| Open a panel | no | |
+| Read a row in a panel or window | yes | The name and optional note share the control's info. Window rows line up their controls after a 132-point name and a 24-point gap. |
+| Choose and use a list row | yes | Rows have one height. Up, Down, Home and End move the selection past rows that are off and bring it into view. Enter and Space use a row. The caller owns the items and their order. |
+| Scroll a list or a column of controls | yes | The wheel can leave the selection behind. A long list has a Scroll list stop before the visible rows for scrolling with the keys. A plain column uses Blood's scroll area. There is no fade at the ends. |
+| Open a panel or a sheet | yes | The title stays put while the body scrolls. Only a sheet blocks the page. Escape, × or a press outside closes it. The caller supplies the last enabled stop for Shift-Tab, returns focus and closes on a window turn. |
+| See a short hint after pointing | yes | The caller ticks Blood's tooltip timer and supplies the words for the hovered control. The hint flips or shifts at an edge. It has no Tab stop of its own. |
 
 ## What has been checked, and where
 
@@ -99,3 +103,46 @@ rounded chips and taller search. In a Mac window, selecting and replacing
 text, typing immediately after clicking clear, Escape in search and Find,
 choosing a coloured chip and correcting an invalid Seed worked. The page
 uses sample counts. App shortcuts, composition and a screen reader are untested.
+
+On Linux, scene tests cover list navigation and scrolling, a sheet in a
+160-point window, Tab and Shift-Tab around its ends, the blocked page,
+returning focus, and a delayed hint at the top edge. The gallery keeps the
+last action and info below four pages of examples. The headless renders
+use a 620-point window. Settings is a sample of the window and its rows,
+not the app's settings.
+
+In the Mac gallery, Tab wrapped from Follow to the cross and Shift-Tab
+returned to Follow. Space changed a setting. Escape and a press outside
+returned focus to Settings. The list skipped Soft keys, End reached Ocean,
+and Down wrapped to Low drone. Return reported the right row each time.
+The list and the column beside it scrolled independently. The scroll stop
+took the arrows. Blood draws its ring outside the list, so a parent that
+clips at the same edge can cut off a side of the ring. The Settings hint
+appeared above its button in all nine schemes.
+
+On Linux, scene tests cover opening and leaving a number by mouse and keys,
+grouping arrows and wheel turns, dragging a level in half dB and jumping,
+dragging and resetting a slider. Headless renders of the four Depth sliders
+were compared with the web in all nine schemes, with focus on the first line.
+
+In the Mac gallery, the wheel took a focused slider from 40 to 43 and left
+an unfocused one alone. Double-click restored 100. Escape put a drag back
+at 64. Typing 2k, R32 and -7.5 set the knob, pan and fader. A click away
+kept R20 on a bipolar slider. The inside slider moved from 40 to 20 on a
+drag over its number. The gallery has no undo history, agent or MIDI input.
+
+On Linux, the horizontal meter was compared with the web at −80, −9, −2
+and +1 dBFS in all nine schemes. The fill starts at −60 and changes colour
+above −6. In the Mac gallery, pointing at the speaker or the bar showed
+Output level. A selected tab and a checked box used the text colour for
+their focus rings. Blood used blue for selected text in a number field
+instead of the scheme's accent.
+
+## Run the gallery
+
+From `mac/` with Blood 0.0.22 and its packages installed:
+
+```sh
+blood build town.pro.page.main -o /tmp/pro-gallery
+PRO_FONTS="$PWD/pro/fonts" PRO_SCHEME=graphite /tmp/pro-gallery
+```

@@ -1,0 +1,154 @@
+namespace town.library
+
+// One player for every tab. Only its latest render and latest Hear may answer.
+struct Preview {
+    play_on_click: bool = true, db: f64 = 0.0
+    generation: u64 = 0, row: Option<(Mode, u64)> = .None
+    take: Option<str> = .None
+    frames: Option<town.sound.Frames> = .None, from: f64 = 0.0
+    asking: Option<u64> = .None, playing: bool = false, notice: str = ""
+    request: Option<town.desk.Errand> = .None, name: str = ""
+}
+
+fn stop(mut p: Preview, mut out: town.desk.Asks, explicit: bool = false) {
+    // Takes shares the player. Only an explicit stop should silence another part.
+    if explicit || p.asking.is_some() || p.playing { let _ = out.ask(.Hush) }
+    if p.request is .Some(req) { let _ = out.ask(.Reply { to: req.id, outcome: .Refused { why: "The preview was cancelled." } }) }
+    p = Preview { play_on_click: p.play_on_click, db: p.db, generation: p.generation }
+}
+
+fn playing_row(p: Preview, b: BrowserState, ix: u64, desk: town.desk.Town) -> bool {
+    if p.row.is_none() || (p.playing && desk.heard_at.is_none()) { return false }
+    if p.take is .Some(url) { return b.source is .Takes && b.index is .Some(idx) && ix < idx.sounds.len() && idx.sounds[ix].url == url }
+    !(b.source is .Takes) && p.row == .Some((b.mode, ix))
+}
+
+fn audition(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench, ix: u64, move sample: Option<(str, str)> = .None) -> bool {
+    let .Some(index) = b.index else { return false }
+    let e = index.sounds[ix]
+    if e.why_silent is .Some(why) { p.notice = why.clone(); return false }
+    p.generation += 1
+    let job = Job { source: e.id.clone(), url: e.url.clone(), piece: desk.piece.number, shift: 0, bpm: .None, preview: .Some(p.generation) }
+    if sample is .Some((source, url)) {
+        job.source = source.clone()
+        job.url = url.clone()
+    } else if b.mode is .Samples {
+        job.source = source_for_entry(e, desk.piece).id
+    } else {
+        let patch = Patch { id: e.id.clone(), name: e.name.clone(), category: e.kind.clone(), instrument: e.instrument.clone(),
+            maker: e.maker.clone(), tuning: e.tuning.clone(), effects: e.effects.clone() }
+        if b.mode is .Presets {
+            let recipe = preview_recipe(e, move patch) catch { err => { p.notice = err.message(); return false } }
+            job.recipe = .Some(move recipe)
+        } else {
+            job.through = .Some(move patch)
+            if b.onto is .Sound {
+                let .Some(brush) = desk.brush else { p.notice = "Pick a sound in Samples first."; return false }
+                if !(brush.url is .Some(url) && url.starts_with("factory:")) { p.notice = "Pick a Factory sound first."; return false }
+                job.source = brush.id.clone()
+                job.url = brush.url.clone() ?? ""
+            } else { job.recipe = .Some(dry_piano()) }
+        }
+    }
+    if job.url.starts_with("take:") {
+        job.take = .Some(try take_asset(desk.piece, job.url))
+        p.take = .Some(job.url.clone())
+    } else if job.recipe.is_none() {
+        job.shift = piece_transpose(desk.piece)
+        job.bpm = piece_bpm(desk.piece)
+        job.tuning = source_tuning(town.play.tunings_of(desk.piece.session.score), job.source)
+    }
+    if !bench.jobs.try_send(move job).is_ok() { p.notice = "The sound could not be prepared."; return false }
+    p.row = .Some((b.mode, ix))
+    p.name = e.name.clone()
+    true
+}
+
+priv fn rejected(mut p: Preview, move why: str, mut out: town.desk.Asks) {
+    if p.request is .Some(req) { let _ = out.ask(.Reply { to: req.id, outcome: .Refused { why: why.clone() } }) }
+    p.request = .None
+    p.row = .None
+    p.frames = .None
+    p.playing = false
+    p.notice = move why
+}
+
+fn hear(mut p: Preview, from: f64, mut out: town.desk.Asks) {
+    let .Some(frames) = p.frames else { return }
+    if from * frames.rate >= frames.left.len().to_f64() {
+        rejected(mut p, "Choose a position before the end of the sound.", mut out)
+        return
+    }
+    let gain = if p.db <= -60.0 { 0.0 } else { std.f64.pow(10.0, p.db / 20.0) }
+    p.asking = .Some(out.ask(.Hear { frames: frames.clone(), from, gain }))
+}
+
+fn finish_preview(mut p: Preview, desk: town.desk.Town, move result: Rendered, mut out: town.desk.Asks) {
+    if result.preview != .Some(p.generation) || p.row.is_none() || p.frames.is_some() { return }
+    if result.piece != desk.piece.number { stop(mut p, mut out); return }
+    match move result.outcome {
+        .Err(err) => {
+            let why = match err {
+                .Unreadable { .. } => if p.take.is_some() { "The recording cannot be read." } else { "The Mac could not play this sound." }
+                .NotYet { .. } | .InvalidVariation { .. } => err.message()
+                .LoadFailed { .. } | .MissingDevice { .. } => "The instrument or one of its effects could not be opened."
+                .RecordingFailed { .. } => err.message()
+                .MissingPreset { preset, .. } => "The preset $preset is missing."
+                _ => "The Mac could not play this sound."
+            }
+            rejected(mut p, move why, mut out)
+        }
+        .Ok(ready) => {
+            p.frames = .Some(move ready.frames)
+            let from = p.from
+            hear(mut p, from, mut out)
+        }
+    }
+}
+
+fn preview_answer(mut p: Preview, answer: town.desk.Answer, mut out: town.desk.Asks) {
+    if p.asking != .Some(answer.id) { return }
+    p.asking = .None
+    if answer.outcome is .Refused { why } { rejected(mut p, why.clone(), mut out); return }
+    p.playing = true
+    let .Some(req) = p.request else { return }
+    let result = std.json.object()
+    if req.tool == "audition_sound" || req.tool == "play_sample" {
+        result.push("playing", as_json(p.name))
+        if req.with.get_view("soundId") is .Some(id) { result.push("soundId", id.clone()) }
+        if req.with.get_view("fromSec").is_some() && p.frames is .Some(f) {
+            result.push("fromSec", as_json(std.f64.round(p.from * 100.0) / 100.0))
+            result.push("lengthSec", as_json(std.f64.round(f.left.len().to_f64() * 100.0 / f.rate) / 100.0))
+        }
+    } else {
+        result.push("previewing", as_json(p.name))
+        result.push("type", as_json(if p.row is .Some((.Presets, _)) { "preset" } else { "chain" }))
+    }
+    let _ = out.ask(.Reply { to: req.id, outcome: .Told(result.finish()) })
+    p.request = .None
+}
+
+fn audition_errand(mut p: Preview, b: BrowserState, desk: town.desk.Town, bench: Bench, req: town.desk.Errand, mut out: town.desk.Asks) -> bool {
+    let .Some(idx) = b.index else { return false }
+    let id = "".clone()
+    let from = 0.0
+    if b.mode is .Samples {
+        if req.with.get_view("soundId") is .Some(v) && v.as_u64() is .Some(n) { id = "$n" }
+        if req.with.get_view("fromSec") is .Some(v) { from = v.as_f64() ?? -1.0 }
+    } else if req.with.get_view("patchId") is .Some(v) { id = v.as_str() ?? "" }
+    let sample: Option<(str, str)> = .None
+    let found = if req.tool == "play_sample" {
+        if id.is_empty() { p.notice = "Give a sound number."; return false }
+        let url = arg(req.with, "url")
+        let base = parse_factory_url(url) catch { _ => { p.notice = "Give a factory sound URL."; return false } }
+        sample = .Some((id.clone(), url))
+        idx.sounds.find_index({ e => e.id == base })
+    } else { idx.sounds.find_index({ e => e.sample_id == id }) }
+    let .Some(ix) = found else { return false }
+    stop(mut p, mut out)
+    if from < 0.0 || !std.f64.is_finite(from) { p.notice = "Give a non-negative start in seconds."; return false }
+    if !audition(mut p, b, desk, bench, ix, move sample) { return false }
+    p.from = from
+    p.request = .Some(req.clone())
+    true
+}

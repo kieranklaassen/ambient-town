@@ -5,6 +5,7 @@ namespace town.plugins
 struct File {
     request: town.desk.Request, number: u64, render: bool, started: bool = false
     tokens: Map<str, str> = Map.new(), left: u64 = 0, why: str = "", cancelled: bool = false
+    keeps: Vec<u64> = []
 }
 
 struct Copy { token: str, device: str, name: str, link: u64 = 0 }
@@ -12,7 +13,7 @@ struct Copy { token: str, device: str, name: str, link: u64 = 0 }
 /// Whether the request needs a turn with the helpers first.
 pub fn needs_helpers(desk: town.desk.Town) -> bool { !devices(desk.piece.session.score).is_empty() }
 
-/// Holds one file request until its states or copies arrive.
+/// Holds a save, render or internal capture reply until its states or copies arrive.
 pub fn prepare(mut s: State, desk: town.desk.Town, move request: town.desk.Request, mut cmds: ui.Cmds<Msg>) -> bool {
     if s.file is .Some(_) { return false }
     let render = request.ask is .Render { .. } || request.ask is .Bounce { .. }
@@ -20,6 +21,15 @@ pub fn prepare(mut s: State, desk: town.desk.Town, move request: town.desk.Reque
     cmds.after(std.time.millis(if render { 30000 } else { 2000 }), .Timeout(request.id))
     s.file = .Some(File { request: move request, number: desk.piece.number, render })
     true
+}
+
+fn kept_answer(mut s: State, answer: town.desk.Answer) {
+    let .Some(f) = s.file.take() else { return }
+    if f.keeps.find_index({ id => id == answer.id }) is .Some(i) {
+        let _ = f.keeps.try_remove(i)
+        if answer.outcome is .Refused { why } { f.why = why.clone() }
+    }
+    s.file = .Some(move f)
 }
 
 /// Cancels a render that has not reached the mixer yet.
@@ -114,6 +124,17 @@ pub fn close_copies(mut s: State, b: Bench) {
 pub fn ready(mut s: State, desk: town.desk.Town, b: Bench, mut out: town.desk.Asks) -> Option<(town.desk.Request, Map<str, u64>, str)> {
     let .Some(f) = s.file.take() else { return .None }
     if desk.piece.number != f.number { f.cancelled = true; f.why = "The piece was replaced." }
+    // A channel edit must see the new state in the score. Unlike Save, it cannot
+    // fall back to old settings, even if just one helper failed to answer.
+    if f.request.ask is .Reply { to, .. } {
+        if f.why.is_empty() && (!f.started || f.left > 0 || !f.keeps.is_empty()) {
+            s.file = .Some(move f)
+            return .None
+        }
+        let outcome: town.desk.Outcome = if f.why.is_empty() { .Done } else { .Refused { why: f.why.clone() } }
+        let _ = out.ask(.Reply { to, outcome: move outcome })
+        return .None
+    }
     if !f.cancelled && (!f.started || f.left > 0) && (f.why.is_empty() || !f.render) {
         s.file = .Some(move f)
         return .None

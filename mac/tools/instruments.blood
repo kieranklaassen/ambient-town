@@ -60,6 +60,7 @@ pub fn instruments() -> Vec<SoundEntry> {
             rename_knob("mirrorEnabled", "mirror"), rename_knob("octaflipEnabled", "octaflip"), rename_knob("middleEnabled", "middle"),
             rename_knob("mirrorMiddleEnabled", "mirror_middle"), rename_knob("centerEnabled", "center_too")
         ])
+        mapped_sound("wavetable", "pads/wavetable", [])
         mapped_sound("wind-harp", "pads/wind_harp", [])
 
         mapped_sound("acoustic-guitar", "plucked/acoustic_guitar", [])

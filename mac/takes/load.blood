@@ -1,0 +1,107 @@
+namespace town.takes
+
+struct Loaded { raw: std.json.Value, uid: str, created: u64, wav: Vec<u8>, audio: town.sound.Frames }
+struct Loading { sample: u64, made: Option<town.desk.Ask>, failure: Option<str> = .None }
+
+fn load_recording(dir: str, book: Book, r: Recipe) -> Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let why = "\"${r.name}\" was not loaded:"
+    let missing = Problem { why: "$why The recording that holds its sounds could not be read on this Mac." }
+    if r.floats() > 16000000.0 { fail Problem { why: "$why It needs ${memory(r.floats())} of sample memory and the Zone Sampler has 61.0 MB." } }
+    let (wav, audio) = read_recording(dir, book, r, missing.clone())?
+    if r.zones.is_empty() { fail missing }
+    for s in r.sounds {
+        let c = effective(s.frames, s.edit)
+        if c.end - c.start < 4.0 || s.start + s.frames > audio.left.len().to_f64() { fail missing }
+    }
+    for z in r.zones {
+        let name = text(z, "sample")
+        if !r.sounds.any({ s => s.name == name }) { fail missing }
+    }
+    let uid = std.Uuid.v4() catch { _ => { fail Problem { why: "$why The Mac could not give the recording a new name." } } }
+    let extra: Map<str, std.json.Value> = Map.new()
+    extra.insert("loaded", value(r.name))
+    let ref = Named { id: r.id.clone(), name: r.name.clone() }
+    Response {
+        answer: describe_book(dir, book, .Some(ref), move extra)
+        load: .Some(Loaded { raw: r.raw.clone(), uid: uid.text(), created: std.time.wall_ns().to_u64()/1000000, wav, audio })
+    }
+}
+
+priv fn play_edit(score: town.score.Score, raw: std.json.Value, uid: str, ref: Named) -> Option<town.score.Edit> {
+    let keys = for track in score.tracks {
+        if track is .Instrument { id: "synth", device, .. } { break device.id.clone() }
+    } else { return .None }
+    let params: Map<str, f64> = Map.new()
+    if number(raw, "attackSec") is .Some(t) { params.insert("attack", std.num.clamp(t, 0.001, 8.0)) }
+    if number(raw, "releaseSec") is .Some(t) { params.insert("release", std.num.clamp(t, 0.01, 12.0)) }
+    let device = town.score.Device { id: "zone-sampler-$uid", device_id: "zone-sampler", params }
+    let patch: Map<str, std.json.Value> = Map.new()
+    patch.insert("instrument", value(ref))
+    if score.meta is .Some(meta) && meta.get_view("tunings") is .Some(tunings) && (member(member(tunings, "synth"), "preset").as_bool() ?? false) {
+        let others = fields(tunings)
+        let _ = others.remove("synth")
+        patch.insert("tunings", if others.is_empty() { .Null } else { value(others) })
+    }
+    .Some(town.score.Edit { label: "Play ${ref.name}", operations: [.ReplaceDevice { id: keys, device }, .SetMeta { patch: value(patch) }] })
+}
+
+// A library number is never a key into another piece. Reuse only a recording
+// this piece already associates with the same instrument, and still has.
+priv fn existing(piece: town.score.Document, ref: Named) -> Option<u64> {
+    let sample = local_take(piece, .Some(ref.clone()))?
+    for i in 0..piece.session.takes.len() {
+        let t = piece.session.takes.at_view(i)?
+        if number(t, "sampleId") == .Some(sample.to_f64()) && piece.assets.contains(text(t, "file")) { return .Some(sample) }
+    }
+    .None
+}
+
+fn start_load(mut s: State, piece: town.score.Document, to: u64, move item: Loaded, move answer: std.json.Value, mut out: town.desk.Asks) {
+    let ref = Named { id: text(item.raw, "id"), name: text(item.raw, "name") }
+    let .Some(edit) = play_edit(piece.session.score, item.raw, item.uid, ref) else { refuse(mut out, to, "There is no instrument track for the keys."); return }
+    let local = existing(piece, ref)
+    let sample = local ?? next_id(piece.session.score, reserved(s, piece.session))
+    if sample >= 4000000000 { refuse(mut out, to, "There are no take numbers left."); return }
+    let raw = fields(item.raw)
+    raw.insert("take", value(sample))
+    let made = town.desk.Ask.Made { instrument: value(raw), edit: .Some(move edit) }
+    if local.is_some() { s.writing = .Some((out.ask(move made), move answer)); return }
+    let file = "audio/${item.uid}.wav"
+    let take = SavedTake {
+        sample_id: sample, uid: item.uid, file: file.clone(), name: ref.name, created_at: item.created
+        sample_rate: item.audio.rate, duration_sec: item.audio.left.len().to_f64()/item.audio.rate
+        channel_count: if item.audio.right.is_empty() { 1 } else { 2 }
+    }
+    let ops: Vec<town.score.Operation> = []
+    prepare(mut ops, take, piece.session.score.sources.len()%6+1) catch { _ => { refuse(mut out, to, "The recording could not be prepared."); return } }
+    s.high = sample
+    let request = out.ask(.Store { take: value(take), file, source: "$sample", wav: move item.wav, frames: move item.audio, prepare: ops })
+    s.loading = .Some(Loading { sample, made: .Some(move made) })
+    s.writing = .Some((request, move answer))
+}
+
+// Store is outside history. Only Made puts the new device and reference in
+// history, and a refused Made must not leave the recording behind.
+fn load_answer(mut s: State, score: town.score.Score, to: u64, outcome: town.desk.Outcome, mut out: town.desk.Asks) {
+    let .Some(l) = std.mem.replace(mut s.loading, .None) else { return }
+    let .Some((_, answer)) = std.mem.replace(mut s.writing, .None) else { return }
+    if l.failure is .Some(why) {
+        if outcome is .Refused { why: cleanup } { refuse(mut out, to, "$why The recording could not be removed: $cleanup") }
+        else { refuse(mut out, to, why) }
+    } else if outcome is .Refused { why } {
+        if l.made.is_none() {
+            l.failure = .Some(why.clone())
+            s.writing = .Some((out.ask(forget(score, l.sample)), move answer))
+            s.loading = .Some(move l)
+            return
+        }
+        refuse(mut out, to, why)
+    } else if l.made.is_some() {
+        let .Some(made) = std.mem.replace(mut l.made, .None) else { return }
+        s.writing = .Some((out.ask(move made), move answer))
+        s.loading = .Some(move l)
+        return
+    } else { let _ = out.ask(.Reply { to, outcome: .Told(move answer) }) }
+    s.instrument = .None
+    s.dispatched = false
+}

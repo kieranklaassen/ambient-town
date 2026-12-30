@@ -6,39 +6,39 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Vary a stroke again: another variant of its sound | vary_strokes | no |  |
-| Give a stroke several chords to take in turn | set_stroke_chords, list_strokes | no |  |
-| Hold a stroke on another chord of the key | set_stroke_chords | no |  |
-| Set how many passes a stroke stays on each of its chords | set_stroke_chords | no |  |
-| Draw chords nobody chose for a stroke | set_stroke_chords | no |  |
-| Take the chords off a stroke | set_stroke_chords | no |  |
-| See the ways a stroke can be played | list_stroke_ways | no |  |
-| See every way of playing there is, drawn, and why a stroke cannot be given some of them | list_stroke_ways, select_stroke, set_layout | no |  |
-| Play a stroke a way | set_stroke_way, list_strokes | no |  |
-| Give a stroke another way nobody chose | set_stroke_way | no |  |
-| Set how far a stroke's way goes | set_stroke_way | no |  |
-| Set the order a stroke's different passes come in | set_stroke_way | no |  |
-| Set how many passes each place of a stroke's way lasts | set_stroke_way | no |  |
-| Take the way off a stroke | set_stroke_way | no |  |
-| See what a stroke plays on the passes it is coming to | list_stroke_passes | no |  |
-| Hear what a stroke plays on one pass | play_stroke_pass | no |  |
-| Keep a stroke on one pass: Stay | set_stroke_stay, list_strokes | no |  |
-| Let a stroke that stays move again | set_stroke_stay | no |  |
+| Vary a stroke again: another variant of its sound | vary_strokes | part | Factory sounds only. Play checks notes and available variants before the edit, not whether the renderer has every plug-in. |
+| Give a stroke several chords to take in turn | set_stroke_chords, list_strokes | part | The Chords sheet and errand edit factory strokes. No render preflight. |
+| Hold a stroke on another chord of the key | set_stroke_chords | part | The sheet shows steps rather than chord names. |
+| Set how many passes a stroke stays on each of its chords | set_stroke_chords | yes | The errand accepts 1 to 64. The sheet offers powers of two. |
+| Draw chords nobody chose for a stroke | set_stroke_chords | yes | Factory choices, chord draws and variants checked against 1,000 seeded examples on Linux. |
+| Take the chords off a stroke | set_stroke_chords | yes |  |
+| See the ways a stroke can be played | list_stroke_ways | part | All 20 rules on factory notes. Generated sounds are not read yet. |
+| See every way of playing there is, drawn, and why a stroke cannot be given some of them | list_stroke_ways, select_stroke, set_layout | part | Randomize gives reasons and pass counts in a sheet. No drawings yet. |
+| Play a stroke a way | set_stroke_way, list_strokes | part | Set Rising on Low drone D from Field on the Mac. The local sound set lacks Hall Reverb, so playback was not checked. |
+| Give a stroke another way nobody chose | set_stroke_way | part | Factory notes only. |
+| Set how far a stroke's way goes | set_stroke_way | part | The sheet has quarter steps. The errand sets single percentages. |
+| Set the order a stroke's different passes come in | set_stroke_way | yes |  |
+| Set how many passes each place of a stroke's way lasts | set_stroke_way | yes |  |
+| Take the way off a stroke | set_stroke_way | yes |  |
+| See what a stroke plays on the passes it is coming to | list_stroke_passes | part | Passes show chord steps rather than chord names. |
+| Hear what a stroke plays on one pass | play_stroke_pass | part | Hands Library the pass URL and offset. The local sound set lacks Hall Reverb. |
+| Keep a stroke on one pass: Stay | set_stroke_stay, list_strokes | yes | Checked on the Mac with four passes at each place. |
+| Let a stroke that stays move again | set_stroke_stay | yes |  |
 
 ## Playing
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Play notes | note_on, note_off, play_notes | part | Computer keys, the keyboard under Set up inputs and the chord loop play through the same note maker, or straight to `synth`. After an instrument change, the router hands latched notes and the app's notes over at the next message to `play`. MIDI, Push and the note errands are not wired yet. |
-| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | For notes played straight through, `Engine.bend` queues the finger's tuned pitch, press and slide. A maker's notes have no finger. The glass, MPE MIDI and the note errands are not wired yet. |
+| Play notes | note_on, note_off, play_notes | part | MIDI, agent notes and phrases share the router and maker with the keyboards and chords. Port removal releases its notes and pedal. Push is not wired yet. |
+| Bend, press and slide a note with the finger that holds it | bend_note, play_notes | part | Held notes and independent phrase voices send tuned pitch, press and slide. Tested two MPE fingers on one key, pedal and unplug with MIDI messages on Linux, not hardware. A maker's notes have no finger. |
 | Show the glass in the Keys chain, or the small keyboard; choose how its keys lie, its octave and its rows; have fingers settle, and press by moving up a key | set_glass | no |  |
 | Make the glass taller or lower in focus mode | set_glass | no |  |
 | Latch; scale lock, key and scale | set_play_tools | yes |  |
 | Set the key of the piece | set_play_tools | yes |  |
-| Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | part | The Keys tab has all 24 tunings and a root picker. `set_play_tools` sets the piece tuning and key together. `set_tuning` for a separate tuning root is not wired yet. |
-| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | part | Keys plays in its own tuning when set. `set_own_tuning_edit` builds the edit, but there is no control or errand yet to set or clear it. |
-| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | part | The Keys tab lists all 24 tunings under their 6 kinds with descriptions, but search, kind filter rail, tuning picture/cents readout and `list_tunings` (`Do`) are not built yet. |
-| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | no |  |
+| Set the tuning of the piece, and the note it is built on | set_play_tools, set_tuning | yes | The Keys tuning browser and errands set a tuning, its scale where applicable and a separate root or the key. |
+| Give the instrument on Keys, or one painted sound, a tuning of its own; have it follow the piece again | set_tuning, list_tunings | part | Choose the target in the Keys tuning browser. Edits preserve other holders. Made sounds use their recipes; factory sources without instrument details are assumed pitched unless marked otherwise. |
+| Look through the tunings: search them, narrow them to one kind, and see how far each key lies from Equal | list_tunings | yes | The browser and errand describe all 24 tunings, their kinds, keys and cents from Equal. |
+| Hear a chord or a scale in a tuning before it is taken, on the instrument or on a plain tone | audition_tuning, stop_audition | part | Both use a separate KKF instrument through `Engine.lay`. Plain uses Sine, including for factory sounds without a patch. Checked the master meter with transport stopped on Mac. Library forwards Stop to Play in its branch. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | set_play_tools, set_computer_keys | part | Starts on. The status button, the Keys tab toggle and both errands release held keys on switch-off and report changes with `Ask.Keys`. `N` and persistence are not wired yet. |
 | Read the chord loop and what each place could take | get_chords | yes |  |
 | Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | set_chords | part | The panel and errand play and edit the loop. The player uses elapsed monotonic time, not the timer delay. Tape speed stays at 1 until `Town` supplies it. `Town` does not say whether audio is ready. |
@@ -52,20 +52,20 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
-| Show the perform deck in the bottom bar, and go back to the mix | set_layout | no |  |
-| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no |  |
-| See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | no |  |
-| Go to a scene on the next line, and call off one that waits | go_to_scene | no |  |
-| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | no |  |
-| Turn Energy, Space and Tone | set_dial | no |  |
-| Play a cue on the next beat | play_cue | no |  |
-| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | no |  |
-| Make the sample in hand a cue; take a cue away | add_cue, remove_cue | no |  |
-| Keep what is sounding as a scene | capture_scene | no |  |
-| Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | no |  |
-| Delete a scene | remove_scene | no |  |
-| Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | set_perform_options | no |  |
-| Give the piece back as it was composed | reset_performance | no |  |
+| Show the perform deck in the bottom bar, and go back to the mix | set_layout | yes | Panels opens Perform. Mix asks `Turn(.Mix)`. |
+| In focus mode, swap the hand for the glass or the perform bar, and back | set_layout | no | Focus layout belongs to Main. |
+| See the scenes, the sounds that are in, the dials, the cues and where the performance stands | get_perform | part | The deck and errand show the set and the live moves. Town does not say whether audio is ready (`live`). The list scrolls by hand, not automatically to the playing scene. |
+| Go to a scene on the next line, and call off one that waits | go_to_scene | part | Play starts a stopped piece, follows `at` and `pass` and sends the morph in `Lay`. `Engine.lay` is empty. The clock assumes one tempo and four beats per bar. |
+| Bring a sound in, or take a sound out, without touching its fader | set_sound_in | part | Painted tracks and Keys are ridden in `Perform.levels`; `Engine.lay` is empty. |
+| Turn Energy, Space and Tone | set_dial | part | The pad, knobs and Play errand work. Energy is already in the levels. `Engine.lay` is empty in this build. |
+| Play a cue on the next beat | play_cue | part | Each fire asks `Cue` and `Lay`, with a new serial and the playhead position. Main still needs to play `Cue`. |
+| Play a sound of the hand once, as a cue, while performing in focus mode | play_cue, get_hand | part | `play_cue` accepts a sound in the score or the current brush. Focus layout and cue playback belong to Main. |
+| Make the sample in hand a cue; take a cue away | add_cue, remove_cue | yes | A new brush source and its cue go into one edit. |
+| Keep what is sounding as a scene | capture_scene | yes | Only the set goes in `meta.perform`, never the live moves. |
+| Change a scene: its name, its morph, which sounds it brings in, the dials it sets and what follows it; update it from now, duplicate it, move it | edit_scene | yes |  |
+| Delete a scene | remove_scene | yes |  |
+| Set what a move waits for, how long a scene takes to come in, and whether the set plays itself by its follow rules | set_perform_options | yes |  |
+| Give the piece back as it was composed | reset_performance | part | Play clears pending moves and lays the return over half a second. `Engine.lay` is empty. |
 | Give a key or a pad to a scene, a cue or Reset, and a controller's knob to a dial | map_control, get_map, unmap_control | no |  |
 
 ## Input, MIDI and export

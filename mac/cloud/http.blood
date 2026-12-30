@@ -43,7 +43,7 @@ pub fn send_http(
         return .Err("The app does not ask the account for that.")
     }
     let headers: Vec<town.net.Header> = [
-        town.net.Header { name: "Accept", value: "application/json" }
+        town.net.Header { name: "Accept", value: if gate is .ExportAudio { "audio/*" } else { "application/json" } }
         town.net.Header { name: "User-Agent", value: USER_AGENT }
     ]
     if bearer is .Some(auth) {

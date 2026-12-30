@@ -42,6 +42,28 @@ priv fn press_control(mut window: ui.Scene<Msg>, mut app: KeysWindow, id: ui.Id,
     assert app.hit == .Some(expected.clone())
 }
 
+test "Perform draws the live and edit controls; a pad picks instead of launching in Edit" {
+    let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT, .None)? }
+    app.desk.tab = .Perform
+    let set = LiveSet { scenes: [Stage { id: "a", name: "A", follow: .Some(Rule {}) }], cues: [Cue { id: "rain", name: "Rain", sample: "3" }] }
+    app.desk.piece.session.score.meta = .Some(one_arg("perform", maker_json(set)))
+    app.state.deck.sync(app.desk, 0.0)
+    let shell = ui.FakeShell {}
+    let w = ui.Scene.open<Msg>(1024, 1440.0, 720.0)
+    w.prefer(.Instant)
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
+    let blocks = ui.key("window").child("perform").child("blocks")
+    let pad = blocks.child("scenes").child("scene-a").child("action")
+    press_control(mut w, mut app, pad, call_deck("go_to_scene", one_arg("scene", maker_json("a"))))
+    press_control(mut w, mut app, blocks.child("cues").child("cue-rain").child("fire").child("action"), call_deck("play_cue", one_arg("cue", maker_json("rain"))))
+    let _ = bounds(w, blocks.child("dials").child("pad").child("touch"))
+    app.state.deck.editing = true
+    w.invalidate()
+    let _ = w.step_with(app, mut shell, ui.OutlineText {}, show_keys)
+    press_control(mut w, mut app, pad, .Perform(.Pick("a")))
+    let _ = bounds(w, blocks.child("editor").child("name-row").child("name"))
+}
+
 test "Keys tab draws Play, the cards, swaps, settings, anchored menu and keyboard with working info and presses" {
     let app = KeysWindow { desk: make_town(BUILT_IN_INSTRUMENT, .None)? }
     let shell = ui.FakeShell {}

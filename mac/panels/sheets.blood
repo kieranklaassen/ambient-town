@@ -1,0 +1,161 @@
+namespace town.panels
+
+pub struct Sheets {
+    section: u64 = 0
+    taps: Vec<u64> = []
+    number: str = ""
+    draft: str = ""
+    query: str = ""
+    at: u64 = 0
+    waiting: Option<u64> = .None
+    references: Vec<(str, str)> = []
+    details: bool = false
+}
+
+pub enum SheetMsg {
+    Close, Section(u64), Dress(town.desk.Scheme), Talk, Details
+    Change(Change), Tap, Type { name: str, value: str }, Apply(str)
+    FocusSearch, Search(town.pro.SearchEvent), Run(u64)
+    Field { tool: str, with: std.json.Value }
+}
+
+pub enum Change {
+    By(town.piece.TimeBase), Tempo(f64), Bars(u64), Signature(u64, u64), Realign(town.piece.Realign), Clear
+}
+
+fn sheet_keys(mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: ',' }, cmd, .OpenSheet { sheet: .Settings, title: "Settings" })
+    v.key(.Char { ch: '/' }, cmd, .OpenSheet { sheet: .Shortcuts, title: "Keyboard shortcuts" })
+    v.key(.Char { ch: 'k' }, cmd, .OpenSheet { sheet: .Find, title: "Find" })
+}
+
+fn show_sheet(mut s: State, next: town.desk.Sheet, title: str, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    s.sheets = Sheets {}
+    ask_named(mut s, mut out, title, .Show(next))
+    // The field does not exist until the window has drawn the answer to Show.
+    if next is .Find { cmds.after(std.time.millis(1), .Sheets(.FocusSearch)) }
+    else { cmds.focus(ui.Id.none()) }
+}
+
+priv fn tapped(mut taps: Vec<u64>, now: u64) -> Option<f64> {
+    if !taps.is_empty() {
+        let last = taps[taps.len() - 1]
+        if now <= last || now - last > 2000000000 { taps = [] }
+    }
+    if taps.len() == 5 { taps = [taps[1], taps[2], taps[3], taps[4]] }
+    taps.push(now)
+    if taps.len() < 2 { return .None }
+    .Some(std.f64.round(60000000000.0 * (taps.len() - 1).to_f64() / (now - taps[0]).to_f64()))
+}
+
+priv fn change_piece(score: town.score.Score, change: Change) -> town.score.Edit fails { town.piece.Refused } {
+    match change {
+        .By(by) => town.piece.time_base(score, by)?
+        .Tempo(n) => town.piece.tempo(score, n)?
+        .Bars(n) => town.piece.bars(score, .None, n)?
+        .Signature(beats, unit) => town.piece.signature(score, town.piece.Signature { beats, unit }, .None)?
+        .Realign(every) => town.piece.realign(score, every)?
+        .Clear => town.piece.arrange(score, [], [], "Clear field")?
+    }
+}
+
+fn figure(name: str, value: str) -> Option<Change> {
+    if name == "signature" {
+        let parts = std.text.split(value, "/")
+        if parts.len() != 2 { return .None }
+        let beats = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        let unit = std.num.parse_u64(parts[1]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        if beats < 1 || beats > 32 || !(unit == 2 || unit == 4 || unit == 8 || unit == 16) || beats * 4 < unit || beats * 4 > 16 * unit { return .None }
+        return .Some(.Signature(beats, unit))
+    }
+    if name == "length" || name == "bars" {
+        let n = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+        return if n > 0 { .Some(.Bars(n)) } else { .None }
+    }
+    if name != "tempo" && name != "bpm" { return .None }
+    let n = std.num.parse_f64(value) catch { std.Malformed { .. } => return .None }
+    if n.is_finite() && n > 0.0 { .Some(.Tempo(n)) } else { .None }
+}
+
+fn sheet_on(mut s: State, desk: town.desk.Town, move m: SheetMsg, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+    match move m {
+        .Close => show_sheet(mut s, .None, "Close", mut out, mut cmds)
+        .Field { tool, with } => ask_named(mut s, mut out, "Field", .Have { part: .Field, tool: move tool, with: move with })
+        .Details => s.sheets.details = !s.sheets.details
+        .Section(n) => s.sheets.section = n
+        .Dress(scheme) => if scheme != desk.scheme { ask_named(mut s, mut out, "Colour scheme", .Dress(scheme)) }
+        .Talk => {
+            show_sheet(mut s, .None, "Settings", mut out, mut cmds)
+            ask_named(mut s, mut out, "Agent", .Talk(!desk.talk))
+        }
+        .Type { name, value } => { s.sheets.number = move name; s.sheets.draft = move value }
+        .Apply(name) => {
+            if s.sheets.number != name { return }
+            s.sheets.number = ""
+            if figure(name, s.sheets.draft.trim()) is .Some(change) {
+                sheet_on(mut s, desk, .Change(change), mut out, mut cmds)
+            } else { let _ = out.ask(.Say { title: "Time", text: "That value does not fit the piece. Nothing was changed." }) }
+        }
+        .Tap => if tapped(mut s.sheets.taps, desk.now_ns) is .Some(bpm) { sheet_on(mut s, desk, .Change(.Tempo(bpm)), mut out, mut cmds) }
+        .Change(change) => {
+            let edit = change_piece(desk.piece.session.score, change) catch {
+                town.piece.Refused.DoesNotFit { why } => { let _ = out.ask(.Say { title: "Settings", text: why }); return }
+                town.piece.Refused.NothingToUndo | town.piece.Refused.NothingToRedo => return
+            }
+            if change is .Clear && desk.sheet is .Settings { show_sheet(mut s, .None, "Settings", mut out, mut cmds) }
+            if !edit.operations.is_empty() {
+                let title = edit.label.clone()
+                ask_named(mut s, mut out, title, .Edit(move edit))
+            }
+        }
+        .FocusSearch => if desk.sheet is .Find {
+            cmds.focus(ui.key("window").child("sheet").child("shade").child("place").child("card").child("head").child("search").child("input"))
+        }
+        .Search(event) => search(mut s, desk, move event, mut out, mut cmds)
+        .Run(index) => {
+            if !(desk.sheet is .Find || desk.sheet is .Shortcuts) { return }
+            let rows = commands(desk, s.sheets.query)
+            if index >= rows.len() || rows[index].off { return }
+            let action = rows[index].action.clone()
+            if !(action is .OpenSheet { .. }) { show_sheet(mut s, .None, "Close", mut out, mut cmds) }
+            on(mut s, desk, move action, mut out, mut cmds)
+        }
+    }
+}
+
+fn say_sheet(move info: town.pro.Info) -> Msg { .MenuInfo(move info) }
+
+pub fn sheet(s: State, desk: town.desk.Town, mut v: ui.View<Msg>) {
+    let look = town.pro.Look.of(desk.scheme)
+    let l = look.over(look.raised)
+    let (w, h, y) = match desk.sheet {
+        .Settings => (714.0f32, 344.0f32, 84.0f32)
+        .Find => (640.0f32, 484.0f32, 74.0f32)
+        .Shortcuts => (1232.0f32, v.height() - 48.0, 24.0f32)
+        _ => return
+    }
+    let top = std.f32.max(8.0, std.f32.min(y, v.height() - h - 12.0))
+    let width = std.f32.min(w, v.width() - 32.0)
+    let height = std.f32.min(h, v.height() - top - 8.0)
+    let shade = ui.Color.srgb(0, 0, 0, if desk.sheet is .Shortcuts { 0.5 } else { 0.16 })
+    v.stack("shade", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(shade) }) }) { mut v =>
+        sheet_keys(mut v)
+        v.key(.Escape, ui.Mods {}, .Sheets(.Close))
+        v.rect("outside", ui.Box { h: .Fill })
+        v.on_click(.Sheets(.Close))
+        attach_info(mut v, s.hovered_info, Info { key: "outside", title: "Page", text: "A press here closes the list. Escape does the same." })
+        v.col("place", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed(width), h: .Fixed(height), style: v.style(ui.Style { bg: .Some(l.raised), radius: 8.0, blocks_input: true, clip_children: true, border_w: 1.0, border: .Some(l.edge) }) }) { mut v =>
+                if desk.sheet is .Find { find_list(s, desk, mut v, l, height); return }
+                let keys = desk.sheet is .Shortcuts
+                v.row("head", ui.Box { h: .Fixed(54.0), pad: ui.Insets.xy(16.0, 0.0), align: .Center, gap: 12.0 }) { mut v =>
+                    v.text_box("title", if keys { "Keyboard shortcuts" } else { "Settings" }, .Fill, .Hug, v.style(l.words(l.text, l.title_size)))
+                    if keys { town.pro.word(mut v, "details", "Details", town.pro.Press { on: s.sheets.details }, words_for("Details", "Show or hide what each key does."), l, say_sheet, .Sheets(.Details)) }
+                    town.pro.word(mut v, "close", if keys { "Close   Esc" } else { "×" }, town.pro.Press {}, words_for("Close", "Close this window. Escape does the same."), l, say_sheet, .Sheets(.Close))
+                }
+                if keys { shortcuts(s, desk, mut v, l, width) } else { settings(s, desk, mut v, l, width) }
+            }
+        }
+    }
+}

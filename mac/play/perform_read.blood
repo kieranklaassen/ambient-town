@@ -1,0 +1,142 @@
+namespace town.play
+
+fn line_words(grid: std.json.Value) -> str {
+    match grid_name(grid) {
+        "now" => "at once", "beat" => "on the next beat", "bar" => "on the next bar"
+        "4bars" => "on the next fourth bar", _ => "on the next line"
+    }
+}
+
+fn dial_title(key: str) -> str { match key { "energy" => "Energy", "space" => "Space", _ => "Tone" } }
+fn sound_number(source: str) -> std.json.Value {
+    let n = std.num.parse_i64(source) catch { _ => return .Null }
+    .from_i64(n)
+}
+fn percent_of(n: f64) -> std.json.Value { .from_i64(js_round(n * 100.0).to_i64()) }
+fn with_keys(r: Rig) -> Vec<str> { let all = r.tracks.clone(); all.push(SYNTH_TRACK.clone()); all }
+
+fn sound_field(mut row: std.json.ObjectBuilder, track: str) {
+    if track == SYNTH_TRACK { row.push("keys", maker_json(true)) }
+    else { row.push("soundId", sound_number(track[6..track.len()])) }
+}
+
+fn identity_of(id: str, name: str, number: Option<u64>, beats: Option<i64> = .None) -> std.json.Value {
+    let row = std.json.object()
+    row.push("id", maker_json(id)); row.push("name", maker_json(name))
+    if number is .Some(n) { row.push("number", maker_json(n)) }
+    if beats is .Some(n) { row.push("inBeats", maker_json(n)) }
+    row.finish()
+}
+
+fn Rig.countdown(r: Rig) -> i64 { std.f64.max(1.0, std.f64.ceil((r.line - r.pos) / r.beat - 1e-6)).to_i64() }
+fn Rig.standing(r: Rig) -> str {
+    let text = if r.performing() { "By hand" } else { "As composed" }
+    let wait = ""
+    for scene in r.set.scenes {
+        if r.scene == .Some(scene.id.clone()) { text = scene.name.clone() }
+        if r.queued == .Some(scene.id.clone()) {
+            let n = r.countdown()
+            let unit = if n == 1 { "beat" } else { "beats" }
+            wait = " · ${scene.name} in $n $unit"
+        }
+    }
+    "$text$wait"
+}
+
+fn cue_info(set: LiveSet, i: u64) -> std.json.Value {
+    let cue = set.cues[i]
+    let row = std.json.object()
+    row.push("id", maker_json(cue.id)); row.push("name", maker_json(cue.name)); row.push("number", maker_json(i + 1))
+    row.push("soundId", sound_number(cue.sample))
+    row.push("plays", maker_json(line_words(cue.quantize.clone() ?? set.cue_quantize.clone())))
+    row.finish()
+}
+
+fn scene_info(r: Rig, desk: town.desk.Town, i: u64) -> std.json.Value {
+    let scene = r.set.scenes[i]
+    let row = std.json.object()
+    row.push("number", maker_json(i + 1)); row.push("id", maker_json(scene.id)); row.push("name", maker_json(scene.name))
+    row.push("morphBars", if scene.morph_bars is .Some(n) { maker_json(n) } else { maker_json("as the set") })
+    let bars = scene.morph_bars ?? r.set.morph_bars
+    row.push("comesIn", maker_json(if bars == 0.0 { "at once" } else if bars == 1.0 { "over 1 bar" } else { "over ${maker_json(bars).encode()} bars" }))
+    let sounds: Vec<std.json.Value> = []
+    for track in with_keys(r) {
+        let sound = std.json.object()
+        sound_field(mut sound, track)
+        sound.push("name", maker_json(track_name(desk.piece.session.score, track)))
+        let ride = scene.rides.get_cloned(track.clone())
+        sound.push("state", maker_json(if ride is .None { "leaves" } else if (ride ?? 0.0) > 0.001 { "in" } else { "out" }))
+        if ride is .Some(level) && level > 0.001 && level != 1.0 { sound.push("level", percent_of(level)) }
+        sounds.push(sound.finish())
+    }
+    row.push("sounds", maker_json(sounds))
+    let dials = std.json.object()
+    for key in DIALS { dials.push(key, if scene.dials.get_cloned(key.clone()) is .Some(n) { percent_of(n) } else { .Null }) }
+    row.push("dials", dials.finish())
+    if scene.follow is .Some(f) {
+        let rule = std.json.object()
+        let a = follow_word(r.set, f.a)
+        let b = follow_word(r.set, f.b)
+        let n = if f.after.unit == "bars" { f.after.value } else { std.f64.max(1.0, js_round(f.after.value / 2.0)) }
+        rule.push("goTo", maker_json(a)); rule.push("orElse", maker_json(b))
+        rule.push("chance", percent_of(f.chance)); rule.push("afterBars", maker_json(n))
+        row.push("follow", rule.finish())
+        row.push("then", maker_json("After ${maker_json(n).encode()} bars: $a (${percent_of(f.chance).encode()}%), otherwise $b"))
+    } else { row.push("follow", .Null); row.push("then", maker_json("stays until another scene is gone to")) }
+    row.finish()
+}
+
+fn stand(r: Rig, track: str, heard: f64) -> str {
+    if r.waiting.get_cloned(track.clone()) is .Some(n) { return if n > 0.001 { "coming in" } else { "going out" } }
+    if r.heading(track) <= 0.001 { return "out" }
+    if heard <= 0.001 { return "held down by Energy" }
+    "in"
+}
+
+fn describe_rig(r: Rig, desk: town.desk.Town, mut result: std.json.ObjectBuilder) {
+    result.push("shown", maker_json(desk.tab == .Perform))
+    result.push("standing", maker_json(r.standing()))
+    result.push("performing", maker_json(r.performing()))
+    result.push("transport", maker_json(if r.playing { "playing" } else { "stopped" }))
+    result.push("goOn", maker_json(grid_name(r.set.quantize)))
+    result.push("cuesOn", maker_json(grid_name(r.set.cue_quantize)))
+    result.push("morphBars", maker_json(r.set.morph_bars))
+    result.push("followRules", maker_json(r.set.follow))
+    let current: std.json.Value = .Null
+    let waiting: std.json.Value = .Null
+    let scenes: Vec<std.json.Value> = []
+    for i in 0u64..r.set.scenes.len() {
+        let scene = r.set.scenes[i]
+        if r.scene == .Some(scene.id.clone()) { current = identity_of(scene.id, scene.name, .Some(i + 1)) }
+        if r.queued == .Some(scene.id.clone()) { waiting = identity_of(scene.id, scene.name, .Some(i + 1), .Some(r.countdown())) }
+        scenes.push(scene_info(r, desk, i))
+    }
+    result.push("scene", current); result.push("waiting", waiting); result.push("scenes", maker_json(scenes))
+    let cues: Vec<std.json.Value> = []
+    for i in 0u64..r.set.cues.len() { cues.push(cue_info(r.set, i)) }
+    result.push("cues", maker_json(cues))
+    let sounds: Vec<std.json.Value> = []
+    let tracks = with_keys(r)
+    for i in 0u64..tracks.len() {
+        let track = tracks[i]
+        let sound = std.json.object()
+        sound_field(mut sound, track)
+        let level = r.rides.get_cloned(track.clone()) ?? 1.0
+        let heard = level * ladder(i, r.tracks.len(), r.dials.get_cloned("energy") ?? 1.0)
+        sound.push("name", maker_json(track_name(desk.piece.session.score, track)))
+        sound.push("stand", maker_json(stand(r, track, heard)))
+        sound.push("level", percent_of(level))
+        if percent_of(heard) != percent_of(level) { sound.push("heard", percent_of(heard)) }
+        if r.waiting.get_cloned(track.clone()) is .Some(n) { sound.push("waitingLevel", percent_of(n)) }
+        sounds.push(sound.finish())
+    }
+    result.push("sounds", maker_json(sounds))
+    let dials: Vec<std.json.Value> = []
+    for key in DIALS {
+        let dial = std.json.object()
+        dial.push("dial", maker_json(key)); dial.push("name", maker_json(dial_title(key)))
+        dial.push("rest", percent_of(rest_of(key))); dial.push("value", percent_of(r.dials.get_cloned(key.clone()) ?? rest_of(key)))
+        dials.push(dial.finish())
+    }
+    result.push("dials", maker_json(dials))
+}

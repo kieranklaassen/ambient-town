@@ -40,7 +40,7 @@ priv fn test_score() -> town.score.Score {
     }
 }
 
-priv fn test_doc(number: u64) -> town.score.Document {
+fn test_doc(number: u64) -> town.score.Document {
     let empty_list = std.json.Value.List { items: std.buf.new<std.json.Value>() }
     town.score.Document {
         session: town.score.Session {
@@ -58,7 +58,7 @@ priv fn test_doc(number: u64) -> town.score.Document {
     }
 }
 
-priv fn test_town(doc: town.score.Document, unsaved: bool) -> town.desk.Town {
+fn test_town(doc: town.score.Document, unsaved: bool) -> town.desk.Town {
     town.desk.Town {
         piece: doc.clone()
         catalog: town.sound.Catalog { sounds: [] }
@@ -732,7 +732,7 @@ test "choosing theirs drops the waiting save only after replacement succeeds" {
         drive(mut s, desk, .Do(town.desk.Errand { id: 1u64, tool: "sync_session", with: .Null }), bench, mut asks, 10u64)
         assert(s.newer is .Some(_) && path_exists(file))
         for success in [false, true] {
-            town.net.TestControl.push(ok_json(200u16, "{\"id\":3,\"name\":\"Dusk\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE}"))
+            town.net.TestControl.push(ok_json(200u16, "{\"id\":3,\"name\":\"Night\",\"updated_at\":\"2026-12-30T11:00:00Z\",\"revision\":3,\"score\":$TEST_MINIMAL_SCORE}"))
             drive(mut s, desk, .SettleTheirs, bench, mut asks, 10u64)
             let req = asks[asks.len() - 1u64]
             assert(req.ask is .Replace(_) && path_exists(file))
@@ -743,6 +743,10 @@ test "choosing theirs drops the waiting save only after replacement succeeds" {
             let outcome: town.desk.Outcome = if success { .Done } else { .Refused { why: "Could not open." } }
             drive(mut s, desk, .Answer(town.desk.Answer { id: req.id, outcome }), bench, mut asks, 8u64)
             assert(path_exists(file) != success)
+            if success {
+                assert s.sessions[0].name == "Night" && s.sessions[0].revision == .Some(3)
+                assert s.sessions[0].updated_at == "2026-12-30T11:00:00Z" && (try s.dates.get(s.sessions[0].updated_at)) is .Ok(_)
+            } else { assert s.sessions[0].name == "Dusk" }
         }
         let before = town.net.TestControl.sent().len()
         town.net.TestControl.push(ok_json(200u16, list))
@@ -1583,7 +1587,7 @@ test "agent errands work, refuse sign-in/out, and leak no other person email or 
 // ---------------------------------------------------------------------------
 
 test "bench runs keychain and file persistence on a real worker thread" {
-    provide { std.tasks.PoolTasks, std.sys.MemFs, Keychain.Memory } {
+    provide { std.tasks.PoolTasks, std.sys.MemFs, Keychain.Memory, std.sys.Clock.Fixed, town.net.Test } {
         let bench = Bench.new()
         defer Bench.release(move bench)
         scope {
@@ -1731,7 +1735,7 @@ test "save_session and open_session errands work and refuse invalid shared renam
         drive(mut s, desk, .Do(town.desk.Errand { id: 202u64, tool: "save_session", with: save_args }), bench, mut asks, 10u64)
 
         // open_session on shared piece 70 emits Replace, and after Answer(.Done) replies with whose="Joost".
-        let sh_doc = "{\"id\":70,\"name\":\"Breeze\",\"updated_at\":\"2026-12-30T09:00:00Z\",\"revision\":2,\"score\":$TEST_MINIMAL_SCORE,\"made\":[],\"takes\":[],\"files\":[]}"
+        let sh_doc = "{\"id\":70,\"name\":\"Wind\",\"updated_at\":\"2026-12-30T11:00:00Z\",\"revision\":3,\"score\":$TEST_MINIMAL_SCORE,\"made\":[],\"takes\":[],\"files\":[]}"
         town.net.TestControl.push(ok_json(200u16, sh_doc))
         let open_args = std.json.Value.parse("{\"sessionId\":70}") catch { _ => .Null }
         drive(mut s, desk, .Do(town.desk.Errand { id: 203u64, tool: "open_session", with: open_args }), bench, mut asks, 15u64)
@@ -1745,6 +1749,8 @@ test "save_session and open_session errands work and refuse invalid shared renam
         let .Some(doc_sh) = rep_doc else { assert(false); return }
         let desk_sh = test_town(doc_sh, false)
         drive(mut s, desk_sh, .Answer(town.desk.Answer { id: rep_id, outcome: .Done }), bench, mut asks, 8u64)
+        assert s.shared[0].opened && s.shared[0].by == "Joost" && s.shared[0].name == "Wind"
+        assert s.shared[0].revision == .Some(3) && s.shared[0].updated_at == "2026-12-30T11:00:00Z"
 
         // save_session with a name and copy=false on someone else's shared piece is refused!
         let bad_rename = std.json.Value.parse("{\"name\":\"MyBreeze\"}") catch { _ => .Null }
