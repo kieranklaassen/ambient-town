@@ -551,7 +551,7 @@ pub fn on(mut s: town.library.State, desk: town.desk.Town, bench: town.library.B
                 return
             }
             if errand.tool != "set_brush" {
-                let _ = out.ask(.Reply { to: errand.id, outcome: read_errand(s, errand.tool, errand.with) })
+                let _ = out.ask(.Reply { to: errand.id, outcome: read_errand(s, desk.catalog, errand.tool, errand.with) })
                 return
             }
             let refusal = prepare_brush(mut s.browser, desk, errand.with, mut out)

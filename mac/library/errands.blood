@@ -84,7 +84,35 @@ priv fn device_info(d: Descriptor, full: bool) -> std.json.Value {
     obj.finish()
 }
 
-priv fn list_devices(devices: Devices, a: std.json.Value) -> town.desk.Outcome {
+// Plug-ins arrive after the bank and can change on every scan. Their library
+// field is always empty; missing alone says that a plug-in cannot be used.
+priv fn native_device(about: town.sound.About) -> Descriptor {
+    let parameters: Vec<std.json.Value> = []
+    for k in about.knobs {
+        let p = std.json.object()
+        p.push("name", as_json(k.key))
+        p.push("label", as_json(k.name))
+        p.push("min", as_json(k.least))
+        p.push("max", as_json(k.most))
+        p.push("default", as_json(k.start))
+        if !k.unit.is_empty() { p.push("unit", as_json(k.unit)) }
+        if !k.choices.is_empty() { p.push("choices", as_json(k.choices)) }
+        parameters.push(p.finish())
+    }
+    Descriptor { id: about.id.clone(), name: about.name.clone(), category: about.kind.clone(), description: about.description.clone(),
+        kind: "native", insert: about.kind == "effect", words: [], former_ids: [], presets: [], fingers: false, parameters }
+}
+
+priv fn requested_device(devices: Devices, catalog: town.sound.Catalog, id: str) -> Option<Descriptor> {
+    if id.starts_with("native:") {
+        if catalog.find(id) is .Some(a) && a.missing.is_empty() { return .Some(native_device(a)) }
+        return .None
+    }
+    if descriptor(devices, id) is .Some(d) { return .Some(d.to_owned()) }
+    .None
+}
+
+priv fn list_devices(devices: Devices, catalog: town.sound.Catalog, a: std.json.Value) -> town.desk.Outcome {
     let category = arg(a, "category")
     let family = arg(a, "family").lower()
     for c in devices.instruments { if c.label.lower() == family { family = c.id.clone(); break } }
@@ -97,6 +125,13 @@ priv fn list_devices(devices: Devices, a: std.json.Value) -> town.desk.Outcome {
             let title = "${d.id} ${d.name}".lower()
             let place = if answers(title, [], words) { 0u64 } else if answers(title, d.words, words) { 1u64 } else { 2u64 }
             if place == rank && (place < 2 || answers("$title ${d.description.lower()}", d.words, words)) { rows.push(device_info(d, false)) }
+        }
+        if rank == 0 && family.is_empty() {
+            for plug in catalog.sounds {
+                if !plug.id.starts_with("native:") || !plug.missing.is_empty() { continue }
+                if !category.is_empty() && plug.kind != category { continue }
+                if answers("${plug.id} ${plug.name}".lower(), [], words) { rows.push(device_info(native_device(plug), false)) }
+            }
         }
     }
     let obj = std.json.object()
@@ -229,13 +264,15 @@ fn edit_errand(s: State, desk: town.desk.Town, tool: str, a: std.json.Value) -> 
     let .Some(d) = s.devices else { fail .DoesNotFit { why: s.presets.load_error.clone() ?? "Still reading the presets." } }
     let answer = std.json.object()
     if tool == "set_instrument" {
-        let .Some(dev) = descriptor(d, arg(a, "deviceId")) else { fail .DoesNotFit { why: "No such instrument." } }
+        let .Some(dev) = requested_device(d, desk.catalog, arg(a, "deviceId")) else { fail .DoesNotFit { why: "No such instrument is available." } }
         if dev.category != "instrument" { fail .DoesNotFit { why: "Choose an instrument, not an effect." } }
         for track in desk.piece.session.score.tracks {
             if track is .Instrument { device, .. } {
                 let params: Map<str, f64> = Map.new()
-                for p in dev.parameters {
-                    if p.get_view("default") is .Some(v) && v.as_f64() is .Some(n) { params.insert(arg(p, "name"), n) }
+                if dev.kind != "native" {
+                    for p in dev.parameters {
+                        if p.get_view("default") is .Some(v) && v.as_f64() is .Some(n) { params.insert(arg(p, "name"), n) }
+                    }
                 }
                 let inst = std.json.object()
                 inst.push("deviceId", as_json(dev.id))
@@ -284,7 +321,7 @@ fn edit_errand(s: State, desk: town.desk.Town, tool: str, a: std.json.Value) -> 
     fail .DoesNotFit { why: if preset { "No such preset." } else { "No such chain." } }
 }
 
-fn read_errand(s: State, tool: str, a: std.json.Value) -> town.desk.Outcome {
+fn read_errand(s: State, catalog: town.sound.Catalog, tool: str, a: std.json.Value) -> town.desk.Outcome {
     if tool == "get_factory_recipe" {
         let .Some(idx) = s.browser.index else { return .Refused { why: s.browser.load_error.clone() ?? "Still reading the sounds." } }
         let url = arg(a, "url")
@@ -299,9 +336,9 @@ fn read_errand(s: State, tool: str, a: std.json.Value) -> town.desk.Outcome {
     match tool {
         "list_packs" => list_packs(s, a)
         "list_patches" => list_patches(s, a)
-        "list_devices" => list_devices(d, a)
+        "list_devices" => list_devices(d, catalog, a)
         "get_device" => {
-            let .Some(dev) = descriptor(d, arg(a, "deviceId")) else { return .Refused { why: "No such device. Use list_devices for the names." } }
+            let .Some(dev) = requested_device(d, catalog, arg(a, "deviceId")) else { return .Refused { why: "No such device. Use list_devices for the names." } }
             .Told(device_info(dev, true))
         }
         "get_patch" => {
