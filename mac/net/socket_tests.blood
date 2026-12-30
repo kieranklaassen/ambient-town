@@ -1,0 +1,81 @@
+namespace town.net
+
+test "station handshake keeps the account authority, exact path and only three headers" {
+    for pair in [("https://account.example:8443", "wss://account.example:8443/cable"),
+                 ("http://localhost:3000", "ws://localhost:3000/cable"),
+                 ("http://127.0.0.1", "ws://127.0.0.1/cable"),
+                 ("HTTPS://[::1]", "wss://[::1]/cable")] {
+        let .Some(req) = handshake(pair.0, "Bearer dummy") else { assert false; return }
+        assert req.method == "GET" && req.url == pair.1 && req.body.is_empty()
+        assert req.headers.len() == 3
+        assert req.header("Authorization") == .Some("Bearer dummy")
+        assert req.header("Origin") == .Some("app://ambient-live")
+        assert req.header("Sec-WebSocket-Protocol") == .Some("actioncable-v1-json, actioncable-unsupported")
+    }
+}
+
+test "station socket refuses other paths, ambiguous origins and unsafe credentials" {
+    provide { SocketTest } {
+        for bad in ["", "wss://account.example/cable", "http://account.example", "http://localhost.example",
+                    "https://me@account.example", "https://a\\b", "https://a%2Fb", "https://a:0",
+                    "https://a/", "https://a/cable", "https://a?next=x", "https://a#x", "https://a\nb"] {
+            assert Socket.open(bad, "Bearer dummy") is .None
+        }
+        for bad in ["", "Basic abc", "Bearer ", "Bearer a b", "Bearer x\r\nCookie: bad", "Bearer ñ"] {
+            assert Socket.open("https://account.example", bad) is .None
+        }
+        assert SocketControl.current() is .None
+    }
+}
+
+test "station socket backpressure and a late completion cannot cross a reopen" {
+    provide { SocketTest } {
+        let .Some(a) = Socket.open("https://a.example", "Bearer dummy") else { assert false; return }
+        assert Socket.open("https://b.example", "Bearer dummy") is .None
+        assert Socket.receive(a) is .Pending
+        assert SocketControl.deliver(a, "welcome") && !SocketControl.deliver(a, "later")
+        assert Socket.receive(a) == .Text("welcome") && Socket.receive(a) is .Pending
+        assert Socket.send(a, "subscribe") is .Accepted && Socket.send(a, "lost") is .Busy
+        assert SocketControl.take(a) == .Some("subscribe")
+        assert Socket.send(a, "outstanding") is .Accepted
+        assert SocketControl.deliver(a, "disconnect")
+        SocketControl.drop_line(a, .NotReachable)
+        assert Socket.receive(a) == .Text("disconnect")
+        assert Socket.receive(a) == .Closed(.NotReachable)
+        assert Socket.send(a, "after") is .Closed
+        Socket.close(a)
+        let .Some(b) = Socket.open("https://b.example", "Bearer other") else { assert false; return }
+        assert a != b && SocketControl.take(b) is .None
+        assert !SocketControl.deliver(a, "late")
+        Socket.close(a)
+        assert Socket.receive(a) == .Closed(.Cancelled) && Socket.receive(b) is .Pending
+        SocketControl.drop_line(b, .RedirectRefused)
+        assert Socket.receive(b) == .Closed(.RedirectRefused)
+        Socket.close(b)
+        assert SocketControl.current() is .None
+    }
+}
+
+test "station frames are bounded by UTF-8 bytes in both directions" {
+    provide { SocketTest } {
+        let .Some(id) = Socket.open("https://account.example", "Bearer dummy") else { assert false; return }
+        let text = std.text.repeat("é", SOCKET_MAX_BYTES / 2)
+        assert Socket.send(id, text) is .Accepted
+        assert SocketControl.take(id) is .Some(sent) && sent.len() == SOCKET_MAX_BYTES
+        text.push("!")
+        assert Socket.send(id, text) is .TooLarge && SocketControl.take(id) is .None
+        assert !SocketControl.deliver(id, text) && Socket.receive(id) == .Closed(.Other)
+        Socket.close(id)
+    }
+}
+
+test "socket completion ABI and live fallback without a network" {
+    assert std.mem.size_of<SocketBlock>() == 56 && std.mem.size_of<SocketDescriptor>() == 40
+    provide { Mac, SocketLive } {
+        assert Socket.open("http://not-local.example", "Bearer dummy") is .None
+        if !(std.os.target() is .MacOs) { assert Socket.open("https://a.example", "Bearer dummy") is .None }
+        assert Socket.send(1, "hello") is .Closed
+        assert Socket.receive(1) is .Closed(_)
+        Socket.close(1)
+    }
+}

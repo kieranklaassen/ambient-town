@@ -1,0 +1,81 @@
+namespace town.net
+
+/// The peer of SocketTest. Neither the handshake nor its credentials are kept.
+pub service SocketControl {
+    fn current() -> Option<u64>
+    fn take(id: u64) -> Option<str>
+    fn deliver(id: u64, text: str) -> bool
+    fn drop_line(id: u64, reason: Reason)
+}
+
+priv struct TestSocket {
+    next: u64 = 1
+    current: Option<u64> = .None
+    outgoing: Option<str> = .None
+    incoming: Option<str> = .None
+    failure: Option<Reason> = .None
+}
+
+priv fn release_socket_test(move m: std.sync.Mutex<TestSocket>) {
+    let _ = std.sync.Mutex.into_inner<TestSocket>(move m)
+}
+
+/// A one-frame mailbox each way, like the live completions.
+pub layer SocketTest: Socket, SocketControl {
+    let state: std.sync.Mutex<TestSocket> = std.sync.Mutex.new<TestSocket>(TestSocket {})
+    defer release_socket_test(move state)
+
+    fn open(server: str, bearer: str) -> Option<u64> {
+        if handshake(server, bearer) is .None { return .None }
+        std.sync.Mutex.with<TestSocket, Option<u64>>(state, |mut s: TestSocket| -> Option<u64> {
+            if s.current is .Some(_) { return .None }
+            s.current = .Some(s.next)
+            s.next += 1
+            s.current
+        })
+    }
+    fn send(id: u64, text: str) -> SocketSend {
+        std.sync.Mutex.with<TestSocket, SocketSend>(state, |mut s: TestSocket| -> SocketSend {
+            if s.current != .Some(id) || s.failure is .Some(_) { return .Closed }
+            if text.len() > SOCKET_MAX_BYTES { return .TooLarge }
+            if s.outgoing is .Some(_) { return .Busy }
+            s.outgoing = .Some(text.clone())
+            .Accepted
+        })
+    }
+    fn receive(id: u64) -> SocketRead {
+        std.sync.Mutex.with<TestSocket, SocketRead>(state, |mut s: TestSocket| -> SocketRead {
+            if s.current != .Some(id) { return .Closed(.Cancelled) }
+            if std.mem.replace(mut s.incoming, .None) is .Some(t) { return .Text(move t) }
+            if s.failure is .Some(reason) { return .Closed(reason) }
+            .Pending
+        })
+    }
+    fn close(id: u64) {
+        std.sync.Mutex.with<TestSocket, ()>(state, |mut s: TestSocket| {
+            if s.current == .Some(id) { s = TestSocket { next: s.next } }
+        })
+    }
+    fn current() -> Option<u64> {
+        std.sync.Mutex.with<TestSocket, Option<u64>>(state, |mut s: TestSocket| -> Option<u64> { s.current })
+    }
+    fn take(id: u64) -> Option<str> {
+        std.sync.Mutex.with<TestSocket, Option<str>>(state, |mut s: TestSocket| -> Option<str> {
+            if s.current != .Some(id) { return .None }
+            std.mem.replace(mut s.outgoing, .None)
+        })
+    }
+    fn deliver(id: u64, text: str) -> bool {
+        std.sync.Mutex.with<TestSocket, bool>(state, |mut s: TestSocket| -> bool {
+            if s.current != .Some(id) || s.failure is .Some(_) || s.incoming is .Some(_) { return false }
+            if text.len() > SOCKET_MAX_BYTES { s.failure = .Some(.Other); return false }
+            s.incoming = .Some(text.clone())
+            true
+        })
+    }
+    fn drop_line(id: u64, reason: Reason) {
+        std.sync.Mutex.with<TestSocket, ()>(state, |mut s: TestSocket| {
+            if s.current == .Some(id) && s.failure is .None { s.failure = .Some(reason) }
+        })
+    }
+}
