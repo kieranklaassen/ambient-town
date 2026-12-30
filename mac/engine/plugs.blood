@@ -21,7 +21,7 @@ pub fn Engine.plug(mut e: Engine, device: str, link: Option<u64>) needs { std.Un
         }
         e.plugs.devices.insert(device.clone(), Plug { address, wake })
     }
-    if std.mem.replace(mut e.shown, .None) is .Some(score) {
+    if e.graph.native && std.mem.replace(mut e.shown, .None) is .Some(score) {
         let catalog = e.catalog.clone()
         e.show(score, catalog)
     }

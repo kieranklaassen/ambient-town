@@ -68,6 +68,8 @@ pub struct Catalog {
     pub sounds: Vec<town.sound.About>
     /// The player supplies the recording. This library is not a menu choice.
     pub zone_sampler: Option<town.sound.About> = .None
+    /// The metronome plays this instrument by pitch and velocity.
+    pub tick: Option<town.sound.About> = .None
 }
 
 pub fn Catalog.find(c: town.sound.Catalog, id: str) -> Option<view town.sound.About> {

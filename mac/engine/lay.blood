@@ -1,0 +1,81 @@
+namespace town.engine
+
+priv const SPACE: u64 = 43
+
+fn dial(x: f64) -> f64 { if std.f64.is_finite(x) { std.num.clamp(x, 0.0, 1.0) } else { 0.5 } }
+
+fn set_levels(h: Heap, levels: Map<str, f64>) needs { std.Unsafe } {
+    for id in h.faders.keys_view() {
+        if h.faders.get_cloned(id) is .Some(p) {
+            let x = levels.get_cloned(id) ?? 1.0
+            tell(p, 0, std.f64.to_bits(if std.f64.is_finite(x) { std.f64.max(0.0, x) } else { 1.0 }))
+        }
+    }
+}
+
+/// Levels already include Energy. Only a change of the hands needs a new
+/// graph; each dial and fader publishes one word for the next block.
+pub fn Engine.lay(mut e: Engine, perform: town.desk.Perform) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    tell(e.clock, SPACE, std.f64.to_bits(dial(perform.space)) + 1)
+    set_tone(e.clock, dial(perform.tone), e.catalog, e.folder)
+    if e.trims != perform.levels {
+        e.trims = perform.levels.clone()
+        set_levels(e.graph, e.trims)
+    }
+    let changed = perform.voices.len() != e.graph.hands.len()
+    if !changed {
+        for i in 0..perform.voices.len() {
+            let a = perform.voices[i]; let b = e.graph.hands[i]
+            if a.id != b.id || a.device != b.device { changed = true; break }
+        }
+    }
+    if !changed { return }
+    e.graph.hands = perform.voices.clone()
+    if std.mem.replace(mut e.shown, .None) is .Some(score) {
+        let catalog = e.catalog.clone()
+        e.show(score, catalog)
+    }
+}
+
+/// A maker shares the Keys strip, not the instrument's state. A private
+/// slot per hand keeps its queue and samples across edits to its knobs.
+fn makers(mut h: Heap, mut old: Heap, row: Strip, hands: [town.desk.Voice], folder: str, catalog: town.sound.Catalog) -> u64 needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    let part = row
+    part.first = 0
+    for i in 0..hands.len {
+        let hand = hands[hands.len - 1 - i]
+        if !hand.id.starts_with("maker:") || h.keys.contains(hand.id) { continue }
+        let .Some(a) = catalog.find(hand.device.device_id) else { continue }
+        if !a.notes || a.id.starts_with("native:") { continue }
+        part.state = h.keep(mut old, "hand:${row.state}:${hand.id}", 8)
+        let before = part.first
+        insert(mut h, mut old, mut part, hand.device, folder, catalog, false)
+        if before == part.first { continue }
+        let ptr = std.ffi.MutPtr.from_raw<Insert>(part.first)
+        let node = ptr.read()
+        if node.sound is .Some(s) && s.on != 0 && s.off != 0 {
+            node.queue = sound_keys(mut h, mut old, hand.id, hand.device, s, catalog)
+            ptr.write(node)
+        } else { part.first = before }
+    }
+    part.first
+}
+
+fn performed_mix(mix: f64, space: f64) -> f64 {
+    if mix <= 0.0 { return 0.0 }
+    if space <= 0.5 { return mix * (2.0 * space) }
+    mix + (std.f64.max(0.9, mix) - mix) * (2.0 * space - 1.0)
+}
+
+fn space_mix(mut node: Insert, clock: u64) needs { std.Unsafe } {
+    if node.bypass || node.mix == 0 { return }
+    let order = heard(clock, SPACE)
+    if order == 0 { return }
+    let value = performed_mix(node.composed, std.f64.from_bits(order - 1))
+    let old = word(node.settings, node.mix - 1)
+    let next = (old & 0xffffffff00000000) | std.f32.to_bits(value.to_f32()).to_u64()
+    if old != next {
+        put(node.settings, node.mix - 1, next)
+        node.count = std.num.max(node.count, node.mix)
+    }
+}

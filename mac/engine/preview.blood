@@ -16,6 +16,23 @@ priv const FROM: u64 = 4
 priv const GAIN: u64 = 5
 priv const PROGRESS: u64 = 6
 
+/// Advance an offline desk between note events. A live desk already has
+/// a reader on the output thread and must never have a second one.
+pub fn Engine.read(mut e: Engine, count: u64) -> town.sound.Frames needs { std.Unsafe, town.sound.Library, town.sound.Dsp } {
+    let out = nothing()
+    if e.speakers || e.last_input != 0 || count == 0 { return move out }
+    let l = town.sound.Library.zeroed(BLOCK, 8)
+    if l == 0 { return move out }
+    defer town.sound.Library.free(l)
+    let r = l + BLOCK * 4
+    while out.left.len() < count {
+        let n = std.num.min(BLOCK, count - out.left.len())
+        live(e.clock, l, r, n)
+        for i in 0..n { out.left.push(read(l, i)); out.right.push(read(r, i)) }
+    }
+    move out
+}
+
 fn clear_previews(clock: u64, keep: u64) needs { std.Unsafe, town.sound.Library } {
     let node = word(clock, OLDEST)
     while node != keep {

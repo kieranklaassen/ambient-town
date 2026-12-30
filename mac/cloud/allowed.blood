@@ -1,6 +1,5 @@
 /// The single allowlist every cloud request passes before anything leaves the app.
-/// Mirrors `ALLOWED` in `desktop/account.mjs`, plus the three `/device` requests
-/// under `Gate.Device`, which no other code path can reach.
+/// Mirrors `ALLOWED` in `desktop/account.mjs`. Device and audio have separate gates.
 namespace town.cloud
 
 /// Which group of endpoints a request is allowed to ask.
@@ -8,6 +7,7 @@ namespace town.cloud
 pub enum Gate {
     /// Account API requests (`ALLOWED` in `desktop/account.mjs`). Never reaches `/device`.
     Account
+    ExportAudio
     /// Device sign-in, token check and sign-out (`/device` only).
     Device
 }
@@ -22,6 +22,7 @@ pub fn allowed(gate: Gate, method: str, path: str) -> bool {
                 || (method == "DELETE" && path == "/device")
         }
         .Account => allowed_account(method, path)
+        .ExportAudio => method == "GET" && match_uid_tail(path, "/exports/", "/audio")
     }
 }
 

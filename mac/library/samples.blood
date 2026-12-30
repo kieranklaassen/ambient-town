@@ -668,7 +668,7 @@ fn draw_list(mut v: ui.View<town.library.Msg>, b: BrowserState, p: Preview, desk
             }
         }
         if (desk.brush.is_some() || !(b.mode is .Samples)) && !desk.typing {
-            if !(b.mode is .Samples) && b.picked.is_some() { v.key(.Enter, ui.Mods {}, .LoadPicked) }
+            if b.picked.is_some() { v.key(.Enter, ui.Mods {}, .LoadPicked) }
             v.key(.Down, ui.Mods {}, .Walk { down: true, view_h: height })
             v.key(.Up, ui.Mods {}, .Walk { down: false, view_h: height })
         }

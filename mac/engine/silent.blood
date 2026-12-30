@@ -26,6 +26,7 @@ pub fn Engine.silent(e: Engine, score: town.score.Score) -> Vec<str> needs { tow
         for d in r.strip.inserts { check_device(e, mut ids, d) }
     }
     for d in score.master.inserts { check_device(e, mut ids, d) }
+    for hand in e.graph.hands { check_device(e, mut ids, hand.device) }
     let seen: Map<str, bool> = Map.new()
     let out: Vec<str> = []
     for id in move ids {
