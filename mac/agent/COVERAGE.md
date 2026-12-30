@@ -62,6 +62,10 @@ returning the view to the top were checked there. The newest turn appears
 first, with its calls in the order they ran. Following only when already at
 the end is still missing.
 
+Panels owns the Agent button. In a Mac test build with `talk` initially on,
+Hide returned the whole width to the field. Opening from the top bar was
+not tested here. The Linux tests check that the draft survives Hide.
+
 `agent.json` keeps the model and automatic lookup. A key left there by the
 older app is preserved but never used. Only a person's paste gives the new
 app a key, under `town.ambient.agent.anthropic` in Keychain.
@@ -103,6 +107,11 @@ Linux tests, as has clearing the list when another piece opens. The errand
 records the person's answer and wakes a waiting agent. Field does not draw
 the ghosts yet.
 
+The Linux tests supply Field's replies for loop offers and check Find's
+matches without opening Panels. With Ports at `d3acebfa` on a Mac,
+`get_live_input` and `get_mix` agreed after `set_control` on `input.monitor`,
+muting the Mic strip with `set_channel_mix`, and undoing each change.
+
 Linux tests use the site's
 sample piece and the same `town.piece.History` as the app. They apply edits,
 read the answer from the changed piece and compare the score after undo
@@ -116,10 +125,10 @@ unchanged depth, age and seed, and where a request for several undos stops.
 
 | Tools | Works | What ran and what is missing |
 |---|---|---|
-| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, unsaved changes and whether undo and redo are available. No account, engine status, settings or other panels. |
+| get_state | part | The transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. The automatic model snapshot omits the offer. No account, engine status or settings. |
 | list_sounds, get_sound | part | Numeric sources in the piece only. No catalog, tags, packs, recipes, source and family filters or fresh analysis. |
 | list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
-| add_strokes | part | Paints sounds already in the score, choosing free rows where needed. No library lookup, new variants, selection, loop offer or audio status. |
+| add_strokes | part | Paints sounds already in the score, choosing free rows where needed. Asks Field about the last eligible whole sound after painting. No library lookup, new variants, selection or audio status. |
 | update_strokes | part | Times, rows, size, fades, gain, mute, reverse, chance, offset, phase and automation. As for painting, a grid that restarts at each bar needs exact times with snap off. A change that does nothing makes no step. |
 | duplicate_strokes | part | Copies after each original or at zero if it would not fit. Explicit shifts keep copies inside the field. Does not select the last copy. |
 | split_strokes | part | Cuts at a second by id, sound or across the field. Reports unchanged named strokes and changes to fades and chance. Tested on a repeating stroke, not by listening. |
@@ -131,12 +140,12 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation or ghosts on the field. |
 | list_proposals | part | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. No field display yet. |
 | resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status or field gestures. |
-| get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. No merged routing, tool states, meters, effects, monitor or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
+| get_mix, set_sound_mix, set_channel_mix, set_control | part | The strips already in the piece and master level. `input.monitor` is the inverse of input mute. Checked on a Mac at 0.49 and 0.5, out of range and with undo, without listening to a microphone. No merged routing, tool states, meters, effects or reverb. Neither get_mix nor get_state lists devices, including those silent here. |
 | undo, redo | part | Several steps, one ask at a time. Reports the count taken and canUndo and canRedo from the next labels, not the sizes of the stacks. No wait for fresh audio renders after a tempo change. |
 | set_transport, seek | part | Play here, stop and seek. No pause, placed start, brace or pass count. The test answers a seek, not the engine. |
 | set_loop | yes | Changes the switch and settles the lane lengths in one step. The Linux test switches off independently looping lanes and undoes the edit. |
 | set_outside_agent | yes | Reports the agents and both connection commands. Only the app can reopen a closed door. |
-| get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. No remote station is connected. |
+| get_guide, get_notes, find_tools | yes | The local guide, two pages of notes, lookup by name, area or words. Find can ask for matches with their actions and places from the web guide, including controls missing on the Mac. No remote station is connected. |
 | set_theme | part | Dress reaches the desk. The Mac window has not been checked for the new colours. |
 | new_session | no | The app still refuses New. |
 | open_session_file, save_session_file | part | Open by picker, Save and Save As, including cancellation. No recent files list, so every supplied path is refused. No account save, file size or report of unreadable assets. |

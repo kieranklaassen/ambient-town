@@ -12,7 +12,7 @@ pub enum Msg {
     Poll
     WaitEnded(u64)
     Pack
-    Toggle
+    Hide
     Settings
     Draft(str)
     Send
@@ -41,6 +41,7 @@ pub struct State {
     showing_settings: bool = false
     chat: Chat = Chat {}
     connect: std.json.Value = .Null
+    search: Option<Search> = .None
 }
 
 struct Call {
@@ -53,6 +54,7 @@ struct Call {
     person: bool = false
     steps: u64 = 1
     ids: Vec<str> = []
+    loop_ids: Vec<str> = []
     before: f64 = 0.0
     body: str = ""
     waiting: u64 = 0
@@ -111,13 +113,10 @@ fn State.answered(mut s: State, desk: town.desk.Town, answer: town.desk.Answer, 
     for i in 0..s.pending.len() {
         if s.pending[i].ask != answer.id { continue }
         let call = s.pending.remove(i) catch { _ => return }
-        if answer.outcome is .Done && call.again(desk, mut out) { s.pending.push(move call); return }
         call.waiting = s.chat.offers.waiting.len()
-        match answer.outcome {
-            .Done => s.reply(call.id, result(call, desk))
-            .Told(what) => s.reply(call.id, outcome(what.as_str() ?? what.encode(), false))
-            .Rendered(_) | .Picked(_) => s.reply(call.id, result(call, desk))
-            .Refused { why } => s.reply(call.id, refused_call(call, why))
+        match call.complete(answer.outcome, desk, mut out) {
+            .Some(reply) => s.reply(call.id, reply)
+            .None => s.pending.push(move call)
         }
         return
     }
@@ -206,7 +205,7 @@ priv fn handle(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.
             if s.wire.output.is_empty() { return }
         }
         .WaitEnded(id) => { s.chat.offers.wake(desk, mut out, .Some(id)); return }
-        .Toggle => { s.chat.open = !s.chat.open; s.showing_settings = false; return }
+        .Hide => { s.showing_settings = false; let _ = out.ask(.Talk(false)); return }
         .Settings => { s.showing_settings = !s.showing_settings; return }
         .Draft(words) => { s.chat.draft = move words; return }
         .RestoreCommand => return
@@ -224,6 +223,11 @@ priv fn handle(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.
         .Wake => s.watched = true
         .Check => {}
         .Do(errand) => {
+            if errand.tool == "find_tools" {
+                if s.search is .None { s.search = .Some(Search.build(json(TOOLS))) }
+                if s.search is .Some(index) { let _ = out.ask(.Reply { to: errand.id, outcome: index.places(errand.with) }) }
+                return
+            }
             if errand.tool == "list_proposals" {
                 s.chat.offers.wait(errand, desk, mut out, mut cmds)
                 return
