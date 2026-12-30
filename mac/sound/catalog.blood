@@ -46,6 +46,8 @@ pub struct About {
     /// The library beside the list. Empty where KKF has no such sound yet.
     pub library: str = ""
     pub knobs: Vec<town.sound.Knob>
+    /// Numeric display names in zero-based `kk_shown` order.
+    pub shown: Vec<str> = []
     pub presets: Vec<town.sound.Preset>
     /// The recordings it wants through `kk_load`, by slot, as files beside the list.
     pub samples: Vec<str>
