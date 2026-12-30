@@ -103,9 +103,9 @@ fn named_steps(w: Written, step: i32) -> Option<i32> {
 @derive(Copy)
 struct Hit { at: f64, dur: f64, note: f64, gain: f64, origin: u32, pitch: u32, turn: u32 = 0 }
 
-priv struct Moment { at: f64, ids: Vec<u64> }
+struct Moment { at: f64, ids: Vec<u64> }
 
-priv fn moments(hits: Vec<Hit>) -> Vec<Moment> {
+fn moments(hits: Vec<Hit>) -> Vec<Moment> {
     let indexes: Map<u64, u64> = Map.new()
     let groups: Vec<Moment> = []
     for i in 0u64..hits.len() {
@@ -381,13 +381,30 @@ fn vary_written(mut w: Written, v: Variation) -> bool {
 /// Called by Library on the worker as well as when describing the sound.
 pub fn varied_recipe(url: str, base: std.json.Value) -> town.desk.Outcome {
     let .Ok(w) = try std.json.decode<Written>(base.encode()) else { return .Refused { why: "Cannot read the written notes of this sound." } }
-    if url == "factory:${w.id}" { return .Told(base.clone()) }
-    if !url.starts_with("factory:${w.id}~") { return .Refused { why: "The variation does not name this sound." } }
-    let .Some(v) = variation_of(url) else { return .Refused { why: "The variation needs a seed, four amounts in steps of five and optionally a chord from −3 to 3." } }
+    let parts = url.split("@")
+    let own = "factory:${w.id}"
+    if url == own { return .Told(base.clone()) }
+    if parts[0] != own && !parts[0].starts_with("$own~") { return .Refused { why: "The variation does not name this sound." } }
+    let v = variation_of(parts[0])
+    if parts[0] != own && v is .None { return .Refused { why: "The variation needs a seed, four amounts in steps of five and optionally a chord from −3 to 3." } }
     let before = w.skip_sec
+    let changed = false
+    let name = parts[0].clone()
+    if parts.len() != 1 {
+        let .Some(take) = read_take(parts) else { return .Refused { why: "The way needs a name, a seed, a distance and a pass." } }
+        let played = w.clone()
+        if v is .Some(a) { let _ = vary_written(mut played, Variation { touch: 0.0, ..a }) }
+        if play_take(mut played,take,0.0) {
+            if v is .Some(a) { let _ = vary_written(mut played, Variation { seed: a.seed, touch: a.touch, chords: 0.0, speed: 0.0, pattern: 0.0, chord: .None }) }
+            w = move played
+            changed = true
+            name = url.clone()
+        }
+    }
+    if !changed && v is .Some(a) { changed = vary_written(mut w,a) }
     let patch = std.json.object()
-    patch.push("id", .Str { value: url[8..url.len()].clone() })
-    if vary_written(mut w, v) {
+    patch.push("id", .Str { value: name[8..name.len()].clone() })
+    if changed {
         let phrase = std.json.object()
         phrase.push("notes", maker_json(w.phrase.notes))
         let original = base.get("phrase") catch { _ => .Null }
