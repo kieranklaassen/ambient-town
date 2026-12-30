@@ -140,7 +140,7 @@ fn act(mut s: State, desk: town.desk.Town, action: Action, mut out: town.desk.As
                 copies.push(if action == .Duplicate && group.len() == 1 { c.duplicate(length, id) } else { c.repeat(start - from, id) })
             }
             after.hand = .Some(in_hand(copies))
-            if action == .Paste && desk.playing is .Stopped && start + width < length { after.seek = .Some(start + width) }
+            if action == .Paste && !(desk.playing is .Playing) && start + width < length { after.seek = .Some(start + width) }
             town.piece.paint(score, copies, [], if action == .Paste { "Paste strokes" } else { "Duplicate strokes" })?
         }
         .Split => {

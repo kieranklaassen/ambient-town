@@ -184,6 +184,17 @@ fn silent_line(s: State, desk: town.desk.Town) -> str {
                 }
                 let reason = s.failed.get(src.id) ?? ""
                 why = if reason.contains("missing") { "The recording is missing." } else if reason.contains("entry") { "The piece does not list its recording." } else { "The recording cannot be read." }
+            } else if url.starts_with("made:") {
+                why = "The Mac could not play this made sound."
+                if s.made.index is .Some(index) {
+                    for entry in index.sounds {
+                        if entry.url != url { continue }
+                        name = entry.name.clone()
+                        if entry.why_silent is .Some(reason) { why = reason.clone() }
+                        break
+                    }
+                }
+                if made_plan(desk.piece, url, src.id).why is .Some(reason) { why = reason.clone() }
             } else if s.browser.index is .Some(index) {
                 let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
                 for e in index.sounds {

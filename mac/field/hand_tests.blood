@@ -653,6 +653,23 @@ test "an erase cuts only the pressed row on release and a tool can cut the same 
     }
 }
 
+test "paused markers keep their exact place and resume there only on request" {
+    provide { std.sys.Host } {
+        let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)
+        let w = scene(a)
+        a.desk.playing = .Paused; a.desk.at = 6.125; a.desk.placed_sec = 3.0
+        let brace = ask_field(mut w, mut a, "set_loop_brace", std.json.Value.parse(r#"{"whole":true}"#)?)
+        assert brace.get("state")?.as_str() == .Some("paused") && brace.get("placedSec")?.as_f64() == .Some(3.0)
+        ui.dispatch_with(mut w, mut a, .Timeline(.Flag), show_field, tell_field)
+        assert markers(a.desk.piece.session.score)[0].sec == 6.125
+        a.desk.at = 9.0
+        let go = ask_field(mut w, mut a, "go_to_marker", std.json.Value.parse(r#"{"marker":1}"#)?)
+        assert go.get("transport")?.as_str() == .Some("paused") && a.desk.at == 6.125
+        let play = ask_field(mut w, mut a, "go_to_marker", std.json.Value.parse(r#"{"marker":1,"play":true}"#)?)
+        assert play.get("transport")?.as_str() == .Some("playing") && a.asks.all[a.asks.all.len()-2].ask is .Play
+    }
+}
+
 test "the band seeks, and only an active loop sends outside clicks and markers to its start" {
     provide { std.sys.Host } {
         let a = opened(town.score.Document.read(std.sys.Fs.read("../standalone/public/town.ambient")?)?)

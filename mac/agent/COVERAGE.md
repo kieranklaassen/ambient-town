@@ -140,7 +140,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 |---|---|---|
 | get_state | part | Transport, piece name, sounds, stroke and proposal counts, timeline revision, undo and redo, unsaved changes and Field's loop offer. Cached Cloud replies supply station, Kept and account details, including a saved link alongside a local file and recent paths. A follower gets only the station. The automatic chat snapshot omits paths, account details and the offer. Checked with supplied Cloud replies on Linux, not a live account. No engine status or settings. |
 | list_sounds, get_sound | part | Library handles Factory and Takes, including filters and paging. When Library cannot find an id, get_sound can describe a numeric source in the open piece. No extra rows added to Library's pages or fresh analysis. Checked with supplied Library replies on Linux. |
-| list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings and pass. No selected span, place, variants, chords, ways, passes left or chance forecasts. These omissions also apply to edit results. |
+| list_strokes | part | Piece's strokes in stacking order, filtered by time and sound, with selection, field settings, pass and chance draws for the current and first 16 lane passes. No selected span, place, variants, chords, ways or passes left. These omissions also apply to edit results. |
 | add_strokes | part | Paints sounds already in the score, choosing free rows where needed. Asks Field about the last eligible whole sound after painting. No library lookup, new variants, selection or audio status. |
 | update_strokes | part | Times, rows, size, fades, gain, mute, reverse, chance, offset, phase and automation. As for painting, a grid that restarts at each bar needs exact times with snap off. A change that does nothing makes no step. |
 | duplicate_strokes | part | Copies after each original or at zero if it would not fit. Explicit shifts keep copies inside the field. Does not select the last copy. |
@@ -149,7 +149,7 @@ unchanged depth, age and seed, and where a request for several undos stops.
 | set_tempo, set_length | yes | Piece changes tempo and length in bars or doubles the loop with its strokes. A length query reads the transport and stroke count. |
 | set_depth | part | Piece rewrites the strokes in one edit. No place in the returned stroke descriptions or listening check. |
 | set_age | part | Piece saves the rate and Field reads it. The app does not yet call Piece's `aged` on each pass. No passes left in the descriptions. |
-| set_seed | part | Reads, sets or draws a different seed. Reports the pass and count left to chance. With chance strokes there is no forecast of which sit out. |
+| set_seed | yes | Reads, sets or draws a different seed. Reports which strokes sit out on their own lane's pass. Checked against live-mix draws on Linux. |
 | propose_strokes | part | Up to 64 in memory for the open piece. Notes and free rows, using sounds already in the piece as for add_strokes. No factory variation. |
 | list_proposals | yes | Waiting proposals, the last 64 answers and a timed wait for those already proposed. Answers distinguish a person from an agent. |
 | resolve_proposals | part | Drop makes no edit. Keep paints the named proposals or all that fit, under the same ids, in one edit. No audio status. |

@@ -462,10 +462,8 @@ fn fold_loop(channel: [f32], start: u64, frames: u64, crossfade: u64, linear: bo
     out
 }
 
-/// Checks a sound url and returns the factory sound id, or fails with `.NotYet` / `.NoSuchSound`.
+/// Returns the factory sound id, or fails with `.NoSuchSound`.
 fn parse_factory_url(url: str) -> str fails { town.library.RenderError } {
-    if url.starts_with("take:") { fail .NotYet { why: "recorded takes are not rendered yet" } }
-    if url.starts_with("made:") { fail .NotYet { why: "made sounds are not rendered yet" } }
     if !url.starts_with("factory:") { fail .NoSuchSound { url: url.clone() } }
     let end = std.num.min(url.find("~") ?? url.len(), url.find("@") ?? url.len())
     let id = url[8..end].clone()
@@ -589,7 +587,7 @@ fn render_notes(recipe: FactorySound, shift: i64, ratio: f64, keys: town.play.Ke
 }
 
 /// Renders one already-validated `FactorySound` at 48 kHz for a given key shift and optional piece BPM.
-fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str, keys: town.play.KeyTuning = town.play.EQUAL_TUNING, input: Option<town.sound.Frames> = .None, normalize: bool = true) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option<f64>, catalog: town.sound.Catalog, sounds_dir: str, url: str, keys: town.play.KeyTuning = town.play.EQUAL_TUNING, input: Option<town.sound.Frames> = .None, normalize: bool = true, peak_db: f64 = FACTORY_PEAK_DB) -> town.sound.Frames needs { town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
     let rate = SAMPLE_RATE
     let semitones = shift.to_f64()
     let ratio = tempo_ratio(recipe.bpm, bpm)
@@ -723,9 +721,15 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
                     let i = cursor + k
                     let l = 0.0f32
                     let r = 0.0f32
-                    if input is .Some(dry) && i < dry.left.len() {
-                        l = dry.left[i]
-                        r = dry.right[i]
+                    if input is .Some(dry) {
+                        let at = i.to_f64() * dry.rate / rate
+                        let a = at.to_u64()
+                        if a < dry.left.len() {
+                            let b = std.num.min(a + 1, dry.left.len() - 1)
+                            let t = (at - a.to_f64()).to_f32()
+                            l = dry.left[a] + (dry.left[b] - dry.left[a]) * t
+                            r = dry.right[a] + (dry.right[b] - dry.right[a]) * t
+                        }
                     }
                     std.ffi.MutPtr.from_raw<f32>(cur_l + k * 4).write(l)
                     std.ffi.MutPtr.from_raw<f32>(cur_r + k * 4).write(r)
@@ -775,7 +779,7 @@ fn render_recipe_with(recipe: town.library.FactorySound, shift: i64, bpm: Option
     let peak = if peak_after_fades { faded_peak_stereo(kept_l, kept_r, frames, fade_out) } else { raw_peak }
 
     if normalize && peak > 0.0 {
-        let scale = std.f64.pow(10.0, FACTORY_PEAK_DB / 20.0) / peak
+        let scale = std.f64.pow(10.0, peak_db / 20.0) / peak
         for i in 0..frames {
             kept_l[i] = (kept_l[i].to_f64() * scale).to_f32()
             kept_r[i] = (kept_r[i].to_f64() * scale).to_f32()
@@ -825,8 +829,25 @@ fn load_catalog(sounds_dir: str) -> town.sound.Catalog needs { std.sys.Fs } fail
     std.json.decode_bytes<town.sound.Catalog>(cat_bytes) catch { _ => { fail .Unreadable { what: "catalog at \"$cat_path\"" } } }
 }
 
-/// Renders a sound named by `url` at 48 kHz in the key and tempo of `piece`.
+/// Decodes a saved take at its recorded rate, or renders a factory or made sound at 48 kHz.
 pub fn sound(url: str, piece: town.score.Document) -> town.sound.Frames needs { std.sys.Fs, std.sys.Env, town.sound.Library, town.sound.Dsp, std.Unsafe } fails { town.library.RenderError } {
+    if url.starts_with("take:") { return read_take(take_asset(piece, url)?, url)? }
+    if url.starts_with("made:") {
+        let holder = url[5..].clone()
+        for src in piece.session.score.sources { if src.url == .Some(url.clone()) { holder = src.id.clone(); break } }
+        let plan = made_plan(piece, url, holder)
+        if plan.why.is_some() && plan.layers.is_empty() { fail .NotYet { why: plan.why.clone() ?? "this made sound" } }
+        let bank: Result<Map<str, FactorySound>, RenderError> = .Ok(Map.new())
+        if plan.factory.is_some() {
+            let (sounds, _) = read_bank(bank_path())?
+            bank = .Ok(by_id(move sounds))
+        }
+        let take: Option<Result<Vec<u8>, RenderError>> = .None
+        if plan.take is .Some(input) { take = .Some(try take_asset(piece, input)) }
+        let dir = std.sys.Env.var("TOWN_SOUNDS") ?? ""
+        let cat = load_catalog(dir) catch { _ => town.sound.Catalog { sounds: [] } }
+        return render_made(plan, take, bank, cat, dir)?
+    }
     let id = parse_factory_url(url)?
     let (bank, _) = read_bank(town.library.bank_path())?
     let sounds = by_id(move bank)

@@ -161,7 +161,7 @@ fn rebuild_view(mut b: town.library.BrowserState, desk: town.desk.Town, reset_sc
     b.hidden_out_of_piece = 0
     b.counts = ScopeCounts {}
 
-    if !(b.source is .Factory || b.source is .Takes) {
+    if b.source is .Library || b.source is .Local {
         if reset_scroll { b.scroll_y = 0.0 }
         return
     }

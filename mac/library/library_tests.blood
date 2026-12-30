@@ -166,6 +166,132 @@ priv fn open_recordings(desk: town.desk.Town, mut s: State, mut out: town.desk.A
     Bench.release(move bench)
 }
 
+test "Made renders nested saved recipes at their own peak and drops stale piece and audition results" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 90.0, r#"{"key":{"root":5,"mode":"major"}}"#, move [town.score.Source { id: "mine", url: .Some("made:2000000002") }])
+            desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000001,"file":"v"}]"#)?
+            let _ = desk.piece.assets.insert("v", test_wav(1, 16, [0,128,0,0]))
+            let base = r#"[{"sampleId":2000000000,"name":"Dry","kind":"texture","patch":{"id":"x","name":"X","category":"space","effects":[]},"notes":[],"source":3000000001,"durationSec":0.01,"skipSec":0,"fadeOutSec":0,"loopCrossfadeSec":0,"peakDb":-6},"#
+            let wet = r#"{"sampleId":2000000002,"name":"Wet","kind":"texture","patch":{"id":"y","name":"Y","category":"space","effects":[]},"notes":[],"source":2000000000,"durationSec":0.01,"skipSec":0,"fadeOutSec":0,"loopCrossfadeSec":0,"peakDb":-20}]"#
+            desk.piece.session.made = std.json.Value.parse("$base$wet")?
+            let audio = sound("made:2000000002", desk.piece)?
+            assert audio.rate == 48000.0 && audio.left.len() == 480 && audio.left == audio.right
+            assert audio.left[0] == -0.1f32 && std.f32.abs(audio.left[1] + 0.008125f32) < 0.000001f32
+            let bench = Bench.new("missing-catalog", "missing-bank")
+            defer { Bench.release(move bench) }
+            let s = State.new()
+            let cmds = ui.Cmds.new<Msg>()
+            let out = town.desk.Asks.new(.Library, 1)
+            on(mut s, desk, bench, .Begin, mut out, mut cmds)
+            let _ = bench.index.send(.Ok(Index { sounds: [], packs: [], bank_count: 0 }))
+            on(mut s, desk, bench, .ReadIndex, mut out, mut cmds)
+            on(mut s, desk, bench, deal_request(8), mut out, mut cmds)
+            assert out.all[0].ask is .Reply { to: 8, outcome: .Told(pool) } && pool.get("texture")? is .List { items } && items.len() == 2
+            out.all.clear()
+            let args = std.json.Value.parse(r#"{"soundId":2000000002}"#)?
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 9, tool: "audition_sound", with: args.clone() }), mut out, mut cmds)
+            assert out.all.is_empty()
+            desk.piece.session.made = std.json.Value.parse("$base${wet.replace("-20", "-40")}")?
+            on(mut s, desk, bench, .Changed, mut out, mut cmds)
+            assert out.all.len() == 1 && out.all[0].ask is .Reply { to: 9, outcome: .Refused { .. } }
+            on(mut s, desk, bench, .Do(town.desk.Errand { id: 10, tool: "audition_sound", with: args }), mut out, mut cmds)
+            on(mut s, desk, bench, .Cue("2000000000"), mut out, mut cmds)
+            bench.jobs.close()
+            provide { std.tasks.PoolTasks } { work(bench) }
+            on(mut s, desk, bench, .Check, mut out, mut cmds)
+            assert out.all.len() == 6 && out.all[1].ask is .Give { source: "mine", frames } && frames.left[0] == -0.01f32
+            assert out.all[2].ask is .Shape { source: "mine", .. } && out.all[3].ask is .Hear { frames, .. } && frames.left[0] == -0.01f32
+            assert out.all[4].ask is .Give { source: "2000000000", .. } && out.all[5].ask is .Cue { source: "2000000000" }
+        }
+    }
+}
+
+test "Made lists saved sounds, picks, drags, lays and describes them without the bank" {
+    provide { std.sys.Host } {
+        let desk = make_test_town(1, 120.0, "{}", move [])
+        desk.piece.session.made = std.json.Value.parse(r#"[{"id":"instrument"},{"sampleId":2000000000,"name":"Mist","description":"soft rain","kind":"pad","patch":{"id":"p","name":"P","category":"pad","instrument":{"deviceId":"sine"},"effects":[]},"notes":[{"note":60,"atSec":0,"durSec":1}],"source":null,"durationSec":2,"skipSec":0,"loopCrossfadeSec":0,"fadeOutSec":0,"peakDb":-9}]"#)?
+        let bench = Bench.new("", "")
+        defer { Bench.release(move bench) }
+        let s = State.new()
+        let cmds = ui.Cmds.new<Msg>()
+        let out = town.desk.Asks.new(.Library, 1)
+        on(mut s, desk, bench, .Begin, mut out, mut cmds)
+        on(mut s, desk, bench, .PickSource(.Made), mut out, mut cmds)
+        on(mut s, desk, bench, .Query("rain"), mut out, mut cmds)
+        assert s.made.active_total == 1 && s.made.flat.len() == 1 && s.made.flat[0] is .Sample { entry_ix: 0 }
+        on(mut s, desk, bench, .PickRow(0), mut out, mut cmds)
+        assert out.all[0].ask is .Brush(.Some(src)) && src.url == .Some("made:2000000000") && src.id == "2000000000"
+        assert s.made.notice.contains("instrument") && drain_jobs(bench).is_empty()
+        let drag = ui.DragEvent { kind: .End, x: 8.0, y: 3.0, start_x: 0.0, start_y: 0.0, dx: 8.0, dy: 3.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: 24.0 } }
+        on(mut s, desk, bench, .DragRow { entry_ix: 0, ev: drag }, mut out, mut cmds)
+        assert out.all[2].ask is .Carry(.Some(c)) && c.dropped && c.source.id == "2000000000"
+        on(mut s, desk, bench, .LoadPicked, mut out, mut cmds)
+        assert out.all[3].ask is .Have { part: .Field, tool: "lay_across", with } && arg(with.get("source")?, "url") == "made:2000000000"
+        let args = std.json.Value.parse(r#"{"soundId":2000000000}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 2, tool: "get_sound", with: args.clone() }), mut out, mut cmds)
+        let .Reply { to: 2, outcome: .Told(row) } = out.all[4].ask else { assert false; return }
+        assert arg(row, "source") == "made" && row.get("recipe")?.get("peakDb")?.as_f64() == .Some(-9.0)
+        let filter = std.json.Value.parse(r#"{"source":"made","query":"rain"}"#)?
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 3, tool: "list_sounds", with: filter }), mut out, mut cmds)
+        assert out.all[5].ask is .Reply { to: 3, outcome: .Told(page) } && page.get("total")?.as_u64() == .Some(1)
+        on(mut s, desk, bench, .PickSource(.Factory), mut out, mut cmds)
+        on(mut s, desk, bench, .Do(town.desk.Errand { id: 4, tool: "set_brush", with: args }), mut out, mut cmds)
+        assert out.all[6].ask is .Brush(.Some(src)) && src.id == "2000000000"
+        desk.piece.session.made = .Null
+        on(mut s, desk, bench, .Changed, mut out, mut cmds)
+        assert s.made.picked.is_none() && s.made.flat.is_empty()
+    }
+}
+
+test "Made keeps the written pitch and duration of notes across changes of key and tempo" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, "{}", move [town.score.Source { id: "mine", url: .Some("made:2000000000") }])
+            desk.piece.session.made = std.json.Value.parse(r#"[{"sampleId":2000000000,"name":"A","kind":"pad","patch":{"id":"p","name":"P","category":"pad","instrument":{"deviceId":"sine"},"effects":[]},"notes":[{"note":69,"atSec":0,"durSec":0.5}],"source":null,"durationSec":1,"skipSec":0,"loopCrossfadeSec":0,"fadeOutSec":0,"peakDb":-18}]"#)?
+            let bench = Bench.new("", "")
+            defer { Bench.release(move bench) }
+            let s = State.new()
+            let cmds = ui.Cmds.new<Msg>()
+            let out = town.desk.Asks.new(.Library, 1)
+            on(mut s, desk, bench, .Begin, mut out, mut cmds)
+            desk.piece.session.score.meta = .Some(std.json.Value.parse(r#"{"key":{"root":5,"scale":"major"}}"#)?)
+            desk.piece.session.score.tempo[0].bpm = 60.0
+            on(mut s, desk, bench, .Changed, mut out, mut cmds)
+            let jobs = drain_jobs(bench)
+            assert jobs.len() == 1 && jobs[0].shift == 0 && jobs[0].bpm.is_none() && jobs[0].made.is_some()
+            if (std.sys.Env.var("TOWN_SOUNDS") ?? "").is_empty() {
+                assert (try sound("made:2000000000", desk.piece)) is .Err(.MissingDevice { id: "sine" })
+            } else {
+                let audio = sound("made:2000000000", desk.piece)?
+                assert audio.left.len() == 48000
+                // Measure the raw source, before it reaches the master strip.
+                let peak = 0.0f32
+                for i in 0..audio.left.len() {
+                    peak = std.f32.max(peak, std.f32.max(std.f32.abs(audio.left[i]), std.f32.abs(audio.right[i])))
+                }
+                assert std.f32.abs(peak - 0.12589254f32) < 0.000001f32
+                let crossings = 0u64
+                for i in 1..24000 { if audio.left[i - 1] <= 0.0 && audio.left[i] > 0.0 { crossings += 1 } }
+                assert crossings >= 219 && crossings <= 221
+            }
+        }
+    }
+}
+
+test "Made refuses missing and cyclic inputs, sample instruments and regeneration" {
+    provide { std.Unsafe } {
+        provide { std.sys.Host, town.sound.Library, town.sound.Dsp } {
+            let desk = make_test_town(1, 120.0, r#"{"key":{"root":5,"mode":"major"}}"#, move [])
+            desk.piece.session.made = std.json.Value.parse(r#"[{"sampleId":2000000000,"patch":{},"source":2000000001},{"sampleId":2000000001,"patch":{},"source":2000000000},{"sampleId":2000000002,"patch":{},"source":2000000999},{"sampleId":2000000003,"patch":{"instrument":{"deviceId":"sampler"}},"source":3000000001},{"sampleId":2000000004,"patch":{"instrument":{"deviceId":"sine"}},"generated":{"key":{"root":0,"mode":"major"}}}]"#)?
+            for (url, word) in [("made:2000000000", "itself"), ("made:2000000002", "missing"), ("made:2000000003", "sample"), ("made:2000000004", "regenerate")] {
+                let answer = try sound(url, desk.piece)
+                assert answer is .Err(err) && err.message().contains(word)
+            }
+        }
+    }
+}
+
 test "Takes searches session recordings, paints, drags and lays one not yet in the score" {
     provide { std.sys.Host } {
         let desk = make_test_town(1, 120.0, "{}", move [])
@@ -255,6 +381,7 @@ test "a factory failure does not prevent a saved take giving its frames and shap
             let .Give { source, frames } = out.all[0].ask else { assert false; return }
             assert source == "voice" && frames.rate == 44100.0
             assert frames.left == [-1.0f32, 0.5f32] && frames.right == [1.0f32, -0.25f32]
+            assert sound("take:7", desk.piece)? == frames
             let .Shape { source: id, shape } = out.all[1].ask else { assert false; return }
             assert id == "voice" && shape.low[0] == -1.0f32 && shape.high[0] == 1.0f32
             desk.piece.session.score.tempo[0].bpm = 90.0
@@ -719,7 +846,7 @@ test "Samples lists the bank in groups and ranks the same matches as the live br
                 let _ = taller.step_with(s, mut shell, ui.OutlineText {}, show_browser)
                 assert s.browser.flat[19] is .Sample { entry_ix } && taller.rect_of(rows.child("row-$entry_ix")) is .Some(r) && r.y == area.y + 456.0
             }
-            for source in [SourceTab.Made, SourceTab.Library, SourceTab.Local] {
+            for source in [SourceTab.Library, SourceTab.Local] {
                 on(mut s, desk, bench, .PickSource(source), mut out, mut cmds)
                 scene.invalidate()
                 let _ = scene.step_with(s, mut shell, ui.OutlineText {}, show_browser)

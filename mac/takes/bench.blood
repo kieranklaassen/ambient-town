@@ -32,6 +32,7 @@ enum Action {
 }
 
 struct Job {
+    voice: VoiceSettings = VoiceSettings {}, generation: u64 = 0
     dir: Option<str>
     files: Option<Vec<str>> = .None, next: u64 = 0
     part: Option<Part> = .None, instrument: Option<Request> = .None
@@ -43,6 +44,7 @@ struct Job {
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
 
 struct Update {
+    generation: u64 = 0, edges: Vec<VoiceEdge> = [], voice_clock: Option<(u64, f64)> = .None
     prepared: bool = false, sheet: Option<Sheet> = .None
     merged: Option<Ready> = .None
     merge_failed: bool = false
@@ -54,6 +56,7 @@ struct Update {
 }
 
 struct Deck {
+    listener: Listener = Listener {}
     files: Files = Files {}
     wav: Vec<u8> = []
     number: u64, recorder: Recorder = Recorder {}, recording: Option<u64> = .None
@@ -202,7 +205,21 @@ priv fn tail(mut r: Recorder, mut action: Action, tap: town.desk.From, delay: f6
 
 priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.sys.Random, std.sys.Fs } {
     if d.number != j.number { d = Deck { number: j.number } }
-    let result = Update { number: j.number }
+    let result = Update { number: j.number, generation: j.generation }
+    if d.listener.generation != j.generation { d.listener = Listener { generation: j.generation } }
+    if j.voice.on && j.action is .Audio(_) {
+        let .Audio(blocks) = std.mem.replace(mut j.action, .Sync) else { return result }
+        for b in mut blocks {
+            if b.from == .DryInput { d.listener.listen(b, j.voice, j.bpm, mut result) }
+            if b.from == .Keys && j.voice.plays() && b.at is .Some(at) {
+                let rate = b.frames.rate
+                let lag = ((voice_delay(j.voice.feel, rate) + j.delay)*rate).round().to_u64()
+                b.at = .Some(at - lag.to_f64()*b.speed/rate)
+                b.lag_frames += lag
+            }
+        }
+        j.action = .Audio(move blocks)
+    }
     if j.part is .Some(p) {
         d.wav.append_move(move p.bytes)
         if p.last is .Some(t) {
@@ -255,14 +272,15 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
         d.recorder = Recorder { pin: j.pin }
     }
     // Keep a shared channel when switching between played and a single tap.
-    let taps = channels(j.source, j.input, j.tap)
+    let taps = keep_channels(j.source, j.input, j.tap, j.voice)
     let windows: Vec<Window> = []
     for tap in taps {
         let index = for i in 0..d.windows.len() { if d.windows[i].from == tap { break i } } else { d.windows.len() }
         let w = d.windows.try_remove(index) ?? Window.new(tap, 48000.0, j.brace)
         w.brace = j.brace
         if mic(w) && j.action is .Repatch { w.hold(true) }
-        if mic(w) && w.held != j.recording.is_some() { w.hold(j.recording.is_some()) }
+        let held = w.from == j.tap && j.recording.is_some()
+        if w.held != held { w.hold(held) }
         windows.push(move w)
     }
     d.windows = move windows

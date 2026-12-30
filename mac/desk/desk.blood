@@ -62,6 +62,7 @@ pub struct Town {
     pub midi_inputs: Vec<str> = []
     pub midi_outputs: Vec<str> = []
     pub output: town.desk.Output = town.desk.Output {}
+    pub output_error: Option<str> = .None
     pub takes: town.desk.Takes = town.desk.Takes {}
     pub perform: town.desk.Perform
     /// The file the piece is on, if it is on one.
