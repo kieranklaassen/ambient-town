@@ -205,6 +205,12 @@ pub struct Errand { pub id: u64, pub tool: str, pub with: std.json.Value }
 
 /// What a part can ask for. An agent's tools ask for the same things.
 pub enum Ask {
+    /// Connects a piece device to its helper, or disconnects it.
+    Plug { device: str, link: Option<u64> }
+    /// Replaces the native part of the catalog in one turn.
+    PlugIns { found: Vec<town.sound.About> }
+    /// Keeps the plug-in's private bytes without adding an undo step.
+    Keep { device: str, state: str }
     Edit(town.score.Edit)
     /// A change while a hand still moves. The next `Edit` of the same part makes one step of all of them, and its `Cancel` puts the piece back. What another part asks meanwhile waits until then.
     Moving(town.score.Edit)
