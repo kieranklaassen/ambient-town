@@ -30,6 +30,9 @@ pub struct State {
     auto_keep: bool = false
     engine: town.engine.Engine
     history: town.piece.History
+    strokes: Vec<town.piece.Stroke>
+    touched: Map<str, bool>
+    owed: u64 = 0
     aside: Option<(town.desk.Town, town.piece.History)> = .None
     preview: Vec<town.score.Operation> = []
     preview_bytes: u64 = 0
@@ -366,7 +369,19 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
         town.piece.Refused.NothingToRedo => { return .Refused { why: "There is nothing to redo." } }
         town.piece.Refused.DoesNotFit { why } => { return .Refused { why } }
     }
-    if restore && s.town.hand is .Clips { ids } {
+    if restore { prune_selection(mut s) }
+    s.engine.show(s.town.piece.session.score, s.town.catalog)
+    // This opens each library, which is too much for every step of a hand.
+    if !moving { s.town.silent = s.engine.silent(s.town.piece.session.score) }
+    s.town.unsaved = true
+    s.town.edits += 1
+    s.changed = true
+    town.cloud.changed_here(mut s.cloud, move entry)
+    .Done
+}
+
+priv fn prune_selection(mut s: State) {
+    if s.town.hand is .Clips { ids } {
         let left: Vec<str> = []
         for id in ids {
             for track in s.town.piece.session.score.tracks {
@@ -376,14 +391,6 @@ priv fn change(mut s: State, move ask: town.desk.Ask) -> town.desk.Outcome needs
         }
         s.town.hand = if left.is_empty() { .Nothing } else { .Clips { ids: move left } }
     }
-    s.engine.show(s.town.piece.session.score, s.town.catalog)
-    // This opens each library, which is too much for every step of a hand.
-    if !moving { s.town.silent = s.engine.silent(s.town.piece.session.score) }
-    s.town.unsaved = true
-    s.town.edits += 1
-    s.changed = true
-    town.cloud.changed_here(mut s.cloud, move entry)
-    .Done
 }
 
 // Move, rather than copy, the entire document and its history. Keep the local
@@ -545,6 +552,10 @@ priv fn put(mut s: State, move piece: town.score.Document, move file: Option<str
     s.engine.show(piece.session.score, s.town.catalog)
     s.town.silent = s.engine.silent(piece.session.score)
     s.town.piece = move piece
+    s.strokes = town.piece.strokes(s.town.piece.session.score)
+    s.touched = Map.new()
+    s.owed = 0
+    s.town.pass = 0
     s.town.playing = .Stopped
     s.town.at = 0.0
     s.town.hand = .Nothing
@@ -777,7 +788,13 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
             let blocks = s.engine.heard()
             if !blocks.is_empty() { cmds.send(Msg.Takes(.Heard(move blocks))) }
             s.town.at = s.engine.at()
-            if s.town.playing is .Playing { s.town.pass = s.engine.pass() }
+            if s.town.playing is .Playing {
+                let next = s.engine.pass()
+                if next > s.town.pass {
+                    s.owed += next - s.town.pass
+                }
+                s.town.pass = next
+            }
             // Each look draws the window. While only the ears of Keep are open, one a second will do: the engine keeps ten seconds for them.
             cmds.after(std.time.millis(if sounds { 33 } else { 1000 }), .Look(round))
         }
@@ -850,11 +867,24 @@ priv fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, bench: town.port
                 }
             }
             .CallOff => { town.plugins.cancel_file(mut s.plugins); mixer.cancel(); tell(mut cmds, by, town.desk.Answer { id, outcome: .Done }) }
+            .Cue { source } => {
+                let outcome = if s.engine.cue(source) {
+                    wake(mut s, mut cmds)
+                    town.desk.Outcome.Done
+                } else if by != .Library {
+                    cmds.send(Msg.Library(.Cue(move source)))
+                    town.desk.Outcome.Done
+                } else { town.desk.Outcome.Refused { why: "This cue could not play." } }
+                tell(mut cmds, by, town.desk.Answer { id, outcome })
+            }
             ask => {
                 let outcome = does(mut s, move ask, mut cmds)
                 tell(mut cmds, by, town.desk.Answer { id, outcome })
             }
         }
+    }
+    if !s.town.remote && !s.history.is_moving() && (s.changed || s.owed > 0) {
+        age(mut s) catch { _ => { s.town.info = .Some(("Age", "The strokes could not move back.")) } }
     }
     if s.changed {
         s.changed = false
@@ -929,7 +959,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
             let engine = town.engine.Engine.new(sounds)?
             engine.show(document.session.score, catalog)
             let silent = engine.silent(document.session.score)
+            let strokes = town.piece.strokes(document.session.score)
             let s = State {
+                strokes, touched: Map.new()
                 town: town.desk.Town { piece: document, catalog, recent: recent_files(kept), unsaved: restored, levels: Map.new(), shapes: Map.new(), silent, perform: town.desk.Perform { levels: Map.new() } }
                 kept, auto_keep
                 engine

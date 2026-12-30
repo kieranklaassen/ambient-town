@@ -276,16 +276,14 @@ pub fn source_loaded(score: town.score.Score, source: str, duration_sec: f64) ->
     ops
 }
 
-/// Sink strokes for completed passes; those touched sit out the first pass.
-pub fn aged(score: town.score.Score, passes: u64, touched: [str]) -> Vec<town.score.Operation> fails { Refused } {
+/// Strokes touched sit out one pass, those held through a gesture sit out all of it.
+pub fn aged(score: town.score.Score, passes: u64, touched: Map<str, bool>) -> Vec<town.score.Operation> fails { Refused } {
     let rate = age_of(score)
-    if rate == 0 || passes == 0 { return [] }
-    let sat: Map<str, bool> = Map.new()
-    for id in touched { sat.insert(id.clone(), true) }
+    if rate == 0 || passes == 0 || brace_of(score).end != 0.0 { return [] }
     let gone: Map<str, bool> = Map.new()
     let next: Vec<Stroke> = []
     for s in move strokes(score) {
-        let left = if sat.contains(s.id) { passes - 1 } else { passes }
+        let left = match touched.get_cloned(s.id) { .Some(true) => 0, .Some(false) => passes - 1, .None => passes }
         while left > 0 {
             let sunk = std.num.min(24 - s.rows - s.row, rate)
             s.row += sunk

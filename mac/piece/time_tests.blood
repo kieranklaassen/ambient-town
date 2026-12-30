@@ -16,6 +16,22 @@ priv fn counted() -> town.score.Score fails { std.json.Bad, Refused } {
     s
 }
 
+test "a held stroke skips the entire drag and an earlier edit skips only one pass" {
+    let s = counted()?
+    let h = History.new()
+    let rate = age_rows(s, 2)?
+    h.does(mut s, move rate)?
+    let touched: Map<str, bool> = Map.new()
+    touched.insert("pulse", true)
+    touched.insert("rain", false)
+    let ops = aged(s, 3, touched)?
+    h.amends(mut s, ops)?
+    assert strokes(s)[0].row == 8 && strokes(s)[1].row == 8
+    let brace = loop_around(s, 1.0, 3.0)?
+    h.does(mut s, move brace)?
+    assert aged(s, 1, Map.new())?.is_empty()
+}
+
 test "dragging the end back out restores a cropped stroke, a lost stroke and a marker" {
     let s = counted()?
     let h = History.new()
