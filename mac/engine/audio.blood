@@ -34,6 +34,9 @@ const SEEN: u64 = 1
 const ORDER: u64 = 2
 const TAKEN: u64 = 3
 const FRAME: u64 = 4
+const BATCH: u64 = 5
+const AGE: u64 = 6
+const SAFE: u64 = 7
 
 @inline @overflow(wrap)
 fn word(e: u64, i: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(e + i * 8).read() }
@@ -62,7 +65,21 @@ fn live(e: u64, l: u64, r: u64, n: u64) needs { std.Unsafe, town.sound.Dsp } {
     if jump { at = (request >> 1) & 0x7FFFFFFFFFFF }
     let graph = heard(e, NEXT)
     if graph != 0 {
+        let prior = word(e, SEEN)
+        if prior != 0 && prior != graph {
+            let ptr = std.ffi.MutPtr.from_raw<Graph>(graph)
+            let g = ptr.read()
+            g.head = splice(std.ffi.MutPtr.from_raw<Graph>(prior).read().head, g.head, true)
+            ptr.write(g)
+        }
+        if word(e, AGE) == 0 { put(e, BATCH, graph) }
         at = mix(graph, at, l, r, n, if (request & 1) != 0 { Motion.Play } else { Motion.Hold }, jump)
+        let elapsed = word(e, AGE) + n
+        if elapsed >= JOIN {
+            tell(e, SAFE, word(e, BATCH))
+            elapsed = 0
+        }
+        put(e, AGE, elapsed)
     } else {
         for i in 0..n { write(l, i, 0.0); write(r, i, 0.0) }
     }
