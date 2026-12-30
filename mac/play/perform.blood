@@ -1,0 +1,252 @@
+namespace town.play
+
+// Only this set lives under score.meta.perform. The hand playing it never does.
+@derive(std.Json, Eq)
+struct After { unit: str = "bars", value: f64 = 8.0 }
+@derive(std.Json, Eq)
+struct Rule {
+    a: std.json.Value = .Str { value: "next" }, b: std.json.Value = .Str { value: "stay" }
+    chance: f64 = 1.0, after: After = After {}
+}
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct Stage {
+    id: str, name: str, rides: Map<str, f64> = Map.new(), dials: Map<str, f64> = Map.new()
+    @std.Json(omit_empty) morph_bars: Option<f64> = .None
+    @std.Json(omit_empty) follow: Option<Rule> = .None
+}
+@derive(std.Json, Eq)
+struct Cue {
+    id: str, name: str, sample: str
+    @std.Json(omit_empty) quantize: Option<std.json.Value> = .None
+}
+@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
+struct LiveSet {
+    version: i32 = 1, scenes: Vec<Stage> = [], cues: Vec<Cue> = [], dials: Vec<std.json.Value> = []
+    quantize: std.json.Value = .Str { value: "bar" }
+    cue_quantize: std.json.Value = .Str { value: "beat" }
+    morph_bars: f64 = 2.0, follow: bool = false
+}
+
+fn live_set(score: town.score.Score) -> LiveSet {
+    let .Some(meta) = score.meta else { return LiveSet {} }
+    let .Some(raw) = meta.get_view("perform") else { return LiveSet {} }
+    std.json.decode<LiveSet>(raw.encode()) catch { _ => LiveSet {} }
+}
+
+fn painted(score: town.score.Score) -> Vec<str> {
+    let tracks: Vec<str> = []
+    for t in score.tracks {
+        if t is .Audio { id, clips, .. } && id.starts_with("brush-") && !clips.is_empty() { tracks.push(id.clone()) }
+    }
+    tracks
+}
+
+fn source_name(score: town.score.Score, id: str) -> Option<str> {
+    for source in score.sources {
+        if source.id != id { continue }
+        if source.meta is .Some(meta) && meta.get_view("name") is .Some(v) && v.as_str() is .Some(name) { return .Some(name.clone()) }
+        return .Some("Sound $id")
+    }
+    .None
+}
+
+fn track_name(score: town.score.Score, id: str) -> str {
+    if id == SYNTH_TRACK { return "Keys" }
+    if id.starts_with("brush-") && source_name(score, id[6..id.len()]) is .Some(name) { return name }
+    for t in score.tracks { if t is .Audio { id: track, name, .. } && track == id { return name.clone() } }
+    id.clone()
+}
+
+const DIALS: [str; 3] = ["energy", "space", "tone"]
+fn rest_of(dial: str) -> f64 { if dial == "energy" { 1.0 } else { 0.5 } }
+fn at_rest() -> Map<str, f64> {
+    let values: Map<str, f64> = Map.new()
+    for id in DIALS { let _ = values.insert(id.clone(), rest_of(id)) }
+    values
+}
+
+// The first painted sound and Keys are outside the ladder. live-mix rounds
+// the ends of each overlapping input range before applying the S curve.
+fn ladder(index: u64, count: u64, value: f64) -> f64 {
+    if index == 0 || index >= count { return 1.0 }
+    let step = 1.0 / (count - 1).to_f64()
+    let from = (index - 1).to_f64() * step
+    let lo = js_round(from * 1000.0) / 1000.0
+    let hi = js_round(std.f64.min(1.0, from + 1.5 * step) * 1000.0) / 1000.0
+    if hi == lo { return if value >= lo { 1.0 } else { 0.0 } }
+    let u = std.f64.clamp((value - lo) / (hi - lo), 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+@derive(Copy)
+struct Fade { from: f64, at: f64, seconds: f64 }
+@derive(Copy)
+struct Line { at: f64, bars: Option<f64> }
+struct Strike { source: str, at: f64 }
+struct Rig {
+    set: LiveSet = LiveSet {}, tracks: Vec<str> = [], scene: Option<str> = .None
+    rides: Map<str, f64> = Map.new(), dials: Map<str, f64> = at_rest()
+    queued: Option<str> = .None, line: f64 = 0.0, morph: Option<f64> = .None
+    waiting: Map<str, f64> = Map.new(), lines: Map<str, Line> = Map.new()
+    cues: Vec<Strike> = [], fires: Vec<str> = []
+    follow: Option<f64> = .None, draws: i64 = 0, seed: f64 = 0.0
+    beat: f64 = 0.5, pos: f64 = 0.0, offset: f64 = 0.0, length: f64 = 1e30, playing: bool = false
+    now: f64 = 0.0, fades: Map<str, Fade> = Map.new(), dirty: bool = false
+}
+
+fn Rig.performing(r: Rig) -> bool {
+    if r.scene != .None || r.dials != at_rest() { return true }
+    for value in r.rides.values() { if value != 1.0 { return true } }
+    false
+}
+
+fn Rig.ticking(r: Rig) -> bool {
+    !r.fades.is_empty() || r.queued != .None || !r.waiting.is_empty() || !r.cues.is_empty() || r.follow != .None
+}
+
+fn Rig.next_line(r: Rig, grid: std.json.Value) -> f64 {
+    if !r.playing || grid.as_str() == .Some("none") { return r.pos }
+    let span = if grid.as_str() == .Some("beat") { r.beat } else { (grid.as_f64() ?? 1.0) * 4.0 * r.beat }
+    if grid.get_view("seconds") is .Some(sec) { span = sec.as_f64() ?? span }
+    if span <= 0.0 { return r.pos }
+    // A press on the line belongs to it, including the start of a pass.
+    let epsilon = if grid.as_str() == .Some("beat") || grid.is_object() { 1e-9 } else { 1e-6 * r.beat / span }
+    r.offset + std.f64.min(r.length, std.f64.ceil((r.pos - r.offset) / span - epsilon) * span)
+}
+
+fn Rig.value(r: Rig, key: str, target: f64) -> f64 {
+    let .Some(f) = r.fades.get_cloned(key.clone()) else { return target }
+    if r.now >= f.at + f.seconds { return target }
+    target + (f.from - target) * std.f64.exp(-4.0 * (r.now - f.at) / f.seconds)
+}
+
+fn Rig.move_to(mut r: Rig, key: str, target: f64, seconds: f64, at: f64) {
+    let dial = key == "energy" || key == "space" || key == "tone"
+    let old = if dial { r.dials.get_cloned(key.clone()) ?? rest_of(key) } else { r.rides.get_cloned(key.clone()) ?? 1.0 }
+    let from = r.value(key, old)
+    let _ = r.fades.shift_remove(key.clone())
+    if seconds > 0.0 && from != target && at + seconds > r.now { let _ = r.fades.insert(key.clone(), Fade { from, at, seconds }) }
+    if dial { let _ = r.dials.insert(key.clone(), target) } else { let _ = r.rides.insert(key.clone(), target) }
+    r.dirty = true
+}
+
+fn Rig.levels(r: Rig) -> Map<str, f64> {
+    let levels: Map<str, f64> = Map.new()
+    let energy = r.value("energy", r.dials.get_cloned("energy") ?? 1.0)
+    for i in 0u64..r.tracks.len() {
+        let track = r.tracks[i]
+        let ride = r.value(track, r.rides.get_cloned(track.clone()) ?? 1.0)
+        let _ = levels.insert(track.clone(), ride * ladder(i, r.tracks.len(), energy))
+    }
+    if r.rides.contains(SYNTH_TRACK) || r.fades.contains(SYNTH_TRACK) { let _ = levels.insert(SYNTH_TRACK.clone(), r.value(SYNTH_TRACK, r.rides.get_cloned(SYNTH_TRACK) ?? 1.0)) }
+    levels
+}
+
+fn Rig.reset(mut r: Rig, seconds: f64) {
+    r.scene = .None
+    r.queued = .None
+    r.waiting.clear()
+    r.lines.clear()
+    r.cues.clear()
+    r.follow = .None
+    r.draws = 0
+    for key in r.rides.keys() { r.move_to(key, 1.0, seconds, r.now) }
+    for key in DIALS { r.move_to(key, rest_of(key), seconds, r.now) }
+    r.rides.clear()
+}
+
+fn Rig.arm(mut r: Rig, at: f64) {
+    r.follow = .None
+    if !r.set.follow { return }
+    for scene in r.set.scenes {
+        if r.scene == .Some(scene.id.clone()) && scene.follow is .Some(rule) {
+            let scale = if rule.after.unit == "bars" { r.beat * 4.0 } else { 1.0 }
+            r.follow = .Some(at + std.f64.max(0.01, rule.after.value * scale))
+        }
+    }
+}
+
+fn Rig.arrive(mut r: Rig, scene: Stage, at: f64, morph: Option<f64>) {
+    r.queued = .None
+    r.scene = .Some(scene.id.clone())
+    let span = (morph ?? (scene.morph_bars ?? r.set.morph_bars)) * 4.0 * r.beat
+    let start = r.now - (r.pos - at)
+    for track in scene.rides.keys() {
+        let _ = r.waiting.shift_remove(track.clone())
+        let _ = r.lines.shift_remove(track.clone())
+        r.move_to(track, scene.rides.get_cloned(track.clone()) ?? 1.0, span, start)
+    }
+    for key in DIALS { if scene.dials.get_cloned(key.clone()) is .Some(value) { r.move_to(key, value, span, start) } }
+    r.arm(at)
+    r.dirty = true
+}
+
+fn Rig.go(mut r: Rig, id: str, grid: std.json.Value, morph: Option<f64>) {
+    r.queued = .Some(id.clone())
+    r.line = r.next_line(grid)
+    r.morph = morph
+    r.flush()
+}
+
+fn Rig.ride(mut r: Rig, track: str, value: f64, grid: std.json.Value, morph: Option<f64> = .None) {
+    let at = r.next_line(grid)
+    let _ = r.waiting.insert(track.clone(), value)
+    let _ = r.lines.insert(track.clone(), Line { at, bars: morph })
+    r.flush()
+}
+
+priv fn Rig.draw_unit(mut r: Rig) -> f64 {
+    r.draws += 1
+    seeded_random(r.seed, [.Text("perform"), .Num(r.draws)]).state.to_f64() / 4294967296.0
+}
+
+priv fn Rig.follow_index(mut r: Rig, i: u64, rule: Rule) -> u64 {
+    let pick = if rule.chance >= 1.0 || (rule.chance > 0.0 && r.draw_unit() < rule.chance) { rule.a.clone() } else { rule.b.clone() }
+    let n = r.set.scenes.len()
+    if pick.get_view("scene") is .Some(id) {
+        for j in 0u64..n { if id.as_str() == .Some(r.set.scenes[j].id.clone()) { return j } }
+    }
+    match pick.as_str() ?? "" {
+        "next" => (i + 1) % n, "previous" => (i + n - 1) % n, "first" => 0, "last" => n - 1
+        "any" => (r.draw_unit() * n.to_f64()).to_u64()
+        "other" => {
+            if n == 1 { return i }
+            let j = (r.draw_unit() * (n - 1).to_f64()).to_u64()
+            if j >= i { j + 1 } else { j }
+        }
+        _ => i
+    }
+}
+
+fn Rig.flush(mut r: Rig) {
+    for key in r.fades.keys() {
+        if r.fades.get_cloned(key.clone()) is .Some(f) && r.now >= f.at + f.seconds { let _ = r.fades.shift_remove(key.clone()) }
+        r.dirty = true
+    }
+    if r.queued.clone() is .Some(id) && r.line <= r.pos {
+        r.queued = .None
+        for scene in r.set.scenes.clone() { if scene.id == id { r.arrive(scene, r.line, r.morph); break } }
+    }
+    if r.playing && r.queued is .None && r.follow is .Some(at) && at <= r.pos {
+        for i in 0u64..r.set.scenes.len() {
+            let scene = r.set.scenes[i].clone()
+            if r.scene != .Some(scene.id.clone()) { continue }
+            if scene.follow is .Some(rule) {
+                let next = r.follow_index(i, rule)
+                if next == i { r.arm(at) } else { let to = r.set.scenes[next].clone(); r.arrive(to, at, .None) }
+            }
+            break
+        }
+    }
+    for track in r.lines.keys() {
+        let .Some(line) = r.lines.get_cloned(track.clone()) else { continue }
+        if line.at > r.pos { continue }
+        let _ = r.lines.shift_remove(track.clone())
+        let value = r.waiting.shift_remove(track.clone()) ?? 1.0
+        let bars = line.bars ?? r.set.morph_bars
+        r.move_to(track, value, bars * 4.0 * r.beat, r.now - (r.pos - line.at))
+    }
+    let later: Vec<Strike> = []
+    for cue in r.cues { if cue.at <= r.pos { r.fires.push(cue.source.clone()) } else { later.push(cue.clone()) } }
+    r.cues = move later
+}
