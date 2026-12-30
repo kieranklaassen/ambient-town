@@ -41,6 +41,7 @@ Each folder is a member of the workspace, with a namespace of its own.
 | `plugins` | Other makers' plug-ins. |
 | `takes` | Recording, takes, made instruments and work on a wave. |
 | `play` | Keys, chords, note makers, tunings, performing and mapping. |
+| `net` | HTTPS requests through the Mac's own network code, never holding the window up. |
 | `cloud` | The account, stations, sharing and publishing. |
 | `agent` | The agent's tools and the talk with it. |
 | `app` | The window. It is the only place where an `Ask` is carried out. |

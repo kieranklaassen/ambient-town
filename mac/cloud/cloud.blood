@@ -9,17 +9,77 @@ pub enum Msg {
     Answer(town.desk.Answer)
     /// Something another part or an agent has this part do. It asks a `Reply`.
     Do(town.desk.Errand)
+    /// Checks how the trial request stands.
+    TryLook
 }
 
-pub struct State { pub ready: bool = false }
+pub struct State {
+    pub ready: bool = false
+    pub try_id: Option<u64> = .None
+    pub try_line: str = ""
+    pub try_looks: u64 = 0
+    pub try_last_ns: u64 = 0
+    pub try_max_gap_ms: u64 = 0
+}
 
-/// Draws the sheets `Account`, `Stations` and `Publish`. It draws nothing until this part is built.
-pub fn draw(_s: town.cloud.State, _desk: town.desk.Town, mut _v: ui.View<town.cloud.Msg>) {}
+/// Draws the sheets `Account`, `Stations` and `Publish`.
+pub fn draw(s: town.cloud.State, desk: town.desk.Town, mut v: ui.View<town.cloud.Msg>) {
+    if !(desk.sheet is .Account) { return }
+    let l = town.pro.Look.own()
+    v.col("account", ui.Box {
+        h: .Fill
+        gap: l.space
+        style: v.style(ui.Style { bg: .Some(l.panel), pad: ui.Insets.all(24.0) })
+    }) { mut v =>
+        v.text("title", "Account", v.style(l.words(l.text, l.title_size)))
+        if !s.try_line.is_empty() {
+            v.text("net_try", s.try_line, v.style(l.words(l.muted, l.text_size)))
+        }
+    }
+}
 
-pub fn on(mut s: town.cloud.State, _desk: town.desk.Town, move msg: town.cloud.Msg, mut out: town.desk.Asks, mut _cmds: ui.Cmds<town.cloud.Msg>) needs { std.sys.Fs, std.sys.Env } {
+pub fn on(mut s: town.cloud.State, _desk: town.desk.Town, move msg: town.cloud.Msg, mut out: town.desk.Asks, mut cmds: ui.Cmds<town.cloud.Msg>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, town.net.Net } {
     match move msg {
-        .Begin => s.ready = true
+        .Begin => {
+            s.ready = true
+            if std.sys.Env.var("TOWN_NET_TRY") is .Some(url) && !url.is_empty() {
+                let id = town.net.Net.send(town.net.Request { method: "GET", url })
+                s.try_id = .Some(id)
+                s.try_looks = 0u64
+                s.try_last_ns = 0u64
+                s.try_max_gap_ms = 0u64
+                s.try_line = "pending 0 B | looks 0 | max gap 0 ms"
+                let _ = out.ask(.Show(.Account))
+                cmds.after(std.time.millis(30), .TryLook)
+            }
+        }
         .Answer(_) => {}
         .Do(errand) => { let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "The new app cannot do this yet." } }) }
+        .TryLook => {
+            let .Some(id) = s.try_id else { return }
+            let now = std.sys.Clock.now()
+            if s.try_looks > 0u64 && now > s.try_last_ns {
+                let gap_ms = (now - s.try_last_ns) / 1_000_000u64
+                if gap_ms > s.try_max_gap_ms { s.try_max_gap_ms = gap_ms }
+            }
+            s.try_last_ns = now
+            s.try_looks += 1u64
+            match town.net.Net.look(id) {
+                .Pending { sent, received } => {
+                    s.try_line = "pending (sent $sent B, received $received B) | looks ${s.try_looks} | max gap ${s.try_max_gap_ms} ms"
+                    cmds.after(std.time.millis(30), .TryLook)
+                }
+                .Answered(ans) => {
+                    town.net.Net.forget(id)
+                    s.try_id = .None
+                    s.try_line = "answered ${ans.status} (${ans.body.len()} B) | looks ${s.try_looks} | max gap ${s.try_max_gap_ms} ms"
+                }
+                .Failed(reason) => {
+                    town.net.Net.forget(id)
+                    s.try_id = .None
+                    s.try_line = "failed $reason (0 B) | looks ${s.try_looks} | max gap ${s.try_max_gap_ms} ms"
+                }
+            }
+        }
     }
 }
