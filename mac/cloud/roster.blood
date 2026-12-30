@@ -1,0 +1,99 @@
+namespace town.cloud
+
+fn main_peer(l: Line) -> Option<u64> {
+    if l.following { return peer_index(l, l.target) }
+    if leading(l) { return .None }
+    first_peer(l)
+}
+
+fn present(l: Line) -> bool {
+    l.on && peer_index(l, l.target) is .Some(i) && l.peers[i].gone == 0 && l.peers[i].compat == COMPAT && l.peers[i].claim > 0
+}
+
+fn line_status(l: Line) -> str { if l.on { "on" } else if l.refused { "refused" } else { "connecting" } }
+
+fn roster(l: Line) -> std.json.Value {
+    let mine = leading(l)
+    let first = main_peer(l)
+    let main = if mine { word("Mac app") } else if first is .Some(i) { word(l.peers[i].name) } else { std.json.Value.Null }
+    let role = if l.following { if present(l) { "remote" } else { "waiting" } }
+        else if l.offered { "offered" } else if mine { "main" } else if l.claim == 0 { "looking" } else { "alone" }
+    let rows = std.buf.new<std.json.Value>()
+    let remotes = std.buf.new<std.json.Value>()
+    let count = 1i64
+    for pass in 0..2u64 {
+        if mine == (pass == 0) {
+            rows.push(wire([("name", word("Mac app")), ("kind", word("app")), ("plays", flag(l.claim != 0)),
+                ("mainStation", flag(mine)), ("thisStation", flag(true))]))
+        }
+        for i in 0..l.peers.len() {
+            if (first == .Some(i)) != (pass == 0) { continue }
+            let p = l.peers[i]
+            let row = std.json.object()
+            row.push("name", word(p.name))
+            row.push("kind", word(p.kind))
+            row.push("plays", flag(p.claim != 0))
+            row.push("mainStation", flag(first == .Some(i)))
+            if p.remote { row.push("remoteOfThisStation", flag(true)); remotes.push(word(p.name)) }
+            if p.gone != 0 { row.push("gone", flag(true)) } else { count += 1 }
+            if p.compat != COMPAT {
+                row.push("otherBuild", flag(true))
+                row.push("older", word(if p.compat < COMPAT { p.name } else { "this station" }))
+            }
+            rows.push(row.finish())
+        }
+    }
+    let st = std.json.object()
+    st.push("mode", word(if l.following { "control" } else { "alone" }))
+    st.push("role", word(role))
+    st.push("name", word("Mac app"))
+    st.push("mainStation", main)
+    st.push("heardOn", if !l.following { word("this station") } else if present(l) { main } else { .Null })
+    st.push("stationsOpen", num(count))
+    if l.offered { st.push("offered", flag(true)) }
+    if remotes.len() > 0 { st.push("remotes", .List { items: move remotes }) }
+    wire([("station", st.finish()), ("stations", .List { items: move rows }), ("line", word(line_status(l)))])
+}
+
+fn station_choice(mut s: State, desk: town.desk.Town, enter: bool, confirmed: bool, eid: Option<u64>, mut out: town.desk.Asks) {
+    let why = ""
+    if enter && !s.line.following {
+        if !s.line.on || first_peer(s.line) is .None { why = "No other station plays, so there is nothing to control." }
+        else if first_peer(s.line) is .Some(j) && s.line.peers[j].compat != COMPAT { why = "That station runs another build. Update the older one first." }
+        else if !(s.busy is .Idle) || has_inflight(s) || s.awaiting_replace is .Some(_) || desk.bounce is .Some(_) || !(desk.takes.recording is .Off) {
+            why = "Finish the work on this piece before entering control mode."
+        } else if has_remotes(s.line) && !confirmed {
+            why = "This leaves the other remotes waiting. Enter control mode anyway?"
+            s.line.confirm = eid is .None
+        }
+    }
+    if !why.is_empty() {
+        if eid is .Some(id) { refuse_errand(mut out, id, why) } else { s.line.note = move why }
+        return
+    }
+    s.line.note = ""
+    s.line.confirm = false
+    s.line.offered = false
+    s.line.chosen = true
+    if enter != s.line.following {
+        s.line.piece = Transmission {}
+        s.line.job = 0
+        s.line.incoming = .None
+        s.line.queue = []
+        s.line.bytes = 0
+        s.line.held = []
+        s.line.held_bytes = 0
+    }
+    if enter && !s.line.following && first_peer(s.line) is .Some(i) {
+        s.line.target = s.line.peers[i].id.clone()
+        s.line.following = true
+        s.line.beat = 0
+        for j in 0..s.line.peers.len() { s.line.peers[j].remote = false }
+        claim_line(mut s.line, false)
+    } else if !enter {
+        s.line.target = ""
+        s.line.following = false
+        if s.line.claim == 0 { claim_line(mut s.line, true) }
+    }
+    if eid is .Some(id) { tell_errand(mut out, id, roster(s.line)) }
+}

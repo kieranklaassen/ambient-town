@@ -1,17 +1,17 @@
 # What `cloud` has to do
 
-Each line is something a person can do in today's app, from `app/frontend/agent/coverage.ts`. "Works" is `no`, `part` or `yes`, and "What is missing" says why it is not `yes`. The part named here answers for the whole action, and asks the others for what they hold. No button opens the Account sheet yet, so no row that needs it is `yes`.
+Each line is something a person can do in today's app, from `app/frontend/agent/coverage.ts`. "Works" is `no`, `part` or `yes`, and "What is missing" says why it is not `yes`. The part named here answers for the whole action, and asks the others for what they hold. Panels owns File → Account. The Mac trials below opened Account at launch, against local Rails with made-up accounts.
 
 ## Session and layout
 
 | What a person does | Agent's tools | Works | What is missing |
 |---|---|---|---|
 | Save the session to the account under a name, rename it, or save a copy | save_session | part | Saving, renaming, saving a copy, a take's sound and recovery as a copy after a restart worked on a Mac against Rails. Linux tests cover edits during a save, separate offline saves by account, missing audio and failed writes. The agent's tool ran only in tests. |
-| See the sessions saved to the account and open one | list_saved_sessions, open_session | part | The list, opening with a take's sound and the question before unsaved changes are dropped worked on a Mac against Rails. The agent's tools ran only in tests. |
+| See the sessions saved to the account and open one | list_saved_sessions, open_session | part | Chromium opened a Mac save with ten strokes and four sounds. The Mac opened the browser's copy. Opening with a take and the question before dropping changes also worked on the Mac. Mac agent tools ran only in tests. |
 | Delete a saved session | delete_saved_session | part | Deleting after its question worked on a Mac against Rails. The agent's tool ran only in tests. |
 | Keep a session that is on a file in the account too, so one press saves both | save_session_file | no |  |
 | See whether the account has a newer save of the session than the one here, from another machine or a browser | sync_session | part | Startup and sign-in can open your newer save if nothing changed here. Opening Account checks again but only asks. Linux tests cover startup, score and account matching, sheet checks and `sync_session`. No window focus event or live Mac check. |
-| Choose between the session here and a newer save of it in the account | settle_newer_save | part | A clash worked on a Mac against Rails. Linux tests cover keeping a waiting save until its copy is safe or the chosen replacement opens. The latter still needs a Mac check. |
+| Choose between the session here and a newer save of it in the account | settle_newer_save | part | A Mac save made while Rails was down stayed on disk through a clash with a browser rename. Open it loaded the renamed piece and cleared the waiting save. The agent's tool ran only in tests. |
 | Share a saved piece with another person | share_session | part | Worked on a Mac against Rails, also with an address no account has. The agent's tool ran only in tests. |
 | See who a piece is shared with, who can open it | share_session | part | The list with hints worked on a Mac against Rails. The name that shows once they opened it, a member's refusal and the agent's tool ran only in tests. |
 | End a share: stop sharing a piece with someone | share_session | part | Ending after its question worked on a Mac against Rails. A refresh that fails after it, changes waiting on the other Mac and the agent's tool ran only in tests. |
@@ -24,11 +24,11 @@ Each line is something a person can do in today's app, from `app/frontend/agent/
 | See that someone else saved a shared piece since | sync_session, settle_newer_save, get_state | part | Clash panel, `sync_session`, and `settle_newer_save` implemented and tested on Linux; `get_state` lives in `agent` and live Mac run is unproven. |
 | See that a share has ended, and keep what you have | get_state, save_session | part | On a Mac against Rails, Account opened from the note and suggested a free name. Saving kept the field as a new piece without changing the earlier copy. `get_state` lives in `agent`. |
 | See whose piece is on the field, yours or shared | get_state | part | Account says whose piece it is, seen on a Mac. `get_state` lives in `agent`. |
-| See the stations: every open copy of the app signed in to the account, and which of them is the main station | get_stations | no |  |
-| See which station this one is, whether it is in control mode, and where what is done on it is heard | get_state, get_stations | no |  |
-| Answer the offer a station gets when another one already plays: Control mode, or Play here | set_station | no |  |
-| Enter control mode: make this station a silent remote of the main station | set_station | no |  |
-| Leave control mode and play here again, on this station's own piece | set_station | no |  |
+| See the stations: every open copy of the app signed in to the account, and which of them is the main station | get_stations | part | The Mac and Chromium each saw both stations, with each as main in turn. A third station and the Mac agent in a window have not been tried. |
+| See which station this one is, whether it is in control mode, and where what is done on it is heard | get_state, get_stations | part | Account and the strip showed the browser as main on a Mac. The trial had no factory catalogue and did not check sound. `get_state` belongs to Agent. |
+| Answer the offer a station gets when another one already plays: Control mode, or Play here | set_station | part | Tried the offer in Account on a Mac. The choice does not survive a restart. |
+| Enter control mode: make this station a silent remote of the main station | set_station | part | On local Rails both directions worked for snapshots, edits, Play and Stop. Dragging Hill wind on the Mac moved it to 8.5 seconds in Chromium. After Rails restarted the Mac followed the next browser edit. Keys, pads, Walk, looks, full call routing and fitting simultaneous edits are missing. |
+| Leave control mode and play here again, on this station's own piece | set_station | part | Play here restored the Mac's 32-second piece after following a 50-second one. Restoring unsaved history and file links still needs a window trial. |
 | Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | get_state | no |  |
 | See and change the name other people see of you | set_account_name | part | Worked on a Mac against Rails. The agent's tool ran only in tests. |
 | Invite someone by their email address | invite_person | part | Worked on a Mac against Rails, for the owner. The agent's tool ran only in tests, where its answer holds no address. |

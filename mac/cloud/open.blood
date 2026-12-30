@@ -137,7 +137,7 @@ fn on_opened_assembled(
     })
 }
 
-fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer, bench: Bench, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
     if !(s.awaiting_replace is .Some(r) && ans.id == r.ask_id) { return }
     let .Some(rep) = std.mem.replace(mut s.awaiting_replace, .None) else { return }
     if ans.outcome is .Refused { why } {
@@ -155,7 +155,23 @@ fn handle_answer(mut s: State, desk: town.desk.Town, move ans: town.desk.Answer,
     if rep.from_settle_theirs {
         clear_replaced(mut s, "", .Some(rep.start_doc_number), link.account, bench)
     }
-    for row in mut s.shared { if row.id == rep.id { row.opened = true } }
+    if rep.shared_by is .Some(_) {
+        for row in mut s.shared {
+            if row.id != rep.id { continue }
+            row.opened = true
+            row.name = rep.name.clone()
+            row.updated_at = rep.updated_at.clone()
+            row.revision = rep.revision
+        }
+    } else {
+        for row in mut s.sessions {
+            if row.id != rep.id { continue }
+            row.name = rep.name.clone()
+            row.updated_at = rep.updated_at.clone()
+            row.revision = rep.revision
+        }
+    }
+    let _ = s.dates.insert(rep.updated_at.clone(), saved_when(rep.updated_at, std.sys.Clock.wall()))
     s.link = .Some(link.clone())
     s.link_doc_number = desk.piece.number
     s.link_mark = edit_mark(desk)

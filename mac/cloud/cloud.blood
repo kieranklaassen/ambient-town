@@ -112,6 +112,8 @@ pub struct PendingReplace {
 /// are private and whose extractors are package-private, so no other package can read it
 /// and it is never written to files, printed, or placed in any `Ask` or errand reply.
 pub struct State {
+    line: Line = Line {}
+    line_timer: bool = false
     pub token: SecretToken = SecretToken.empty()
     pub sign_out_token: SecretToken = SecretToken.empty()
     pub server: Option<str> = .None
@@ -162,6 +164,8 @@ pub struct State {
 
 /// Messages handled by `town.cloud.on`.
 pub enum Msg {
+    StationTick
+    Control(bool)
     Begin
     Shown
     People(Sharing)
@@ -419,9 +423,24 @@ pub fn on(
     mut out: town.desk.Asks,
     mut cmds: ui.Cmds<Msg>,
 ) needs { std.sys.Env, std.sys.Clock, std.sys.Random, town.net.Net } {
-    sync_link_with_town(mut s, desk)
+    if msg is .StationTick { s.line_timer = false; return }
+    if s.line.following {
+        match msg {
+            .Close | .Hover { .. } | .Control(_) => {}
+            .Do(e) => if e.tool != "get_stations" && e.tool != "set_station" { refuse_errand(mut out, e.id, "Play here before working on this Mac's account."); return }
+            .Look => {
+                s.polling = false
+                poll_bench(mut s, desk, bench, mut out, mut cmds)
+                if s.line.job != 0 { ensure_poll(mut s, mut cmds) }
+                return
+            }
+            _ => return
+        }
+    } else { sync_link_with_town(mut s, desk) }
 
     match move msg {
+        .StationTick => {}
+        .Control(enter) => station_choice(mut s, desk, enter, s.line.confirm, .None, mut out)
         .Begin => {
             s.server = resolve_server()
             s.kept_dir = resolve_kept_dir()
@@ -611,7 +630,7 @@ pub fn on(
                 }
                 if s.newer is .Some(nw) { let _ = s.dates.insert(nw.theirs.updated_at.clone(), saved_when(nw.theirs.updated_at, now)) }
             }
-            if has_inflight(s) {
+            if has_inflight(s) || s.line.job != 0 {
                 ensure_poll(mut s, mut cmds)
             }
         }
@@ -781,6 +800,8 @@ priv fn poll_bench(
             .Err(_) => break
         }
         match move res {
+            .PackedStation { key, packed } => packed_station(mut s.line, key, move packed)
+            .ReadStation { key, score } => read_station(mut s.line, key, move score)
             .StartupLoaded { account, token, keychain_error, link, pending, number, mark } => {
                 s.started = true
                 s.pending = move pending
@@ -1049,6 +1070,15 @@ priv fn handle_errand(
     let tool = errand.tool
     let with = errand.with
 
+    if tool == "get_stations" || tool == "set_station" {
+        if s.account is .None { refuse_errand(mut out, eid, ERRAND_SIGNED_OUT); return }
+        if tool == "set_station" && !(field(with, "mode") is .Null) {
+            let mode = text_at(with, "mode")
+            if mode != "control" && mode != "alone" { refuse_errand(mut out, eid, "Choose control or alone."); return }
+            station_choice(mut s, desk, mode == "control", json_bool_field(with, "confirmed") == .Some(true), .Some(eid), mut out)
+        } else { tell_errand(mut out, eid, roster(s.line)) }
+        return
+    }
     if tool == "share_session" || tool == "invite_person" || tool == "copy_shared_session" {
         sharing_errand(mut s, eid, tool, with, true, mut out, mut cmds)
         return

@@ -1,0 +1,124 @@
+namespace town.cloud
+
+// A station sees a score, never a session or its files. Never follow a path or
+// load a plug-in's saved state on behalf of the line, even inside a batch.
+priv fn private_key(key: str, device: bool) -> bool {
+    key == "folder" || key == "file" || key == "path" || key == "token" || (device && key == "state")
+}
+
+fn on_line(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Object { keys, values } => {
+            let device = v.get_view("deviceId") is .Some(_) || text_at(v, "type") == "device.setState"
+            let b = std.json.object()
+            for i in 0..keys.len() {
+                let k = keys.get(i)
+                if private_key(k, device) { continue }
+                if k == "url" && values[i].as_str() is .Some(url) && (url.starts_with("/") || url.starts_with("file:") || url.starts_with("data:")) { continue }
+                b.push(k, on_line(values[i]))
+            }
+            b.finish()
+        }
+        .List { items } => {
+            let b = std.buf.new<std.json.Value>()
+            for i in 0..items.len() { b.push(on_line(items[i])) }
+            .List { items: move b }
+        }
+        _ => v.clone()
+    }
+}
+
+priv fn units(a: str, b: str) -> std.Ordering {
+    let x = std.utf16.utf8_to_utf16(a)
+    let y = std.utf16.utf8_to_utf16(b)
+    for i in 0..std.num.min<u64>(x.len(), y.len()) { if x[i] != y[i] { return x[i].cmp(y[i]) } }
+    x.len().cmp(y.len())
+}
+
+priv fn canonical(v: std.json.Value, clips: bool, mut out: str) {
+    match v {
+        .Object { keys, values } => {
+            let order = [i for i in 0..keys.len()]
+            order.sort_by { a, b => units(keys[a], keys[b]) }
+            out.push("{")
+            for i in 0..order.len() {
+                if i > 0 { out.push(",") }
+                let k = keys.get(order[i])
+                out.push(word(k).encode())
+                out.push(":")
+                canonical(values[order[i]], k == "clips", mut out)
+            }
+            out.push("}")
+        }
+        .List { items } => {
+            let order = [i for i in 0..items.len()]
+            if clips {
+                order.sort_by { a, b =>
+                    let x = field(items[a], "startSec").as_f64() ?? 0.0
+                    let y = field(items[b], "startSec").as_f64() ?? 0.0
+                    if x < y { .Less } else if x > y { .Greater } else { units(text_at(items[a], "id"), text_at(items[b], "id")) }
+                }
+            }
+            out.push("[")
+            for i in 0..order.len() {
+                if i > 0 { out.push(",") }
+                canonical(items[order[i]], false, mut out)
+            }
+            out.push("]")
+        }
+        _ => {
+            if v.as_f64() is .Some(n) && n >= -9007199254740991.0 && n <= 9007199254740991.0 && n == n.floor() { out.push(num(n.to_i64()).encode()) }
+            else { out.push(v.encode()) }
+        }
+    }
+}
+
+fn line_digest(v: std.json.Value) -> str {
+    let text = ""
+    canonical(v, false, mut text)
+    let high = 0xdeadbeefu32
+    let low = 0x41c6ce57u32
+    for unit in std.utf16.utf8_to_utf16(text) {
+        high = (high ^ unit.to_u32()).wrapping_mul(2654435761)
+        low = (low ^ unit.to_u32()).wrapping_mul(1597334677)
+    }
+    high = (high ^ (high >> 16)).wrapping_mul(2246822507) ^ (low ^ (low >> 13)).wrapping_mul(3266489909)
+    low = (low ^ (low >> 16)).wrapping_mul(2246822507) ^ (high ^ (high >> 13)).wrapping_mul(3266489909)
+    let n = (low & 2097151).to_u64() * 4294967296 + high.to_u64()
+    let result = ""
+    loop {
+        let digit = n % 36
+        let c = "0123456789abcdefghijklmnopqrstuvwxyz".byte(digit)
+        result = "${std.text.from_scalar(c.to_u32())}$result"
+        n /= 36
+        if n == 0 { break }
+    }
+    result
+}
+
+fn pack_score(score: town.score.Score) -> Option<(str, str)> {
+    let value = std.json.Value.parse(std.json.encode(score)) catch { _ => return .None }
+    let safe = on_line(value)
+    let text = safe.encode()
+    if text.len() > 16777216 { return .None }
+    let zipped = std.compress.gzip.compress(text)
+    if zipped.len() > 3142656 { return .None }
+    .Some((std.enc.base64_str(zipped.view_of(), .Standard), line_digest(safe)))
+}
+
+fn unpack_score(piece: std.json.Value) -> Option<town.score.Score> {
+    let data = text_at(piece, "data")
+    if data.len() > 4194304 { return .None }
+    let format = text_at(piece, "as")
+    let value = if format == "gzip" {
+        let compressed = std.enc.base64_decode_vec(data, .Standard) catch { _ => return .None }
+        let raw = std.compress.gzip.decompress(compressed.view_of(), 16777216) catch { _ => return .None }
+        std.json.Value.parse_bytes(raw.view_of()) catch { _ => return .None }
+    } else if format == "json" { std.json.Value.parse(data) catch { _ => return .None } } else { return .None }
+    if count_at(value, "format") != 3 { return .None }
+    let score = std.json.decode<town.score.Score>(on_line(value).encode()) catch { _ => return .None }
+    if score.tempo.is_empty() || score.tracks.len() > 4096 || score.sources.len() > 8192 { return .None }
+    for t in score.tempo { if !(t.bpm > 0.0 && t.bpm <= 10000.0 && t.at_sec >= 0.0) { return .None } }
+    if score.transport.brace.length_sec is .Some(sec) && !(sec > 0.0 && sec <= 86400.0) { return .None }
+    .Some(move score)
+}
