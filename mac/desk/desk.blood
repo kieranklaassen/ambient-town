@@ -9,7 +9,11 @@ pub enum Playing { Stopped, Playing }
 
 /// How loud each strip is just now, from 0 to 1 and over.
 @derive(Copy)
-pub struct Level { pub left: f32, pub right: f32 }
+pub struct Level {
+    pub left: f32, pub right: f32
+    /// Master only: linear stereo RMS after inserts, and the limiter's total reduction in dB (zero or negative).
+    pub rms: f32 = 0.0, pub reduction_db: Option<f32> = .None
+}
 
 pub struct Town {
     /// The piece that is open, with everything its file holds.
