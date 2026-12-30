@@ -31,6 +31,7 @@ pub fn lookup(knobs: Vec<Knob>, key: str) -> Option<(u32, u32)> {
 pub enum Request {
     Knobs, Set { index: u32, value: f64 }, Save, Restore { state: str }
     Capture, Apply { state: str, params: Vec<Knob> }
+    Show, Hide
 }
 
 /// The helper's reply or a change made by the plug-in.
@@ -42,6 +43,9 @@ pub enum Reply {
     Captured { state: str, params: Vec<Knob> }
     Changed { index: u32, value: f64 }
     Latency { frames: u64 }
+    Shown { title: str, generic: bool, width: u32, height: u32, number: i64 }
+    Hidden { user: bool, state: str }
+    NoWindow
     Done
     Error { why: str }
     Closed
@@ -151,7 +155,7 @@ priv fn exchange(b: Bench, mut s: Session, mut incoming: std.bytes.Bytes, mut bu
         }
         let reply = std.json.decode_bytes<Reply>(s.line.view_of()) catch { _ => { return "invalid helper reply" } }
         s.line.clear()
-        if !(reply is .Changed { .. }) && !(reply is .Latency { .. }) { s.deadline = 0 }
+        if !(reply is .Changed { .. }) && !(reply is .Latency { .. }) && !(reply is .Hidden { user: true, .. }) { s.deadline = 0 }
         post(b, s.device, s.plugin, s.link, s.child.pid(), move reply)
     }
     let exit = s.child.try_wait() catch { _ => { return "cannot check helper" } }

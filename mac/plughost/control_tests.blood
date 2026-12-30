@@ -1,5 +1,40 @@
 namespace town.plughost
 
+test "an editor's signed bounds describe the content, not the right and bottom coordinates" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let rect = town.sound.Library.zeroed(1, 16)
+        defer Files.free(rect)
+        int(rect, 0xFFFFFFF0)
+        int(rect + 4, 23)
+        int(rect + 8, 624)
+        int(rect + 12, 383)
+        assert view_size(rect) is .Some(size) && size.width == 640.0 && size.height == 360.0
+        int(rect + 12, 23)
+        assert view_size(rect) is .None
+        int(rect + 12, 22)
+        assert view_size(rect) is .None
+        int(rect + 12, 383)
+        int(rect, 0x80000000)
+        int(rect + 8, 0x7FFFFFFF)
+        assert view_size(rect) is .None
+    } }
+}
+
+test "a VST3 edit reports the last value by processor index, not parameter id" {
+    provide { std.Unsafe } { provide { town.sound.Library, Files } {
+        let p = town.sound.Library.zeroed(1, STORAGE)
+        defer Files.free(p)
+        let handler = p + 3168
+        put(handler + 24, p)
+        put(p + KNOB_COUNT, 2)
+        int(p + KNOBS + 16, 1141971201)
+        assert perform(handler, 1141971201, 0.25) == 0
+        assert perform(handler, 1141971201, 0.75) == 0
+        assert perform(handler, 1, 0.125) != 0
+        assert word(p + EDITS) == 0 && value(p + EDITS + 16) == 0.75
+    } }
+}
+
 test "both latency notifications mark the instance and only the offline link excludes device delay" {
     provide { std.Unsafe } { provide { town.sound.Library, Files, Tables, Vst } {
         let p = town.sound.Library.zeroed(1, STORAGE)
