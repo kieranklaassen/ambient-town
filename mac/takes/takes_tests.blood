@@ -10,7 +10,7 @@ priv fn heard(from: From, first: u64, at: Option<f64>, turn: u64, count: u64, va
 
 priv fn blank() -> town.score.Score {
     town.score.Score {
-        id: "piece", name: "Piece", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: "off" }
+        id: "piece", name: "Piece", transport: town.score.Transport { brace: town.score.Loop { enabled: true, length_sec: .Some(32.0) }, quantize: .Str { value: "off" } }
         tempo: [town.score.Tempo { at_sec: 0.0, bpm: 120.0 }], master: town.score.Master { level: 1.0, inserts: [] }
         sources: [], tracks: [], element_tracks: [], groups: [], returns: [], lanes: [], modulators: [], routes: [], scenes: [], slots: []
     }
