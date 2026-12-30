@@ -1,17 +1,13 @@
 namespace town.takes
 
-@std.Json(rename_all: "camelCase") @derive(std.Json, Eq)
-struct InputChoice { device_id: Option<str> = .None, mode: str = "stereo", record_wet: bool = true }
+@std.Json(rename_all: "camelCase") @derive(std.Json)
+struct InputChoice { record_wet: bool = true }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json)
 priv struct Settings { input: InputChoice, layer_fade_db: f64, keep_from: str }
 
 fn valid_source(name: str) -> bool {
     name == "played" || name == "keys" || name == "input" || name == "strokes" || name == "mix"
-}
-
-priv fn valid_mode(name: str) -> bool {
-    name == "stereo" || name == "mono" || name == "left" || name == "right"
 }
 
 priv fn valid_fade(db: f64) -> bool { db == 0.0 || db == 1.5 || db == 3.0 || db == 6.0 }
@@ -32,106 +28,47 @@ fn restore(mut s: State) needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return }
     let bytes = std.sys.Fs.read("$dir/takes.json") catch { _ => { return } }
     let saved = std.json.decode_bytes<Settings>(bytes) catch { _ => { return } }
-    if !valid_mode(saved.input.mode) || !valid_source(saved.keep_from) || !valid_fade(saved.layer_fade_db) { return }
-    if saved.input.device_id == .Some("") { return }
+    if !valid_source(saved.keep_from) || !valid_fade(saved.layer_fade_db) { return }
     s.source = saved.keep_from
     s.layer_fade_db = saved.layer_fade_db
     s.input = saved.input
 }
 
-fn open_input(input: InputChoice) -> town.desk.Ask {
-    let channels: town.desk.Channels = match input.mode {
-        "mono" => .Mono { first: 0 }
-        "left" => .One { index: 0 }
-        "right" => .One { index: 1 }
-        _ => .Stereo { first: 0 }
+// An estimate for the report and the wait at Stop, never a shift of Heard.at.
+fn round_trip(desk: town.desk.Town) -> f64 {
+    if desk.inputs[0] is .On { rate, latency_sec, .. } && rate > 0.0 {
+        return desk.output.frames.to_f64() / rate + desk.output.latency_sec + latency_sec
     }
-    .Input { slot: 0, device: .Some(input.device_id.clone() ?? ""), channels }
-}
-
-fn choose_input(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action needs { std.sys.Env, std.sys.Fs } {
-    let next = s.input.clone()
-    let fade = s.layer_fade_db
-    if e.with.get_view("deviceId") is .Some(v) {
-        let name = v.as_str() ?? ""
-        if name == "" { refuse(mut out, e.id, "Give a deviceId or choose default."); return .Sync }
-        if name.starts_with("link:") { refuse(mut out, e.id, "This app cannot receive a Link audio channel yet."); return .Sync }
-        if name != "default" && desk.input_devices is .Some(names) && !names.contains(name) {
-            refuse(mut out, e.id, "There is no input device \"$name\". get_live_input lists the ones there are; \"default\" always works."); return .Sync
-        }
-        next.device_id = if name == "default" { .None } else { .Some(name) }
-    }
-    if e.with.get_view("channels") is .Some(v) {
-        next.mode = v.as_str() ?? ""
-        if !valid_mode(next.mode) { refuse(mut out, e.id, "Choose stereo, mono, left or right for channels."); return .Sync }
-    }
-    if e.with.get_view("recordWithEffects") is .Some(v) {
-        let .Some(wet) = v.as_bool() else { refuse(mut out, e.id, "Give true or false for recordWithEffects."); return .Sync }
-        next.record_wet = wet
-    }
-    if e.with.get_view("layerFadeDb") is .Some(v) {
-        fade = v.as_f64() ?? -1.0
-        if !valid_fade(fade) { refuse(mut out, e.id, "Choose 0, 1.5, 3 or 6 for layerFadeDb."); return .Sync }
-    }
-    let reconnect = next.device_id != s.input.device_id || next.mode != s.input.mode
-    let repatch = next != s.input
-    if s.changing.is_some() { refuse(mut out, e.id, "The input is still changing. Try again in a moment."); return .Sync }
-    if repatch || fade != s.layer_fade_db {
-        s.input = move next
-        s.layer_fade_db = fade
-        remember(s)
-    }
-    if reconnect && (desk.inputs[0] is .On { .. } || desk.inputs[0] is .Opening) {
-        s.changing = .Some((out.ask(open_input(s.input)), e.id))
-    } else { describe_input(s, desk, e.id, mut out) }
-    if repatch { .Repatch } else { .Sync }
+    0.01
 }
 
 @std.Json(rename_all: "camelCase") @derive(std.Json)
 priv struct TakeSettings { with_effects: bool, layer_fade_db: f64, moved_earlier_ms: f64, moved_earlier_by: str = "estimated" }
 
-@std.Json(rename_all: "camelCase") @derive(std.Json)
-priv struct Latency { base_ms: f64, output_ms: f64, measured_round_trip_ms: Option<f64> = .None }
-
-@std.Json(rename_all: "camelCase") @derive(std.Json)
-priv struct Second { on: bool, device_id: str = "any", channels: str = "stereo", level: f64 = 1.0, voice_over: bool = false }
-
-@std.Json(rename_all: "camelCase") @derive(std.Json)
-priv struct InputReport {
-    enabled: bool, device: Option<str>, device_id: Option<str>, devices: Option<Vec<std.json.Value>> = .None
-    second: Second, channels: str, monitor: bool = true, level: f64 = 1.0, pan: f64 = 0.0
-    error: Option<str>, takes: TakeSettings, latency: Option<Latency> = .None
-}
-
-fn describe_input(s: State, desk: town.desk.Town, id: u64, mut out: town.desk.Asks) {
-    let enabled = desk.inputs[0] is .On { .. }
-    let error: Option<str> = match desk.inputs[0] { .Refused { why } => .Some(why.clone()), _ => .None }
-    let report = InputReport {
-        enabled, device: if enabled { s.input.device_id.clone() } else { .None }, device_id: s.input.device_id.clone()
-        second: Second { on: desk.inputs[1] is .On { .. } }, channels: s.input.mode.clone(), error
-        takes: TakeSettings { with_effects: s.input.record_wet, layer_fade_db: s.layer_fade_db, moved_earlier_ms: 10.0 }
-    }
-    if desk.input_devices is .Some(names) {
-        let devices: Vec<std.json.Value> = []
-        for name in names {
-            let device: Map<str, str> = Map.new()
-            device.insert("deviceId", name.clone()); device.insert("name", name.clone())
-            devices.push(value(device))
-        }
-        report.devices = .Some(move devices)
-    }
-    for track in desk.piece.session.score.tracks {
-        if track is .Live { id: "input", strip, .. } {
-            report.monitor = !strip.mute
-            report.level = rounded(strip.level, 1000.0)
-            report.pan = rounded(strip.pan, 1000.0)
+fn choose_input(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out: town.desk.Asks) -> Action needs { std.sys.Env, std.sys.Fs } {
+    let wet = s.input.record_wet
+    let fade = s.layer_fade_db
+    let .Object { keys, .. } = e.with else { refuse(mut out, e.id, "Give the take settings as an object."); return .Sync }
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if key != "recordWithEffects" && key != "layerFadeDb" {
+            refuse(mut out, e.id, "Ports chooses the input device and channels. Takes sets only recordWithEffects and layerFadeDb."); return .Sync
         }
     }
-    if desk.inputs[0] is .On { rate, latency_sec, .. } && rate > 0.0 {
-        let base = desk.output.frames.to_f64() / rate
-        let output = desk.output.latency_sec
-        report.latency = .Some(Latency { base_ms: rounded(base * 1000.0, 10.0), output_ms: rounded(output * 1000.0, 10.0) })
-        report.takes.moved_earlier_ms = rounded((base + output + latency_sec) * 1000.0, 10.0)
+    if e.with.get_view("recordWithEffects") is .Some(v) {
+        let .Some(on) = v.as_bool() else { refuse(mut out, e.id, "Give true or false for recordWithEffects."); return .Sync }
+        wet = on
     }
-    tell(mut out, id, report)
+    if e.with.get_view("layerFadeDb") is .Some(v) {
+        fade = v.as_f64() ?? -1.0
+        if !valid_fade(fade) { refuse(mut out, e.id, "Choose 0, 1.5, 3 or 6 for layerFadeDb."); return .Sync }
+    }
+    let repatch = wet != s.input.record_wet
+    if repatch || fade != s.layer_fade_db {
+        s.input.record_wet = wet
+        s.layer_fade_db = fade
+        remember(s)
+    }
+    tell(mut out, e.id, TakeSettings { with_effects: wet, layer_fade_db: fade, moved_earlier_ms: rounded(round_trip(desk)*1000.0, 10.0) })
+    if repatch { .Repatch } else { .Sync }
 }

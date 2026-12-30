@@ -3,10 +3,11 @@ namespace town.engine
 /// The builder owns memory. Each new graph takes the state of the devices and voices it keeps, without reading it.
 struct Heap {
     root: u64 = 0, delay: u64 = 0, pages: Vec<u64>, retired_audio: Vec<u64>
+    native: bool = false, devices: Map<str, Plug>, owners: u64 = 0
     states: Map<str, u64>, sounds: Map<str, town.sound.Sound>, meters: Map<str, u64>, keys: Map<str, Keys>
 }
 
-fn Heap.new() -> Heap { Heap { pages: [], retired_audio: [], states: Map.new(), sounds: Map.new(), meters: Map.new(), keys: Map.new() } }
+fn Heap.new() -> Heap { Heap { pages: [], retired_audio: [], states: Map.new(), sounds: Map.new(), meters: Map.new(), keys: Map.new(), devices: Map.new() } }
 fn Heap.release(h: Heap) needs { town.sound.Library, std.Unsafe } {
     for p in h.retired_audio { unpin(p) }
     for p in h.pages { town.sound.Library.free(p) }
@@ -37,7 +38,7 @@ fn frame(sec: f64) -> u64 { std.f64.round(std.f64.max(0.0, sec) * RATE).to_u64()
 @derive(Copy)
 struct Graph {
     length: u64, strips: u64, count: u64, scratch: u64, tempos: u64, changes: u64, head: u64
-    held: u64 = 0, resting: bool = false
+    held: u64 = 0, resting: bool = false, owners: u64 = 0
 }
 
 @derive(Copy)
@@ -53,11 +54,13 @@ struct Strip {
 @derive(Copy)
 struct Insert {
     sound: Option<town.sound.Sound>, settings: u64 = 0, count: u64 = 0, next: u64, keyed: bool, queue: u64 = 0
+    plug: Option<Plug> = .None
     lift: bool = false, remaining: u64 = 0
     delay: u64, line: u64 = 0, bypass: bool, blend: u64, slot: u64
 }
 
 priv fn insert(mut h: Heap, mut old: Heap, mut strip: Strip, d: town.score.Device, folder: str, catalog: town.sound.Catalog, carried: bool) needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+    if d.device_id.starts_with("native:") { native_insert(mut h, mut old, mut strip, d, catalog); return }
     if catalog.find(d.device_id) is .Some(a) {
         // The carried plate lives outside the namespace of every id a piece can supply.
         let owner = if carried { "meta:reverb" } else { "piece:${d.id}" }
@@ -159,13 +162,15 @@ priv fn chain(mut h: Heap, first: u64) -> u64 needs { town.sound.Library, std.Un
     for j in 0..list.len() {
         let at = list[list.len() - j - 1]
         let node = std.ffi.MutPtr.from_raw<Insert>(at).read()
-        p = link(mut h, at, node.blend + 8 + node.count * 8, p, node.delay)
+        let extra = if node.plug is .Some { 0 } else { node.count * 8 }
+        p = link(mut h, at, node.blend + 8 + extra, p, node.delay)
     }
     p
 }
 
-fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
+fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.sound.Catalog, sources: Map<str, u64>, plugs: Plugs, mut old: Heap) -> Heap needs { town.sound.Library, town.sound.Dsp, std.Unsafe } {
     let h = Heap.new()
+    h.devices = plugs.devices.clone()
     let buses: Map<str, u64> = Map.new()
     for group in score.groups { buses.insert(group.id.clone(), h.keep(mut old, "bus:${group.id}", BLOCK * 8)) }
     for ret in score.returns { buses.insert(ret.id.clone(), h.keep(mut old, "bus:${ret.id}", BLOCK * 8)) }
@@ -183,7 +188,10 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
             if row.device != 0 {
                 let ptr = std.ffi.MutPtr.from_raw<Insert>(row.device)
                 let node = ptr.read()
-                if node.sound is .Some(s) && s.on != 0 && s.off != 0 {
+                if node.plug is .Some(plug) {
+                    node.queue = keys(mut h, mut old, id, "${device.id}:native:${plug.address}")
+                    ptr.write(node)
+                } else if node.sound is .Some(s) && s.on != 0 && s.off != 0 {
                     node.queue = keys(mut h, mut old, id, "${device.id}:${s.state}")
                     if s.note_set != 0 && catalog.find(device.device_id) is .Some(about) {
                         let _ = h.keys.modify(id) { mut k =>
@@ -278,11 +286,11 @@ fn build(score: town.score.Score, chosen: [str], folder: str, catalog: town.soun
     let scratch = h.space(BLOCK, 16)
     h.root = h.space(1, std.mem.size_of<Graph>())
     let time = tempos(mut h, score.tempo)
-    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head })
+    std.ffi.MutPtr.from_raw<Graph>(h.root).write(Graph { length, strips, count: rows.len(), scratch, tempos: time, changes: score.tempo.len(), head, owners: h.owners })
     move h
 }
 
-priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, at: u64, tap: u64, voice_over: u64) needs { town.sound.Dsp, std.Unsafe } {
+priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, mut here: Place, tap: u64, voice_over: u64) needs { town.sound.Dsp, std.Unsafe, Exchange } {
     let p = first
     let slot: u64 = 0
     while p != 0 {
@@ -302,19 +310,24 @@ priv fn process(row: Strip, first: u64, dry: u64, n: u64, tempo: Tempo, at: u64,
             if !parallel { write(dry, k, read(row.audio, k)); write(dry, BLOCK + k, read(row.audio, BLOCK + k)) }
             write(l, k, 0.0); write(r, k, 0.0)
         }
-        if node.sound is .Some(s) {
-            run(mut node, s, dry, l, r, n, tempo, at, tap)
+        let answered = true
+        if node.plug is .Some(plug) {
+            answered = native_block(mut node, plug, dry, l, r, n, tap, here.inputs)
+            if !answered && here.inputs == 0 { here.failed = true; return }
+            ptr.write(node)
+        } else if node.sound is .Some(s) {
+            run(mut node, s, dry, l, r, n, tempo, here.at, tap)
             ptr.write(node)
         }
         // Bypass blends with the delayed dry path. Insertion blends with the wire itself.
-        let target: u64 = if node.bypass || node.sound is .None { 0 } else { JOIN }
+        let target: u64 = if node.bypass || (node.sound is .None && node.plug is .None) { 0 } else { JOIN }
         let saved = word(node.blend, 0)
         let wet = if saved == 0 { target } else { saved - 1 }
         for k in 0..n {
             let x = read(dry, k)
             let y = read(dry, BLOCK + k)
             let (a, b) = if node.delay > 0 { delayed(node.line, node.delay, x, y) } else { (x, y) }
-            let w = wet.to_f32() / JOIN.to_f32()
+            let w = if answered { wet.to_f32() / JOIN.to_f32() } else { 0.0 }
             let amount = weight(c, k)
             let left = a * (1.0 - w) + read(l, k) * w
             let right = b * (1.0 - w) + read(r, k) * w
@@ -344,7 +357,7 @@ priv fn run(mut node: Insert, s: town.sound.Sound, dry: u64, l: u64, r: u64, n: 
     }
     if s.tempo != 0 { town.sound.Dsp.tempo(s.tempo, s.state, tempo.bpm.to_f32()) }
     if s.song != 0 { town.sound.Dsp.song(s.song, s.state, tempo.beat_at(at)) }
-    if node.queue != 0 { play_keys(node.queue, .Some(s), tap) }
+    if node.queue != 0 { play_keys(node.queue, .Some(s), tap, 0) }
     if s.on == 0 {
         if node.keyed {
             town.sound.Dsp.keyed(s.run, s.state, dry, n, dry + BLOCK * 4, n, dry, n, dry + BLOCK * 4, n, l, n, r, n)
@@ -360,7 +373,7 @@ priv fn run(mut node: Insert, s: town.sound.Sound, dry: u64, l: u64, r: u64, n: 
 enum Motion { Play, Hold, Tail, Retire }
 
 @overflow(wrap)
-fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place needs { town.sound.Dsp, std.Unsafe } {
+fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place needs { town.sound.Dsp, std.Unsafe, Exchange } {
     let here = start
     let g = std.ffi.MutPtr.from_raw<Graph>(root).read()
     let time = std.ffi.MutPtr.from_raw<Tempo>(g.tempos)
@@ -390,7 +403,8 @@ fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place
             }
         }
         let tap = begin_block(here.listen, here, count, g.length, tempo, motion is .Play)
-        slice(mut g, here, l + done * 4, r + done * 4, count, motion, tempo, tap)
+        slice(mut g, mut here, l + done * 4, r + done * 4, count, motion, tempo, tap)
+        if here.failed { return here }
         end_block(tap)
         here.jump = false; here.seek = false
         if !(motion is .Hold) { here.at += count }
@@ -401,8 +415,7 @@ fn mix(root: u64, start: Place, l: u64, r: u64, n: u64, motion: Motion) -> Place
     here
 }
 
-priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion, tempo: Tempo, tap: u64) needs { town.sound.Dsp, std.Unsafe } {
-    let at = here.at
+priv fn slice(mut g: Graph, mut here: Place, l: u64, r: u64, n: u64, motion: Motion, tempo: Tempo, tap: u64) needs { town.sound.Dsp, std.Unsafe, Exchange } {
     let jump = here.jump
     // A new graph or transport order always runs. Even while stopped, leave
     // the graph awake for devices, delays, moving controls and releases.
@@ -421,7 +434,7 @@ priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion,
         let rows = std.ffi.MutPtr.from_raw<Strip>(g.strips)
         for i in 0..g.count {
             let row = rows.read_at(i)
-            if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap) }
+            if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap, 0) }
             let room = row.room
             if room != 0 { rest_room(room, n) }
         }
@@ -456,10 +469,11 @@ priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion,
             q = c.next
         }
         if row.room != 0 && reflect(row.room, g.scratch, p, n) { g.resting = false }
-        if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap) }
+        if row.silent_keys != 0 { play_keys(row.silent_keys, .None, tap, 0) }
         if incoming != 0 && row.tap == MIC { add_input(p, incoming, n) }
         if preview && row.destination == 0 { audition(here.inputs, p, n) }
-        process(row, row.units, g.scratch, n, tempo, at, tap, 0)
+        process(row, row.units, g.scratch, n, tempo, mut here, tap, 0)
+        if here.failed { return }
         let input = if word(row.state, 1) == 0 { row.input } else { read(row.state, 6) }
         let position = std.ffi.MutPtr.from_raw<Pan>(row.state + 32)
         let balance = if word(row.state, 1) == 0 { row.pan } else { position.read() }
@@ -473,7 +487,8 @@ priv fn slice(mut g: Graph, here: Place, l: u64, r: u64, n: u64, motion: Motion,
             if row.destination == 0 { gain += (row.level - gain) * 0.004157998 }
         }
         let over: u64 = if row.destination == 0 && incoming != 0 { incoming + BLOCK * 8 } else { 0 }
-        process(row, row.effects, g.scratch, n, tempo, at, tap, over)
+        process(row, row.effects, g.scratch, n, tempo, mut here, tap, over)
+        if here.failed { return }
         if over != 0 && row.limiter == 0 { add_input(p, over, n) }
         if tap != 0 && row.destination == 0 { capture(tap, MASTER, row.owner, p, n, row.delay, 0) }
         let left: f32 = 0.0

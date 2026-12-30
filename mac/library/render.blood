@@ -103,17 +103,19 @@ fn piece_source_tuning(piece: town.score.Document, source_id: str) -> str {
     "equal"
 }
 
-/// The tuning name that holds for `recipe` given the piece/track tuning `piece_tuning`.
-fn effective_tuning(recipe: town.library.FactorySound, piece_tuning: str) -> str {
+fn fixed_tuning(recipe: town.library.FactorySound) -> Option<str> {
     let inst_is_kit = match recipe.patch.instrument {
         .Some(dev) => is_kit_instrument(dev.device_id)
         .None => false
     }
-    if recipe.kit == .Some(true) || inst_is_kit { return "equal" }
-    match recipe.patch.tuning {
-        .Some(t) => if is_key_tuning_id(t) { return t.clone() }
-        .None => {}
-    }
+    if recipe.kit == .Some(true) || inst_is_kit { return .Some("equal") }
+    if recipe.patch.tuning is .Some(t) && is_key_tuning_id(t) { return .Some(t.clone()) }
+    .None
+}
+
+/// The tuning name that holds for `recipe` given the piece/track tuning `piece_tuning`.
+fn effective_tuning(recipe: town.library.FactorySound, piece_tuning: str) -> str {
+    if fixed_tuning(recipe) is .Some(t) { return move t }
     if is_key_tuning_id(piece_tuning) { piece_tuning.clone() } else { "equal" }
 }
 

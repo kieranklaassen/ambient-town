@@ -107,7 +107,7 @@ fn route_chords(mut s: State, desk: town.desk.Town, events: Vec<ChordEvent>, mut
     emit_sounds(mut s, desk, move sounds, mut out)
 }
 
-fn tick_chords(mut s: State, desk: town.desk.Town, setup: ChordSetup, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
+fn tick_chords(mut s: State, desk: town.desk.Town, setup: ChordSetup, mut out: town.desk.Asks) {
     let score = desk.piece.session.score
     let beat = 60.0 / bpm_of(score)
     let lock = key_of(score)
@@ -124,15 +124,13 @@ fn tick_chords(mut s: State, desk: town.desk.Town, setup: ChordSetup, mut out: t
     }, mut events)
     if report.round_changed is .Some(at) { s.chords.reached(setup, score, at) }
     route_chords(mut s, desk, events, mut out)
-    s.chords.timer += 1
-    cmds.after(std.time.millis(CHORD_TICK_MS.to_i64()), .ChordTick(s.chords.timer))
 }
 
 fn play_chords(mut s: State, desk: town.desk.Town, setup: ChordSetup, playing: bool, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
     if playing == s.player.playing { return }
     if playing {
         s.player.start()
-        tick_chords(mut s, desk, setup, mut out, mut cmds)
+        tick_chords(mut s, desk, setup, mut out)
     } else {
         let events: Vec<ChordEvent> = []
         let _ = s.player.stop(mut events)

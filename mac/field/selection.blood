@@ -4,6 +4,7 @@ namespace town.field
 pub enum Action { Copy, Cut, Paste, Duplicate, Nudge(i64, i64), Mute, Reverse, Quantize, Split, Crop, Size(u64), Delete, ClearAuto }
 
 struct After {
+    merge: bool = false
     id: u64, hand: Option<town.desk.Hand> = .None, seek: Option<f64> = .None
     was: Option<std.json.Value> = .None
     part: Option<Span> = .None
@@ -31,6 +32,43 @@ fn stroke_ids(group: Vec<town.piece.Stroke>) -> Vec<str> {
 fn in_hand(group: Vec<town.piece.Stroke>) -> town.desk.Hand {
     if group.is_empty() { return .Nothing }
     .Clips { ids: stroke_ids(group) }
+}
+
+fn ask_merge(ids: Vec<str>, mut out: town.desk.Asks) -> u64 {
+    let args = std.json.object()
+    let items = std.buf.new<std.json.Value>()
+    for id in ids { items.push(.Str { value: id.clone() }) }
+    args.push("strokeIds", .List { items: move items })
+    let _ = out.ask(.Say { title: "Merge", text: "Merging ${ids.len()} strokes…" })
+    out.ask(.Have { part: .Takes, tool: "merge_strokes", with: args.finish() })
+}
+
+fn merge(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
+    if s.merging.is_some() || s.after.is_some() { let _ = out.ask(.Say { title: "Merge", text: "Finish the current edit first." }); return }
+    let held = chosen(desk)
+    if s.part is .Some(r) {
+        let cuts = false; let sounding = 0u64
+        for c in held {
+            let .Some((a, b)) = part_on(c, r.a, r.b) else { continue }
+            if a > c.start_sec || b < c.start_sec + c.duration_sec { cuts = true }
+            if !c.muted { sounding += 1 }
+        }
+        if cuts {
+            if sounding < 2 {
+                let _ = out.ask(.Say { title: "Merge", text: "Merge makes one stroke of two or more: a part of one stroke is a stroke of its own once it is split or cropped." })
+                return
+            }
+            // Two undo steps: Takes can render the inside pieces only after the split lands.
+            let after = After { id: out.next, merge: true }
+            let edit = edit_part(desk.piece.session.score, r, "split", 0.0, 0, [], mut after) catch { e => { say_refusal(mut out, e); return } }
+            after.part = .Some(Span { a: r.a, b: r.b, ids: after.ids.clone() })
+            after.id = out.ask(.Edit(move edit))
+            s.after = .Some(move after)
+            return
+        }
+    }
+    if held.len() < 2 { let _ = out.ask(.Say { title: "Merge", text: "Merge takes two strokes or more: hold Shift and click each one, then Merge." }); return }
+    s.merging = .Some(ask_merge(stroke_ids(held), mut out))
 }
 
 // Request numbers start over when a saved piece is opened in a new process.

@@ -4,7 +4,8 @@ namespace town.takes
 @derive(Eq)
 pub enum Msg {
     Say(town.pro.Info)
-    Press { tool: str, with: std.json.Value }
+    Monitor(bool)
+    Press { part: town.desk.Part, tool: str, with: std.json.Value }
     /// Comes once, when the window opens.
     Begin
     /// Comes once for each `out.ask(..)`, with the number that gave.
@@ -43,7 +44,6 @@ pub struct State {
     pub keeping: Option<u64> = .None
     pub layer_fade_db: f64 = 0.0
     input: InputChoice = InputChoice {}
-    changing: Option<(u64, u64)> = .None
     number: Option<u64> = .None
     listening: Vec<town.desk.From> = []
     arming: Option<u64> = .None
@@ -76,7 +76,7 @@ fn refuse(mut out: town.desk.Asks, id: u64, why: str) {
 
 priv fn arm(mut s: State, desk: town.desk.Town, mut out: town.desk.Asks) {
     let .Some(id) = s.arming else { return }
-    if s.playing.is_some() { return }
+    if s.opening.is_some() || s.playing.is_some() { return }
     match desk.inputs[0] {
         .Off => {
             if s.off_polls < 8 { return }
@@ -110,7 +110,6 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
             if s.instrument.is_some() { refuse(mut out, id, "The last instrument change is still finishing. Ask again in a moment.") }
             else { s.instrument = .Some(Request { e: e.clone(), ref: playing(desk.piece) }) }
         }
-        "get_live_input" => describe_input(s, desk, id, mut out)
         "set_input_source" => return choose_input(mut s, desk, e, mut out)
         "merge_strokes" => merge(mut s, desk, e, mut out)
         "save_take" | "delete_take" => take_file(mut s, desk, e, mut out)
@@ -132,8 +131,10 @@ priv fn errand(mut s: State, desk: town.desk.Town, e: town.desk.Errand, mut out:
             else {
                 s.arming = .Some(id)
                 s.off_polls = 0
-                if desk.inputs[0] is .Off {
-                    s.opening = .Some(out.ask(open_input(s.input)))
+                if desk.inputs[0] is .Off || desk.inputs[0] is .Refused { .. } {
+                    let args: Map<str, bool> = Map.new()
+                    args.insert("enabled", true)
+                    s.opening = .Some(out.ask(.Have { part: .Ports, tool: "set_live_input", with: value(args) }))
                 }
             }
         }
@@ -183,7 +184,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
         if s.deleting is .Some((_, to, _)) { refuse(mut out, to, why) }
         if s.merging is .Some(m) { refuse(mut out, m.to, why) }
         for id in s.reports { refuse(mut out, id, why) }
-        s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone(), changing: s.changing }
+        s = State { number: .Some(desk.piece.number), source: s.source.clone(), listening: s.listening.clone(), sent: s.sent, polling: s.polling, layer_fade_db: s.layer_fade_db, shown: s.shown.clone(), input: s.input.clone() }
         s.transfer = opening(desk.piece)
     }
     let before = s.recording
@@ -203,7 +204,11 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let files: Option<Vec<str>> = .None
     match move msg {
         .Say(info) => { let _ = out.ask(.Say { title: info.title, text: info.text }) }
-        .Press { tool, with } => { s.buttons.insert(out.ask(.Have { part: .Takes, tool, with }), true) }
+        .Monitor(on) => {
+            let edit = town.score.Edit { label: "Hear myself", operations: [.Mute { owner: "input", mute: !on }] }
+            s.buttons.insert(out.ask(.Edit(move edit)), true)
+        }
+        .Press { part, tool, with } => { s.buttons.insert(out.ask(.Have { part, tool, with }), true) }
         .OpenInstrument(paths) => files = .Some(move paths)
         .Begin => restore(mut s)
         .Poll => {
@@ -253,10 +258,6 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
                 s.writing = .None
                 s.instrument = move retry
                 s.dispatched = false
-            } else if s.changing is .Some((request, id)) && request == a.id {
-                s.changing = .None
-                if a.outcome is .Refused { why } { refuse(mut out, id, why) }
-                else { describe_input(s, desk, id, mut out) }
             } else if s.opening == .Some(a.id) || s.playing == .Some(a.id) {
                 let stopped = s.playing == .Some(a.id) && desk.playing is .Stopped
                 s.opening = .None
@@ -278,7 +279,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
     let input = desk.inputs[0] is .On { .. }
     let tap: town.desk.From = if s.input.record_wet { .Input } else { .DryInput }
     let taps = channels(s.source, input, tap)
-    if s.recording && !taps.contains(tap) { taps.push(tap.clone()) }
+    if (s.recording || (s.finishing && input)) && !taps.contains(tap) { taps.push(tap.clone()) }
     let listen = taps != s.listening
     if listen {
         s.listening = taps.clone()
@@ -296,6 +297,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             part: chunk, instrument: if send { s.instrument.clone() } else { .None }
             number: desk.piece.number, bpm, brace: bounds(desk.piece.session.score, bpm), playhead: desk.at
             source: s.source.clone(), recording: if s.recording { .Some(s.press) } else { .None }, input, tap, action
+            delay: round_trip(desk)
         }
         if bench.jobs.try_send(move job) is .Ok(_) { s.sent += 1; if send { s.dispatched = true } }
     }
@@ -334,7 +336,7 @@ pub fn on(mut s: State, desk: town.desk.Town, move msg: Msg, mut out: town.desk.
             }
             if s.writing.is_none() { s.instrument = .None; s.dispatched = false }
         }
-        if update.finished { s.finishing = false }
+        if update.finished { s.finishing = false; cmds.send(.Poll) }
         if update.ghosts is .Some(drawn) { s.ghosts = move drawn; redraw = true }
         if update.report is .Some(id) {
             let _ = s.reports.try_remove(0)

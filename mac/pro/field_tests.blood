@@ -1,0 +1,115 @@
+namespace town.pro.field_tests
+
+priv enum Msg { Say(town.pro.Info), Type(ui.FieldChange), Search(town.pro.SearchEvent), Submit, Pick }
+
+priv struct State {
+    name: ui.TextField = ui.TextField {}
+    query: str = ""
+    title: str = ""
+    submitted: bool = false
+    picked: bool = false
+    key: Option<ui.KeyIn> = .None
+    find: bool = false
+}
+
+priv fn info(label: str) -> town.pro.Info { town.pro.Info { title: label.clone(), text: "Test control." } }
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    let l = town.pro.Look.own()
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        town.pro.text_field(mut v, "name", "Name", s.name, town.pro.Field { height: 22.0 }, info("Name"), l,
+            { move i => Msg.Say(move i) }, { move change => Msg.Type(move change) })
+        v.on_key(.Enter, ui.Mods {}, .Submit)
+        town.pro.search_field(mut v, "search", "Search", s.query, town.pro.Search { found: "3 of 12", find: s.find }, info("Search"), l,
+            { move i => Msg.Say(move i) }, { move e => Msg.Search(move e) })
+        town.pro.text_field(mut v, "locked", "Name", s.name, town.pro.Field { off: true }, info("Locked"), l,
+            { move i => Msg.Say(move i) }, { move change => Msg.Type(move change) })
+        town.pro.search_field(mut v, "off", "Search", s.query, town.pro.Search { off: true }, info("Off"), l,
+            { move i => Msg.Say(move i) }, { move e => Msg.Search(move e) })
+        for name in ["Bass", "Pads"] {
+            town.pro.named_chip(mut v, name, name, town.pro.Chip { off: name == "Bass", count: .Some(12), colour: .Some(l.clip[2]) },
+                info(name), l, { move i => Msg.Say(move i) }, .Pick)
+        }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Say(i) => s.title = move i.title
+        .Type(c) => { let _ = s.name.apply_change(c) }
+        .Search(e) => match move e {
+            .Edit(value) => s.query = move value
+            .Clear(id) => { s.query = ""; cmds.focus(id) }
+            .Key(k) => s.key = .Some(k)
+        }
+        .Submit => s.submitted = true
+        .Pick => s.picked = true
+    }
+    cmds
+}
+
+priv fn step(mut w: ui.Scene<Msg>, mut s: State, mut sh: ui.FakeShell, input: ui.Input) {
+    w.input_with(mut s, input, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+test "a click keeps visible focus for typing, including replacing a selection and committing with Return" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(80, 240.0, 200.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Down { x: 12.0, y: 10.0 })
+    step(mut w, mut s, mut sh, .Up { x: 12.0, y: 10.0 })
+    assert w.focused() == ui.key("root").child("name") && w.focus_visible() && s.title == "Name"
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'a' } })
+    assert s.name.value == "a"
+    s.name.select_all()
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'b' } })
+    step(mut w, mut s, mut sh, .Key { key: .Enter })
+    assert s.name.value == "b" && s.submitted
+}
+
+test "search clears by pointer or Escape, keeps the keys and tabs past off controls to a chip" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(80, 240.0, 200.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let id = ui.key("root").child("search").child("input")
+    step(mut w, mut s, mut sh, .Down { x: 65.0, y: 36.0 })
+    step(mut w, mut s, mut sh, .Up { x: 65.0, y: 36.0 })
+    assert w.focused() == id && w.focus_visible() && s.title == "Search"
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'x' } })
+    step(mut w, mut s, mut sh, .Key { key: .Down })
+    assert s.query == "x" && s.key == .Some(ui.KeyIn.Down)
+    step(mut w, mut s, mut sh, .Move { x: 226.0, y: 36.0 })
+    assert s.title == "Clear search"
+    step(mut w, mut s, mut sh, .Down { x: 226.0, y: 36.0 })
+    step(mut w, mut s, mut sh, .Up { x: 226.0, y: 36.0 })
+    assert s.query == "" && w.focused() == id && w.focus_visible()
+    step(mut w, mut s, mut sh, .Key { key: .Char { ch: 'p' } })
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.query == "p "
+    step(mut w, mut s, mut sh, .Key { key: .Backspace })
+    assert s.query == "p"
+    step(mut w, mut s, mut sh, .Key { key: .Escape })
+    assert s.query == "" && w.focused() == id
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    assert s.title == "Pads" && w.focused() == ui.key("root").child("Pads")
+    step(mut w, mut s, mut sh, .Key { key: .Space })
+    assert s.picked
+}
+
+test "Find hands Escape to the panel without clearing the query" {
+    let s = State { find: true, query: "tempo" }
+    let w = ui.Scene.open<Msg>(80, 240.0, 200.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    step(mut w, mut s, mut sh, .Key { key: .Tab })
+    step(mut w, mut s, mut sh, .Key { key: .Escape })
+    assert s.query == "tempo" && s.key == .Some(ui.KeyIn.Escape)
+}

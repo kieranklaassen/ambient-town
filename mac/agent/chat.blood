@@ -4,7 +4,6 @@ namespace town.agent
 struct Chat {
     offers: Offers = Offers {}
     wire: Wire = Wire {}
-    open: bool = false
     draft: str = ""
     /// Each message reads downwards, followed by its tools in the order they ran.
     turns: Vec<str> = []
@@ -162,14 +161,8 @@ fn Chat.answer(mut c: Chat, answer: town.desk.Answer, desk: town.desk.Town, mut 
     let .Some(call) = c.waiting.clone() else { return }
     if call.ask != answer.id { return }
     c.offers.finish(answer, desk, mut out)
-    if answer.outcome is .Done && call.again(desk, mut out) { c.waiting = .Some(move call); return }
     call.waiting = c.offers.waiting.len()
-    let reply = match answer.outcome {
-        .Done => result(call, desk),
-        .Told(what) => outcome(what.encode(), false),
-        .Rendered(_) | .Picked(_) => result(call, desk),
-        .Refused { why } => refused_call(call, why)
-    }
+    let .Some(reply) = call.complete(answer.outcome, desk, mut out) else { c.waiting = .Some(move call); return }
     c.waiting = .None
     c.record(reply)
     c.run(mut out, desk)
