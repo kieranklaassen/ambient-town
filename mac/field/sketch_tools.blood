@@ -1,0 +1,168 @@
+namespace town.field
+
+fn shape(points: Vec<town.piece.Point>) -> str {
+    if points.len() < 2 { return "steady" }
+    let first = points[0].value; let last = points[points.len()-1].value
+    let high = first; let low = first; let from = first
+    let turns = 0u64; let up = false; let started = false
+    for p in points {
+        high = std.f64.max(high, p.value); low = std.f64.min(low, p.value)
+        if (p.value - from).abs() < 0.25 { continue }
+        if started && up != (p.value > from) { turns += 1 }
+        started = true; up = p.value > from; from = p.value
+    }
+    if high - low < 0.25 { return "steady" }
+    if turns >= 2 { return "wavers" }
+    if high - first >= 0.25 && high - last >= 0.25 { return "swells and fades" }
+    if first - low >= 0.25 && last - low >= 0.25 { return "dips" }
+    if high - first >= 0.25 { "swells" } else if high - last >= 0.25 { "fades" } else { "wavers" }
+}
+
+fn sketch_length(beats: f64) -> str {
+    if beats < 1.0 { return if beats == 0.5 { "half a beat" } else { "${figure(beats)} of a beat" } }
+    let bars = (beats / 4.0).floor().to_u64()
+    let rest = hundredths(beats - bars.to_f64() * 4.0)
+    let a = if bars == 0 { "" } else if bars == 1 { "1 bar" } else { "$bars bars" }
+    let b = if rest == 1.0 { "1 beat" } else { "${figure(rest)} beats" }
+    if rest == 0.0 { a } else if bars == 0 { b } else { "$a $b" }
+}
+
+fn levels(points: Vec<town.piece.Point>) -> std.json.Value {
+    let list = std.buf.new<std.json.Value>()
+    for p in points {
+        let pair = std.buf.new<std.json.Value>()
+        pair.push(number(thousandths(p.t))); pair.push(number(hundredths(p.value)))
+        list.push(.List { items: move pair })
+    }
+    .List { items: move list }
+}
+
+fn describe_sketch(q: Sketch, score: town.score.Score) -> std.json.Value {
+    let end = score.transport.brace.length_sec ?? 32.0
+    let c = q.at(score)
+    let beats = hundredths(c.start_sec / beat(score))
+    let bar = (beats / 4.0).floor().to_u64() + 1
+    let within = hundredths(beats % 4.0)
+    let item = std.json.object()
+    item.push("sketchId", .Str { value: c.id.clone() })
+    item.push("startSec", number(thousandths(c.start_sec))); item.push("durationSec", number(thousandths(c.duration_sec)))
+    item.push("endSec", number(thousandths(c.start_sec + c.duration_sec)))
+    item.push("at", .Str { value: if within == 0.0 { "bar $bar" } else { "bar $bar beat ${figure(within + 1.0)}" } })
+    item.push("length", .Str { value: sketch_length(hundredths(c.duration_sec / beat(score))) })
+    item.push("row", .from_u64(c.row)); item.push("rows", .from_u64(c.rows))
+    item.push("shape", .Str { value: shape(c.automation) }); item.push("levels", levels(c.automation))
+    item.push("words", .Str { value: q.text.value.clone() }); item.push("state", .Str { value: "asking" })
+    item.push("drawnBy", .Str { value: q.by.clone() })
+    if end - c.start_sec <= 1e-6 { item.push("pastEnd", .Str { value: "It starts past the end of the piece as long as it is now, so it is not on the field and cannot be filled. A longer piece (set_length) has it again; drop_sketches lets it go." }) }
+    item.finish()
+}
+
+fn sketch_tool(mut s: State, score: town.score.Score, job: town.desk.Errand) -> std.json.Value fails { town.piece.Refused } {
+    let a = job.with
+    let answer = std.json.object()
+    if job.tool == "list_sketches" {
+        only(a, [])?
+        let items = std.buf.new<std.json.Value>()
+        for q in s.sketches { items.push(describe_sketch(q, score)) }
+        answer.push("sketches", .List { items: move items }); answer.push("room", .from_u64(16 - std.num.min(16u64, s.sketches.len())))
+        return answer.finish()
+    }
+    if job.tool == "drop_sketches" {
+        only(a, ["sketchIds"])?
+        if s.sketches.is_empty() { fail .DoesNotFit { why: "No sketches are on the field." } }
+        let ids: Vec<str> = []
+        if argument(a, "sketchIds") is .List { items } {
+            if items.len() == 0 || items.len() > 64 { fail .DoesNotFit { why: "Give 1 to 64 sketch ids." } }
+            for i in 0..items.len() {
+                let id = items[i].as_str() ?? ""
+                if s.sketches.find_index({ q => q.c.id == id }).is_none() { fail .DoesNotFit { why: "No sketch $id is on the field. Call list_sketches." } }
+                if !ids.contains(id) { ids.push(id.clone()) }
+            }
+        } else { for q in s.sketches { ids.push(q.c.id.clone()) } }
+        for id in ids { forget(mut s, id) }
+        answer.push("dropped", .from_u64(ids.len()))
+    } else {
+        only(a, ["startSec", "durationSec", "row", "rows", "words", "levels", "snap"])?
+        if s.sketches.len() >= 16 { fail .DoesNotFit { why: "The field holds 16 sketches at once. Fill one or let one go." } }
+        let end = score.transport.brace.length_sec ?? 32.0
+        let start = argument(a, "startSec").as_f64() ?? -1.0
+        let duration = argument(a, "durationSec").as_f64() ?? 0.0
+        if start < 0.0 || start > end || duration < 0.05 || duration > end { fail .DoesNotFit { why: "Give startSec and durationSec within the loop, at least 0.05 s long." } }
+        let g = snap_grid(meter(score), s.grid.seconds(score), beat(score))
+        if (argument(a, "snap").as_bool() ?? true) && g.step > 0.0 {
+            start = g.nearest(start)
+            if meter(score).bpm && start >= end { let (last, _) = g.around(end - 1e-6); start = last }
+            duration = std.f64.max(g.stepped(start, 1), g.nearest(start + duration)) - start
+        }
+        if start > end - 0.05 { fail .DoesNotFit { why: "The sketch starts at the end of the loop." } }
+        duration = std.f64.min(duration, end - start)
+        let rows = if a.get_view("rows").is_none() { 2u64 } else { argument(a, "rows").as_u64() ?? 0 }
+        if rows < 2 || rows > 4 { fail .DoesNotFit { why: "Give rows from 2 to 4." } }
+        let all = town.piece.strokes(score)
+        for q in s.sketches { all.push(q.at(score)) }
+        let row = if a.get_view("row").is_none() { town.piece.free_row(all, start, start + duration, rows, 24 - rows) }
+            else { std.num.min(24 - rows, argument(a, "row").as_u64() ?? fail .DoesNotFit { why: "Give a whole row number." }) }
+        let c = town.piece.Stroke { id: fresh_id(all, job.id, 0), source: "", start_sec: start, duration_sec: duration, row, rows }
+        if argument(a, "levels") is .List { items } {
+            if items.len() == 1 || items.len() > 16 { fail .DoesNotFit { why: "Give no points or 2 to 16 points." } }
+            let last = 0.0f64
+            for i in 0..items.len() {
+                let .List { items: pair } = items[i] else { fail .DoesNotFit { why: "Give pairs of position and level." } }
+                if pair.len() != 2 { fail .DoesNotFit { why: "Give pairs of position and level." } }
+                let t = pair[0].as_f64() ?? -1.0; let value = pair[1].as_f64() ?? -1.0
+                if t < last || t > 1.0 || value < 0.0 || value > 1.0 { fail .DoesNotFit { why: "Use positions in ascending order and levels from 0 to 1." } }
+                c.automation.push(town.piece.Point { t, value }); last = t
+            }
+        }
+        let q = Sketch { c: move c, by: "Agent", quarter: beat(score) }
+        let text = std.text.trim(argument(a, "words").as_str() ?? "")
+        if std.text.char_count(text) > 200 { fail .DoesNotFit { why: "Use at most 200 characters." } }
+        q.text.set(text)
+        answer.push("sketched", describe_sketch(q, score))
+        answer.push("note", .Str { value: "Nothing sounds or is saved yet. Its question is open on the field. Use fill_sketch with a sound in the piece or on the brush. Sound generation is not connected." })
+        s.sketches.push(move q)
+    }
+    answer.push("sketches", .from_u64(s.sketches.len()))
+    answer.finish()
+}
+
+fn fill_sketch(s: State, desk: town.desk.Town, a: std.json.Value, mut after: After) -> town.score.Edit fails { town.piece.Refused } {
+    only(a, ["sketchId", "soundId"])?
+    let id = argument(a, "sketchId").as_str() ?? ""
+    let .Some(i) = s.sketches.find_index({ q => q.c.id == id }) else { fail .DoesNotFit { why: "No sketch $id is on the field. Call list_sketches." } }
+    let .Some(n) = argument(a, "soundId").as_i64() else { fail .DoesNotFit { why: "Give a soundId." } }
+    let score = desk.piece.session.score
+    let end = score.transport.brace.length_sec ?? 32.0
+    let q = s.sketches[i].at(score)
+    if q.start_sec >= end - 1e-6 { fail .DoesNotFit { why: "This sketch starts past the end. Make the piece longer or drop the sketch." } }
+    let source = desk.brush.clone()
+    if !(source is .Some(b) && b.id == "$n") {
+        let .Some(j) = score.sources.find_index({ b => b.id == "$n" }) else { fail .DoesNotFit { why: "Sound $n is not in the piece. Put it on the brush first." } }
+        source = .Some(score.sources[j].clone())
+    }
+    let .Some(sound) = source else { fail .DoesNotFit { why: "The sound is not available." } }
+    let .Some(seconds) = sound.duration_sec else { fail .DoesNotFit { why: "The sound has not been measured yet." } }
+    after.until = q.duration_sec
+    if seconds < q.duration_sec {
+        let kind = if desk.shapes.get_view(sound.id) is .Some(look) { look.kind.clone() } else { argument(sound.meta ?? .Null, "kind").as_str() ?? "" }
+        if kind == "" { fail .DoesNotFit { why: "The sound is shorter than the sketch and the field cannot tell if it loops yet." } }
+        if kind == "oneshot" { q = clipped(q, q.start_sec + seconds) }
+    }
+    let c = town.piece.Stroke.new(id, sound, q.start_sec, .Some(q.duration_sec), q.row, q.rows)
+    c.automation = q.automation.clone()
+    after.ids.push(id.clone())
+    town.piece.paint(score, [c], [sound.clone()], "Fill a sketch")?
+}
+
+fn filled(mut s: State, score: town.score.Score, after: After) -> town.desk.Outcome {
+    let all = town.piece.strokes(score)
+    for c in all {
+        if c.id != after.ids[0] { continue }
+        forget(mut s, c.id)
+        let answer = std.json.object()
+        answer.push("filled", describe_piece(c)); answer.push("sketches", .from_u64(s.sketches.len())); answer.push("total", .from_u64(all.len()))
+        if c.duration_sec < after.until - 0.001 { answer.push("note", .Str { value: "${c.name} ends after ${figure(c.duration_sec)} s and the sketch was ${figure(after.until)} s, so the stroke ends with the sound." }) }
+        return .Told(answer.finish())
+    }
+    .Refused { why: "The filled stroke is not in the piece." }
+}

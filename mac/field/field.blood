@@ -2,6 +2,7 @@
 namespace town.field
 
 pub enum Msg {
+    Sketch, Describe(str, ui.FieldChange), Forget(str), Make, Merge
     Menu(town.pro.MenuEvent), Say(town.pro.Info), Offer(bool)
     Begin, Answer(town.desk.Answer), Do(town.desk.Errand), Placed(ui.Rect), Carried(town.desk.Carried), Marker(bool)
     Timeline(Command), Rename(ui.Id), Type(ui.FieldChange), Submit, Step(i64), GridKey(u64)
@@ -17,6 +18,7 @@ pub struct State {
     grid: Grid = Grid {}
     erasing: bool = false, rub: Option<Rub> = .None
     automating: bool = false
+    sketching: bool = false, sketches: Vec<Sketch> = [], trace: Option<Trace> = .None
     menu: town.pro.Menu = town.pro.Menu {}, menu_sec: Option<f64> = .None
     offered: str = ""
     more: bool = false, held: bool = false, watching: bool = false
@@ -26,6 +28,7 @@ pub struct State {
     drag: Option<Drag> = .None
     box_drag: Option<BoxDrag> = .None, part: Option<Span> = .None
     pending: Option<u64> = .None
+    merging: Option<u64> = .None
     copied: Vec<town.piece.Stroke> = []
     copied_part: Option<Span> = .None
     after: Option<After> = .None
@@ -53,6 +56,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
                         strokes(mut v, p, l, desk, s)
                         if s.part.is_some() { v.stack("part", ui.Box { h: .Fill }) { mut v => show_span(mut v, p, s, desk, l) } }
                         ghosts(mut v, p, l, desk, s.ghost)
+                        if !s.sketches.is_empty() || s.trace.is_some() { drawings(mut v, p, l, s, desk.piece.session.score) }
                         if desk.carried is .Some(d) && !d.dropped && landing(s, desk, area, d) is .Some(c) {
                             v.stack("carried", ui.Box { h: .Fill }) { mut v => preview(mut v, desk, p, l, d.source, c) }
                         }
@@ -67,6 +71,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
             }
         }
         v.stack("tools", ui.Box { h: .Fill }) { mut v => tools(mut v, l, w, s, desk) }
+        if !s.sketches.is_empty() { questions(mut v, s, desk, w, h, l) }
         if s.entry is .Some(entry) {
             let box = entry_box(entry.label)
             v.stack("typing", placed(entry.x + box.x, entry.y + box.y)) { mut v =>
@@ -77,10 +82,11 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
             }
         }
     }
-    let input = v.scope_id().child("field").child("typing").child("input")
+    let root = v.scope_id().child("field")
+    let input = root.child("typing").child("input")
     v.on_input { move e =>
         match e.kind {
-            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e, input)),
+            .Down { button: .Left, .. } | .Move | .Up { button: .Left } | .Mods | .Cancel | .Leave | .Wheel { .. } => .Send(.Pointer(e, root)),
             _ => .Pass
         }
     }
@@ -103,6 +109,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
     v.key(.Char { ch: '2' }, plain, .Paint)
     v.key(.Char { ch: '3' }, plain, .Erase)
     v.key(.Char { ch: '4' }, plain, .Automate)
+    v.key(.Char { ch: '5' }, plain, .Sketch)
     v.key(.Char { ch: 'b' }, plain, .Toggle)
     v.key(.Char { ch: 'w' }, plain, .Zoom(0.0))
     v.key(.Char { ch: '=' }, plain, .Zoom(2.0))
@@ -136,6 +143,7 @@ pub fn draw(s: town.field.State, desk: town.desk.Town, mut v: ui.View<town.field
         v.key(.Char { ch: 'x' }, mod, .Act(.Cut))
         v.key(.Char { ch: 'v' }, mod, .Act(.Paste))
         v.key(.Char { ch: 'e' }, mod, .Act(.Split))
+        v.key(.Char { ch: 'j' }, mod, .Merge)
         v.key(.Char { ch: 'j' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Act(.Crop))
         v.key(.Char { ch: 'u' }, mod, .Act(.Quantize))
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: primary, ctrl: !primary, shift: true }, .Follow)
@@ -177,7 +185,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
     s.playing = playing
     s.at = desk.at
     if s.offered != "" && standing(s, desk.piece.session.score).is_some() {
-        if msg is .Act(_) || msg is .Pointer(_, _) { return }
+        if msg is .Act(_) || msg is .Merge || msg is .Pointer(_, _) { return }
     } else if s.offered != "" {
         for c in town.piece.strokes(desk.piece.session.score) {
             if c.id == s.offered && c.source_duration_sec.is_some() { s.offered = ""; break }
@@ -186,7 +194,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
     if s.part.is_some() && (s.box_drag.is_none() || s.box_drag is .Some(d) && d.carry) && !valid_part(s, desk) {
         s.part = .None
         s.box_drag = .None
-        if msg is .Act(_) || msg is .Menu(.Pick { .. }) { return }
+        if msg is .Act(_) || msg is .Merge || msg is .Menu(.Pick { .. }) { return }
     }
     match move msg {
         .Offer(extend) => {
@@ -229,7 +237,8 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         }
         .Submit => submit(mut s, desk, mut out)
         .Step(by) => step_entry(mut s, desk, by)
-        .Pointer(e, id) => {
+        .Pointer(e, root) => {
+            let id = root.child("typing").child("input")
             if e.kind is .Down { .. } {
                 if s.entry.is_some() { submit(mut s, desk, mut out); return }
                 if e.y < town.pro.Look.own().bar || s.more {
@@ -256,11 +265,15 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                     }
                 }
             }
+            let drawing = s.trace.is_some()
             pointer(mut s, desk, e, mut out)
+            if drawing && e.kind is .Up { .. } && !s.sketches.is_empty() {
+                cmds.focus(root.child(s.sketches[s.sketches.len()-1].c.id).child("question").child("input"))
+            }
         }
         .Do(job) => {
             match job.tool {
-                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" => {
+                "set_marker" | "remove_marker" | "set_loop_brace" | "set_time" | "erase_span" | "set_start" | "edit_span" | "answer_loop_offer" | "fill_sketch" => {
                     try {
                         request_timeline(mut s, desk, job, mut out)?
                     } catch { e => {
@@ -279,11 +292,24 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
         .Paint => tool(mut s, "paint")
         .Erase => tool(mut s, "erase")
         .Automate => tool(mut s, "automate")
+        .Sketch => tool(mut s, "sketch")
+        .Merge => merge(mut s, desk, mut out)
+        .Describe(id, change) => {
+            if s.sketches.find_index({ q => q.c.id == id }) is .Some(i) {
+                let text = s.sketches[i].text.clone()
+                let _ = text.apply_change(change)
+                if std.text.char_count(text.value) <= 200 { s.sketches[i].text = move text }
+            }
+        }
+        .Forget(id) => forget(mut s, id)
+        .Make => { let _ = out.ask(.Say { title: "Make", text: "Sound generation is not connected. An agent can fill this sketch with an existing sound." }) }
         .Toggle => tool(mut s, if s.painting { "select" } else { "paint" })
         .Zoom(by) => step_zoom(mut s, desk, by)
         .Escape => {
             if s.menu.at(desk.turns).walk.open { s.menu.take(.Close, desk.turns) }
             else if s.entry.is_some() { s.entry = .None }
+            else if s.trace.is_some() { s.trace = .None }
+            else if !s.sketches.is_empty() { let _ = s.sketches.pop() catch { _ => return } }
             else if s.drag.is_some() || s.pull.is_some() || s.rub.is_some() || s.box_drag.is_some() { cancel(mut s, mut out) }
             else if s.more { s.more = false }
             else if s.part.is_some() { s.part = .None }
@@ -298,6 +324,14 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
             else { act(mut s, desk, action, mut out) catch { e => say_refusal(mut out, e) } }
         }
         .Answer(answer) => {
+            if s.merging == .Some(answer.id) {
+                s.merging = .None
+                if answer.outcome is .Told(value) && argument(argument(value, "stroke"), "strokeId").as_str() is .Some(id) {
+                    s.part = .None
+                    let _ = out.ask(.Take(.Clips { ids: [id.clone()] }))
+                } else if answer.outcome is .Refused { why } { let _ = out.ask(.Say { title: "Merge", text: why.clone() }) }
+                return
+            }
             if s.pending == .Some(answer.id) {
                 s.pending = .None
                 if answer.outcome is .Refused { why } {
@@ -309,6 +343,7 @@ pub fn on(mut s: town.field.State, desk: town.desk.Town, move msg: town.field.Ms
                 if answer.outcome is .Done {
                     if waiting.part is .Some(part) { hold_part(mut s, desk, part.clone()) }
                     if waiting.hand is .Some(hand) { let _ = out.ask(.Take(hand.clone())) }
+                    if waiting.merge { s.merging = .Some(ask_merge(waiting.ids, mut out)) }
                     if waiting.seek is .Some(sec) { let _ = out.ask(.Seek { sec }) }
                 }
                 if waiting.job is .Some(job) {
