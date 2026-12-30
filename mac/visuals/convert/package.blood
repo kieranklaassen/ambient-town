@@ -1,0 +1,6 @@
+/// Standalone shader conversion. The app does not need Process or any of these tools.
+Package {
+    name: "town.convert"
+    entry: "town.convert.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+}
