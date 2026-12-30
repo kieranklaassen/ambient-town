@@ -15,7 +15,9 @@ priv fn rig() -> Rig fails { std.json.Bad } {
 }
 
 priv fn Rig.send(mut r: Rig, b: Bench, move m: Msg) {
-    on(mut r.state, r.desk, move m, mut r.out, mut r.cmds, b)
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        on(mut r.state, r.desk, move m, mut r.out, mut r.cmds, b)
+    }
 }
 
 // Run the actual jobs between two window turns, without racing a timer.
@@ -279,4 +281,124 @@ test "Keeping just the input lands above the keys ghost that is staying behind" 
         let .AddClip { clip, .. } = edit.operations[0] else { assert false; return }
         assert member(member(clip.meta ?? std.json.Value.Null, "paint"), "row").as_u64() == .Some(2)
     }
+}
+
+test "Mic choices and Keep survive a visit; bad choices change nothing and a broken file restores defaults" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home")
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        on(mut r.state, r.desk, .Begin, mut r.out, mut r.cmds, b)
+        let choose = order(1, "set_input_source", r#"{"deviceId":"Studio","channels":"right","recordWithEffects":false,"layerFadeDb":1.5}"#)
+        on(mut r.state, r.desk, move choose, mut r.out, mut r.cmds, b)
+        assert r.out.all.len() == 2 && r.out.all[1].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "enabled").as_bool() == .Some(false)
+        on(mut r.state, r.desk, order(2, "set_keep_source", r#"{"from":"input"}"#), mut r.out, mut r.cmds, b)
+        let invalid = order(3, "set_input_source", r#"{"deviceId":"other","channels":"left","layerFadeDb":2}"#)
+        on(mut r.state, r.desk, move invalid, mut r.out, mut r.cmds, b)
+        assert r.out.all[4].ask is .Reply { to: 3, outcome: .Refused { why } } && why.contains("layerFadeDb")
+        let next = rig()?
+        on(mut next.state, next.desk, .Begin, mut next.out, mut next.cmds, b)
+        assert next.out.all.len() == 1 && next.out.all[0].ask is .Takes(t) && t.keep_from == .Input
+        next.send(b, order(4, "get_live_input", "{}"))
+        let .Reply { to: 4, outcome: .Told(v) } = next.out.all[1].ask else { assert false; return }
+        assert member(v, "deviceId").as_str() == .Some("Studio") && member(v, "channels").as_str() == .Some("right")
+        assert member(member(v, "takes"), "withEffects").as_bool() == .Some(false)
+        assert member(member(v, "takes"), "layerFadeDb").as_f64() == .Some(1.5)
+        next.send(b, order(5, "set_recording", r#"{"recording":true}"#))
+        assert next.out.all[2].ask is .Input { slot: 0, device: .Some("Studio"), channels: .One { index: 1 } }
+        std.sys.Fs.write("/home/Library/Application Support/Ambient Town/takes.json", std.bytes.of_str("{"))?
+        let fresh = rig()?
+        on(mut fresh.state, fresh.desk, .Begin, mut fresh.out, mut fresh.cmds, b)
+        fresh.send(b, order(6, "get_live_input", "{}"))
+        assert fresh.out.all[0].ask is .Listen { from } && from == [.Keys]
+        assert fresh.out.all[1].ask is .Reply { outcome: .Told(report), .. } && member(report, "deviceId").is_null() && member(report, "channels").as_str() == .Some("stereo")
+    }
+}
+
+test "A wet to dry change cuts the layer on the same turn; a fade change does not" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live()
+        r.desk.playing = .Playing
+        r.send(b, .Begin)
+        r.send(b, order(1, "set_recording", r#"{"recording":true}"#))
+        r.send(b, .Heard(heard(.Input, 0, .Some(0.0), 1, 100, 0.4)))
+        r.send(b, order(2, "set_input_source", r#"{"layerFadeDb":6}"#))
+        r.send(b, .Heard(heard(.Input, 100, .Some(0.1), 1, 100, 0.5)))
+        r.out.all.clear()
+        r.send(b, order(3, "set_input_source", r#"{"recordWithEffects":false}"#))
+        assert r.out.all[1].ask is .Listen { from } && from == [.Keys, .DryInput]
+        r.send(b, .Heard(heard(.Input, 200, .Some(0.2), 1, 100, 0.9)))
+        r.send(b, .Heard(heard(.DryInput, 200, .Some(0.2), 1, 100, -0.5)))
+        r.drain(b)
+        assert r.out.all[2].ask is .Store { frames, .. } && frames.left.len() == 200
+        assert r.out.all[3].ask is .Takes(t) && t.recording == .On && t.ghosts[0].at == 0.2 && t.ghosts[0].low == [-0.5]
+        let first = r.out.all[2].id
+        r.send(b, denied(first))
+        r.send(b, order(4, "set_recording", r#"{"recording":false}"#))
+        r.out.all.clear()
+        r.drain(b)
+        assert r.out.all[0].ask is .Store { frames, .. } && frames.left.len() == 100 && frames.left[0] == -0.5
+    }
+}
+
+test "Changing a live device uses Input; Keep takes the dry feed only" {
+    provide { std.sys.Host } {
+        let b = Bench.new()
+        defer b.release()
+        let r = rig()?
+        r.desk.inputs[0] = live()
+        r.send(b, .Begin)
+        r.send(b, order(1, "set_input_source", r#"{"deviceId":"Desk","channels":"mono","recordWithEffects":false}"#))
+        assert r.out.all[1].ask is .Input { device: .Some("Desk"), channels: .Mono { first: 0 }, .. }
+        assert r.out.all.len() == 3 && r.out.all[2].ask is .Listen { from } && from == [.Keys, .DryInput]
+        r.send(b, done(101))
+        assert r.out.all[3].ask is .Reply { to: 1, outcome: .Told(v) } && member(v, "channels").as_str() == .Some("mono")
+        r.out.all.clear()
+        r.send(b, .Heard(heard(.Input, 0, .None, 1, 200, 0.9)))
+        r.send(b, .Heard(heard(.DryInput, 0, .None, 1, 200, -0.5)))
+        r.send(b, .Heard(heard(.DryInput, 200, .None, 1, 400, 0.0)))
+        r.send(b, order(2, "keep_played", "{}"))
+        r.drain(b)
+        assert r.out.all[0].ask is .Store { frames, .. } && frames.left[100] == -0.5
+    }
+}
+
+test "Merge checks the sounding span and refuses without rendering or editing" {
+    let b = Bench.new()
+    defer b.release()
+    let r = rig()?
+    let a = stroke("a", 3000000002, Span { at: 4.0, duration: 1.0 }, 0, 1, 0.0)?
+    let c = stroke("c", 3000000002, Span { at: 1.0, duration: 0.5 }, 0, 2, 0.0)?
+    let muted = stroke("muted", 3000000002, Span { at: 0.0, duration: 10.0 }, 2, 3, 0.0)?
+    muted.clip.muted = .Some(true)
+    r.desk.piece.session.score.tracks.push(.Audio {
+        id: "brush-3000000002", name: "Take 2", destination: .Master, strip: town.score.Strip { inserts: [], sends: [] }
+        lookahead_sec: .None, preload_sec: .None, stretch: .None, loop_length_sec: .None, clips: [a.clip, c.clip, muted.clip]
+    })
+    r.desk.piece.session.takes = std.json.Value.parse(r#"[{"sampleId":3000000002,"name":"Take 2","file":"audio/t.wav"}]"#)?
+    r.send(b, .Begin)
+    r.out.all.clear()
+    r.send(b, order(1, "merge_strokes", r#"{"strokeIds":["a","a"]}"#))
+    r.send(b, order(2, "merge_strokes", r#"{"strokeIds":["a","muted"]}"#))
+    assert r.out.all[0].ask is .Reply { to: 1, outcome: .Refused { why } } && why.contains("two strokes")
+    assert r.out.all[1].ask is .Reply { to: 2, outcome: .Refused { why } } && why.contains("muted")
+    r.send(b, order(3, "merge_strokes", r#"{"strokeIds":["c","muted","a","c"]}"#))
+    assert r.out.all.len() == 3 && r.out.all[2].ask is .Reply { to: 3, outcome: .Refused { why } } && why.contains("audio between 1") && why.contains("and 5")
+    for request in r.out.all {
+        assert !(request.ask is .Render { .. }) && !(request.ask is .Edit(_))
+    }
+    r.send(b, order(4, "delete_take", r#"{"soundId":3000000002}"#))
+    assert r.out.all[3].ask is .Reply { to: 4, outcome: .Refused { why } } && why.contains("in use")
+    r.send(b, order(5, "save_take", r#"{"soundId":3000000002}"#))
+    assert r.out.all[4].ask is .Reply { to: 5, outcome: .Refused { why } } && why.contains("no longer")
+    r.desk.piece.assets.insert("audio/t.wav", [1, 2])
+    r.send(b, order(6, "save_take", r#"{"soundId":3000000002}"#))
+    assert r.out.all[5].ask is .Reply { to: 6, outcome: .Refused { why } } && why.contains("Take 2.wav")
+    r.desk.piece.session.score.tracks.clear()
+    r.send(b, order(7, "delete_take", r#"{"soundId":3000000002}"#))
+    assert r.out.all[6].ask is .Reply { to: 7, outcome: .Refused { why } } && why.contains("cannot yet delete")
 }

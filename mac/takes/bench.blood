@@ -22,6 +22,7 @@ pub fn Bench.release(move b: Bench) {
 
 enum Action {
     Sync
+    Repatch
     Audio(town.desk.Heard)
     Press { id: u64, at: Option<f64>, from: str }
     Report(u64)
@@ -29,7 +30,7 @@ enum Action {
 
 struct Job {
     number: u64, bpm: f64, brace: Brace, playhead: f64
-    source: str, recording: Option<u64>, input: bool, action: Action
+    source: str, recording: Option<u64>, input: bool, tap: town.desk.From, action: Action
 }
 
 struct Batch { press: u64, keeping: bool, items: Vec<Ready> }
@@ -146,8 +147,8 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
     let result = Update { number: j.number }
     let show = true
     let refresh = true
-    if d.recording != j.recording {
-        result.finished = d.recording.is_some()
+    if d.recording != j.recording || j.action is .Repatch {
+        result.finished = d.recording.is_some() && j.recording.is_none()
         d.layer = .None
         d.grew = .None
         if d.recording is .Some(id) && d.recorder.finish(j.bpm, j.brace) is .Some(p) {
@@ -156,25 +157,26 @@ priv fn process(mut d: Deck, move j: Job) -> Update needs { std.sys.Clock, std.s
         d.recording = j.recording
     }
     // Keep a shared channel when switching between played and a single tap.
-    let taps = channels(j.source, j.input)
+    let taps = channels(j.source, j.input, j.tap)
     let windows: Vec<Window> = []
     for tap in taps {
         let index = for i in 0..d.windows.len() { if d.windows[i].from == tap { break i } } else { d.windows.len() }
         let w = d.windows.try_remove(index) ?? Window.new(tap, 48000.0, j.brace)
         w.brace = j.brace
+        if mic(w) && j.action is .Repatch { w.hold(true) }
         if mic(w) && w.held != j.recording.is_some() { w.hold(j.recording.is_some()) }
         windows.push(move w)
     }
     d.windows = move windows
     match move j.action {
-        .Sync => {}
+        .Sync | .Repatch => {}
         .Report(id) => result.report = .Some(id)
         .Press { id, at, from } => press(mut d, id, at, from, j.playhead, mut result)
         .Audio(b) => {
             let end = b.first + b.frames.left.len()
             let rate = b.frames.rate
             refresh = false
-            if b.from == .Input && j.recording is .Some(id) {
+            if b.from == j.tap && j.recording is .Some(id) {
                 show = d.grew.is_none() || end < (d.grew ?? 0) || end >= (d.grew ?? 0) + 2048
                 if show { d.grew = .Some(end) }
                 grow(mut d, b, j.brace, j.bpm)

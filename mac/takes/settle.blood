@@ -14,12 +14,18 @@ fn fault(mut s: State, to: Option<u64>, why: str, mut out: town.desk.Asks) {
     } else { let _ = out.ask(.Say { title: "Record take", text: why.clone() }) }
 }
 
-priv fn plan(mut s: State, session: town.score.Session, move batch: Batch) -> Pending fails { Refused } {
+fn reserved(s: State, session: town.score.Session) -> Vec<u64> {
     let ids: Vec<u64> = [s.high]
+    if s.pending is .Some(p) { for take in p.kept { ids.push(take.sound_id) } }
     for i in 0..session.takes.len() {
         let entry = session.takes.at(i) catch { _ => { continue } }
         if member(entry, "sampleId").as_u64() is .Some(id) { ids.push(id) }
     }
+    ids
+}
+
+priv fn plan(mut s: State, session: town.score.Session, move batch: Batch) -> Pending fails { Refused } {
+    let ids = reserved(s, session)
     let colours: u64 = 0
     for source in session.score.sources {
         if source.meta is .Some(meta) && member(meta, "colour").as_u64().is_some() { colours += 1 }
