@@ -44,6 +44,7 @@ pub enum EditTarget { StripLevel { owner: str }, MasterGain, Parameter { id: str
 
 pub enum Msg {
     Begin
+    Studio(bool)
     CheckOutput(u64)
     Answer(town.desk.Answer)
     Do(town.desk.Errand)
@@ -117,6 +118,7 @@ pub struct SavedBar {
 }
 
 pub struct State {
+    pub studio: bool = true
     pub bottom: bool = true
     pub saved_bar: Option<SavedBar> = .None
     pub info_open: bool = true
@@ -849,6 +851,19 @@ priv fn handle_show_channel(mut s: State, desk: town.desk.Town, errand: town.des
 priv fn handle_errand(mut s: State, desk: town.desk.Town, errand: town.desk.Errand, mut out: town.desk.Asks, mut cmds: ui.Cmds<Msg>) {
     if errand.tool == "set_pass" { set_pass(mut s, errand, mut out); return }
     match errand.tool {
+        "set_plate_look" => {
+            let look = errand.with.get("look") ?? .Null
+            let name = look.as_str() ?? ""
+            if name != "studio" && name != "flat" {
+                let _ = out.ask(.Reply { to: errand.id, outcome: .Refused { why: "Give look as studio or flat." } })
+                return
+            }
+            s.studio = name == "studio"
+            let result = std.json.object()
+            result.push("look", look.clone())
+            let _ = out.ask(.Reply { to: errand.id, outcome: .Told(result.finish()) })
+            return
+        }
         "start_audio" => { start_audio(mut s, desk, errand.id, mut out, mut cmds); return }
         "merge_channels" | "split_channel" | "set_desk" | "set_strip_tools" | "set_realign" => { mix_tool(mut s, desk, errand, mut out); return }
         "get_channel" | "add_effect" | "update_effect" | "move_effect" | "remove_effect" | "replace_effect" |
@@ -934,6 +949,7 @@ pub fn on(mut s: town.panels.State, desk: town.desk.Town, move msg: town.panels.
                 }
             }
         }
+        .Studio(on) => s.studio = on
         .CheckOutput(to) => audio_reply(desk, to, mut out)
         .Do(errand) => handle_errand(mut s, desk, errand, mut out, mut cmds)
         .Play => if desk.playing is .Playing { ask_named(mut s, mut out, "Pause", .Pause) } else { ask_named(mut s, mut out, "Play", .Play) }

@@ -37,9 +37,14 @@ priv fn schemes(s: State, desk: town.desk.Town, mut v: ui.View<Msg>, l: town.pro
     }
     v.row("plates", ui.Box { h: .Fixed(34.0), align: .Center, justify: .SpaceBetween }) { mut v =>
         v.text("label", "Effects and instruments", v.style(l.words(l.text, l.text_size)))
-        v.text("flat", "Flat", v.style(l.words(l.muted, l.text_size)))
+        town.pro.joined(mut v, "look", l) { mut v =>
+            for (name, studio, text) in [("Studio", true, "Draws each box lit from above, with raised dials and a lamp."), ("Flat", false, "Draws every effect and instrument flat, in its own three colours: the plainest look, and the lightest to draw.")] {
+                let on = s.studio == studio
+                town.pro.joined_button(mut v, name, name, town.pro.Press { on }, words_for(name, if on { "$text In use now." } else { text.clone() }), l, say_sheet, .Studio(studio))
+            }
+        }
     }
-    attach_info(mut v, s.hovered_info, Info { key: "plates", title: "Effects and instruments", text: "This app draws flat plates only. The photographed Studio look is not available here." })
+    attach_info(mut v, s.hovered_info, Info { key: "plates", title: "Effects and instruments", text: "Draw effects and instruments as boxes lit from above or flat. Nothing on them changes but the look." })
 }
 
 priv fn number(s: State, mut v: ui.View<Msg>, name: str, current: str, info: town.pro.Info, l: town.pro.Look) {

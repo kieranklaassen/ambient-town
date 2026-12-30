@@ -74,6 +74,7 @@ priv fn parameter(mut v: ui.View<Msg>, s: State, d: town.score.Device, k: town.s
                     words_for(k.name, "${info.text} Shift makes a fine change. Double-click to reset. Click the value to type it."), l,
                     { move i => Msg.HoverInfo { key: key.clone(), title: i.title, text: i.text } },
                     { turn => Msg.Rack(.Turn { id: d.id.clone(), param: k.key.clone(), turn }) })
+                if s.studio { studio_cap(mut v, range.place(n.to_f32()), l) }
                 if eligible { knob_input(mut v, s, d.id, k.key, info, range.place(n.to_f32()), lfo, l) }
             }
             if s.editing is .Some(.Parameter { id, param }) && id == d.id && param == k.key {
@@ -119,10 +120,23 @@ priv fn face(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, d: town.score.
     let l = match about { .Some(a) if why == "" => plate(a, base), _ => base.over(base.raised) }
     let held = s.rack.carry is .Some((id, _)) && id == d.id
     let width = face_width(desk.catalog, d)
-    let desc = match about { .Some(a) => a.description.clone(), .None => why.clone() }
-    v.col(d.id, ui.Box { w: .Fixed(width), h: .Fill, pad: ui.Insets.all(6.0), style: v.style(ui.Style {
-        bg: .Some(if held { l.accent_soft } else { l.raised }), clip_children: true
+    v.stack(d.id, ui.Box { w: .Fixed(width), h: .Fill, style: v.style(ui.Style {
+        bg: .Some(if held { l.accent_soft } else { l.raised }), clip_children: true, radius: if s.studio { 7.0 } else { 0.0 }
     }) }) { mut v =>
+        if s.studio { studio_edges(mut v, width) }
+        plate_controls(mut v, s, desk, d, instrument, l, about, name, why, held)
+    }
+    v.on_input { move e => match e.kind {
+        .Move if s.rack.over != d.id => .Send(.Rack(.Over(d.id.clone())))
+        .Leave if s.rack.over == d.id => .Send(.Rack(.Over("")))
+        _ => .Pass
+    } }
+}
+
+priv fn plate_controls(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, d: town.score.Device, instrument: bool,
+    l: town.pro.Look, about: Option<view town.sound.About>, name: str, why: str, held: bool) {
+    let desc = match about { .Some(a) => a.description.clone(), .None => why.clone() }
+    v.col("controls", ui.Box { h: .Fill, pad: ui.Insets.all(6.0) }) { mut v =>
         if why != "" {
             v.spacer("space", .Fill, .Fixed(18.0))
             v.text_box("silent", "Makes no sound here", .Fill, .Hug, v.style(l.words(l.danger, l.text_size)))
@@ -189,17 +203,13 @@ priv fn face(mut v: ui.View<Msg>, s: State, desk: town.desk.Town, d: town.score.
                 attach_info(mut v, s.hovered_info, Info { key: "${d.id}:remove", title: "Remove effect", text: "Remove $name from the chain." })
             }
             if why == "" {
-                cell(mut v, "power", if d.bypass { "○" } else { "●" }, .Fixed(21.0), l, if d.bypass { l.text } else { l.record })
+                if s.studio { studio_lamp(mut v, !d.bypass, l) }
+                else { cell(mut v, "power", if d.bypass { "○" } else { "●" }, .Fixed(21.0), l, if d.bypass { l.text } else { l.record }) }
                 v.on_click(.Rack(.Bypass(d.id.clone())))
                 attach_info(mut v, s.hovered_info, Info { key: "${d.id}:power", title: name.clone(), text: if d.bypass { "Enable $name." } else { "Bypass $name." } })
             }
         }
     }
-    v.on_input { move e => match e.kind {
-        .Move if s.rack.over != d.id => .Send(.Rack(.Over(d.id.clone())))
-        .Leave if s.rack.over == d.id => .Send(.Rack(.Over("")))
-        _ => .Pass
-    } }
 }
 
 fn rack_width(desk: town.desk.Town, all: Vec<town.score.Device>) -> f32 {

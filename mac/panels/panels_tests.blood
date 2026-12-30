@@ -762,6 +762,38 @@ priv fn draw_mic(p: MenuPress, mut v: ui.View<Msg>) {
     }
 }
 
+test "Studio and Flat take the same dial drag and double click at the same points" {
+    provide { std.sys.Host } {
+        let previous: Option<f64> = .None
+        for studio in [false, true] {
+            let p = MenuPress { desk: filter_desk()?, panels: State {}, asks: town.desk.Asks.new(.Panels, 1) }
+            p.desk.tab = .Mic
+            let filter = p.desk.piece.session.score.master.inserts[0].clone()
+            p.desk.piece.session.score.master.inserts = []
+            p.desk.piece.session.score.tracks = [.Live { id: "input", name: "Mic", destination: .Master, strip: town.score.Strip { sends: [], inserts: [filter] } }]
+            let _ = send(mut p.panels, p.desk, .Studio(studio))
+            let w = ui.Scene.open<Msg>(512, 900.0, 300.0)
+            w.prefer(.Instant)
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(p, mut sh, ui.OutlineText {}, draw_mic)
+            w.input_with(mut p, .Down { x: 639.0, y: 123.0 }, draw_mic, press_menu)
+            w.input_with(mut p, .Move { x: 639.0, y: 103.0 }, draw_mic, press_menu)
+            w.input_with(mut p, .Up { x: 639.0, y: 103.0 }, draw_mic, press_menu)
+            assert p.asks.all.len() == 2
+            let .Moving(edit) = p.asks.all[0].ask else { assert false; return }
+            let .SetParam { value, .. } = edit.operations[0] else { assert false; return }
+            assert value > 4000.0 && (previous ?? value) == value
+            previous = .Some(value)
+            assert p.asks.all[1].ask is .Edit(done) && done.operations == edit.operations
+            for _ in 0u64..2 {
+                w.input_with(mut p, .Down { x: 649.0, y: 123.0 }, draw_mic, press_menu)
+                w.input_with(mut p, .Up { x: 649.0, y: 123.0 }, draw_mic, press_menu)
+            }
+            assert p.asks.all.len() == 3 && p.asks.all[2].ask is .Edit(reset) && reset.operations[0] is .SetParam { value: start, .. } && start == 1000.0
+        }
+    }
+}
+
 test "Mic draws Add directly after Takes and edits the input chain" {
     provide { std.sys.Host } {
         let p = MenuPress { desk: filter_desk()?, panels: State {}, asks: town.desk.Asks.new(.Panels, 1) }
@@ -975,6 +1007,22 @@ test "Settings uses the piece's edits for time, length, alignment and clearing t
 
 priv fn tool_call(tool: str, raw: str) -> Msg {
     .Do(town.desk.Errand { id: 37, tool: tool.clone(), with: std.json.Value.parse(raw) ?? .Null })
+}
+
+test "set_plate_look changes the Settings choice and rejects unknown looks" {
+    provide { std.sys.Host } {
+        let desk = filter_desk()?
+        let s = State {}
+        assert s.studio
+        for (name, studio) in [("flat", false), ("studio", true)] {
+            let reply = send(mut s,desk,tool_call("set_plate_look", "{\"look\":\"$name\"}"))
+            assert s.studio == studio && reply.all.len() == 1
+            assert reply.all[0].ask is .Reply { to: 37, outcome: .Told(result) } && result.get_view("look") is .Some(n) && n.as_str() == .Some(name.clone())
+        }
+        let _ = send(mut s,desk,.Studio(false))
+        let bad = send(mut s,desk,tool_call("set_plate_look", r#"{"look":"glass"}"#))
+        assert !s.studio && bad.all[0].ask is .Reply { outcome: .Refused { .. }, .. }
+    }
 }
 
 test "merge_channels and split_channel report the new mixer rows after capture and edit" {
